@@ -169,7 +169,10 @@ def test_the_sheet_uses_tokens_only() -> None:
     assert primary and declaration(primary[0], "background") == "var(--accent)"
     assert declaration(primary[0], "color") == "var(--accent-contrast)"
     focus = find_rules_with_selector(frame["rules"], ".tool-primary:focus-visible")
-    assert focus and declaration(focus[0], "outline") == "2px solid var(--focus-ring)"
+    # #9627: the translucent --focus-ring fell below 3:1 on theme panels; the
+    # frame outline is pinned to the opaque per-theme --focus-outline at 3px
+    # (measured contrast lives in test_9566_util_detail_frame_computed.py).
+    assert focus and declaration(focus[0], "outline") == "3px solid var(--focus-outline)"
     field_rules = find_rules_with_selector(rules, ".util-input")
     assert field_rules and declaration(field_rules[0], "border") == "1px solid var(--input-border-strong)"
     for fallback in ("var(--line,", "var(--focus-ring,", "var(--input-border-strong,"):

@@ -147,6 +147,11 @@
   /* 포커스 링(밝은 기본값) */
   /* #7811 token-family --focus sha256=723db22ce133b703d279d9b83ed87a2664cee9d56e36f8f5d4a1f630e9c5ccda */
   --focus-ring: rgba(101, 87, 232, .24);
+  /* #9627: 공통 틀 포커스 테두리 전용 불투명 값. 반투명 --focus-ring은
+     그림자·글로우용으로 남기고, 테두리는 테마 배경 대비 3:1 이상을 주는
+     불투명 색으로 고정한다(테마별 실측은
+     test_9566_util_detail_frame_computed.py). */
+  --focus-outline: #2f6f99;
   /* 설정 화면 입력칸·카드 테두리(mcp-gateway-settings·pc-delegation-settings).
      var(--border, #ccd2d8)의 --border는 어디에도 정의되지 않은 이름이라
      fallback이 실제 값이었다. --border를 정의하면 다른 시트의
@@ -1570,6 +1575,7 @@ html[data-theme="light"] {
   --line: #e3e3e9;
   --input-border-strong: #767e8a;
   --focus-ring: rgba(101, 87, 232, .24);
+  --focus-outline: #2f6f99;
   /* #9566: 라이트 accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을 그대로
      받는다(다섯 테마 같은 값). */
   --card-border: #e3e3e9;
@@ -1723,6 +1729,7 @@ html[data-theme="dark"] {
   --line: #405365;
   --input-border-strong: rgba(255,255,255,.45);
   --focus-ring: rgba(159,192,221,.32);
+  --focus-outline: #79bce7;
   /* --accent·--accent-strong·--card-border는 padiem-dark-contrast.css가
      덮어쓰던 실제 값이다(그 시트의 테마 수준 정의는 이쪽으로 옮김).
      --accent-contrast·--accent-soft는 padiem-themes.css dark 블록의 값. */
@@ -1846,6 +1853,7 @@ html[data-theme="cinematic"] {
   --line: rgba(255,255,255,.14);
   --input-border-strong: rgba(255,255,255,.45);
   --focus-ring: rgba(136,201,255,.70);
+  --focus-outline: #88c9ff;
   /* #9566: 다크 블록과 같은 근거의 값 조정(채움 공용 남색·강조 글자 밝은 톤). */
   --accent: #2f6f99;
   --sidebar-avatar-signed-in-ink: var(--accent);
@@ -2032,6 +2040,7 @@ html[data-theme="padiem-home"] {
   --line: rgba(26,34,48,.12);
   --input-border-strong: #767e8a;
   --focus-ring: rgba(58,123,213,.28);
+  --focus-outline: #2f6f99;
   /* #9566: padiem-home accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을
      받는다(밝은 바탕 테마). */
   --card-border: rgba(26,34,48,.10);
@@ -2171,6 +2180,9 @@ html[data-theme="padiem-glass"] {
   --line: rgba(255, 255, 255, .38);
   --input-border-strong: #56616b;
   --focus-ring: rgba(121, 188, 231, .42);
+  /* 유리 판은 회색 바탕 위 밝은 반투명 판이라 남색보다 깊은 값을 쓴다
+     (바탕 회색 174,182,191 대비 4.3:1, 실측 판 픽셀 239,242,245 대비 7.8:1). */
+  --focus-outline: #1f4e73;
   /* #9566: 유리 accent 덮어쓰기는 지웠다 — :root의 남색 계열 값을 받는다
      (보내기 단추도 다섯 테마에서 같은 남색 채움·흰 글자가 된다). */
   --card-border: rgba(255, 255, 255, .42);

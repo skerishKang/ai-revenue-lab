@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -73,6 +74,34 @@ READ_JS = """(primarySelector) => {
   const candidates = [...screen.querySelectorAll(primarySelector)].filter(visible);
   const primary = candidates[0] || null;
   const selectedChip = screen.querySelector('.tool-chip[aria-selected="true"]');
+  // #9627: effective panel colour behind the primary button — ancestor
+  // backgrounds composited over the theme backdrop fallback (the cinematic
+  // backdrop is a dark image, every other theme composites over white).
+  const effectivePanel = (el) => {
+    // Composite only the button's own ancestry inside the util view over
+    // the body colour: dimming overlays above the view (mobile scrim/shell
+    // states) are not behind the button, and a missing primary (pdfmd
+    // initial state) anchors on the screen element instead.
+    const parse = (s) => s.match(/[\\d.]+/g).map(Number);
+    const blend = (base, m) => {
+      const a = m.length > 3 ? m[3] : 1;
+      return a <= 0 ? base : [0, 1, 2].map((k) => Math.round(m[k] * a + base[k] * (1 - a)));
+    };
+    const theme = document.documentElement.getAttribute('data-theme') || 'light';
+    let base = theme === 'cinematic' ? [0, 0, 0] : [255, 255, 255];
+    base = blend(base, parse(getComputedStyle(document.body).backgroundColor));
+    const chain = [];
+    let node = el ? el.parentElement : screen;
+    while (node && node !== view) {
+      chain.push(getComputedStyle(node).backgroundColor);
+      node = node.parentElement;
+    }
+    if (node === view) chain.push(getComputedStyle(view).backgroundColor);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      base = blend(base, parse(chain[i]));
+    }
+    return `rgb(${base.join(', ')})`;
+  };
   const rect = (el) => {
     if (!el) return null;
     const b = el.getBoundingClientRect();
@@ -90,11 +119,46 @@ READ_JS = """(primarySelector) => {
     titleFontSize: getComputedStyle(screen.querySelector('.tool-title')).fontSize,
     hasToolHead: head.classList.contains('tool-head'),
     chipBg: selectedChip ? getComputedStyle(selectedChip).backgroundColor : null,
+    chipColor: selectedChip ? getComputedStyle(selectedChip).color : null,
     primaryFound: Boolean(primary),
     primaryDisabled: primary ? primary.disabled === true : null,
     primaryBg: primary ? getComputedStyle(primary).backgroundColor : null,
+    primaryColor: primary ? getComputedStyle(primary).color : null,
+    focusOutlineRgb: probeRgb('var(--focus-outline)'),
+    panelEffectiveRgb: effectivePanel(primary),
   };
 }"""
+
+# #9627: opaque per-theme focus outline pinned in padiem-tokens.css. The
+# translucent --focus-ring measured 1.2:1–2.7:1 against theme panels after
+# blending; these values measure >= 3:1 against each theme's panel (see the
+# contrast assertions in the test below, computed from live browser values).
+EXPECTED_FOCUS_OUTLINE = {
+    "light": "rgb(47, 111, 153)",
+    "dark": "rgb(121, 188, 231)",
+    "cinematic": "rgb(136, 201, 255)",
+    "padiem-home": "rgb(47, 111, 153)",
+    "padiem-glass": "rgb(31, 78, 115)",
+}
+
+
+def _parse_rgb(value):
+    parts = [float(x) for x in re.findall(r"[\d.]+", value or "")[:3]]
+    return tuple(parts) if len(parts) == 3 else None
+
+
+def _luminance(rgb):
+    def lin(channel):
+        c = channel / 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def _contrast(a, b):
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
 class _StaticHandler(SimpleHTTPRequestHandler):
@@ -209,13 +273,11 @@ def test_util_detail_frame_computed_values(site, width, height):
     problems = []
 
     for theme in THEMES:
-        if theme == "padiem-glass":
-            # 유리 시트는 처음부터 유리 테마로 열어야 공통 판 토큰이 읽힌다.
-            _open_util(page, site, width, theme)
-        else:
-            page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
-            page.wait_for_timeout(350)
-            _settle(page)
+        # #9627: every theme opens through its URL parameter. Chip navigation
+        # fires popstate, whose handler re-applies the URL theme (theme.js),
+        # so a bare setAttribute would be reset to the boot theme mid-loop
+        # and per-theme values would silently read as the boot theme.
+        _open_util(page, site, width, theme)
         head_heights = []
         title_ys = []
         for tool_id in TOOL_IDS:
@@ -256,6 +318,33 @@ def test_util_detail_frame_computed_values(site, width, height):
             else:
                 check("primary found", values["primaryFound"], True)
                 check("primary bg is --accent", values["primaryBg"], values["accentRgb"])
+            # #9627 computed contrast: pinned opaque outline >= 3:1 against
+            # the panel behind the button in every theme; enabled primary
+            # and selected-chip text >= 4.5:1 against their own fill.
+            if values["focusOutlineRgb"] != EXPECTED_FOCUS_OUTLINE[theme]:
+                problems.append(
+                    f"{tag} focus outline {values['focusOutlineRgb']} "
+                    f"!= pinned {EXPECTED_FOCUS_OUTLINE[theme]}")
+            outline_rgb = _parse_rgb(values["focusOutlineRgb"])
+            panel_rgb = _parse_rgb(values["panelEffectiveRgb"])
+            if outline_rgb and panel_rgb and _contrast(outline_rgb, panel_rgb) < 3.0:
+                problems.append(
+                    f"{tag} focus outline contrast {_contrast(outline_rgb, panel_rgb):.2f} < 3.0 "
+                    f"({values['focusOutlineRgb']} on {values['panelEffectiveRgb']})")
+            if values["primaryFound"] and not values["primaryDisabled"]:
+                text_rgb = _parse_rgb(values["primaryColor"])
+                fill_rgb = _parse_rgb(values["primaryBg"])
+                if text_rgb and fill_rgb and _contrast(text_rgb, fill_rgb) < 4.5:
+                    problems.append(
+                        f"{tag} primary text contrast {_contrast(text_rgb, fill_rgb):.2f} < 4.5 "
+                        f"({values['primaryColor']} on {values['primaryBg']})")
+            if values["chipBg"]:
+                chip_text = _parse_rgb(values["chipColor"])
+                chip_fill = _parse_rgb(values["chipBg"])
+                if chip_text and chip_fill and _contrast(chip_text, chip_fill) < 4.5:
+                    problems.append(
+                        f"{tag} chip text contrast {_contrast(chip_text, chip_fill):.2f} < 4.5 "
+                        f"({values['chipColor']} on {values['chipBg']})")
         # 제목 줄 위치는 여섯 화면이 같아야 한다. 머리글 전체 높이는
         # 좁은 화면에서 긴 설명이 두 줄로 줄바꿈되는 차이(20px)까지만 허용한다.
         if title_ys and max(title_ys) - min(title_ys) > 1.0:
