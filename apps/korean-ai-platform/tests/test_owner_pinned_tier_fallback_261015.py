@@ -17,6 +17,7 @@ from app.pilot.tier_fallback import (
     TIER_FALLBACK_B14_MODELS,
     effective_tier_default,
     effective_tier_fallback,
+    effective_tier_primaries,
 )
 from _registry_values import require_owner_document, requires_owner_document
 
@@ -98,21 +99,28 @@ def _ready(monkeypatch):
 
 
 def _primary_and_a_non_free_case() -> list[tuple[str, str]]:
-    """(model_id, tier) cases that must not inherit the Free chain.
+    """(model_id, tier) cases that must not inherit another grade's chain.
 
-    The first case is the effective Free default asked under a paid grade; the
-    second is a paid grade's own primary asked under another paid grade. Both
-    identities come from the effective tier tables, so the case list survives a
-    registry change and never collapses when one model serves every grade.
+    A paid grade asked for its own primary now walks its own roster (that
+    exact pair is pinned in the paid-tier fallback suite), so a no-fallback
+    case must pair a model with a grade whose primary it is not: the Free
+    default asked under Plus only while the two primaries differ, and a
+    paid roster's second identity asked under Max. Both identities come
+    from the effective tier tables, so the case list survives a registry
+    change and never collapses when one model serves every grade.
     """
     rosters = effective_tier_fallback()
+    primaries = effective_tier_primaries()
     cases = [(effective_tier_default(), "plus")]
     for grade in _ROSTER_GRADES:
         roster = rosters.get(grade)
-        if grade != "free" and roster:
-            cases.append((roster[0], "max"))
+        if grade != "free" and roster and len(roster) > 1:
+            cases.append((roster[1], "max"))
             break
-    return [case for case in cases if case[0]]
+    return [
+        case for case in cases
+        if case[0] and case[0] != primaries.get(case[1])
+    ]
 
 
 @pytest.mark.parametrize("model_id,tier", _primary_and_a_non_free_case())
