@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .chat_failed_turn import FAILED_CONTENTS
 from .history_conversation_page import (
     CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, conversation_public,
     decode_conversation_cursor, encode_conversation_cursor, kind_clause,
@@ -152,24 +153,28 @@ class ConversationStore(StoreCore):
         requested = result_cap if limit is None else max(1, int(limit))
         bounded = -1 if requested is None else requested if result_cap is None else min(requested, result_cap)
         scan_limit = -1 if scan_cap is None else scan_cap  # tier-limit-keep: 3 SQLite/D1 LIMIT -1은 상한 없음 표시
+        # #9632 후속: 실패 안내 문구 답변 행은 검색 대상에서 제외한다.
+        failed_marks = ",".join("?" * len(FAILED_CONTENTS))
         rows = await self._all_with_pinned(
             "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at, c.pinned, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            " AND instr(lower(m.content), lower(?)) > 0 ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
+            f" AND instr(lower(m.content), lower(?)) > 0 AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
             "FROM conversations c "
             "WHERE c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS ("
             "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
+            f"  AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) "
             "  ORDER BY m.sequence_number DESC LIMIT ?) scan WHERE instr(lower(scan.content), lower(?)) > 0)) "
             "ORDER BY c.pinned DESC, c.updated_at DESC LIMIT ?",
             "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            " AND instr(lower(m.content), lower(?)) > 0 ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
+            f" AND instr(lower(m.content), lower(?)) > 0 AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
             "FROM conversations c "
             "WHERE c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS ("
             "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
+            f"  AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) "
             "  ORDER BY m.sequence_number DESC LIMIT ?) scan WHERE instr(lower(scan.content), lower(?)) > 0)) "
             "ORDER BY c.updated_at DESC LIMIT ?",
-            needle, user_id, scope, needle, scan_limit, needle, bounded,
+            needle, *FAILED_CONTENTS, user_id, scope, needle, *FAILED_CONTENTS, scan_limit, needle, bounded,
         )
         return [{
             "id": str(row.get("id", "")),
