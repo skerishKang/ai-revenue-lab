@@ -303,19 +303,7 @@ def bump_soon(
         # 루프 밖(동기 조립·정리)에서는 이 프로세스 밖에 알릴 요청이 없다.
         return
 
-    async def run() -> None:
-        for scope in scopes:
-            old = await store.read(scope)
-            bumped = await store.bump(scope)
-            if bumped is None:
-                continue
-            number = old + 1 if isinstance(old, int) else await store.read(scope)
-            if isinstance(number, int):
-                _LAST_KNOWN[scope] = number
-                if on_bump is not None:
-                    on_bump(scope, old, number)
-
-    task = loop.create_task(run())
+    task = loop.create_task(_bump_scopes(store, scopes, on_bump))
     _PENDING.add(task)
 
     def _finished(done: Any) -> None:
@@ -324,6 +312,46 @@ def bump_soon(
             done.exception()
 
     task.add_done_callback(_finished)
+
+
+async def _bump_scopes(
+    store: Any,
+    scopes: tuple[str, ...],
+    on_bump: Callable[[str, int | None, int], None] | None,
+) -> None:
+    for scope in scopes:
+        old = await store.read(scope)
+        bumped = await store.bump(scope)
+        if bumped is None:
+            continue
+        number = old + 1 if isinstance(old, int) else await store.read(scope)
+        if isinstance(number, int):
+            _LAST_KNOWN[scope] = number
+            if on_bump is not None:
+                on_bump(scope, old, number)
+
+
+async def bump_confirmed(
+    store: Any,
+    scopes: tuple[str, ...],
+    *,
+    on_bump: Callable[[str, int | None, int], None] | None = None,
+) -> None:
+    """세대 번호를 지금 await로 확정한다(#9671: 로그아웃·키 폐기 경로).
+
+    읽고 올리는 순서는 ``bump_soon`` 태스크와 같다. 태스크로 미루지 않으므로
+    호출부의 응답이 나가기 전에 번호가 올라간다. 저장소 오류는 여기서 삼킨다 —
+    이미 끝난 로컬 무효화를 되돌리지 않고 호출부의 응답도 실패로 만들지 않는다.
+    """
+
+    if store is None or not callable(getattr(store, "bump", None)) or not scopes:
+        return
+    try:
+        await _bump_scopes(store, scopes, on_bump)
+    except Exception:  # noqa: BLE001 - 신호 실패가 응답을 실패로 만들지 않는다
+        _log.warning(
+            "worker cache generation bump_confirmed failed scopes=%s", scopes,
+            exc_info=True)
 
 
 async def drain_pending() -> None:
@@ -341,6 +369,7 @@ __all__ = [
     "IDENTITY_SUBJECT_MAPPING",
     "PC_CONNECTOR_SCOPE",
     "SCOPES",
+    "bump_confirmed",
     "bump_many",
     "bump_soon",
     "current_request_store",

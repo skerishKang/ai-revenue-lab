@@ -168,7 +168,11 @@ def turn_depth(
         raise ConversationInputTooLong(limit)
     if row is None:
         return None
-    depth = thinking_depth(row, turn.depth if on_selected_model else None)
+    # #9653: a fallback attempt honors the requested concrete depth when
+    # this attempt's grade row allows it (thinking_depth clamps to the row
+    # default otherwise) instead of silently substituting the fallback
+    # default for a depth the picker showed and the chat layer sent.
+    depth = thinking_depth(row, turn.depth)
     if depth is None:
         return WireDepth()
     wire = row["depth_wire"]

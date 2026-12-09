@@ -143,6 +143,15 @@ class GradeOptions:
         return _opaque_ref(self.secret, self.grade, f"{model_id}\n{policy}")
 
     def selection(self, raw: Any) -> tuple[str, dict]:
+        # #9653: depth is stored and sent as the concrete effective value,
+        # never null-for-default. Null meant different things at each hop
+        # (display re-derived it from the first model row, the turn grade
+        # could discard it, the platform re-derived it per attempted model),
+        # so the shown depth could silently differ from the applied one.
+        # A tier or basis reset still drops the model choice, but the
+        # requested depth is re-resolved against this grade's row below:
+        # honored when allowed, clamped to the grade default when not.
+        requested_depth = raw.get("depth") if isinstance(raw, dict) else None
         if not isinstance(raw, dict) or raw.get("tier", self.grade) != self.grade:
             raw = {}
         ref = raw.get("model")
@@ -157,13 +166,13 @@ class GradeOptions:
         basis = self.basis(model_id)
         if raw.get("basis", basis) != basis:
             raw = {}
-        depth = thinking_depth(row, raw.get("depth"))
+        depth = thinking_depth(row, requested_depth)
         length = input_length(row, raw.get("input_chars"), administrator=self.administrator)
         return model_id, {
             "tier": self.grade,
             "model": ref if chosen_model is not None else None,
             "basis": basis,
-            "depth": depth if depth != thinking_depth(row, None) else None,
+            "depth": depth,
             "input_chars": length if length != input_length(row, None, administrator=self.administrator) else None,
         }
 
@@ -342,8 +351,12 @@ def turn_dispatch_kwargs(request) -> dict:
 
 
 def fallback_turn_options(request) -> ConversationTurnOptions | None:
+    # #9653: the fallback dispatch keeps the concrete depth; the platform
+    # re-resolves it against the attempted model's grade row (honored when
+    # allowed, clamped to that row's default when not) instead of the chat
+    # layer silently dropping it to an implicit default here.
     turn = turn_options_for_request(request)
-    return replace(turn, depth=None, input_chars=None, model_override=False) if turn is not None else None
+    return replace(turn, input_chars=None, model_override=False) if turn is not None else None
 
 
 async def conversation_options_endpoint(request) -> JSONResponse:
@@ -354,13 +367,22 @@ async def conversation_options_endpoint(request) -> JSONResponse:
     denial = await selected_admin_denial(request, uid) if grade == "admin" else await selected_grade_denial(request, uid, grade)
     if denial is not None:
         return denial
-    # Grade designation is enforced where it routes a turn (prepare_conversation_turn).
+    # Grade designation is enforced above for refusal and resolved to the
+    # effective grade below, matching prepare_conversation_turn.
     try:
         cid = validate_conversation_id(request.query_params.get("conversation_id"))
     except ValueError:
         return _missing_conversation()
     if request.method == "PUT" and cid is None:
         return _missing_conversation()
+    # #9653: the picker must show the same grade policies the turn applies.
+    # Members are pinned to their verified grade at turn time, so resolve
+    # that effective grade here too instead of honoring a lower picked tier
+    # for display, storage, and normalization.
+    resolved = await _resolve_effective_grade(request, uid, grade)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    grade = resolved
     try:
         options = await load_grade_options(request, uid, grade)
         if options is None:
