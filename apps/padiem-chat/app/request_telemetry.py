@@ -277,6 +277,29 @@ def current_request_id() -> str | None:
     return _CURRENT_REQUEST_ID.get()
 
 
+# Fixed-string B14 ledger attribution for the calling surface ("chat" /
+# "claw" / "b66"), derived from the matched route template by the telemetry
+# middleware. The B14 client stamps it as ``x-padiem-product``; it never
+# carries a user identifier or request content. Outside a traced request it
+# stays None and no product header is sent (the ledger's "unknown").
+_CURRENT_PRODUCT: ContextVar[str | None] = ContextVar(
+    "padiem_b14_product", default=None
+)
+_PRODUCT_HEADERS = frozenset({"chat", "claw", "b66"})
+
+
+def current_product() -> str | None:
+    return _CURRENT_PRODUCT.get()
+
+
+def set_current_product(value: str | None):
+    return _CURRENT_PRODUCT.set(value if value in _PRODUCT_HEADERS else None)
+
+
+def reset_current_product(token) -> None:
+    _CURRENT_PRODUCT.reset(token)
+
+
 def _safe_label(value: Any, *, fallback: str = "unknown") -> str:
     return value if isinstance(value, str) and _SAFE_VALUE.fullmatch(value) else fallback
 
@@ -434,6 +457,9 @@ class RequestTelemetryMiddleware:
         app_context_token = _CURRENT_APP.set(scope.get("app"))
         trace_context_token = _CURRENT_REQUEST_ID.set(request_id)
         stage_context_token = _CURRENT_STAGE_EVENTS.set([])
+        product_context_token = set_current_product(
+            classify_product(resolve_route_template(scope.get("app"), scope))
+        )
         request_timing, timing_token = start_timing()
 
         status_holder: dict[str, int] = {}
@@ -532,6 +558,7 @@ class RequestTelemetryMiddleware:
                 _CURRENT_STAGE_EVENTS.reset(stage_context_token)
                 _CURRENT_REQUEST_ID.reset(trace_context_token)
                 _CURRENT_APP.reset(app_context_token)
+                reset_current_product(product_context_token)
 
 
 def _header_value(raw_headers: Any, name: bytes) -> str | None:
@@ -556,7 +583,10 @@ __all__ = [
     "classify_outcome",
     "default_emitter",
     "current_app",
+    "current_product",
     "current_request_id",
+    "reset_current_product",
+    "set_current_product",
     "install_export_scheduler",
     "reset_export_scheduler",
     "build_stage_event",

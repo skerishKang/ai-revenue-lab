@@ -482,9 +482,10 @@ async def test_gate_thought_delta_relayed_on_orchestration_ndjson_and_chat_sse()
     assert orch_resp.status_code == 200, orch_resp.text
     assert "application/x-ndjson" in orch_resp.headers.get("content-type", "")
     frames = _parse_ndjson(orch_resp.text)
-    assert [f["type"] for f in frames] == ["meta", "thought", "delta", "done"]
+    # #stage-card (PR1): the server issues answer_started before the delta.
+    assert [f["type"] for f in frames] == ["meta", "thought", "progress", "delta", "done"]
     assert frames[1] == {"type": "thought", "text": "오케스트레이션 추론 조각"}
-    assert frames[2] == {"type": "delta", "text": "오케스트레이션 최종 답"}
+    assert frames[3] == {"type": "delta", "text": "오케스트레이션 최종 답"}
     assert "오케스트레이션 추론 조각" not in json.dumps(frames[-1], ensure_ascii=False)
 
     # (B) /api/chat/stream SSE 폴백 스트림: event: thought가 event: delta 전에 중계됨
@@ -497,10 +498,10 @@ async def test_gate_thought_delta_relayed_on_orchestration_ndjson_and_chat_sse()
     )
     assert sse_resp.status_code == 200, sse_resp.text
     events = _parse_sse(sse_resp.text)
-    assert [name for name, _ in events] == ["meta", "thought", "delta", "done"]
+    assert [name for name, _ in events] == ["meta", "thought", "progress", "delta", "done"]
     assert events[1][1] == {"text": "SSE 추론 조각"}
-    assert events[2][1] == {"delta": "SSE 최종 답"}
-    saved_cid = events[3][1]["conversation_id"]
+    assert events[3][1] == {"delta": "SSE 최종 답"}
+    saved_cid = events[4][1]["conversation_id"]
     assert store.conversations[saved_cid]["messages"][-1]["content"] == "SSE 최종 답"
 
 
@@ -530,9 +531,9 @@ async def test_gate_thought_delta_relayed_on_orchestration_model_first_ndjson():
     )
     assert resp.status_code == 200, resp.text
     frames = _parse_ndjson(resp.text)
-    assert [f["type"] for f in frames] == ["meta", "thought", "delta", "done"]
+    assert [f["type"] for f in frames] == ["meta", "thought", "progress", "delta", "done"]
     assert frames[1] == {"type": "thought", "text": "모델퍼스트 추론"}
-    assert frames[2] == {"type": "delta", "text": "모델퍼스트 본문"}
+    assert frames[3] == {"type": "delta", "text": "모델퍼스트 본문"}
 
 
 # ===========================================================================

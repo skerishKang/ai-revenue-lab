@@ -122,7 +122,7 @@ async def test_no_dispatch_window_expiry_fails_tool_with_slow_copy(monkeypatch):
 
     assert _progress_kinds(frames) == ["tool_started", "tool_failed"]
     failed_frame = next(f for f in frames if f.get("kind") == "tool_failed")
-    assert failed_frame["label"] == "PC 작업 확인이 필요해요"
+    assert failed_frame["label"] == "PC 작업을 하지 못했어요"
     assert _delta_text(frames) == window.PC_PRE_DISPATCH_WAIT_TEXT
     assert "PC가 응답하지 않습니다" not in _delta_text(frames)
     assert "PC가 켜져 있고" not in _delta_text(frames)
@@ -177,7 +177,7 @@ async def test_successful_tool_completes_with_complete_status(monkeypatch):
 
     frames = await _frames(monkeypatch, execute)
 
-    assert _progress_kinds(frames) == ["tool_started", "tool_completed"]
+    assert _progress_kinds(frames) == ["tool_started", "tool_completed", "answer_started"]
     assert _delta_text(frames) == "정상 PC 결과"
     done = _done(frames)
     assert done["turn_status"] == "complete"

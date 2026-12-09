@@ -36,16 +36,19 @@ def test_progress_projection_uses_closed_labels_and_never_renders_event_payloads
     assert 'frame.event === "orchestration_event"' in stream
     assert 'frame.event === "progress"' in stream
     assert 'recordProgressFrame?.(article, value)' in stream
-    assert 'value.type !== "progress"' in lifecycle
-    assert 'type: "progress", sequence: value.sequence, label: value.label' in lifecycle
+    # #stage-card (PR1, #7216 split): the closed progress projection and the
+    # stage catalogs moved from message-lifecycle.js to stage-timeline.js.
+    stage_timeline = sheets.stage_timeline()
+    assert 'value.type !== "progress"' in stage_timeline
+    assert 'type: "progress", kind: value.kind, sequence: value.sequence, label: value.label' in stage_timeline
     assert '"run_started"' in server
     assert '"pc_progress", "heartbeat"' in server
     assert 'const stage = stageForOrchestrationKind[kind];' in stream
     assert 'event.message' not in app
     assert 'event.message' not in stream
-    assert 'question_checked: Object.freeze' in lifecycle
-    assert 'tool_started: Object.freeze' in lifecycle
-    assert 'pc_work: Object.freeze' in lifecycle
+    assert 'question_checked: Object.freeze' in stage_timeline
+    assert 'tool_started: Object.freeze' in stage_timeline
+    assert 'pc_work: Object.freeze' in stage_timeline
 
 
 def test_thought_summary_is_collapsible_and_sensitive_content_is_projected():

@@ -238,9 +238,9 @@ def test_stream_on_carries_thought_as_its_own_frame_and_saves_the_clean_answer(m
 
     assert response.media_type == "application/x-ndjson"
     frames = allow._ndjson_frames(response.body)
-    assert [frame["type"] for frame in frames] == ["meta", "thought", "delta", "done"]
+    assert [frame["type"] for frame in frames] == ["meta", "thought", "progress", "delta", "done"]
     assert frames[1] == {"type": "thought", "text": "생각"}
-    assert frames[2] == {"type": "delta", "text": "답"}
+    assert frames[3] == {"type": "delta", "text": "답"}
     assert "생각" not in json.dumps(frames[-1], ensure_ascii=False)
 
 

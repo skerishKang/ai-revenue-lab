@@ -42,7 +42,7 @@ from padiem_ai_core.dispatch_preinstruction import (
 
 from .attachments import ImageAttachment
 from .harness_tool_rules import HARNESS_TOOL_RULES
-from .request_telemetry import emit_stage_event
+from .request_telemetry import current_product, emit_stage_event
 from .config import Settings
 from .model_policy import ModelPolicyError, current_request_tier_id, model_supports, resolve_request_model_policy
 from .task_modes import TaskMode, get_task_mode, task_mode_public_metadata
@@ -71,7 +71,29 @@ def _chat_product_identity_instruction() -> str:
 
 
 class B14ServiceTransport(Protocol):
-    async def post_json(self, url: str, payload: dict[str, Any]) -> tuple[int, bytes]: ...
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]: ...
+
+
+def _accepts_headers(post_json: Any) -> bool:
+    """True when a service transport can receive attribution headers.
+
+    Transports written before attribution forwarding keep their
+    two-argument shape and stay callable through the adapter.
+    """
+    import inspect
+
+    try:
+        parameters = list(inspect.signature(post_json).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "headers" for p in parameters) or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters
+    )
 
 
 def _native_model_parameter_contract_present() -> bool:
@@ -114,12 +136,23 @@ class _CoreTransportAdapter:
         before_dispatch: Callable[[], Awaitable[None]] | None = None,
     ):
         self._transport = transport
+        self._accepts_headers = _accepts_headers(getattr(transport, "post_json", None))
         self._before_dispatch = before_dispatch
 
-    async def post_json(self, url: str, payload: dict[str, Any]) -> B14TransportResponse:
+    async def post_json(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: Mapping[str, str] | None = None,
+    ) -> B14TransportResponse:
         if self._before_dispatch is not None:
             await self._before_dispatch()
-        status_code, body = await self._transport.post_json(url, payload)
+        if headers and self._accepts_headers:
+            status_code, body = await self._transport.post_json(
+                url, payload, headers=dict(headers)
+            )
+        else:
+            status_code, body = await self._transport.post_json(url, payload)
         if self._before_dispatch is not None and status_code == 504:
             # B66 keeps the bounded timeout category through Core's existing
             # timeout translation; no provider body is inspected or relayed.
@@ -623,8 +656,14 @@ class B14Client:
     def _config(
         self, timeout_seconds: float | None = None, *,
         max_response_bytes: int = MAX_B14_RESPONSE_BYTES,
+        product: str | None = None,
     ) -> B14ExecutionConfig:
         assert self.settings.b14_base_url is not None
+        # Fixed-string B14 ledger attribution: this client is the Chat
+        # server's B14 lane, so client_app is constant. The product is the
+        # calling surface — explicit argument first, then the surface the
+        # telemetry middleware derived from the matched route. Neither ever
+        # carries a user identifier or request content.
         return B14ExecutionConfig(
             base_url=self.settings.b14_base_url,
             timeout_seconds=(
@@ -633,14 +672,18 @@ class B14Client:
                 else timeout_seconds
             ),
             max_response_bytes=max_response_bytes,
+            client_app="padiem-chat",
+            product=product if product is not None else current_product(),
         )
 
     def _completion_config(
         self, *, max_response_bytes: int = MAX_CONFIGURED_B14_RESPONSE_BYTES,
+        product: str | None = None,
     ) -> B14ExecutionConfig:
         return self._config(
             self.settings.completed_timeout_seconds,
             max_response_bytes=max_response_bytes,
+            product=product,
         )
 
     def _completion_transport(
@@ -664,9 +707,11 @@ class B14Client:
     async def _stream_core(
         self,
         request: ExecutionRequest,
+        *,
+        product: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         core_client = B14StreamingClient(
-            self._config(),
+            self._config(product=product),
             transport=self.stream_transport or self.transport,
         )
         runtime = StreamingExecutionRuntime(
@@ -746,6 +791,7 @@ class B14Client:
         model: str,
         skill: TaskMode | None = None,
         additional_system_context: str | None = None,
+        product: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         """Yield a private text stream through the product-neutral Core runtime."""
 
@@ -785,7 +831,9 @@ class B14Client:
             dispatch_sample=self._dispatch_wall_clock(),
             tier_stream_fallback=True,
         )
-        inner_stream = self._stream_core(request)
+        inner_stream = self._stream_core(
+            request, **({"product": product} if product is not None else {})
+        )
         try:
             async for event in inner_stream:
                 yield event
@@ -803,6 +851,7 @@ class B14Client:
         additional_system_context: str | None = None,
         tools: tuple[ToolDefinition, ...] = (),
         tool_choice: Mapping[str, Any] | str | None = None,
+        product: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         """Compatibility entrypoint for B62's simple default UX.
 
@@ -861,7 +910,9 @@ class B14Client:
             tools=tools,
             tool_choice=tool_choice,
         )
-        inner_stream = self._stream_core(request)
+        inner_stream = self._stream_core(
+            request, **({"product": product} if product is not None else {})
+        )
         try:
             async for event in inner_stream:
                 yield event
@@ -884,6 +935,7 @@ class B14Client:
         completed_response_budget_bytes: int = MAX_CONFIGURED_B14_RESPONSE_BYTES,
         product_tier: str | None = None,
         product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
+        product: str | None = None,
     ) -> dict[str, Any]:
         request = _execution_request(
             messages,
@@ -900,6 +952,7 @@ class B14Client:
         core_client = B14ExecutionClient(
             self._completion_config(
                 max_response_bytes=completed_response_budget_bytes,
+                product=product,
             ),
             transport=self._completion_transport(before_dispatch=before_dispatch),
         )
@@ -941,6 +994,7 @@ class B14Client:
         model: str,
         attachment: ImageAttachment,
         additional_system_context: str | None,
+        product: str | None = None,
     ) -> dict[str, Any]:
         """Run the existing single-image product path through the shared Core facade."""
 
@@ -959,7 +1013,7 @@ class B14Client:
             dispatch_sample=self._dispatch_wall_clock(),
         )
         core_client = B14ExecutionClient(
-            self._completion_config(),
+            self._completion_config(product=product),
             transport=self._completion_transport(),
         )
         runtime = MultimodalExecutionRuntime(
@@ -1095,6 +1149,7 @@ class B14Client:
             # The B66 dialogue owns its product identity in ``dialogue_mode``;
             # the Padiem Chat brand must never become its second persona.
             product_identity=None,
+            product="b66",
             **kwargs,
         )
 
@@ -1173,6 +1228,7 @@ class B14Client:
             # Structured extraction is not a user persona: it carries no
             # product identity, only the trusted clock and its extraction ask.
             product_identity=None,
+            product="b66",
             **({"product_tier": product_tier} if product_tier is not None else {}),
             **native_kwargs,
         )
@@ -1183,6 +1239,7 @@ class B14Client:
         skill: TaskMode | None = None,
         additional_system_context: str | None = None,
         attachments: tuple[ImageAttachment, ...] = (),
+        product: str | None = None,
     ) -> dict[str, Any]:
         if len(attachments) > 1:
             raise ValueError("only one image attachment is supported")
@@ -1236,6 +1293,7 @@ class B14Client:
                 model=policy.model_id,
                 attachment=attachment,
                 additional_system_context=bounded_context,
+                product=product,
             )
 
         return await self._complete_text(
@@ -1244,4 +1302,5 @@ class B14Client:
             model=policy.model_id,
             additional_system_context=bounded_context,
             product_tier=_owner_product_tier(policy.profile),
+            product=product,
         )

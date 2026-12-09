@@ -165,6 +165,20 @@ def _correlation_header() -> dict[str, str]:
             item = identity.get(key)
             if isinstance(item, str) and item:
                 headers[header] = item
+        # Chat/Claw orchestration turns are executed here on the Chat
+        # server's behalf: stamp the fixed client attribution the B14
+        # ledger groups by. Turns without a Chat/Claw identity keep no
+        # stamp, and the apps_ai lanes keep their own (the loopback
+        # binding overwrites this header from its origin context).
+        if identity.get("product") in ("chat", "claw"):
+            try:
+                from app.local_runtime import _APPS_AI_CLIENT_APP
+
+                apps_ai_app = _APPS_AI_CLIENT_APP.get()
+            except Exception:
+                apps_ai_app = None
+            if apps_ai_app is None:
+                headers.setdefault("X-Padiem-Client-App", "padiem-chat")
     return headers
 
 
