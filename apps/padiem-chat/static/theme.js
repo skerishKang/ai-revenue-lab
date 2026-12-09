@@ -119,6 +119,29 @@
     syncGlassShellControl();
   }
 
+  /* #9646: background-motion choice. Persisted in this browser only, like
+   * the sidebar history choice; the OS reduced-motion setting still wins
+   * in updateGlassMotion and the shell layer regardless of this choice. */
+  var GLASS_BG_MOTION_KEY="padiem.chat.theme.backgroundMotion";
+  function readGlassBgMotionStored(){
+    try{return window.localStorage.getItem(GLASS_BG_MOTION_KEY)!=="off";}catch(e){return true;}
+  }
+  function glassBgMotionOn(){
+    var cur=document.documentElement.getAttribute("data-glass-bg-motion");
+    if(cur==="off") return false;
+    if(cur==="on") return true;
+    return readGlassBgMotionStored();
+  }
+  function applyGlassBgMotion(on,persist){
+    document.documentElement.setAttribute("data-glass-bg-motion",on?"on":"off");
+    if(document.body) document.body.setAttribute("data-glass-bg-motion",on?"on":"off");
+    if(persist){
+      try{window.localStorage.setItem(GLASS_BG_MOTION_KEY,on?"on":"off");}catch(e){}
+    }
+    syncGlassShellControl();
+    queueGlassMotion();
+  }
+
   function glassMode(){
     var shell=document.querySelector(".app-shell");
     if(!shell) return "home";
@@ -259,6 +282,31 @@
     speedRow.appendChild(val);
     control.appendChild(speedRow);
 
+    /* #9646: background-motion on/off switch under the speed bar. */
+    var motionRow=document.createElement("div");
+    motionRow.className="glass-speed-row";
+    var motionLabel=document.createElement("label");
+    motionLabel.className="glass-speed-label";
+    motionLabel.id="glassBgMotionLabel";
+    motionLabel.textContent=(window.__padiemLocale&&window.__padiemLocale.text("glass-bg-motion"))||"배경 움직임";
+    var motionToggle=document.createElement("button");
+    motionToggle.type="button";
+    motionToggle.className="settings-switch";
+    motionToggle.id="glassBgMotionToggle";
+    motionToggle.setAttribute("role","switch");
+    motionToggle.setAttribute("aria-checked",glassBgMotionOn()?"true":"false");
+    motionToggle.setAttribute("aria-labelledby","glassBgMotionLabel");
+    var motionTrack=document.createElement("span");
+    motionTrack.className="settings-switch-track";
+    motionTrack.setAttribute("aria-hidden","true");
+    motionToggle.appendChild(motionTrack);
+    motionToggle.addEventListener("click",function(){
+      applyGlassBgMotion(!glassBgMotionOn(),true);
+    });
+    motionRow.appendChild(motionLabel);
+    motionRow.appendChild(motionToggle);
+    control.appendChild(motionRow);
+
     anchor.parentNode.insertBefore(control,anchor.nextSibling);
     control.addEventListener("click",function(e){
       var btn=e.target.closest("[data-glass-mask-value]");
@@ -286,6 +334,8 @@
     var pct=getGlassSpeed();
     if(range && range.value!==String(pct)) range.value=String(pct);
     if(val) val.textContent=(pct/100).toFixed(1)+"\u00d7";
+    var motionToggle=control.querySelector("#glassBgMotionToggle");
+    if(motionToggle) motionToggle.setAttribute("aria-checked",glassBgMotionOn()?"true":"false");
   }
 
   function getSystemFallback(){
@@ -373,7 +423,7 @@
   }
 
   function noteGlassAnswerActivity(){
-    if(getCurrent()!=="padiem-glass"||prefersReducedMotion()) return;
+    if(getCurrent()!=="padiem-glass"||prefersReducedMotion()||!glassBgMotionOn()) return;
     glassAnswerLastActivity=currentGlassTime();
     queueGlassMotion();
   }
@@ -396,7 +446,7 @@
     if(getCurrent()!=="padiem-glass") return;
     var root=document.documentElement;
     var mode=syncGlassMode();
-    if(prefersReducedMotion()){
+    if(prefersReducedMotion()||!glassBgMotionOn()){
       root.style.setProperty("--glass-art-x","0px");
       root.style.setProperty("--glass-art-y","0px");
       root.style.setProperty("--glass-art-scale","1");
@@ -480,7 +530,7 @@
   }
 
   function updateGlassPointer(event){
-    if(getCurrent()!=="padiem-glass"||prefersReducedMotion()) return;
+    if(getCurrent()!=="padiem-glass"||prefersReducedMotion()||!glassBgMotionOn()) return;
     if(!glassHoverCapable()){
       resetGlassPointer();
       return;
@@ -565,6 +615,7 @@
       applyGlassVariant(getUrlGlassVariant()||getGlassVariant(),false);
       applyGlassMask(getUrlGlassMask()||getGlassMaskMode(),false);
       applyGlassSpeed(getUrlGlassSpeed()||getGlassSpeed(),false);
+      applyGlassBgMotion(glassBgMotionOn(),false);
     }
     if(!isValid(cur)){
       var url=getUrlTheme();
@@ -634,14 +685,17 @@
     applyGlassMask:applyGlassMask,
     getGlassSpeed:getGlassSpeed,
     applyGlassSpeed:applyGlassSpeed,
+    getGlassBgMotion:glassBgMotionOn,
+    applyGlassBgMotion:applyGlassBgMotion,
     /* Live driver readout for the shell layer: computed synchronously so the
      * shell loop stays correct even when this module's own rAF is starved
      * (occluded/headless/low-power rendering). */
     glassMotionDrivers:function(){
       var reading=syncGlassMode()==="reading";
+      var still=prefersReducedMotion()||!glassBgMotionOn();
       return {
-        pointer:prefersReducedMotion()?0:glassPointerReveal,
-        answer:reading?glassAnswerReveal(currentGlassTime()):0
+        pointer:still?0:glassPointerReveal,
+        answer:reading&&!still?glassAnswerReveal(currentGlassTime()):0
       };
     }
   };

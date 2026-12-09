@@ -25,6 +25,13 @@
     document.documentElement.setAttribute("data-glass-variant",glass);
     document.documentElement.setAttribute("data-glass-mask",mask);
     document.documentElement.setAttribute("data-glass-speed",String(speed));
+    /* #9646: the background-motion choice persists in this browser only;
+     * unavailable storage simply keeps the current (on) motion. */
+    var bgMotion="on";
+    try{
+      if(window.localStorage.getItem("padiem.chat.theme.backgroundMotion")==="off") bgMotion="off";
+    }catch(e){}
+    document.documentElement.setAttribute("data-glass-bg-motion",bgMotion);
     if(s==="padiem-glass"){
       if(!document.querySelector('link[data-padiem-glass-theme]')){
         var gl=document.createElement("link");

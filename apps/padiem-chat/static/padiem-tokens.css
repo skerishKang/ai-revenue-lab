@@ -2288,7 +2288,7 @@ html[data-theme="padiem-glass"] {
   /* #7811 C3: glass 브랜드/그리드 반복 값을 역할 토큰으로. 값은 기존 리터럴 그대로. */
   --glass-brand-ink: #17202a;
   --glass-brand-white: #ffffff;
-  --glass-brand-stop: 42px;
+  --glass-brand-stop: 44px;
   --glass-brand-avatar: 32px;
   --glass-brand-blur: blur(16px);
   /* #7811 C3: padiem-glass.css only; pure repeated paint/size roles. */

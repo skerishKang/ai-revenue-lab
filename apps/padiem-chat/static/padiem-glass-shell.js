@@ -44,6 +44,12 @@
     try{return Boolean(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);}catch(e){return false;}
   }
 
+  /* #9646: the user's background-motion choice freezes the shell the same
+   * way the OS reduced-motion setting does. */
+  function motionOff(){
+    try{return root().getAttribute("data-glass-bg-motion")==="off";}catch(e){return false;}
+  }
+
   function maskMode(){
     var m=root().getAttribute("data-glass-mask");
     return m==="on"||m==="off"?m:"auto";
@@ -260,9 +266,10 @@
     if(!ensureLayer()){schedule();return;}
     var v=variant();
     if(v!==lastVariant) layout();
-    var t=reducedMotion()?(maskMode()==="off"?0:1):target();
+    var still=reducedMotion()||motionOff();
+    var t=still?(maskMode()==="off"?0:1):target();
     var peeling=t<progress;
-    if(reducedMotion()){
+    if(still){
       progress=t;
     }else{
       /* frame-rate independent exponential approach: the source rates are
@@ -327,7 +334,7 @@
       new MutationObserver(function(){
         if(variant()!==lastVariant) layout();
         wake();
-      }).observe(root(),{attributes:true,attributeFilter:["data-theme","data-glass-variant","data-glass-mask","data-glass-speed"]});
+      }).observe(root(),{attributes:true,attributeFilter:["data-theme","data-glass-variant","data-glass-mask","data-glass-speed","data-glass-bg-motion"]});
     }
     window.addEventListener("pointermove",onPointer,{passive:true});
     window.addEventListener("resize",function(){layout();wake();},{passive:true});
@@ -337,7 +344,7 @@
     setInterval(function(){
       if(!isGlass()) return;
       if(!field&&ensureLayer()) layout();
-      var t=reducedMotion()?(maskMode()==="off"?0:1):target();
+      var t=(reducedMotion()||motionOff())?(maskMode()==="off"?0:1):target();
       if(progress===t) return;
       var now=performance.now();
       if(now-lastT<300) return; /* live rAF stream already stepping */
@@ -347,7 +354,7 @@
     /* Read-only QA/state handle (progress, target, mode). */
     window.__padiemGlassShell={
       progress:function(){return progress;},
-      target:function(){return reducedMotion()?(maskMode()==="off"?0:1):target();},
+      target:function(){return (reducedMotion()||motionOff())?(maskMode()==="off"?0:1):target();},
       mode:function(){return maskMode();},
       imageRect:function(){
         var rect=field&&field.getBoundingClientRect?field.getBoundingClientRect():null;

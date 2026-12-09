@@ -195,9 +195,11 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .composer .to
   border-color: var(--glass-control-edge-faint);
 }
 
-/* During generation, the cancel action occupies the send-control position as
- * a compact stop button instead of adding a second text-heavy control. */
-html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-stream-button:not([hidden]) + .send-button {
+/* #9646: during generation the stop action occupies the send-control
+ * position in every shell state and theme, instead of sitting beside send
+ * as a second control. The ID in this selector out-specifies the voice
+ * composer's send display rule. */
+#composerForm .cancel-stream-button:not([hidden]) + .send-button {
   display: none;
 }
 
@@ -218,10 +220,13 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-strea
   font-size: 0;
 }
 
-html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-stream-button::before {
-  content: "■";
-  font-size: 12px;
-  line-height: 1;
+.cancel-stream-button::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: currentColor;
 }
 
 html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] .cancel-stream-button:hover:not(:disabled) {
