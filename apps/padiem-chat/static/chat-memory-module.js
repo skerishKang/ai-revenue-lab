@@ -453,6 +453,10 @@
         // surface only); the settings dialog itself gates when it is seen.
         const show = deps.authState.authenticated === true;
         clawApprovedMemory.hidden = !show;
+        // #9601: hide the settings wrapper with the panel, so a guest sees
+        // no empty padded band between the memory and BYOK sections.
+        const wrapper = clawApprovedMemory.closest?.(".settings-section");
+        if (wrapper) wrapper.hidden = !show;
         if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;
         if (show) loadApprovedMemoryList();
       }
