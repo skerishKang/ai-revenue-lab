@@ -39,6 +39,17 @@ const reader = () => new Request("https://chat.padiem.net/api/conversations", {
   headers: { cookie: "padiem_session=abc", "cf-connecting-ip": "203.0.113.9" },
 });
 
+// #9705: a refused connection is retried inside a 35s budget. Tests drive
+// that budget with a fake clock so the wait never really happens.
+function fakeRetryClock() {
+  const state = { t: 0, delays: [] };
+  return {
+    state,
+    now: () => state.t,
+    sleep: async (ms) => { state.delays.push(ms); state.t += ms; },
+  };
+}
+
 test("normal GET proxies to the tunnel origin and answers with the reviewed header set", async () => {
   const upstream = new Response("{\"conversations\":[]}", {
     status: 200,
@@ -136,7 +147,8 @@ test("com2 down: reads fall back to the Python Worker in service mode", async ()
   const fallbackResponse = new Response("python", { status: 200 });
   const chatWorker = { calls: 0, async fetch(request) { this.calls += 1; return fallbackResponse; } };
   const fetchImpl = recordingFetch(() => { throw new Error("connect failed"); });
-  const handle = createFront({ fetchImpl });
+  const clock = fakeRetryClock();
+  const handle = createFront({ fetchImpl, now: clock.now, sleep: clock.sleep });
   const response = await handle(reader(), baseEnv({ FALLBACK_MODE: "service", CHAT_WORKER: chatWorker }));
   assert.equal(await response.text(), "python");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
@@ -145,7 +157,8 @@ test("com2 down: reads fall back to the Python Worker in service mode", async ()
 
 test("com2 down: reads get the maintenance page in static mode", async () => {
   const fetchImpl = recordingFetch(() => { throw new Error("connect failed"); });
-  const handle = createFront({ fetchImpl });
+  const clock = fakeRetryClock();
+  const handle = createFront({ fetchImpl, now: clock.now, sleep: clock.sleep });
   const response = await handle(reader(), baseEnv({ FALLBACK_MODE: "static" }));
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("retry-after"), "120");
@@ -222,14 +235,16 @@ test("writes before canonical may fall back; after canonical they never reach Py
   const chatWorker = { calls: 0, async fetch() { this.calls += 1; return new Response("python"); } };
   const downFetch = () => { throw new Error("connect failed"); };
 
-  const preCanonical = createFront({ fetchImpl: recordingFetch(downFetch) });
+  const preClock = fakeRetryClock();
+  const preCanonical = createFront({ fetchImpl: recordingFetch(downFetch), now: preClock.now, sleep: preClock.sleep });
   const pre = await preCanonical(writeRequest(), baseEnv({
     FALLBACK_MODE: "service", COM2_CANONICAL: "off", CHAT_WORKER: chatWorker,
   }));
   assert.equal(pre.status, 200);
   assert.equal(chatWorker.calls, 1);
 
-  const postCanonical = createFront({ fetchImpl: recordingFetch(downFetch) });
+  const postClock = fakeRetryClock();
+  const postCanonical = createFront({ fetchImpl: recordingFetch(downFetch), now: postClock.now, sleep: postClock.sleep });
   const post = await postCanonical(writeRequest(), baseEnv({
     FALLBACK_MODE: "service", COM2_CANONICAL: "writes", CHAT_WORKER: chatWorker,
   }));
