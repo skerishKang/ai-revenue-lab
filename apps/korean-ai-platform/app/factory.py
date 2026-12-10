@@ -153,6 +153,9 @@ def create_app() -> Starlette:
     from app.pilot.scout_draft_routes import router as scout_draft_router
     # #9622: capture 대화만 제공하고 칸 제안은 사용자 검토 뒤 호출자가 적용한다.
     from app.pilot.lovetree_assistant_routes import router as lovetree_assistant_router
+    # #9698: 러브트리 사용자 글 번역 창구. 등급 한도는 호출자가 지키고
+    # B14는 전체 물리 보호 상한만 지킨다.
+    from app.pilot.translate_routes import router as translate_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -168,6 +171,7 @@ def create_app() -> Starlette:
         *scan_read_router.routes,
         *scout_draft_router.routes,
         *lovetree_assistant_router.routes,
+        *translate_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,
