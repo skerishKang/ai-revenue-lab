@@ -1,5 +1,5 @@
 #!/bin/bash
-# Entry run by the Windows Scheduled Task (SYSTEM, AtStartup) inside WSL.
+# Entry run by systemd at boot via multi-user.target (padiem-boot-recovery.service) inside WSL.
 # Waits for systemd, then runs the boot self-check. Never restarts anything.
 #
 # 261105: "is-system-running --wait" can block past the unit's own

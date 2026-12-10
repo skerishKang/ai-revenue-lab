@@ -58,11 +58,13 @@ printf '%s' "${FAKE_CURL_BODY:-}"
             "FAKE_CURL_EXIT": "0",
         }
 
-    def _run(self, body: str = "", curl_exit: int = 0) -> subprocess.CompletedProcess[str]:
+    def _run(self, body: str = "", curl_exit: int = 0,
+             env_extra: dict | None = None) -> subprocess.CompletedProcess[str]:
         env = {
             **self.env,
             "FAKE_CURL_BODY": body,
             "FAKE_CURL_EXIT": str(curl_exit),
+            **(env_extra or {}),
         }
         return subprocess.run(
             [BASH_BIN, str(SCRIPT)],
@@ -101,6 +103,26 @@ printf '%s' "${FAKE_CURL_BODY:-}"
             result.stdout.strip(),
             "MESH_QUEUE_HEALTH=OK pending_unclaimed=2 pending_claimed=3 received=4",
         )
+
+    def test_python_failure_is_script_error_not_unparsed(self) -> None:
+        fake_python = self.fake_bin / "python3"
+        fake_python.write_text(
+            "#!/usr/bin/env bash\nprintf 'boom\\n' >&2\nexit 3\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        fake_python.chmod(0o755)
+        result = self._run('{"ok":true}')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.strip(), "MESH_QUEUE_HEALTH=SCRIPT_ERROR rc=3")
+
+    def test_temp_creation_failure_is_script_error(self) -> None:
+        result = self._run(
+            '{"ok":true}',
+            env_extra={"TMPDIR": "/nonexistent-mesh-queue-tmp-dir"},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertRegex(result.stdout.strip(), r"^MESH_QUEUE_HEALTH=SCRIPT_ERROR rc=\d+$")
 
 
 if __name__ == "__main__":

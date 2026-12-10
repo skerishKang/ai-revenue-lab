@@ -8,7 +8,9 @@ on that loopback and keep a quiet lane from reading as a lost counter.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import unittest
 from pathlib import Path
@@ -69,6 +71,91 @@ class TestAQuietLaneIsNotALostCounter(unittest.TestCase):
     def test_the_watch_reads_the_line_the_executor_prints(self):
         self.assertIn('print("oracle-mesh-executor poll idle", flush=True)',
                       EXECUTOR.read_text(encoding="utf-8"))
+
+
+class TestUnknownRenotify(unittest.TestCase):
+    def setUp(self):
+        self.module = _load()
+
+    def _sequence(self, runs=42):
+        from datetime import datetime, timedelta, timezone
+
+        start = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        previous = None
+        fires = []
+        for index in range(runs):
+            now = start + timedelta(minutes=10 * index)
+            fire, tracking = self.module.notification_decision("unknown", previous, now=now)
+            fires.append(fire)
+            previous = {"state": "unknown", **tracking}
+        return fires
+
+    def test_sixth_unknown_run_renotifies(self):
+        fires = self._sequence()
+        self.assertTrue(fires[0])   # first unknown: the state change itself
+        self.assertTrue(fires[5])   # sixth consecutive unknown run
+
+    def test_runs_7_to_35_stay_silent(self):
+        fires = self._sequence()
+        self.assertFalse(any(fires[6:35]))
+
+    def test_six_hours_after_the_renotify_it_notifies_again(self):
+        fires = self._sequence()
+        self.assertFalse(any(fires[6:41]))
+        self.assertTrue(fires[41])  # run 42: six hours after run 6
+
+    def test_status_change_still_notifies_immediately(self):
+        module = self.module
+        self.assertTrue(module.should_notify("stall", {"state": "ok"}))
+        self.assertTrue(module.should_notify("ok", {"state": "stall"}))
+        self.assertFalse(module.should_notify("ok", {"state": "ok"}))
+        self.assertTrue(module.should_notify("unknown", {"state": "ok"}))
+
+    def test_streak_resets_when_the_state_recovers(self):
+        from datetime import datetime, timedelta, timezone
+
+        module = self.module
+        start = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        previous = None
+        for index in range(3):
+            _fire, tracking = module.notification_decision(
+                "unknown", previous, now=start + timedelta(minutes=10 * index))
+            previous = {"state": "unknown", **tracking}
+        fire, tracking = module.notification_decision(
+            "ok", previous, now=start + timedelta(minutes=30))
+        self.assertTrue(fire)
+        self.assertEqual(tracking["unknown_streak"], 0)
+        fire, tracking = module.notification_decision(
+            "unknown", {"state": "ok", **tracking}, now=start + timedelta(minutes=40))
+        self.assertTrue(fire)
+        self.assertEqual(tracking["unknown_streak"], 1)
+
+
+class TestChatHealthLoopbackWarning(unittest.TestCase):
+    def setUp(self):
+        self.module = _load()
+
+    def test_loopback_urls_need_no_warning(self):
+        self.assertIsNone(self.module.chat_health_url_warning("http://127.0.0.1:8798/health"))
+        self.assertIsNone(self.module.chat_health_url_warning("http://localhost:8798/health"))
+        self.assertIsNone(self.module.chat_health_url_warning("http://[::1]:8798/health"))
+
+    def test_non_loopback_urls_warn(self):
+        self.assertIsNotNone(self.module.chat_health_url_warning("https://example.com/health"))
+        self.assertIsNotNone(self.module.chat_health_url_warning("http://192.168.1.20:8798/health"))
+        self.assertIsNotNone(self.module.chat_health_url_warning("not-a-url"))
+
+    def test_run_prints_the_warning_only_for_non_loopback(self):
+        module = self.module
+        with patch.object(module, "read_properties", return_value={}),                 patch.object(module, "read_journal", return_value=""),                 patch.object(module, "read_health", return_value=200),                 patch.object(module, "_notify", return_value="sent"),                 patch.object(module, "_previous", return_value={"state": "ok"}),                 patch.object(module, "_remember", return_value=None):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                module.run(health_url="https://example.com/health")
+            self.assertIn("HOST_WATCH_WARN", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                module.run(health_url="http://127.0.0.1:8798/health")
+            self.assertNotIn("HOST_WATCH_WARN", out.getvalue())
 
 
 if __name__ == "__main__":
