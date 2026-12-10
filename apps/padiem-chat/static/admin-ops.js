@@ -16,11 +16,13 @@
   if (THEMES.includes(asked)) {
     document.documentElement.setAttribute("data-theme", asked);
   }
+  // #9554: 상태 이름 "새"만으로는 신선함인지 미처리인지 알 수 없어
+  // 아직 손대지 않은 의견이라는 뜻을 문구에 함께 넣는다.
   const STATUS_LABELS = Object.freeze({
-    new: "새", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
+    new: "새 의견(미처리)", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
   });
   const FILTERS = Object.freeze([
-    ["all", "전체"], ["new", "새"], ["reviewing", "고치는 중"],
+    ["all", "전체"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
     ["fixed", "고침"], ["deferred", "나중에"],
   ]);
   // #7690 후속: 받은함은 Chat 의견과 사이트 의견을 함께 본다. 사이트 이름은
@@ -584,6 +586,9 @@
       button.type = "button";
       button.dataset.filter = value;
       button.setAttribute("aria-pressed", value === state.filter ? "true" : "false");
+      if (value === "new") {
+        button.title = "아직 아무도 손대지 않은 의견만 봅니다.";
+      }
       button.addEventListener("click", () => {
         if (state.filter === value) return;
         state.filter = value;
@@ -926,15 +931,20 @@
     wireInbox();
     wireMembers();
     selectTab("inbox");
+    // #9554: 탭 클릭은 창을 옮기지 않는다. history.replaceState 는 해시만
+    // 바꾸고 스크롤을 일으키지 않으며 hashchange 도 내지 않으므로(선택은
+    // selectTab 이 이미 맡았다), 새로고침·링크 공유에도 같은 탭이 열린다.
     $("opsTabInbox").addEventListener("click", () => {
       selectTab("inbox");
-      if (location.hash !== INBOX_HASH) location.hash = INBOX_HASH;
-      $("opsCenterPanel").scrollIntoView({ block: "start" });
+      if (location.hash !== INBOX_HASH) {
+        history.replaceState(null, "", INBOX_HASH);
+      }
     });
     $("opsTabMembers").addEventListener("click", () => {
       selectTab("members");
-      if (location.hash !== MEMBERS_HASH) location.hash = MEMBERS_HASH;
-      $("opsCenterPanel").scrollIntoView({ block: "start" });
+      if (location.hash !== MEMBERS_HASH) {
+        history.replaceState(null, "", MEMBERS_HASH);
+      }
     });
     for (const [key, tabId, , hash] of [
       ["journal", "opsTabJournal", "", JOURNAL_HASH],
@@ -945,8 +955,9 @@
       if (!tab) continue;
       tab.addEventListener("click", () => {
         selectTab(key);
-        if (location.hash !== hash) location.hash = hash;
-        $("opsCenterPanel").scrollIntoView({ block: "start" });
+        if (location.hash !== hash) {
+          history.replaceState(null, "", hash);
+        }
       });
     }
   }
