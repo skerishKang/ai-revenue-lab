@@ -2,6 +2,11 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const THEMES = ["light", "dark", "cinematic", "padiem-home", "padiem-glass"];
+  const asked = new URLSearchParams(location.search).get("theme");
+  if (THEMES.includes(asked)) {
+    document.documentElement.setAttribute("data-theme", asked);
+  }
   const B66_ADMIN_ORIGIN = String(
     (window.PADIEM_ADMIN_CONFIG || {}).b66AdminOrigin || ""
   ).replace(/\/+$/, "");

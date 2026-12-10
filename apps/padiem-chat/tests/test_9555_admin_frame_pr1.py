@@ -105,8 +105,10 @@ def test_frame_sheet_owns_the_type_and_control_sizes_without_new_colors():
     assert declaration(inputs[0], "font-size") == "15px"
 
 
+
+
 # ── PR-1: 제품 관리 페이지 3종(Chat·Claw·B66) 공통 틀 ────────────────────
-from html.parser import HTMLParser
+# 구조 단언은 브라우저 DOM에서만 한다(정적 원문 문자열 단언을 늘리지 않는다).
 from pathlib import Path
 
 _STATIC = Path(__file__).resolve().parents[1] / "static"
@@ -121,113 +123,7 @@ PRODUCT_NAV_HREFS = (
 )
 
 
-class _ProductPageParser(HTMLParser):
-    """DOM 구조만 읽는다: 메뉴 라벨·그룹·제목·경로·설명과 금지 요소 유무."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.in_nav = False
-        self.nav_labels = []
-        self.nav_hrefs = []
-        self.groups = []
-        self.h1_texts = []
-        self.breadcrumb = ""
-        self.descs = []
-        self.has_header_band = False
-        self.has_role_badge = False
-        self.has_role_caption = False
-        self.service_home_count = 0
-        self._capture = None
-        self._buffer = []
-        self._href = None
-
-    def handle_starttag(self, tag, attrs):
-        attr = dict(attrs)
-        classes = (attr.get("class") or "").split()
-        if tag == "nav" and "side-nav" in classes:
-            self.in_nav = True
-        if "header" in classes and tag == "header":
-            self.has_header_band = True
-        if attr.get("id") == "roleBadge":
-            self.has_role_badge = True
-        if attr.get("id") == "roleCaption":
-            self.has_role_caption = True
-        if tag == "h1":
-            self._capture = "h1"
-            self._buffer = []
-        elif self.in_nav and tag == "p" and "nav-group-title" in classes:
-            self._capture = "group"
-            self._buffer = []
-        elif tag == "a" and "nav-link" in classes:
-            self._href = attr.get("href")
-            self._capture = "nav" if self.in_nav else "side"
-            self._buffer = []
-        elif tag == "strong" and "data-frame-title" in attr:
-            self._capture = "crumb"
-            self._buffer = []
-        elif tag == "p" and "data-frame-desc" in attr:
-            self._capture = "desc"
-            self._buffer = []
-
-    def handle_data(self, data):
-        if self._capture:
-            self._buffer.append(data)
-
-    def handle_endtag(self, tag):
-        if tag == "nav":
-            self.in_nav = False
-        if self._capture == "h1" and tag == "h1":
-            self.h1_texts.append("".join(self._buffer).strip())
-            self._capture = None
-        elif self._capture == "group" and tag == "p":
-            self.groups.append("".join(self._buffer).strip())
-            self._capture = None
-        elif self._capture in {"nav", "side"} and tag == "a":
-            label = "".join(self._buffer).strip()
-            if self._capture == "nav":
-                self.nav_labels.append(label)
-                self.nav_hrefs.append(self._href)
-            if label == "서비스 홈":
-                self.service_home_count += 1
-            self._capture = None
-            self._href = None
-        elif self._capture == "crumb" and tag == "strong":
-            self.breadcrumb = "".join(self._buffer).strip()
-            self._capture = None
-        elif self._capture == "desc" and tag == "p":
-            self.descs.append("".join(self._buffer).strip())
-            self._capture = None
-
-
-def _parse_product_page(product: str) -> _ProductPageParser:
-    parser = _ProductPageParser()
-    parser.feed((_STATIC / "admin" / f"{product}.html").read_text(encoding="utf-8"))
-    return parser
-
-
 def test_product_pages_share_the_hub_menu_and_frame_header():
-    for product, (title, desc) in PRODUCT_PAGES.items():
-        page = _parse_product_page(product)
-        assert tuple(page.nav_labels) == NAV_LABELS, product
-        assert tuple(page.nav_hrefs) == PRODUCT_NAV_HREFS, product
-        assert page.groups == ["관리자 화면", "모델·키"], product
-        assert page.service_home_count == 1, product
-        assert page.has_header_band is False, product
-        assert page.h1_texts == [title], product
-        assert page.breadcrumb == title, product
-        assert page.descs == [desc], product
-        # 권한 표시는 왼쪽 아래 한 곳만 남는다(옛 머리띠 pill 없음).
-        assert page.has_role_caption is True, product
-        assert page.has_role_badge is False, product
-        html = (_STATIC / "admin" / f"{product}.html").read_text(encoding="utf-8")
-        assert "./admin-frame.css" in html or "/admin-frame.css" in html, product
-        assert "/admin-view-only.js" in html, product
-        # 링크 대상은 그대로: 거절 안의 이동 두 개와 메뉴가 산다.
-        assert 'href="/"' in html and 'href="/admin"' in html, product
-        assert f'data-product="{product}"' in html, product
-
-
-def test_product_pages_have_no_horizontal_overflow_at_390():
     import functools
     import http.server
     import json as _json
@@ -247,10 +143,32 @@ def test_product_pages_have_no_horizontal_overflow_at_390():
         "capabilities": {"chat_admin": True, "claw_admin": True,
                          "b66_platform_admin": True, "b66_customer_admin": True},
     }
+    snapshot_js = """() => {
+      const text = (el) => (el ? el.textContent.trim() : "");
+      const navLinks = [...document.querySelectorAll(".side-nav .nav-link")];
+      return {
+        labels: navLinks.map(text),
+        hrefs: navLinks.map((a) => a.getAttribute("href")),
+        groups: [...document.querySelectorAll(".nav-group-title")].map(text),
+        serviceHome: [...document.querySelectorAll("a.nav-link")]
+          .filter((a) => text(a) === "서비스 홈").length,
+        h1: [...document.querySelectorAll("h1")].map(text),
+        crumb: text(document.querySelector("strong[data-frame-title]")),
+        desc: text(document.querySelector("[data-frame-desc]")),
+        headerBand: !!document.querySelector("header.header"),
+        roleCaption: !!document.getElementById("roleCaption"),
+        roleBadge: !!document.getElementById("roleBadge"),
+        gateHrefs: [...document.querySelectorAll(".gate-panel a")]
+          .map((a) => a.getAttribute("href")),
+        frameCss: [...document.styleSheets]
+          .some((sheet) => (sheet.href || "").includes("admin-frame.css")),
+        viewOnlyScript: !!document.querySelector('script[src*="admin-view-only"]'),
+      };
+    }"""
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            for product in PRODUCT_PAGES:
+            for product, (title, desc) in PRODUCT_PAGES.items():
                 page = browser.new_page(viewport={"width": 390, "height": 900})
                 page.route(
                     "**/api/admin/session",
@@ -267,6 +185,22 @@ def test_product_pages_have_no_horizontal_overflow_at_390():
                 page.goto(f"http://127.0.0.1:{port}/admin/{product}.html",
                           wait_until="networkidle")
                 page.wait_for_selector("#productContent:not([hidden])", timeout=8000)
+                seen = page.evaluate(snapshot_js)
+                assert tuple(seen["labels"]) == NAV_LABELS, product
+                assert tuple(seen["hrefs"]) == PRODUCT_NAV_HREFS, product
+                assert seen["groups"] == ["관리자 화면", "모델·키"], product
+                assert seen["serviceHome"] == 1, product
+                assert seen["headerBand"] is False, product
+                assert seen["h1"] == [title], product
+                assert seen["crumb"] == title, product
+                assert seen["desc"] == desc, product
+                # 권한 표시는 왼쪽 아래 한 곳만 남는다(옛 머리띠 pill 없음).
+                assert seen["roleCaption"] is True, product
+                assert seen["roleBadge"] is False, product
+                assert seen["frameCss"] is True, product
+                assert seen["viewOnlyScript"] is True, product
+                # 링크 대상은 그대로: 거절 안의 이동 두 개가 산다.
+                assert seen["gateHrefs"] == ["/", "/admin"], product
                 overflow = page.evaluate(
                     "document.documentElement.scrollWidth - document.documentElement.clientWidth")
                 assert overflow <= 0, (product, overflow)
@@ -274,6 +208,125 @@ def test_product_pages_have_no_horizontal_overflow_at_390():
                 box = first_link.bounding_box()
                 assert box is not None and box["x"] < 390, product
                 page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+# ── PR-1 덧붙임 B: 제품 페이지 5테마 적용(허브와 같은 메커니즘) ─────────────
+# 본문 글자 대비 4.5 이상 + 바탕이 허브 바탕색을 따른다(브라우저 계산값).
+THEME_NAMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
+BODY_TEXT_SELECTORS = (
+    "h1", "[data-frame-desc]", ".page-breadcrumb", ".panel h2",
+    ".product-links a strong", ".product-links a small",
+    ".caption-note", ".tiny-status", "#accessNotice",
+)
+CONTRAST_JS = """(sels) => {
+  const parse = (s) => {
+    const m = s.match(/[\\d.]+/g).map(Number);
+    return [m[0], m[1], m[2], m.length > 3 ? m[3] : 1];
+  };
+  const over = (f, b) => [f[0]*f[3]+b[0]*(1-f[3]), f[1]*f[3]+b[1]*(1-f[3]), f[2]*f[3]+b[2]*(1-f[3]), 1];
+  const effBg = (el) => {
+    const layers = [];
+    let node = el;
+    while (node) {
+      const bg = parse(getComputedStyle(node).backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] === 1) break;
+      node = node.parentElement;
+    }
+    let acc = layers[layers.length - 1];
+    for (let i = layers.length - 2; i >= 0; i--) acc = over(layers[i], acc);
+    return acc;
+  };
+  const lum = (c) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); };
+    return 0.2126*f(c[0]) + 0.7152*f(c[1]) + 0.0722*f(c[2]);
+  };
+  const ratios = {};
+  for (const s of sels) {
+    const el = document.querySelector(s);
+    if (!el) { ratios[s] = null; continue; }
+    const bg = effBg(el);
+    const fg = over(parse(getComputedStyle(el).color), bg);
+    const lf = lum(fg), lb = lum(bg);
+    ratios[s] = Math.round(((Math.max(lf, lb) + 0.05) / (Math.min(lf, lb) + 0.05)) * 100) / 100;
+  }
+  return {
+    attr: document.documentElement.getAttribute("data-theme"),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    ratios,
+  };
+}"""
+
+
+def test_product_pages_follow_all_five_themes_like_the_hub():
+    import functools
+    import http.server
+    import json as _json
+    import threading
+
+    import pytest as _pytest
+
+    _pytest.importorskip("playwright")
+    from playwright.sync_api import sync_playwright
+
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(_STATIC))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = {
+        "authenticated": True, "role": "SUPER_ADMIN",
+        "capabilities": {"chat_admin": True, "claw_admin": True,
+                         "b66_platform_admin": True, "b66_customer_admin": True},
+    }
+
+    def open_page(browser, path):
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.route(
+            "**/api/admin/**",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json", body='{"ok":true}'),
+        )
+        page.route(
+            "**/api/admin/session",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=_json.dumps(session)),
+        )
+        page.route(
+            "**/admin-config.js",
+            lambda route: route.fulfill(
+                status=200, content_type="application/javascript",
+                body='window.PADIEM_ADMIN_CONFIG={b66AdminOrigin:"https://b66.example.test"};'),
+        )
+        page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
+        return page
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            hub_bg = {}
+            for theme in THEME_NAMES:
+                page = open_page(browser, f"/admin.html?theme={theme}")
+                page.wait_for_timeout(300)
+                seen = page.evaluate(CONTRAST_JS, [])
+                assert seen["attr"] == theme, theme
+                hub_bg[theme] = seen["bodyBg"]
+                page.close()
+            for product in PRODUCT_PAGES:
+                for theme in THEME_NAMES:
+                    page = open_page(browser, f"/admin/{product}.html?theme={theme}")
+                    page.wait_for_selector("#productContent:not([hidden])", timeout=8000)
+                    seen = page.evaluate(CONTRAST_JS, list(BODY_TEXT_SELECTORS))
+                    assert seen["attr"] == theme, (product, theme)
+                    # 바탕 추종: 본문 바탕색이 같은 테마의 허브 바탕색과 같다.
+                    assert seen["bodyBg"] == hub_bg[theme], (product, theme, seen["bodyBg"])
+                    for selector, ratio in seen["ratios"].items():
+                        assert ratio is not None, (product, theme, selector)
+                        assert ratio >= 4.5, (product, theme, selector, ratio)
+                    page.close()
             browser.close()
     finally:
         server.shutdown()

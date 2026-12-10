@@ -28,7 +28,6 @@
 .notice.error{border-color:var(--admin-notice-error-edge);background:var(--admin-notice-error-bg);color:var(--admin-notice-error-text)}
 .product-links{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
 .product-link{position:relative;display:grid;align-content:start;gap:8px;min-height:150px;border:var(--admin-product-link-edge);border-radius:var(--radius-md, 16px);padding:19px 20px;background:var(--admin-product-link-bg);color:var(--ink)}
-.admin-product .caption-note{text-align:left}
 .product-link:hover,.product-link:focus-visible{border-color:var(--admin-product-link-hover-edge);background:var(--admin-product-link-hover-bg)}
 .product-link strong{font-size:15px;font-weight:750}
 .product-link small{color:var(--admin-product-link-description-text);font-size:13px;line-height:1.6}
