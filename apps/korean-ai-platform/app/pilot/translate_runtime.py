@@ -28,7 +28,7 @@ from .translate import (
     TranslateModelUnavailable,
     validate_model_translation,
 )
-from .user_tier import USER_TIER_MEMBER
+from .user_tier import USER_TIER_FREE
 
 logger = logging.getLogger("korean-ai-platform.pilot.translate")
 
@@ -79,7 +79,7 @@ class D1TranslateStore:
     async def record(self, *, content_type: str, source_lang: str | None,
                      detected_lang: str | None, target_lang: str, status: str,
                      rank: int | None, elapsed_ms: int, source_chars: int,
-                     translated_chars: int, tier: str = USER_TIER_MEMBER):
+                     translated_chars: int, tier: str = USER_TIER_FREE):
         statement = self._binding().prepare(
             "INSERT INTO translate_calls "
             "(app_id,content_type,source_lang,detected_lang,target_lang,status,rank,"

@@ -53,11 +53,14 @@ GOOD = {
 }
 AUTH = {"x-padiem-app-id": "lovetree", "x-padiem-app-key": FAKE_SECRET}
 PATH = "/api/pilot/v1/tasks/translate"
-UNLIMITED = ("beta", "ai_customer", "admin")
-# Every way a caller can fail to name a known grade: each is a member.
-MEMBER_FORMS = [
+OTHER_TIERS = ("plus", "pro", "max", "admin")
+# Every way a caller can fail to name a known grade: each is free.
+FREE_FORMS = [
     pytest.param({}, id="absent"),
-    pytest.param({"user_tier": "member"}, id="member"),
+    pytest.param({"user_tier": "free"}, id="free"),
+    pytest.param({"user_tier": "member"}, id="old-member"),
+    pytest.param({"user_tier": "beta"}, id="old-beta"),
+    pytest.param({"user_tier": "ai_customer"}, id="old-ai-customer"),
     pytest.param({"user_tier": None}, id="null"),
     pytest.param({"user_tier": ""}, id="empty"),
     pytest.param({"user_tier": "ADMIN"}, id="wrong-case"),
@@ -109,8 +112,8 @@ async def _statuses(service, count, **changes):
 # --- the grade vocabulary -------------------------------------------------
 
 
-def test_the_four_agreed_grades_and_nothing_else():
-    assert USER_TIERS == ("member", "beta", "ai_customer", "admin")
+def test_the_five_agreed_grades_and_nothing_else():
+    assert USER_TIERS == ("free", "plus", "pro", "max", "admin")
 
 
 @pytest.mark.parametrize("tier", USER_TIERS)
@@ -118,14 +121,14 @@ def test_a_known_grade_is_kept(tier):
     assert normalize_user_tier(tier) == tier
 
 
-@pytest.mark.parametrize("changes", [p for p in MEMBER_FORMS if p.values[0]])
-def test_an_unknown_grade_is_a_member(changes):
-    assert normalize_user_tier(changes["user_tier"]) == "member"
+@pytest.mark.parametrize("changes", [p for p in FREE_FORMS if p.values[0]])
+def test_an_unknown_grade_is_free(changes):
+    assert normalize_user_tier(changes["user_tier"]) == "free"
 
 
-def test_only_a_member_is_judged_against_the_daily_count():
-    assert daily_limit_applies("member") is True
-    assert [daily_limit_applies(tier) for tier in UNLIMITED] == [False, False, False]
+def test_only_free_is_judged_against_the_daily_count():
+    assert daily_limit_applies("free") is True
+    assert [daily_limit_applies(tier) for tier in OTHER_TIERS] == [False, False, False, False]
     assert daily_limit_applies("vip") is True
     assert daily_limit_applies(None) is True
 
@@ -140,9 +143,9 @@ def test_validation_keeps_each_grade_and_is_idempotent(tier):
     assert validate_translate_input(first) == first
 
 
-@pytest.mark.parametrize("changes", MEMBER_FORMS)
-def test_a_missing_or_wrong_grade_validates_as_member(changes):
-    assert validate_translate_input(req(**changes))["user_tier"] == "member"
+@pytest.mark.parametrize("changes", FREE_FORMS)
+def test_a_missing_or_wrong_grade_validates_as_free(changes):
+    assert validate_translate_input(req(**changes))["user_tier"] == "free"
 
 
 def test_a_wrong_grade_does_not_hide_other_request_problems():
@@ -157,7 +160,7 @@ def test_a_wrong_grade_does_not_hide_other_request_problems():
 # TRANSLATE_DAILY_LIMIT is the whole app's count and protects the provider. Lovetree
 # keeps the per-member limit and the unlimited groups; this window only records the grade.
 
-ALL_FORMS = MEMBER_FORMS + [pytest.param({"user_tier": tier}, id=tier) for tier in UNLIMITED]
+ALL_FORMS = FREE_FORMS + [pytest.param({"user_tier": tier}, id=tier) for tier in OTHER_TIERS]
 
 
 @pytest.mark.parametrize("changes", ALL_FORMS)
@@ -172,8 +175,8 @@ def test_every_grades_21st_request_meets_the_app_wide_count(changes):
     assert ledger.rows[-1]["status"] == "limited" and ledger.rows[-1]["tier"] == expected
 
 
-@pytest.mark.parametrize("tier", UNLIMITED)
-def test_the_other_three_grades_are_limited_by_the_app_wide_count_too(tier):
+@pytest.mark.parametrize("tier", OTHER_TIERS)
+def test_the_other_grades_are_limited_by_the_app_wide_count_too(tier):
     service, fake, ledger = make_service(daily_limit=20)
     statuses = bounded(_statuses(service, 25, user_tier=tier))
     assert statuses == ["ok"] * 20 + ["limited"] * 5
@@ -186,7 +189,7 @@ def test_every_grade_draws_from_one_app_wide_count():
     service, fake, ledger = make_service(daily_limit=20)
 
     async def scenario():
-        for tier, count in (("beta", 8), ("ai_customer", 7), ("admin", 5)):
+        for tier, count in (("plus", 8), ("pro", 7), ("max", 5)):
             assert await _statuses(service, count, user_tier=tier) == ["ok"] * count
         out = {}
         for tier in USER_TIERS:
@@ -226,7 +229,7 @@ def test_d1_rows_carry_the_grade_and_every_grade_uses_the_shared_count(tmp_path)
 
     async def scenario():
         out = {}
-        for tier in ("member", *UNLIMITED):
+        for tier in ("free", *OTHER_TIERS):
             out[tier] = await _statuses(
                 service, 3, user_tier=tier,
                 source_text=SOURCE_TEXT + " source-marker-2528",
@@ -234,11 +237,12 @@ def test_d1_rows_carry_the_grade_and_every_grade_uses_the_shared_count(tmp_path)
         return out
 
     result = bounded(scenario())
-    # 12 requests against an app-wide count of 8: the first 8 pass whatever the grade.
+    # 15 requests against an app-wide count of 8: the first 8 pass whatever the grade.
     assert result == {
-        "member": ["ok", "ok", "ok"],
-        "beta": ["ok", "ok", "ok"],
-        "ai_customer": ["ok", "ok", "limited"],
+        "free": ["ok", "ok", "ok"],
+        "plus": ["ok", "ok", "ok"],
+        "pro": ["ok", "ok", "limited"],
+        "max": ["limited", "limited", "limited"],
         "admin": ["limited", "limited", "limited"],
     }
     connection = binding.connect()
@@ -246,8 +250,8 @@ def test_d1_rows_carry_the_grade_and_every_grade_uses_the_shared_count(tmp_path)
         "SELECT tier, status, COUNT(*) FROM translate_calls GROUP BY tier, status ORDER BY tier, status"
     ).fetchall()
     assert {(row[0], row[1]): row[2] for row in rows} == {
-        ("member", "ok"): 3, ("beta", "ok"): 3,
-        ("ai_customer", "ok"): 2, ("ai_customer", "limited"): 1, ("admin", "limited"): 3,
+        ("free", "ok"): 3, ("plus", "ok"): 3,
+        ("pro", "ok"): 2, ("pro", "limited"): 1, ("max", "limited"): 3, ("admin", "limited"): 3,
     }
     assert [tuple(row) for row in connection.execute("SELECT app_id, calls FROM translate_usage")] == [
         ("lovetree", 8),
@@ -294,16 +298,16 @@ async def _post_many(app, count, **changes):
     return out
 
 
-@pytest.mark.parametrize("changes", MEMBER_FORMS)
-def test_route_a_missing_or_wrong_grade_is_a_member_and_never_a_400(monkeypatch, changes):
+@pytest.mark.parametrize("changes", FREE_FORMS)
+def test_route_a_missing_or_wrong_grade_is_free_and_never_a_400(monkeypatch, changes):
     app, fake, _ledger = _app(monkeypatch)
     out = bounded(_post_many(app, 21, **changes))
     assert out == [(200, "ok")] * 20 + [(200, "limited")]
     assert len(fake.calls) == 20
 
 
-@pytest.mark.parametrize("tier", UNLIMITED)
-def test_route_the_other_three_grades_meet_the_app_wide_count_at_the_21st_request(monkeypatch, tier):
+@pytest.mark.parametrize("tier", OTHER_TIERS)
+def test_route_the_other_grades_meet_the_app_wide_count_at_the_21st_request(monkeypatch, tier):
     app, fake, _ledger = _app(monkeypatch)
     out = bounded(_post_many(app, 21, user_tier=tier))
     assert out == [(200, "ok")] * 20 + [(200, "limited")]
@@ -425,7 +429,7 @@ def test_no_protection_code_reads_the_grade():
 # --- migration 0013 -------------------------------------------------------
 
 
-def test_0013_backfills_member_and_keeps_the_grade_a_closed_category(tmp_path):
+def test_0013_backfills_free_and_keeps_the_grade_a_closed_category(tmp_path):
     source = Path(__file__).resolve().parents[1] / "migrations"
     before = tmp_path / "before_0013"
     before.mkdir()
@@ -445,7 +449,7 @@ def test_0013_backfills_member_and_keeps_the_grade_a_closed_category(tmp_path):
     assert current.apply_migrations() == 1
     assert current.recorded_migrations()[-1].startswith("0013_")
     connection = current.connect()
-    assert connection.execute("SELECT tier FROM translate_calls").fetchone()[0] == "member"
+    assert connection.execute("SELECT tier FROM translate_calls").fetchone()[0] == "free"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(translate_calls)")]
     assert columns[-1] == "tier"
     # The assistant ledger is outside this change.

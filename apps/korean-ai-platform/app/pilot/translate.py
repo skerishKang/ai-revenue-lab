@@ -23,7 +23,7 @@ from .scout_draft import (
 )
 from .user_tier import (
     USER_TIER_FIELD,
-    USER_TIER_MEMBER,
+    USER_TIER_FREE,
     normalize_user_tier,
 )
 
@@ -71,7 +71,7 @@ class TranslateLedger(Protocol):
     async def record(self, *, content_type: str, source_lang: str | None,
                      detected_lang: str | None, target_lang: str, status: str,
                      rank: int | None, elapsed_ms: int, source_chars: int,
-                     translated_chars: int, tier: str = USER_TIER_MEMBER) -> None: ...
+                     translated_chars: int, tier: str = USER_TIER_FREE) -> None: ...
 
 
 class InMemoryTranslateLedger:
@@ -90,7 +90,7 @@ class InMemoryTranslateLedger:
     async def record(self, *, content_type: str, source_lang: str | None,
                      detected_lang: str | None, target_lang: str, status: str,
                      rank: int | None, elapsed_ms: int, source_chars: int,
-                     translated_chars: int, tier: str = USER_TIER_MEMBER):
+                     translated_chars: int, tier: str = USER_TIER_FREE):
         self.rows.append({
             "app_id": "lovetree",
             "content_type": content_type,
@@ -327,7 +327,7 @@ class TranslateService:
         source_lang: str | None = None
         target_lang = ""
         source_chars = 0
-        tier = USER_TIER_MEMBER
+        tier = USER_TIER_FREE
         validated = False
         try:
             request = validate_translate_input(incoming)

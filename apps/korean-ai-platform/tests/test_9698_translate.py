@@ -468,7 +468,7 @@ def test_ledger_has_only_metadata_and_no_content_or_hash(monkeypatch):
         "app_id", "content_type", "source_lang", "detected_lang", "target_lang",
         "status", "rank", "elapsed_ms", "source_chars", "translated_chars", "tier",
     }
-    assert row["tier"] == "member"
+    assert row["tier"] == "free"
     serialized = json.dumps(ledger.rows, ensure_ascii=False)
     for marker in ("source-marker-9698", "translated-marker-9698", USER_HASH):
         assert marker not in serialized
