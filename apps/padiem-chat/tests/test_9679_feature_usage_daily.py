@@ -235,3 +235,54 @@ def test_adapter_search_still_succeeds_when_recording_store_fails():
         return await asyncio.wait_for(adapter.search("질문"), timeout=5)
 
     assert run(scenario()) == []
+
+
+def test_password_registration_records_one_signup():
+    from app.history_errors import HistoryConflict
+    from app.history_store_accounts import AccountStore
+
+    db = make_db()
+    store = AccountStore(db)
+
+    async def scenario():
+        await store.register_password_user(
+            "tester1", "tester1@example.com", "테스터", "hash")
+        with pytest.raises(HistoryConflict):
+            await store.register_password_user(
+                "tester1", "tester1@example.com", "테스터", "hash")
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {"signup": 1}
+
+
+def test_google_upsert_records_signup_only_when_the_row_is_new():
+    from app.history_store_accounts import AccountStore
+
+    db = make_db()
+    store = AccountStore(db)
+
+    async def scenario():
+        await store.upsert_google_user(
+            "subject-1", "first@example.com", "첫째", "")
+        await store.upsert_google_user(
+            "subject-1", "first@example.com", "첫째", "")
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {"signup": 1}
+
+
+def test_shared_upsert_records_signup_only_when_the_row_is_new():
+    from app.history_store_accounts import AccountStore
+
+    db = make_db()
+    store = AccountStore(db)
+    user_id = "usr_" + "a" * 32
+
+    async def scenario():
+        await store.upsert_shared_user(
+            user_id, "sub_abc123", "shared@example.com", "공유", "")
+        await store.upsert_shared_user(
+            user_id, "sub_abc123", "shared@example.com", "공유", "")
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {"signup": 1}
