@@ -90,3 +90,24 @@ def test_a_target_that_is_not_on_main_stops_without_reading_paths(capsys) -> Non
     # Only full commit ids are printed: a short SHA on either side cannot read as
     # "main moved past me", which is why main() resolves both before comparing.
     assert f"target={SHORT_MAIN}" not in out
+
+
+def test_ancestor_only_passes_on_ancestry_without_any_path_read(capsys) -> None:
+    def diff(_target, _main, _paths):
+        raise AssertionError("ancestor-only must never read paths")
+
+    rc = guard.evaluate(TARGET, MAIN, [], repo="owner/repo", token="synthetic-token",
+                        api="https://api.example.invalid",
+                        transport=lambda *_a, **_k: TARGET, diff=diff,
+                        ancestor_only=True)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "MAIN_CURRENCY=PASS basis=ancestor" in out
+    assert "path_changed=NO" in out
+    # Off-main targets still stop in ancestor-only mode.
+    rc = guard.evaluate(TARGET, MAIN, [], repo="owner/repo", token="synthetic-token",
+                        api="https://api.example.invalid",
+                        transport=lambda *_a, **_k: ELSEWHERE, diff=diff,
+                        ancestor_only=True)
+    assert rc == 1
+    assert "target_not_current_on_main:not_on_main" in capsys.readouterr().out

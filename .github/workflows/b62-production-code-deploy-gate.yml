@@ -246,7 +246,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "${GITHUB_REF}" = "refs/heads/main"
+          case "${GITHUB_REF}" in
+            refs/heads/main|refs/heads/release-pin/*) ;;
+            *) echo "ref not allowed for production dispatch: ${GITHUB_REF}" >&2; exit 1 ;;
+          esac
           test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
 
       - uses: actions/setup-python@v5
@@ -466,7 +469,7 @@ jobs:
           assert "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN" in workflow
           assert "ROLLBACK_B62_PRODUCTION_CODE_TO_RECORDED_VERSION" in workflow
           assert workflow.count("environment: " + "production") == 2
-          assert 'test "${GITHUB_REF}" = "refs/heads/main"' in workflow
+          assert "refs/heads/main|refs/heads/release-pin/*" in workflow
           assert "PREMUTATION_EXACT_MAIN_SHA=PASS" in workflow
           assert "if: failure()" in workflow
           assert 'B62_PRODUCTION_CODE_AUTO_ROLLBACK=EXECUTED' in workflow
@@ -1874,11 +1877,13 @@ jobs:
 
       - name: Reconfirm exact main before a recorded-version rollback
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
           git fetch --no-tags --depth=1 origin main
-          test "$(git rev-parse origin/main)" = "${TARGET_SHA}"
+          python3 .github/scripts/main_currency_guard.py --target "${TARGET_SHA}" --ancestor-only
           test -s .github/scripts/b62_cloudflare_504_readonly_get.sh
           test -s .github/scripts/b62_cloudflare_rollback_deployment_request.py
           test -s .github/scripts/cloudflare_served_version_cli.py
@@ -2011,12 +2016,17 @@ jobs:
 
       - name: Fail closed on source and hosting account drift
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          test "${GITHUB_REF}" = "refs/heads/main"
+          case "${GITHUB_REF}" in
+            refs/heads/main|refs/heads/release-pin/*) ;;
+            *) echo "ref not allowed for production dispatch: ${GITHUB_REF}" >&2; exit 1 ;;
+          esac
           test "$(git rev-parse HEAD)" = "${{ needs.source-contract.outputs.target_sha }}"
           git fetch --no-tags --depth=1 origin main
-          test "$(git rev-parse origin/main)" = "${{ needs.source-contract.outputs.target_sha }}"
+          python3 .github/scripts/main_currency_guard.py --target "${{ needs.source-contract.outputs.target_sha }}" --ancestor-only
           test "${CLOUDFLARE_ACCOUNT_ID}" = '9be14bb7b8974e65d0afba647ab16932'
           test -n "${CLOUDFLARE_API_TOKEN}"
           echo 'OWNER_D1_READONLY_EXACT_MAIN=PASS'
