@@ -14,7 +14,10 @@ BODY_CHARS = 2000
 MEMO_CHARS = 2000
 PAGE_SIZE = 100
 STATUSES = frozenset({'new', 'reviewing', 'fixed', 'deferred'})
-SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai'})
+# #9554: council(의원 도구·chat.padiem.net/apps/council), cgi(고객사 홈페이지·
+# 쇼핑몰), narabid(나라비드 입찰) 추가. 세 사이트 모두 공개 접수 창구를 쓰고,
+# 서버-서버 수집 창구는 lovetree 전용 그대로다.
+SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai', 'council', 'cgi', 'narabid'})
 SITE_FEEDBACK_ID = re.compile(r'sf_[0-9a-f]{32}\Z')
 MIRAEN_IMPORT_KEY = re.compile(r'miraen-home:[^:\s]{1,40}:[0-9]{6}(?:_2)?:[0-9]{1,3}\Z')
 RATE_HASH = re.compile(r'[0-9a-f]{64}\Z')
