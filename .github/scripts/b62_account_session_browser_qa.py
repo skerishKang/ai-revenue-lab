@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Awaitable
 from urllib.parse import urlparse
@@ -41,7 +42,9 @@ def _is_api_request(url: str) -> bool:
 # it is excluded only when the same case already saw that path answer
 # 2xx once (see the case evaluation). A path that never succeeded keeps
 # its aborts as failures, so a genuinely broken route stays visible.
-# Every exclusion prints one excluded_background_abort line.
+# Every exclusion prints one excluded_background_abort line. A second
+# rule below covers a first-cycle poll cancelled by the page transition
+# itself before any 2xx; those print excluded_navigation_abort instead.
 BACKGROUND_ABORT_PATHS = frozenset({"/api/chat/feedback", "/api/chat/news/unread"})
 
 
@@ -71,6 +74,32 @@ def _background_success_path(method: str, url: str, status: int) -> str | None:
 
 def _background_abort_excluded(path: str, succeeded_paths) -> bool:
     return path in succeeded_paths
+
+
+# #9662 second pass: the succeeded-once rule misses a first-cycle poll
+# that the page transition itself cancels before any 2xx arrived. In the
+# signed case the boot reads (feedback load, news unread) can still be
+# in flight on a loaded runner when the case signs out; the owner reset
+# aborts them, and the browser reports ERR_ABORTED all the same. Only an
+# abort inside this window around a recorded transition counts: a
+# main-frame navigation, or the case's own sign-out step. An abort with
+# no transition beside it (server died, hung route, app-side timeout)
+# stays a failure, exactly as before.
+NAVIGATION_ABORT_WINDOW_SECONDS = 5.0
+
+
+def _navigation_abort_excluded(abort_time: float, transition_times,
+                               window: float = NAVIGATION_ABORT_WINDOW_SECONDS) -> bool:
+    return any(abs(transition - abort_time) <= window for transition in transition_times)
+
+
+def _background_abort_outcome(path: str, *, succeeded_paths, abort_time: float,
+                              transition_times) -> str:
+    if _background_abort_excluded(path, succeeded_paths):
+        return "success"
+    if _navigation_abort_excluded(abort_time, transition_times):
+        return "navigation"
+    return "keep"
 
 
 # #5917/#5980 answered the whole PC pairing surface at the route layer because a
@@ -604,8 +633,9 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
     stubbed_hosts: set[str] = set()
     page_errors: list[str] = []
     request_failures: list[str] = []
-    background_aborts: list[tuple[str, str]] = []
+    background_aborts: list[tuple[str, str, float]] = []
     succeeded_background_paths: set[str] = set()
+    transition_times: list[float] = []
     # The case's assertions finish before teardown begins. An aborted request
     # seen after that point is the browser being closed, not a product failure.
     assertions_complete = False
@@ -627,10 +657,11 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
                 return
             abort_path = _background_abort_path(request.method, request.url, failure)
             if abort_path is not None:
-                # Deferred: excluded only when this case already saw the
-                # path answer 2xx once (evaluated before the verdict).
+                # Deferred: excluded before the verdict only on the
+                # succeeded-once rule or beside a recorded transition.
                 background_aborts.append(
-                    (abort_path, f"{request.method} {request.url} :: {failure}"))
+                    (abort_path, f"{request.method} {request.url} :: {failure}",
+                     time.monotonic()))
                 return
             if failure != "net::ERR_ABORTED":
                 request_failures.append(f"{request.method} {request.url} :: {failure}")
@@ -653,6 +684,12 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
                 succeeded_background_paths.add(path)
 
         page.on("response", _response)
+
+        def _framenavigated(frame):
+            if frame.parent_frame is None:
+                transition_times.append(time.monotonic())
+
+        page.on("framenavigated", _framenavigated)
 
         await _install_static_font_stubs(page, stubbed_hosts)
         await _install_pairing_read_override(page)
@@ -719,6 +756,10 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
                 account_text=USER_NAME,
                 settings_action=True,
             )
+            # Sign-out is this case's page transition: it resets the owner
+            # in-page (no document navigation), and that reset is what
+            # aborts any boot read still in flight.
+            transition_times.append(time.monotonic())
             await sign_out_via_settings(page, label=f"{label}-logout")
             await _wait_counter(state, "logout_posts", 1, label=label)
             await _wait_state(page, "guest", label=f"{label}-logout-guest")
@@ -773,9 +814,14 @@ async def _run_case(theme: str, viewport_name: str, case: str) -> dict[str, Any]
             }
 
         await _assert_no_overflow(page, label)
-        for path, entry in background_aborts:
-            if _background_abort_excluded(path, succeeded_background_paths):
+        for path, entry, abort_time in background_aborts:
+            outcome = _background_abort_outcome(
+                path, succeeded_paths=succeeded_background_paths,
+                abort_time=abort_time, transition_times=transition_times)
+            if outcome == "success":
                 print(f"excluded_background_abort: {path}", flush=True)
+            elif outcome == "navigation":
+                print(f"excluded_navigation_abort: {path}", flush=True)
             else:
                 request_failures.append(entry)
         if page_errors or request_failures:
