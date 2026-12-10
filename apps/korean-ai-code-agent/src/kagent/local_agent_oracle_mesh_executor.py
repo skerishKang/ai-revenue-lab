@@ -669,6 +669,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     #: executor built without ``__init__`` to exercise a single method still has
     #: the switch the live composition would have set.
     _read_single_roundtrip = True
+    #: #9588: off for an executor built without ``__init__``, like the switch above.
+    _background_courier = False
+    _courier = None
 
     def __init__(
         self,
@@ -694,6 +697,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         share_clock: Callable[[], float] | None = None,
         presence_beat_log: str | None = None,
         helper_results: bool = False,
+        background_courier: bool = False,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -764,6 +768,12 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             raise ContractError("the helper results switch must be a boolean")
         #: #9124 step six: carry finished helper jobs to the result route (off by default).
         self._helper_results = helper_results
+        if type(background_courier) is not bool:
+            raise ContractError("the background courier switch must be a boolean")
+        #: #9588: a finished background job's result is sent by the courier's own thread, not by
+        #: the worker's next round (see local_agent_background_courier.py). The deployment turns it on.
+        self._background_courier = background_courier
+        self._courier = None
         self._command_port = command_port
         self._session_enabled = (session_enabled_from_env() if session_enabled is None else session_enabled is True)
         self._desktop_port = desktop_port
@@ -2400,10 +2410,18 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             directory = self._pending_dir_path()
             if directory is None:
                 raise OracleMeshChannelRefused("background receipt directory is not configured")
+            courier = None
+            if self._background_courier:
+                from .local_agent_background_courier import BackgroundCourier
+                courier = BackgroundCourier(self, clock=self._share_clock)
             self._background_jobs = RemoteBackgroundJobs(
                 os.path.join(directory, "background-jobs"), runner=self._run_background_dispatch,
                 reconnect=self._background_reconnector,
+                **({"on_finished": courier.wake} if courier is not None else {}),
             )
+            if courier is not None:
+                self._courier = courier
+                courier.start(self._background_jobs)
         return self._background_jobs
 
     def _node_execution_lock(self, dispatch):
@@ -2435,31 +2453,48 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 dispatch.dispatch_id, owner=self._background_owner(dispatch), delivered=report.get("ok") is True,
             )
 
-    def _completed_background(self):
+    def _background_receipts_exist(self) -> bool:
+        """True once this process has a background manager, or an earlier run left receipts."""
         import os
         directory = self._pending_dir_path()
-        if self._background_jobs is None and not (
+        return self._background_jobs is not None or bool(
             directory and os.path.isdir(os.path.join(directory, "background-jobs"))
-        ):
+        )
+
+    @staticmethod
+    def _background_result(record, body):
+        """The dispatch and outcome a finished receipt stands for."""
+        dispatch = OracleMeshDispatch(**record["dispatch"])
+        outcome = OracleMeshExecutionOutcome(
+            termination=record["termination"], exit_code=record["exit_code"], body=body,
+            helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
+        )
+        return dispatch, outcome
+
+    def _completed_background(self):
+        if not self._background_receipts_exist():
             return None
         for record, body in self._background_manager().pending_results():
-            dispatch = OracleMeshDispatch(**record["dispatch"])
-            outcome = OracleMeshExecutionOutcome(
-                termination=record["termination"], exit_code=record["exit_code"], body=body,
-                helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
-            )
-            return dispatch, outcome
+            return self._background_result(record, body)
         return None
 
     def run_once(self) -> Optional[dict[str, Any]]:
         """Retry a held result if any; otherwise poll, execute and submit."""
+        if self._background_courier and self._background_receipts_exist():
+            # #9588: the courier thread sends finished background results, so this round does not
+            # read the receipts (one result, one sender). Starting the manager here is what starts
+            # the courier, for receipts a restart left behind too, before anything below runs.
+            self._background_manager()
         if self._pending is not None:
             self.last_round = ROUND_SKIPPED
             dispatch = self._pending[0]
-            report = self.resend_pending_result()
-            self._ack_background_delivery(dispatch, report)
+            # Resend and acknowledgement are one step to the courier, which skips a result this
+            # worker holds: between the two it would find the receipt still unacknowledged.
+            with (self._courier.turn() if self._courier is not None else nullcontext()):
+                report = self.resend_pending_result()
+                self._ack_background_delivery(dispatch, report)
             return report
-        completed = self._completed_background()
+        completed = None if self._background_courier else self._completed_background()
         if completed is not None:
             self.last_round = ROUND_WORKED
             dispatch, outcome = completed
@@ -2758,6 +2793,7 @@ def make_oracle_mesh_executor(
     run_as_user_only: bool = False,
     login_key_file: str | None = None,
     helper_results: bool = False,
+    background_courier: bool = False,
 ) -> OracleMeshExecutor:
     """Build the executor with the REAL official meshctrl command port (reads ride it too).
 
@@ -2827,6 +2863,7 @@ def make_oracle_mesh_executor(
     )
     return OracleMeshExecutor(
         helper_results=helper_results,
+        background_courier=background_courier,
         session_enabled=session_enabled,
         chat_origin=chat_origin,
         channel_secret=channel_secret,
@@ -3011,6 +3048,11 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     the serial loop, 2 or more runs that many
                                     (on = 16, ceiling 16). Different PCs run in
                                     parallel; one PC stays one command at a time
+      ORACLE_MESH_BACKGROUND_COURIER
+                                    optional; on by default (#9588): a finished background
+                                    job's result is sent by its own thread the moment the job
+                                    ends, whatever this worker is doing. off, 0, false or no
+                                    restores sending it in the worker's next round
       ORACLE_MESH_HELPER_RESULTS    optional; on carries a job a PC helper ran itself
                                     (#9124) from the queue's finals route to the result
                                     route. Needs ORACLE_MESH_QUEUE_ORIGIN; default off
@@ -3155,6 +3197,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             if _is_loopback_channel_origin(chat_origin) else None
         )
 
+        from .local_agent_background_courier import courier_enabled
         from .local_agent_mesh_failover_wiring import configured_claim_gate
         executor_kwargs = dict(
             claim_gate=configured_claim_gate(env),
@@ -3188,6 +3231,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             run_as_user_only=str(env.get("PADIEM_MESH_RUN_AS_USER_ONLY", "")).strip().lower()
             in {"1", "true"},
             helper_results=str(env.get("ORACLE_MESH_HELPER_RESULTS", "")).strip().lower() == "on",
+            background_courier=courier_enabled(env),
         )
         executor = make_oracle_mesh_executor(**executor_kwargs)
         idle = max(1, min(int(env.get("ORACLE_MESH_POLL_SECONDS", "5") or 5), 300))

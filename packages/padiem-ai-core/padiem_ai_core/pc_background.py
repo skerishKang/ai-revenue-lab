@@ -139,9 +139,15 @@ class RemoteBackgroundJobs:
     that dispatcher and checked on every public receipt/output operation.
     """
 
-    def __init__(self, directory, *, runner, reconnect=None, retention_seconds=None, clock=time.time):
+    def __init__(self, directory, *, runner, reconnect=None, retention_seconds=None, clock=time.time,
+                 on_finished=None):
         if not callable(runner):
             raise TypeError("an authorized remote runner is required")
+        if on_finished is not None and not callable(on_finished):
+            raise TypeError("the finished-job callback must be callable")
+        # #9588: called, with no argument, right after a job's result is on disk. It only wakes
+        # whoever delivers results; the receipt, not the call, is what a delivery reads.
+        self.on_finished = on_finished
         self.root = Path(directory)
         self.root.mkdir(parents=True, exist_ok=True)
         self.runner = runner
@@ -337,6 +343,17 @@ class RemoteBackgroundJobs:
                 self._save(record)
             finally:
                 self.active.pop(self._identity(job_id, owner), None)
+        self._announce_finished()
+
+    def _announce_finished(self):
+        """Tell the delivery side a result is ready. A failing callback never ends the watcher."""
+        callback = self.on_finished
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            _LOG.warning("claw background finished callback failed")
 
     def status(self, job_id, *, owner):
         with self._guard():
