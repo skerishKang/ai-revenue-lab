@@ -8,7 +8,9 @@ line that carries the verdict stays parseable by field.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import unittest
 from pathlib import Path
@@ -563,6 +565,61 @@ class TestNotifyRequestShapeAndFailures(unittest.TestCase):
                  if row.startswith("HOST_WATCH_NOTIFY_FAILED")]
         self.assertEqual(lines, ["HOST_WATCH_NOTIFY_FAILED=email:RuntimeError"])
         self.assertNotIn("re_test_key", out.getvalue())
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 0
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class TestChatHealthRecheck(unittest.TestCase):
+    def test_first_answer_is_read_once(self) -> None:
+        clock = _FakeClock()
+        calls = []
+
+        def reader(url):
+            calls.append(url)
+            return 200
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = host.read_chat_health(
+                "http://127.0.0.1:8798/health", reader=reader, sleep=clock.sleep)
+        self.assertEqual(result, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(clock.sleeps, [])
+        self.assertNotIn("recheck_ok", out.getvalue())
+
+    def test_first_none_second_ok_rechecks_and_records(self) -> None:
+        clock = _FakeClock()
+        answers = iter([None, 200])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = host.read_chat_health(
+                "http://127.0.0.1:8798/health",
+                reader=lambda url: next(answers), sleep=clock.sleep)
+        self.assertEqual(result, 200)
+        self.assertEqual(host.health_verdict(result), ("ok", "chat_health_200"))
+        self.assertEqual(clock.sleeps, [20])
+        self.assertIn("recheck_ok", out.getvalue())
+
+    def test_both_none_keeps_the_existing_judgement(self) -> None:
+        clock = _FakeClock()
+        answers = iter([None, None])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = host.read_chat_health(
+                "http://127.0.0.1:8798/health",
+                reader=lambda url: next(answers), sleep=clock.sleep)
+        self.assertIsNone(result)
+        self.assertEqual(host.health_verdict(result), ("unknown", "chat_health_none"))
+        self.assertEqual(clock.sleeps, [20])
+        self.assertNotIn("recheck_ok", out.getvalue())
 
 
 if __name__ == "__main__":
