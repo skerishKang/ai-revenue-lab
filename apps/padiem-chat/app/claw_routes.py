@@ -65,6 +65,7 @@ import asyncio
 import functools
 import inspect
 import json
+import logging
 import re
 import time
 from types import SimpleNamespace
@@ -174,6 +175,8 @@ _NO_STORE_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+
+_logger = logging.getLogger(__name__)
 
 _ACTION_MAP: dict[str, ManualIntakeAction] = {
     "quote": ManualIntakeAction.QUOTE_DRAFT,
@@ -1561,6 +1564,106 @@ MAX_APPROVAL_DECISION_BODY_BYTES = 8 * 1024  # 8 KiB: two bounded fields only
 _APPROVAL_DECISION_BODY_KEYS = frozenset({"run_id", "decision"})
 _APPROVAL_NOT_AVAILABLE_MESSAGE = "승인 요청을 확인할 수 없습니다."
 
+# #9663 3단계: an approval-completed manual-intake run produces the same
+# stored document as the immediate execute lane, so the decision response
+# and the run-history row carry the artifact reference. The decision is
+# already consumed by the time the document is built, so a document failure
+# never fails the response: result_text is returned with artifact_error
+# instead, and one bounded log line records run id + error kind only.
+_DECISION_ARTIFACT_ACTIONS = frozenset({
+    ManualIntakeAction.QUOTE_DRAFT.value,
+    ManualIntakeAction.ORDER_DRAFT.value,
+})
+_DECISION_ARTIFACT_ERROR = "document_unavailable"
+
+
+def _decision_artifact_unavailable(run_id: str, kind: str) -> tuple[None, str]:
+    _logger.warning(
+        "claw approval artifact unavailable run_id=%s error=%s", run_id, kind
+    )
+    return None, _DECISION_ARTIFACT_ERROR
+
+
+async def _build_decision_artifact(
+    request: Request,
+    *,
+    user_id: str,
+    run_id: str,
+    result_text: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Build and store the result document for one approval-completed run.
+
+    Channel/action/title come from the run-history row recorded while the
+    run waited (the trusted resume request carries no intake fields).
+    Returns ``(descriptor, None)`` on success, ``(None, None)`` when this
+    run/store composition never produces decision artifacts (legacy test
+    doubles without a run reader, non-document actions), and
+    ``(None, "document_unavailable")`` when a document-producing run could
+    not build or store its document.
+    """
+    history_store = getattr(request.app.state, "history_store", None)
+    getter = getattr(history_store, "get_claw_run", None)
+    if not callable(getter):
+        return None, None
+    try:
+        row = getter(user_id, run_id)
+        if inspect.isawaitable(row):
+            row = await row
+    except Exception as exc:
+        return _decision_artifact_unavailable(run_id, type(exc).__name__)
+    if not isinstance(row, dict):
+        return None, None
+    action = row.get("action")
+    if action not in _DECISION_ARTIFACT_ACTIONS:
+        return None, None
+    channel = row.get("channel")
+    title = row.get("title")
+    if not isinstance(channel, str) or not channel or not isinstance(title, str) or not title:
+        return _decision_artifact_unavailable(run_id, "run_row_incomplete")
+    # The waiting title is "[{CHANNEL}] {action}: {sender_hint or 미지정}".
+    sender_hint = title.split(": ", 1)[1] if ": " in title else "미지정"
+    owner = await _resolve_canonical_owner(request)
+    if owner is None:
+        return _decision_artifact_unavailable(run_id, "owner_unavailable")
+    artifact_owner_id, artifact_tenant_id = owner
+    artifact_store = getattr(request.app.state, "workspace_document_store", None)
+    if artifact_store is None or not callable(
+        getattr(artifact_store, "put_generated_docx", None)
+    ):
+        return _decision_artifact_unavailable(run_id, "store_unavailable")
+    try:
+        artifact = build_document_artifact(
+            document_type=str(action).replace("_draft", ""),
+            file_format="docx",
+            title=title,
+            metadata_fields=[
+                ("채널", channel),
+                ("작업", str(action)),
+                ("발신자", sender_hint),
+            ],
+            section_title=f"실행 결과 — {action}",
+            body_text=result_text,
+            items=[],
+            total="",
+            markdown_fallback_text=result_text,
+        )
+        metadata = await artifact_store.put_generated_docx(
+            tenant_id=artifact_tenant_id,
+            user_id=artifact_owner_id,
+            filename=artifact.filename,
+            body=artifact.content_bytes(),
+        )
+        descriptor = metadata.public_projection()
+        if not isinstance(descriptor, dict) or not isinstance(
+            descriptor.get("document_id"), str
+        ) or not descriptor.get("document_id"):
+            raise ValueError("invalid artifact descriptor")
+    except DocumentExportError as exc:
+        return _decision_artifact_unavailable(run_id, type(exc).__name__)
+    except Exception as exc:
+        return _decision_artifact_unavailable(run_id, type(exc).__name__)
+    return descriptor, None
+
 
 async def claw_approval_decision(request: Request) -> JSONResponse:
     """Consume one authenticated owner approve/deny through the canonical lane (#2961).
@@ -1750,15 +1853,29 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
     result_text = outcome.answer
     if result_text is None and status == "cancelled":
         result_text = "승인이 거절되었습니다."
+    # #9663 3단계: only an approval-completed run builds its document here;
+    # deny/cancelled and re-waiting outcomes carry no artifact. A document
+    # failure keeps result_text and reports artifact_error instead.
+    artifact_descriptor: dict[str, Any] | None = None
+    artifact_error: str | None = None
+    if status == "completed" and isinstance(result_text, str) and result_text:
+        artifact_descriptor, artifact_error = await _build_decision_artifact(
+            request, user_id=uid, run_id=run_id, result_text=result_text,
+        )
     update = getattr(history_store, "update_claw_run_status", None)
     if update is not None:
         try:
-            updated = update(
-                user_id=uid,
-                run_id=run_id,
-                status=status,
-                result_summary=result_text,
-            )
+            update_kwargs: dict[str, Any] = {
+                "user_id": uid,
+                "run_id": run_id,
+                "status": status,
+                "result_summary": result_text,
+            }
+            if artifact_descriptor is not None:
+                update_kwargs["artifact_document_id"] = artifact_descriptor.get("document_id")
+                update_kwargs["artifact_filename"] = artifact_descriptor.get("filename")
+                update_kwargs["artifact_media_type"] = artifact_descriptor.get("media_type")
+            updated = update(**update_kwargs)
             if inspect.isawaitable(updated):
                 updated = await updated
         except Exception:
@@ -1774,6 +1891,10 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
     }
     if outcome.next_continuation_ref is not None:
         result["continuation_ref"] = outcome.next_continuation_ref
+    if artifact_descriptor is not None:
+        result["artifact"] = artifact_descriptor
+    elif artifact_error is not None:
+        result["artifact_error"] = artifact_error
     conversation_id = handoff.get("conversation_id")
     if isinstance(conversation_id, str) and conversation_id:
         result["conversation_id"] = conversation_id
