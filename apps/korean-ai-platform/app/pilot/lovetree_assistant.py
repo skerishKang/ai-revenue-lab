@@ -118,144 +118,246 @@ def _key_part(value: Any) -> str:
     return value.strip().lower().replace("-", "_").replace(" ", "_") if isinstance(value, str) else ""
 
 
+def _join_field(path: str, segment: Any) -> str:
+    name = segment if isinstance(segment, str) else str(segment)
+    return f"{path}.{name}" if path else name
+
+
 def reject_private_fields(value: Any) -> None:
     """Reject personal/third-party data fields at any nesting depth.
 
     Field allowlists below provide a second boundary. This explicit recursive
     guard also applies if a future context object gains free-form metadata.
+    The offending field name is reported as submitted; its value never is.
     """
-    pending = [value]
+    pending: list[tuple[Any, str, bool]] = [(value, "", False)]
     while pending:
-        current = pending.pop()
+        current, path, is_private = pending.pop()
+        if is_private:
+            raise LovetreeRequestError(
+                "personal data fields are not accepted",
+                field=path, reason="private_field")
         if isinstance(current, dict):
-            for key, child in current.items():
+            for key, child in reversed(list(current.items())):
                 part = _key_part(key)
-                if part in _PRIVATE_KEY_PARTS or any(
-                    part.endswith(f"_{private}") for private in _PRIVATE_KEY_PARTS
-                ):
-                    raise LovetreeRequestError("personal data fields are not accepted")
-                pending.append(child)
+                private = part in _PRIVATE_KEY_PARTS or any(
+                    part.endswith(f"_{private_name}")
+                    for private_name in _PRIVATE_KEY_PARTS
+                )
+                pending.append((child, _join_field(path, key), private))
         elif isinstance(current, list):
-            pending.extend(current)
+            for index in range(len(current) - 1, -1, -1):
+                pending.append((current[index], f"{path}[{index}]", False))
 
 
 def _required_text(value: Any, *, maximum: int, field: str) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
-        raise LovetreeRequestError(f"{field} is invalid")
-    return value.strip()
+    if not isinstance(value, str):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    stripped = value.strip()
+    if not stripped:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_value")
+    if len(stripped) > maximum:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="too_long")
+    return stripped
 
 
 def _bounded_text(value: Any, *, maximum: int, field: str) -> str:
-    if not isinstance(value, str) or len(value) > maximum:
-        raise LovetreeRequestError(f"{field} is invalid")
+    if not isinstance(value, str):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    if len(value) > maximum:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="too_long")
     return value.strip()
 
 
 def _seconds(value: Any, *, field: str) -> int | float:
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0):
-        raise LovetreeRequestError(f"{field} is invalid")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    if not math.isfinite(value) or value < 0:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_value")
     return value
 
 
 def _string_list(value: Any, *, limit: int, maximum: int, field: str) -> list[str]:
-    if not isinstance(value, list) or len(value) > limit:
-        raise LovetreeRequestError(f"{field} is invalid")
+    if not isinstance(value, list):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    if len(value) > limit:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="too_many")
     result: list[str] = []
-    for item in value:
-        cleaned = _required_text(item, maximum=maximum, field=field)
+    for index, item in enumerate(value):
+        cleaned = _required_text(
+            item, maximum=maximum, field=f"{field}[{index}]")
         if cleaned in result:
-            raise LovetreeRequestError(f"{field} has duplicates")
+            raise LovetreeRequestError(
+                f"{field} has duplicates",
+                field=f"{field}[{index}]", reason="invalid_value")
         result.append(cleaned)
     return result
 
 
+def _checked_object(value: Any, *, required: tuple[str, ...],
+                    optional: tuple[str, ...], path: str,
+                    message: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise LovetreeRequestError(
+            message, field=path, reason="invalid_type")
+    for name in required:
+        if name not in value:
+            raise LovetreeRequestError(
+                message, field=_join_field(path, name), reason="missing")
+    allowed = set(required) | set(optional)
+    for key in value:
+        if key not in allowed:
+            raise LovetreeRequestError(
+                message, field=_join_field(path, key), reason="unknown_field")
+    return value
+
+
 def validate_lovetree_input(value: Any) -> dict[str, Any]:
     reject_private_fields(value)
-    if not isinstance(value, dict) or not _REQUEST_FIELDS.issubset(value) \
-            or set(value) - (_REQUEST_FIELDS | _REQUEST_OPTIONAL_FIELDS):
-        raise LovetreeRequestError("lovetree_assistant request fields are invalid")
+    _checked_object(
+        value, required=("mode", "capture", "messages", "user_hash"),
+        optional=("locale",), path="",
+        message="lovetree_assistant request fields are invalid")
     locale = value.get("locale")
-    if "locale" in value and locale not in LOVETREE_LOCALES:
+    if "locale" in value and (not isinstance(locale, str) or locale not in LOVETREE_LOCALES):
         raise LovetreeRequestError(
             "locale is invalid", field="locale", reason="invalid_value")
     if value["mode"] != "capture":
         # Phase 1 deliberately rejects tree_tidy and intro rather than silently
         # treating them as capture.
-        raise LovetreeRequestError("only capture mode is available")
+        raise LovetreeRequestError(
+            "only capture mode is available",
+            field="mode", reason="invalid_value")
     user_hash = value["user_hash"]
-    if not isinstance(user_hash, str) or not _USER_HASH.fullmatch(user_hash):
-        raise LovetreeRequestError("a hashed user id is required")
-    capture = value["capture"]
-    if not isinstance(capture, dict) or set(capture) != _CAPTURE_FIELDS:
-        raise LovetreeRequestError("capture fields are invalid")
-    video = capture["video"]
-    if not isinstance(video, dict) or set(video) != _VIDEO_FIELDS:
-        raise LovetreeRequestError("capture video fields are invalid")
-    url = _required_text(video["url"], maximum=LOVETREE_URL_MAX_CHARS, field="video url")
+    if not isinstance(user_hash, str):
+        raise LovetreeRequestError(
+            "a hashed user id is required",
+            field="user_hash", reason="invalid_type")
+    if not _USER_HASH.fullmatch(user_hash):
+        raise LovetreeRequestError(
+            "a hashed user id is required",
+            field="user_hash", reason="invalid_value")
+    capture = _checked_object(
+        value["capture"], required=("video", "draft", "trees"), optional=(),
+        path="capture", message="capture fields are invalid")
+    video = _checked_object(
+        capture["video"],
+        required=("url", "id", "title", "channel", "start_seconds", "end_seconds"),
+        optional=(), path="capture.video",
+        message="capture video fields are invalid")
+    url = _required_text(
+        video["url"], maximum=LOVETREE_URL_MAX_CHARS, field="capture.video.url")
     parsed_url = urlsplit(url)
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
-        raise LovetreeRequestError("video url is invalid")
+        raise LovetreeRequestError(
+            "video url is invalid",
+            field="capture.video.url", reason="invalid_value")
     normalized_video = {
         "url": url,
-        "id": _required_text(video["id"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video id"),
-        "title": _required_text(video["title"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video title"),
-        "channel": _required_text(video["channel"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="video channel"),
-        "start_seconds": _seconds(video["start_seconds"], field="video start"),
-        "end_seconds": _seconds(video["end_seconds"], field="video end"),
+        "id": _required_text(video["id"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="capture.video.id"),
+        "title": _required_text(video["title"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="capture.video.title"),
+        "channel": _required_text(video["channel"], maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS, field="capture.video.channel"),
+        "start_seconds": _seconds(video["start_seconds"], field="capture.video.start_seconds"),
+        "end_seconds": _seconds(video["end_seconds"], field="capture.video.end_seconds"),
     }
     if normalized_video["end_seconds"] < normalized_video["start_seconds"]:
-        raise LovetreeRequestError("video range is invalid")
-    draft = capture["draft"]
-    if not isinstance(draft, dict) or set(draft) != _DRAFT_FIELDS:
-        raise LovetreeRequestError("capture draft fields are invalid")
+        raise LovetreeRequestError(
+            "video range is invalid",
+            field="capture.video.end_seconds", reason="invalid_value")
+    draft = _checked_object(
+        capture["draft"], required=("title", "tags", "memo", "tree_id"),
+        optional=(), path="capture.draft",
+        message="capture draft fields are invalid")
     tree_id = draft["tree_id"]
     if tree_id is not None and not isinstance(tree_id, str):
-        raise LovetreeRequestError("draft tree id is invalid")
+        raise LovetreeRequestError(
+            "draft tree id is invalid",
+            field="capture.draft.tree_id", reason="invalid_type")
     normalized_draft = {
-        "title": _bounded_text(draft["title"], maximum=LOVETREE_TITLE_MAX_CHARS, field="draft title"),
+        "title": _bounded_text(draft["title"], maximum=LOVETREE_TITLE_MAX_CHARS, field="capture.draft.title"),
         "tags": _string_list(draft["tags"], limit=LOVETREE_DRAFT_TAG_LIMIT,
-                             maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="draft tags"),
-        "memo": _bounded_text(draft["memo"], maximum=LOVETREE_DRAFT_MEMO_MAX_CHARS, field="draft memo"),
+                             maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="capture.draft.tags"),
+        "memo": _bounded_text(draft["memo"], maximum=LOVETREE_DRAFT_MEMO_MAX_CHARS, field="capture.draft.memo"),
         "tree_id": tree_id.strip() if isinstance(tree_id, str) and tree_id.strip() else None,
     }
     if normalized_draft["tree_id"] is not None and not _ID.fullmatch(normalized_draft["tree_id"]):
-        raise LovetreeRequestError("draft tree id is invalid")
+        raise LovetreeRequestError(
+            "draft tree id is invalid",
+            field="capture.draft.tree_id", reason="invalid_value")
     trees = capture["trees"]
-    if not isinstance(trees, list) or len(trees) > LOVETREE_TREE_LIMIT:
-        raise LovetreeRequestError("tree summary list is invalid")
+    if not isinstance(trees, list):
+        raise LovetreeRequestError(
+            "tree summary list is invalid",
+            field="capture.trees", reason="invalid_type")
+    if len(trees) > LOVETREE_TREE_LIMIT:
+        raise LovetreeRequestError(
+            "tree summary list is invalid",
+            field="capture.trees", reason="too_many")
     normalized_trees: list[dict[str, Any]] = []
     seen_trees: set[str] = set()
-    for tree in trees:
-        if not isinstance(tree, dict) or set(tree) != _TREE_FIELDS:
-            raise LovetreeRequestError("tree summary fields are invalid")
+    for index, tree in enumerate(trees):
+        tree_path = f"capture.trees[{index}]"
+        _checked_object(
+            tree, required=("id", "name", "tags", "moment_count"), optional=(),
+            path=tree_path, message="tree summary fields are invalid")
         summary_id = tree["id"]
-        if not isinstance(summary_id, str) or not _ID.fullmatch(summary_id) or summary_id in seen_trees:
-            raise LovetreeRequestError("tree summary id is invalid")
-        if (isinstance(tree["moment_count"], bool) or not isinstance(tree["moment_count"], int)
-                or not 0 <= tree["moment_count"] <= LOVETREE_MOMENT_COUNT_MAX):
-            raise LovetreeRequestError("tree moment count is invalid")
+        if not isinstance(summary_id, str):
+            raise LovetreeRequestError(
+                "tree summary id is invalid",
+                field=f"{tree_path}.id", reason="invalid_type")
+        if not _ID.fullmatch(summary_id) or summary_id in seen_trees:
+            raise LovetreeRequestError(
+                "tree summary id is invalid",
+                field=f"{tree_path}.id", reason="invalid_value")
+        moment_count = tree["moment_count"]
+        if isinstance(moment_count, bool) or not isinstance(moment_count, int):
+            raise LovetreeRequestError(
+                "tree moment count is invalid",
+                field=f"{tree_path}.moment_count", reason="invalid_type")
+        if not 0 <= moment_count <= LOVETREE_MOMENT_COUNT_MAX:
+            raise LovetreeRequestError(
+                "tree moment count is invalid",
+                field=f"{tree_path}.moment_count", reason="invalid_value")
         seen_trees.add(summary_id)
         normalized_trees.append({
             "id": summary_id,
-            "name": _required_text(tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS, field="tree name"),
+            "name": _required_text(tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS, field=f"{tree_path}.name"),
             "tags": _string_list(tree["tags"], limit=LOVETREE_TREE_TAG_LIMIT,
-                                 maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="tree tags"),
-            "moment_count": tree["moment_count"],
+                                 maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field=f"{tree_path}.tags"),
+            "moment_count": moment_count,
         })
     messages = value["messages"]
-    if not isinstance(messages, list) or len(messages) > LOVETREE_MESSAGE_TURN_LIMIT:
-        raise LovetreeRequestError("message turn limit is invalid")
+    if not isinstance(messages, list):
+        raise LovetreeRequestError(
+            "message turn limit is invalid",
+            field="messages", reason="invalid_type")
+    if len(messages) > LOVETREE_MESSAGE_TURN_LIMIT:
+        raise LovetreeRequestError(
+            "message turn limit is invalid",
+            field="messages", reason="too_many")
     normalized_messages: list[dict[str, str]] = []
-    for message in messages:
-        if not isinstance(message, dict) or set(message) != _MESSAGE_FIELDS:
-            raise LovetreeRequestError("message fields are invalid")
-        if message["role"] not in {"user", "assistant"}:
-            raise LovetreeRequestError("message role is invalid")
+    for index, message in enumerate(messages):
+        message_path = f"messages[{index}]"
+        _checked_object(
+            message, required=("role", "content"), optional=(),
+            path=message_path, message="message fields are invalid")
+        if not isinstance(message["role"], str) or message["role"] not in {"user", "assistant"}:
+            raise LovetreeRequestError(
+                "message role is invalid",
+                field=f"{message_path}.role", reason="invalid_value")
         normalized_messages.append({
             "role": message["role"],
             "content": _required_text(message["content"], maximum=LOVETREE_MESSAGE_MAX_CHARS,
-                                      field="message content"),
+                                      field=f"{message_path}.content"),
         })
     normalized: dict[str, Any] = {
         "mode": "capture",

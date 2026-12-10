@@ -748,3 +748,209 @@ def test_local_and_worker_policy_keep_sse_cache_header():
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(worker_path), "exec"), namespace)
     response = namespace["_apply_security_headers"](FakeResponse())
     assert response.headers["Cache-Control"] == "no-cache, no-transform"
+
+
+# --- 400 field details: every validate failure names field and reason ---
+_DETAILS_SENTINEL = "sentinel-value-9622-details"
+_NUM_SENTINEL = "987654321"
+
+
+def _mutated(path=None, value=None, *, delete=False, fn=None):
+    body = copy.deepcopy(REQUEST)
+    if fn is not None:
+        fn(body)
+        return body
+    current = body
+    for key in path[:-1]:
+        current = current[key]
+    if delete:
+        del current[path[-1]]
+    else:
+        current[path[-1]] = value
+    return body
+
+
+def _detail_cases():
+    s = _DETAILS_SENTINEL
+    return [
+        ([s], "", "invalid_type", s, "root-not-object"),
+        (_mutated(("user_hash",), delete=True), "user_hash", "missing", s, "root-missing-user-hash"),
+        (_mutated(("mode",), delete=True), "mode", "missing", s, "root-missing-mode"),
+        (_mutated(("private_note",), s), "private_note", "unknown_field", s, "root-unknown-field"),
+        (_mutated(("locale",), "xx-" + s), "locale", "invalid_value", s, "locale-invalid"),
+        (_mutated(("mode",), "tree_tidy-" + s), "mode", "invalid_value", s, "mode-invalid"),
+        (_mutated(("user_hash",), 987654321), "user_hash", "invalid_type", _NUM_SENTINEL, "user-hash-type"),
+        (_mutated(("user_hash",), "bad-" + s), "user_hash", "invalid_value", s, "user-hash-pattern"),
+        (_mutated(("capture",), s), "capture", "invalid_type", s, "capture-type"),
+        (_mutated(("capture", "trees"), delete=True), "capture.trees", "missing", s, "capture-missing-trees"),
+        (_mutated(("capture", "extra"), s), "capture.extra", "unknown_field", s, "capture-unknown"),
+        (_mutated(("capture", "video"), s), "capture.video", "invalid_type", s, "video-type"),
+        (_mutated(("capture", "video", "channel"), delete=True), "capture.video.channel", "missing", s, "video-missing-channel"),
+        (_mutated(("capture", "video", "extra"), s), "capture.video.extra", "unknown_field", s, "video-unknown"),
+        (_mutated(("capture", "video", "url"), 987654321), "capture.video.url", "invalid_type", _NUM_SENTINEL, "video-url-type"),
+        (_mutated(("capture", "video", "url"), "   "), "capture.video.url", "invalid_value", s, "video-url-empty"),
+        (_mutated(("capture", "video", "url"), "https://x.invalid/" + s + "a" * 2100), "capture.video.url", "too_long", s, "video-url-too-long"),
+        (_mutated(("capture", "video", "url"), "ftp://" + s + ".invalid/v"), "capture.video.url", "invalid_value", s, "video-url-scheme"),
+        (_mutated(("capture", "video", "id"), "  "), "capture.video.id", "invalid_value", s, "video-id-empty"),
+        (_mutated(("capture", "video", "title"), 987654321), "capture.video.title", "invalid_type", _NUM_SENTINEL, "video-title-type"),
+        (_mutated(("capture", "video", "channel"), s + "c" * 210), "capture.video.channel", "too_long", s, "video-channel-too-long"),
+        (_mutated(("capture", "video", "start_seconds"), s), "capture.video.start_seconds", "invalid_type", s, "start-type"),
+        (_mutated(("capture", "video", "start_seconds"), -1), "capture.video.start_seconds", "invalid_value", s, "start-negative"),
+        (_mutated(("capture", "video", "start_seconds"), True), "capture.video.start_seconds", "invalid_type", s, "start-bool"),
+        (_mutated(("capture", "video", "end_seconds"), float("inf")), "capture.video.end_seconds", "invalid_value", s, "end-infinite"),
+        (_mutated(("capture", "video", "end_seconds"), 1), "capture.video.end_seconds", "invalid_value", s, "video-range"),
+        (_mutated(("capture", "draft"), s), "capture.draft", "invalid_type", s, "draft-type"),
+        (_mutated(("capture", "draft", "memo"), delete=True), "capture.draft.memo", "missing", s, "draft-missing-memo"),
+        (_mutated(("capture", "draft", "extra"), s), "capture.draft.extra", "unknown_field", s, "draft-unknown"),
+        (_mutated(("capture", "draft", "title"), 987654321), "capture.draft.title", "invalid_type", _NUM_SENTINEL, "draft-title-type"),
+        (_mutated(("capture", "draft", "title"), s + "t" * 90), "capture.draft.title", "too_long", s, "draft-title-too-long"),
+        (_mutated(("capture", "draft", "tags"), s), "capture.draft.tags", "invalid_type", s, "draft-tags-type"),
+        (_mutated(fn=lambda b: b["capture"]["draft"].__setitem__("tags", [f"tag{i}" for i in range(51)])), "capture.draft.tags", "too_many", "tag50", "draft-tags-too-many"),
+        (_mutated(("capture", "draft", "tags"), [987654321]), "capture.draft.tags[0]", "invalid_type", _NUM_SENTINEL, "draft-tag-item-type"),
+        (_mutated(("capture", "draft", "tags"), ["  "]), "capture.draft.tags[0]", "invalid_value", s, "draft-tag-item-empty"),
+        (_mutated(("capture", "draft", "tags"), [s + "x" * 120]), "capture.draft.tags[0]", "too_long", s, "draft-tag-item-too-long"),
+        (_mutated(("capture", "draft", "tags"), [s, s]), "capture.draft.tags[1]", "invalid_value", s, "draft-tags-duplicate"),
+        (_mutated(("capture", "draft", "memo"), s + "m" * 4100), "capture.draft.memo", "too_long", s, "draft-memo-too-long"),
+        (_mutated(("capture", "draft", "tree_id"), 987654321), "capture.draft.tree_id", "invalid_type", _NUM_SENTINEL, "draft-tree-id-type"),
+        (_mutated(("capture", "draft", "tree_id"), "bad tree " + s), "capture.draft.tree_id", "invalid_value", s, "draft-tree-id-pattern"),
+        (_mutated(("capture", "trees"), s), "capture.trees", "invalid_type", s, "trees-type"),
+        (_mutated(fn=lambda b: b["capture"].__setitem__("trees", [{"id": f"tree-{i}", "name": "나무", "tags": [], "moment_count": 0} for i in range(21)])), "capture.trees", "too_many", "tree-20", "trees-too-many"),
+        (_mutated(("capture", "trees"), [s]), "capture.trees[0]", "invalid_type", s, "tree-item-type"),
+        (_mutated(fn=lambda b: b["capture"]["trees"][0].__delitem__("name")), "capture.trees[0].name", "missing", s, "tree-missing-name"),
+        (_mutated(fn=lambda b: b["capture"]["trees"][0].__setitem__("extra", s)), "capture.trees[0].extra", "unknown_field", s, "tree-unknown"),
+        (_mutated(("capture", "trees", 0, "id"), 987654321), "capture.trees[0].id", "invalid_type", _NUM_SENTINEL, "tree-id-type"),
+        (_mutated(("capture", "trees", 0, "id"), "bad id " + s), "capture.trees[0].id", "invalid_value", s, "tree-id-pattern"),
+        (_mutated(fn=lambda b: b["capture"]["trees"][1].__setitem__("id", b["capture"]["trees"][0]["id"])), "capture.trees[1].id", "invalid_value", "tree-known", "tree-id-duplicate"),
+        (_mutated(("capture", "trees", 0, "moment_count"), True), "capture.trees[0].moment_count", "invalid_type", s, "moment-count-bool"),
+        (_mutated(("capture", "trees", 0, "moment_count"), 1.5), "capture.trees[0].moment_count", "invalid_type", "1.5", "moment-count-float"),
+        (_mutated(("capture", "trees", 0, "moment_count"), 1000001), "capture.trees[0].moment_count", "invalid_value", "1000001", "moment-count-range"),
+        (_mutated(("capture", "trees", 0, "name"), "  "), "capture.trees[0].name", "invalid_value", s, "tree-name-empty"),
+        (_mutated(("capture", "trees", 0, "name"), s + "n" * 210), "capture.trees[0].name", "too_long", s, "tree-name-too-long"),
+        (_mutated(("capture", "trees", 0, "tags"), ["t1", "t2", "t3", "t4", "t5", "t6"]), "capture.trees[0].tags", "too_many", "t6", "tree-tags-too-many"),
+        (_mutated(("capture", "trees", 0, "tags"), ["ok", "  "]), "capture.trees[0].tags[1]", "invalid_value", s, "tree-tag-item-empty"),
+        (_mutated(("messages",), s), "messages", "invalid_type", s, "messages-type"),
+        (_mutated(fn=lambda b: b.__setitem__("messages", [{"role": "user", "content": s}] * 9)), "messages", "too_many", s, "messages-too-many"),
+        (_mutated(("messages",), [s]), "messages[0]", "invalid_type", s, "message-item-type"),
+        (_mutated(fn=lambda b: b["messages"][0].__delitem__("role")), "messages[0].role", "missing", s, "message-missing-role"),
+        (_mutated(fn=lambda b: b["messages"][0].__delitem__("content")), "messages[0].content", "missing", s, "message-missing-content"),
+        (_mutated(fn=lambda b: b["messages"][0].__setitem__("extra", s)), "messages[0].extra", "unknown_field", s, "message-unknown"),
+        (_mutated(fn=lambda b: b["messages"].append({"role": "system-" + s, "content": "안녕"})), "messages[2].role", "invalid_value", s, "message-role-index2"),
+        (_mutated(("messages", 0, "content"), 987654321), "messages[0].content", "invalid_type", _NUM_SENTINEL, "message-content-type"),
+        (_mutated(("messages", 0, "content"), "   "), "messages[0].content", "invalid_value", s, "message-content-empty"),
+        (_mutated(("messages", 0, "content"), s + "가" * 2001), "messages[0].content", "too_long", s, "message-content-too-long"),
+        (_mutated(fn=lambda b: b["messages"].append({"role": "user", "content": s + "x" * 2001})), "messages[2].content", "too_long", s, "message-content-too-long-index2"),
+        (_mutated(("email",), s), "email", "private_field", s, "private-top-email"),
+        (_mutated(("user_email",), s), "user_email", "private_field", s, "private-suffixed"),
+        (_mutated(("e-mail",), s), "e-mail", "private_field", s, "private-hyphen-as-is"),
+        (_mutated(("capture", "draft", "owner_name"), s), "capture.draft.owner_name", "private_field", s, "private-nested-draft"),
+        (_mutated(fn=lambda b: b["messages"][0].__setitem__("contact", s)), "messages[0].contact", "private_field", s, "private-in-message"),
+        (_mutated(fn=lambda b: b["capture"].__setitem__("metadata", {"contact": {"email": s}})), "capture.metadata.contact", "private_field", s, "private-deep-metadata"),
+        (_mutated(("locale",), ["xx-" + s]), "locale", "invalid_value", s, "locale-unhashable-type"),
+        (_mutated(fn=lambda b: b["messages"][0].__setitem__("role", [s])), "messages[0].role", "invalid_value", s, "message-role-unhashable-type"),
+    ]
+@pytest.mark.parametrize(
+    "body,field,reason,leak",
+    [pytest.param(body, field, reason, leak, id=case_id)
+     for body, field, reason, leak, case_id in _detail_cases()],
+)
+def test_validate_failures_name_field_and_reason_without_values(body, field, reason, leak):
+    with pytest.raises(LovetreeRequestError) as caught:
+        validate_lovetree_input(body)
+    exc = caught.value
+    assert (exc.field, exc.reason) == (field, reason)
+    assert leak not in str(exc)
+    assert leak not in (exc.field or "")
+    assert leak not in (exc.reason or "")
+    assert _DETAILS_SENTINEL not in str(exc)
+
+
+def test_detail_reason_codes_are_the_fixed_set():
+    assert {reason for _body, _field, reason, _leak, _cid in _detail_cases()} == {
+        "missing", "unknown_field", "invalid_type", "too_long",
+        "too_many", "invalid_value", "private_field",
+    }
+
+
+def test_reject_private_fields_names_the_field_without_its_value():
+    sentinel = _DETAILS_SENTINEL
+    payload = {"capture": {"metadata": {"contact": {"email": sentinel}}}}
+    with pytest.raises(LovetreeRequestError) as caught:
+        contract.reject_private_fields(payload)
+    assert (caught.value.field, caught.value.reason) == (
+        "capture.metadata.contact", "private_field")
+    assert sentinel not in str(caught.value)
+
+
+def test_valid_request_is_unchanged_by_detail_work():
+    normalized = validate_lovetree_input(REQUEST)
+    assert normalized["mode"] == "capture"
+    assert normalized["capture"] == REQUEST["capture"]
+    assert normalized["messages"] == REQUEST["messages"]
+    assert normalized["user_hash"] == USER_HASH
+    assert "locale" not in normalized
+
+
+_ROUTE_DETAIL_CASES = [
+    (_mutated(("private_note",), _DETAILS_SENTINEL), "private_note", "unknown_field"),
+    (_mutated(("capture", "video", "url"), "ftp://" + _DETAILS_SENTINEL + ".invalid/v"),
+     "capture.video.url", "invalid_value"),
+    (_mutated(("messages", 0, "content"), _DETAILS_SENTINEL + "가" * 2001),
+     "messages[0].content", "too_long"),
+    (_mutated(("email",), _DETAILS_SENTINEL), "email", "private_field"),
+    (_mutated(("capture", "draft", "tags"), [_DETAILS_SENTINEL, _DETAILS_SENTINEL]),
+     "capture.draft.tags[1]", "invalid_value"),
+    ([_DETAILS_SENTINEL], "", "invalid_type"),
+]
+
+
+@pytest.mark.parametrize("response_format", ["sse", "json"])
+@pytest.mark.parametrize(
+    "body,field,reason",
+    [pytest.param(body, field, reason, id=f"route-{index}")
+     for index, (body, field, reason) in enumerate(_ROUTE_DETAIL_CASES)],
+)
+def test_route_400_details_name_first_failure_without_values(
+    monkeypatch, body, field, reason, response_format,
+):
+    client, fake, _ledger = make_client(monkeypatch)
+    response = post(client, body, response_format=response_format)
+    assert response.status_code == 400
+    assert response.json() == {
+        "error": {
+            "code": "lovetree_request_invalid",
+            "message": "입력 형식이 올바르지 않습니다.",
+            "details": [{"field": field, "reason": reason}],
+        }
+    }
+    assert _DETAILS_SENTINEL not in response.text
+    assert fake.calls == []
+
+
+def test_route_non_json_body_is_a_bounded_400_with_details(monkeypatch):
+    client, fake, _ledger = make_client(monkeypatch)
+    payload = ("{not json " + _DETAILS_SENTINEL).encode("utf-8")
+    response = client.post(
+        "/api/pilot/v1/tasks/lovetree_assistant",
+        content=payload,
+        headers={**AUTH, "content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["details"] == [
+        {"field": "", "reason": "invalid_type"}]
+    assert _DETAILS_SENTINEL not in response.text
+    assert fake.calls == []
+
+
+def test_route_oversized_body_is_a_bounded_400_with_details(monkeypatch):
+    client, fake, _ledger = make_client(monkeypatch)
+    payload = (_DETAILS_SENTINEL + "x" * 70000).encode("utf-8")
+    response = client.post(
+        "/api/pilot/v1/tasks/lovetree_assistant",
+        content=payload,
+        headers={**AUTH, "content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["details"] == [
+        {"field": "", "reason": "too_long"}]
+    assert _DETAILS_SENTINEL not in response.text
+    assert fake.calls == []
