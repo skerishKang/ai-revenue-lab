@@ -224,7 +224,7 @@ class SqliteScoutStore:
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._sql_lock = threading.RLock()
-        self.max_items = max(1, int(max_items))
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
         self.retention_days = retention_days
         self._now_factory = now_factory or _utc_now
         with self.conn:
@@ -348,7 +348,7 @@ class D1ScoutReuseStore:
                  max_items: int = SCOUT_REUSE_MAX_ITEMS,
                  retention_days: int = SCOUT_REUSE_RETENTION_DAYS, now_factory=None):
         self._injected_binding = binding
-        self.max_items = max(1, int(max_items))
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
         self.retention_days = retention_days
         self._now_factory = now_factory or _utc_now
 

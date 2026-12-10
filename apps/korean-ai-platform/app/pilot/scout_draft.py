@@ -112,7 +112,7 @@ class InMemoryScoutCache:
                  retention_days: int = SCOUT_REUSE_RETENTION_DAYS, now_factory=None):
         self.values: dict[str, dict[str, Any]] = {}
         self._created_at: dict[str, datetime] = {}
-        self.max_items = max(1, int(max_items))
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
         self.retention_days = retention_days
         self._now_factory = now_factory or _utc_now
 
