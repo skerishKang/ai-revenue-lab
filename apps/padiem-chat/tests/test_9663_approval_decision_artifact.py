@@ -9,25 +9,18 @@ build/store failure keeps result_text, reports
 ``artifact_error="document_unavailable"``, and logs one bounded line
 (run id + error kind, never the result body).
 
-Harness: the fake Engine transport and handoff store are reused from
-test_claw_approval_decision; only the run-history reader, the artifact
-columns on the status update, and the document store are added here.
+Harness lives in _support.approval_decision_harness (test files do not
+import other test files).
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock
 
-from starlette.testclient import TestClient
-
-from app.app_factory import create_app
-from app.auth import SESSION_COOKIE, create_session_token
 from app.workspace_storage import ClawDocumentMetadata
-from kagent.p01_approval_continuation import P01EngineApprovalContinuationClient
 from padiem_ai_engine_client import PadiemAiEngineClientError
-from test_claw_approval_decision import (
+from _support.approval_decision_harness import (
     FUTURE_EXPIRES_AT,
     NEXT_CONTINUATION_REF,
     NEXT_PAUSE_ID,
@@ -36,14 +29,11 @@ from test_claw_approval_decision import (
     RESUMED_TO_PAUSE_AGAIN,
     RUN_ID,
     WORKSPACE,
-    _FakeEngineTransport,
-    _HandoffStore,
-    _authority,
-    _google_settings,
-    _handoff_row,
-    _identity_store,
-    _pause,
-    _post,
+    ArtifactHandoffStore,
+    FakeEngineTransport,
+    make_client,
+    pause,
+    post_decision,
 )
 
 DOCUMENT_ID = "doc_" + "a" * 32
@@ -52,61 +42,19 @@ DOCX_MEDIA_TYPE = (
 )
 QUOTE_ROW = {
     "run_id": RUN_ID,
-    "user_id": OWNER,
-    "status": "waiting_approval",
-    "action": "quote_draft",
     "channel": "kakao",
+    "action": "quote_draft",
     "title": "[KAKAO] quote_draft: A상사 담당자",
+    "status": "waiting_approval",
+    "created_at": "2026-12-10T00:00:00+00:00",
+    "updated_at": "2026-12-10T00:00:00+00:00",
+    "result_summary": None,
+    "artifact": None,
+    "session": None,
 }
 
 
-class _ArtifactHandoffStore(_HandoffStore):
-    """Handoff store plus the run reader and artifact-bearing update."""
-
-    def __init__(self, *, run_row: dict[str, Any] | None) -> None:
-        super().__init__(rows=[_handoff_row()])
-        self.run_row = run_row
-        self.run_reads: list[tuple[str, str]] = []
-        self.history_rows[RUN_ID] = {
-            "run_id": RUN_ID,
-            "user_id": OWNER,
-            "status": "waiting_approval",
-        }
-
-    async def get_claw_run(self, user_id: str, run_id: str) -> dict[str, Any] | None:
-        self.run_reads.append((user_id, run_id))
-        if user_id == OWNER and run_id == RUN_ID and self.run_row is not None:
-            return dict(self.run_row)
-        return None
-
-    async def update_claw_run_status(
-        self,
-        *,
-        user_id: str,
-        run_id: str,
-        status: str,
-        result_summary: str | None = None,
-        artifact_document_id: str | None = None,
-        artifact_filename: str | None = None,
-        artifact_media_type: str | None = None,
-    ) -> bool:
-        if run_id not in self.history_rows:
-            return False
-        self.status_updates.append(
-            {
-                "user_id": user_id,
-                "run_id": run_id,
-                "status": status,
-                "result_summary": result_summary,
-                "artifact_document_id": artifact_document_id,
-                "artifact_filename": artifact_filename,
-                "artifact_media_type": artifact_media_type,
-            }
-        )
-        return True
-
-
-class _FakeDocumentStore:
+class FakeDocumentStore:
     def __init__(self, *, fail_with: Exception | None = None) -> None:
         self.puts: list[dict[str, Any]] = []
         self.fail_with = fail_with
@@ -137,38 +85,16 @@ class _FakeDocumentStore:
         )
 
 
-def _client_with(
-    store: _ArtifactHandoffStore,
-    transport: _FakeEngineTransport,
-    docstore: _FakeDocumentStore,
-) -> TestClient:
-    settings = _google_settings()
-    app = create_app(
-        settings=settings,
-        history_store=store,
-        d1_binding=MagicMock(),
-        r2_binding=MagicMock(),
-        claw_p01_continuation_client=P01EngineApprovalContinuationClient(transport),
-    )
-    app.state.identity_shadow_store = _identity_store()
-    app.state.control_plane_identity_authority = _authority()
-    app.state.workspace_document_store = docstore
-    client = TestClient(app, base_url="https://chat.example.test")
-    client.cookies.set(
-        SESSION_COOKIE,
-        create_session_token(settings, OWNER, canonical_session_id="session_test_a"),
-        domain="chat.example.test",
-        path="/",
-    )
-    return client
+def _store_with_row(row: dict[str, Any]) -> ArtifactHandoffStore:
+    return ArtifactHandoffStore(recent_rows=[dict(row)])
 
 
 def test_approve_completed_builds_document_and_records_history_reference() -> None:
-    store = _ArtifactHandoffStore(run_row=dict(QUOTE_ROW))
-    transport = _FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="견적 완료 본문")
-    docstore = _FakeDocumentStore()
-    response = _post(
-        _client_with(store, transport, docstore),
+    store = _store_with_row(QUOTE_ROW)
+    transport = FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="견적 완료 본문")
+    docstore = FakeDocumentStore()
+    response = post_decision(
+        make_client(store, transport, docstore),
         {"run_id": RUN_ID, "decision": "approve"},
     )
     assert response.status_code == 200
@@ -181,7 +107,7 @@ def test_approve_completed_builds_document_and_records_history_reference() -> No
     assert artifact["filename"].endswith(".docx")
     assert artifact["media_type"] == DOCX_MEDIA_TYPE
 
-    assert store.run_reads == [(OWNER, RUN_ID)]
+    assert store.recent_reads == [(OWNER, None)]
     assert len(docstore.puts) == 1
     put = docstore.puts[0]
     assert put["user_id"] == OWNER
@@ -198,14 +124,14 @@ def test_approve_completed_builds_document_and_records_history_reference() -> No
 
 
 def test_deny_carries_no_artifact_even_with_document_run_row() -> None:
-    store = _ArtifactHandoffStore(run_row=dict(QUOTE_ROW))
-    transport = _FakeEngineTransport(
+    store = _store_with_row(QUOTE_ROW)
+    transport = FakeEngineTransport(
         events=RESUMED_TO_COMPLETED,
         error=PadiemAiEngineClientError("approval_denied", "denied"),
     )
-    docstore = _FakeDocumentStore()
-    response = _post(
-        _client_with(store, transport, docstore),
+    docstore = FakeDocumentStore()
+    response = post_decision(
+        make_client(store, transport, docstore),
         {"run_id": RUN_ID, "decision": "deny"},
     )
     assert response.status_code == 200
@@ -221,12 +147,12 @@ def test_deny_carries_no_artifact_even_with_document_run_row() -> None:
 def test_document_failure_keeps_result_text_and_reports_artifact_error(
     caplog: Any,
 ) -> None:
-    store = _ArtifactHandoffStore(run_row=dict(QUOTE_ROW))
-    transport = _FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="견적 완료 본문")
-    docstore = _FakeDocumentStore(fail_with=RuntimeError("storage exploded"))
+    store = _store_with_row(QUOTE_ROW)
+    transport = FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="견적 완료 본문")
+    docstore = FakeDocumentStore(fail_with=RuntimeError("storage exploded"))
     with caplog.at_level(logging.WARNING, logger="app.claw_routes"):
-        response = _post(
-            _client_with(store, transport, docstore),
+        response = post_decision(
+            make_client(store, transport, docstore),
             {"run_id": RUN_ID, "decision": "approve"},
         )
     assert response.status_code == 200
@@ -244,15 +170,15 @@ def test_document_failure_keeps_result_text_and_reports_artifact_error(
 
 
 def test_rewaiting_approval_carries_no_artifact() -> None:
-    store = _ArtifactHandoffStore(run_row=dict(QUOTE_ROW))
-    transport = _FakeEngineTransport(
+    store = _store_with_row(QUOTE_ROW)
+    transport = FakeEngineTransport(
         events=RESUMED_TO_PAUSE_AGAIN,
-        next_pause=_pause(NEXT_PAUSE_ID),
+        next_pause=pause(NEXT_PAUSE_ID),
         continuation_ref=NEXT_CONTINUATION_REF,
     )
-    docstore = _FakeDocumentStore()
-    response = _post(
-        _client_with(store, transport, docstore),
+    docstore = FakeDocumentStore()
+    response = post_decision(
+        make_client(store, transport, docstore),
         {"run_id": RUN_ID, "decision": "approve"},
     )
     assert response.status_code == 200
@@ -266,11 +192,11 @@ def test_rewaiting_approval_carries_no_artifact() -> None:
 
 def test_non_document_action_completed_has_no_artifact() -> None:
     row = dict(QUOTE_ROW, action="reply_draft", title="[KAKAO] reply_draft: A상사 담당자")
-    store = _ArtifactHandoffStore(run_row=row)
-    transport = _FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="답장 완료")
-    docstore = _FakeDocumentStore()
-    response = _post(
-        _client_with(store, transport, docstore),
+    store = _store_with_row(row)
+    transport = FakeEngineTransport(events=RESUMED_TO_COMPLETED, answer="답장 완료")
+    docstore = FakeDocumentStore()
+    response = post_decision(
+        make_client(store, transport, docstore),
         {"run_id": RUN_ID, "decision": "approve"},
     )
     assert response.status_code == 200
@@ -283,17 +209,64 @@ def test_non_document_action_completed_has_no_artifact() -> None:
     assert store.status_updates[0]["artifact_document_id"] is None
 
 
+class _SqliteStatement:
+    def __init__(self, connection: Any, sql: str) -> None:
+        self.connection = connection
+        self.sql = sql
+        self.values: tuple = ()
+
+    def bind(self, *values: Any):
+        self.values = values
+        return self
+
+    async def first(self):
+        row = self.connection.execute(self.sql, self.values).fetchone()
+        return dict(row) if row is not None else None
+
+    async def run(self):
+        from types import SimpleNamespace
+
+        cursor = self.connection.execute(self.sql, self.values)
+        self.connection.commit()
+        return SimpleNamespace(
+            results=[dict(row) for row in cursor.fetchall()],
+            meta={"changes": cursor.rowcount},
+        )
+
+    async def all(self):
+        return [
+            dict(row)
+            for row in self.connection.execute(self.sql, self.values).fetchall()
+        ]
+
+
+class _SqliteDb:
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+
+    def prepare(self, sql: str):
+        return _SqliteStatement(self.connection, sql)
+
+
 def test_real_store_records_artifact_reference_and_preserves_without_kwargs() -> None:
     import asyncio
     import sqlite3
 
     from app.history import D1HistoryStore
-    from test_261129_chat_pc_db_writes import _Counter, _CountingDB, _SCHEMA
 
     connection = sqlite3.connect(":memory:", check_same_thread=False)
     connection.row_factory = sqlite3.Row
-    connection.executescript(_SCHEMA)
-    store = D1HistoryStore(_CountingDB(connection, _Counter()))
+    connection.executescript(
+        "CREATE TABLE conversations (id TEXT PRIMARY KEY, user_id TEXT, project_id TEXT, "
+        "title TEXT, created_at TEXT, updated_at TEXT, product_scope TEXT, deleted_at TEXT);"
+        "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT, "
+        "created_at TEXT, sequence_number INTEGER, UNIQUE(conversation_id, sequence_number));"
+        "CREATE TABLE claw_run_history (id TEXT PRIMARY KEY, user_id TEXT, run_id TEXT, "
+        "channel TEXT, action TEXT, title TEXT, status TEXT, created_at TEXT, updated_at TEXT, "
+        "result_summary TEXT, artifact_document_id TEXT, artifact_filename TEXT, "
+        "artifact_media_type TEXT, conversation_id TEXT, workspace_id TEXT);"
+    )
+    store = D1HistoryStore(_SqliteDb(connection))
 
     async def scenario() -> None:
         await store.record_claw_run(
@@ -309,12 +282,6 @@ def test_real_store_records_artifact_reference_and_preserves_without_kwargs() ->
             artifact_media_type=None,
             conversation_id=None,
         )
-        row = await store.get_claw_run(OWNER, RUN_ID)
-        assert row is not None
-        assert row["channel"] == "kakao"
-        assert row["title"] == "[KAKAO] quote_draft: A상사 담당자"
-        assert row["action"] == "quote_draft"
-
         updated = await store.update_claw_run_status(
             OWNER,
             RUN_ID,

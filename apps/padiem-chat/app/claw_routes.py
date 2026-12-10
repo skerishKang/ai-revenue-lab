@@ -1594,24 +1594,36 @@ async def _build_decision_artifact(
     """Build and store the result document for one approval-completed run.
 
     Channel/action/title come from the run-history row recorded while the
-    run waited (the trusted resume request carries no intake fields).
-    Returns ``(descriptor, None)`` on success, ``(None, None)`` when this
-    run/store composition never produces decision artifacts (legacy test
-    doubles without a run reader, non-document actions), and
+    run waited (the trusted resume request carries no intake fields),
+    read through the owner's bounded recent-runs list — the same public
+    projection the history screen consumes. Returns ``(descriptor, None)``
+    on success, ``(None, None)`` when this run/store composition never
+    produces decision artifacts (legacy doubles without a run list, a run
+    outside the recent page, non-document actions), and
     ``(None, "document_unavailable")`` when a document-producing run could
     not build or store its document.
     """
     history_store = getattr(request.app.state, "history_store", None)
-    getter = getattr(history_store, "get_claw_run", None)
-    if not callable(getter):
+    lister = getattr(history_store, "list_recent_claw_runs", None)
+    if not callable(lister):
         return None, None
     try:
-        row = getter(user_id, run_id)
-        if inspect.isawaitable(row):
-            row = await row
+        rows = lister(user_id)
+        if inspect.isawaitable(rows):
+            rows = await rows
     except Exception as exc:
         return _decision_artifact_unavailable(run_id, type(exc).__name__)
-    if not isinstance(row, dict):
+    if not isinstance(rows, list):
+        return None, None
+    row = next(
+        (
+            candidate
+            for candidate in rows
+            if isinstance(candidate, dict) and candidate.get("run_id") == run_id
+        ),
+        None,
+    )
+    if row is None:
         return None, None
     action = row.get("action")
     if action not in _DECISION_ARTIFACT_ACTIONS:

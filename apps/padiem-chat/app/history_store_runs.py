@@ -719,7 +719,7 @@ class RunStore(StoreCore):
             raise HistoryError("run_id is required")
         return await self._first(
             "SELECT id, run_id, status, result_summary, conversation_id, workspace_id, "
-            "updated_at, action, channel, title FROM claw_run_history WHERE run_id=? AND user_id=?",
+            "updated_at, action FROM claw_run_history WHERE run_id=? AND user_id=?",
             run_id, user_id,
         )
 
