@@ -15,8 +15,6 @@ import argparse
 import json
 import os
 import secrets
-import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -130,8 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print("phone_connector state=on")
     try:
-        while handle.thread.is_alive():
-            handle.thread.join(timeout=1.0)
+        handle.thread.join()
     except KeyboardInterrupt:
         pass
     finally:

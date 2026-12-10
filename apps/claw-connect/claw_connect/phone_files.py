@@ -34,6 +34,8 @@ from typing import Any
 
 PAGE_LIMIT = 500  # tier-limit-keep: 3 받는 쪽 한계 - 한 번에 돌려주는 항목 수
 READ_LIMIT_BYTES = 65536  # tier-limit-keep: 3 받는 쪽 한계 - 한 번에 읽는 글자 크기
+_READ_PEEK_BYTES = READ_LIMIT_BYTES + 1  # tier-limit-keep: 3 받는 쪽 한계 - 초과 확인용 한 바이트 더 읽기
+MAX_LIST_DEPTH = 8  # tier-limit-keep: 3 받는 쪽 한계 - 목록 탐색 깊이 상한
 
 LIST_OP = "claw.pc.list_files"
 READ_OP = "claw.pc.read_file"
@@ -132,7 +134,7 @@ class PhoneFilesExecutor:
             raise PhoneRefused("phone_path_invalid")
         depth = operation.get("depth", 1)
         offset = operation.get("offset", 0)
-        if type(depth) is not int or not 0 <= depth <= 8 or type(offset) is not int or offset < 0:
+        if type(depth) is not int or not 0 <= depth <= MAX_LIST_DEPTH or type(offset) is not int or offset < 0:
             raise PhoneRefused("phone_operation_invalid")
         found: list[Path] = []
         overflow = False
@@ -164,7 +166,7 @@ class PhoneFilesExecutor:
         if not target.is_file():
             raise PhoneRefused("phone_path_invalid")
         try:
-            raw = target.read_bytes()[:READ_LIMIT_BYTES + 1]
+            raw = target.read_bytes()[:_READ_PEEK_BYTES]
         except OSError:
             raise PhoneRefused("phone_path_unreadable") from None
         truncated = len(raw) > READ_LIMIT_BYTES
