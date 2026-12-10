@@ -973,7 +973,11 @@ html[data-theme="padiem-glass"] .app-shell[data-state="claw"] #clawAutomation :i
   font-size: 9px;
   line-height: 1.1;
 }
-.app-shell[data-state="claw"]:has(.claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden])) :is(#clawApprovedMemory,#clawMemoryReview) {
+/* #9658: saved memory lives in Settings now, so the start-screen rule must
+   not hide it shell-wide -- from the Claw state the Settings dialog would
+   show no memory section at all. The in-conversation review panel stays
+   hidden on the start screen. */
+.app-shell[data-state="claw"]:has(.claw-workspace[data-view="general"] ~ .conversation > .empty-state:not([hidden])) :is(#clawMemoryReview) {
   display: none;
 }
 

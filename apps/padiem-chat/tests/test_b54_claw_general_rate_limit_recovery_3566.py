@@ -45,13 +45,14 @@ const start = app.indexOf("  function buildRetryBox(");
 const end = app.indexOf("\n  function revealErrorState(", start);
 assert(start >= 0 && end > start, "source function locator");
 let repeatCalls = 0;
-let historyOpens = 0;
-let historyScrolls = 0;
-const history = {hidden:false, scrollIntoView(){historyScrolls++},querySelector(){return {focus(){}}}};
+// #9658: the run-history action navigates to the Library (filesNavButton),
+// where the history section lives now -- it no longer opens the Claw view.
+let libraryOpens = 0;
+const filesNavButton = {click(){libraryOpens++}};
 const context = {
-  document: {createElement: element, getElementById: (id)=>id==="clawRunHistory" ? history : null},
+  document: {createElement: element, getElementById: (id)=>id==="filesNavButton" ? filesNavButton : null},
   authState: {authenticated:true},
-  navModuleInstance: { openClawWorkspace(){historyOpens++} },
+  navModuleInstance: { openClawWorkspace(){throw new Error("history action must not open the Claw workspace");} },
   uiT: (key) => key,
   // B7 (12차, core 등록부): sliced refusal copy reaches copy through it.
   coreModule: () => ({ uiT: (key) => key }),
@@ -75,12 +76,12 @@ assert(view.textContent === "claw-general-open-runs" && !view.disabled, "authent
 assert(claw.children[2].textContent === "claw-general-check-runs", "bounded hint");
 assert(!claw.children.some(x => x.className === "retry-button"), "Claw has no one-click replay");
 view.handlers.click();
-assert(historyOpens === 1 && historyScrolls === 1 && repeatCalls === 0, "GET-only existing history opens without execute POST");
+assert(libraryOpens === 1 && repeatCalls === 0, "history action opens the Library without execute POST");
 context.authState.authenticated = false;
 const signedOut = build(...args, true);
 assert(signedOut.children[3].disabled === true, "signed out cannot open private run history");
 signedOut.children[3].handlers.click();
-assert(historyOpens === 1 && repeatCalls === 0, "signed out click does not open private history");
+assert(libraryOpens === 1 && repeatCalls === 0, "signed out click does not open private history");
 context.authState.authenticated = true;
 const chat = build(...args, false);
 assert(chat.children.some(x => x.tagName === "BUTTON"), "B62 retry preserved");

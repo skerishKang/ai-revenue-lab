@@ -704,15 +704,10 @@
       openRuns.disabled = deps.authState.authenticated !== true;
       openRuns.addEventListener("click", () => {
         if (deps.authState.authenticated !== true) return;
-        deps.openClawWorkspace(); // refresh is handled by existing owner-scoped history UI
-        const history = document.getElementById("clawRunHistory");
-        if (!history || history.hidden) return;
-        // #4488 Phase A: the panel is progressive disclosure; open it so the
-        // navigation target is actually visible and focusable.
-        const historyDisclosure = document.getElementById("clawRunHistoryDisclosure");
-        if (historyDisclosure) historyDisclosure.open = true;
-        history.scrollIntoView?.({ block: "start", behavior: "smooth" });
-        history.querySelector?.("#clawRunHistoryRefresh")?.focus?.();
+        // #9658: run history lives in the Library now (it used to open on the
+        // Claw start screen). Navigate there, the same destination the
+        // manual-execute failure hint links to; never replay the request.
+        document.getElementById("filesNavButton")?.click();
       });
       box.append(strong, p, hint, openRuns);
       return box;
