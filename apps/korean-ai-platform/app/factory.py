@@ -155,6 +155,9 @@ def create_app() -> Starlette:
     from app.pilot.lovetree_assistant_routes import router as lovetree_assistant_router
     # #2351 4단계: 공개 글 위반 판정만 반환하고 숨김 적용은 호출자가 한다.
     from app.pilot.community_moderation_routes import router as community_moderation_router
+    # #9698: 러브트리 사용자 글 번역 창구. 등급 한도는 호출자가 지키고
+    # B14는 전체 물리 보호 상한만 지킨다.
+    from app.pilot.translate_routes import router as translate_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -171,6 +174,7 @@ def create_app() -> Starlette:
         *scout_draft_router.routes,
         *lovetree_assistant_router.routes,
         *community_moderation_router.routes,
+        *translate_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,

@@ -78,6 +78,14 @@ EXPECTED_TABLE_COLUMNS = {
         "status", "rank", "elapsed_ms", "input_chars", "recorded_at",
     ],
     "moderation_usage": ["app_id", "day", "calls"],
+    # #9698: content-free translate calls and shared daily usage. The gate
+    # replays these names only; request bodies have no columns to read back.
+    "translate_calls": [
+        "id", "app_id", "content_type", "source_lang", "detected_lang",
+        "target_lang", "status", "rank", "elapsed_ms", "source_chars",
+        "translated_chars", "recorded_at",
+    ],
+    "translate_usage": ["app_id", "day", "calls"],
     # #9586 step 2: content-free scout draft reuse cache (ok drafts only).
     "lovetree_scout_reuse": ["cache_key", "draft_json", "created_at"],
 }

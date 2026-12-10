@@ -166,9 +166,9 @@ def test_a_second_start_applies_nothing_and_records_the_same_migrations(host_dir
     """
     path, _ = host_dirs
     first = SqliteLedger(path)
-    assert first.apply_migrations() == 10
+    assert first.apply_migrations() == 11
     recorded = first.recorded_migrations()
-    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0011"]
+    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"]
     first.close()
 
     restarted = SqliteLedger(path)
@@ -197,18 +197,19 @@ def test_a_later_migration_runs_once_and_in_order_after_the_first(host_dirs, tmp
     source = tmp_path / "migrations"
     shutil.copytree(APP_ROOT / "migrations", source)
     ledger = SqliteLedger(path, migrations_dir=source)
-    assert ledger.apply_migrations() == 10
+    assert ledger.apply_migrations() == 11
 
-    # #9622 adds the real 0008 assistant tables and #2351 adds the real 0009
-    # moderation tables, so the synthetic "migration added later" becomes
-    # 0010 here.
-    (source / "0010_b14_local_marker.sql").write_text(
+    # #9622 adds the real 0008 assistant tables, #2351 adds the real 0009
+    # moderation tables, #9698 adds the real 0010 translate tables, and
+    # #9702 adds the real 0011 scout reuse cache, so the synthetic
+    # "migration added later" becomes 0012 here.
+    (source / "0012_b14_local_marker.sql").write_text(
         "CREATE TABLE b14_local_marker (id INTEGER PRIMARY KEY CHECK (id = 1));",
         encoding="utf-8",
     )
     assert ledger.apply_migrations() == 1
     assert [name[:4] for name in ledger.recorded_migrations()] == [
-        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011",
+        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012",
     ]
     # A third start sees both names recorded and runs neither script again.
     assert ledger.apply_migrations() == 0
@@ -250,7 +251,7 @@ def test_the_credential_source_column_names_two_states_and_defaults_to_pool(host
     """
     path, _ = host_dirs
     ledger = SqliteLedger(path)
-    assert ledger.apply_migrations() == 10
+    assert ledger.apply_migrations() == 11
     import sqlite3
 
     connection = sqlite3.connect(str(path))
