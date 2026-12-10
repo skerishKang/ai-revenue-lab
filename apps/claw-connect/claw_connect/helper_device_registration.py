@@ -21,7 +21,8 @@ import json
 import re
 from typing import Any, Callable
 
-from .helper_device_key import DeviceKeyRefused, store_device_key, valid_node
+from .device_key_storage import store_device_key
+from .helper_device_key import DeviceKeyRefused, valid_node
 from .helper_door_client import DoorAnswer, Post
 
 CLAIM_PATH = "/api/pc/pairings/claim"
