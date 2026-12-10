@@ -1211,7 +1211,7 @@ def validate_import_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
         if merged_branches:
             cleaned_trees.append({"name": tree_name, "branches": merged_branches})
     missing_keys = [key for key in requested_keys if key not in seen_keys]
-    tree_cap = LOVETREE_TREE_LIMIT - (1 if missing_keys else 0)
+    tree_cap = LOVETREE_TREE_LIMIT - (1 if missing_keys else 0)  # tier-limit-keep: 3 reserve one slot for the 기타 tree
     if len(cleaned_trees) > tree_cap:
         overflow = cleaned_trees[tree_cap:]
         repaired["merged_trees"] += len(overflow)
