@@ -426,15 +426,15 @@ def test_no_protection_code_reads_the_grade():
     assert translate_routes.TRANSLATE_REQUEST_BODY_MAX_BYTES == 65536
 
 
-# --- migration 0013 -------------------------------------------------------
+# --- migration 0014 (after 0013 from #9750) -------------------------------
 
 
-def test_0013_backfills_free_and_keeps_the_grade_a_closed_category(tmp_path):
+def test_0014_backfills_free_and_keeps_the_grade_a_closed_category(tmp_path):
     source = Path(__file__).resolve().parents[1] / "migrations"
-    before = tmp_path / "before_0013"
+    before = tmp_path / "before_0014"
     before.mkdir()
     for path in sorted(source.glob("*.sql")):
-        if path.name[:4] < "0013":
+        if path.name[:4] < "0014":
             (before / path.name).write_bytes(path.read_bytes())
     db = tmp_path / "upgrade.sqlite3"
     old = SqliteLedger(db, migrations_dir=before)
@@ -447,7 +447,7 @@ def test_0013_backfills_free_and_keeps_the_grade_a_closed_category(tmp_path):
 
     current = SqliteLedger(db)
     assert current.apply_migrations() == 1
-    assert current.recorded_migrations()[-1].startswith("0013_")
+    assert current.recorded_migrations()[-1].startswith("0014_")
     connection = current.connect()
     assert connection.execute("SELECT tier FROM translate_calls").fetchone()[0] == "free"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(translate_calls)")]

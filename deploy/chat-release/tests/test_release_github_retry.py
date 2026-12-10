@@ -394,6 +394,52 @@ $r = Invoke-GithubRead "git_fetch" {
 
 
 @unittest.skipUnless(_hosts(), "no PowerShell runtime on this runner")
+class RunDetailVisibility(FakeGh):
+    """The detail read right after dispatch can 404 briefly (release 555)."""
+
+    def not_found_error(self):
+        return release.GithubError("run status: command failed (exit 1, http_404)",
+                                   transient=False, reason="http_404")
+
+    def not_found(self, *args):
+        raise self.not_found_error()
+
+    def completed_run(self):
+        return json.dumps({
+            "head_sha": TARGET, "head_branch": "main", "event": "workflow_dispatch",
+            "path": f".github/workflows/{release.EDGE_STAGE.workflow}",
+            "status": "completed", "conclusion": "success", "run_attempt": 1})
+
+    def test_detail_404s_then_found_waits_on_the_lookup_cadence(self):
+        with patch.object(self.release, "production_job", return_value={"conclusion": "success"}) as job, \
+                patch.object(self.release, "github",
+                             side_effect=[self.not_found_error(), self.not_found_error(),
+                                          self.completed_run()]) as github:
+            self.capture(self.release.wait, release.EDGE_STAGE, 123)
+        self.assertEqual(github.call_count, 3)
+        self.assertEqual(self.pauses, [release.RUN_LOOKUP_INTERVAL_SECONDS] * 2)
+        job.assert_called_once_with(release.EDGE_STAGE, 123, 1)
+
+    def test_detail_that_never_becomes_readable_fails_with_the_404_after_the_bound(self):
+        bound = release.RUN_LOOKUP_TIMEOUT_SECONDS // release.RUN_LOOKUP_INTERVAL_SECONDS
+        with patch.object(self.release, "github", side_effect=self.not_found) as github:
+            with self.assertRaises(release.GithubError) as caught:
+                self.capture(self.release.wait, release.EDGE_STAGE, 123)
+        self.assertEqual(caught.exception.reason, "http_404")
+        self.assertEqual(github.call_count, bound + 1)
+        self.assertEqual(self.pauses, [release.RUN_LOOKUP_INTERVAL_SECONDS] * bound)
+
+    def test_detail_other_errors_still_stop_at_once(self):
+        denied = release.GithubError("run status: command failed (exit 1, http_401)",
+                                     transient=False, reason="http_401")
+        with patch.object(self.release, "github", side_effect=denied) as github:
+            with self.assertRaises(release.GithubError) as caught:
+                self.capture(self.release.wait, release.EDGE_STAGE, 123)
+        self.assertEqual(caught.exception.reason, "http_401")
+        self.assertEqual(github.call_count, 1)
+        self.assertEqual(self.pauses, [])
+
+
 class PowerShellFetchReads(unittest.TestCase):
     def probe(self, host, **values):
         values = {"fail": 1, "code": 128, "text": "x", "secret": SECRET, **values}

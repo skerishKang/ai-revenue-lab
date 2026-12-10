@@ -34,7 +34,10 @@ RETRY_DELAYS = (2, 4, 8, 16, 30)
 # run appeared seconds later and succeeded alone. So a 404 from the listing
 # means "not yet visible", not "failed": keep looking every
 # RUN_LOOKUP_INTERVAL_SECONDS until RUN_LOOKUP_TIMEOUT_SECONDS has passed,
-# then fail with that same 404. Every other error keeps stopping at once.
+# then fail with that same 404. Every other error keeps stopping at once. The
+# run-detail read in ``wait`` shares this bound: right after dispatch the
+# receipt can carry the run id while the detail read still answers 404
+# (release 555 stopped on exactly that first detail read).
 SETTLE_SECONDS = 15
 RUN_LOOKUP_INTERVAL_SECONDS = 5  # tier-limit-keep: 3 listing recheck cadence while a dispatched run becomes visible
 RUN_LOOKUP_TIMEOUT_SECONDS = 90  # tier-limit-keep: 3 bound for a dispatched run to appear in listings before failing
@@ -469,8 +472,23 @@ class Release:
     def wait(self, stage: Stage, run_id: int) -> None:
         deadline = time.monotonic() + WORKFLOW_WAIT
         next_update = 0.0
+        detail_not_visible = 0
         while time.monotonic() < deadline:
-            result = json_object(self.github(f"runs/{run_id}"), "workflow run")
+            try:
+                result = json_object(self.github(f"runs/{run_id}"), "workflow run")
+            except GithubError as error:
+                # Same visibility lag as the listing lookup: a 404 here right
+                # after dispatch means "not yet readable", so keep looking on
+                # the lookup cadence until the bound passes -- then fail with
+                # that same 404. Every other error still stops at once.
+                if error.reason != "http_404":
+                    raise
+                detail_not_visible += 1
+                if detail_not_visible > RUN_LOOKUP_TIMEOUT_SECONDS // RUN_LOOKUP_INTERVAL_SECONDS:
+                    raise
+                SLEEP(RUN_LOOKUP_INTERVAL_SECONDS)
+                continue
+            detail_not_visible = 0
             if (result.get("head_sha") != self.target or result.get("head_branch") != "main"
                     or result.get("event") != "workflow_dispatch"
                     or result.get("path") != f".github/workflows/{stage.workflow}"):
