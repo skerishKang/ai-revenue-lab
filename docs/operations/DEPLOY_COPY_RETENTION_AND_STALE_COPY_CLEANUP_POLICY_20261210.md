@@ -14,6 +14,9 @@
 배포가 **성공한 뒤에만** 한 번 실행한다. 되돌림이 일어났거나 실패한 배포는 아무것도 지우지 않는다. 배포 스크립트만 바뀌어
 체크아웃만 옮기는 적용도 이전 버전 보관분을 하나 늘리므로 같은 규칙을 적용한다.
 
+기본값은 **미리보기**다. `PADIEM_COM2_COPY_PRUNE=1`(또는 `on`)을 명시했을 때만 지우고, 그전에는 무엇을 지울지와 확보할 크기를
+기록 한 줄에 남기기만 한다.
+
 | 대상 | 기본 보관 | 이름 |
 | --- | --- | --- |
 | 소스 사본(서비스가 설치되는 SHA별 미러) | 최근 20개 | 40자리 커밋 ID |
@@ -45,11 +48,12 @@
 
 | 변수 | 기본값 | 의미 |
 | --- | --- | --- |
-| `PADIEM_COM2_COPY_PRUNE` | `1` | `1` 정리함, `dry-run` 무엇을 지울지 보고만 하고 지우지 않음, `0`·`off` 끔 |
+| `PADIEM_COM2_COPY_PRUNE` | `dry-run` | `dry-run` 무엇을 지울지 보고만 하고 지우지 않음(기본), `1`·`on` 지움, `0`·`off` 끔 |
 | `PADIEM_COM2_KEEP_SOURCE_COPIES` | `20` | 남기는 소스 사본과 실행기 릴리스 사본 개수 |
 | `PADIEM_COM2_KEEP_PREVIOUS_COPIES` | `5` | 남기는 롤백용 이전 버전 개수 |
 | `PADIEM_COM2_DEPLOY_BASE` | 이전 버전 보관 폴더의 상위 | 정리가 건드릴 수 있는 배포 작업 폴더 |
 
+모르는 값(예: `maybe`)은 미리보기로 취급해 아무것도 지우지 않고, 오류 출력에 `COM2_DEPLOY_COPY_PRUNE_SWITCH=UNKNOWN` 줄을 남긴다.
 개수가 숫자가 아니거나 1보다 작으면 아무것도 지우지 않고 중단한다. 코드의 숫자 줄에는 `tier-limit-keep: 4 디스크 보호` 사유가
 붙어 있다.
 
@@ -58,11 +62,12 @@
 배포 출력(저널)에 `COM2_DEPLOY_COPY_PRUNE=` 줄이 한 줄 남는다.
 
 ```text
+COM2_DEPLOY_COPY_PRUNE=DRYRUN would_remove=20 would_free_bytes=3406000000 would_remove_src=11 would_remove_executor=5 would_remove_previous=4 swept=0 links_skipped=0 failed=0 keep=src:20,executor:20,previous:5
 COM2_DEPLOY_COPY_PRUNE=PASS removed=20 freed_bytes=3406000000 removed_src=11 removed_executor=5 removed_previous=4 swept=0 links_skipped=0 failed=0 keep=src:20,executor:20,previous:5
 ```
 
 - `removed`는 지운 사본 수, `freed_bytes`는 확보한 크기(파일 크기 합), `swept`는 지난번 중단이 남긴 `.removing-…` 정리 수.
-- 상태: `PASS` 정상, `DRY_RUN` 미리보기(`would_remove`·`would_free_bytes`), `PARTIAL` 일부 삭제 실패(`failed`),
+- 상태: `PASS` 정상, `DRYRUN` 미리보기(`would_remove`·`would_free_bytes`와 `would_remove_src` 같은 종류별 개수), `PARTIAL` 일부 삭제 실패(`failed`),
   `ABORT reason=…` 지우기 전 중단(`OUTSIDE_DEPLOY_DIR`, `ROOT_IS_LINK`, `INVALID_KEEP` 등), `OFF` 끔,
   `SKIPPED reason=HELPER_MISSING` 체크아웃에 도우미가 아직 없음.
 
@@ -70,8 +75,8 @@ COM2_DEPLOY_COPY_PRUNE=PASS removed=20 freed_bytes=3406000000 removed_src=11 rem
 
 - 배포 스크립트는 체크아웃과 함께 옮겨지는 파일이라, 이 규칙이 들어간 커밋을 배포하는 실행은 이전 스크립트로 돈다. 새 규칙은
   **그 다음 배포부터** 쓰인다.
-- 쌓인 사본이 많으면 첫 정리가 많이 지우고 시간이 걸린다. 첫 배포는 `PADIEM_COM2_COPY_PRUNE=dry-run`으로 지울 대상과 크기를
-  기록에서 확인한 뒤 켠다.
+- 기본값이 미리보기라 그다음 배포도 아무것도 지우지 않고, 지울 대상과 크기만 `DRYRUN` 기록 한 줄에 남긴다. 쌓인 사본이 많아
+  첫 정리는 많이 지우고 시간이 걸리므로, CTO가 그 기록을 확인한 뒤 `PADIEM_COM2_COPY_PRUNE=1`을 명시해 켠다.
 - 정리는 배포 요약이 나온 뒤에 돌므로 배포 판정과 출시 절차를 기다리게 하지 않는다. 같은 시간에 다른 배포가 시작되면 배포
   잠금 때문에 `DEPLOY_IN_PROGRESS`로 멈춘다.
 

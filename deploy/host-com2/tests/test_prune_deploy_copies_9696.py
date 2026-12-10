@@ -125,6 +125,8 @@ class KeepRuleTest(EngineCase):
         text = (HOST / "deploy_from_main.sh").read_text(encoding="utf-8")
         self.assertIn("PADIEM_COM2_KEEP_SOURCE_COPIES:-20}", text)
         self.assertIn("PADIEM_COM2_KEEP_PREVIOUS_COPIES:-5}", text)
+        # Until someone turns it on, a run only previews.
+        self.assertIn("copy_prune=${PADIEM_COM2_COPY_PRUNE:-dry-run}", text)
         self.assertEqual(shim.KEEP, 5)
 
     @LINKS
@@ -253,7 +255,10 @@ class RecordTest(EngineCase):
         make_copies(self.src, 30)
         done = self.cli("--dry-run", "--target", "src", str(self.src), str(self.base), "20")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertRegex(done.stdout.strip(), r"^COPY_PRUNE=DRY_RUN would_remove=10 would_free_bytes=10000 ")
+        self.assertEqual(
+            done.stdout.strip(),
+            "COPY_PRUNE=DRYRUN would_remove=10 would_free_bytes=10000 would_remove_src=10 "
+            "swept=0 links_skipped=0 failed=0 keep=src:20")
         self.assertEqual(len(names_in(self.src)), 30)
 
     def test_a_copy_that_cannot_be_deleted_never_looks_like_a_finished_mirror(self) -> None:

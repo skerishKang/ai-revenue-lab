@@ -125,7 +125,7 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 | `PADIEM_COM2_STATE_DIR` | `/var/lib/padiem-com2-deploy` | 실행 사본 보관 |
 | `PADIEM_COM2_DEPLOY_LOCK` | `<STATE_DIR>/deploy.lock` | 동시 실행 잠금 파일 |
 | `PADIEM_COM2_PREVIOUS_DIR` | `/opt/padiem/com2-deploy/previous` | root 소유·서비스 읽기 가능한 직전 체크아웃 |
-| `PADIEM_COM2_COPY_PRUNE` | `1` | 배포 성공 뒤 오래된 SHA별 사본 정리. `dry-run`은 보고만, `0`·`off`는 끔(#9696) |
+| `PADIEM_COM2_COPY_PRUNE` | `dry-run` | 배포 성공 뒤 오래된 SHA별 사본 정리(#9696). 기본은 미리보기(보고만 하고 지우지 않음), `1`·`on`을 명시해야 지움, `0`·`off`는 끔. 모르는 값은 미리보기로 취급 |
 | `PADIEM_COM2_KEEP_SOURCE_COPIES` | `20` | 남기는 소스 미러·실행기 릴리스 사본 수 |
 | `PADIEM_COM2_KEEP_PREVIOUS_COPIES` | `5` | 남기는 롤백용 이전 버전 수 |
 | `PADIEM_COM2_DEPLOY_BASE` | `PREVIOUS_DIR`의 상위 폴더 | 정리가 건드릴 수 있는 배포 작업 폴더. 대상이 밖이면 하나도 지우지 않고 중단 |
@@ -148,7 +148,8 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 ### 배포 사본 보관 상한 (#9696)
 
 배포가 성공한 뒤에만 `prune_deploy_copies.py`가 한 번 돌아 소스 미러·실행기 릴리스는 최근 20개, 롤백용 이전 버전은 최근 5개만
-남긴다. 이번 SHA, 직전 SHA(롤백 대상), 서비스 링크가 지금 가리키는 SHA는 개수와 관계없이 남고, 링크는 따라가지 않으며,
+남긴다. 기본값은 **미리보기**라 `PADIEM_COM2_COPY_PRUNE=1`을 명시해야 지운다. 미리보기 기록은
+`COM2_DEPLOY_COPY_PRUNE=DRYRUN would_remove=… would_free_bytes=…`이다. 이번 SHA, 직전 SHA(롤백 대상), 서비스 링크가 지금 가리키는 SHA는 개수와 관계없이 남고, 링크는 따라가지 않으며,
 대상이 `PADIEM_COM2_DEPLOY_BASE` 밖이면 지우지 않고 멈춘다. 지운 개수와 확보 크기는 `COM2_DEPLOY_COPY_PRUNE=…` 한 줄로
 남는다. 규칙·설정·첫 적용·옛 작업 사본 정리 기준은
 `docs/operations/DEPLOY_COPY_RETENTION_AND_STALE_COPY_CLEANUP_POLICY_20261210.md`에 있다.

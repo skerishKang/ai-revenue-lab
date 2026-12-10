@@ -28,7 +28,8 @@ A copy is renamed to .removing-<name>-<pid> before it is deleted, so a run that 
 killed half way never leaves a half-empty folder that still looks like a finished
 mirror. The next run sweeps what a killed run left.
 
-Prints one record line, COPY_PRUNE=PASS|DRY_RUN|PARTIAL|ABORT removed=N freed_bytes=B ...
+Prints one record line, COPY_PRUNE=PASS|DRYRUN|PARTIAL|ABORT removed=N freed_bytes=B ...
+(a dry run says would_remove=N would_free_bytes=B instead and deletes nothing)
 Exit 0 pass or dry run, 1 some copy could not be removed, 2 the run stopped.
 """
 from __future__ import annotations
@@ -231,11 +232,10 @@ def record(status: str, report: Report, keeps: str, stop: object = None) -> str:
     parts = ["COPY_PRUNE=" + status]
     if stop is not None:
         parts += ["reason=" + stop.reason, "target=" + (stop.target or "-")]
-    if report.dry_run:
-        parts += ["would_remove=%d" % report.removed_total, "would_free_bytes=%d" % report.freed]
-    else:
-        parts += ["removed=%d" % report.removed_total, "freed_bytes=%d" % report.freed]
-    parts += ["removed_%s=%d" % (label, count) for label, count in report.removed.items()]
+    # A dry run says what it would do, in words that cannot be read as done.
+    removed, freed = ("would_remove", "would_free_bytes") if report.dry_run else ("removed", "freed_bytes")
+    parts += ["%s=%d" % (removed, report.removed_total), "%s=%d" % (freed, report.freed)]
+    parts += ["%s_%s=%d" % (removed, label, count) for label, count in report.removed.items()]
     parts += ["swept=%d" % report.swept, "links_skipped=%d" % report.links,
               "failed=%d" % report.failed, "keep=" + keeps]
     return " ".join(parts)
@@ -263,7 +263,7 @@ def main(argv=None) -> int:
     if report.failed:
         print(record("PARTIAL", report, keeps))
         return 1
-    print(record("DRY_RUN" if args.dry_run else "PASS", report, keeps))
+    print(record("DRYRUN" if args.dry_run else "PASS", report, keeps))
     return 0
 
 

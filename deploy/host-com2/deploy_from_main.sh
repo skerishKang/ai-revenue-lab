@@ -27,9 +27,10 @@
 #   PADIEM_COM2_STATE_DIR        private execution state (default below)
 #   PADIEM_COM2_DEPLOY_LOCK      one-run lock (default <state dir>/deploy.lock)
 #   PADIEM_COM2_PREVIOUS_DIR     root-owned, service-readable rollback worktrees
-#   PADIEM_COM2_COPY_PRUNE       after a successful apply, remove old per-release copies
-#                                (#9696): 1 (default) removes, dry-run reports and
-#                                deletes nothing, 0 or off disables it
+#   PADIEM_COM2_COPY_PRUNE       after a successful apply, old per-release copies (#9696):
+#                                dry-run (default) only reports what would go and deletes
+#                                nothing; 1 or on removes them; 0 or off disables it. Any
+#                                other value is treated as dry-run
 #   PADIEM_COM2_KEEP_SOURCE_COPIES    newest source mirrors and executor releases kept (20)
 #   PADIEM_COM2_KEEP_PREVIOUS_COPIES  newest rollback worktrees kept (5)
 #   PADIEM_COM2_DEPLOY_BASE      the deploy work folder retention must stay inside
@@ -102,8 +103,9 @@ source_stage_dir=${PADIEM_COM2_SOURCE_DIR:-"${previous_dir%/*}/src"}
 # worktree behind, and nothing removed them. After a successful run only the newest
 # few of each stay. Never removed: the SHA this run deployed, the one it replaced
 # (the rollback source) and any SHA a service link still points into. The helper
-# refuses a folder outside deploy_base and never follows a link.
-copy_prune=${PADIEM_COM2_COPY_PRUNE:-1}
+# refuses a folder outside deploy_base and never follows a link. Until it is turned
+# on explicitly (PADIEM_COM2_COPY_PRUNE=1) a run only reports what it would remove.
+copy_prune=${PADIEM_COM2_COPY_PRUNE:-dry-run}
 keep_source_copies=${PADIEM_COM2_KEEP_SOURCE_COPIES:-20}  # tier-limit-keep: 4 디스크 보호: 배포마다 쌓이는 SHA별 소스 사본의 보관 개수, 환경변수로 바꾸거나 끈다
 keep_previous_copies=${PADIEM_COM2_KEEP_PREVIOUS_COPIES:-5}  # tier-limit-keep: 4 디스크 보호: 롤백용 이전 버전 보관 개수, 직전 한 개가 롤백 대상이고 나머지는 여유분
 deploy_base=${PADIEM_COM2_DEPLOY_BASE:-${previous_dir%/*}}
@@ -764,13 +766,20 @@ stage_source() {
 # successful deploy has proven itself) and any SHA a service link still points
 # into. The helper reads the links themselves, so a service that was not
 # redeployed keeps the mirror it runs. One record line says how many copies went
-# and how much space came back. A failure here never changes the deploy result.
+# (or, in a dry run, would go) and how much space came back. A failure here never
+# changes the deploy result.
 prune_deploy_copies() {
   local helper="$ops_checkout/deploy/host-com2/prune_deploy_copies.py" line='' status=0
   local -a mode=()
   case "${copy_prune,,}" in
     0|off|false|no|disabled) say 'COPY_PRUNE=OFF reason=SWITCH'; return 0 ;;
+    1|on|true|yes|enabled) ;;
     dry-run|dryrun) mode=(--dry-run) ;;
+    *)
+      # A value this script does not know never deletes anything.
+      mode=(--dry-run)
+      printf 'COM2_DEPLOY_COPY_PRUNE_SWITCH=UNKNOWN treated as dry-run\n' >&2
+      ;;
   esac
   if [[ ! -f $helper ]]; then
     say 'COPY_PRUNE=SKIPPED reason=HELPER_MISSING'

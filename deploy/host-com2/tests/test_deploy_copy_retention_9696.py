@@ -21,6 +21,11 @@ _SPEC.loader.exec_module(_HARNESS)
 
 TIMEOUT = 180  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
 BYTES = 1000
+# What a run that only previews writes for the seeded folders below (20 copies, 20000 bytes).
+DRYRUN_LINE = (
+    "COM2_DEPLOY_COPY_PRUNE=DRYRUN would_remove=20 would_free_bytes=%d would_remove_src=11 "
+    "would_remove_executor=5 would_remove_previous=4 swept=0 links_skipped=0 failed=0 "
+    "keep=src:20,executor:20,previous:5" % (20 * BYTES))
 SHA_DIR = re.compile(r"[0-9a-f]{40}")
 LINKS = unittest.skipUnless(hasattr(os, "symlink"), "needs symbolic links")
 
@@ -43,6 +48,9 @@ class RetentionHarness(_HARNESS.DeployHarness):
         self.exe = self.tmp / "oracle-mesh" / "src"
         self.chat_root = self.tmp / "chat-root"
         self.env["PADIEM_COM2_CHAT_ROOT"] = self.chat_root.as_posix()
+        # Deleting is opt-in (the default is a preview). The cases below that check what is removed
+        # turn it on explicitly; the cases for the default and for other values change this.
+        self.env["PADIEM_COM2_COPY_PRUNE"] = "1"
 
     def fake(self, root: Path, index: int) -> Path:
         copy = root / sha(index)
@@ -150,9 +158,43 @@ class RetentionApplyTest(RetentionHarness):
         self.env["PADIEM_COM2_COPY_PRUNE"] = "dry-run"
         result, output = self.apply()
         self.assertEqual(result.returncode, 0, output)
-        self.assertRegex(self.record(output), r"^COM2_DEPLOY_COPY_PRUNE=DRY_RUN would_remove=20 would_free_bytes=20000 ")
+        self.assertEqual(self.record(output), DRYRUN_LINE)
         self.assertEqual((len(self.copies(self.stage)), len(self.copies(self.exe)), len(self.copies(self.previous))),
                          (31, 25, 9))
+
+    @LINKS
+    def test_without_the_variable_a_run_only_previews_and_removes_nothing(self) -> None:
+        self.seed()
+        self.env.pop("PADIEM_COM2_COPY_PRUNE", None)
+        result, output = self.apply()
+        self.assertEqual(result.returncode, 0, output)
+        # The record line already says what a real run would remove and how much space it would free.
+        self.assertEqual(self.record(output), DRYRUN_LINE)
+        self.assertNotIn("COPY_PRUNE=PASS", output)
+        self.assertEqual((len(self.copies(self.stage)), len(self.copies(self.exe)), len(self.copies(self.previous))),
+                         (31, 25, 9))
+        self.assertTrue((self.stage / sha(29)).is_dir() and (self.stage / sha(3)).is_dir())
+
+    @LINKS
+    def test_a_value_the_script_does_not_know_never_deletes(self) -> None:
+        self.seed()
+        self.env["PADIEM_COM2_COPY_PRUNE"] = "maybe"
+        result, output = self.apply()
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("COM2_DEPLOY_COPY_PRUNE_SWITCH=UNKNOWN treated as dry-run", result.stderr)
+        self.assertEqual(self.record(output), DRYRUN_LINE)
+        self.assertEqual((len(self.copies(self.stage)), len(self.copies(self.exe)), len(self.copies(self.previous))),
+                         (31, 25, 9))
+
+    @LINKS
+    def test_on_turns_the_removal_on_like_one(self) -> None:
+        self.seed()
+        self.env["PADIEM_COM2_COPY_PRUNE"] = "on"
+        result, output = self.apply()
+        self.assertEqual(result.returncode, 0, output)
+        self.assertRegex(self.record(output), r"^COM2_DEPLOY_COPY_PRUNE=PASS removed=20 ")
+        self.assertEqual((len(self.copies(self.stage)), len(self.copies(self.exe)), len(self.copies(self.previous))),
+                         (20, 20, 5))
 
     @LINKS
     def test_a_failed_deploy_removes_nothing(self) -> None:
