@@ -8,6 +8,10 @@
 """
 from __future__ import annotations
 
+import asyncio
+
+from starlette.background import BackgroundTask
+
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
 from .history_text import _bounded_text, _now_iso
@@ -16,12 +20,16 @@ COPY_STALLED = "모델 응답이 멈췄습니다. 다시 시도해 주세요."
 COPY_LATE = "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요."
 COPY_MODEL_GONE = "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요."
 COPY_GENERIC = "답변을 불러오지 못했습니다. 다시 시도해 주세요."
+# #9673: 답을 받는 도중 연결이 끊긴 턴. 브라우저가 떠난 경우와 중지 버튼을
+# 누른 경우를 서버는 구분할 수 없으므로 두 경우 모두에 맞는 문장으로 남긴다.
+COPY_INTERRUPTED = "답변을 끝까지 받지 못했습니다. 다시 시도해 주세요."
 
 _CATEGORIES: dict[str, str] = {
     COPY_STALLED: "model_stalled",
     COPY_LATE: "response_late",
     COPY_MODEL_GONE: "model_unavailable",
     COPY_GENERIC: "failed",
+    COPY_INTERRUPTED: "interrupted",
 }
 
 FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
@@ -85,6 +93,76 @@ async def save_failed_exchange(
         )
     except Exception:
         return None
+
+
+class TurnSaveGuard:
+    """#9673: 한 턴의 저장 결과를 추적해, 결과가 정해지기 전에 끊긴 턴도 남긴다.
+
+    성공 답 저장·실패 프레임·PC 레인 중 하나로 턴이 정해지면 settled 가 켜진다.
+    정해지기 전에 응답 생성기가 취소(CancelledError)되거나 닫히면(GeneratorExit)
+    질문과 실패 표시(COPY_INTERRUPTED)를 저장한다. 새 태스크도 전역 상태도 두지 않는다.
+
+    * 운영 uvicorn(ASGI spec 2.3)은 브라우저가 떠나면 응답 작업을 취소한 뒤,
+      취소 범위가 끝나면 StreamingResponse 의 background 를 요청 작업 안에서
+      실행한다. 취소 범위 안의 await 는 다시 취소되므로 저장은 그 background 에서 한다.
+    * 생성기가 닫히는 경로(GeneratorExit)는 취소 범위도 background 도 없으므로
+      그 자리에서 저장한다.
+    * 같은 턴의 실패가 이미 저장돼 있으면 save_failed_exchange 가 중복을 막는다.
+    """
+
+    def __init__(self, store, uid, conversation_id, user_text, project_id=None) -> None:
+        self.store = store
+        self.uid = uid
+        self.conversation_id = conversation_id
+        self.user_text = user_text
+        self.project_id = project_id
+        self.settled = False
+        self._interrupted = False
+        self._saved = False
+
+    async def fail(self, copy: str) -> str | None:
+        saved = await save_failed_exchange(
+            self.store, self.uid, self.conversation_id, self.user_text, copy,
+            project_id=self.project_id,
+        )
+        self.settled = True
+        return saved
+
+    async def success(self, answer: str) -> str | None:
+        """성공 답을 저장한다. 저장 도중 취소되면 턴은 아직 정해지지 않은 것으로 둔다."""
+        try:
+            saved = await save_success_exchange(
+                self.store, self.uid, self.conversation_id, self.user_text, answer,
+                project_id=self.project_id,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.settled = True
+            raise
+        self.settled = True
+        return saved
+
+    async def interrupt(self, exc: BaseException) -> None:
+        """응답 생성기가 취소되거나 닫힐 때 부른다. 정해진 턴이면 아무것도 하지 않는다."""
+        if self.settled:
+            return
+        self._interrupted = True
+        if isinstance(exc, GeneratorExit):
+            await self.save_interrupted()
+
+    async def save_interrupted(self) -> None:
+        if not self._interrupted or self._saved or self.settled:
+            return
+        self._saved = True
+        await save_failed_exchange(
+            self.store, self.uid, self.conversation_id, self.user_text, COPY_INTERRUPTED,
+            project_id=self.project_id,
+        )
+
+    def background(self) -> BackgroundTask:
+        """취소 범위가 끝난 뒤 요청 작업 안에서 끊긴 턴을 저장한다(정해진 턴은 그냥 지나간다)."""
+        return BackgroundTask(self.save_interrupted)
 
 
 async def _replace_failed_last(
