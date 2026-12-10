@@ -37,7 +37,7 @@ TRANSLATE_SOURCE_LANGS = frozenset(_ALL_TARGET_LANGS)
 TRANSLATE_CONTENT_TYPES = frozenset({"title", "comment"})
 _REQUEST_FIELDS = frozenset({"user_hash", "content_type", "source_text", "target_lang"})
 _REQUEST_OPTIONAL_FIELDS = frozenset({"source_lang"})
-_MAX_DETAILS = 50
+_MAX_DETAILS = 50  # tier-limit-keep: 3 bounded error-detail count
 logger = logging.getLogger("korean-ai-platform.pilot.translate")
 _USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
 
@@ -228,7 +228,7 @@ def validate_model_translation(raw: Any, *, source_chars: int) -> dict[str, str]
     if detected not in TRANSLATE_SOURCE_LANGS:
         return None
     translated = translated.strip()
-    if len(translated) > source_chars * 3 + 1000:
+    if len(translated) > source_chars * 3 + 1000:  # tier-limit-keep: 3 absurd-output length guard
         return None
     return {"translated_text": translated, "detected_lang": detected}
 
@@ -351,7 +351,7 @@ class TranslateService:
             result: dict[str, Any] = {
                 "status": status,
                 "rank": rank,
-                "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),
+                "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
             }
             if status == "ok":
                 result["translated_text"] = translated_text
@@ -367,7 +367,7 @@ class TranslateService:
                         target_lang=target_lang,
                         status=status,
                         rank=rank,
-                        elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),
+                        elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                         source_chars=source_chars,
                         translated_chars=len(translated_text) if status == "ok" else 0,
                     )

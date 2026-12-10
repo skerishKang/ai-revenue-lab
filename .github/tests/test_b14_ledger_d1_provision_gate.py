@@ -70,6 +70,14 @@ EXPECTED_TABLE_COLUMNS = {
         "recorded_at",
     ],
     "lovetree_assistant_usage": ["user_hash", "day", "calls"],
+    # #9698: content-free translate calls and shared daily usage. The gate
+    # replays these names only; request bodies have no columns to read back.
+    "translate_calls": [
+        "id", "app_id", "content_type", "source_lang", "detected_lang",
+        "target_lang", "status", "rank", "elapsed_ms", "source_chars",
+        "translated_chars", "recorded_at",
+    ],
+    "translate_usage": ["app_id", "day", "calls"],
 }
 EXPECTED_INDEXES = {
     "b14_model_call_started", "b14_model_call_request", "b14_model_call_outcome",
