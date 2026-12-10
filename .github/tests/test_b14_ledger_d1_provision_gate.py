@@ -70,6 +70,14 @@ EXPECTED_TABLE_COLUMNS = {
         "recorded_at",
     ],
     "lovetree_assistant_usage": ["user_hash", "day", "calls"],
+    # #2351 phase 4: content-free moderation verdicts and shared daily usage.
+    # The gate replays these names only; post content and target ids have no
+    # columns to read back.
+    "moderation_calls": [
+        "id", "app_id", "target_type", "verdict", "category", "confidence",
+        "status", "rank", "elapsed_ms", "input_chars", "recorded_at",
+    ],
+    "moderation_usage": ["app_id", "day", "calls"],
 }
 EXPECTED_INDEXES = {
     "b14_model_call_started", "b14_model_call_request", "b14_model_call_outcome",
