@@ -290,14 +290,13 @@ def test_new_status_label_spells_out_unprocessed_and_tabs_never_scroll():
     assert 'new: "새",' not in source
     assert "아직 아무도 손대지 않은 의견만 봅니다." in source
     # 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다 (replaceState, scrollIntoView 없음).
-    assert 'history.replaceState(null, "", INBOX_HASH)' in source
-    assert 'history.replaceState(null, "", MEMBERS_HASH)' in source
+    assert 'history.replaceState(null, "", hash)' in source
     # 탭 배선 구간(wireOps) 안에서는 해시 대입·스크롤 이동이 없어야 한다.
     # (applyHash 의 착지 스크롤과 회원 상세 뒤로 가기의 해시 복원은 페이지
     # 전환이라 이 범위 밖이다.)
     tabs_region = source.split("function wireOps()")[1].split(
         "function wirePc()")[0]
-    assert tabs_region.count("history.replaceState") >= 3
+    assert tabs_region.count("setHashNoScroll(") >= 2  # 정의 + 탭 클릭 호출
     assert "scrollIntoView" not in tabs_region
     assert "location.hash =" not in tabs_region
 
