@@ -310,3 +310,60 @@ def test_guest_saved_memory_stays_hidden_without_any_memory_request():
         page.wait_for_timeout(1000)
         assert page.evaluate("document.getElementById('clawApprovedMemory').hidden") is True
         assert fixture.memory_requests == 0
+
+
+def test_saved_memory_card_shows_localized_type_label():
+    # #9658: the Settings card for a preference-type memory showed the
+    # generic clawT fallback sentence because preference/response_style/work
+    # had no locale label. The card must show the Korean type label instead.
+    fixture = ClawStartFixture()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        boot(page)
+        page.evaluate("document.getElementById('settingsButton').click()")
+        expect(page.locator("#settingsDialog")).to_be_visible(timeout=15000)
+        expect(page.locator("#clawApprovedList")).to_contain_text("선호도 메모")
+        meta = page.locator(".claw-approved-card-meta").first.inner_text()
+        assert "직접 말한 선호" in meta, meta
+        assert "Unable to update" not in meta, meta
+        assert "2026-01-01" in meta, meta
+        capture(page, "settings-memory-type-label-1440")
+
+
+def test_calendar_run_link_opens_library_run_history():
+    # #9658 sibling of the general-failure button: a calendar run deep link
+    # used to land on the Claw workspace, where the history panel no longer
+    # lives. It must open the Library and focus the matching run card.
+    fixture = ClawStartFixture()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        boot(page)
+        page.evaluate(
+            """() => window.dispatchEvent(new CustomEvent("padiem:calendar-open-link", """
+            """{ detail: { kind: "run", targetId: "run-quote-1" } }))""")
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'library'", timeout=15000)
+        expect(page.locator("#libraryView")).to_be_visible()
+        expect(page.locator("#clawRunHistory")).to_be_visible()
+        expect(page.locator("#clawRunHistoryList")).to_contain_text("견적서 작업")
+        expect(page.locator('#clawRunHistoryList [data-run-id="run-quote-1"]')).to_be_visible()
+        capture(page, "calendar-run-to-library-1440")
+
+
+def test_start_screen_has_no_document_draft_entry_label():
+    # #9658 minimal B: the start-screen document button is gone. Its locale
+    # key stays in the dictionary (pinned by test_3531), but no visible
+    # start-screen text may carry the label.
+    fixture = ClawStartFixture()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        page.goto(ORIGIN + "/#padiem-claw")
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'claw'", timeout=15000)
+        page.wait_for_timeout(500)
+        assert page.locator("#clawManualEntryButton").count() == 0
+        assert "문서 초안 작성" not in page.locator("#clawWorkspace").inner_text()
+        assert "문서 초안 작성" not in page.locator(".composer-wrap").inner_text()

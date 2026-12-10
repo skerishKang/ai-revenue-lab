@@ -223,6 +223,14 @@
 
       function openClawRunTarget(runId) {
         deps.pendingClawRunFocusId = runId;
+        // #9658: run history lives in the Library now. Open that surface so
+        // the pending focus resolves onto the run card; fall back to the
+        // Claw workspace where no library nav exists.
+        const filesNavButton = document.getElementById("filesNavButton");
+        if (filesNavButton && typeof filesNavButton.click === "function") {
+          filesNavButton.click();
+          return;
+        }
         openClawWorkspace();
       }
 
