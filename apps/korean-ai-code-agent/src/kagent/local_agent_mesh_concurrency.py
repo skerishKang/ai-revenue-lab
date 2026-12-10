@@ -10,8 +10,9 @@ or more:
   threads except the two registries below;
 * a process-wide, per-PC FIFO gate lets one command run on a PC at a time, in
   claim order, while different PCs run in parallel;
-* each worker keeps the original idle/refusal cadence, so a silent queue backs
-  off exactly as the serial loop did.
+* each worker keeps the original idle cadence, so a silent queue backs off exactly as the
+  serial loop did; a refused channel backs off the same way in both (#9705, see
+  `local_agent_mesh_refusal_backoff`).
 
 The flag is read once at startup. Zero, a negative value or a non-integer keeps
 the serial loop byte-for-byte, so an existing deployment sees no change until
@@ -34,10 +35,12 @@ from .local_agent_mesh_worker_state import (
     restore_held_result,
     share_worker_state,
 )
+from .local_agent_mesh_refusal_backoff import REFUSAL_BACKOFF_MAX_SECONDS, RefusalBackoff
 from .local_agent_oracle_mesh_executor import (
     IDLE_HEARTBEAT_SECONDS,
     IDLE_POLL_BASE_SECONDS,
     ROUND_IDLE,
+    ROUND_WORKED,
     OracleMeshChannelRefused,
     channel_refusal_line,
 )
@@ -382,18 +385,38 @@ def loop_failure_line(exc: BaseException) -> str:
     return "oracle-mesh-executor round error type=%s" % type(exc).__name__
 
 
+def _lane_answered(executor: Any) -> bool:
+    """True when the round just finished got an answer from the lane (#9705).
+
+    An empty answer or a claimed dispatch proves the server is up. A round this host
+    skipped, or one that only resent a held result, proves nothing about the poll lane.
+    """
+
+    return getattr(executor, "last_round", None) in (ROUND_IDLE, ROUND_WORKED)
+
+
+def _refusal_backoff(executor: Any, idle: float) -> RefusalBackoff:
+    """The wait schedule after a refused exchange, with the executor's own ceiling (#9705)."""
+
+    return RefusalBackoff(idle, getattr(
+        executor, "refusal_backoff_max_seconds", REFUSAL_BACKOFF_MAX_SECONDS))
+
+
 def _serial_round(executor: Any, idle: float) -> None:
     """The original service loop for the flag-off path.
 
-    Its cadence is unchanged, and so is its contract: an unexpected exception
+    Its idle cadence is unchanged, and so is its contract: an unexpected exception
     ends the service so systemd restarts it (the entrypoint tests stop this loop
-    that way). Only a channel refusal is retried after ``idle`` — from either
-    copy of the executor module (#8727: the ``__main__`` copy's class was not
-    the one caught here, so every refused poll ended the service).
+    that way). Only a channel refusal is retried — from either copy of the executor
+    module (#8727: the ``__main__`` copy's class was not the one caught here, so every
+    refused poll ended the service). The first retry waits ``idle`` as it always did;
+    consecutive refusals then wait twice as long each time up to the executor's
+    ``refusal_backoff_max_seconds``, and an answered round starts the count over (#9705).
     """
 
     gap = IDLE_POLL_BASE_SECONDS
     idle_reported_at = None
+    refusals = _refusal_backoff(executor, idle)
     while True:
         try:
             result = executor.run_once()
@@ -402,8 +425,10 @@ def _serial_round(executor: Any, idle: float) -> None:
                 raise
             print(loop_failure_line(exc), file=sys.stderr)
             gap = IDLE_POLL_BASE_SECONDS
-            time.sleep(idle)
+            time.sleep(refusals.next_wait())
             continue
+        if _lane_answered(executor):
+            refusals.reset()
         if result is None:
             if (executor.last_round == ROUND_IDLE
                     and (idle_reported_at is None
@@ -443,20 +468,26 @@ def _worker_round(
 
     A round that raises never ends the worker (#8727): a channel refusal from
     either copy of the executor module, or any other exception, is logged and
-    the worker retries after ``idle``. A dead worker thread left its watchdog
-    to restart the whole service 300 s later, cutting every PC's running work.
+    the worker retries: after ``idle`` the first time, then doubling up to the
+    executor's ``refusal_backoff_max_seconds`` while rounds keep failing (#9705; one
+    counter per worker, so sixteen workers do not all ask a restarting server every five
+    seconds). A dead worker thread left its watchdog to restart the whole service 300 s
+    later, cutting every PC's running work.
     """
 
     gap = IDLE_POLL_BASE_SECONDS
     idle_reported_at = None
+    refusals = _refusal_backoff(executor, idle)
     while not stop.is_set():
         try:
             result = executor.run_once()
         except Exception as exc:
             print(loop_failure_line(exc), file=sys.stderr)
             gap = IDLE_POLL_BASE_SECONDS
-            stop.wait(idle)
+            stop.wait(refusals.next_wait())
             continue
+        if _lane_answered(executor):
+            refusals.reset()
         if result is None:
             if (executor.last_round == ROUND_IDLE
                     and (idle_reported_at is None

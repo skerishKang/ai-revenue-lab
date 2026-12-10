@@ -65,6 +65,8 @@
 #   PADIEM_COM2_CHAT_PORT / PADIEM_COM2_P01_PORT / PADIEM_COM2_B14_PORT
 #                                the loopback ports the ladders watch (8798/8811/8789)
 #   PADIEM_COM2_SYSTEMCTL        systemctl wrapper
+#   PADIEM_COM2_LOGGER           logger wrapper for the one-line RESTART_TIMING journal record
+#                                (#9705); a missing or failing logger changes no result
 #   PADIEM_COM2_PYTHON           python3
 #   PADIEM_COM2_GIT              git
 #   PADIEM_COM2_MESH_MAINTENANCE_COMMAND  executable forwarding the marker commands
@@ -191,6 +193,36 @@ QUEUE_INSTALLER_FILES=(
 
 fail() { printf 'COM2_DEPLOY=STOP\nCOM2_DEPLOY_REASON=%s\n' "$1" >&2; exit "${2:-2}"; }
 say() { printf 'COM2_DEPLOY_%s\n' "$*"; }
+
+# #9705: one journal line per service restart, so how long a service was away (stop,
+# install, start until ready) is read back from the journal instead of guessed. Whole
+# seconds, the same clock the readiness deadlines above use. The record never changes
+# a result: the status passes through, and a missing or failing logger is ignored.
+# deploy_chat and rollback_chat fill the two marks; every other service reports its
+# total only.
+restart_stopped_at=''
+restart_installed_at=''
+logger_bin=${PADIEM_COM2_LOGGER:-logger}
+timed_restart() {
+  local label=$1 began=$SECONDS status=0 ended line
+  shift
+  restart_stopped_at=''
+  restart_installed_at=''
+  "$@" || status=$?
+  ended=$SECONDS
+  line="RESTART_TIMING=$label total=$((ended - began))"
+  if [[ -n $restart_stopped_at && -n $restart_installed_at ]]; then
+    line+=" stop=$((restart_stopped_at - began))"
+    line+=" install=$((restart_installed_at - restart_stopped_at))"
+    line+=" start_to_ready=$((ended - restart_installed_at))"
+  fi
+  line+=" status=$status"
+  say "$line"
+  if command -v -- "$logger_bin" >/dev/null 2>&1; then
+    "$logger_bin" -t padiem-restart -- "$line" >/dev/null 2>&1 || true
+  fi
+  return "$status"
+}
 
 usage() {
   cat >&2 <<'USAGE'
@@ -873,9 +905,11 @@ deploy_chat() {
   local before_active=0
   if unit_running_or_restarting "$CHAT_UNIT"; then before_active=1; fi
   with_service_stopped "$CHAT_UNIT" CHAT "$chat_port" || return 1
+  restart_stopped_at=$SECONDS
   bash "$staged/deploy/host-com2/chat/install.sh" \
     --apply --source-root "$staged" || return 1
   assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
+  restart_installed_at=$SECONDS
   if (( before_active )); then
     "$systemctl_bin" start "$CHAT_UNIT" || return 1
     wait_service_ready CHAT "$CHAT_UNIT" "$chat_port" \
@@ -1009,8 +1043,10 @@ rollback_chat() {
   # where is-active is false. The helper stops it unconditionally and proves it
   # is gone, so no restart can fire while the installer swaps links one at a time.
   with_service_stopped "$CHAT_UNIT" CHAT_ROLLBACK "$chat_port" || return 1
+  restart_stopped_at=$SECONDS
   bash "$previous/deploy/host-com2/chat/install.sh" \
     --apply --source-root "$previous" || return 1
+  restart_installed_at=$SECONDS
   "$systemctl_bin" start "$CHAT_UNIT" || return 1
   wait_service_ready CHAT_ROLLBACK "$CHAT_UNIT" "$chat_port" \
     "$python_bin" "$previous/deploy/host-com2/chat/health.py" --url "$chat_health_url"
@@ -2240,9 +2276,9 @@ run_deploy() {
     if [[ -z $maintenance_id && ( $line == chat || $line == queue || $line == executor ) ]]; then
       begin_deploy_maintenance
     fi
-    if "deploy_$line"; then
+    if timed_restart "$line" "deploy_$line"; then
       result[$line]=PASS
-    elif "rollback_$line"; then
+    elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
       failed=1
     else
@@ -2307,7 +2343,7 @@ run_deploy() {
         [[ ${result[$line]} == PASS ]] || continue
         if (( ! was_active[$line] )); then
           result[$line]=ROLLBACK_REQUIRED
-        elif "rollback_$line"; then
+        elif timed_restart "$line-rollback" "rollback_$line"; then
           result[$line]=ROLLBACK
         else
           result[$line]=ROLLBACK_FAILED

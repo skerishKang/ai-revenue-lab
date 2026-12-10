@@ -79,9 +79,15 @@ failover gate closed, or a held result is still waiting to be sent).
 Only `ROUND_IDLE` buys a longer wait. `ROUND_SKIPPED` and `ROUND_WORKED` reset to one
 second, because a skipped round proves nothing about the queue — and the moment that most
 needs speed is a failover landing on a host that had been standing by: it must start
-claiming on the next second, not the next minute. A channel refusal keeps sleeping the
-operator-named `ORACLE_MESH_POLL_SECONDS` (default 5) and also resets, so a lane that will
-not complete rounds is never mistaken for a quiet one.
+claiming on the next second, not the next minute. A channel refusal never stretches the idle
+schedule: the idle gap resets to one second, and the refusal has a schedule of its own
+(#9705). The first wait after a refusal is the operator-named `ORACLE_MESH_POLL_SECONDS`
+(default 5); each consecutive refusal doubles it up to `ORACLE_MESH_REFUSAL_BACKOFF_MAX_SECONDS`
+(default 15), and the first round the lane answers (empty or claimed) starts the count over.
+A lane that will not complete rounds is still never mistaken for a quiet one, and a ceiling
+at or below the interval gives back the constant pre-#9705 cadence. The reason is the
+journal of the week of 2026-12-03: 3,442 of 5,176 refusals came in the sixty seconds after
+a chat restart, from up to sixteen workers asking every five seconds.
 
 ## 4. Interactions checked before writing this
 
@@ -103,8 +109,9 @@ not complete rounds is never mistaken for a quiet one.
   the result, so its worst case moves from ~3 s to ~63 s of claim latency; its reported
   round-trip will honestly show that if a quiet lane is what it hits.
 * **Legacy consumers.** `wait_seconds = 0` when the `X-Oracle-Mesh-Wait` header is absent,
-  and `ORACLE_MESH_POLL_SECONDS` still governs a refused channel, so a Chat that answers
-  immediately is still awaited at the old interval, not at the ceiling.
+  and `ORACLE_MESH_POLL_SECONDS` is still the first wait after a refused channel (#9705:
+  later consecutive refusals back off to at most 15 s), so a Chat that answers immediately is
+  still awaited at the old interval, not at the idle ceiling.
 
 ## 5. Operator knob, for measurement rather than for behaviour
 
