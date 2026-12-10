@@ -438,9 +438,10 @@ def test_ledger_has_only_metadata_and_neither_request_nor_response_content(monke
     assert response.status_code == 200
     assert len(ledger.rows) == 1
     row = ledger.rows[0]
-    assert set(row) == {"app_id", "task", "elapsed_ms", "rank", "status", "char_count"}
+    assert set(row) == {"app_id", "task", "feature", "elapsed_ms", "rank", "status", "char_count"}
     assert row["app_id"] == "lovetree"
     assert row["task"] == "lovetree_assistant"
+    assert row["feature"] == "capture"
     assert row["status"] == "ok"
     assert row["rank"] == 1
     assert row["char_count"] == len(GOOD["text"])
@@ -468,11 +469,11 @@ def test_shared_d1_store_separates_calls_usage_and_never_adds_content_columns(tm
     asyncio.run(run())
     connection = binding.connect()
     columns = {row[1] for row in connection.execute("PRAGMA table_info(lovetree_assistant_calls)")}
-    assert columns == {"id", "app_id", "task", "elapsed_ms", "rank", "status", "char_count", "recorded_at"}
+    assert columns == {"id", "app_id", "task", "feature", "elapsed_ms", "rank", "status", "char_count", "recorded_at"}
     row = connection.execute(
-        "SELECT app_id,task,status,rank,char_count FROM lovetree_assistant_calls"
+        "SELECT app_id,task,feature,status,rank,char_count FROM lovetree_assistant_calls"
     ).fetchone()
-    assert tuple(row) == ("lovetree", "lovetree_assistant", "ok", 1, len(GOOD["text"]))
+    assert tuple(row) == ("lovetree", "lovetree_assistant", "capture", "ok", 1, len(GOOD["text"]))
     assert connection.execute("SELECT calls FROM lovetree_assistant_usage").fetchone()[0] == 1
     raw = path.read_bytes()
     for marker in (b"memo-9622", b"message-9622", b"answer-9622"):
@@ -524,12 +525,19 @@ async def test_d1_binding_is_resolved_per_request_scope(tmp_path):
     binding.close()
 
 
-@pytest.mark.parametrize("mode", ["tree_tidy", "intro"])
-def test_non_capture_modes_are_400_before_model_call(monkeypatch, mode):
+@pytest.mark.parametrize(
+    "mode,missing_field",
+    [("tree_tidy", "tidy"), ("intro", "intro")],
+)
+def test_new_modes_with_capture_shape_are_400_before_model_call(monkeypatch, mode, missing_field):
+    # #9723 opens tree_tidy/intro, but a capture-shaped body still does not
+    # satisfy their payloads: the mode's own context object is missing.
     client, fake, _ = make_client(monkeypatch)
     response = post(client, req(mode=mode), response_format="json")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "lovetree_request_invalid"
+    assert response.json()["error"]["details"] == [
+        {"field": missing_field, "reason": "missing"}]
     assert fake.calls == []
 
 
@@ -618,9 +626,9 @@ def test_ledger_content_guard_mutation_is_caught():
         await InMemoryLovetreeLedger.record(ledger, **metadata)
         ledger.rows[-1]["response_text"] = GOOD["text"]
 
-    asyncio.run(mutated_record(status="ok", elapsed_ms=1, rank=1, char_count=len(GOOD["text"])))
+    asyncio.run(mutated_record(status="ok", elapsed_ms=1, rank=1, char_count=len(GOOD["text"]), feature="capture"))
     with pytest.raises(AssertionError):
-        assert set(ledger.rows[0]) == {"app_id", "task", "elapsed_ms", "rank", "status", "char_count"}
+        assert set(ledger.rows[0]) == {"app_id", "task", "feature", "elapsed_ms", "rank", "status", "char_count"}
 
 
 def test_heartbeat_is_sse_comment_while_provider_is_pending(monkeypatch):
