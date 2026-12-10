@@ -83,15 +83,8 @@ class SidebarSections9612(unittest.TestCase):
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.port = cls.httpd.server_address[1]
-        try:
-            cls.pw = sync_playwright().start()
-            cls.browser = cls.pw.chromium.launch()
-        except Exception:
-            cls.browser = None
-
-    def setUp(self):
-        if getattr(self, "browser", None) is None:
-            self.skipTest("playwright browser is not available")
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
 
     @classmethod
     def tearDownClass(cls):
