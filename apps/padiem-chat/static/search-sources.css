@@ -31,6 +31,8 @@
   line-height: 1.4;
   font-weight: 700;
   color: var(--text);
+  list-style: none;
+  cursor: pointer;
 }
 
 .answer-sources-list {

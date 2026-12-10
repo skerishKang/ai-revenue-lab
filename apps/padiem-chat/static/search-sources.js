@@ -95,13 +95,14 @@
       .filter((entry) => entry.item && entry.url && (citedOnly === null || citedOnly.has(entry.index + 1)));
     if (!safeItems.length) return;
 
-    const section = document.createElement("section");
+    // #9672: 출처 목록은 기본으로 접어 둔다(details라 클릭 처리가 없다).
+    const section = document.createElement("details");
     section.className = "answer-sources";
     section.setAttribute("aria-label", "답변 출처");
 
-    const heading = document.createElement("h3");
-    heading.className = "answer-sources-title";
-    heading.textContent = "출처";
+    const heading = document.createElement("summary");
+    heading.className = "answer-sources-title answer-sources-toggle";
+    heading.textContent = `출처 ${safeItems.length}`;
 
     const list = document.createElement("ol");
     list.className = "answer-sources-list";

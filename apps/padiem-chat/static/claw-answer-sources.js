@@ -102,13 +102,14 @@
       : items;
     if (!visibleItems.length) return;
 
-    const section = document.createElement("section");
+    // #9672: 출처 목록은 기본으로 접어 둔다(details라 클릭 처리가 없다).
+    const section = document.createElement("details");
     section.className = "answer-sources";
     section.setAttribute("aria-label", localeLabel("sources-aria", "답변 출처"));
 
-    const heading = document.createElement("h3");
-    heading.className = "answer-sources-title";
-    heading.textContent = localeLabel("sources", "출처");
+    const heading = document.createElement("summary");
+    heading.className = "answer-sources-title answer-sources-toggle";
+    heading.textContent = `${localeLabel("sources", "출처")} ${visibleItems.length}`;
 
     const list = document.createElement("ol");
     list.className = "answer-sources-list";

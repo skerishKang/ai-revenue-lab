@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from .feature_usage import SIGNUP, record_feature_usage
 from .history_errors import HistoryConflict, HistoryError
 from .history_ids import _password_user_id, _user_id
 from .history_store_core import StoreCore
@@ -44,11 +45,14 @@ class AccountStore(StoreCore):
             "VALUES (?, 'google', ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, "
             "picture_url=excluded.picture_url, updated_at=excluded.updated_at "
-            "WHERE users.provider_subject NOT LIKE 'shared:%' OR users.provider_subject=excluded.provider_subject RETURNING id",
+            "WHERE users.provider_subject NOT LIKE 'shared:%' OR users.provider_subject=excluded.provider_subject RETURNING id, created_at",
             user_id, marker, email, display, pic, now, now,
         )
         if len(rows) != 1:
             raise HistoryConflict('shared identity conflict')
+        # #9679: 처음 잡히는 행만 신규 가입으로 센다(이미 있던 행의 갱신은 제외).
+        if rows[0].get("created_at") == now:
+            await record_feature_usage(self.db, SIGNUP)
         return UserProfile(user_id, email, display, pic)
 
     async def upsert_google_user(self, subject: str, email: str, name: str, picture: str) -> UserProfile:
@@ -59,13 +63,17 @@ class AccountStore(StoreCore):
         # The user ID derives from the verified Google subject, so only its
         # own shared placeholder may be replaced when rolling back login.
         await self._run("UPDATE users SET provider_subject=? WHERE id=? AND provider_subject LIKE 'shared:%'", subject, uid)
-        await self._run(
+        created = await self._all(
             "INSERT INTO users (id, auth_provider, provider_subject, email, display_name, picture_url, created_at, updated_at) "
             "VALUES (?, 'google', ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(auth_provider, provider_subject) DO UPDATE SET "
-            "email=excluded.email, display_name=excluded.display_name, picture_url=excluded.picture_url, updated_at=excluded.updated_at",
+            "email=excluded.email, display_name=excluded.display_name, picture_url=excluded.picture_url, updated_at=excluded.updated_at "
+            "RETURNING created_at",
             uid, subject, email, display, pic, now, now,
         )
+        # #9679: 처음 잡히는 행만 신규 가입으로 센다(이미 있던 행의 갱신은 제외).
+        if created and created[0].get("created_at") == now:
+            await record_feature_usage(self.db, SIGNUP)
         return UserProfile(uid, email, display, pic)
 
     async def register_password_user(
@@ -112,6 +120,7 @@ class AccountStore(StoreCore):
             await batch([user_statement, credential_statement])
         except Exception as exc:
             raise HistoryConflict("password account registration conflict") from exc
+        await record_feature_usage(self.db, SIGNUP)
         return UserProfile(uid, email, display, "")
 
     async def consume_service_id(self, service_id: str, expires_at: str) -> bool:

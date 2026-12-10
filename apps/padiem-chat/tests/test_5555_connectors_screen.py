@@ -29,9 +29,11 @@ from _support.connectors_screen import (
     connector_management_js,
     connection_state_js,
     device_manager_js,
+    glass_panel_layout_css,
     home_choices_js,
     index_html,
     locale_source,
+    standalone_views_css,
 )
 
 HTML = index_html()
@@ -218,6 +220,21 @@ def test_the_grid_is_two_columns_on_a_desktop_and_one_on_a_phone():
 def test_every_card_keeps_the_same_padding_and_a_44px_action_target():
     assert re.search(r"\.capability-card\s*\{[^}]*padding:\s*16px", CSS)
     assert re.search(r"\.capability-card \.connector-retry\s*\{[^}]*min-height:\s*44px", CSS)
+
+
+def test_connectors_top_spacing_comes_from_the_shared_frame_token():
+    # #9563 (4): the band above the kicker must not return as a
+    # connectors-only top offset. The view takes the shared six-panel
+    # page padding, and no stylesheet gives .connectors-view its own
+    # top padding or margin.
+    glass = glass_panel_layout_css()
+    standalone = standalone_views_css()
+    assert "--padiem-six-panel-page-padding:" in glass
+    assert re.search(
+        r":is\([^)]*\.connectors-view[^)]*\)\s*\{[^}]*padding:\s*var\(--padiem-six-panel-page-padding\)",
+        glass, re.DOTALL)
+    assert not re.search(r"\.connectors-view\s*\{[^}]*padding-top\s*:", standalone)
+    assert not re.search(r"\.connectors-view[^{]*\{[^}]*margin-top\s*:", standalone)
 
 
 def test_the_glass_tokens_and_the_existing_status_colours_are_reused():

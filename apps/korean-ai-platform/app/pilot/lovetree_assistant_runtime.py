@@ -34,6 +34,7 @@ logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 LOVETREE_CLIENT_KEY_ENV = SCOUT_CLIENT_KEY_ENV
 LOVETREE_DAILY_LIMIT_ENV = "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT"
 LOVETREE_MAX_OUTPUT_TOKENS = 1500  # tier-limit-keep: 3 bounded assistant JSON sized so the reply is not cut off even when a fieldless reply reasons by default, not a member grade
+LOVETREE_JSON_MAX_OUTPUT_TOKENS = 8192  # tier-limit-keep: 3 bounded JSON-lane output sized for the largest tidy proposal set, not a member grade
 
 
 def daily_limit_setting() -> int:
@@ -76,12 +77,12 @@ class D1LovetreeStore:
         return row is not None
 
     async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
-                     char_count: int):
+                     char_count: int, feature: str):
         statement = self._binding().prepare(
             "INSERT INTO lovetree_assistant_calls "
-            "(app_id,task,elapsed_ms,rank,status,char_count) "
-            "VALUES('lovetree','lovetree_assistant',?,?,?,?)"
-        ).bind(elapsed_ms, rank, status, char_count)
+            "(app_id,task,feature,elapsed_ms,rank,status,char_count) "
+            "VALUES('lovetree','lovetree_assistant',?,?,?,?,?)"
+        ).bind(feature, elapsed_ms, rank, status, char_count)
         await _maybe_await(statement.run())
 
 
@@ -94,15 +95,35 @@ def _assistant_shape_ok(parsed: Any) -> bool:
     )
 
 
+def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
+    """Rank-level acceptance for the JSON lanes, keyed by the rendered mode."""
+    if not isinstance(parsed, dict):
+        return False
+    try:
+        payload = json.loads(user)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    mode = payload.get("mode") if isinstance(payload, dict) else None
+    if mode == "tree_tidy":
+        return isinstance(parsed.get("tag_proposals"), list)
+    if mode == "intro":
+        return isinstance(parsed.get("blurb_proposals"), list)
+    return False
+
+
 class FormalFreeLovetreeClient:
     """Walk the registry free roster once, in order, without model identities."""
 
     def __init__(self, *, caller=None, transport=None,
                  first_byte_seconds: float | None = None,
                  attempt_seconds: float | None = None,
-                 budget_seconds: float | None = None):
+                 budget_seconds: float | None = None,
+                 lane: str = "capture",
+                 max_output_tokens: int = LOVETREE_MAX_OUTPUT_TOKENS):
         self.caller = caller
         self.transport = transport
+        self.lane = lane
+        self.max_output_tokens = max_output_tokens
         self.last_rank: int | None = None
         self.last_attempts: list[dict[str, Any]] = []
         self.first_byte_seconds = (
@@ -190,7 +211,11 @@ class FormalFreeLovetreeClient:
                     except (json.JSONDecodeError, TypeError):
                         outcome = "bad_json"
                     else:
-                        if _assistant_shape_ok(parsed):
+                        if self.lane == "json":
+                            shape_ok = _json_lane_shape_ok(parsed, user)
+                        else:
+                            shape_ok = _assistant_shape_ok(parsed)
+                        if shape_ok:
                             outcome = "success"
                             text = candidate
                         else:
@@ -256,7 +281,7 @@ class FormalFreeLovetreeClient:
             provider=current["provider"],
             platform_provider_id=provider_id,
             messages=messages,
-            max_tokens=LOVETREE_MAX_OUTPUT_TOKENS,
+            max_tokens=self.max_output_tokens,
             transport=self.transport,
         ))
         parts: list[str] = []

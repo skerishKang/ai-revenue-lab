@@ -69,6 +69,7 @@ from .local_agent_oracle_user_mode import (
     run_user_mode_command,
 )
 from .reparse_guard import walk_hits_reparse_point
+from .local_agent_mesh_refusal_backoff import REFUSAL_BACKOFF_MAX_SECONDS, ceiling_from_env
 from .local_agent_user_helper_outcome import parse_user_helper_outcome, session_refused, parse_session_helper_outcome, _ps_quote_hint
 from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
@@ -361,6 +362,10 @@ class OracleMeshChannelRefused(RuntimeError):
     part of the message: the message text is what the operator and the monitor already
     read, and #5881's cutover proved that one text for two servers makes an edge block
     indistinguishable from a Worker failure. Nothing here carries a URL or a secret.
+
+    #9705: the message names the server that was asked as well, so a refusal by the queue
+    reads `queue channel refused the poll leg=queue` instead of `chat channel ... leg=queue`.
+    Monitors match the line prefix and the `leg=` field, never the message words.
     """
 
     def __init__(self, message: str, *, leg: str | None = None) -> None:
@@ -669,6 +674,9 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     #: executor built without ``__init__`` to exercise a single method still has
     #: the switch the live composition would have set.
     _read_single_roundtrip = True
+    #: #9588: off for an executor built without ``__init__``, like the switch above.
+    _background_courier = False
+    _courier = None
 
     def __init__(
         self,
@@ -683,6 +691,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         timeout_seconds: int | None = None,
         channel_timeout_seconds: int = CHANNEL_SOCKET_TIMEOUT_SECONDS,
         idle_poll_max_seconds: int = IDLE_POLL_MAX_SECONDS,
+        refusal_backoff_max_seconds: float = REFUSAL_BACKOFF_MAX_SECONDS,
         transport: Optional[Callable[..., tuple[int, dict[str, Any]]]] = None,
         pending_dir: Optional[str] = None,
         claim_gate: Optional[Callable[[], bool]] = None,
@@ -694,6 +703,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         share_clock: Callable[[], float] | None = None,
         presence_beat_log: str | None = None,
         helper_results: bool = False,
+        background_courier: bool = False,
     ) -> None:
         # The result lane may be aimed at the Chat host on this machine — the one
         # origin shape the edge middleware guards, rather than the public Worker. The
@@ -764,12 +774,20 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             raise ContractError("the helper results switch must be a boolean")
         #: #9124 step six: carry finished helper jobs to the result route (off by default).
         self._helper_results = helper_results
+        if type(background_courier) is not bool:
+            raise ContractError("the background courier switch must be a boolean")
+        #: #9588: a finished background job's result is sent by the courier's own thread, not by
+        #: the worker's next round (see local_agent_background_courier.py). The deployment turns it on.
+        self._background_courier = background_courier
+        self._courier = None
         self._command_port = command_port
         self._session_enabled = (session_enabled_from_env() if session_enabled is None else session_enabled is True)
         self._desktop_port = desktop_port
         self._timeout = timeout_seconds
         self._channel_timeout = channel_timeout_seconds
         self.idle_poll_max_seconds = idle_poll_max_seconds
+        # #9705: the service loops read how long consecutive refusals may back off from here.
+        self.refusal_backoff_max_seconds = refusal_backoff_max_seconds
         #: When the last channel round reached an answer or a classified failure.
         #: Only the watchdog reads it, and a round that fails counts: the stall this
         #: guards is a loop that stopped asking at all, not a channel that answers
@@ -932,7 +950,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         except OracleMeshChannelRefused:
             raise
         except Exception as exc:  # transport refused/unreachable
-            raise OracleMeshChannelRefused("chat channel transport refused",
+            raise OracleMeshChannelRefused(f"{self._leg_for(path)} channel transport refused",
                                            leg=self._leg_for(path)) from exc
         finally:
             # Inventory is independent of command progress. Its background
@@ -955,7 +973,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         except OracleMeshChannelRefused:
             raise
         except Exception as exc:
-            raise OracleMeshChannelRefused("chat channel transport refused",
+            raise OracleMeshChannelRefused(f"{self._leg_for(path)} channel transport refused",
                                            leg=self._leg_for(path)) from exc
 
     # ---- legs ----------------------------------------------------------
@@ -1109,7 +1127,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         leg = self._leg_for(POLL_PATH)
         status, data = self._post(POLL_PATH, payload)
         if status != 200 or data.get("ok") is not True:
-            raise OracleMeshChannelRefused("chat channel refused the poll", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel refused the poll", leg=leg)
         if self._carried_pairing_tags and isinstance(payload, dict) and payload.get("presence"):
             # Reported only once the server took the beat: a refused poll leaves
             # the tag free for a later beat instead of losing the pairing.
@@ -1119,17 +1137,17 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         if dispatch is None:
             return None
         if not isinstance(dispatch, dict):
-            raise OracleMeshChannelRefused("chat channel returned a malformed dispatch", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel returned a malformed dispatch", leg=leg)
         kind = dispatch.get("kind") or "read"
         if kind not in ("read", "command", "desktop"):
-            raise OracleMeshChannelRefused("chat channel returned an unknown dispatch kind", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel returned an unknown dispatch kind", leg=leg)
         command_text = dispatch.get("command_text")
         if kind in ("command", "desktop") and dispatch.get("page") is None:
             # The server owns the command; the executor never invents one and
             # never falls back to the file lane when it is missing.
             if not isinstance(command_text, str) or not command_text.strip():
                 raise OracleMeshChannelRefused(
-                    "chat channel returned a command dispatch without a command", leg=leg,
+                    f"{leg} channel returned a command dispatch without a command", leg=leg,
                 )
         else:
             command_text = None
@@ -1146,7 +1164,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                     or supplied < 1
                 ):
                     raise OracleMeshChannelRefused(
-                        "chat channel returned an unbounded read limit", leg=leg,
+                        f"{leg} channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
         read_only = dispatch.get("read_only", False)
@@ -1164,7 +1182,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                         or len(supplied_text) > 20000
                         or "\x00" in supplied_text or "\r" in supplied_text):
                     raise OracleMeshChannelRefused(
-                        "chat channel returned an unusable typed value", leg=leg,
+                        f"{leg} channel returned an unusable typed value", leg=leg,
                     )
                 desktop_text = supplied_text
         background = dispatch.get("background", False)
@@ -2400,10 +2418,18 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             directory = self._pending_dir_path()
             if directory is None:
                 raise OracleMeshChannelRefused("background receipt directory is not configured")
+            courier = None
+            if self._background_courier:
+                from .local_agent_background_courier import BackgroundCourier
+                courier = BackgroundCourier(self, clock=self._share_clock)
             self._background_jobs = RemoteBackgroundJobs(
                 os.path.join(directory, "background-jobs"), runner=self._run_background_dispatch,
                 reconnect=self._background_reconnector,
+                **({"on_finished": courier.wake} if courier is not None else {}),
             )
+            if courier is not None:
+                self._courier = courier
+                courier.start(self._background_jobs)
         return self._background_jobs
 
     def _node_execution_lock(self, dispatch):
@@ -2435,31 +2461,48 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 dispatch.dispatch_id, owner=self._background_owner(dispatch), delivered=report.get("ok") is True,
             )
 
-    def _completed_background(self):
+    def _background_receipts_exist(self) -> bool:
+        """True once this process has a background manager, or an earlier run left receipts."""
         import os
         directory = self._pending_dir_path()
-        if self._background_jobs is None and not (
+        return self._background_jobs is not None or bool(
             directory and os.path.isdir(os.path.join(directory, "background-jobs"))
-        ):
+        )
+
+    @staticmethod
+    def _background_result(record, body):
+        """The dispatch and outcome a finished receipt stands for."""
+        dispatch = OracleMeshDispatch(**record["dispatch"])
+        outcome = OracleMeshExecutionOutcome(
+            termination=record["termination"], exit_code=record["exit_code"], body=body,
+            helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
+        )
+        return dispatch, outcome
+
+    def _completed_background(self):
+        if not self._background_receipts_exist():
             return None
         for record, body in self._background_manager().pending_results():
-            dispatch = OracleMeshDispatch(**record["dispatch"])
-            outcome = OracleMeshExecutionOutcome(
-                termination=record["termination"], exit_code=record["exit_code"], body=body,
-                helper_receipt=parse_user_helper_receipt(record.get("helper_receipt")),
-            )
-            return dispatch, outcome
+            return self._background_result(record, body)
         return None
 
     def run_once(self) -> Optional[dict[str, Any]]:
         """Retry a held result if any; otherwise poll, execute and submit."""
+        if self._background_courier and self._background_receipts_exist():
+            # #9588: the courier thread sends finished background results, so this round does not
+            # read the receipts (one result, one sender). Starting the manager here is what starts
+            # the courier, for receipts a restart left behind too, before anything below runs.
+            self._background_manager()
         if self._pending is not None:
             self.last_round = ROUND_SKIPPED
             dispatch = self._pending[0]
-            report = self.resend_pending_result()
-            self._ack_background_delivery(dispatch, report)
+            # Resend and acknowledgement are one step to the courier, which skips a result this
+            # worker holds: between the two it would find the receipt still unacknowledged.
+            with (self._courier.turn() if self._courier is not None else nullcontext()):
+                report = self.resend_pending_result()
+                self._ack_background_delivery(dispatch, report)
             return report
-        completed = self._completed_background()
+        completed = None if self._background_courier else self._completed_background()
         if completed is not None:
             self.last_round = ROUND_WORKED
             dispatch, outcome = completed
@@ -2747,6 +2790,7 @@ def make_oracle_mesh_executor(
     timeout_seconds: int | None = None,
     channel_timeout_seconds: int = CHANNEL_SOCKET_TIMEOUT_SECONDS,
     idle_poll_max_seconds: int = IDLE_POLL_MAX_SECONDS,
+    refusal_backoff_max_seconds: float = REFUSAL_BACKOFF_MAX_SECONDS,
     claim_gate: Optional[Callable[[], bool]] = None,
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
@@ -2758,6 +2802,7 @@ def make_oracle_mesh_executor(
     run_as_user_only: bool = False,
     login_key_file: str | None = None,
     helper_results: bool = False,
+    background_courier: bool = False,
 ) -> OracleMeshExecutor:
     """Build the executor with the REAL official meshctrl command port (reads ride it too).
 
@@ -2827,6 +2872,7 @@ def make_oracle_mesh_executor(
     )
     return OracleMeshExecutor(
         helper_results=helper_results,
+        background_courier=background_courier,
         session_enabled=session_enabled,
         chat_origin=chat_origin,
         channel_secret=channel_secret,
@@ -2838,6 +2884,7 @@ def make_oracle_mesh_executor(
         timeout_seconds=timeout_seconds,
         channel_timeout_seconds=channel_timeout_seconds,
         idle_poll_max_seconds=idle_poll_max_seconds,
+        refusal_backoff_max_seconds=refusal_backoff_max_seconds,
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
@@ -2988,7 +3035,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     it instead of the password (2FA stays on)
       ORACLE_MESH_URL               optional, default wss://127.0.0.1:4443
       ORACLE_MESH_WORK_DIR          optional scratch directory
-      ORACLE_MESH_POLL_SECONDS      optional interval after a refused channel, default 5
+      ORACLE_MESH_POLL_SECONDS      optional wait after the first refused exchange, default 5;
+                                    consecutive refusals double it up to the ceiling below (#9705)
+      ORACLE_MESH_REFUSAL_BACKOFF_MAX_SECONDS
+                                    optional ceiling of that growth, default 15 (at most 300); a
+                                    value at or below ORACLE_MESH_POLL_SECONDS keeps the old
+                                    constant interval after every refusal
       ORACLE_MESH_IDLE_POLL_MAX_SECONDS
                                     optional ceiling on the idle wait, default 10 with a queue origin,
                                     otherwise 60;
@@ -3011,6 +3063,11 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     the serial loop, 2 or more runs that many
                                     (on = 16, ceiling 16). Different PCs run in
                                     parallel; one PC stays one command at a time
+      ORACLE_MESH_BACKGROUND_COURIER
+                                    optional; on by default (#9588): a finished background
+                                    job's result is sent by its own thread the moment the job
+                                    ends, whatever this worker is doing. off, 0, false or no
+                                    restores sending it in the worker's next round
       ORACLE_MESH_HELPER_RESULTS    optional; on carries a job a PC helper ran itself
                                     (#9124) from the queue's finals route to the result
                                     route. Needs ORACLE_MESH_QUEUE_ORIGIN; default off
@@ -3155,6 +3212,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             if _is_loopback_channel_origin(chat_origin) else None
         )
 
+        from .local_agent_background_courier import courier_enabled
         from .local_agent_mesh_failover_wiring import configured_claim_gate
         executor_kwargs = dict(
             claim_gate=configured_claim_gate(env),
@@ -3166,6 +3224,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             queue_origin=queue_origin,
             edge_secret=edge_secret,
             idle_poll_max_seconds=idle_max,
+            refusal_backoff_max_seconds=ceiling_from_env(env),
             meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"),
             login_user=need("ORACLE_MESH_LOGIN_USER"),
             password_provider=password_provider,
@@ -3188,6 +3247,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             run_as_user_only=str(env.get("PADIEM_MESH_RUN_AS_USER_ONLY", "")).strip().lower()
             in {"1", "true"},
             helper_results=str(env.get("ORACLE_MESH_HELPER_RESULTS", "")).strip().lower() == "on",
+            background_courier=courier_enabled(env),
         )
         executor = make_oracle_mesh_executor(**executor_kwargs)
         idle = max(1, min(int(env.get("ORACLE_MESH_POLL_SECONDS", "5") or 5), 300))

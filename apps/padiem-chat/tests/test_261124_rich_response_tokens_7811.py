@@ -5,6 +5,10 @@ in all five themes. Four declarations reuse existing root-only tokens; ten
 read nine new ``--rich-response-*`` tokens that live only in ``:root`` of
 ``padiem-tokens.css``. This pins each declared value and the exact token the
 sheet must read, so a theme override or a stray literal cannot repaint them.
+
+#9672 예외: 블록 배경(표 카드·코드 머리)은 화면 밝기에 맞는 색이어야 해서
+테마를 따르는 ``--panel``을, 표·머리 배경은 ``--panel``/``--bg``를 읽는다
+(--pc-connect-surface·달력 종이 토큰은 더 읽지 않는다).
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ NEW_TOKENS = {
 }
 
 REUSED_TOKENS = frozenset({
-    "--pc-connect-surface", "--surfaces-send-hover-bg", "--calendar-paper",
+    "--surfaces-send-hover-bg",
 })
 
 DECLARATIONS = (
@@ -46,7 +50,7 @@ DECLARATIONS = (
      "1px solid var(--rich-response-block-edge)",
      "1px solid rgba(31, 41, 55, 0.13)"),
     (".rich-code-block", "background",
-     "var(--pc-connect-surface)", "#f7f8fa"),
+     "var(--panel)", "#f7f8fa"),
     (".rich-code-header", "border-bottom",
      "1px solid var(--rich-response-inner-edge)",
      "1px solid rgba(31, 41, 55, 0.1)"),
@@ -62,12 +66,12 @@ DECLARATIONS = (
     (".rich-code-block pre", "color",
      "var(--rich-response-code-text)", "#eef2f7"),
     (".rich-table-block table", "background",
-     "var(--calendar-paper)", "#fff"),
+     "var(--panel)", "#fff"),
     (".rich-table-block td", "border-bottom",
      "1px solid var(--rich-response-inner-edge)",
      "1px solid rgba(31, 41, 55, 0.1)"),
     (".rich-table-block th", "background",
-     "var(--pc-connect-surface)", "#f7f8fa"),
+     "var(--bg)", "#f7f8fa"),
 )
 
 COLOR_RX = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(", re.I)
@@ -85,9 +89,7 @@ def test_reused_tokens_are_defined_in_root_and_not_theme_overridden():
     found, overridden = token_values()
     assert REUSED_TOKENS <= set(found), "a reused token is undefined"
     assert not (REUSED_TOKENS & overridden), "a reused token is repainted by a theme"
-    assert found["--pc-connect-surface"] == "#f7f8fa"
     assert found["--surfaces-send-hover-bg"] == "#fff"
-    assert found["--calendar-paper"] == "#fff"
 
 
 def test_every_declaration_reads_the_expected_token_value():

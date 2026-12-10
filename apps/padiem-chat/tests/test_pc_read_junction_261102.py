@@ -16,9 +16,11 @@ import pytest
 
 from app.claw_pc_read_command import pc_read_chunk_command
 
-SANDBOX = Path(r"E:\pc-write-sandbox-261102")
-WORK = SANDBOX / "read-work"
-OUTSIDE = SANDBOX / "read-outside-sim"
+# #9692: basetemp sandbox (filled by the module fixture), never a fixed
+# drive path — read evidence stays inside the disposable session temp.
+SANDBOX: Path | None = None
+WORK: Path | None = None
+OUTSIDE: Path | None = None
 
 # The fixtures are real Windows junctions driven by real PowerShell: the Linux
 # runner has no powershell/cmd, so the machine-level tests run on Windows only.
@@ -53,12 +55,17 @@ def _junction(link: Path, target: Path) -> bool:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def sandbox():
+def sandbox(tmp_path_factory):
+    # #9692: basetemp sandbox (removed at session end; #9695 prunes crashes).
+    global SANDBOX, WORK, OUTSIDE
+    SANDBOX = tmp_path_factory.mktemp("pc-read-sandbox")
+    WORK = SANDBOX / "read-work"
+    OUTSIDE = SANDBOX / "read-outside-sim"
     WORK.mkdir(parents=True, exist_ok=True)
     OUTSIDE.mkdir(parents=True, exist_ok=True)
     (OUTSIDE / "밖비밀문서.txt").write_text("허용 폴더 밖의 내용 — 읽히면 유출", encoding="utf-8")
     yield
-    # 통제된 증거는 남긴다: 정션과 바깥 시뮬 폴더는 시험 산출물이다.
+    # 정션과 바깥 시뮬 폴더는 basetemp 정리(#9695)가 함께 거둔다.
 
 
 def _chunk(root: Path, relative: str) -> dict:
