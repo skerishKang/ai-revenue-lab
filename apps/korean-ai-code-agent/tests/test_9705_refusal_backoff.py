@@ -217,6 +217,18 @@ class TestTheLoopsBackOff(unittest.TestCase):
         self.assertEqual(first, [5, 10, 15])
         self.assertEqual(second, [5], "a second worker does not inherit the first one's count")
 
+    def test_a_ceiling_that_is_not_a_positive_number_is_the_default(self):
+        # A stand-in executor answers every attribute with a Mock; a loop must still run.
+        for bad in (mock.Mock(), True, False, 0, -3, "15", None):  # tier-limit-keep: 6 시험 값
+            executor = _Scripted(["refuse"] * 3)
+            executor.refusal_backoff_max_seconds = bad
+            waits = []
+            with contextlib.redirect_stderr(io.StringIO()):
+                with mock.patch.object(concurrency.time, "sleep", side_effect=waits.append):
+                    with contextlib.suppress(_Done):
+                        concurrency._serial_round(executor, INTERVAL)
+            self.assertEqual(waits, [5, 10, 15], repr(bad))
+
     def test_an_executor_that_names_no_ceiling_gets_the_default(self):
         waits = []
         executor = _Scripted(["refuse"] * 4)

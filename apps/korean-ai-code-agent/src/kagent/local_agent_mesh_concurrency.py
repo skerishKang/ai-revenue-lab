@@ -398,8 +398,12 @@ def _lane_answered(executor: Any) -> bool:
 def _refusal_backoff(executor: Any, idle: float) -> RefusalBackoff:
     """The wait schedule after a refused exchange, with the executor's own ceiling (#9705)."""
 
-    return RefusalBackoff(idle, getattr(
-        executor, "refusal_backoff_max_seconds", REFUSAL_BACKOFF_MAX_SECONDS))
+    ceiling = getattr(executor, "refusal_backoff_max_seconds", REFUSAL_BACKOFF_MAX_SECONDS)
+    # Anything that is not a positive number (a stand-in executor, a bad setting) is the
+    # default: the schedule must never be the reason a loop stops asking.
+    if isinstance(ceiling, bool) or not isinstance(ceiling, (int, float)) or not ceiling > 0:
+        ceiling = REFUSAL_BACKOFF_MAX_SECONDS
+    return RefusalBackoff(idle, ceiling)
 
 
 def _serial_round(executor: Any, idle: float) -> None:
