@@ -34,3 +34,31 @@ for(const method of ['GET','POST']) {
     assert.equal(fallbackCalls,0);
   });
 }
+
+// #9374: the BookAI key-login checks carry a persona key. They are forwarded byte for byte, and a refused
+// COM2 connection answers 503 — the key is never handed to the old Cloudflare backup.
+for(const path of ['/api/bookai/persona-key/login','/api/bookai/persona-key/check']) {
+  test(path+' preserves the signed path, subject and exact body',{timeout:10000},async()=>{
+    const body='{"key_id":"pkey_'+'0'.repeat(32)+'"}';
+    const signed={...headers,'X-Bookai-Subject':'sub_bookai_persona_key_gate'};
+    const handle=createFront({sign,fetchImpl:async request=>{
+      assert.equal(request.url,'https://host.invalid'+path);
+      assert.equal(request.method,'POST');
+      for(const [name,value] of Object.entries(signed))assert.equal(request.headers.get(name),value);
+      assert.equal(await request.text(),body);
+      return Response.json({live:true},{headers:{'cache-control':'private, no-store'}});
+    }});
+    const response=await handle(new Request('https://chat.padiem.net'+path,{method:'POST',headers:signed,body}),env);
+    assert.equal(response.status,200);
+  });
+
+  test(path+' on a refused COM2 connection never reaches the old Cloudflare backup',{timeout:10000},async()=>{
+    let fallbackCalls=0;
+    const handle=createFront({sign,fetchImpl:async()=>{throw Object.assign(new Error('connect ECONNREFUSED'),{code:'ECONNREFUSED'});}});
+    const response=await handle(new Request('https://chat.padiem.net'+path,
+      {method:'POST',headers,body:'{"key_id":"x"}'}),
+      {...env,CHAT_WORKER:{fetch:async()=>{fallbackCalls++;return Response.json({ok:true});}}});
+    assert.equal(response.status,503);
+    assert.equal(fallbackCalls,0);
+  });
+}

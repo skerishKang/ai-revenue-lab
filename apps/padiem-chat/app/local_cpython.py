@@ -1020,6 +1020,8 @@ def _install_local_b14_gate(
         install_bookai_records_routes(app, env=os.environ, db_binding=db)
         from .bookai_account_deletion import install_bookai_account_deletion_route
         install_bookai_account_deletion_route(app, env=os.environ)
+        from .bookai_persona_key import install_bookai_persona_key_routes
+        install_bookai_persona_key_routes(app, env=os.environ)
 
     # The write window (#5573, #5115 step ③): reads keep working, mutations
     # answer 503 while the sentinel file exists or the environment switch is on.

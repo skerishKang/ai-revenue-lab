@@ -1,6 +1,7 @@
 import { createVerifier } from './bookai-auth-verify.mjs';
 import { bookaiSignedHeaders } from './bookai-com2-signature.mjs';
 import { ACCOUNT_DELETE_PATH, deleteBookAIAccount } from './bookai-account-delete.mjs';
+import { PERSONA_COOKIE, PERSONA_LOGIN_PATH, createPersonaKeyAuth } from './bookai-persona-key.mjs';
 const ORIGIN='https://bookai.padiem.net', AUTH='https://auth.padiem.net', CALLBACK=ORIGIN+'/auth/callback';
 const CLIENT='b61', enc=new TextEncoder(), dec=new TextDecoder();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
@@ -33,6 +34,8 @@ function sameOrigin(req){return req.headers.get('origin')===ORIGIN;}
 function withCookies(response,values){for(const v of values)response.headers.append('set-cookie',v);return response;}
 export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=CLIENT_KIDS}={}){
  const verify=createVerifier({audience:CLIENT,fetcher,clock});
+ const persona=createPersonaKeyAuth({fetcher,clock,keyMaterial,reply,cookie,sameOrigin});
+ const clearLoginCookies=()=>['session','refresh','state'].map(name=>cookie('__Host_bookai_'+name,'',0));
  /* kid 계산은 성공 시 인스턴스당 한 번만 하고 캐시한다(매 요청 재계산 없음).
     실패는 캐시하지 않아 매 요청 catch 로그에 오류 이름이 남는다. */
  let kidPromise=null;
@@ -52,15 +55,22 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
   return h+'.'+b+'.'+b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode(h+'.'+b)));
  }
  async function exchange(env,fields){const now=Math.floor(clock()/1000);const params=new URLSearchParams({client_id:CLIENT,client_assertion_type:'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',client_assertion:await assertion(env,now),...fields});const response=await fetcher(AUTH+'/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:params,redirect:'manual'});if(!response.ok){const error=Error('exchange_failed');error.status=response.status;throw error;}const data=await response.json();if(typeof data.access_token!=='string'||typeof data.refresh_token!=='string')throw Error('invalid_tokens');await verify(data.access_token);return data;}
- async function identity(req){const token=cookies(req).__Host_bookai_session;if(!token)return null;try{return await verify(token);}catch{return null;}}
+ async function centralIdentity(req){const token=cookies(req).__Host_bookai_session;if(!token)return null;try{return await verify(token);}catch{return null;}}
+ /* #9374: 공통 로그인 세션이 먼저, 없으면 AI 고객 키 세션(키가 끊겼으면 null). */
+ async function identity(req,env){return await centralIdentity(req)||await persona.identity(env,cookies(req)[PERSONA_COOKIE]);}
  function sessionCookies(tokens){return [cookie('__Host_bookai_session',tokens.access_token,900),cookie('__Host_bookai_refresh',tokens.refresh_token,2592000)];}
  return async function handle(request,env){
   const url=new URL(request.url),path=url.pathname;
-  if(!['/auth/login','/auth/callback','/auth/session','/auth/refresh','/auth/logout','/api/bookai/records',ACCOUNT_DELETE_PATH].includes(path))return null;
+  if(!['/auth/login','/auth/callback','/auth/session','/auth/refresh','/auth/logout','/api/bookai/records',ACCOUNT_DELETE_PATH,PERSONA_LOGIN_PATH].includes(path))return null;
   try{
    if(url.origin!==ORIGIN)return reply({error:'invalid_origin'},403);
-   if(path===ACCOUNT_DELETE_PATH)return await deleteBookAIAccount(request,env,{identity,cookies,exchange,verify,sessionCookies,
-    clearCookies:()=>['session','refresh','state'].map(name=>cookie('__Host_bookai_'+name,'',0)),withCookies,fetcher,clock});
+   if(path===PERSONA_LOGIN_PATH)return await persona.login(request,env,clearLoginCookies);
+   if(path===ACCOUNT_DELETE_PATH){
+    /* #9374: 키로 연 세션에서 막는 것은 비밀번호 바꾸기·탈퇴·결제뿐이고, 탈퇴는 서버가 403 으로 막는다. */
+    if(await persona.read(env,cookies(request)[PERSONA_COOKIE]))return reply({error:{code:'persona_key_session_forbidden',message:'키로 연 세션에서는 이 기능을 쓸 수 없습니다.'}},403);
+    return await deleteBookAIAccount(request,env,{identity:centralIdentity,cookies,exchange,verify,sessionCookies,
+     clearCookies:clearLoginCookies,withCookies,fetcher,clock});
+   }
    if(path==='/auth/login'&&request.method==='GET'){
     const state=random(),verifier=random(),challenge=b64(await crypto.subtle.digest('SHA-256',enc.encode(verifier)));
     const sealed=await seal(env,{state,verifier,exp:Math.floor(clock()/1000)+600});
@@ -75,21 +85,22 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
     const tokens=await exchange(env,{grant_type:'authorization_code',code:codes[0],redirect_uri:CALLBACK,code_verifier:state.verifier});
     return withCookies(new Response(null,{status:303,headers:{...noStore,location:'/'}}),[...sessionCookies(tokens),cookie('__Host_bookai_state','',0)]);
    }
-   if(path==='/auth/session'&&request.method==='GET'){const who=await identity(request);return reply({authenticated:!!who,account_id:who?.accountId||null});}
+   if(path==='/auth/session'&&request.method==='GET'){const who=await identity(request,env);return reply({authenticated:!!who,account_id:who?.accountId||null,...(who?.personaKeyId?{persona_key_id:who.personaKeyId}:{})});}
    if(path==='/auth/refresh'&&request.method==='POST'){
     if(!sameOrigin(request))return reply({error:'invalid_origin'},403);
-    const refresh=cookies(request).__Host_bookai_refresh;if(!refresh)return reply({error:'not_authenticated'},401);
+    const refresh=cookies(request).__Host_bookai_refresh;
+    if(!refresh)return (await persona.identity(env,cookies(request)[PERSONA_COOKIE]))?reply({ok:true}):reply({error:'not_authenticated'},401);
     const tokens=await exchange(env,{grant_type:'refresh_token',refresh_token:refresh});return withCookies(reply({ok:true}),sessionCookies(tokens));
    }
    if(path==='/auth/logout'&&request.method==='POST'){
     if(!sameOrigin(request))return reply({error:'invalid_origin'},403);
     const refresh=cookies(request).__Host_bookai_refresh;
     if(refresh){const params=new URLSearchParams({client_id:CLIENT,client_assertion_type:'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',client_assertion:await assertion(env,Math.floor(clock()/1000)),refresh_token:refresh});const r=await fetcher(AUTH+'/logout',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:params,redirect:'manual'});if(!r.ok)throw Error('logout_failed');}
-    return withCookies(reply({ok:true}),[cookie('__Host_bookai_session','',0),cookie('__Host_bookai_refresh','',0)]);
+    return withCookies(reply({ok:true}),[cookie('__Host_bookai_session','',0),cookie('__Host_bookai_refresh','',0),cookie(PERSONA_COOKIE,'',0)]);
    }
    if(path==='/api/bookai/records'&&['GET','POST'].includes(request.method)){
     if(request.method==='POST'&&!sameOrigin(request))return reply({error:'invalid_origin'},403);
-    const who=await identity(request);if(!who)return reply({error:'not_authenticated'},401);
+    const who=await identity(request,env);if(!who)return reply({error:'not_authenticated'},401);
     if(typeof env.BOOKAI_COM2_SYNC_SECRET!=='string'||!env.BOOKAI_COM2_SYNC_SECRET)return reply({error:'sync_unavailable'},503);
     const body=request.method==='POST'?await request.text():'';if(enc.encode(body).length>5*1024*1024)return reply({error:'request_too_large'},413);
     if(who.expiresAt<=Math.floor(clock()/1000))return reply({error:'not_authenticated'},401);
