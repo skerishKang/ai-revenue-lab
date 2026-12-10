@@ -212,44 +212,57 @@
   const managedState = new Map();
   const selfHealState = new Map();
 
+  // #9555 PR-3: PC 한 대를 한 줄 셀(이름 · 상태 · 공통 스위치)로 그린다.
   function managedRow(link) {
     const item = document.createElement("li");
-    item.className = "mcp-settings-card";
-    const detail = document.createElement("div");
-    detail.className = "mcp-settings-detail";
-    const name = document.createElement("strong");
-    name.textContent = link.label || link.mesh_node_id;
-    detail.append(name);
-    const state = document.createElement("span");
-    state.textContent = managedState.get(link.link_id) ? "관리 PC" : "일반 PC";
-    detail.append(state);
     const choice = document.createElement("label");
-    choice.className = "mcp-settings-field";
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = managedState.get(link.link_id) === true;
-    box.addEventListener("change", () => { void setManaged(link, box); });
-    choice.append(box, document.createTextNode("관리 PC"));
-    item.append(detail, choice);
-    const label = link.label || (link.mesh_node_id || "").split("$")[0];
-    const heal = selfHealState.get(label) || selfHealState.get(link.mesh_node_id);
+    choice.className = "target";
+    const title = document.createElement("span");
+    title.className = "target-title";
+    const pcName = link.label || link.mesh_node_id;
+    const name = document.createElement("strong");
+    name.textContent = pcName;
+    const managed = managedState.get(link.link_id) === true;
+    const state = document.createElement("span");
+    state.className = "capability-value " + (managed ? "yes" : "no");
+    state.textContent = managed ? "관리 PC" : "일반 PC";
+    title.append(name, document.createTextNode(" · "), state);
+    const healLabel = link.label || (link.mesh_node_id || "").split("$")[0];
+    const heal = selfHealState.get(healLabel) || selfHealState.get(link.mesh_node_id);
     if (heal) {
       const note = document.createElement("span");
-      note.className = "pc-self-heal";
+      note.className = "ops-row-date";
       note.textContent = "자가 복구: " + heal.action + " · " + heal.detail + " · " + heal.at;
-      detail.append(note);
+      title.append(document.createTextNode(" · "), note);
     }
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = managed;
+    box.setAttribute("aria-label", (pcName || "PC") + " 관리 PC 표시");
+    box.addEventListener("change", () => {
+      void setManaged(link, box).then(() => {
+        const now = managedState.get(link.link_id) === true;
+        state.className = "capability-value " + (now ? "yes" : "no");
+        state.textContent = now ? "관리 PC" : "일반 PC";
+      });
+    });
+    const track = document.createElement("span");
+    track.className = "switch-track";
+    track.setAttribute("aria-hidden", "true");
+    choice.append(title, box, track);
+    item.append(choice);
     // #8036: reported shares are candidates. An administrator picks one; the
     // consent line is sent with the approval so the scope stays one share unit.
     for (const candidate of (Array.isArray(link.share_candidates) ? link.share_candidates : [])) {
       if (!candidate || !candidate.root_ref) continue;
       const row = document.createElement("div");
-      row.className = "mcp-settings-field";
-      const label = document.createElement("span");
-      label.textContent = (candidate.mapped_drive ? candidate.mapped_drive + " → " : "") +
+      row.className = "ops-row-head";
+      const candidateLabel = document.createElement("span");
+      candidateLabel.textContent = (candidate.mapped_drive ? candidate.mapped_drive + " → " : "") +
         (candidate.label || candidate.path);
       const approve = document.createElement("button");
       approve.type = "button";
+      approve.className = "ops-reload";
       approve.textContent = "이 공유 폴더 안만 열린다";
       approve.addEventListener("click", () => {
         void fetch("/api/pc/pairings/" + encodeURIComponent(link.link_id) + "/roots", {
@@ -261,7 +274,7 @@
           }),
         }).then((reply) => { if (reply.ok) window.location.reload(); });
       });
-      row.append(label, approve);
+      row.append(candidateLabel, approve);
       item.append(row);
     }
     return item;
@@ -306,7 +319,7 @@
       const active = links.filter((link) => link && link.state === "active" && link.link_id);
       if (!active.length) {
         const empty = document.createElement("li");
-        empty.className = "mcp-settings-card";
+        empty.className = "ops-row";
         empty.textContent = "연결된 PC가 없습니다.";
         list.append(empty);
         return;
