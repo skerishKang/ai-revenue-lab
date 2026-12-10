@@ -78,11 +78,14 @@ EXPECTED_TABLE_COLUMNS = {
         "status", "rank", "elapsed_ms", "input_chars", "recorded_at",
     ],
     "moderation_usage": ["app_id", "day", "calls"],
+    # #9586 step 2: content-free scout draft reuse cache (ok drafts only).
+    "lovetree_scout_reuse": ["cache_key", "draft_json", "created_at"],
 }
 EXPECTED_INDEXES = {
     "b14_model_call_started", "b14_model_call_request", "b14_model_call_outcome",
     "b14_model_call_model", "b14_model_call_product", "b14_model_call_subject",
     "b14_model_call_attempt_log", "b14_model_call_pc_turn",
+    "lovetree_scout_reuse_created_at",
 }
 
 

@@ -25,12 +25,16 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .call_ledger_store import _maybe_await, ledger_binding
 from .conversation_policy import WireDepth
 from .scout_draft import (
     SCOUT_ATTEMPT_SECONDS,
     SCOUT_FIRST_BYTE_SECONDS,
+    SCOUT_REUSE_MAX_ITEMS,
+    SCOUT_REUSE_RETENTION_DAYS,
     ScoutModelUnavailable,
     extract_first_json_object,
     model_response_text,
@@ -185,18 +189,60 @@ def _setting_seconds(name: str, default: float) -> float:
     return value if math.isfinite(value) and value > 0 else default
 
 
-class SqliteScoutStore:
-    """Small dedicated store: the reuse table and the independent call ledger."""
+def _parse_stored_ts(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
-    def __init__(self, path: str):
+
+def _row_value(row: Any, name: str) -> Any:
+    try:
+        return row[name]
+    except Exception:
+        return getattr(row, name, None)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class SqliteScoutStore:
+    """Small dedicated store: the reuse table and the independent call ledger.
+
+    Reuse rows hold only the cache-key hash, the ok draft JSON and the
+    creation time. Expired rows are dropped on read and on write, the
+    oldest rows go first past the item cap, and the first writer wins
+    per key so a simultaneous second calculation never overwrites.
+    """
+
+    def __init__(self, path: str, *, max_items: int = SCOUT_REUSE_MAX_ITEMS,
+                 retention_days: int = SCOUT_REUSE_RETENTION_DAYS, now_factory=None):
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._sql_lock = threading.RLock()
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
+        self.retention_days = retention_days
+        self._now_factory = now_factory or _utc_now
         with self.conn:
+            cache_cols = {
+                row[1] for row in self.conn.execute("PRAGMA table_info(lovetree_scout_cache)")
+            }
+            if cache_cols and "cache_key" not in cache_cols:
+                # Step-1 rows are keyed by the old triple and can never match
+                # a step-2 key; the cache is disposable, so start it fresh.
+                self.conn.execute("DROP TABLE lovetree_scout_cache")
             self.conn.execute(
                 "CREATE TABLE IF NOT EXISTS lovetree_scout_cache ("
-                "video_id TEXT NOT NULL, tag_catalog_version TEXT NOT NULL, locale TEXT NOT NULL, "
-                "draft_json TEXT NOT NULL, PRIMARY KEY (video_id, tag_catalog_version, locale))"
+                "cache_key TEXT PRIMARY KEY, draft_json TEXT NOT NULL, "
+                "created_at TEXT NOT NULL)"
+            )
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS lovetree_scout_cache_created_at "
+                "ON lovetree_scout_cache (created_at)"
             )
             self.conn.execute(
                 "CREATE TABLE IF NOT EXISTS lovetree_scout_calls ("
@@ -205,6 +251,7 @@ class SqliteScoutStore:
                 "rank INTEGER, "
                 "attempt_rank INTEGER, attempt_outcome TEXT, "
                 "first_token_ms INTEGER, attempt_elapsed_ms INTEGER, "
+                "reused INTEGER NOT NULL DEFAULT 0, "
                 "recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
             cols = {row[1] for row in self.conn.execute("PRAGMA table_info(lovetree_scout_calls)")}
@@ -213,55 +260,154 @@ class SqliteScoutStore:
                 ("attempt_outcome", "TEXT"),
                 ("first_token_ms", "INTEGER"),
                 ("attempt_elapsed_ms", "INTEGER"),
+                ("reused", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if name not in cols:
                     self.conn.execute(f"ALTER TABLE lovetree_scout_calls ADD COLUMN {name} {decl}")
 
-    async def get(self, key):
+    def _expired(self, created: datetime | None, now: datetime) -> bool:
+        return created is None or (now - created) >= timedelta(days=self.retention_days)
+
+    async def get(self, key: str):
         with self._sql_lock:
             row = self.conn.execute(
-                "SELECT draft_json FROM lovetree_scout_cache "
-                "WHERE video_id=? AND tag_catalog_version=? AND locale=?", key
+                "SELECT draft_json, created_at FROM lovetree_scout_cache WHERE cache_key=?",
+                (key,),
             ).fetchone()
-        return json.loads(row["draft_json"]) if row else None
+            if row is None:
+                return None
+            if self._expired(_parse_stored_ts(row["created_at"]), self._now_factory()):
+                self.conn.execute(
+                    "DELETE FROM lovetree_scout_cache WHERE cache_key=?", (key,))
+                self.conn.commit()
+                return None
+            return json.loads(row["draft_json"])
 
-    async def put(self, key, draft):
+    async def put(self, key: str, draft):
+        now = self._now_factory()
+        cutoff = (now - timedelta(days=self.retention_days)).isoformat()
         with self._sql_lock:
             self.conn.execute(
-                "INSERT INTO lovetree_scout_cache "
-                "(video_id,tag_catalog_version,locale,draft_json) VALUES(?,?,?,?) "
-                "ON CONFLICT(video_id,tag_catalog_version,locale) DO UPDATE SET "
-                "draft_json=excluded.draft_json",
-                (*key, json.dumps(draft, ensure_ascii=False, separators=(",", ":"))),
+                "INSERT OR IGNORE INTO lovetree_scout_cache "
+                "(cache_key,draft_json,created_at) VALUES(?,?,?)",
+                (key, json.dumps(draft, ensure_ascii=False, separators=(",", ":")), now.isoformat()),
             )
+            self.conn.execute(
+                "DELETE FROM lovetree_scout_cache WHERE created_at < ?", (cutoff,))
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM lovetree_scout_cache").fetchone()[0]
+            excess = int(count) - self.max_items
+            if excess > 0:
+                self.conn.execute(
+                    "DELETE FROM lovetree_scout_cache WHERE cache_key IN "
+                    "(SELECT cache_key FROM lovetree_scout_cache "
+                    "ORDER BY created_at ASC, cache_key ASC LIMIT ?)", (excess,))
             self.conn.commit()
 
     async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
-                     attempts: list[dict[str, Any]] | None = None):
+                     attempts: list[dict[str, Any]] | None = None,
+                     reused: bool = False):
         with self._sql_lock:
             if attempts:
                 for attempt in attempts:
                     self.conn.execute(
                         "INSERT INTO lovetree_scout_calls "
                         "(app_id,task,outcome,elapsed_ms,rank,attempt_rank,attempt_outcome,"
-                        "first_token_ms,attempt_elapsed_ms) "
-                        "VALUES('lovetree','scout_draft',?,?,?,?,?,?,?)",
+                        "first_token_ms,attempt_elapsed_ms,reused) "
+                        "VALUES('lovetree','scout_draft',?,?,?,?,?,?,?,?)",
                         (
                             outcome, elapsed_ms, rank,
                             attempt.get("rank"), attempt.get("outcome"),
                             attempt.get("first_token_ms"), attempt.get("elapsed_ms"),
+                            int(bool(reused)),
                         ),
                     )
             else:
                 self.conn.execute(
-                    "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms,rank) "
-                    "VALUES('lovetree','scout_draft',?,?,?)", (outcome, elapsed_ms, rank)
+                    "INSERT INTO lovetree_scout_calls (app_id,task,outcome,elapsed_ms,rank,reused) "
+                    "VALUES('lovetree','scout_draft',?,?,?,?)",
+                    (outcome, elapsed_ms, rank, int(bool(reused)))
                 )
             self.conn.commit()
 
     def close(self):
         with self._sql_lock:
             self.conn.close()
+
+
+class D1ScoutReuseStore:
+    """B14-ledger reuse cache; the table is owned by migration 0011.
+
+    The binding resolves per operation, request-scoped, like the lovetree
+    assistant store. Without a binding - or on any storage fault - reads
+    miss and writes drop silently: reuse is an optimisation, never a
+    reason to fail a draft the model already answered.
+    """
+
+    def __init__(self, binding: Any | None = None, *,
+                 max_items: int = SCOUT_REUSE_MAX_ITEMS,
+                 retention_days: int = SCOUT_REUSE_RETENTION_DAYS, now_factory=None):
+        self._injected_binding = binding
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
+        self.retention_days = retention_days
+        self._now_factory = now_factory or _utc_now
+
+    def _binding(self) -> Any | None:
+        binding = self._injected_binding or ledger_binding()
+        return binding if callable(getattr(binding, "prepare", None)) else None
+
+    async def get(self, key: str):
+        binding = self._binding()
+        if binding is None:
+            return None
+        try:
+            row = await _maybe_await(binding.prepare(
+                "SELECT draft_json, created_at FROM lovetree_scout_reuse "
+                "WHERE cache_key=?").bind(key).first())
+        except Exception:
+            return None
+        if row is None:
+            return None
+        created = _parse_stored_ts(_row_value(row, "created_at"))
+        now = self._now_factory()
+        if created is None or (now - created) >= timedelta(days=self.retention_days):
+            try:
+                await _maybe_await(binding.prepare(
+                    "DELETE FROM lovetree_scout_reuse WHERE cache_key=?").bind(key).run())
+            except Exception:
+                pass
+            return None
+        try:
+            return json.loads(_row_value(row, "draft_json"))
+        except Exception:
+            return None
+
+    async def put(self, key: str, draft):
+        binding = self._binding()
+        if binding is None:
+            return
+        now = self._now_factory()
+        cutoff = (now - timedelta(days=self.retention_days)).isoformat()
+        try:
+            await _maybe_await(binding.prepare(
+                "INSERT INTO lovetree_scout_reuse (cache_key,draft_json,created_at) "
+                "VALUES(?,?,?) ON CONFLICT(cache_key) DO NOTHING").bind(
+                    key,
+                    json.dumps(draft, ensure_ascii=False, separators=(",", ":")),
+                    now.isoformat()).run())
+            await _maybe_await(binding.prepare(
+                "DELETE FROM lovetree_scout_reuse WHERE created_at < ?").bind(cutoff).run())
+            row = await _maybe_await(binding.prepare(
+                "SELECT COUNT(*) AS total FROM lovetree_scout_reuse").bind().first())
+            total = _row_value(row, "total") if row is not None else 0
+            excess = int(total or 0) - self.max_items
+            if excess > 0:
+                await _maybe_await(binding.prepare(
+                    "DELETE FROM lovetree_scout_reuse WHERE cache_key IN "
+                    "(SELECT cache_key FROM lovetree_scout_reuse "
+                    "ORDER BY created_at ASC, cache_key ASC LIMIT ?)").bind(excess).run())
+        except Exception:
+            pass
 
 
 def _scout_shape_ok(parsed: Any) -> bool:

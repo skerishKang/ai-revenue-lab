@@ -94,7 +94,8 @@ async def test_slow_reply_returns_unavailable_but_background_stores_for_next_req
     later = await service.draft(REQUEST)
     assert later["status"] == "ok"
     assert len(fake.calls) == 1
-    key = (REQUEST["video"]["id"], REQUEST["tag_catalog_version"], REQUEST["locale"])
+    # Step-2 key: the full reuse hash, not the step-1 triple.
+    key = contract.scout_reuse_key(contract.validate_scout_input(REQUEST))
     assert cache.values[key]["title"] == GOOD["title"]
     await service.draft(req(tag_catalog_version="catalog-v4"))
     assert len(fake.calls) == 2
@@ -112,7 +113,8 @@ async def test_ledger_is_lovetree_scout_only_with_duration_and_no_user_quota():
     assert row["outcome"] == "ok"
     assert row["elapsed_ms"] >= 0
     assert row["rank"] is None
-    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank", "attempts"}
+    assert row["reused"] is False
+    assert set(row) == {"app_id", "task", "outcome", "elapsed_ms", "rank", "attempts", "reused"}
 
 
 @pytest.mark.asyncio
