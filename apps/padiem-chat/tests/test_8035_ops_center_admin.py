@@ -278,3 +278,128 @@ def test_ops_panel_theme_tokens_cover_all_five_themes():
         themed[theme] = found.group(1)
         assert "--ops-panel-bg:" in themed[theme]
     assert len(set(themed.values())) == 4, themed
+
+
+# ---- 4. #9554: '새' 뜻 명료화 + 탭 클릭 스크롤 유지 --------------------------
+
+def test_new_status_label_spells_out_unprocessed_and_tabs_never_scroll():
+    source = admin_ops_js()
+    # '새' 하나로는 신선함인지 미처리인지 알 수 없다. 문구와 툴팁으로 명시한다.
+    assert source.count("새 의견(미처리)") >= 2  # 상태 이름 + 상태 필터 칩
+    assert '["new", "새"]' not in source
+    assert 'new: "새",' not in source
+    assert "아직 아무도 손대지 않은 의견만 봅니다." in source
+    # 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다 (replaceState, scrollIntoView 없음).
+    assert 'history.replaceState(null, "", hash)' in source
+    # 탭 배선 구간(wireOps) 안에서는 해시 대입·스크롤 이동이 없어야 한다.
+    # (applyHash 의 착지 스크롤과 회원 상세 뒤로 가기의 해시 복원은 페이지
+    # 전환이라 이 범위 밖이다.)
+    tabs_region = source.split("function wireOps()")[1].split(
+        "function wirePc()")[0]
+    assert tabs_region.count("setHashNoScroll(") >= 2  # 정의 + 탭 클릭 호출
+    assert "scrollIntoView" not in tabs_region
+    assert "location.hash =" not in tabs_region
+
+
+def _site_item(index):
+    return {
+        "id": f"sf_item_{index:02d}",
+        "body": f"사이트 의견 본문 {index}입니다.",
+        "status": "new" if index % 2 else "reviewing",
+        "created_at": "2026-12-02T00:00:00.000Z",
+        "updated_at": "2026-12-02T00:00:00.000Z",
+        "site": "lovetree",
+        "source": "lovetree",
+        "sender_label": "••••ab12",
+        "sender_display": "둘리",
+        "ops_memo": "",
+        "replies": [],
+        "outbox": [],
+    }
+
+
+def _member_item(index):
+    return {
+        "id": f"usr_{index:032d}",
+        "email": f"member{index}@example.com",
+        "display_name": f"회원 {index}",
+        "created_at": "2026-01-01T00:00:00.000Z",
+        "last_activity": "2026-12-01T00:00:00.000Z",
+        "tier": "free",
+        "ai_tester": False,
+        "feedback_count": index,
+    }
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_tab_clicks_keep_scroll_and_first_entry_shows_the_inbox():
+    """#9554: 허브에서 처음 들어오면 받은함이 바로 보이고, 탭을 눌러도 보고
+    있던 스크롤 위치가 그대로다 (1440·390)."""
+    server = _AdminServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            for width, height in ((1440, 900), (390, 844)):
+                context = browser.new_context(
+                    viewport={"width": width, "height": height})
+                page = context.new_page()
+                _stub_api(page, ADMIN_SESSION)
+                # 긴 받은함·긴 회원 목록으로 스텁을 덮어 스크롤을 만든다.
+                page.route(
+                    re.compile(r".*/api/admin/site-feedback(\?.*)?$"),
+                    lambda route, req: route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps({
+                            "ok": True,
+                            "feedback": [_site_item(i) for i in range(12)],
+                            "next_cursor": None, "sites": ["lovetree"]})))
+                page.route(
+                    re.compile(r".*/api/admin/members(\?.*)?$"),
+                    lambda route, req: route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps({
+                            "ok": True,
+                            "members": [_member_item(i) for i in range(30)],
+                            "next_cursor": None})))
+                page.goto(server.base, wait_until="domcontentloaded",
+                          timeout=30000)
+                page.wait_for_selector("#adminContent:not([hidden])",
+                                       timeout=15000)
+                # 첫 진입: 허브 링크를 밟으면 받은함 행이 바로 보인다.
+                page.locator('[data-admin-link="ops"]').click(timeout=5000)
+                page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
+                assert page.locator("#opsInboxList .ops-row").count() >= 12
+                # 회원 탭은 처음 열 때 한 번만 읽는다. 미리 열어 두면 측정
+                # 클릭 때 목록 교체로 문서 높이가 출렁이지 않는다.
+                page.evaluate(
+                    "document.getElementById('opsTabMembers').click()")
+                page.wait_for_selector("#opsMembersList .ops-member-row",
+                                       timeout=15000)
+                page.evaluate(
+                    "document.getElementById('opsTabInbox').click()")
+                page.wait_for_selector("#opsInboxPane:not([hidden])",
+                                       timeout=15000)
+                page.evaluate("window.scrollTo(0, 600)")
+                page.wait_for_timeout(300)
+                before = page.evaluate("window.scrollY")
+                assert before > 400, (width, before)
+                page.evaluate(
+                    "document.getElementById('opsTabMembers').click()")
+                page.wait_for_selector("#opsMembersPane:not([hidden])",
+                                       timeout=15000)
+                page.wait_for_selector("#opsMembersList .ops-member-row",
+                                       timeout=15000)
+                page.wait_for_timeout(300)
+                after = page.evaluate("window.scrollY")
+                assert after == before, (width, before, after)
+                page.evaluate(
+                    "document.getElementById('opsTabInbox').click()")
+                page.wait_for_selector("#opsInboxPane:not([hidden])",
+                                       timeout=15000)
+                page.wait_for_timeout(300)
+                assert page.evaluate("window.scrollY") == after
+                assert page.evaluate("location.hash") == "#ops-inbox"
+                context.close()
+            browser.close()
+    finally:
+        server.shutdown()

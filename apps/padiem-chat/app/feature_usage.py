@@ -27,6 +27,8 @@ WEB_SEARCH_FAILED = "web_search_failed"
 AUTO_CONTINUATION = "auto_continuation"
 #: Claw 작업 실행이 시작된 횟수.
 CLAW_RUN = "claw_run"
+#: 신규 가입이 완료된 횟수(#9679). 가입자 행이 지워져도 일별 추이는 남는다.
+SIGNUP = "signup"
 
 #: 유틸 생성 요청의 고정 범위. 채팅 요청의 선언 범위(speech·sns·meeting)와
 #: 별도 유틸(pdfmd·quote·excel)을 그대로 따른다.
@@ -42,6 +44,7 @@ FEATURES = frozenset({
     WEB_SEARCH_FAILED,
     AUTO_CONTINUATION,
     CLAW_RUN,
+    SIGNUP,
     *(util_feature(scope) for scope in UTIL_SCOPES),
 })
 

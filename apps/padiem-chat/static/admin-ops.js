@@ -17,10 +17,10 @@
     document.documentElement.setAttribute("data-theme", asked);
   }
   const STATUS_LABELS = Object.freeze({
-    new: "새", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
+    new: "새 의견(미처리)", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
   });
   const FILTERS = Object.freeze([
-    ["all", "전체"], ["new", "새"], ["reviewing", "고치는 중"],
+    ["all", "전체"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
     ["fixed", "고침"], ["deferred", "나중에"],
   ]);
   // #7690 후속: 받은함은 Chat 의견과 사이트 의견을 함께 본다. 사이트 이름은
@@ -584,6 +584,7 @@
       button.type = "button";
       button.dataset.filter = value;
       button.setAttribute("aria-pressed", value === state.filter ? "true" : "false");
+      if (value === "new") button.title = "아직 아무도 손대지 않은 의견만 봅니다.";
       button.addEventListener("click", () => {
         if (state.filter === value) return;
         state.filter = value;
@@ -926,17 +927,14 @@
     wireInbox();
     wireMembers();
     selectTab("inbox");
-    $("opsTabInbox").addEventListener("click", () => {
-      selectTab("inbox");
-      if (location.hash !== INBOX_HASH) location.hash = INBOX_HASH;
-      $("opsCenterPanel").scrollIntoView({ block: "start" });
-    });
-    $("opsTabMembers").addEventListener("click", () => {
-      selectTab("members");
-      if (location.hash !== MEMBERS_HASH) location.hash = MEMBERS_HASH;
-      $("opsCenterPanel").scrollIntoView({ block: "start" });
-    });
+    // #9554: 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다(replaceState는
+    // 스크롤·hashchange를 일으키지 않고, 선택은 selectTab이 맡는다).
+    function setHashNoScroll(hash) {
+      if (location.hash !== hash) history.replaceState(null, "", hash);
+    }
     for (const [key, tabId, , hash] of [
+      ["inbox", "opsTabInbox", "", INBOX_HASH],
+      ["members", "opsTabMembers", "", MEMBERS_HASH],
       ["journal", "opsTabJournal", "", JOURNAL_HASH],
       ["scores", "opsTabScores", "", SCORES_HASH],
       ["news", "opsTabNews", "", NEWS_HASH],
@@ -945,8 +943,7 @@
       if (!tab) continue;
       tab.addEventListener("click", () => {
         selectTab(key);
-        if (location.hash !== hash) location.hash = hash;
-        $("opsCenterPanel").scrollIntoView({ block: "start" });
+        setHashNoScroll(hash);
       });
     }
   }
