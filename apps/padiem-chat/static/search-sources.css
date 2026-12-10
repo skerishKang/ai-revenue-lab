@@ -33,6 +33,18 @@
   color: var(--text);
 }
 
+.answer-sources-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+}
+
+.answer-sources-toggle::-webkit-details-marker { display: none; }
+
 .answer-sources-list {
   display: grid;
   gap: 7px;

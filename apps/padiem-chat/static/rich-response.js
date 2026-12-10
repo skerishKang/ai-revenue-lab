@@ -214,7 +214,8 @@
     if (value.startsWith("|")) value = value.slice(1);
     if (value.endsWith("|")) value = value.slice(0, -1);
     const cells = value.split("|").map((cell) => cell.trim());
-    return cells.length >= 2 ? cells : null;
+    // #9672: 한 칸짜리 표도 표로 그린다(구분자 행이 맞는 때만 표가 된다).
+    return cells.length >= 1 ? cells : null;
   }
 
   function tableAt(lines, index) {
@@ -272,8 +273,18 @@
       if (!match) break;
       const item = document.createElement("li");
       appendInline(item, match[1].trim());
-      list.appendChild(item);
       cursor += 1;
+      // #9672: 항목의 이어보기 문단은 항목 안에 넣어 글머리표와 같은
+      // 들여쓰기로 보인다(밖에 두면 바깥 문단과 들여쓰기가 어긋난다).
+      while (cursor < lines.length && lines[cursor].trim()
+          && !isBlockStart(lines, cursor)) {
+        const text = document.createElement("p");
+        text.className = "rich-response-list-text";
+        appendInline(text, lines[cursor].trim());
+        item.appendChild(text);
+        cursor += 1;
+      }
+      list.appendChild(item);
     }
     container.appendChild(list);
     return cursor;
