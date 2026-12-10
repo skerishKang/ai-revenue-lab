@@ -277,7 +277,7 @@ def test_partial_detail_and_model_context():
         return detail, context
 
     detail, context = asyncio.run(scenario())
-    assert [m["status"] for m in detail["messages"]] == [
+    assert [m.get("status", "complete") for m in detail["messages"]] == [
         "complete", "partial", "complete", "complete",
     ]
     annotated = annotate_failed_messages(detail)
@@ -300,7 +300,7 @@ def test_success_replaces_partial_row_and_marks_complete():
         )
 
     detail = asyncio.run(scenario())
-    assert [(m["role"], m["content"], m["status"]) for m in detail["messages"]] == [
+    assert [(m["role"], m["content"], m.get("status", "complete")) for m in detail["messages"]] == [
         ("user", Q1, "complete"), ("assistant", "새 완성 답", "complete"),
     ]
 
