@@ -295,11 +295,14 @@ class SidebarSections9612(unittest.TestCase):
                     groupGap: group ? getComputedStyle(group).gap : null,
                   };
                 }""")
-                # 로고 크기 32x32(예전 값)
+                # 로고 크기 32x32 + 다섯 테마 공통 브랜드 색(#2f6f99, 흰 P)
+                # — #9667 직전(#9566 통일) 값으로 복원했다.
                 self.assertEqual((head["markW"], head["markH"]), (32, 32), (theme, head))
-                # 새 채팅 칸: 독립 칸(48px, radius 14px) — styles.css 원래 값
-                self.assertIn(head["newChatMinH"], ("48px",), (theme, head))
-                self.assertEqual(head["newChatRadius"], "14px", (theme, head))
+                self.assertEqual(head["markBg"], "rgb(47, 111, 153)|none", (theme, head))
+                # 새 채팅 칸: 통합 칸 안의 평면 칸(최소 높이 44px, 모서리 없음)
+                # — #9667 직전 값으로 복원했다.
+                self.assertIn(head["newChatMinH"], ("44px",), (theme, head))
+                self.assertEqual(head["newChatRadius"], "0px", (theme, head))
                 # 로고 아래 여백: 유리 테마는 머리 줄 안에 새 채팅이 붙어 0이 될 수 있다.
                 # 나머지 테마는 예전 배치(간격) 수준이어야 한다.
                 if theme != "padiem-glass":
@@ -391,6 +394,56 @@ class SidebarSections9612(unittest.TestCase):
                 self.assertEqual(restored, ["1", "1"], (width, restored))
             finally:
                 ctx.close()
+
+    def test_first_recent_row_visible_at_900_and_folded_blank_zero(self):
+        # 1440x900 펼침: 최근 대화 첫 항목이 위쪽 묶음 스크롤 없이 보인다.
+        ctx, page, _seen = self.open(1440, 900)
+        try:
+            geo = page.evaluate("""() => {
+              const box = el => { const b = el.getBoundingClientRect();
+                return {top: b.top, bottom: b.bottom, height: b.height}; };
+              const upper = document.querySelector('.sidebar-upper');
+              const first = document.querySelector('#historyList > *');
+              const sec = document.getElementById('historySection');
+              const btn = document.getElementById('historyToggleButton');
+              return {
+                upper: box(upper), first: first ? box(first) : null,
+                secH: Math.round(sec.getBoundingClientRect().height),
+                btnH: Math.round(btn.getBoundingClientRect().height),
+                trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
+              };
+            }""")
+            self.assertIsNotNone(geo["first"], geo)
+            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"], geo)
+            self.assertLessEqual(geo["first"]["bottom"], geo["upper"]["bottom"] + 0.5, geo)
+            # 접으면 구역 높이가 제목 줄과 같고 빈 여백이 없다.
+            page.locator("#historyToggleButton").click()
+            page.wait_for_timeout(300)
+            folded = page.evaluate("""() => {
+              const sec = document.getElementById('historySection');
+              return {
+                secH: Math.round(sec.getBoundingClientRect().height),
+                btnH: Math.round(document.getElementById('historyToggleButton').getBoundingClientRect().height),
+                trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
+              };
+            }""")
+            self.assertEqual(folded["secH"] - folded["btnH"], 0, folded)
+            self.assertEqual(folded["trailingH"], 0, folded)
+        finally:
+            ctx.close()
+        # 390: 사이드바를 열어도 가로 넘침이 없고 최근 대화 구역이 보인다.
+        ctx, page, _seen = self.open(390, 844)
+        try:
+            mobile = page.evaluate("""() => ({
+              overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              historyVisible: !!document.getElementById('historySection'),
+              sidebarW: Math.round(document.querySelector('.sidebar').getBoundingClientRect().width),
+            })""")
+            self.assertLessEqual(mobile["overflow"], 0, mobile)
+            self.assertTrue(mobile["historyVisible"], mobile)
+            self.assertGreater(mobile["sidebarW"], 200, mobile)
+        finally:
+            ctx.close()
 
     def test_folded_history_sends_no_request_on_first_load(self):
         ctx, page, seen = self.open(history_memory=False)
