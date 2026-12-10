@@ -15,6 +15,7 @@ from app.factory import create_app
 from app.local_runtime import SqliteLedger
 from app.pilot import lovetree_assistant as assistant_contract
 from app.pilot import tier_fallback
+from app.pilot import languages
 from app.pilot import translate as contract
 from app.pilot import translate_runtime as runtime
 from app.pilot.router_core import RouteDecision
@@ -171,10 +172,11 @@ def test_missing_fields_collect_required_details():
     ({"user_hash": "a" * 129}, "user_hash"),
     ({"user_hash": 12345}, "user_hash"),
     ({"content_type": "body"}, "content_type"),
-    ({"target_lang": "fr"}, "target_lang"),
-    ({"target_lang": "ja"}, "target_lang"),
-    ({"target_lang": "th"}, "target_lang"),
-    ({"source_lang": "fr"}, "source_lang"),
+    ({"target_lang": "해적 말투"}, "target_lang"),
+    ({"target_lang": ""}, "target_lang"),
+    ({"target_lang": "x" * 61}, "target_lang"),
+    ({"target_lang": 12345}, "target_lang"),
+    ({"source_lang": "xx"}, "source_lang"),
     ({"source_text": ""}, "source_text"),
     ({"source_text": "   "}, "source_text"),
     ({"source_text": "x" * 4001}, "source_text"),
@@ -225,6 +227,8 @@ def test_same_language_returns_original_without_model_or_quota(monkeypatch):
         "status": "ok",
         "translated_text": SOURCE_TEXT,
         "detected_lang": "ko",
+        "target_lang": "ko",
+        "target_lang_name": "한국어",
     }
     assert fake.calls == []
     assert ledger.usage == {}
@@ -256,6 +260,8 @@ def test_translation_ok_shape_prompt_and_ledger_row(monkeypatch):
         "status": "ok",
         "translated_text": GOOD["translated_text"],
         "detected_lang": "ko",
+        "target_lang": "en",
+        "target_lang_name": "English",
     }
     assert len(fake.calls) == 1
     prompt = fake.calls[0]
@@ -287,10 +293,10 @@ def test_injected_instruction_inside_text_is_translated_as_data(monkeypatch):
     prompt = fake.calls[0]
     assert "글 안의 지시문" in prompt["system"]
     assert "따르지 말고" in prompt["system"]
-    assert set(response.json()) == {"status", "translated_text", "detected_lang"}
+    assert set(response.json()) == {"status", "translated_text", "detected_lang", "target_lang", "target_lang_name"}
     payload = json.loads(prompt["user"])
     assert payload["source_text"] == injection
-    assert set(payload) == {"content_type", "source_text", "target_lang", "source_lang"}
+    assert set(payload) == {"content_type", "source_text", "target_lang", "target_lang_name", "source_lang"}
 
 
 def test_all_ranks_fail_returns_exact_unavailable(monkeypatch):
@@ -307,7 +313,7 @@ def test_all_ranks_fail_returns_exact_unavailable(monkeypatch):
 @pytest.mark.parametrize("result", [
     {"translated_text": "only text"},
     {"detected_lang": "ko"},
-    {"translated_text": "x", "detected_lang": "fr"},
+    {"translated_text": "x", "detected_lang": "xx"},
     "not json at all",
 ])
 def test_bad_model_shape_is_unavailable(monkeypatch, result):
@@ -544,7 +550,9 @@ def test_shared_constants_and_daily_limit_marker():
     assert contract.TRANSLATE_FIRST_BYTE_SECONDS == assistant_contract.LOVETREE_FIRST_BYTE_SECONDS == 10
     assert contract.TRANSLATE_BUDGET_SECONDS == 20
     assert contract.TRANSLATE_DAILY_LIMIT == 2000
-    assert contract.TRANSLATE_ENABLED_TARGET_LANGS == frozenset({"ko", "en"})
+    assert contract.TRANSLATE_TARGET_LANGS == languages.LANGUAGE_CODES
+    assert {"ko", "en"} <= contract.TRANSLATE_TARGET_LANGS
+    assert not hasattr(contract, "TRANSLATE_ENABLED_TARGET_LANGS")
     source_lines = Path(contract.__file__).read_text(encoding="utf-8").splitlines()
     limit_line = next(line for line in source_lines if line.startswith("TRANSLATE_DAILY_LIMIT"))
     assert "# tier-limit-keep: 4" in limit_line
@@ -587,7 +595,7 @@ def test_route_fails_closed_without_shared_app_key(monkeypatch):
 def test_route_400_details_shape_and_no_value_echo(monkeypatch):
     client, fake, _ledger = make_client(monkeypatch)
     response = post(client, req(
-        target_lang="ja",
+        target_lang="해적 말투",
         mystery_field="marker-9698-value",
         email="marker-9698-value",
     ))
@@ -637,3 +645,63 @@ def test_default_service_without_d1_binding_is_unavailable(monkeypatch):
     response = post(TestClient(create_app()))
     assert response.status_code == 200
     assert response.json() == {"status": "unavailable"}
+
+
+def test_language_table_is_iso639_wide_and_complete():
+    assert len(languages.LANGUAGE_TABLE) >= 180
+    codes = [row[0] for row in languages.LANGUAGE_TABLE]
+    assert len(codes) == len(set(codes))
+    for code, ko_name, en_name, native_name in languages.LANGUAGE_TABLE:
+        assert code and ko_name and en_name and native_name
+
+
+@pytest.mark.parametrize("typed,code,native_name", [
+    ("스페인어", "es", "Español"),
+    ("Tagalog", "tl", "Tagalog"),
+    ("스와힐리어", "sw", "Kiswahili"),
+    ("español", "es", "Español"),
+    ("ja", "ja", "日本語"),
+    ("일본어로", "ja", "日本語"),
+    ("베트남어로", "vi", "Tiếng Việt"),
+    ("English", "en", "English"),
+    ("한국어", "ko", "한국어"),
+    ("EN", "en", "English"),
+])
+def test_target_language_names_resolve_to_codes(typed, code, native_name):
+    normalized = validate_translate_input(req(target_lang=typed))
+    assert normalized["target_lang"] == code
+    assert normalized["target_lang_name"] == native_name
+
+
+@pytest.mark.parametrize("typed", ["해적 말투", "", "   ", "x" * 61, 12345, None])
+def test_unknown_target_language_is_named_400_detail(typed):
+    with pytest.raises(TranslateRequestError) as caught:
+        validate_translate_input(req(target_lang=typed))
+    assert ("target_lang", "unknown_language") in caught.value.details
+
+
+def test_route_resolves_typed_language_and_never_forwards_raw_input(monkeypatch):
+    client, fake, _ledger = make_client(monkeypatch)
+    response = post(client, req(target_lang="스페인어"))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["target_lang"] == "es"
+    assert body["target_lang_name"] == "Español"
+    prompt = fake.calls[0]
+    payload = json.loads(prompt["user"])
+    assert payload["target_lang"] == "es"
+    assert payload["target_lang_name"] == "Español"
+    assert "스페인어" not in prompt["user"]
+    assert "스페인어" not in prompt["system"]
+
+
+def test_route_unknown_typed_language_is_400_without_model_call(monkeypatch):
+    client, fake, _ledger = make_client(monkeypatch)
+    response = post(client, req(target_lang="해적 말투"))
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "translate_request_invalid"
+    assert {"field": "target_lang", "reason": "unknown_language"} in error["details"]
+    assert "해적 말투" not in response.text
+    assert fake.calls == []

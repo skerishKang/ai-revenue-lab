@@ -317,7 +317,10 @@ def test_route_the_other_grades_meet_the_app_wide_count_at_the_21st_request(monk
 def test_the_grade_never_reaches_the_model_prompt_or_the_answer(monkeypatch):
     app, fake, _ledger = _app(monkeypatch)
     response = bounded(_post(app, req(user_tier="admin")))
-    assert set(response.json()) == {"status", "translated_text", "detected_lang"}
+    # #9742 added the resolved target language to the answer; the grade still never appears.
+    assert set(response.json()) == {
+        "status", "translated_text", "detected_lang", "target_lang", "target_lang_name",
+    }
     assert "admin" not in fake.calls[0]
     assert "user_tier" not in fake.calls[0]
 

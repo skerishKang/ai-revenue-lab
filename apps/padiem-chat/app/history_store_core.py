@@ -254,7 +254,7 @@ class StoreCore:
         if not conv:
             return None
         rows = await self._all(
-            "SELECT id, role, content, sequence_number FROM messages "
+            "SELECT * FROM messages "
             "WHERE conversation_id=? ORDER BY sequence_number ASC", conversation_id,
         )
         full_messages: list[dict[str, str]] = []
@@ -264,7 +264,11 @@ class StoreCore:
                 continue
             # #9632 후속: 실패 안내 문구는 지난 답이 아니다. 모델 맥락에서 빼고
             # 그 턴의 사용자 질문은 그대로 남긴다.
-            if row.get("role") == "assistant" and category_for_copy(row.get("content")):
+            # #9591: 부분 답(partial)과 상태 칸의 실패도 지난 답이 아니다.
+            if row.get("role") == "assistant" and (
+                row.get("status") in ("partial", "failed")
+                or category_for_copy(row.get("content"))
+            ):
                 continue
             content = strip_pc_session_confirmation_marker(
                 await self._read_full_message(conversation_id, row))

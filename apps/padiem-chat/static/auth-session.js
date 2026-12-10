@@ -72,18 +72,25 @@
   const STATUS_READ_TTL_MS = 2000; // tier-limit-keep: 2 중복 방지 — 같은 세션 상태 재조회를 2초까지 하나의 읽기로 나눠 쓰는 창
   let statusInflight = null;
   let statusCache = null;
+  let bootFlight = null;
+  let bootSettledAt = 0;
+  let bootClosed = false;
   // #9565 PR1: 로그인·로그아웃·계정 전환 같은 세션 쓰기의 순간에는 캐시를 버린다.
   // 그 직후의 읽기(1초 이내라도)는 반드시 서버에 새로 물어 로그인/로그아웃 상태를
   // 정확히 반영한다. 부트urst 때의 겹친 읽기 공유는 여전히 inflight로 처리된다.
   function invalidateAuthStatus() {
     statusCache = null;
     statusInflight = null;
+    bootFlight = null;
+    bootSettledAt = 0;
+    bootClosed = false;
   }
   async function readAuthStatus(options) {
     const fresh = !!(options && options.fresh);
     if (!fresh && statusInflight) return statusInflight;
     if (!fresh && statusCache && Date.now() - statusCache.at < STATUS_READ_TTL_MS) return statusCache.answer;
-    const request = (async () => {
+    // #9565: 이 페이지 로드의 첫 읽기는 head의 auth-preread.js가 미리 보낸 요청을 이어받는다.
+    const request = (window.PadiemAuthPreread && window.PadiemAuthPreread.take()) || (async () => {
       const response = await window.fetch("/api/auth/status", {
         headers: { "Accept": "application/json" }, cache: "no-store",
       });
@@ -101,6 +108,51 @@
       if (statusInflight === request) statusInflight = null;
     }
     return answer;
+  }
+
+  // #9565 3단계: 부팅 때의 첫 인증 확인은 한 번의 논리 읽기로 모은다. 선행 요청
+  // (auth-preread.js)을 잇는 첫 시도와 기존 규칙의 재시도 1회(답 없음·비정상
+  // 응답·not ready)를 이 비행 안에서만 타고, 겹쳐 부른 호출자와 실패 뒤에
+  // pageshow 전에 도착한 호출자는 같은 Promise를 나눠 쓴다. 두 번째 호출자가
+  // 따로 재시도하며 같은 읽기를 또 보내지 않는다. pageshow는 새 페이지 진입이라
+  // 비행을 닫고 다음 호출자가 새 비행을 시작한다. 성공 답은 기존 2초 캐시가
+  // 겹친 재조회를 막으므로 비행을 닫아도 같은 답을 다시 묻지 않는다.
+  async function runBootFlight(fresh) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const answer = await readAuthStatus(attempt === 0 && !fresh ? undefined : { fresh: true });
+        const decided = !!(answer && answer.ok && answer.data && answer.data.ready === true);
+        if (decided || attempt === 1) return answer;
+      } catch (error) {
+        if (attempt === 1) throw error;
+      }
+    }
+    return { ok: false, status: 0, data: null };
+  }
+
+  function readBoot(options) {
+    const fresh = !!(options && options.fresh);
+    if (bootFlight) {
+      if (bootSettledAt === 0) return bootFlight;
+      if (!fresh && !bootClosed && Date.now() - bootSettledAt < STATUS_READ_TTL_MS) return bootFlight;
+    }
+    bootSettledAt = 0;
+    bootClosed = false;
+    const flight = runBootFlight(fresh);
+    bootFlight = flight;
+    flight.then(
+      () => {
+        if (bootFlight === flight) bootSettledAt = Date.now();
+      },
+      () => {
+        if (bootFlight === flight) bootSettledAt = Date.now();
+      },
+    );
+    return flight;
+  }
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pageshow", () => { bootClosed = true; }, { passive: true });
   }
 
   // #9565 PR1: 첫 화면 뒤로 미루는 부팅 읽기 도우미. 첫 그리기가 끝나기 전의 부팅
@@ -124,7 +176,7 @@
     else window.addEventListener("load", start, { once: true, passive: true });
   }
 
-  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus, invalidate: invalidateAuthStatus });
+  window.PadiemAuthStatusRead = Object.freeze({ read: readAuthStatus, readBoot, invalidate: invalidateAuthStatus });
   window.PadiemBootIdle = Object.freeze({
     run: runAfterBootPaint,
     // 시험 하니스·bfcache 복귀처럼 기다리지 않고 미뤄둔 읽기를 지금 드레인해야

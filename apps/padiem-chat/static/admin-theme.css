@@ -18,11 +18,14 @@ html:not([data-theme="light"]):not([data-theme="dark"]):not([data-theme="cinemat
   --bg:#aeb6bf;
   --surface:rgba(239,243,246,.79);
   --ink:#17202a;
-  --sub:#53606c;
+  --sub:#2f3b47;
   --line:rgba(255,255,255,.54);
   --brand:#2f6f99;
   --brand-soft:rgba(121,188,231,.23);
-  --muted:#63717e;
+  --muted:#333f4a;
+  --admin-product-link-description-text:#46586a;
+  --admin-models-caption-note-text-2:#3a4754;
+  --admin-models-tiny-status-text-2:#2e4a63;
   --good:#177357;
   --warn:#936020;
   --bad:#a7444b;
@@ -38,6 +41,11 @@ html[data-theme="light"],html[data-theme="dark"],html[data-theme="cinematic"],ht
   --good:var(--success);
   --warn:var(--gold);
   --bad:var(--danger);
+  --admin-product-link-bg:var(--card-bg,var(--surface));
+  --admin-product-link-hover-bg:var(--accent-soft);
+  --admin-product-link-edge:1px solid var(--line);
+  --admin-product-link-hover-edge:var(--brand);
+  --admin-product-link-description-text:var(--muted);
 }
 html[data-theme="dark"]{color-scheme:dark}
 html[data-theme="cinematic"]{color-scheme:dark}

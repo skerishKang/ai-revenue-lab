@@ -17,14 +17,15 @@ HARNESS_RULES_VERSION = "padiem-harness-tool-rules.v1"
 
 # Short, explicit rules in one language only. The wire status form is the
 # English one; the Korean form stays readable for older answers.
+# #9615: verify-after-edit, final-report and handover wording lives in the
+# shared dispatch pre-instruction now; it is not repeated here.
 HARNESS_TOOL_RULES = (
     "[Tool rules]\n"
-    "1. Verify after the last edit: re-read or check the execution result after the "
-    "final change before finishing. If you could not verify, say so ('not verified'). "
+    "1. If you could not verify, say so ('not verified'). "
     "Never treat 'the tool reported no error' as proof of completion; cite the "
     "checked result (file contents or execution output).\n"
-    "2. End every turn with a final report (done / verified / remaining) and one clear "
-    "state: complete / in progress (next step) / needs confirmation (what).\n"
+    "2. End every turn with one clear state: complete / in progress (next step) / "
+    "needs confirmation (what).\n"
     "3. On error or limit: try a different approach once in the same turn. If that still "
     "fails, record where you are stuck and stop so the person can continue by saying so.\n"
     "4. One shell step at a time: do not chain many jobs into one shell line. Prefer the "
@@ -32,8 +33,7 @@ HARNESS_TOOL_RULES = (
     "editing and searching; use the shell only to run programs, tests and git, one job "
     "per call, and check the exit code and error output.\n"
     "5. For multi-step work, list the steps first, then work through them.\n"
-    "6. Near a tool or time limit, leave a handover note first (done / remaining / next step).\n"
-    "7. End-of-turn status line (exactly one, as the last line):\n"
+    "6. End-of-turn status line (exactly one, as the last line):\n"
     "   [turn-status: complete]\n"
     "   [turn-status: in-progress] next: <one line>\n"
     "   [turn-status: needs-confirmation] what: <one line>"
