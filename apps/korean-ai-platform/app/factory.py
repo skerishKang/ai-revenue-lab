@@ -153,6 +153,8 @@ def create_app() -> Starlette:
     from app.pilot.scout_draft_routes import router as scout_draft_router
     # #9622: capture 대화만 제공하고 칸 제안은 사용자 검토 뒤 호출자가 적용한다.
     from app.pilot.lovetree_assistant_routes import router as lovetree_assistant_router
+    # #2351 4단계: 공개 글 위반 판정만 반환하고 숨김 적용은 호출자가 한다.
+    from app.pilot.community_moderation_routes import router as community_moderation_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -168,6 +170,7 @@ def create_app() -> Starlette:
         *scan_read_router.routes,
         *scout_draft_router.routes,
         *lovetree_assistant_router.routes,
+        *community_moderation_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,
