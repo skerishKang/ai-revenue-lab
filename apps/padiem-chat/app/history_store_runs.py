@@ -518,13 +518,17 @@ class RunStore(StoreCore):
         run_id: str,
         status: str,
         result_summary: str | None = None,
+        artifact_document_id: str | None = None,
+        artifact_filename: str | None = None,
+        artifact_media_type: str | None = None,
     ) -> bool:
         """Narrow, guarded status-only update of one owner-scoped Claw run row (#2961). (#5015r)
 
         An owner approve/deny must not rewrite channel, action, title, session or
-        workspace linkage, so this touches only ``status`` / ``updated_at`` and
-        the bounded result summary. Rows are addressed by owner + run id, so a
-        caller can never mutate another owner's run.
+        workspace linkage, so this touches only ``status`` / ``updated_at``, the
+        bounded result summary, and — #9663, only when the caller supplies
+        them — the artifact reference columns. Rows are addressed by owner +
+        run id, so a caller can never mutate another owner's run.
 
         The write is one atomic conditional UPDATE:
 
@@ -543,11 +547,18 @@ class RunStore(StoreCore):
         summary = result_summary[:MAX_RUN_RESULT_SUMMARY_CHARS] if result_summary else None
         result = await self._run(
             "UPDATE claw_run_history SET status=?, updated_at=?, "
-            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END "
+            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END, "
+            "artifact_document_id=CASE WHEN ? IS NULL THEN artifact_document_id ELSE ? END, "
+            "artifact_filename=CASE WHEN ? IS NULL THEN artifact_filename ELSE ? END, "
+            "artifact_media_type=CASE WHEN ? IS NULL THEN artifact_media_type ELSE ? END "
             "WHERE run_id=? AND user_id=? AND status<>'completed' "
             "AND status<>? "
             "AND (? <> 'running' OR action NOT IN ('pc_files_query','pc_browser_query') OR status NOT IN ('failed', 'cancelled', 'timed_out'))",
-            status, _now_iso(), summary, summary, run_id, user_id, status, status,
+            status, _now_iso(), summary, summary,
+            artifact_document_id, artifact_document_id,
+            artifact_filename, artifact_filename,
+            artifact_media_type, artifact_media_type,
+            run_id, user_id, status, status,
         )
         return _changed_rows(result) > 0
 
