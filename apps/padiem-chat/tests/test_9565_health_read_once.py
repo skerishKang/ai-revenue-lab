@@ -23,7 +23,6 @@ import threading
 from http.server import SimpleHTTPRequestHandler
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from _support import boot_requests_9565_source as shipped
 
@@ -158,10 +157,12 @@ class _Handler(SimpleHTTPRequestHandler):
 @pytest.fixture()
 def first_screen():
     """The real first screen on a counting local server, observed for 2.5s after load."""
+    # Only the browser jobs have Playwright; every other job skips these.
+    playwright = pytest.importorskip("playwright.sync_api")
     httpd = shipped.bind_local_server(_Handler)
     httpd.counts = {}
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    with sync_playwright() as pw:
+    with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(

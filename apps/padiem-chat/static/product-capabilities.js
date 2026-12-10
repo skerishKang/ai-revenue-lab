@@ -2069,23 +2069,16 @@
     });
   }
 
-  async function readDeploymentOnce(options) {
-    // #9565: /health 읽기는 PadiemHealthRead(health-read.js)로 모은다. 부팅 읽기와 같은 때의
-    // locale.js·voice-stt-wiring.js 읽기, 초기 pageshow가 요청 하나를 나눠 쓴다(단독 하니스용 원래 읽기도 유지).
-    const shared = window.PadiemHealthRead;
-    if (shared) return shared.read(options);
-    const response = await nativeFetch("/health", {
-      headers: { "Accept": "application/json" },
-      cache: "no-store",
-    });
-    const data = await response.json().catch(() => null);
-    return { ok: response.ok, data };
-  }
-
   async function refreshDeployment(options) {
     try {
-      const answer = await readDeploymentOnce(options);
-      deployment = answer.ok ? projectDeployment(answer.data) : EMPTY_DEPLOYMENT;
+      // #9565: /health는 PadiemHealthRead(health-read.js)와 나눠 읽는다(단독 하니스는 원래 읽기).
+      const shared = window.PadiemHealthRead;
+      const response = shared ? await shared.read(options) : await nativeFetch("/health", {
+        headers: { "Accept": "application/json" },
+        cache: "no-store",
+      });
+      const data = shared ? response.data : await response.json().catch(() => null);
+      deployment = response.ok ? projectDeployment(data) : EMPTY_DEPLOYMENT;
     } catch (_) {
       deployment = EMPTY_DEPLOYMENT;
     }
@@ -2235,7 +2228,9 @@
 
   function reconcileAccountPresentationAfterLocaleBootstrap() {
     window.setTimeout(() => {
-      if (auth.loaded) syncAccountPresentation();
+      if (!auth.loaded) return;
+      syncAccountPresentation();
+      dispatch(); // #9565: locale.js가 capabilitychange마다 같은 단추를 다시 현지화한다(이 줄이 없으면 영문 "Sign in"이 남는다)
     }, 0);
   }
 
@@ -2246,9 +2241,7 @@
   }
 
   window.addEventListener("pageshow", (event) => {
-    // 초기 로딩의 pageshow는 부팅 읽기 바로 뒤에 오므로 그 답을 나눠 쓴다. bfcache에서 돌아온 화면
-    // (persisted)은 오래된 상태이므로 서버에 새로 묻는다.
-    refreshDeployment({ fresh: !!(event && event.persisted) });
+    refreshDeployment({ fresh: !!(event && event.persisted) }); // 초기 pageshow는 부팅 답을 나눠 쓰고 bfcache 복귀만 새로 묻는다
     refreshAuth();
   });
   window.addEventListener("focus", queueAuthRefresh);

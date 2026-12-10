@@ -24,7 +24,6 @@ import threading
 from http.server import SimpleHTTPRequestHandler
 
 import pytest
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 from _support import boot_requests_9565_source as shipped
 
@@ -78,7 +77,7 @@ def _third_party_css(route) -> None:
     route.fulfill(status=200, content_type="text/css", body=body)
 
 
-def _open_first_screen(browser, port: int, third_party: str, held: list):
+def _open_first_screen(browser, port: int, third_party: str, held: list, timeout_error):
     """Open the first screen. third_party is 'held' (never arrives) or 'refused' (fails at once).
 
     Returns the page and the time of its first contentful paint (None if it never painted).
@@ -99,7 +98,7 @@ def _open_first_screen(browser, port: int, third_party: str, held: list):
     page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="commit", timeout=30000)
     try:
         page.wait_for_function("() => window.__firstPaintAt !== null", polling=50, timeout=7000)
-    except PlaywrightTimeoutError:
+    except timeout_error:
         return page, None
     return page, page.evaluate("() => window.__firstPaintAt")
 
@@ -108,17 +107,19 @@ def _open_first_screen(browser, port: int, third_party: str, held: list):
 def first_screens():
     """(page with every third-party file held back, its first paint time, the first paint time of
     the same load with every third-party file refused outright)."""
+    # Only the browser jobs have Playwright; every other job skips these.
+    playwright = pytest.importorskip("playwright.sync_api")
     httpd = shipped.bind_local_server(_Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     held: list = []
-    with sync_playwright() as pw:
+    with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
             port = httpd.server_address[1]
-            refused_page, refused_at = _open_first_screen(browser, port, "refused", held)
+            refused_page, refused_at = _open_first_screen(browser, port, "refused", held, playwright.TimeoutError)
             # A page behind another one in the same browser is not painted; keep one page at a time.
             refused_page.close()
-            held_page, held_at = _open_first_screen(browser, port, "held", held)
+            held_page, held_at = _open_first_screen(browser, port, "held", held, playwright.TimeoutError)
             yield held_page, held_at, refused_at
         finally:
             for route in held:
