@@ -143,7 +143,10 @@
         || (preserveClaw && deps.shell.dataset.state === "claw"));
     const continuingLanding = !restoreSaved
       && conversationPanel?.dataset.continuousThread === "true";
-    const keepLanding = startingOnLanding || continuingLanding;
+    // #9632 점검 후속: 첫 턴의 인라인 랜딩은 유지하되, 대화가 이미 있으면
+    // 첫 화면 카드는 숨긴다. 카드가 대화 위아래에 남지 않게 한다.
+    const keepLanding = (startingOnLanding || continuingLanding)
+      && deps.messageList.childElementCount === 0;
     if (conversationPanel) {
       if (keepLanding) conversationPanel.dataset.continuousThread = "true";
       else delete conversationPanel.dataset.continuousThread;
