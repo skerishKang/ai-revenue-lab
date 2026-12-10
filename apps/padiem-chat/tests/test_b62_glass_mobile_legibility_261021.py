@@ -243,11 +243,14 @@ def test_the_shell_portrait_keeps_its_reveal_channel() -> None:
 
 
 def test_the_primary_action_uses_the_shared_primary_tokens() -> None:
-    """A translucent accent fill left the label below the 4.5:1 it needs."""
+    """A translucent accent fill left the label below the 4.5:1 it needs.
+
+    #9566 PR4: the automation primary now wears the common frame rule.
+    """
     primary = next(
         rule
-        for rule in _rules("standalone-views.css", media=None)
-        if any(".claw-inbox-primary" in selector for selector in rule.selectors)
+        for rule in _rules("tool-frame.css", media=None)
+        if any(selector == ".tool-primary" for selector in rule.selectors)
     )
     assert declaration(primary, "background") == "var(--accent)"
     assert declaration(primary, "color") == "var(--accent-contrast)"

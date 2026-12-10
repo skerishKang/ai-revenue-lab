@@ -19,17 +19,14 @@ import re
 from _support.claw_static import sheet
 from css_rules import parse_rules
 
+# #9566 PR5: the tab/action tokens left this list when those surfaces
+# moved to the common frame; their definitions stay for other consumers.
 LIBRARY_TOKENS = {
-    "--library-tab-active-edge": "rgba(47, 111, 153, 0.24)",
     "--library-dialog-dim": "rgba(15, 19, 25, 0.46)",
 }
 
 REUSED_TOKENS = {
-    "--pc-pairing-pending-bg": "rgba(47, 111, 153, .08)",
     "--b66-quote-faint-edge": "rgba(127,127,127,.22)",
-    "--b66-quote-hairline": "rgba(127, 127, 127, 0.28)",
-    "--control-wash-soft": "rgba(127, 127, 127, 0.08)",
-    "--control-wash-hover": "rgba(127, 127, 127, .16)",
     "--standalone-nav-bg": "rgba(121, 188, 231, 0.22)",
 }
 

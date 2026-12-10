@@ -25,10 +25,11 @@ FRAME = _read("standalone-views.css")
 def test_work_view_titles_share_one_expression():
     # #7476 H1: the advanced-settings page joined the same title rule (settings
     # was the last page missing from this list).
-    assert ".app-shell:is([data-state=\"meeting\"],[data-state=\"automation\"],[data-state=\"connectors\"],[data-state=\"util\"],[data-state=\"settings\"]) .standalone-view-title," in FRAME
+    # #9566 PR4·PR5: automation and library titles moved to the common
+    # frame (.tool-title), so they leave this shared-expression group.
+    assert ".app-shell:is([data-state=\"meeting\"],[data-state=\"connectors\"],[data-state=\"util\"],[data-state=\"settings\"]) .standalone-view-title {" in FRAME
     # #9566 PR3: calendar title moved to the common frame (.tool-title).
     assert ".tool-title {" in _read("tool-frame.css")
-    assert ".app-shell[data-state=\"library\"] .library-view h2 {" in FRAME
     assert "font-size: clamp(26px, 4vw, 34px);" in FRAME
     assert "font-weight: 770;" in FRAME
 

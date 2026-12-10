@@ -345,12 +345,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   gap: 8px;
   margin-bottom: 6px;
 }
-.app-shell[data-state="automation"] #clawAutomation :is(.claw-inbox-retry,.claw-inbox-status-action) {
-  min-height: 36px;
-  padding: 6px 12px;
-  font-size: 12px;
-  border-radius: var(--radius-sm);
-}
+/* #9566 PR4: 다시 시도 단추는 공통 틀 .tool-secondary(44px)가 공급한다. */
 .app-shell[data-state="automation"] #clawAutomation > .claw-inbox-help {
   margin: 6px 0;
   font-size: 12px;
@@ -369,7 +364,6 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 @media (max-width: 700px) {
   .app-shell[data-state="automation"] .automation-view {
     max-height: calc(100dvh - 64px);
-    padding-bottom: 20px;
   }
   .app-shell[data-state="automation"] #clawAutomation {
     padding: 12px;
@@ -390,15 +384,14 @@ html[data-theme="padiem-glass"] body .app-shell:is(
  * Chat/Claw title renders at, and the kicker one 4px gap, so the eyebrow and the
  * Korean title land on the same offsets in every view. A per-view title override
  * re-splits that row, so none is kept. */
-.app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],[data-state="util"],[data-state="settings"]) .standalone-view-title,
-.app-shell[data-state="library"] .library-view h2 {
+.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="util"],[data-state="settings"]) .standalone-view-title {
   font-size: clamp(26px, 4vw, 34px);
   font-weight: 770;
   letter-spacing: -.045em;
   line-height: 1.25;
   color: var(--text);
 }
-.app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],[data-state="calendar"],[data-state="library"],[data-state="util"],[data-state="settings"])
+.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="calendar"],[data-state="util"],[data-state="settings"])
 :is(.standalone-view-kicker,.library-kicker) {
   margin-bottom: 4px;
   font-size: 12px;
@@ -448,7 +441,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 
 /* Phase 2 follow-up (#4488): one header/spacing/state contract for the same
  * five views. CSS only; no index.html, locale, JS, DB or server changes. */
-.app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],[data-state="settings"])
+.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="settings"])
 .standalone-view-header {
   align-items: center;
   min-height: 44px;
@@ -506,51 +499,8 @@ html[data-theme="padiem-glass"] body .app-shell:is(
   gap: 8px;
   flex-wrap: wrap;
 }
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  padding: 8px 16px;
-  /* The same primary treatment the Calendar and Meeting actions already use: a
-   * solid accent with the contrast ink. The translucent accent fill left the
-   * label at 3.31:1 on the Glass card, below the 4.5:1 that 13px bold text
-   * needs, because the card artwork showed through the button. */
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-primary:hover {
-  filter: brightness(1.04);
-}
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-primary:focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-secondary {
-  min-height: 40px;
-  padding: 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-secondary:hover {
-  background: var(--standalone-card-soft-bg);
-}
-.app-shell[data-state="automation"] #clawAutomation .claw-inbox-secondary:focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 2px;
-}
+/* #9566 PR4: 만들기·저장 주요 단추는 공통 틀 .tool-primary가 공급한다.
+   보조 단추(.claw-inbox-secondary)는 사용처가 없어 함께 걷었다. */
 
 /* Loading, failure, no permission and an empty list are one status block, so
  * the page reads as one state instead of four competing paragraphs. */
@@ -608,12 +558,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
     width: 100%;
     justify-content: flex-start;
   }
-  .app-shell[data-state="automation"] #clawAutomation .claw-inbox-primary {
-    min-height: 44px;
-  }
-  .app-shell[data-state="automation"] #clawAutomation .claw-inbox-secondary {
-    min-height: 44px;
-  }
+  /* #9566 PR4: 좁은 화면 단추 높이는 공통 틀(44px)이 모든 폭에서 공급한다. */
 }
 
 /* #5028: the stored-setting explanation is a technical footnote, not the

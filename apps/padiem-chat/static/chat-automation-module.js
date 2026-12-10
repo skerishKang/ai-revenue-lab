@@ -114,7 +114,7 @@
         // not automatic execution going live (#2833 scheduler HOLD).
         const toggle = document.createElement("button");
         toggle.type = "button";
-        toggle.className = "claw-automation-rule-toggle";
+        toggle.className = "claw-automation-rule-toggle tool-secondary";
         toggle.setAttribute("role", "switch");
         toggle.setAttribute("aria-checked", rule.enabled === true ? "true" : "false");
         toggle.dataset.ruleToggleRuleId = rule.rule_id;
@@ -128,7 +128,7 @@
         // name + schedule exclusively (never task/execution material).
         const edit = document.createElement("button");
         edit.type = "button";
-        edit.className = "claw-automation-rule-edit";
+        edit.className = "claw-automation-rule-edit tool-secondary";
         edit.dataset.ruleEditRuleId = rule.rule_id;
         edit.dataset.localeKey = "claw-automation-edit-button";
         edit.textContent = deps.uiT("claw-automation-edit-button");
