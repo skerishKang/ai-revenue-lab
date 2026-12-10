@@ -31,7 +31,7 @@ if [[ ! -e "$app/units.json" ]]; then install -m 0644 "$here/wsl/units.json.exam
 /usr/bin/python3 "$here/wsl/check_units_json_drift.py" \
   "$app/units.json" "$here/wsl/units.json.example"
 install -d -m 0700 /var/lib/padiem/boot-recovery
-if ! /usr/bin/python3 "$app/boot_recovery.py" check --wait-seconds 0 >/dev/null 2>&1; then
+if ! /usr/bin/python3 "$app/boot_recovery.py" check --wait-seconds 0 --health-wait-seconds 0 >/dev/null 2>&1; then
   # A failing check at install time is information, not an install error; the
   # report itself is kept for Qoder.
   echo 'BOOT_RECOVERY_INSTALL_PRECHECK=FAIL (see /var/lib/padiem/boot-recovery/last.json)'

@@ -284,7 +284,8 @@ class TestServiceList(unittest.TestCase):
         code, text = h.run(services="")
         self.assertEqual(code, 0)
         self.assertNotIn("HOST_WATCH_SERVICE", text)
-        self.assertEqual(sorted(h.saved), ["restarts", "state"])
+        self.assertEqual(sorted(h.saved), ["last_unknown_notify_at", "restarts", "state",
+                                     "unknown_since", "unknown_streak"])
 
     def test_a_stopped_unit_is_a_stall_once_and_its_recovery_is_told_once(self) -> None:
         h = _ServiceHost(units={"lovetree-api.service": "active"}, urls={self.URL: 200})

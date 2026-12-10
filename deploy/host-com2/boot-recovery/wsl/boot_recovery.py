@@ -34,6 +34,7 @@ STATE_DIR = Path(os.environ.get("BOOT_RECOVERY_STATE_DIR", "/var/lib/padiem/boot
 CONFIG_PATH = Path(os.environ.get("BOOT_RECOVERY_CONFIG", "/opt/padiem/boot-recovery/units.json"))
 DEFAULT_WAIT_SECONDS = 240
 DEFAULT_INTERVAL_SECONDS = 5
+DEFAULT_HEALTH_WAIT_SECONDS = 180  # tier-limit-keep: 3 health polling bound, a late queue answer inside it still passes
 
 #: Based on the reviewed COM2 units.json (2026-11-05); P01 became required
 #: after its 2026-11-06 redeploy. padiem-connector-watch
@@ -72,8 +73,9 @@ DEFAULT_TUNNEL: list[dict[str, Any]] = [
 ]
 
 __all__ = [
-    "evaluate", "collect_units", "collect_health", "collect_tunnel",
-    "load_config", "notify", "run_check", "run_boot",
+    "evaluate", "collect_units", "collect_health", "collect_health_until",
+    "collect_tunnel", "load_config", "notify", "run_check", "run_boot",
+    "run_notify_test",
 ]
 
 
@@ -201,6 +203,37 @@ def collect_health(config: dict[str, Any]) -> list[dict[str, Any]]:
     return results
 
 
+def collect_health_until(config: dict[str, Any], *,
+                         deadline_seconds: int = DEFAULT_HEALTH_WAIT_SECONDS,
+                         interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
+                         monotonic=None, sleep=None,
+                         reader=None) -> list[dict[str, Any]]:
+    """Re-read health every interval until the deadline.
+
+    An entry that answered ok once inside the bound stays ok even if a
+    later read fails again; the last read is reported for entries that
+    never answered ok. `reader`/`monotonic`/`sleep` are injectable so the
+    deadline rules are testable without real waiting.
+    """
+    read = reader or collect_health
+    monotonic = monotonic or time.monotonic
+    sleep = sleep or time.sleep
+    deadline = monotonic() + max(0, deadline_seconds)  # tier-limit-keep: 3 health polling bound, governed by DEFAULT_HEALTH_WAIT_SECONDS
+    best: dict[str, dict[str, Any]] = {}
+    while True:
+        latest = read(config)
+        for entry in latest:
+            if entry.get("ok") is True:
+                best[str(entry.get("name"))] = entry
+        merged = [best.get(str(entry.get("name")), entry) for entry in latest]
+        if all(entry.get("ok") is True for entry in merged if entry.get("required", True)):
+            return merged
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return merged
+        sleep(min(interval_seconds, remaining))
+
+
 def collect_tunnel(config: dict[str, Any]) -> list[dict[str, Any]]:
     results = []
     for entry in config["tunnel"]:
@@ -215,12 +248,20 @@ def collect_tunnel(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def notify(text: str) -> str:
-    """Same notifier names the connector watch uses; silent failure, honest word."""
+    """Same notifier names the connector watch uses.
+
+    Returns only a result word: "sent" when a channel answered,
+    "send_failed:<exception type names>" when every configured channel
+    raised, else "not_configured". Exception messages never surface -
+    a channel URL can carry a token - only the type names are kept, so a
+    failure is recorded instead of silently swallowed.
+    """
 
     token = os.environ.get("B66_ALERT_TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("B66_ALERT_TELEGRAM_CHAT_ID", "").strip()
     hook = os.environ.get("B66_ALERT_DISCORD_WEBHOOK_URL", "").strip()
     sent = 0
+    failures: list[str] = []
     if token and chat_id:
         try:
             body = json.dumps({"chat_id": chat_id, "text": text[:3500]}).encode("utf-8")
@@ -230,8 +271,8 @@ def notify(text: str) -> str:
             )
             with urllib.request.urlopen(request, timeout=10):
                 sent += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            failures.append(type(exc).__name__)
     if hook:
         try:
             body = json.dumps({"content": text[:1900]}).encode("utf-8")
@@ -241,9 +282,13 @@ def notify(text: str) -> str:
             )
             with urllib.request.urlopen(request, timeout=10):
                 sent += 1
-        except Exception:
-            pass
-    return "sent" if sent else "not_configured"
+        except Exception as exc:
+            failures.append(type(exc).__name__)
+    if sent:
+        return "sent"
+    if failures:
+        return "send_failed:" + ",".join(dict.fromkeys(failures))
+    return "not_configured"
 
 
 def _write_state(report: dict[str, Any]) -> Path:
@@ -254,7 +299,8 @@ def _write_state(report: dict[str, Any]) -> Path:
     return path
 
 
-def run_check(*, wait_seconds: int = 0, interval: int = DEFAULT_INTERVAL_SECONDS) -> int:
+def run_check(*, wait_seconds: int = 0, interval: int = DEFAULT_INTERVAL_SECONDS,
+              health_wait_seconds: int = DEFAULT_HEALTH_WAIT_SECONDS) -> int:
     config = load_config()
     deadline = time.monotonic() + max(0, wait_seconds)
     while True:
@@ -263,7 +309,8 @@ def run_check(*, wait_seconds: int = 0, interval: int = DEFAULT_INTERVAL_SECONDS
         if not pending or time.monotonic() >= deadline:
             break
         time.sleep(interval)
-    health = collect_health(config)
+    health = collect_health_until(
+        config, deadline_seconds=health_wait_seconds, interval_seconds=interval)
     tunnel = collect_tunnel(config)
     report = evaluate(units, health, tunnel)
     report.update({
@@ -272,23 +319,34 @@ def run_check(*, wait_seconds: int = 0, interval: int = DEFAULT_INTERVAL_SECONDS
         "health": health,
         "tunnel": tunnel,
     })
+    told: str | None = None
+    if report["status"] != "PASS":
+        told = notify(
+            "COM2 부팅 점검 실패: " + (", ".join(report["failures"][:8]) or "unknown")
+        )
+    report["notify"] = told
     path = _write_state(report)
     print(f"BOOT_RECOVERY={report['status']} failures={len(report['failures'])} state={path}")
     for line in report["failures"]:
         print(f"BOOT_RECOVERY_FAIL {line}")
     for line in report["skipped"]:
         print(f"BOOT_RECOVERY_SKIP {line}")
-    if report["status"] != "PASS":
-        told = notify(
-            "COM2 부팅 점검 실패: " + (", ".join(report["failures"][:8]) or "unknown")
-        )
+    if told is not None:
         print(f"BOOT_RECOVERY_NOTIFY={told}")
     return 0 if report["status"] == "PASS" else 1
 
 
-def run_boot(wait_seconds: int = DEFAULT_WAIT_SECONDS) -> int:
+def run_notify_test() -> int:
+    """Send one test line through notify(); print only the result word."""
+    result = notify("부팅 점검 알림 시험입니다. (boot recovery notify-test)")
+    print(f"BOOT_RECOVERY_NOTIFY_TEST={result}")
+    return 0 if result == "sent" else 1
+
+
+def run_boot(wait_seconds: int = DEFAULT_WAIT_SECONDS, *,
+               health_wait_seconds: int = DEFAULT_HEALTH_WAIT_SECONDS) -> int:
     _systemctl("is-system-running", "--wait")
-    return run_check(wait_seconds=wait_seconds)
+    return run_check(wait_seconds=wait_seconds, health_wait_seconds=health_wait_seconds)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -296,12 +354,18 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check")
     check.add_argument("--wait-seconds", type=int, default=0)
+    check.add_argument("--health-wait-seconds", type=int, default=DEFAULT_HEALTH_WAIT_SECONDS)
     boot = sub.add_parser("boot")
     boot.add_argument("--wait-seconds", type=int, default=DEFAULT_WAIT_SECONDS)
+    boot.add_argument("--health-wait-seconds", type=int, default=DEFAULT_HEALTH_WAIT_SECONDS)
+    sub.add_parser("notify-test")
     args = parser.parse_args(argv)
+    if args.command == "notify-test":
+        return run_notify_test()
     if args.command == "boot":
-        return run_boot(args.wait_seconds)
-    return run_check(wait_seconds=args.wait_seconds)
+        return run_boot(args.wait_seconds, health_wait_seconds=args.health_wait_seconds)
+    return run_check(wait_seconds=args.wait_seconds,
+                     health_wait_seconds=args.health_wait_seconds)
 
 
 if __name__ == "__main__":

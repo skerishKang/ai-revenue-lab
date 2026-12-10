@@ -1,7 +1,9 @@
 """#4953 verdict units: all normal, one unit inactive, health failure, tunnel down."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -118,6 +120,125 @@ class ConfigAndNotify(unittest.TestCase):
                 if os.name != "nt":  # chmod is a no-op on the Windows test host
                     self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "PASS")
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+
+
+class HealthPolling(unittest.TestCase):
+    def test_queue_answering_after_60_seconds_passes(self):
+        clock = _FakeClock()
+        calls = []
+
+        def reader(config):
+            calls.append(clock.t)
+            return [_health("queue", ok=clock.t >= 60)]
+
+        results = boot.collect_health_until(
+            {}, deadline_seconds=180, interval_seconds=5,
+            monotonic=clock.monotonic, sleep=clock.sleep, reader=reader)
+        self.assertTrue(results[0]["ok"])
+        self.assertGreater(len(calls), 1)
+
+    def test_no_answer_by_deadline_fails(self):
+        clock = _FakeClock()
+        calls = []
+
+        def reader(config):
+            calls.append(clock.t)
+            return [_health("queue", ok=False)]
+
+        results = boot.collect_health_until(
+            {}, deadline_seconds=20, interval_seconds=5,
+            monotonic=clock.monotonic, sleep=clock.sleep, reader=reader)
+        self.assertFalse(results[0]["ok"])
+        self.assertGreaterEqual(clock.t, 20)
+        self.assertEqual(len(calls), 5)
+
+    def test_healthy_immediately_reads_once(self):
+        clock = _FakeClock()
+        calls = []
+
+        def reader(config):
+            calls.append(1)
+            return [_health("queue", ok=True)]
+
+        results = boot.collect_health_until(
+            {}, deadline_seconds=180, interval_seconds=5,
+            monotonic=clock.monotonic, sleep=clock.sleep, reader=reader)
+        self.assertTrue(results[0]["ok"])
+        self.assertEqual(len(calls), 1)
+
+
+class NotifyResults(unittest.TestCase):
+    _ENV = {"B66_ALERT_TELEGRAM_BOT_TOKEN": "SECRETTOKEN123",
+            "B66_ALERT_TELEGRAM_CHAT_ID": "42"}
+
+    def test_send_failed_names_only_the_exception_type(self):
+        with mock.patch.dict(os.environ, self._ENV, clear=True),                 mock.patch.object(boot.urllib.request, "urlopen",
+                                  side_effect=boot.urllib.error.URLError("boom-SECRETTOKEN123")):
+            result = boot.notify("x")
+        self.assertEqual(result, "send_failed:URLError")
+        self.assertNotIn("SECRETTOKEN123", result)
+        self.assertNotIn("boom", result)
+
+    def test_sent_when_a_channel_answers(self):
+        fake_response = mock.MagicMock()
+        fake_response.__enter__.return_value = fake_response
+        with mock.patch.dict(os.environ, self._ENV, clear=True),                 mock.patch.object(boot.urllib.request, "urlopen", return_value=fake_response):
+            self.assertEqual(boot.notify("x"), "sent")
+
+    def test_run_check_records_send_failed_in_the_state_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = tmp_path / "units.json"
+            config_path.write_text(json.dumps(
+                {"units": [_unit()], "health": [_health("queue", ok=False)], "tunnel": []}))
+            with mock.patch.object(boot, "STATE_DIR", tmp_path),                     mock.patch.object(boot, "CONFIG_PATH", config_path),                     mock.patch.object(boot, "collect_units", return_value=[_unit()]),                     mock.patch.object(boot, "collect_health",
+                                      return_value=[_health("queue", ok=False)]),                     mock.patch.object(boot, "collect_tunnel", return_value=[]),                     mock.patch.dict(os.environ, self._ENV, clear=True),                     mock.patch.object(boot.urllib.request, "urlopen",
+                                      side_effect=boot.urllib.error.URLError("down")):
+                rc = boot.run_check(wait_seconds=0, health_wait_seconds=0)
+            self.assertEqual(rc, 1)
+            report = json.loads((tmp_path / "last.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "FAIL")
+            self.assertEqual(report["notify"], "send_failed:URLError")
+
+    def test_run_check_passes_when_queue_answers_at_60_seconds(self):
+        clock = _FakeClock()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config_path = tmp_path / "units.json"
+            config_path.write_text(json.dumps(
+                {"units": [_unit()], "health": [_health("queue")], "tunnel": []}))
+
+            def late_health(config):
+                return [_health("queue", ok=clock.t >= 60)]
+
+            with mock.patch.object(boot, "STATE_DIR", tmp_path),                     mock.patch.object(boot, "CONFIG_PATH", config_path),                     mock.patch.object(boot, "collect_units", return_value=[_unit()]),                     mock.patch.object(boot, "collect_health", side_effect=late_health),                     mock.patch.object(boot, "collect_tunnel", return_value=[]),                     mock.patch.object(boot.time, "monotonic", clock.monotonic),                     mock.patch.object(boot.time, "sleep", clock.sleep):
+                rc = boot.run_check(wait_seconds=0, health_wait_seconds=180, interval=5)
+            self.assertEqual(rc, 0)
+            report = json.loads((tmp_path / "last.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "PASS")
+            self.assertTrue(report["health"][0]["ok"])
+            self.assertIsNone(report["notify"])
+
+    def test_notify_test_prints_only_the_result_word(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self._ENV, clear=True),                 mock.patch.object(boot.urllib.request, "urlopen",
+                                  side_effect=RuntimeError("SECRETTOKEN123 boom")),                 contextlib.redirect_stdout(out):
+            rc = boot.main(["notify-test"])
+        self.assertEqual(rc, 1)
+        text = out.getvalue()
+        self.assertIn("BOOT_RECOVERY_NOTIFY_TEST=send_failed:RuntimeError", text)
+        self.assertNotIn("SECRETTOKEN123", text)
 
 
 if __name__ == "__main__":

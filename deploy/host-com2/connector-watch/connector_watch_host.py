@@ -38,6 +38,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,8 @@ except Exception:  # pragma: no cover
 STATE_DIR = Path(os.environ.get("CONNECTOR_WATCH_STATE_DIR", "/var/lib/padiem-connector-watch"))
 JOURNAL_MINUTES = int(os.environ.get("CONNECTOR_WATCH_JOURNAL_MINUTES", "90"))
 REQUEST_TIMEOUT_SECONDS = 20
+UNKNOWN_RENOTIFY_STREAK = 6  # tier-limit-keep: 3 six ten-minute runs make the one-hour unknown bound
+UNKNOWN_RENOTIFY_INTERVAL_SECONDS = 21600  # tier-limit-keep: 3 six hours between unknown reminders, no alert flood
 #: The same Resend request the Chat worker sends, kept local: this script is installed
 #: on the operations host on its own, so nothing is imported from the Chat app.
 RESEND_EMAIL_URL = "https://api.resend.com/emails"
@@ -201,9 +204,71 @@ def combine(named: dict[str, tuple[str, str]]) -> tuple[str, list[str]]:
     return state, reasons
 
 
-def should_notify(state: str, previous: Any) -> bool:
-    """Only a change of the state word is worth a message."""
-    return state != (previous or {}).get("state") if isinstance(previous, dict) else True
+def _parse_ts(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def _streak_of(previous: dict) -> int:
+    value = previous.get("unknown_streak")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def notification_decision(state: str, previous, *, now: datetime | None = None):
+    """Decide notification for one run and return the tracking fields.
+
+    A state change always notifies. An unchanged "unknown" notifies once
+    more on the sixth consecutive run; after that reminder it stays quiet
+    until six hours have passed since that reminder. The returned
+    tracking fields are persisted in the state file by the caller.
+    """
+    now = now or datetime.now(timezone.utc)
+    prev = previous if isinstance(previous, dict) else {}
+    changed = state != prev.get("state")
+    if state != UNKNOWN:
+        return changed, {"unknown_streak": 0, "unknown_since": None,
+                         "last_unknown_notify_at": None}
+    if prev.get("state") != UNKNOWN:
+        return True, {"unknown_streak": 1, "unknown_since": now.isoformat(),
+                      "last_unknown_notify_at": None}
+    streak = _streak_of(prev) + 1
+    since = prev.get("unknown_since") if isinstance(prev.get("unknown_since"), str) else now.isoformat()
+    last_raw = prev.get("last_unknown_notify_at") if isinstance(prev.get("last_unknown_notify_at"), str) else None
+    last = _parse_ts(last_raw)
+    due = streak >= UNKNOWN_RENOTIFY_STREAK and (
+        last is None
+        or (now - last) >= timedelta(seconds=UNKNOWN_RENOTIFY_INTERVAL_SECONDS))
+    tracking = {
+        "unknown_streak": streak,
+        "unknown_since": since,
+        "last_unknown_notify_at": now.isoformat() if due else last_raw,
+    }
+    return due, tracking
+
+
+def should_notify(state: str, previous, *, now: datetime | None = None) -> bool:
+    return notification_decision(state, previous, now=now)[0]
+
+
+def _is_loopback_url(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def chat_health_url_warning(url: str = CHAT_HEALTH_URL) -> str | None:
+    """Warn when the health probe leaves this host: the watch is a local
+    loopback contract, so a non-loopback target is almost certainly a
+    mis-set environment value. The URL itself is never printed."""
+    if _is_loopback_url(url):
+        return None
+    return "HOST_WATCH_WARN chat_health_url_not_loopback"
 
 
 # ---- per-service watch -------------------------------------------------
@@ -506,6 +571,10 @@ def _notify(text: str) -> str:
 
 def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
         health_url: str = CHAT_HEALTH_URL, services: str | None = None) -> int:
+    warning = chat_health_url_warning(health_url)
+    if warning is not None:
+        print(warning)
+    now = datetime.now(timezone.utc)
     props = parse_systemd(read_properties(unit))
     previous = _previous()
     window = read_journal(unit, journal_minutes)
@@ -527,12 +596,13 @@ def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
         print(f"HOST_WATCH_CHECK {name}={verdict} reason={reason}")
     print("HOST_WATCH_REFUSALS chat=%d queue=%d unattributed=%d window_minutes=%d" % (
         refusals["chat"], refusals["queue"], refusals["unattributed"], journal_minutes))
-    if should_notify(state, previous):
+    fire, tracking = notification_decision(state, previous, now=now)
+    if fire:
         told = _notify(f"커넥터 감시(COM2): {state} " + (", ".join(reasons) or "all ok"))
         print(f"HOST_WATCH_NOTIFY={told}")
     else:
         print("HOST_WATCH_NOTIFY=suppressed_unchanged")
-    remembered: dict[str, Any] = {"state": state, "restarts": props.get("restarts")}
+    remembered: dict[str, Any] = {"state": state, "restarts": props.get("restarts"), **tracking}
     watched = parse_services(SERVICES_SPEC if services is None else services)
     if watched:
         remembered["services"] = watch_services(watched, previous)

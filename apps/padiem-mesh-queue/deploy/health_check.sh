@@ -22,8 +22,17 @@ if [ "$CURL" -ne 0 ]; then
   exit 1
 fi
 
-HEALTH_RC=0
-HEALTH_OUTPUT=$(printf '%s' "$BODY" | python3 -c '
+OUT_FILE=""
+ERR_FILE=""
+cleanup_tmp() {
+  if [ -n "$OUT_FILE" ]; then rm -f "$OUT_FILE"; fi
+  if [ -n "$ERR_FILE" ]; then rm -f "$ERR_FILE"; fi
+}
+trap cleanup_tmp EXIT
+OUT_FILE=$(mktemp) || { echo "MESH_QUEUE_HEALTH=SCRIPT_ERROR rc=$?"; exit 1; }
+ERR_FILE=$(mktemp) || { echo "MESH_QUEUE_HEALTH=SCRIPT_ERROR rc=$?"; exit 1; }
+
+printf '%s' "$BODY" | python3 -c '
 import json, sys
 raw = sys.stdin.read()
 try:
@@ -37,12 +46,13 @@ if not isinstance(row, dict) or row.get("ok") is not True:
 else:
     print("MESH_QUEUE_HEALTH=OK pending_unclaimed=%s pending_claimed=%s received=%s" % (
         row.get("pending_unclaimed"), row.get("pending_claimed"), row.get("received")))
-' 2>/dev/null)
+' >"$OUT_FILE" 2>"$ERR_FILE"
 HEALTH_RC=$?
+HEALTH_OUTPUT=$(cat "$OUT_FILE" 2>/dev/null) || HEALTH_OUTPUT=""
 if [ -n "$HEALTH_OUTPUT" ]; then
   printf '%s\n' "$HEALTH_OUTPUT"
 else
-  echo "MESH_QUEUE_HEALTH=UNPARSED"
+  echo "MESH_QUEUE_HEALTH=SCRIPT_ERROR rc=$HEALTH_RC"
   HEALTH_RC=1
 fi
 exit "$HEALTH_RC"
