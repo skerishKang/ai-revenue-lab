@@ -186,9 +186,18 @@ __all__ = [
 class QueueUnavailable(RuntimeError):
     """The queue could not answer. Never carries an argument or a response body."""
 
-    def __init__(self, message: str = '', *, status_code: int | None = None):
+    def __init__(self, message: str = '', *, status_code: int | None = None,
+                 unanswered: bool = False):
         super().__init__(message)
         self.status_code = status_code
+        #: #9588: no answer came back (a timeout or a broken connection), as opposed to
+        #: a refusal. The call may still have landed, and asking again is safe for a reader.
+        self.unanswered = unanswered
+
+
+def queue_unanswered(exc: BaseException) -> bool:
+    """#9588: the queue gave no answer at all, so a reader keeps the result and asks again."""
+    return isinstance(exc, QueueUnavailable) and exc.unanswered is True
 
 
 def queue_backend(value: Any) -> str:
@@ -434,13 +443,15 @@ class QueueStoreClient:
                       else "invalid_json" if stage == "json_decode" else "invalid_response")
             kind, phase = _exception_diagnostic(exc, stage)
             record("error", reason, kind, phase)
-            raise QueueUnavailable("the queue could not be reached") from None
+            raise QueueUnavailable("the queue could not be reached",
+                                   unanswered=isinstance(exc, httpx.HTTPError)) from None
         except Exception as exc:
             # Never include exception text: it can contain URLs or credentials.
             kind, phase = _exception_diagnostic(exc, stage)
             reason = "unexpected_AttributeError" if isinstance(exc, AttributeError) else "unexpected_other"
             record("error", reason, kind, phase)
-            raise QueueUnavailable("the queue could not be reached") from None
+            raise QueueUnavailable("the queue could not be reached",
+                                   unanswered=isinstance(exc, TimeoutError)) from None
         stage = "envelope"
         if not isinstance(body, dict) or body.get("ok") is not True or "result" not in body:
             record("error", "invalid_envelope")
