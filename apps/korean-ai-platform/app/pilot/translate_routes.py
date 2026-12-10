@@ -107,6 +107,8 @@ async def translate(request: Request):
             "status": "ok",
             "translated_text": answer["translated_text"],
             "detected_lang": answer["detected_lang"],
+            "target_lang": answer.get("target_lang", ""),
+            "target_lang_name": answer.get("target_lang_name", ""),
         }
     elif answer["status"] == "limited":
         payload = {"status": "limited"}
