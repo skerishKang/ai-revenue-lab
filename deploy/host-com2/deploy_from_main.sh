@@ -27,6 +27,13 @@
 #   PADIEM_COM2_STATE_DIR        private execution state (default below)
 #   PADIEM_COM2_DEPLOY_LOCK      one-run lock (default <state dir>/deploy.lock)
 #   PADIEM_COM2_PREVIOUS_DIR     root-owned, service-readable rollback worktrees
+#   PADIEM_COM2_COPY_PRUNE       after a successful apply, remove old per-release copies
+#                                (#9696): 1 (default) removes, dry-run reports and
+#                                deletes nothing, 0 or off disables it
+#   PADIEM_COM2_KEEP_SOURCE_COPIES    newest source mirrors and executor releases kept (20)
+#   PADIEM_COM2_KEEP_PREVIOUS_COPIES  newest rollback worktrees kept (5)
+#   PADIEM_COM2_DEPLOY_BASE      the deploy work folder retention must stay inside
+#                                (default: the parent of PADIEM_COM2_PREVIOUS_DIR)
 #   PADIEM_COM2_SOURCE_DIR       Linux-side staging mirror the services install from
 #   PADIEM_COM2_READ_CHECK_USER  user the readability checks run as (default padiem-chat)
 #   PADIEM_COM2_CHAT_HEALTH_ATTEMPTS / PADIEM_COM2_CHAT_HEALTH_INTERVAL
@@ -91,6 +98,15 @@ previous_dir=${PADIEM_COM2_PREVIOUS_DIR:-/opt/padiem/com2-deploy/previous}
 # Beside the rollback worktrees by default: the same Linux-side storage, so a
 # test run never writes into /opt and a host needs no second knob.
 source_stage_dir=${PADIEM_COM2_SOURCE_DIR:-"${previous_dir%/*}/src"}
+# Retention (#9696): each deploy leaves one source mirror per SHA and one rollback
+# worktree behind, and nothing removed them. After a successful run only the newest
+# few of each stay. Never removed: the SHA this run deployed, the one it replaced
+# (the rollback source) and any SHA a service link still points into. The helper
+# refuses a folder outside deploy_base and never follows a link.
+copy_prune=${PADIEM_COM2_COPY_PRUNE:-1}
+keep_source_copies=${PADIEM_COM2_KEEP_SOURCE_COPIES:-20}  # tier-limit-keep: 4 디스크 보호: 배포마다 쌓이는 SHA별 소스 사본의 보관 개수, 환경변수로 바꾸거나 끈다
+keep_previous_copies=${PADIEM_COM2_KEEP_PREVIOUS_COPIES:-5}  # tier-limit-keep: 4 디스크 보호: 롤백용 이전 버전 보관 개수, 직전 한 개가 롤백 대상이고 나머지는 여유분
+deploy_base=${PADIEM_COM2_DEPLOY_BASE:-${previous_dir%/*}}
 read_check_user=${PADIEM_COM2_READ_CHECK_USER:-padiem-chat}
 staged=''
 stage_only=0
@@ -743,19 +759,42 @@ stage_source() {
   say "SOURCE_STAGED=PATH=$target"
 }
 
-# Every install and every post-deploy probe reads the mirror, never the checkout.
-# Keep a bounded rollback history after a successful release. The release
-# currently being deployed ($old) is never a candidate for removal: it is the
-# rollback source until the next successful deploy has proven itself.
-prune_previous_checkouts() {
-  [[ -d $previous_dir ]] || return 0
-  "$python_bin" "$ops_checkout/deploy/host-com2/prune_previous_worktrees.py" \
-    "$previous_dir" "${old:-}" 10 || return 1
-  "$git_bin" -C "$ops_checkout" worktree prune || return 1
-  say 'PREVIOUS_WORKTREE_PRUNE=PASS'
+# Retention (#9696), once after a successful release. Never removed: this release
+# ($resolved), the one it replaced ($old: the rollback source until the next
+# successful deploy has proven itself) and any SHA a service link still points
+# into. The helper reads the links themselves, so a service that was not
+# redeployed keeps the mirror it runs. One record line says how many copies went
+# and how much space came back. A failure here never changes the deploy result.
+prune_deploy_copies() {
+  local helper="$ops_checkout/deploy/host-com2/prune_deploy_copies.py" line='' status=0
+  local -a mode=()
+  case "${copy_prune,,}" in
+    0|off|false|no|disabled) say 'COPY_PRUNE=OFF reason=SWITCH'; return 0 ;;
+    dry-run|dryrun) mode=(--dry-run) ;;
+  esac
+  if [[ ! -f $helper ]]; then
+    say 'COPY_PRUNE=SKIPPED reason=HELPER_MISSING'
+    return 0
+  fi
+  line=$("$python_bin" "$helper" ${mode[@]+"${mode[@]}"} \
+    --protect "$resolved" --protect "${old:-}" \
+    --live "$chat_app" --live "$chat_root" --live "$b14_app" --live "$executor_src" \
+    --live "$queue_root" --live "$p01_root" \
+    --target src "$source_stage_dir" "$deploy_base" "$keep_source_copies" \
+    --target executor "$executor_releases" "$executor_root" "$keep_source_copies" \
+    --target previous "$previous_dir" "$deploy_base" "$keep_previous_copies") || status=$?
+  say "${line:-COPY_PRUNE=ERROR status=$status}"
+  if (( ${#mode[@]} == 0 )) && [[ -d $previous_dir ]]; then
+    if "$git_bin" -C "$ops_checkout" worktree prune; then
+      say 'PREVIOUS_WORKTREE_PRUNE=PASS'
+    else
+      say 'PREVIOUS_WORKTREE_PRUNE=WARN'
+    fi
+  fi
   return 0
 }
 
+# Every install and every post-deploy probe reads the mirror, never the checkout.
 verify_staged_source() {
   stage_source
   assert_service_readable STAGED "$staged" "$read_check_user" \
@@ -2140,6 +2179,8 @@ run_deploy() {
         move_checkout_to_target
         say 'CHECKOUT_ONLY=YES reason=DEPLOY_SCRIPT_CHANGED'
         say "SUMMARY=chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP $(file_lane_summary_word)"
+        # This run moved the checkout and kept the old release as a rollback worktree.
+        prune_deploy_copies
         return 0
       fi
       say 'CHECKOUT_ONLY=WOULD reason=DEPLOY_SCRIPT_CHANGED'
@@ -2288,9 +2329,7 @@ run_deploy() {
       --ai-status "$ai_status" --ai-code "${ai_code:-none}" || true
   fi
   if (( failed )); then exit 1; fi
-  if ! prune_previous_checkouts; then
-    say 'PREVIOUS_PRUNE=WARN'
-  fi
+  prune_deploy_copies
   return 0
 }
 
