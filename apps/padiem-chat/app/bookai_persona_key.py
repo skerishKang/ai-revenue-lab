@@ -135,8 +135,8 @@ class BookAIPersonaKeyService:
         data = self._json(body, {"key", "ip"})
         if data is None:
             return _error("invalid_request", 400)
-        ip = data["ip"] if isinstance(data["ip"], str) and 0 < len(data["ip"]) <= MAX_IP_CHARS \
-            and data["ip"].isprintable() else "unavailable"
+        ip = data["ip"] if (isinstance(data["ip"], str) and 0 < len(data["ip"]) <= MAX_IP_CHARS  # tier-limit-keep: 3 받는 쪽 한계
+            and data["ip"].isprintable()) else "unavailable"
         key = data["key"]
         if getattr(request.app.state, "persona_key_store", None) is None:
             return _error("auth_unavailable", 503)
