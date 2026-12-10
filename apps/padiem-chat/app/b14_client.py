@@ -35,7 +35,6 @@ from padiem_ai_core.b14_streaming import B14StreamToolCall
 from padiem_ai_core.tool_channel import ToolDefinition
 
 from padiem_ai_core.dispatch_preinstruction import (
-    render_dispatch_preinstruction,
     render_product_identity_instruction,
     server_wall_clock,
 )
@@ -456,25 +455,6 @@ def _bounded_context(value: str | None) -> str | None:
     return extra or None
 
 
-def _trusted_dispatch_context(
-    additional_system_context: str | None, sample: datetime | None = None
-) -> str | None:
-    """Place the server-sampled clock ahead of product and retrieved context.
-
-    #4465 owns this text in Core so no product rewrites the date/freshness
-    rule. It travels in ``additional_system_context``, which Core appends after
-    the platform identity and task instruction, so a product prompt or a
-    retrieved document that states another date cannot displace the sample.
-    An omitted sample is read from the server rather than skipped, so a caller
-    that forgets to pass one is still clocked.
-    """
-    trusted = render_dispatch_preinstruction(
-        server_wall_clock() if sample is None else sample
-    )
-    product = _bounded_context(additional_system_context)
-    return f"{trusted}\n\n{product}" if product else trusted
-
-
 def _owner_product_tier(profile: str) -> str:
     """Preserve the exact selected grade at the B14 owner-pinned failover boundary.
 
@@ -552,7 +532,6 @@ def _execution_request(
     required_capabilities: tuple[str, ...],
     additional_system_context: str | None,
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
-    dispatch_sample: datetime | None = None,
     max_retries: int | None = None,
     model_parameters: Mapping[str, Any] | None = None,
     product_tier: str | None = None,
@@ -563,7 +542,9 @@ def _execution_request(
     # #4379/#6842: Chat imposes no turn or character total. The thread travels as
     # the browser sent it; the model's own registered context window, applied
     # where the registry is read (B14 dispatch), is the only bound.
-    context = _trusted_dispatch_context(additional_system_context, dispatch_sample)
+    # #9672: the server clock and the shared response policy are added once, by Core, where the
+    # system message is composed. Chat used to add its own copy here, so Chat sent both.
+    context = _bounded_context(additional_system_context)
     # #9615: a turn that carries tools also carries the tool-use rules. A turn
     # without tools keeps its previous context bytes exactly.
     if tools:
@@ -594,10 +575,9 @@ def _multimodal_execution_request(
     model: str,
     additional_system_context: str | None,
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
-    dispatch_sample: datetime | None = None,
 ) -> MultimodalExecutionRequest:
     # Same model-native rule as the text lane: no PADIEM history total.
-    context = _trusted_dispatch_context(additional_system_context, dispatch_sample)
+    context = _bounded_context(additional_system_context)
     return MultimodalExecutionRequest(
         agent=_agent_profile(
             skill=skill,
@@ -611,6 +591,9 @@ def _multimodal_execution_request(
 
 
 class B14Client:
+    # A client built without __init__ (a test seam) still reads the server clock.
+    _dispatch_wall_clock = staticmethod(server_wall_clock)
+
     def __init__(
         self,
         settings: Settings,
@@ -717,6 +700,7 @@ class B14Client:
         runtime = StreamingExecutionRuntime(
             app_id="padiem-chat",
             b14_stream_client=core_client,
+            wall_clock=self._dispatch_wall_clock,
         )
         core_stream = runtime.stream(request)
         # PADIEM_CORRELATED_STAGE_TELEMETRY_261016: same request ID as B62
@@ -828,7 +812,6 @@ class B14Client:
             model=resolved_model,
             required_capabilities=("free",),
             additional_system_context=bounded_context,
-            dispatch_sample=self._dispatch_wall_clock(),
             tier_stream_fallback=True,
         )
         inner_stream = self._stream_core(
@@ -904,7 +887,6 @@ class B14Client:
             model=policy.model_id,
             required_capabilities=("chat",),
             additional_system_context=bounded_context,
-            dispatch_sample=self._dispatch_wall_clock(),
             product_tier=tier,
             tier_stream_fallback=True,
             tools=tools,
@@ -944,7 +926,6 @@ class B14Client:
             required_capabilities=("chat",),
             additional_system_context=additional_system_context,
             product_identity=product_identity,
-            dispatch_sample=self._dispatch_wall_clock(),
             max_retries=max_retries,
             model_parameters=model_parameters,
             product_tier=product_tier,
@@ -959,6 +940,7 @@ class B14Client:
         runtime = ExecutionRuntime(
             app_id="padiem-chat",
             b14_client=core_client,
+            wall_clock=self._dispatch_wall_clock,
         )
         complete_started = time.perf_counter()
         try:
@@ -1010,7 +992,6 @@ class B14Client:
             skill=skill,
             model=model,
             additional_system_context=additional_system_context,
-            dispatch_sample=self._dispatch_wall_clock(),
         )
         core_client = B14ExecutionClient(
             self._completion_config(product=product),
@@ -1019,6 +1000,7 @@ class B14Client:
         runtime = MultimodalExecutionRuntime(
             app_id="padiem-chat",
             b14_client=core_client,
+            wall_clock=self._dispatch_wall_clock,
         )
         try:
             execution = await runtime.run(request)
