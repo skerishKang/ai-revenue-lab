@@ -1,6 +1,6 @@
-@import url('https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css');
-@import url('https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.css');
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap');
+/* #9565: the SUIT, SUITE and Manrope stylesheets used to be @import rules here, which made the
+ * browser wait for this sheet before it could even ask for them. They are linked from the
+ * <head> of index.html now (same URLs), so they start together with the document. */
 
 :root {
   color-scheme: dark;
