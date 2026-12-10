@@ -37,6 +37,9 @@ dev = [
   "pytest-asyncio>=0.23,<2",
   "workers-py>=1.16.2,<2",
   "workers-runtime-sdk>=1.6.3",
+  # #9677: the official MCP SDK client drives the gateway handshake
+  # reproduction (tests/test_9677_mcp_sdk_handshake_versions.py). Test-only.
+  "mcp==2.3.0",
 ]
 # #7447: the pc_read image envelope projection (Image.open/resize/save) needs
 # Pillow on the CPython request path. It must stay OUT of

@@ -416,10 +416,18 @@ def test_unknown_initialize_version_negotiates_a_supported_version(gateway, capl
     with caplog.at_level(logging.INFO, logger="app.mcp_gateway_transport"):
         unknown = post(
             gateway, "initialize", version=None,
-            params={**legacy_params, "protocolVersion": "2025-06-18"},
+            params={**legacy_params, "protocolVersion": "2024-11-05"},
         )
         assert unknown.status_code == 200
         assert unknown.json()["result"]["protocolVersion"] == LEGACY
+        # 2025-06-18 is a served handshake version: it is answered with itself,
+        # as the standard requires (SDK reproduction: test_9677_mcp_sdk_handshake_versions).
+        served = post(
+            gateway, "initialize", version=None,
+            params={**legacy_params, "protocolVersion": "2025-06-18"},
+        )
+        assert served.status_code == 200
+        assert served.json()["result"]["protocolVersion"] == "2025-06-18"
         header_unknown = post(
             gateway, "initialize", version="2099-01-01",
             params={**legacy_params, "protocolVersion": "2099-01-01"},
@@ -447,7 +455,8 @@ def test_unknown_initialize_version_negotiates_a_supported_version(gateway, capl
     # initialize dialect is answered with the legacy version (the existing
     # contract in test_unsupported_newer_version_is_answered_with_a_supported_one);
     # a per-request _meta client is answered with the latest supported one.
-    assert "requested=2025-06-18 negotiated=" + LEGACY in caplog.text
+    assert "requested=2024-11-05 negotiated=" + LEGACY in caplog.text
+    assert "requested=2025-06-18 negotiated=2025-06-18" in caplog.text
     assert "requested=2099-01-01 negotiated=" + MODERN in caplog.text
     assert "requested=" + LEGACY + " negotiated=" + LEGACY in caplog.text
     assert TOKEN not in caplog.text

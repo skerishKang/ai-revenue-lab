@@ -45,6 +45,16 @@ MCP_GATEWAY_PATH = "/api/mcp"
 MODERN_PROTOCOL_VERSION = "2026-07-28"
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS = (MODERN_PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION)
+#: #9677: the handshake revisions served here, newest first. They all get the
+#: one legacy wire shape (initialize, then plain JSON-RPC results), so
+#: initialize answers a listed version with that same version, as the standard
+#: requires, and a later request may name any of them in MCP-Protocol-Version.
+#: Any other header value is still refused with -32022.
+HANDSHAKE_PROTOCOL_VERSIONS = (LEGACY_PROTOCOL_VERSION, "2025-06-18", "2025-03-26")
+#: A request without MCP-Protocol-Version: the standard's default when the
+#: server has no other way to tell the version (no session is kept here).
+HEADERLESS_PROTOCOL_VERSION = "2025-03-26"
+_SERVED_PROTOCOL_VERSIONS = frozenset(SUPPORTED_PROTOCOL_VERSIONS + HANDSHAKE_PROTOCOL_VERSIONS)
 _META_PREFIX = "io.modelcontextprotocol/"
 _SERVER_INFO = {"name": "padiem-pc-gateway", "version": "1.0.0"}
 _LOG = logging.getLogger(__name__)
@@ -464,14 +474,17 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
     return valid
 
 
-def _error(code, message, request_id=None, *, status=400, data=None, headers=None):
+def _error(code, message, request_id=None, *, status=400, data=None, headers=None, reason=None):
     error = {"code": code, "message": message}
     if data is not None:
         error["data"] = data
     payload = {"jsonrpc": "2.0", "error": error}
     if request_id is not None:
         payload["id"] = request_id
-    return JSONResponse(payload, status_code=status, headers={**_NO_STORE, **(headers or {})})
+    response = JSONResponse(payload, status_code=status, headers={**_NO_STORE, **(headers or {})})
+    # #9677: the reason code mcp_gateway_endpoint logs for a 400.
+    response.mcp_reject_reason = reason
+    return response
 
 
 #: 2026-07-28 (SEP-2549): a result tagged "complete" from a cacheable
@@ -576,15 +589,25 @@ def _requested_protocol_version(params, header_version):
 
 
 def _negotiated_protocol_version(requested, from_meta):
-    """The closest supported version in the client's own dialect."""
-    if requested in SUPPORTED_PROTOCOL_VERSIONS:
-        return requested
-    return MODERN_PROTOCOL_VERSION if from_meta else LEGACY_PROTOCOL_VERSION
+    """The closest supported version in the client's own dialect.
+
+    An initialize ``params`` client gets its own version back when it is a
+    served handshake version (#9677), otherwise the newest handshake version.
+    """
+    if from_meta:
+        return requested if requested in SUPPORTED_PROTOCOL_VERSIONS else MODERN_PROTOCOL_VERSION
+    return requested if requested in HANDSHAKE_PROTOCOL_VERSIONS else LEGACY_PROTOCOL_VERSION
 
 
 def _version_for_log(value):
-    """A requested version safe for one log line: version characters only."""
-    if isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+\-]*", value):
+    """A requested version safe for one log line: a date-shaped version only.
+
+    Anything else is written as ``invalid`` (``none`` when absent), so a
+    header value can never carry a token or other text into the log.
+    """
+    if value is None:
+        return "none"
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         return value
     return "invalid"
 
@@ -593,25 +616,43 @@ def _modern_validation(request, payload, params):
     request_id = payload.get("id")
     meta = params.get("_meta")
     if not isinstance(meta, dict) or not isinstance(meta.get(_META_PREFIX + "protocolVersion"), str) or not isinstance(meta.get(_META_PREFIX + "clientCapabilities"), dict):
-        return _error(-32602, "Required per-request protocol metadata is missing or invalid", request_id)
+        return _error(-32602, "Required per-request protocol metadata is missing or invalid", request_id,
+                      reason="modern_meta_invalid")
     version = meta[_META_PREFIX + "protocolVersion"]
     header_version = request.headers.get("mcp-protocol-version")
     if header_version != version or request.headers.get("mcp-method") != payload["method"]:
-        return _error(-32020, "Required headers are missing or do not match the request body", request_id)
+        return _error(-32020, "Required headers are missing or do not match the request body", request_id,
+                      reason="modern_header_mismatch")
     if payload["method"] in {"tools/call", "prompts/get", "resources/read"}:
         try:
             header_name = _decode_name_header(request.headers.get("mcp-name"))
         except (ValueError, UnicodeDecodeError, binascii.Error):
-            return _error(-32020, "Mcp-Name header is missing or malformed", request_id)
+            return _error(-32020, "Mcp-Name header is missing or malformed", request_id,
+                          reason="name_header_malformed")
         if header_name != params.get("uri" if payload["method"] == "resources/read" else "name"):
-            return _error(-32020, "Mcp-Name header does not match the request body", request_id)
+            return _error(-32020, "Mcp-Name header does not match the request body", request_id,
+                          reason="name_header_mismatch")
     if version != MODERN_PROTOCOL_VERSION:
-        return _error(-32022, "Unsupported protocol version", request_id, data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": version})
+        return _error(-32022, "Unsupported protocol version", request_id, data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": version},
+                      reason="modern_version_unsupported")
     return None
 
 
 async def mcp_gateway_endpoint(request):
     """One POST endpoint, authenticated on every message; GET/DELETE are 405."""
+    response = await _gateway_reply(request)
+    if response.status_code == 400:
+        # #9677: one line per 400 -- the reason code and the requested version
+        # header only; never tokens, other headers or request bodies.
+        _LOG.info(
+            "mcp_gateway_400 reason=%s version=%s",
+            getattr(response, "mcp_reject_reason", None) or "unspecified",
+            _version_for_log(request.headers.get("mcp-protocol-version")),
+        )
+    return response
+
+
+async def _gateway_reply(request):
     from .mcp_gateway_account_routes import McpGatewayUnavailable, authenticate_mcp_request
 
     request_started = time.monotonic()
@@ -641,15 +682,15 @@ async def mcp_gateway_endpoint(request):
     try:
         payload = json.loads((await request.body()).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return _error(-32700, "Parse error")
+        return _error(-32700, "Parse error", reason="parse_error")
     if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0" or not isinstance(payload.get("method"), str):
-        return _error(-32600, "Invalid JSON-RPC request")
+        return _error(-32600, "Invalid JSON-RPC request", reason="invalid_jsonrpc")
     request_id = payload.get("id")
     if "id" in payload and (isinstance(request_id, bool) or not isinstance(request_id, (str, int))):
-        return _error(-32600, "Request id must be a string or integer")
+        return _error(-32600, "Request id must be a string or integer", reason="invalid_request_id")
     params = payload.get("params", {})
     if not isinstance(params, dict):
-        return _error(-32602, "Params must be an object", request_id)
+        return _error(-32602, "Params must be an object", request_id, reason="params_not_object")
     method = payload["method"]
     header_version = request.headers.get("mcp-protocol-version")
     meta = params.get("_meta", {})
@@ -663,7 +704,7 @@ async def mcp_gateway_endpoint(request):
             "mcp_initialize_negotiated requested=%s negotiated=%s",
             _version_for_log(requested_version), negotiated_version,
         )
-        if requested_version is not None and requested_version not in SUPPORTED_PROTOCOL_VERSIONS:
+        if requested_version is not None and requested_version not in _SERVED_PROTOCOL_VERSIONS:
             # Standard negotiation: answer with a supported version instead
             # of refusing. Whether to accept it is the client's decision.
             # Supported versions keep the exact existing flows below.
@@ -672,28 +713,36 @@ async def mcp_gateway_endpoint(request):
                 (isinstance(params.get("capabilities"), dict) and isinstance(params.get("clientInfo"), dict))
                 or isinstance(meta_capabilities, dict)
             ):
-                return _error(-32602, "Invalid initialize parameters", request_id)
+                return _error(-32602, "Invalid initialize parameters", request_id,
+                              reason="initialize_params_invalid")
             return _result(request_id, {"protocolVersion": negotiated_version, "capabilities": {"tools": {}}, "serverInfo": _SERVER_INFO, "instructions": _INSTRUCTIONS}, negotiated_version)
     if modern and "id" in payload:
         invalid = _modern_validation(request, payload, params)
         if invalid is not None:
             return invalid
         version = MODERN_PROTOCOL_VERSION
-    elif method == "initialize" and header_version in (None, LEGACY_PROTOCOL_VERSION):
-        version = LEGACY_PROTOCOL_VERSION
-    elif header_version == LEGACY_PROTOCOL_VERSION or (header_version is None and not modern):
-        # No version header after initialize reads as the negotiated
-        # legacy-shape version. Stateless: no session names a negotiated
-        # modern version, and modern clients always send header + _meta.
-        version = LEGACY_PROTOCOL_VERSION
+    elif method == "initialize" and header_version in (None, *HANDSHAKE_PROTOCOL_VERSIONS):
+        # #9677: the answer names the requested handshake version when it is
+        # served here, else the newest one.
+        version = _negotiated_protocol_version(params.get("protocolVersion"), False)
+    elif header_version in HANDSHAKE_PROTOCOL_VERSIONS or (header_version is None and not modern):
+        # #9677: a later request names the version initialize agreed, which is
+        # always a served handshake version. Without the header the standard's
+        # default applies. Stateless: no session names a negotiated version.
+        version = header_version or HEADERLESS_PROTOCOL_VERSION
+    elif header_version == MODERN_PROTOCOL_VERSION and "id" not in payload:
+        # A notification under the modern version initialize answers a
+        # per-request _meta client with; notifications never run anything.
+        version = MODERN_PROTOCOL_VERSION
     else:
-        return _error(-32022, "Unsupported or missing protocol version", request_id, data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": header_version})
+        return _error(-32022, "Unsupported or missing protocol version", request_id, data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": header_version},
+                      reason="unsupported_protocol_version")
     # Notifications never execute a tool, even when their method says tools/call.
     if "id" not in payload:
         return Response(status_code=202, headers=_NO_STORE)
-    if method == "initialize" and version == LEGACY_PROTOCOL_VERSION:
+    if method == "initialize" and version in HANDSHAKE_PROTOCOL_VERSIONS:
         if not isinstance(params.get("protocolVersion"), str) or not isinstance(params.get("capabilities"), dict) or not isinstance(params.get("clientInfo"), dict):
-            return _error(-32602, "Invalid initialize parameters", request_id)
+            return _error(-32602, "Invalid initialize parameters", request_id, reason="initialize_params_invalid")
         return _result(request_id, {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": _SERVER_INFO, "instructions": _INSTRUCTIONS}, version)
     if method == "server/discover" and version == MODERN_PROTOCOL_VERSION:
         return _result(request_id, {"supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS), "capabilities": {"tools": {}}, "instructions": _INSTRUCTIONS}, version, cacheable=True)
@@ -701,7 +750,7 @@ async def mcp_gateway_endpoint(request):
         return _result(request_id, {}, version)
     if method == "tools/list":
         if params.get("cursor") is not None:
-            return _error(-32602, "Unknown cursor", request_id)
+            return _error(-32602, "Unknown cursor", request_id, reason="unknown_cursor")
         from .member_grade_access import verified_pc_tool_limits
         limits = await verified_pc_tool_limits(request, principal["owner_id"])
         return _result(request_id, {"tools": _visible_tools(
@@ -727,13 +776,13 @@ async def mcp_gateway_endpoint(request):
         session_enabled = pc_session_enabled(request) and shell_user_mode and _pc_shell_enabled(request)
         if name == PC_SHELL_INPUT_TOOL_NAME and not session_enabled:
             return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
-                          request_id, data={"code": "tool_not_enabled", "tool": name})
+                          request_id, data={"code": "tool_not_enabled", "tool": name}, reason="tool_not_enabled")
         if isinstance(name, str) and name in PC_SHELL_TOOL_NAMES and not _pc_shell_enabled(request):
             if name == PC_SHELL_STOP_TOOL_NAME:
                 if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                                session_enabled=session_enabled, shell_wait_seconds=shell_wait):
                     return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
-                                  request_id, data={"code": "tool_not_enabled", "tool": name})
+                                  request_id, data={"code": "tool_not_enabled", "tool": name}, reason="tool_not_enabled")
                 from .mcp_gateway_shell import is_active_job_for_identity
                 try:
                     active = await is_active_job_for_identity(
@@ -747,19 +796,19 @@ async def mcp_gateway_endpoint(request):
                     active = False
                 if not active:
                     return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
-                                  request_id, data={"code": "tool_not_enabled", "tool": name})
+                                  request_id, data={"code": "tool_not_enabled", "tool": name}, reason="tool_not_enabled")
             else:
                 # Not advertised, and refused even when a client calls it by name.
                 # Nothing is dispatched and nothing is written to the PC queue.
                 return _error(-32020, "tool_not_enabled: 이 도구는 현재 배포에서 꺼져 있습니다.",
-                              request_id, data={"code": "tool_not_enabled", "tool": name})
+                              request_id, data={"code": "tool_not_enabled", "tool": name}, reason="tool_not_enabled")
         if not validate_tool_arguments(name, arguments, user_mode_enabled=shell_user_mode,
                                        session_enabled=session_enabled, shell_wait_seconds=shell_wait,
                                        file_limits=limits):
-            return _error(-32602, "Unknown tool or invalid arguments", request_id)
+            return _error(-32602, "Unknown tool or invalid arguments", request_id, reason="invalid_tool_arguments")
         call_meta = params.get("_meta", {})
         if not isinstance(call_meta, dict) or (APPROVAL_META_KEY in call_meta and (not isinstance(call_meta[APPROVAL_META_KEY], str) or not re.fullmatch(r"mcpa_[0-9a-f]{32}", call_meta[APPROVAL_META_KEY]))):
-            return _error(-32602, "Invalid approval metadata", request_id)
+            return _error(-32602, "Invalid approval metadata", request_id, reason="invalid_approval_metadata")
         try:
             outcome = await dispatch_mcp_tool(request, principal, name, arguments,
                                               approval_id=call_meta.get(APPROVAL_META_KEY))
