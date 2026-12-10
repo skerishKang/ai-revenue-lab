@@ -139,6 +139,69 @@ def test_abort_excluded_only_after_same_path_succeeded_once():
         "/api/chat/news/unread", {"/api/chat/feedback"})
 
 
+def test_navigation_adjacent_abort_excluded_without_prior_success():
+    session = _load_session_module()
+    path = "/api/chat/news/unread"
+    # Transition signal right after the abort: excluded by navigation.
+    assert session._background_abort_outcome(
+        path, succeeded_paths=set(), abort_time=10.0,
+        transition_times=[10.5]) == "navigation"
+    # Transition signal right before the abort (delivery order swapped):
+    # still the same transition, still excluded.
+    assert session._background_abort_outcome(
+        path, succeeded_paths=set(), abort_time=10.0,
+        transition_times=[9.5]) == "navigation"
+    # The succeeded-once rule keeps precedence and its existing outcome.
+    assert session._background_abort_outcome(
+        path, succeeded_paths={path}, abort_time=10.0,
+        transition_times=[10.5]) == "success"
+
+
+def test_abort_without_navigation_signal_stays_failure():
+    session = _load_session_module()
+    path = "/api/chat/feedback"
+    assert session._background_abort_outcome(
+        path, succeeded_paths=set(), abort_time=10.0,
+        transition_times=[]) == "keep"
+    # A transition long before the abort (server died mid-case) is not a tie.
+    assert session._background_abort_outcome(
+        path, succeeded_paths=set(), abort_time=30.0,
+        transition_times=[10.0]) == "keep"
+    # Window boundary is inclusive; just outside it stays a failure.
+    assert session._navigation_abort_excluded(15.0, [10.0])
+    assert not session._navigation_abort_excluded(15.1, [10.0])
+
+
+def test_post_err_failed_unlisted_and_5xx_never_become_candidates():
+    session = _load_session_module()
+    base = "http://127.0.0.1:8769"
+    aborted = "net::ERR_ABORTED"
+    # Even beside a transition, these never enter the deferred list.
+    assert session._background_abort_path(
+        "POST", f"{base}/api/chat/feedback", aborted) is None
+    assert session._background_abort_path(
+        "GET", f"{base}/api/chat/feedback", "net::ERR_FAILED") is None
+    assert session._background_abort_path(
+        "GET", f"{base}/api/chat/other", aborted) is None
+    # A 5xx answer never marks the path healthy for the success rule.
+    assert session._background_success_path(
+        "GET", f"{base}/api/chat/feedback", 503) is None
+
+
+def test_navigation_exclusion_mutation_is_caught(monkeypatch):
+    session = _load_session_module()
+    path = "/api/chat/news/unread"
+    assert session._background_abort_outcome(
+        path, succeeded_paths=set(), abort_time=10.0,
+        transition_times=[10.5]) == "navigation"
+    monkeypatch.setattr(
+        session, "_navigation_abort_excluded", lambda *args, **kwargs: False)
+    with pytest.raises(AssertionError):
+        assert session._background_abort_outcome(
+            path, succeeded_paths=set(), abort_time=10.0,
+            transition_times=[10.5]) == "navigation"
+
+
 def test_other_failures_are_never_background_candidates():
     session = _load_session_module()
     base = "http://127.0.0.1:8769"
