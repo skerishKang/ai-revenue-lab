@@ -2069,14 +2069,23 @@
     });
   }
 
-  async function refreshDeployment() {
+  async function readDeploymentOnce(options) {
+    // #9565: /health 읽기는 PadiemHealthRead(health-read.js)로 모은다. 부팅 읽기와 같은 때의
+    // locale.js·voice-stt-wiring.js 읽기, 초기 pageshow가 요청 하나를 나눠 쓴다(단독 하니스용 원래 읽기도 유지).
+    const shared = window.PadiemHealthRead;
+    if (shared) return shared.read(options);
+    const response = await nativeFetch("/health", {
+      headers: { "Accept": "application/json" },
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => null);
+    return { ok: response.ok, data };
+  }
+
+  async function refreshDeployment(options) {
     try {
-      const response = await nativeFetch("/health", {
-        headers: { "Accept": "application/json" },
-        cache: "no-store",
-      });
-      const data = await response.json().catch(() => null);
-      deployment = response.ok ? projectDeployment(data) : EMPTY_DEPLOYMENT;
+      const answer = await readDeploymentOnce(options);
+      deployment = answer.ok ? projectDeployment(answer.data) : EMPTY_DEPLOYMENT;
     } catch (_) {
       deployment = EMPTY_DEPLOYMENT;
     }
@@ -2236,8 +2245,10 @@
     window.addEventListener("load", reconcileAccountPresentationAfterLocaleBootstrap, { once: true });
   }
 
-  window.addEventListener("pageshow", () => {
-    refreshDeployment();
+  window.addEventListener("pageshow", (event) => {
+    // 초기 로딩의 pageshow는 부팅 읽기 바로 뒤에 오므로 그 답을 나눠 쓴다. bfcache에서 돌아온 화면
+    // (persisted)은 오래된 상태이므로 서버에 새로 묻는다.
+    refreshDeployment({ fresh: !!(event && event.persisted) });
     refreshAuth();
   });
   window.addEventListener("focus", queueAuthRefresh);
@@ -2273,7 +2284,7 @@
   window.PadiemProductCapabilities = Object.freeze({
     get: publicState,
     refresh: async () => {
-      await Promise.all([refreshDeployment(), refreshAuth()]);
+      await Promise.all([refreshDeployment({ fresh: true }), refreshAuth()]);
       return publicState();
     },
   });

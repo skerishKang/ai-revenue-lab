@@ -6,20 +6,15 @@
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#04070d" />
   <link rel="icon" href="data:," />
-  <!-- #9565 font critical path. SUIT / SUITE / Manrope used to be @import rules inside
-       padiem-foundation.css, so the browser asked for them only after that sheet had
-       arrived: sheet, then imported sheet, then font file, one step after the other,
-       with 1.1MB of font files at the end of the chain. Linking the same URLs here
-       starts them with the document, and the two variable fonts the first screen is
-       drawn with are preloaded. Hosts, files and the order of the font rules are
-       unchanged (style-src / font-src already allow these origins). -->
+  <!-- #9565 fonts. SUIT and SUITE are declared in padiem-foundation.css with font-display: swap
+       (the jsDelivr stylesheets declare them without it, which hid all text until the font file
+       arrived), and the Manrope stylesheet is added by theme-init.js so that no third-party
+       stylesheet holds the first paint back. This block only warms the two font origins. Do not
+       add a third-party stylesheet link here (one that brings the jsDelivr faces back undoes
+       font-display: swap) or a font preload (the browser holds the first paint until a preloaded
+       font has arrived, which is the waiting that swap exists to remove). -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.css" />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&amp;display=swap" />
-  <link rel="preload" as="font" type="font/woff2" crossorigin href="https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.woff2" />
-  <link rel="preload" as="font" type="font/woff2" crossorigin href="https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.woff2" />
   <title>Padiem Chat</title>
   <!-- #5080 the glass theme belongs to the first paint. theme-init.js used to
        append these two stylesheets at runtime, which put them ahead of
@@ -1459,6 +1454,7 @@
   <script src="./theme.js"></script>
   <script src="./padiem-glass-shell.js"></script>
   <script src="./attachment-capabilities.js"></script>
+  <script src="./health-read.js"></script>
   <script src="./locale-common.js"></script>
   <script src="./locale-chat.js"></script>
   <script src="./locale-claw.js"></script>
