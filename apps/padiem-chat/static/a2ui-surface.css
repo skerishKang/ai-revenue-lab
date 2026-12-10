@@ -1,0 +1,126 @@
+/* A2UI surface (#9655 pilot). Product-neutral: the rules below read only the
+   --a2ui-* tokens. A site maps those tokens once (the first rule is Chat's
+   mapping onto the shared rich-response tokens); nothing else is site-specific. */
+.a2ui-surface {
+  --a2ui-edge: var(--rich-response-block-edge);
+  --a2ui-divider-opacity: 0.2;
+  --a2ui-control-edge: var(--rich-response-control-edge);
+  --a2ui-muted-opacity: 0.72;
+  --a2ui-surface-bg: var(--panel);
+  --a2ui-primary-bg: var(--accent);
+  --a2ui-primary-text: var(--accent-contrast);
+  --a2ui-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.a2ui-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--a2ui-edge);
+  border-radius: var(--a2ui-radius);
+  background: var(--a2ui-surface-bg);
+}
+
+.a2ui-column,
+.a2ui-row {
+  display: flex;
+  min-width: 0;
+  gap: 8px 12px;
+}
+
+.a2ui-column { flex-direction: column; }
+.a2ui-row { flex-flow: row wrap; align-items: baseline; }
+
+.a2ui-row[data-align="start"] { align-items: flex-start; }
+.a2ui-row[data-align="center"] { align-items: center; }
+.a2ui-row[data-align="end"] { align-items: flex-end; }
+.a2ui-row[data-align="stretch"] { align-items: stretch; }
+.a2ui-column[data-align="start"] { align-items: flex-start; }
+.a2ui-column[data-align="center"] { align-items: center; }
+.a2ui-column[data-align="end"] { align-items: flex-end; }
+.a2ui-column[data-align="stretch"] { align-items: stretch; }
+
+.a2ui-row[data-justify="start"],
+.a2ui-column[data-justify="start"] { justify-content: flex-start; }
+.a2ui-row[data-justify="center"],
+.a2ui-column[data-justify="center"] { justify-content: center; }
+.a2ui-row[data-justify="end"],
+.a2ui-column[data-justify="end"] { justify-content: flex-end; }
+.a2ui-row[data-justify="spaceBetween"],
+.a2ui-column[data-justify="spaceBetween"] { justify-content: space-between; }
+.a2ui-row[data-justify="spaceAround"],
+.a2ui-column[data-justify="spaceAround"] { justify-content: space-around; }
+.a2ui-row[data-justify="spaceEvenly"],
+.a2ui-column[data-justify="spaceEvenly"] { justify-content: space-evenly; }
+
+.a2ui-text {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.a2ui-text--caption {
+  flex: 0 0 5.5em;
+  font-size: 0.78rem;
+  opacity: var(--a2ui-muted-opacity);
+}
+
+.a2ui-row > .a2ui-text:not(.a2ui-text--caption) { flex: 1 1 12em; }
+
+.a2ui-divider {
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid currentColor;
+  opacity: var(--a2ui-divider-opacity);
+}
+
+.a2ui-divider--vertical {
+  width: 0;
+  height: auto;
+  align-self: stretch;
+  border-top: 0;
+  border-left: 1px solid currentColor;
+}
+
+.a2ui-button {
+  min-height: 36px;
+  padding: 4px 14px;
+  border: 1px solid var(--a2ui-control-edge);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.a2ui-button:hover:not(:disabled) { border-color: currentColor; }
+
+.a2ui-button--primary {
+  border-color: var(--a2ui-primary-bg);
+  background: var(--a2ui-primary-bg);
+  color: var(--a2ui-primary-text);
+}
+
+.a2ui-button--primary:hover:not(:disabled) { opacity: 0.88; }
+
+.a2ui-button--borderless {
+  border-color: transparent;
+  background: transparent;
+}
+
+.a2ui-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.a2ui-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .a2ui-card { padding: 12px; }
+  .a2ui-text--caption { flex-basis: 100%; }
+}
