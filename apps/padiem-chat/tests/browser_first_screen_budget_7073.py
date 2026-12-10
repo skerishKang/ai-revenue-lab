@@ -140,6 +140,13 @@ class FirstScreenRequestBudget(unittest.TestCase):
                              f"auth/status reads: {counts}")
         self.run_page(checks)
 
+    def test_deployment_health_reads_once_per_screen_load(self):
+        def checks(counts, page):
+            # #9565: product-capabilities.js, locale.js and voice-stt-wiring.js (and the initial
+            # pageshow) share one PadiemHealthRead request; each used to fetch /health itself.
+            self.assertEqual(counts.get("/health", 0), 1, f"/health reads: {counts}")
+        self.run_page(checks)
+
     def test_quote_runtime_config_reads_once_per_screen_load(self):
         def checks(counts, page):
             self.assertEqual(counts.get("/api/b66/runtime-config", 0), 1,

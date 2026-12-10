@@ -1,7 +1,3 @@
-/* #9565: the SUIT, SUITE and Manrope stylesheets used to be @import rules here, which made the
- * browser wait for this sheet before it could even ask for them. They are linked from the
- * <head> of index.html now (same URLs), so they start together with the document. */
-
 :root {
   color-scheme: dark;
   --bg: #06080d;
@@ -20,6 +16,30 @@
   --font-body: "SUIT Variable", "IBM Plex Sans KR", system-ui, sans-serif;
   --font-display: "SUITE Variable", "SUIT Variable", system-ui, sans-serif;
   --font-label: Manrope, "SUIT Variable", system-ui, sans-serif;
+}
+
+/* #9565 (owner decision 2026-12-10): show text in the fallback font until the web font arrives.
+ * The SUIT / SUITE stylesheets on jsDelivr declare these two faces without font-display, so
+ * the browser hid all text until a ~0.5MB font file had downloaded, and that stylesheet
+ * cannot be changed from here. The two faces are declared in this file instead (same
+ * family, weight range and file) with font-display: swap, and the two jsDelivr @import rules
+ * are gone. Keep exactly one @font-face per family: a second face with the same descriptors
+ * does not replace the hiding behaviour of the first one.
+ * The Manrope label font (--font-label) is a Google Fonts stylesheet with display=swap. As an
+ * @import here it held the first paint until that third-party stylesheet had arrived, so
+ * theme-init.js adds it with a script instead (a script-added stylesheet does not block painting). */
+@font-face {
+  font-family: 'SUIT Variable';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('https://cdn.jsdelivr.net/gh/sun-typeface/SUIT@2/fonts/variable/woff2/SUIT-Variable.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'SUITE Variable';
+  font-weight: 300 900;
+  font-display: swap;
+  src: url('https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.woff2') format('woff2-variations');
 }
 
 html {

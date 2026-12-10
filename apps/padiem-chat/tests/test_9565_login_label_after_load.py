@@ -1,0 +1,82 @@
+"""#9565: the sidebar sign-in label is localized no matter when the load event comes.
+
+product-capabilities.js writes its own copy on the sign-in button ("Sign in" in English) and locale.js
+localizes the same button ("Log in") after every padiem:capabilitychange. One path wrote the product's
+copy without telling locale.js: the pass that runs when the page has loaded. When the account status
+had already been answered by then, the English page kept the product's copy. The status answer came
+after the load event until the boot requests were pulled forward (#9565), so nobody saw it; with the
+answer first, the browser QA caught the wrong label.
+
+The test makes the order deterministic: the status is answered at once and the load event is held back
+by the last script of the page, which arrives later, so the load-time pass runs after the status answer.
+The test ends by itself: waits have a 15s timeout.
+"""
+from __future__ import annotations
+
+import json
+import threading
+from http.server import SimpleHTTPRequestHandler
+
+import pytest
+
+from _support import boot_requests_9565_source as shipped
+
+GUEST = {
+    "ok": True, "ready": True, "authenticated": False, "member_grade": "free",
+    "history_ready": False, "project_files_ready": False, "shared_login_enabled": True,
+    "shared_session_present": False, "session_state": "guest",
+}
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(shipped.static_dir()), **kwargs)
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/") or path == "/health":
+            body = GUEST if path == "/api/auth/status" else {"ok": True, "list": [], "items": []}
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        super().do_GET()
+
+
+def test_the_english_sign_in_label_is_locale_copy_after_a_late_load_event() -> None:
+    playwright = pytest.importorskip("playwright.sync_api")
+    httpd = shipped.bind_local_server(_Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    held: list = []
+    try:
+        with playwright.sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 900, "height": 720})
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
+                # The last script of the page keeps the load event open until the test lets it through.
+                page.route("**/claw-local-adapter.js*", lambda route: held.append(route))
+                page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/?theme=light&lang=en",
+                          wait_until="commit", timeout=30000)
+                page.wait_for_function(
+                    "() => document.querySelector('.sidebar-account')?.dataset.accountState === 'guest'",
+                    timeout=15000)
+                assert page.evaluate("() => document.readyState") != "complete", "the load event came early"
+                assert held, "the last script was not requested, so the load event is not delayed by the test"
+                for route in held:
+                    route.continue_()
+                page.wait_for_function("() => document.readyState === 'complete'", timeout=15000)
+                page.wait_for_timeout(300)
+                label = page.locator("#loginButton").inner_text().strip()
+                assert label == "Log in", f"the sign-in label is {label!r}, not the locale copy"
+            finally:
+                browser.close()
+    finally:
+        httpd.shutdown()
