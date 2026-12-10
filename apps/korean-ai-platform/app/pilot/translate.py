@@ -24,15 +24,14 @@ from .scout_draft import (
 from .user_tier import (
     USER_TIER_FIELD,
     USER_TIER_MEMBER,
-    daily_limit_applies,
     normalize_user_tier,
 )
 
 TRANSLATE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
 TRANSLATE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
 TRANSLATE_BUDGET_SECONDS = 20.0  # tier-limit-keep: 3 agreed whole-call budget for one short text
-# #2528: this count is judged for members only. beta, ai_customer and admin skip it;
-# the call row still carries their tier.
+# #2528: this app-wide count protects the provider, so it is judged for every grade.
+# The grade is only recorded in the call row; Lovetree keeps the per-member limit.
 TRANSLATE_DAILY_LIMIT = 2000  # tier-limit-keep: 4 전체 물리 보호 상한, 등급 한도는 러브트리가 지킴
 TRANSLATE_SOURCE_MAX_CHARS = 4000  # tier-limit-keep: 3 agreed one-post source bound
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
@@ -344,18 +343,14 @@ class TranslateService:
                 detected_lang = detected
                 translated_text = request["source_text"]
             else:
-                if not daily_limit_applies(tier):
-                    # beta, ai_customer and admin skip the per-day judgement.
-                    allowed = True
-                else:
-                    try:
-                        allowed = await self.ledger.reserve(
-                            app_id="lovetree", day=self.day_factory(), limit=self.daily_limit,
-                        )
-                    except Exception:
-                        # Quota storage failures must fail closed before provider spend.
-                        logger.warning("translate_usage_unavailable")
-                        allowed = None
+                try:
+                    allowed = await self.ledger.reserve(
+                        app_id="lovetree", day=self.day_factory(), limit=self.daily_limit,
+                    )
+                except Exception:
+                    # Quota storage failures must fail closed before provider spend.
+                    logger.warning("translate_usage_unavailable")
+                    allowed = None
                 if allowed is False:
                     status = "limited"
                 elif allowed:

@@ -2,8 +2,11 @@
 
 Lovetree's server derives the grade from its own member record and sends it as
 the optional ``user_tier`` request field; the shared app key already
-authenticates that caller. Only a ``member`` is judged against the per-day
-count. ``beta``, ``ai_customer`` and ``admin`` are not.
+authenticates that caller. A per-user daily count (the assistant window) is judged
+for a ``member`` only; ``beta``, ``ai_customer`` and ``admin`` skip it.
+
+The translate window's count is app-wide and protects the provider, so it does not
+read the grade: translate only records it in the ledger.
 
 An absent or unknown value is a member and is never an error, so an older caller
 keeps today's behaviour. Nothing here relaxes the whole-call time budget, the
@@ -27,5 +30,5 @@ def normalize_user_tier(value: Any) -> str:
 
 
 def daily_limit_applies(tier: Any) -> bool:
-    """Only a member is judged against the per-day count."""
+    """Only a member is judged against a per-user daily count (not translate's app-wide count)."""
     return normalize_user_tier(tier) == USER_TIER_MEMBER

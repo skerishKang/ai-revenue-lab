@@ -153,54 +153,61 @@ def test_a_wrong_grade_does_not_hide_other_request_problems():
     assert all(field != "user_tier" for field, _reason in caught.value.details)
 
 
-# --- the daily count: members only ----------------------------------------
+# --- the app-wide daily count: every grade, recorded by grade ------------------
+# TRANSLATE_DAILY_LIMIT is the whole app's count and protects the provider. Lovetree
+# keeps the per-member limit and the unlimited groups; this window only records the grade.
+
+ALL_FORMS = MEMBER_FORMS + [pytest.param({"user_tier": tier}, id=tier) for tier in UNLIMITED]
 
 
-@pytest.mark.parametrize("changes", MEMBER_FORMS)
-def test_a_members_21st_request_is_limited(changes):
+@pytest.mark.parametrize("changes", ALL_FORMS)
+def test_every_grades_21st_request_meets_the_app_wide_count(changes):
     service, fake, ledger = make_service(daily_limit=20)
     statuses = bounded(_statuses(service, 21, **changes))
     assert statuses == ["ok"] * 20 + ["limited"]
     assert len(fake.calls) == 20
     assert sum(ledger.usage.values()) == 20
-    assert {row["tier"] for row in ledger.rows} == {"member"}
+    expected = normalize_user_tier(changes.get("user_tier"))
+    assert {row["tier"] for row in ledger.rows} == {expected}
+    assert ledger.rows[-1]["status"] == "limited" and ledger.rows[-1]["tier"] == expected
 
 
 @pytest.mark.parametrize("tier", UNLIMITED)
-def test_the_other_three_grades_pass_the_21st_request_and_beyond(tier):
+def test_the_other_three_grades_are_limited_by_the_app_wide_count_too(tier):
     service, fake, ledger = make_service(daily_limit=20)
     statuses = bounded(_statuses(service, 25, user_tier=tier))
-    assert statuses == ["ok"] * 25
-    assert len(fake.calls) == 25
-    assert ledger.usage == {}
-    assert len(ledger.rows) == 25
+    assert statuses == ["ok"] * 20 + ["limited"] * 5
+    assert len(fake.calls) == 20, "a limited request never reaches the provider"
+    assert sum(ledger.usage.values()) == 20
     assert {row["tier"] for row in ledger.rows} == {tier}
 
 
-def test_unlimited_grades_do_not_use_up_the_members_count():
-    service, _fake, ledger = make_service(daily_limit=20)
+def test_every_grade_draws_from_one_app_wide_count():
+    service, fake, ledger = make_service(daily_limit=20)
 
     async def scenario():
-        for tier in UNLIMITED:
-            assert await _statuses(service, 10, user_tier=tier) == ["ok"] * 10
-        return await _statuses(service, 21, user_tier="member")
+        for tier, count in (("beta", 8), ("ai_customer", 7), ("admin", 5)):
+            assert await _statuses(service, count, user_tier=tier) == ["ok"] * count
+        out = {}
+        for tier in USER_TIERS:
+            out[tier] = await _statuses(service, 1, user_tier=tier)
+        return out
 
-    assert bounded(scenario()) == ["ok"] * 20 + ["limited"]
+    assert bounded(scenario()) == {tier: ["limited"] for tier in USER_TIERS}
     assert sum(ledger.usage.values()) == 20
+    assert len(fake.calls) == 20
 
 
-@pytest.mark.parametrize("tier", UNLIMITED)
-def test_an_unlimited_grade_does_not_depend_on_the_usage_store(tier):
+@pytest.mark.parametrize("tier", USER_TIERS)
+def test_every_grade_fails_closed_when_the_usage_store_is_down(tier):
     class UsageDown(InMemoryTranslateLedger):
         async def reserve(self, **kwargs):
             raise RuntimeError("usage store unavailable")
 
-    service, fake, _ledger = make_service(ledger=UsageDown())
-    assert bounded(_statuses(service, 1, user_tier=tier)) == ["ok"]
-    assert len(fake.calls) == 1
-    # A member still fails closed before provider spend.
-    assert bounded(_statuses(service, 1, user_tier="member")) == ["unavailable"]
-    assert len(fake.calls) == 1
+    service, fake, ledger = make_service(ledger=UsageDown())
+    assert bounded(_statuses(service, 1, user_tier=tier)) == ["unavailable"]
+    assert fake.calls == [], "no provider spend when the count cannot be read"
+    assert ledger.rows[0]["tier"] == tier
 
 
 # --- the ledger keeps the grade and still no content ----------------------
@@ -212,10 +219,10 @@ def _local_d1(path: Path):
     return binding, D1TranslateStore(binding)
 
 
-def test_d1_rows_carry_the_grade_and_only_members_use_the_shared_count(tmp_path):
+def test_d1_rows_carry_the_grade_and_every_grade_uses_the_shared_count(tmp_path):
     path = tmp_path / "tier.sqlite3"
     binding, store = _local_d1(path)
-    service, _fake, _ = make_service(daily_limit=2, ledger=store)
+    service, _fake, _ = make_service(daily_limit=8, ledger=store)
 
     async def scenario():
         out = {}
@@ -227,19 +234,23 @@ def test_d1_rows_carry_the_grade_and_only_members_use_the_shared_count(tmp_path)
         return out
 
     result = bounded(scenario())
-    assert result["member"] == ["ok", "ok", "limited"]
-    for tier in UNLIMITED:
-        assert result[tier] == ["ok", "ok", "ok"]
+    # 12 requests against an app-wide count of 8: the first 8 pass whatever the grade.
+    assert result == {
+        "member": ["ok", "ok", "ok"],
+        "beta": ["ok", "ok", "ok"],
+        "ai_customer": ["ok", "ok", "limited"],
+        "admin": ["limited", "limited", "limited"],
+    }
     connection = binding.connect()
     rows = connection.execute(
         "SELECT tier, status, COUNT(*) FROM translate_calls GROUP BY tier, status ORDER BY tier, status"
     ).fetchall()
     assert {(row[0], row[1]): row[2] for row in rows} == {
-        ("member", "ok"): 2, ("member", "limited"): 1,
-        ("beta", "ok"): 3, ("ai_customer", "ok"): 3, ("admin", "ok"): 3,
+        ("member", "ok"): 3, ("beta", "ok"): 3,
+        ("ai_customer", "ok"): 2, ("ai_customer", "limited"): 1, ("admin", "limited"): 3,
     }
     assert [tuple(row) for row in connection.execute("SELECT app_id, calls FROM translate_usage")] == [
-        ("lovetree", 2),
+        ("lovetree", 8),
     ]
     raw = path.read_bytes()
     for marker in (b"source-marker-2528", USER_HASH.encode()):
@@ -292,11 +303,11 @@ def test_route_a_missing_or_wrong_grade_is_a_member_and_never_a_400(monkeypatch,
 
 
 @pytest.mark.parametrize("tier", UNLIMITED)
-def test_route_the_other_three_grades_pass_the_21st_request(monkeypatch, tier):
+def test_route_the_other_three_grades_meet_the_app_wide_count_at_the_21st_request(monkeypatch, tier):
     app, fake, _ledger = _app(monkeypatch)
     out = bounded(_post_many(app, 21, user_tier=tier))
-    assert out == [(200, "ok")] * 21
-    assert len(fake.calls) == 21
+    assert out == [(200, "ok")] * 20 + [(200, "limited")]
+    assert len(fake.calls) == 20
 
 
 def test_the_grade_never_reaches_the_model_prompt_or_the_answer(monkeypatch):
@@ -404,6 +415,8 @@ def test_no_protection_code_reads_the_grade():
         translate_routes._read_json,
     ):
         assert "user_tier" not in inspect.getsource(owner)
+    # The app-wide count protects the provider: the reserve step never branches on the grade.
+    assert "daily_limit_applies" not in inspect.getsource(contract.TranslateService.translate)
     assert contract.TRANSLATE_BUDGET_SECONDS == 20
     assert contract.TRANSLATE_SOURCE_MAX_CHARS == 4000
     assert translate_routes.TRANSLATE_REQUEST_BODY_MAX_BYTES == 65536
