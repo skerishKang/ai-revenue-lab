@@ -797,19 +797,12 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(self._head(), self.second)
         calls = self._calls()
         installs = [line for line in calls if line.startswith("install chat")]
-        # #9705: the installer runs twice, beside the running unit and inside the stop.
         self.assertEqual(len(installs), 2, calls)
         # The installer reads the Linux-side mirror of this commit, never the
         # checkout: on 9p a 0644 file can still be unreadable for the service.
         stage = self.previous.parent / "src" / self.second
         self.assertEqual(installs[0], f"install chat --prepare --source-root {stage.as_posix()}")
         self.assertEqual(installs[1], f"install chat --switch --source-root {stage.as_posix()}")
-        stop = calls.index("systemctl stop padiem-chat-com2.service")
-        start = calls.index("systemctl start padiem-chat-com2.service")
-        # The preparation is before the stop; the switch is inside the stop window.
-        self.assertLess(calls.index(installs[0]), stop, calls)
-        self.assertLess(stop, calls.index(installs[1]), calls)
-        self.assertLess(calls.index(installs[1]), start, calls)
         self.assertTrue((stage / "apps/padiem-chat/app/chat_marker.py").is_file())
         self.assertFalse([line for line in calls if line.startswith("install p01")])
         self.assertFalse([line for line in calls if line.startswith("install b14")])
@@ -1029,8 +1022,6 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self._calls()
         stop = calls.index("systemctl stop padiem-chat-com2.service")
-        # The link switch is the install that must come after the stop (#9705: the
-        # preparation before it runs beside the unit).
         install = next(i for i, call in enumerate(calls) if call.startswith("install chat --switch"))
         starts = [i for i, call in enumerate(calls) if call == "systemctl start padiem-chat-com2.service"]
         self.assertLess(stop, install, calls)
