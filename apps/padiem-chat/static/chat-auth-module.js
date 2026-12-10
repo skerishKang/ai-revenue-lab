@@ -59,6 +59,14 @@
       ? deps.authState.member_grade.trim().toLowerCase() : "";
     const english = document.documentElement.lang === "en";
     const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    // #9601: an administrator is named by role only, so the line's noun
+    // follows the value (역할: 관리자), never the member-grade wording.
+    const prefix = gradeEl.firstChild;
+    if (prefix && prefix.nodeType === 3) {
+      prefix.textContent = administrator
+        ? (english ? "Role: " : "역할: ")
+        : (english ? "My grade: " : "내 등급: ");
+    }
     gradeNameEl.textContent = administrator
       ? (english ? "Admin" : "관리자")
       : (gradeNames[grade] || "");
@@ -118,7 +126,7 @@
     }
     // #9569: 프로필·설정에 내 등급을 보인다. 등급은 입력창에서 바꾸지 않으며
     // 서버가 확인한 member_grade만 표시한다(선택 등급이 아님). 관리자 역할이
-    // 서버로 증명되면 역할과 등급을 함께 보인다.
+    // 서버로 증명되면 등급 대신 역할만 보인다(#9601).
     renderAccountGrade();
     // The advanced settings page carries the same account entries; its data
     // export section stays outside this gate so guests can export too.

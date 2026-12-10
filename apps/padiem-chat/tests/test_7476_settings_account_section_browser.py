@@ -29,6 +29,7 @@ MEMBER = {
     "ready": True,
     "authenticated": True,
     "history_ready": True,
+    "member_grade": "max",
     "user": {"email": "member@example.com", "name": "Member", "picture": ""},
 }
 GUEST = {"ready": True, "authenticated": False, "history_ready": True, "user": None}
@@ -103,6 +104,8 @@ def test_signed_in_shows_the_full_email_and_the_logout_button(browser, server) -
               const section = document.getElementById('accountSettingsSection');
               const email = document.getElementById('settingsAccountEmail');
               const logout = document.getElementById('settingsLogoutButton');
+              const grade = document.getElementById('settingsAccountGrade');
+              const savedWrap = document.getElementById('savedMemorySettingsSection');
               return {
                 sectionHidden: section.hidden,
                 sectionVisible: section.getBoundingClientRect().height > 0,
@@ -110,6 +113,9 @@ def test_signed_in_shows_the_full_email_and_the_logout_button(browser, server) -
                 emailText: email.textContent,
                 logoutVisible: logout.getBoundingClientRect().height >= 44,
                 heading: document.getElementById('accountSettingsTitle').textContent.trim(),
+                gradeHidden: grade.hidden,
+                gradeText: grade.innerText,
+                savedWrapHidden: savedWrap.hidden,
               };
             }"""
         )
@@ -119,6 +125,11 @@ def test_signed_in_shows_the_full_email_and_the_logout_button(browser, server) -
         assert state["emailHidden"] is False, state
         assert state["emailText"] == "member@example.com", state
         assert state["logoutVisible"] is True, state
+        # #9601: a member's account line names the grade; the saved-memory
+        # section (#9658) is visible to a signed-in account.
+        assert state["gradeHidden"] is False, state
+        assert state["gradeText"] == "내 등급: Padiem Max", state
+        assert state["savedWrapHidden"] is False, state
     finally:
         page.close()
 
@@ -131,14 +142,21 @@ def test_signed_out_hides_the_whole_account_section(browser, server) -> None:
             """() => {
               const section = document.getElementById('accountSettingsSection');
               const email = document.getElementById('settingsAccountEmail');
+              const savedWrap = document.getElementById('savedMemorySettingsSection');
               return {hidden: section.hidden, height: section.getBoundingClientRect().height,
-                      emailText: email.textContent, emailHidden: email.hidden};
+                      emailText: email.textContent, emailHidden: email.hidden,
+                      savedWrapHidden: savedWrap.hidden,
+                      savedWrapHeight: savedWrap.getBoundingClientRect().height};
             }"""
         )
         assert state["hidden"] is True, state
         assert state["height"] == 0, state
         assert state["emailText"] == "", state
         assert state["emailHidden"] is True, state
+        # #9601/#9658: the saved-memory wrapper hides with its panel for a
+        # guest, leaving no empty padded band between memory and BYOK.
+        assert state["savedWrapHidden"] is True, state
+        assert state["savedWrapHeight"] == 0, state
     finally:
         page.close()
 
@@ -163,9 +181,12 @@ def test_settings_open_account_first_with_byok_in_settings(browser, server) -> N
             }"""
         )
         assert state["names"][0] == "accountSettingsSection", state
-        assert state["names"][1:7] == [
+        # #9601 order with the #9658 saved-memory section pinned inside the
+        # memory group, still ahead of BYOK and automatic updates.
+        assert state["names"][1:9] == [
             "화면", "언어", "clawPushSetting", "accountSkillAutoReferenceSection",
-            "memorySuggestionSettingsSection", "byokSettingsSection",
+            "memorySuggestionSettingsSection", "savedMemorySettingsSection",
+            "clawApprovedMemory", "byokSettingsSection",
         ], state
         auto_at = state["names"].index("pc-helper-update-settings settings-section")
         admin_at = state["names"].index("adminSettingsSection")

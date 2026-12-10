@@ -125,8 +125,8 @@ class KeepRuleTest(EngineCase):
         text = (HOST / "deploy_from_main.sh").read_text(encoding="utf-8")
         self.assertIn("PADIEM_COM2_KEEP_SOURCE_COPIES:-20}", text)
         self.assertIn("PADIEM_COM2_KEEP_PREVIOUS_COPIES:-5}", text)
-        # Until someone turns it on, a run only previews.
-        self.assertIn("copy_prune=${PADIEM_COM2_COPY_PRUNE:-dry-run}", text)
+        # Removal is the default; only an explicit dry-run previews.
+        self.assertIn("copy_prune=${PADIEM_COM2_COPY_PRUNE:-1}", text)
         self.assertEqual(shim.KEEP, 5)
 
     @LINKS

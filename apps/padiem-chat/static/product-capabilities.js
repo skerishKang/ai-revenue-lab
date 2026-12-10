@@ -2069,13 +2069,15 @@
     });
   }
 
-  async function refreshDeployment() {
+  async function refreshDeployment(options) {
     try {
-      const response = await nativeFetch("/health", {
+      // #9565: /health는 PadiemHealthRead(health-read.js)와 나눠 읽는다(단독 하니스는 원래 읽기).
+      const shared = window.PadiemHealthRead;
+      const response = shared ? await shared.read(options) : await nativeFetch("/health", {
         headers: { "Accept": "application/json" },
         cache: "no-store",
       });
-      const data = await response.json().catch(() => null);
+      const data = shared ? response.data : await response.json().catch(() => null);
       deployment = response.ok ? projectDeployment(data) : EMPTY_DEPLOYMENT;
     } catch (_) {
       deployment = EMPTY_DEPLOYMENT;
@@ -2226,7 +2228,9 @@
 
   function reconcileAccountPresentationAfterLocaleBootstrap() {
     window.setTimeout(() => {
-      if (auth.loaded) syncAccountPresentation();
+      if (!auth.loaded) return;
+      syncAccountPresentation();
+      dispatch(); // #9565: locale.js가 capabilitychange마다 같은 단추를 다시 현지화한다(이 줄이 없으면 영문 "Sign in"이 남는다)
     }, 0);
   }
 
@@ -2236,8 +2240,8 @@
     window.addEventListener("load", reconcileAccountPresentationAfterLocaleBootstrap, { once: true });
   }
 
-  window.addEventListener("pageshow", () => {
-    refreshDeployment();
+  window.addEventListener("pageshow", (event) => {
+    refreshDeployment({ fresh: !!(event && event.persisted) }); // 초기 pageshow는 부팅 답을 나눠 쓰고 bfcache 복귀만 새로 묻는다
     refreshAuth();
   });
   window.addEventListener("focus", queueAuthRefresh);
@@ -2273,7 +2277,7 @@
   window.PadiemProductCapabilities = Object.freeze({
     get: publicState,
     refresh: async () => {
-      await Promise.all([refreshDeployment(), refreshAuth()]);
+      await Promise.all([refreshDeployment({ fresh: true }), refreshAuth()]);
       return publicState();
     },
   });

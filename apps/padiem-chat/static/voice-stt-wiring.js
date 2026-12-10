@@ -589,11 +589,17 @@
     // browser from showing a ready microphone when the server cannot transcribe.
     registerFactory(false);
     if (typeof fetchImpl === "function") {
-      fetchImpl("/health", { method: "GET", credentials: "same-origin" })
-        .then(function (response) {
-          if (!response || !response.ok) { registerFactory(false); return null; }
-          return response.json();
-        })
+      // #9565: 페이지의 /health 읽기를 나눠 쓴다. fetchImpl을 직접 넘긴 호출(시험·다른 소유자)은
+      // 그 fetch로 원래대로 읽는다.
+      const sharedHealth = options.fetchImpl ? null : win.PadiemHealthRead;
+      const healthRead = sharedHealth
+        ? sharedHealth.read().then(function (answer) { return answer.ok ? answer.data : null; })
+        : fetchImpl("/health", { method: "GET", credentials: "same-origin" })
+          .then(function (response) {
+            if (!response || !response.ok) { registerFactory(false); return null; }
+            return response.json();
+          });
+      healthRead
         .then(function (payload) {
           registerFactory(payload && payload.voice_stt_available === true);
         })

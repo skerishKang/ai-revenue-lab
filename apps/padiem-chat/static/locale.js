@@ -249,8 +249,13 @@
 
   function syncBinaryAttachmentSupport() {
     if (typeof fetch !== "function") return;
-    fetch("/health", { headers: { "Accept": "application/json" }, cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
+    // #9565: /health 읽기는 PadiemHealthRead(health-read.js)와 나눠 쓴다. 없으면 원래 읽기를 쓴다.
+    const shared = window.PadiemHealthRead;
+    const read = shared
+      ? shared.read().then((answer) => (answer.ok ? answer.data : null))
+      : fetch("/health", { headers: { "Accept": "application/json" }, cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null));
+    read
       .then((data) => {
         if (!data || typeof data.binary_document_attachment_ready !== "boolean") return;
         if (typeof attachmentCapabilities.setBinarySupport !== "function") return;

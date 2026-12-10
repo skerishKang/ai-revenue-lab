@@ -72,8 +72,10 @@ def test_the_screen_posts_to_the_signed_in_wrapper_only() -> None:
     assert 'channel: values.channel' in QUOTE_JS
     assert 'action: values.action' in QUOTE_JS
     assert 'sender_hint: values.sender_hint || null' in QUOTE_JS
-    # The execute lane is never reached from this screen.
-    assert "manual-intake/execute" not in QUOTE_JS
+    # #9663 stage 2: the screen starts work only through the existing claw
+    # execute/approval lanes (no invented authority path of its own).
+    assert 'window.fetch("/api/claw/manual-intake/execute"' in QUOTE_JS
+    assert 'window.fetch("/api/claw/approvals/decision"' in QUOTE_JS
     assert "claw-generate" not in QUOTE_JS
 
 
@@ -122,7 +124,7 @@ const fs = require("fs"), vm = require("vm");
 const source = fs.readFileSync(process.argv[2], "utf8");
 const markdownSource = fs.readFileSync(process.argv[3], "utf8");
 const scenario = JSON.parse(process.env.SCENARIO || "{}");
-const calls = [], copies = [];
+const calls = [], copies = [], downloads = [], anchors = [];
 let authState = scenario.signedOut ? { authenticated: false }
   : (scenario.auth === undefined ? { authenticated: true } : scenario.auth);
 
@@ -138,6 +140,7 @@ function El(tag) {
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
     appendChild(n) { this.children.push(n); n.parentElement = this; return n; },
     replaceChildren(...ns) { this.children.length = 0; ns.forEach((n) => this.appendChild(n)); },
+    remove() { if (this.parentElement) { const sibs = this.parentElement.children; const i = sibs.indexOf(this); if (i >= 0) sibs.splice(i, 1); } },
     focus() { this.focused = true; },
     click() { if (this.listeners.click) this.listeners.click({ target: this }); },
     querySelector(sel) { return find(this, sel); },
@@ -175,7 +178,8 @@ const byId = { loginButton, clawNavButton: clawNav, clawQuoteCard: clawCard };
 const document = {
   readyState: "complete",
   documentElement: { lang: scenario.lang || "ko" },
-  createElement: (tag) => { createdTags.push(String(tag).toLowerCase()); return El(tag); },
+  body: El("body"),
+  createElement: (tag) => { createdTags.push(String(tag).toLowerCase()); const node = El(tag); if (String(tag).toLowerCase() === "a") anchors.push(node); return node; },
   createTextNode: (value) => { const node = El("#text"); node.textContent = String(value); return node; },
   getElementById: (id) => byId[id] || null,
   addEventListener: () => {},
@@ -201,10 +205,36 @@ function failResponse(spec) {
     json: () => Promise.resolve({ error: { code: spec.code || "invalid_request" } }),
   });
 }
+function jsonResponse(status, payload) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300, status: status,
+    headers: { get: () => "application/json" },
+    json: () => Promise.resolve(payload),
+  });
+}
+function executeResponse(spec) {
+  if (spec && spec.waiting) {
+    return jsonResponse(200, { ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } });
+  }
+  return jsonResponse(200, { ok: true, result: { request_id: "run_done1", channel: "email", action: "order_draft", title: "실행 결과", result_text: "# 실행 결과\\n\\n- 완료된 항목", status: "succeeded", artifact: { document_id: "doc_0123456789abcdef0123456789abcdef", filename: "order.docx", media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", byte_length: 10 } } });
+}
+function decisionResponse(spec) {
+  if (spec && spec.cancelled) {
+    return jsonResponse(200, { ok: true, result: { run_id: "run_waiting1", status: "cancelled", approval_required: false, result_text: "승인이 거절되었습니다." } });
+  }
+  return jsonResponse(200, { ok: true, result: { run_id: "run_waiting1", status: "succeeded", approval_required: false, result_text: "# 승인 후 결과\\n\\n- 승인된 항목" } });
+}
+function artifactResponse() {
+  return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new FakeBlob(["docx-bytes"], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })) });
+}
 const requests = [];
 const responses = Array.isArray(scenario.responses) ? scenario.responses.slice() : [];
 function fetchStub(url, init) {
   requests.push({ url: url, init: init, body: JSON.parse((init && init.body) || "{}") });
+  const key = String(url);
+  if (key.indexOf("/manual-intake/execute") >= 0) return executeResponse(scenario.execute || {});
+  if (key.indexOf("/approvals/decision") >= 0) return decisionResponse(scenario.decision || {});
+  if (key.indexOf("/manual-intake/artifact/") >= 0) return artifactResponse();
   const spec = responses.length ? responses.shift() : { status: 200 };
   if (spec.throw) return Promise.reject(new Error("network"));
   if (spec.status && spec.status !== 200) return failResponse(spec);
@@ -220,7 +250,8 @@ const windowObj = {
   PadiemAuthSession: { get: () => authState },
   PadiemAnswerCopy: { copyText: (value) => { copies.push(value); return Promise.resolve(true); } },
 };
-const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent };
+class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ""; } }
+const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent, Blob: FakeBlob, URL: { createObjectURL: (blob) => { downloads.push(blob); return "blob:fake-1"; }, revokeObjectURL: () => {} } };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(markdownSource, sandbox, { filename: "util-tools-markdown.js" });
@@ -312,6 +343,17 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   check("copy_keeps_bullets", copied.indexOf("• ") >= 0);
   check("copy_feedback", /복사됨|Copied/.test(text(host)));
 
+  const downloadBtn = find(host, "[data-util-download]");
+  check("download_button_present", Boolean(downloadBtn));
+  check("download_enabled_with_result", Boolean(downloadBtn) && downloadBtn.disabled === false);
+  if (downloadBtn) downloadBtn.click();
+  await tick();
+  const blobText = downloads.length ? downloads[0].parts.join("") : "";
+  check("download_one_file", downloads.length === 1 && anchors.length === 1);
+  check("download_filename_by_action", anchors.length === 1 && anchors[0].download === "발주서 초안.txt");
+  check("download_plain_no_markers", blobText.indexOf("##") < 0 && blobText.indexOf("**") < 0);
+  check("download_keeps_bullets", blobText.indexOf("• ") >= 0);
+
   find(host, "[data-util-regenerate]").click();
   await tick();
   check("regenerate_requests_again", requests.length === 2);
@@ -319,6 +361,37 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   find(host, "[data-util-claw]").click();
   check("claw_secondary_navigates", calls.indexOf("claw-nav") >= 0 && calls.indexOf("claw-card") >= 0);
   check("claw_secondary_dispatches_manual_open", dispatched.indexOf("padiem:claw-manual-open") >= 0);
+
+  const workBtn = find(host, "[data-util-work-start]");
+  check("work_button_present", Boolean(workBtn));
+  check("work_enabled_with_result", Boolean(workBtn) && workBtn.disabled === false);
+  if (workBtn) workBtn.click();
+  await tick(); await tick();
+  const execReq = requests.find(r => String(r.url).indexOf("/manual-intake/execute") >= 0);
+  check("work_posts_execute", Boolean(execReq));
+  check("work_payload_from_form", Boolean(execReq) && execReq.body.content === "A상사에서 10박스 견적 요청" && execReq.body.channel === "email" && execReq.body.action === "order" && execReq.body.sender_hint === "A상사 담당자");
+  check("work_payload_no_tier_or_conversation", Boolean(execReq) && execReq.body.tier === undefined && execReq.body.conversation_id === undefined);
+  if (scenario.execute && scenario.execute.waiting) {
+    check("work_waiting_shows_approval", Boolean(find(host, "[data-util-work-approve]")) && Boolean(find(host, "[data-util-work-deny]")));
+    check("work_waiting_keeps_preview", text(output).indexOf("견적서 초안") >= 0);
+    check("work_waiting_no_artifact_yet", !find(host, "[data-util-work-artifact]"));
+    const cancelled = Boolean(scenario.decision && scenario.decision.cancelled);
+    const beforeDecision = requests.length;
+    find(host, cancelled ? "[data-util-work-deny]" : "[data-util-work-approve]").click();
+    await tick(); await tick();
+    const decReq = requests.slice(beforeDecision).find(r => String(r.url).indexOf("/approvals/decision") >= 0);
+    check("approval_posts_decision", Boolean(decReq) && decReq.body.decision === (cancelled ? "deny" : "approve") && decReq.body.run_id === "run_waiting1");
+    check("approval_result_rendered", text(output).indexOf("승인 후 결과") >= 0 || text(output).indexOf("승인이 거절되었습니다") >= 0);
+    check("approval_box_closed_after_terminal", find(host, "[data-util-work-approve]") === null);
+  } else {
+    check("work_result_rendered", text(output).indexOf("실행 결과") >= 0);
+    const artBtn = find(host, "[data-util-work-artifact]");
+    check("work_artifact_button_present", Boolean(artBtn));
+    if (artBtn) artBtn.click();
+    await tick(); await tick();
+    check("work_artifact_fetched", requests.some(r => String(r.url).indexOf("/manual-intake/artifact/") >= 0));
+    check("work_artifact_downloaded", anchors.some(a => a.download === "order.docx"));
+  }
 
   result.text = text(host);
   console.log(JSON.stringify(result));
@@ -360,7 +433,13 @@ def test_behaviour_quote_preview_copy_regenerate_and_claw_secondary() -> None:
         "sends_sender_hint", "result_visible", "result_title", "md_heading", "md_list",
         "md_no_markers_on_screen", "md_script_not_inserted", "copy_uses_the_shared_module",
         "copy_plain_no_markers", "copy_keeps_bullets", "copy_feedback",
+        "download_button_present", "download_enabled_with_result", "download_one_file",
+        "download_filename_by_action", "download_plain_no_markers", "download_keeps_bullets",
         "regenerate_requests_again", "claw_secondary_navigates",
+        "work_button_present", "work_enabled_with_result", "work_posts_execute",
+        "work_payload_from_form", "work_payload_no_tier_or_conversation",
+        "work_result_rendered", "work_artifact_button_present", "work_artifact_fetched",
+        "work_artifact_downloaded",
     ))
 
 
@@ -381,3 +460,23 @@ def test_behaviour_refusals_read_as_sentences() -> None:
                                "responses": [{"status": status, "code": code}]})
         _assert_checks(result, ("error_has_no_status_token", "error_is_a_korean_sentence"))
         assert sentence in result["text"], (status, result["text"])
+
+
+def test_behaviour_work_start_waits_for_approval() -> None:
+    result = _run_harness({"execute": {"waiting": True}})
+    _assert_checks(result, (
+        "work_button_present", "work_posts_execute",
+        "work_waiting_shows_approval", "work_waiting_keeps_preview",
+        "work_waiting_no_artifact_yet", "approval_posts_decision",
+        "approval_result_rendered", "approval_box_closed_after_terminal",
+    ))
+
+
+def test_behaviour_work_start_deny_renders_refusal() -> None:
+    result = _run_harness({"execute": {"waiting": True},
+                           "decision": {"cancelled": True}})
+    _assert_checks(result, (
+        "work_waiting_shows_approval", "approval_posts_decision",
+        "approval_result_rendered", "approval_box_closed_after_terminal",
+    ))
+    assert "승인이 거절되었습니다" in result["text"]

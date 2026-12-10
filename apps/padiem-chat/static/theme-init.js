@@ -61,6 +61,15 @@
       motion.setAttribute("data-padiem-conversation-motion","");
       document.head.appendChild(motion);
     }
+    /* #9565: Manrope (label font) is a Google Fonts stylesheet with display=swap. Added by script it
+     * loads beside the page; as an @import in padiem-foundation.css it blocked the first paint. */
+    if(!document.querySelector('link[data-padiem-label-font]')){
+      var lf=document.createElement("link");
+      lf.rel="stylesheet";
+      lf.href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap";
+      lf.setAttribute("data-padiem-label-font","");
+      document.head.appendChild(lf);
+    }
     var cs=(s==="light"||s==="padiem-home"||s==="padiem-glass")?"light":"dark";
     var mc=document.querySelector('meta[name="color-scheme"]'); if(mc) mc.setAttribute("content",cs);
     var tc=document.querySelector('meta[name="theme-color"]');

@@ -23,6 +23,7 @@
     retry_started: Object.freeze({ ko: "다시 시도하는 중이에요.", en: "Retrying." }),
     retry_completed: Object.freeze({ ko: "다시 시도했어요.", en: "Retried." }),
     delayed: Object.freeze({ ko: "응답이 평소보다 오래 걸리고 있어요", en: "This is taking longer than usual" }),
+    stalled: Object.freeze({ ko: "답이 잠시 멈춘 것 같아요. 계속 기다리는 중이에요", en: "The answer seems paused. Still waiting" }),
   });
 
   const progressLabelCatalog = Object.freeze({

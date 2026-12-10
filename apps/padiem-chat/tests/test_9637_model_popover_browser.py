@@ -156,6 +156,11 @@ def test_administrator_grade_dropdown_and_one_line_model_depth(width):
         page.wait_for_function(
             "() => document.querySelector('.composer-tier-trigger span:first-child')"
             "?.textContent === '관리자 → Pro'", timeout=15000)
+        # #9601: the settings account line names the administrator role as a
+        # role, never as a member grade.
+        page.evaluate("document.getElementById('settingsDialog')?.showModal()")
+        expect(page.locator("#settingsAccountGrade")).to_have_text("역할: 관리자")
+        page.evaluate("document.getElementById('settingsDialog')?.close()")
 
 
 def test_member_popover_has_no_grade_choice_and_key_line():
@@ -175,6 +180,10 @@ def test_member_popover_has_no_grade_choice_and_key_line():
         expect(page.locator("#conversationDepth")).to_be_visible()
         expect(page.locator("#modeByokSettingsLink")).to_have_text("설정에서 키 등록 →")
         capture(page, "member-popover-1440")
+        # #9601: a member's settings account line keeps the grade wording.
+        page.evaluate("document.getElementById('settingsDialog')?.showModal()")
+        expect(page.locator("#settingsAccountGrade")).to_have_text("내 등급: Padiem Max")
+        page.evaluate("document.getElementById('settingsDialog')?.close()")
 
 
 SAMPLER = """

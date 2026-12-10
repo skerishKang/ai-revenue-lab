@@ -48,8 +48,8 @@ class RetentionHarness(_HARNESS.DeployHarness):
         self.exe = self.tmp / "oracle-mesh" / "src"
         self.chat_root = self.tmp / "chat-root"
         self.env["PADIEM_COM2_CHAT_ROOT"] = self.chat_root.as_posix()
-        # Deleting is opt-in (the default is a preview). The cases below that check what is removed
-        # turn it on explicitly; the cases for the default and for other values change this.
+        # Deleting is the default. The cases below set the switch explicitly anyway; the
+        # no-variable case pops it and checks the default itself.
         self.env["PADIEM_COM2_COPY_PRUNE"] = "1"
 
     def fake(self, root: Path, index: int) -> Path:
@@ -163,17 +163,24 @@ class RetentionApplyTest(RetentionHarness):
                          (31, 25, 9))
 
     @LINKS
-    def test_without_the_variable_a_run_only_previews_and_removes_nothing(self) -> None:
+    def test_without_the_variable_a_run_removes_over_the_retention_rule(self) -> None:
         self.seed()
         self.env.pop("PADIEM_COM2_COPY_PRUNE", None)
         result, output = self.apply()
         self.assertEqual(result.returncode, 0, output)
-        # The record line already says what a real run would remove and how much space it would free.
-        self.assertEqual(self.record(output), DRYRUN_LINE)
-        self.assertNotIn("COPY_PRUNE=PASS", output)
+        # No variable behaves exactly like the explicit switch-on run: same record, same kept set.
+        self.assertEqual(
+            self.record(output),
+            "COM2_DEPLOY_COPY_PRUNE=PASS removed=20 freed_bytes=%d removed_src=11 removed_executor=5 "
+            "removed_previous=4 swept=0 links_skipped=0 failed=0 keep=src:20,executor:20,previous:5" % (20 * BYTES))
+        kept = {self.second, sha(0), sha(1), sha(2)} | {sha(index) for index in range(14, 30)}
+        self.assertEqual(set(self.copies(self.stage)), kept)
+        self.assertEqual(self.copies(self.exe), [sha(index) for index in range(205, 225)])
+        self.assertEqual(set(self.copies(self.previous)), {self.first} | {sha(index) for index in range(104, 108)})
         self.assertEqual((len(self.copies(self.stage)), len(self.copies(self.exe)), len(self.copies(self.previous))),
-                         (31, 25, 9))
-        self.assertTrue((self.stage / sha(29)).is_dir() and (self.stage / sha(3)).is_dir())
+                         (20, 20, 5))
+        self.assertTrue((self.stage / sha(29)).is_dir())
+        self.assertFalse((self.stage / sha(3)).exists())
 
     @LINKS
     def test_a_value_the_script_does_not_know_never_deletes(self) -> None:
