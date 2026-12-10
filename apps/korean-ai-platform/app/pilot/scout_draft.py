@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 SCOUT_RESPONSE_DEADLINE_SECONDS = 40.0  # tier-limit-keep: 3 caller response deadline, background calculation continues
@@ -27,6 +30,11 @@ SCOUT_EMOTION_LIMIT = 2  # tier-limit-keep: 3 agreed response bound
 SCOUT_MAX_CONTEXT_CHARS = 200  # tier-limit-keep: 1 public metadata bound, not usage
 SCOUT_TAG_TYPES = frozenset({"singer", "song", "stage"})
 SCOUT_STATUSES = frozenset({"ok", "partial", "unavailable"})
+SCOUT_REUSE_RETENTION_DAYS = 30  # tier-limit-keep: 3 draft reuse retention before recompute
+SCOUT_REUSE_MAX_ITEMS = 50000  # tier-limit-keep: 3 reuse store bound, oldest evicted first
+SCOUT_DRAFT_PROMPT_VERSION = "scout-draft-prompt-v1"
+SCOUT_REUSE_ENABLED_ENV = "PADIEM_LOVETREE_SCOUT_REUSE_ENABLED"
+SCOUT_APP_ID = "lovetree"
 _TAG_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,95}$")
 _LOCALE = re.compile(r"^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$")
 _REQUEST_FIELDS = frozenset({
@@ -55,25 +63,86 @@ class ScoutModelUnavailable(RuntimeError):
 
 
 class ScoutCache(Protocol):
-    async def get(self, key: tuple[str, str, str]) -> dict[str, Any] | None: ...
-    async def put(self, key: tuple[str, str, str], draft: dict[str, Any]) -> None: ...
+    async def get(self, key: str) -> dict[str, Any] | None: ...
+    async def put(self, key: str, draft: dict[str, Any]) -> None: ...
 
 
 class ScoutLedger(Protocol):
     async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
-                     attempts: list[dict[str, Any]] | None = None) -> None: ...
+                     attempts: list[dict[str, Any]] | None = None,
+                     reused: bool = False) -> None: ...
+
+
+def scout_reuse_enabled() -> bool:
+    """The reuse kill switch; on unless the env value explicitly disables it."""
+    raw = os.environ.get(SCOUT_REUSE_ENABLED_ENV, "")
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def scout_reuse_key(request: dict[str, Any]) -> str:
+    """SHA-256 of the validated request's reuse-relevant material.
+
+    The scout contract has no per-user field (extra keys are rejected and
+    the tree choice stays with the lovetree caller), so nothing
+    caller-specific is left out. Video title and channel are included
+    because the prompt - and therefore the draft - depends on them.
+    Only the hash is stored; no request value reaches the reuse store.
+    """
+    material = {
+        "app_id": SCOUT_APP_ID,
+        "video_id": request["video"]["id"],
+        "video_title": request["video"]["title"],
+        "video_channel": request["video"]["channel"],
+        "tag_candidates": request["tag_candidates"],
+        "tag_catalog_version": request["tag_catalog_version"],
+        "emotion_choices": request["emotion_choices"],
+        "locale": request["locale"],
+        "prompt_version": SCOUT_DRAFT_PROMPT_VERSION,
+    }
+    encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class InMemoryScoutCache:
-    def __init__(self):
-        self.values: dict[tuple[str, str, str], dict[str, Any]] = {}
+    def __init__(self, *, max_items: int = SCOUT_REUSE_MAX_ITEMS,
+                 retention_days: int = SCOUT_REUSE_RETENTION_DAYS, now_factory=None):
+        self.values: dict[str, dict[str, Any]] = {}
+        self._created_at: dict[str, datetime] = {}
+        self.max_items = max(1, int(max_items))  # tier-limit-keep: 3 reuse cap floor, a non-positive cap still keeps one item
+        self.retention_days = retention_days
+        self._now_factory = now_factory or _utc_now
+
+    def _expired(self, key: str, now: datetime) -> bool:
+        created = self._created_at.get(key)
+        return created is None or (now - created) >= timedelta(days=self.retention_days)
+
+    def _drop(self, key: str) -> None:
+        self.values.pop(key, None)
+        self._created_at.pop(key, None)
 
     async def get(self, key):
-        value = self.values.get(key)
-        return copy.deepcopy(value) if value is not None else None
+        if key not in self.values:
+            return None
+        if self._expired(key, self._now_factory()):
+            self._drop(key)
+            return None
+        return copy.deepcopy(self.values[key])
 
     async def put(self, key, draft):
+        now = self._now_factory()
+        if key in self.values and not self._expired(key, now):
+            return  # first finished calculation wins
         self.values[key] = copy.deepcopy(draft)
+        self._created_at[key] = now
+        for stale in [k for k in list(self.values) if self._expired(k, now)]:
+            self._drop(stale)
+        while len(self.values) > self.max_items:
+            oldest = min(self._created_at, key=lambda k: (self._created_at[k], k))
+            self._drop(oldest)
 
 
 class InMemoryScoutLedger:
@@ -81,11 +150,13 @@ class InMemoryScoutLedger:
         self.rows: list[dict[str, Any]] = []
 
     async def record(self, *, outcome: str, elapsed_ms: int, rank: int | None = None,
-                     attempts: list[dict[str, Any]] | None = None):
+                     attempts: list[dict[str, Any]] | None = None,
+                     reused: bool = False):
         self.rows.append({
             "app_id": "lovetree", "task": "scout_draft", "outcome": outcome,
             "elapsed_ms": elapsed_ms, "rank": rank,
             "attempts": [dict(a) for a in attempts] if attempts else [],
+            "reused": bool(reused),
         })
 
 
@@ -391,7 +462,7 @@ class ScoutDraftService:
     def __init__(self, model: Any, cache: ScoutCache, ledger: ScoutLedger,
                  *, deadline_seconds: float = SCOUT_RESPONSE_DEADLINE_SECONDS,
                  max_background_jobs: int = SCOUT_MAX_BACKGROUND_JOBS,
-                 clock=time.perf_counter):
+                 clock=time.perf_counter, reuse_enabled: bool | None = None):
         self.model = model
         self.cache = cache
         self.ledger = ledger
@@ -400,21 +471,35 @@ class ScoutDraftService:
             raise ValueError("scout background job cap must be positive")
         self.max_background_jobs = max_background_jobs
         self.clock = clock
-        self._inflight: dict[tuple[str, str, str], asyncio.Task] = {}
+        self._reuse_enabled_setting = reuse_enabled
+        self._inflight: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
+
+    def _reuse_active(self) -> bool:
+        if self._reuse_enabled_setting is not None:
+            return self._reuse_enabled_setting
+        return scout_reuse_enabled()
 
     async def draft(self, incoming: Any) -> dict[str, Any]:
         started = self.clock()
         outcome = "unavailable"
         rank: int | None = None
         attempts_snapshot: list[dict[str, Any]] | None = None
+        reused = False
         try:
             request = validate_scout_input(incoming)
-            key = (request["video"]["id"], request["tag_catalog_version"], request["locale"])
-            reusable = await self.cache.get(key)
-            if reusable is not None:
-                outcome = reusable["status"]
-                return reusable
+            key = scout_reuse_key(request)
+            if self._reuse_active():
+                try:
+                    reusable = await self.cache.get(key)
+                except Exception:
+                    reusable = None  # a cache fault degrades to a model call
+                if reusable is not None:
+                    reused = True
+                    outcome = reusable["status"]
+                    answer = dict(reusable)
+                    answer["reused"] = True
+                    return answer
             async with self._lock:
                 task = self._inflight.get(key)
                 if task is None:
@@ -438,7 +523,7 @@ class ScoutDraftService:
         finally:
             elapsed = max(0, int((self.clock() - started) * 1000))
             await self.ledger.record(outcome=outcome, elapsed_ms=elapsed, rank=rank,
-                                     attempts=attempts_snapshot)
+                                     attempts=attempts_snapshot, reused=reused)
 
     async def _calculate_and_reuse(self, request, key):
         try:
@@ -451,8 +536,11 @@ class ScoutDraftService:
             rank = getattr(self.model, "last_rank", None)
             current = getattr(self.model, "last_attempts", None)
             attempts_snapshot = [dict(a) for a in current] if current else None
-            if answer["status"] in {"ok", "partial"}:
-                await self.cache.put(key, answer)
+            if answer["status"] == "ok" and self._reuse_active():
+                try:
+                    await self.cache.put(key, answer)
+                except Exception:
+                    pass  # losing one reuse entry never fails the draft
             return answer, rank, attempts_snapshot
         finally:
             async with self._lock:
