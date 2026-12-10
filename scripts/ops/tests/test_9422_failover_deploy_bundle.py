@@ -123,10 +123,11 @@ def test_env_example_keeps_every_switch_off_and_every_value_private():
             values[key] = value
     assert values["PADIEM_MESH_FAILOVER_WIRING"] == "0"
     assert values["PADIEM_MESH_FAILOVER_ROUTE_DELIVERY"] == "0"
+    assert values["PADIEM_MESH_FAILOVER_STABILITY"] == "0"
     assert values["MESH_FAILOVER_LOCAL_TARGET"] == "oracle"
     filled = {k for k, v in values.items() if v}
     assert filled == {"PADIEM_MESH_FAILOVER_WIRING", "PADIEM_MESH_FAILOVER_ROUTE_DELIVERY",
-                      "MESH_FAILOVER_LOCAL_TARGET"}
+                      "PADIEM_MESH_FAILOVER_STABILITY", "MESH_FAILOVER_LOCAL_TARGET"}
 
 
 def test_installer_never_calls_the_service_manager():
