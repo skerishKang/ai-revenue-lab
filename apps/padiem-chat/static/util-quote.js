@@ -23,6 +23,7 @@
       copy: "복사",
       copied: "복사됨",
       copyFailed: "복사하지 못했습니다.",
+      download: "내려받기",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
       clawExecute: "클로에서 이어서 작업하기",
@@ -50,6 +51,7 @@
       copy: "Copy",
       copied: "Copied",
       copyFailed: "Couldn’t copy.",
+      download: "Download",
       regenerate: "Draft again",
       refineChat: "Refine in chat",
       clawExecute: "Run in Claw",
@@ -356,6 +358,10 @@
     copyBtn.type = "button";
     copyBtn.disabled = true;
     copyBtn.setAttribute("data-util-copy", "");
+    const downloadBtn = element("button", "util-result-button", t("download"));
+    downloadBtn.type = "button";
+    downloadBtn.disabled = true;
+    downloadBtn.setAttribute("data-util-download", "");
     const againBtn = element("button", "util-result-button util-result-generate", t("regenerate"));
     againBtn.type = "button";
     againBtn.disabled = true;
@@ -365,6 +371,7 @@
     clawBtn.disabled = true;
     clawBtn.setAttribute("data-util-claw", "");
     resultActions.appendChild(copyBtn);
+    resultActions.appendChild(downloadBtn);
     resultActions.appendChild(againBtn);
     let refineBtn = null;
     if (hasChatMode) {
@@ -438,6 +445,7 @@
       busy = true;
       primary.disabled = true;
       copyBtn.disabled = true;
+      downloadBtn.disabled = true;
       againBtn.disabled = true;
       if (refineBtn) refineBtn.disabled = true;
       clawBtn.disabled = true;
@@ -469,6 +477,7 @@
         primary.disabled = false;
         const hasPreview = Boolean(lastPreview && lastPreview.result_text);
         copyBtn.disabled = !hasPreview;
+        downloadBtn.disabled = !hasPreview;
         againBtn.disabled = !hasPreview;
         if (refineBtn) refineBtn.disabled = !hasPreview;
         clawBtn.disabled = !hasPreview;
@@ -548,6 +557,21 @@
         return;
       }
       done(false);
+    });
+    downloadBtn.addEventListener("click", () => {
+      const text = plainAnswer(lastPreview && lastPreview.result_text).trim();
+      if (!text) return;
+      const blob = new Blob(["\uFEFF", text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      const entry = ACTIONS.find((item) => item[0] === readValues().action) || ACTIONS[0];
+      anchor.download = `${optionLabel(entry)}.txt`;
+      anchor.hidden = true;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
     });
     return wrap;
   }
