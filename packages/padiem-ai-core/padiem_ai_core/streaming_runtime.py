@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from dataclasses import dataclass
 import time
 from typing import Any, Protocol
@@ -130,14 +131,18 @@ class StreamingExecutionRuntime:
         app_id: str,
         b14_stream_client: B14StreamExecutor,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._app_id = _safe_identifier("app_id", app_id)
         if not callable(getattr(b14_stream_client, "stream", None)):
             raise ValueError("b14_stream_client must expose stream(request)")
         if not callable(clock):
             raise ValueError("clock must be callable")
+        if wall_clock is not None and not callable(wall_clock):
+            raise ValueError("wall_clock must be callable")
         self._b14_stream_client = b14_stream_client
         self._clock = clock
+        self._wall_clock = wall_clock
 
     @property
     def app_id(self) -> str:
@@ -426,7 +431,7 @@ class StreamingExecutionRuntime:
         trace_id = request.trace_id or f"run_{uuid.uuid4().hex[:24]}"
 
         try:
-            system_instruction = _compose_system_instruction(request)
+            system_instruction = _compose_system_instruction(request, self._wall_clock)
             model, temperature, routing = _normalize_model_policy(request.agent)
             # Same validated native contract as the non-streaming lane, so a
             # customer's explicit level reaches the provider identically in SSE

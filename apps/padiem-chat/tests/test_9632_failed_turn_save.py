@@ -1,7 +1,7 @@
 """#9632 후속: 실패로 끝난 스트림 턴도 저장되고, 다시 시도 성공 시 교체된다.
 
-* 멈춤(첫 답변 뒤 타임아웃)은 멈춤 문구로, 늦음(첫 답변 전 타임아웃)은
-  늦음 문구로, 모델 없음은 등급 기본 교체 문구로 저장된다.
+* 멈춤(첫 답변 뒤 타임아웃)은 받은 부분 답으로, 늦음(첫 답변 전 타임아웃)은
+  늦음 문구로, 모델 없음은 등급 기본 교체 문구로 저장된다 (#9591).
 * 오류 프레임은 저장된 대화 ID를 실어 브라우저 재시도가 같은 대화에 닿는다.
 * 같은 턴의 반복 실패는 중복 저장하지 않고, 재시도 성공은 실패 답변 자리를
   성공 답변으로 바꿔 질문이 두 번 남지 않는다.
@@ -79,7 +79,8 @@ def _store() -> D1HistoryStore:
         "project_id TEXT, title TEXT, product_scope TEXT NOT NULL DEFAULT 'b62-chat', created_at TEXT, updated_at TEXT, "
         "deleted_at TEXT);"
         "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, "
-        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT);"
+        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT, "
+        "status TEXT NOT NULL DEFAULT 'complete');"
     )
     return D1HistoryStore(SqliteD1(db))
 
@@ -126,7 +127,7 @@ def test_failure_copy_mapping():
     assert failure_copy_for("provider_server_error", started=True) == ("provider_server_error", COPY_GENERIC, False)
 
 
-def test_stalled_turn_is_saved_with_cause_copy_and_conversation_id():
+def test_stalled_turn_after_delta_is_saved_as_partial_with_conversation_id():
     client = _ScriptedClient()
     client.script = [
         _event("부분 답변"),
@@ -145,7 +146,7 @@ def test_stalled_turn_is_saved_with_cause_copy_and_conversation_id():
     detail = asyncio.run(_detail(app, conversation_id))
     assert detail["messages"] == [
         {"role": "user", "content": USER_TEXT},
-        {"role": "assistant", "content": COPY_STALLED, "failed": True, "error_code": "model_stalled"},
+        {"role": "assistant", "content": "부분 답변", "status": "partial", "partial": True},
     ]
 
 
@@ -159,7 +160,8 @@ def test_late_and_model_gone_turns_are_saved_with_their_copies():
     assert late_frame["error"]["message"] == COPY_LATE
     late_detail = asyncio.run(_detail(app, late_frame["conversation_id"]))
     assert late_detail["messages"][1] == {
-        "role": "assistant", "content": COPY_LATE, "failed": True, "error_code": "response_late",
+        "role": "assistant", "content": COPY_LATE, "status": "failed",
+        "failed": True, "error_code": "response_late",
     }
 
     client.script = [ChatRuntimeError(502, "model_unavailable", "provider-secret-detail")]
@@ -168,7 +170,7 @@ def test_late_and_model_gone_turns_are_saved_with_their_copies():
     assert gone_frame["error"]["message"] == COPY_MODEL_GONE
     gone_detail = asyncio.run(_detail(app, gone_frame["conversation_id"]))
     assert gone_detail["messages"][1] == {
-        "role": "assistant", "content": COPY_MODEL_GONE,
+        "role": "assistant", "content": COPY_MODEL_GONE, "status": "failed",
         "failed": True, "error_code": "model_unavailable",
     }
     assert "provider-secret-detail" not in gone_frame["error"]["message"]
@@ -209,5 +211,6 @@ def test_repeated_failure_of_same_turn_is_not_duplicated():
     detail = asyncio.run(_detail(app, conversation_id))
     assert detail["messages"] == [
         {"role": "user", "content": USER_TEXT},
-        {"role": "assistant", "content": COPY_LATE, "failed": True, "error_code": "response_late"},
+        {"role": "assistant", "content": COPY_LATE, "status": "failed",
+         "failed": True, "error_code": "response_late"},
     ]

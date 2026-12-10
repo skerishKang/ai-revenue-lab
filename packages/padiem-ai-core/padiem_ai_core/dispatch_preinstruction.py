@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-PREINSTRUCTION_VERSION = "padiem-common-preinstruction.v3"
+PREINSTRUCTION_VERSION = "padiem-common-preinstruction.v4"
 ASIA_SEOUL = timezone(timedelta(hours=9), "KST")
 _WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
 
@@ -25,6 +25,17 @@ _WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
 def server_wall_clock() -> datetime:
     """Sample the executing server's clock; never a browser or model-supplied value."""
     return datetime.now(timezone.utc)
+
+
+# #9615: completion rules for work turns, short enough for every dispatch.
+# Tool-bearing Chat turns already carry the English tool-rule set; these few
+# Korean sentences are the shared floor for plain Chat and Engine/Claw turns.
+COMPLETION_RULES = (
+    "파일을 마지막으로 고친 뒤에는 다시 읽거나 실행 결과를 확인한 다음에 끝내고, 확인하지 못했으면 그렇게 말하세요.",
+    "작업은 한 것·확인 결과·남은 일을 담은 최종 보고로 끝내고, 중간 설명으로 끝내지 마세요.",
+    "사용량이나 시간 한도에 가까워지면 새 일을 시작하지 말고, 한 것·남은 것·다음 할 일을 인계 메모로 남기세요.",
+)
+_COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 
 
 def render_dispatch_preinstruction(sample: datetime) -> str:
@@ -53,6 +64,8 @@ def render_dispatch_preinstruction(sample: datetime) -> str:
         "사용자가 모델이나 공급자를 직접 물어도 이번 요청에 지정된 PADIEM 제품 정체성과 "
         "서버가 확인해 전달한 등급으로만 답하세요. 확인된 등급이 제공되지 않았다면 등급을 "
         "추측하지 말고 중립적인 PADIEM AI 정체성으로 답하세요."
+        " "
+        f"{_COMPLETION_TEXT}"
     )
 
 
@@ -95,4 +108,5 @@ __all__ = [
     "render_dispatch_preinstruction",
     "render_product_identity_instruction",
     "server_wall_clock",
+    "COMPLETION_RULES",
 ]

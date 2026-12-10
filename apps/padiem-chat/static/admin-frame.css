@@ -4,12 +4,12 @@
 .side-nav .nav-group-title{margin:14px 12px 7px;font-size:13px;font-weight:800;letter-spacing:.06em;color:var(--sub)}
 .side-nav .nav-group-title:first-child{margin-top:2px}
 .side-bottom .nav-link{margin-top:6px}
-.page-breadcrumb{margin:0 0 8px;font-size:13px;color:var(--muted)}
-.page-breadcrumb strong{color:var(--ink)}
+.intro .page-breadcrumb{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.intro .page-breadcrumb strong{color:var(--ink)}
 .intro [data-frame-desc]{color:var(--muted);font-size:15px;line-height:1.65;max-width:720px}
 .intro .header-actions{align-items:flex-start}
 .shell .content{font-size:15px;line-height:1.65}
-.shell .caption-note,.shell .route-note,.shell .ops-alert-config{font-size:13px;line-height:1.65}
+.shell .caption-note,.shell .route-note,.shell .ops-alert-config{font-size:13px;line-height:1.65;text-align:left}
 .shell .tiny-status,.shell .preview-pill{font-size:13px;line-height:1.5}
 .shell .ops-tab,.shell .ext-tab{min-height:44px;font-size:14px}
 .shell .ops-filter,.shell .slot-chip{min-height:40px;font-size:14px}

@@ -9,7 +9,8 @@ answer first, the browser QA caught the wrong label.
 
 The test makes the order deterministic: the status is answered at once and the load event is held back
 by the last script of the page, which arrives later, so the load-time pass runs after the status answer.
-The test ends by itself: waits have a 15s timeout.
+A second test holds app.js back instead, the order the head-sent status read makes possible (#9565 3단계).
+The tests end by themselves: waits have a 15s timeout.
 """
 from __future__ import annotations
 
@@ -49,7 +50,8 @@ class _Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
 
-def test_the_english_sign_in_label_is_locale_copy_after_a_late_load_event() -> None:
+def _label_after_release(held_script: str, wait_for_answer_first: bool) -> str:
+    """Open the English first screen with one script held back, release it, return the sign-in label."""
     playwright = pytest.importorskip("playwright.sync_api")
     httpd = shipped.bind_local_server(_Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -61,22 +63,42 @@ def test_the_english_sign_in_label_is_locale_copy_after_a_late_load_event() -> N
                 page = browser.new_page(viewport={"width": 900, "height": 720})
                 page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
                 page.route("https://cdn.jsdelivr.net/**", lambda route: route.abort())
-                # The last script of the page keeps the load event open until the test lets it through.
-                page.route("**/claw-local-adapter.js*", lambda route: held.append(route))
+                page.route(f"**/{held_script}*", lambda route: held.append(route))
                 page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/?theme=light&lang=en",
                           wait_until="commit", timeout=30000)
-                page.wait_for_function(
-                    "() => document.querySelector('.sidebar-account')?.dataset.accountState === 'guest'",
-                    timeout=15000)
-                assert page.evaluate("() => document.readyState") != "complete", "the load event came early"
-                assert held, "the last script was not requested, so the load event is not delayed by the test"
+                if wait_for_answer_first:
+                    # The status is answered while the script that shows it has not even run.
+                    page.wait_for_function("() => performance.getEntriesByName('/api/auth/status', 'resource').length > 0 "
+                                           "|| performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/auth/status'))",
+                                           timeout=15000)
+                    page.wait_for_timeout(800)
+                else:
+                    page.wait_for_function(
+                        "() => document.querySelector('.sidebar-account')?.dataset.accountState === 'guest'",
+                        timeout=15000)
+                    assert page.evaluate("() => document.readyState") != "complete", "the load event came early"
+                assert held, f"{held_script} was not requested, so the load order is not what the test needs"
                 for route in held:
                     route.continue_()
                 page.wait_for_function("() => document.readyState === 'complete'", timeout=15000)
+                page.wait_for_function(
+                    "() => document.querySelector('.sidebar-account')?.dataset.accountState === 'guest'",
+                    timeout=15000)
                 page.wait_for_timeout(300)
-                label = page.locator("#loginButton").inner_text().strip()
-                assert label == "Log in", f"the sign-in label is {label!r}, not the locale copy"
+                return page.locator("#loginButton").inner_text().strip()
             finally:
                 browser.close()
     finally:
         httpd.shutdown()
+
+
+def test_the_english_sign_in_label_is_locale_copy_after_a_late_load_event() -> None:
+    label = _label_after_release("claw-local-adapter.js", wait_for_answer_first=False)
+    assert label == "Log in", f"the sign-in label is {label!r}, not the locale copy"
+
+
+def test_the_english_sign_in_label_is_locale_copy_when_the_status_is_answered_before_app_js_runs() -> None:
+    # The first status read leaves from the head now, so its answer can be in long before app.js
+    # (which shows it) has run.
+    label = _label_after_release("app.js", wait_for_answer_first=True)
+    assert label == "Log in", f"the sign-in label is {label!r}, not the locale copy"
