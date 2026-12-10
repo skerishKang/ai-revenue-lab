@@ -69,6 +69,7 @@ from .local_agent_oracle_user_mode import (
     run_user_mode_command,
 )
 from .reparse_guard import walk_hits_reparse_point
+from .local_agent_mesh_refusal_backoff import REFUSAL_BACKOFF_MAX_SECONDS, ceiling_from_env
 from .local_agent_user_helper_outcome import parse_user_helper_outcome, session_refused, parse_session_helper_outcome, _ps_quote_hint
 from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
@@ -361,6 +362,10 @@ class OracleMeshChannelRefused(RuntimeError):
     part of the message: the message text is what the operator and the monitor already
     read, and #5881's cutover proved that one text for two servers makes an edge block
     indistinguishable from a Worker failure. Nothing here carries a URL or a secret.
+
+    #9705: the message names the server that was asked as well, so a refusal by the queue
+    reads `queue channel refused the poll leg=queue` instead of `chat channel ... leg=queue`.
+    Monitors match the line prefix and the `leg=` field, never the message words.
     """
 
     def __init__(self, message: str, *, leg: str | None = None) -> None:
@@ -683,6 +688,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         timeout_seconds: int | None = None,
         channel_timeout_seconds: int = CHANNEL_SOCKET_TIMEOUT_SECONDS,
         idle_poll_max_seconds: int = IDLE_POLL_MAX_SECONDS,
+        refusal_backoff_max_seconds: float = REFUSAL_BACKOFF_MAX_SECONDS,
         transport: Optional[Callable[..., tuple[int, dict[str, Any]]]] = None,
         pending_dir: Optional[str] = None,
         claim_gate: Optional[Callable[[], bool]] = None,
@@ -770,6 +776,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         self._timeout = timeout_seconds
         self._channel_timeout = channel_timeout_seconds
         self.idle_poll_max_seconds = idle_poll_max_seconds
+        # #9705: the service loops read how long consecutive refusals may back off from here.
+        self.refusal_backoff_max_seconds = refusal_backoff_max_seconds
         #: When the last channel round reached an answer or a classified failure.
         #: Only the watchdog reads it, and a round that fails counts: the stall this
         #: guards is a loop that stopped asking at all, not a channel that answers
@@ -932,7 +940,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         except OracleMeshChannelRefused:
             raise
         except Exception as exc:  # transport refused/unreachable
-            raise OracleMeshChannelRefused("chat channel transport refused",
+            raise OracleMeshChannelRefused(f"{self._leg_for(path)} channel transport refused",
                                            leg=self._leg_for(path)) from exc
         finally:
             # Inventory is independent of command progress. Its background
@@ -955,7 +963,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         except OracleMeshChannelRefused:
             raise
         except Exception as exc:
-            raise OracleMeshChannelRefused("chat channel transport refused",
+            raise OracleMeshChannelRefused(f"{self._leg_for(path)} channel transport refused",
                                            leg=self._leg_for(path)) from exc
 
     # ---- legs ----------------------------------------------------------
@@ -1109,7 +1117,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         leg = self._leg_for(POLL_PATH)
         status, data = self._post(POLL_PATH, payload)
         if status != 200 or data.get("ok") is not True:
-            raise OracleMeshChannelRefused("chat channel refused the poll", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel refused the poll", leg=leg)
         if self._carried_pairing_tags and isinstance(payload, dict) and payload.get("presence"):
             # Reported only once the server took the beat: a refused poll leaves
             # the tag free for a later beat instead of losing the pairing.
@@ -1119,17 +1127,17 @@ class OracleMeshExecutor(PendingPersistenceMixin):
         if dispatch is None:
             return None
         if not isinstance(dispatch, dict):
-            raise OracleMeshChannelRefused("chat channel returned a malformed dispatch", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel returned a malformed dispatch", leg=leg)
         kind = dispatch.get("kind") or "read"
         if kind not in ("read", "command", "desktop"):
-            raise OracleMeshChannelRefused("chat channel returned an unknown dispatch kind", leg=leg)
+            raise OracleMeshChannelRefused(f"{leg} channel returned an unknown dispatch kind", leg=leg)
         command_text = dispatch.get("command_text")
         if kind in ("command", "desktop") and dispatch.get("page") is None:
             # The server owns the command; the executor never invents one and
             # never falls back to the file lane when it is missing.
             if not isinstance(command_text, str) or not command_text.strip():
                 raise OracleMeshChannelRefused(
-                    "chat channel returned a command dispatch without a command", leg=leg,
+                    f"{leg} channel returned a command dispatch without a command", leg=leg,
                 )
         else:
             command_text = None
@@ -1146,7 +1154,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                     or supplied < 1
                 ):
                     raise OracleMeshChannelRefused(
-                        "chat channel returned an unbounded read limit", leg=leg,
+                        f"{leg} channel returned an unbounded read limit", leg=leg,
                     )
                 max_bytes = supplied
         read_only = dispatch.get("read_only", False)
@@ -1164,7 +1172,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                         or len(supplied_text) > 20000
                         or "\x00" in supplied_text or "\r" in supplied_text):
                     raise OracleMeshChannelRefused(
-                        "chat channel returned an unusable typed value", leg=leg,
+                        f"{leg} channel returned an unusable typed value", leg=leg,
                     )
                 desktop_text = supplied_text
         background = dispatch.get("background", False)
@@ -2747,6 +2755,7 @@ def make_oracle_mesh_executor(
     timeout_seconds: int | None = None,
     channel_timeout_seconds: int = CHANNEL_SOCKET_TIMEOUT_SECONDS,
     idle_poll_max_seconds: int = IDLE_POLL_MAX_SECONDS,
+    refusal_backoff_max_seconds: float = REFUSAL_BACKOFF_MAX_SECONDS,
     claim_gate: Optional[Callable[[], bool]] = None,
     presence_provider: Optional[Callable[[], Any]] = None,
     pairing_provider: Optional[Callable[[], Any]] = None,
@@ -2838,6 +2847,7 @@ def make_oracle_mesh_executor(
         timeout_seconds=timeout_seconds,
         channel_timeout_seconds=channel_timeout_seconds,
         idle_poll_max_seconds=idle_poll_max_seconds,
+        refusal_backoff_max_seconds=refusal_backoff_max_seconds,
         pending_dir=work_dir,
         claim_gate=claim_gate,
         presence_provider=presence_provider,
@@ -2988,7 +2998,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     it instead of the password (2FA stays on)
       ORACLE_MESH_URL               optional, default wss://127.0.0.1:4443
       ORACLE_MESH_WORK_DIR          optional scratch directory
-      ORACLE_MESH_POLL_SECONDS      optional interval after a refused channel, default 5
+      ORACLE_MESH_POLL_SECONDS      optional wait after the first refused exchange, default 5;
+                                    consecutive refusals double it up to the ceiling below (#9705)
+      ORACLE_MESH_REFUSAL_BACKOFF_MAX_SECONDS
+                                    optional ceiling of that growth, default 15 (at most 300); a
+                                    value at or below ORACLE_MESH_POLL_SECONDS keeps the old
+                                    constant interval after every refusal
       ORACLE_MESH_IDLE_POLL_MAX_SECONDS
                                     optional ceiling on the idle wait, default 10 with a queue origin,
                                     otherwise 60;
@@ -3166,6 +3181,7 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
             queue_origin=queue_origin,
             edge_secret=edge_secret,
             idle_poll_max_seconds=idle_max,
+            refusal_backoff_max_seconds=ceiling_from_env(env),
             meshctrl_js=need("ORACLE_MESH_MESHCTRL_JS"),
             login_user=need("ORACLE_MESH_LOGIN_USER"),
             password_provider=password_provider,
