@@ -122,7 +122,7 @@ const fs = require("fs"), vm = require("vm");
 const source = fs.readFileSync(process.argv[2], "utf8");
 const markdownSource = fs.readFileSync(process.argv[3], "utf8");
 const scenario = JSON.parse(process.env.SCENARIO || "{}");
-const calls = [], copies = [];
+const calls = [], copies = [], downloads = [], anchors = [];
 let authState = scenario.signedOut ? { authenticated: false }
   : (scenario.auth === undefined ? { authenticated: true } : scenario.auth);
 
@@ -138,6 +138,7 @@ function El(tag) {
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
     appendChild(n) { this.children.push(n); n.parentElement = this; return n; },
     replaceChildren(...ns) { this.children.length = 0; ns.forEach((n) => this.appendChild(n)); },
+    remove() { if (this.parentElement) { const sibs = this.parentElement.children; const i = sibs.indexOf(this); if (i >= 0) sibs.splice(i, 1); } },
     focus() { this.focused = true; },
     click() { if (this.listeners.click) this.listeners.click({ target: this }); },
     querySelector(sel) { return find(this, sel); },
@@ -175,7 +176,8 @@ const byId = { loginButton, clawNavButton: clawNav, clawQuoteCard: clawCard };
 const document = {
   readyState: "complete",
   documentElement: { lang: scenario.lang || "ko" },
-  createElement: (tag) => { createdTags.push(String(tag).toLowerCase()); return El(tag); },
+  body: El("body"),
+  createElement: (tag) => { createdTags.push(String(tag).toLowerCase()); const node = El(tag); if (String(tag).toLowerCase() === "a") anchors.push(node); return node; },
   createTextNode: (value) => { const node = El("#text"); node.textContent = String(value); return node; },
   getElementById: (id) => byId[id] || null,
   addEventListener: () => {},
@@ -220,7 +222,8 @@ const windowObj = {
   PadiemAuthSession: { get: () => authState },
   PadiemAnswerCopy: { copyText: (value) => { copies.push(value); return Promise.resolve(true); } },
 };
-const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent };
+class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ""; } }
+const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent, Blob: FakeBlob, URL: { createObjectURL: (blob) => { downloads.push(blob); return "blob:fake-1"; }, revokeObjectURL: () => {} } };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(markdownSource, sandbox, { filename: "util-tools-markdown.js" });
@@ -312,6 +315,17 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   check("copy_keeps_bullets", copied.indexOf("• ") >= 0);
   check("copy_feedback", /복사됨|Copied/.test(text(host)));
 
+  const downloadBtn = find(host, "[data-util-download]");
+  check("download_button_present", Boolean(downloadBtn));
+  check("download_enabled_with_result", Boolean(downloadBtn) && downloadBtn.disabled === false);
+  if (downloadBtn) downloadBtn.click();
+  await tick();
+  const blobText = downloads.length ? downloads[0].parts.join("") : "";
+  check("download_one_file", downloads.length === 1 && anchors.length === 1);
+  check("download_filename_by_action", anchors.length === 1 && anchors[0].download === "발주서 초안.txt");
+  check("download_plain_no_markers", blobText.indexOf("##") < 0 && blobText.indexOf("**") < 0);
+  check("download_keeps_bullets", blobText.indexOf("• ") >= 0);
+
   find(host, "[data-util-regenerate]").click();
   await tick();
   check("regenerate_requests_again", requests.length === 2);
@@ -360,6 +374,8 @@ def test_behaviour_quote_preview_copy_regenerate_and_claw_secondary() -> None:
         "sends_sender_hint", "result_visible", "result_title", "md_heading", "md_list",
         "md_no_markers_on_screen", "md_script_not_inserted", "copy_uses_the_shared_module",
         "copy_plain_no_markers", "copy_keeps_bullets", "copy_feedback",
+        "download_button_present", "download_enabled_with_result", "download_one_file",
+        "download_filename_by_action", "download_plain_no_markers", "download_keeps_bullets",
         "regenerate_requests_again", "claw_secondary_navigates",
     ))
 
