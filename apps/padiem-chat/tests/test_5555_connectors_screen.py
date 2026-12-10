@@ -23,16 +23,17 @@ bring the old shape back:
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from _support.connectors_screen import (
     capability_nav_css,
     connector_management_js,
     connection_state_js,
     device_manager_js,
+    glass_panel_layout_css,
     home_choices_js,
     index_html,
     locale_source,
+    standalone_views_css,
 )
 
 HTML = index_html()
@@ -226,9 +227,8 @@ def test_connectors_top_spacing_comes_from_the_shared_frame_token():
     # connectors-only top offset. The view takes the shared six-panel
     # page padding, and no stylesheet gives .connectors-view its own
     # top padding or margin.
-    static = Path(__file__).resolve().parents[1] / "static"
-    glass = (static / "padiem-glass-panel-layout.css").read_text(encoding="utf-8")
-    standalone = (static / "standalone-views.css").read_text(encoding="utf-8")
+    glass = glass_panel_layout_css()
+    standalone = standalone_views_css()
     assert "--padiem-six-panel-page-padding:" in glass
     assert re.search(
         r":is\([^)]*\.connectors-view[^)]*\)\s*\{[^}]*padding:\s*var\(--padiem-six-panel-page-padding\)",

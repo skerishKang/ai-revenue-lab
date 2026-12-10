@@ -38,3 +38,11 @@ def connection_state_js() -> str:
 
 def device_manager_js() -> str:
     return (_STATIC / "claw-device-manager.js").read_text(encoding="utf-8")
+
+
+def glass_panel_layout_css() -> str:
+    return (_STATIC / "padiem-glass-panel-layout.css").read_text(encoding="utf-8")
+
+
+def standalone_views_css() -> str:
+    return (_STATIC / "standalone-views.css").read_text(encoding="utf-8")
