@@ -138,7 +138,7 @@ class MultimodalExecutionRuntime(ExecutionRuntime):
             )
 
         try:
-            system_instruction = _compose_system_instruction(request)  # type: ignore[arg-type]
+            system_instruction = _compose_system_instruction(request, self._wall_clock)  # type: ignore[arg-type]
             model, temperature, routing = _normalize_model_policy(request.agent)
             _reject_multimodal_native_parameters(request.agent)
             messages = request.messages
@@ -244,7 +244,7 @@ class MultimodalStreamingExecutionRuntime(StreamingExecutionRuntime):
         trace_id = request.trace_id or f"run_{uuid.uuid4().hex[:24]}"
 
         try:
-            system_instruction = _compose_system_instruction(request)
+            system_instruction = _compose_system_instruction(request, self._wall_clock)
             model, temperature, routing = _normalize_model_policy(request.agent)
             # Same refusal as the non-streaming image lane above.
             _reject_multimodal_native_parameters(request.agent)

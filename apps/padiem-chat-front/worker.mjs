@@ -2,10 +2,13 @@
  * padiem-chat-front — the #5573 stage-4 front door for chat.padiem.net.
  *
  * Pure proxy: the request body, response body, streaming (SSE) and WebSocket
- * upgrade all pass through untouched. No body reads, no JSON/HTML rewriting, no
- * crypto — the 10 ms free-plan CPU budget is spent on URL/header assembly and
- * one fetch. A response is returned as the exact object fetch produced, which
- * is what keeps Set-Cookie (multiple) and 101 upgrades intact.
+ * upgrade pass through untouched, JSON/HTML rewriting never happens, and
+ * there is no crypto here — the 10 ms free-plan CPU budget is spent on
+ * URL/header assembly and one fetch. The one bounded exception is the
+ * refused-connection replay below, which buffers only an eligible small
+ * write body (at most 64KiB) so it can be re-sent byte-identical. A response
+ * is returned as the exact object fetch produced, which is what keeps
+ * Set-Cookie (multiple) and 101 upgrades intact.
  *
  * Fallback (stage 4, request-scoped with a SHORT health cache):
  *   read (GET/HEAD/OPTIONS)  com2 health failure/connection refusal → FALLBACK_MODE:
@@ -15,6 +18,17 @@
  *                              COM2_CANONICAL != "writes": same fallback rules
  *                              COM2_CANONICAL  == "writes": 503 maintenance,
  *                              NEVER the Python Worker (data must not split).
+ *
+ * Refused-connection retry (#9705 stage 3, owner decision 2026-12-11):
+ *   a connection-refused failure means the request never reached COM2, so an
+ *   eligible request is re-sent after 0.5s, 1s, then 2s waits inside one 35s
+ *   budget measured from the first attempt. Eligible means GET/HEAD, or a
+ *   small-bodied POST/PUT/PATCH outside the excluded classes (answer
+ *   generation, app AI, book-AI records, account deletion, uploads, MCP,
+ *   auth and voice writes, OAuth writes, DELETE/OPTIONS, streaming). A
+ *   response of any status, a timeout and any other transport failure are
+ *   never re-sent. Inside the budget the origin is not marked unhealthy;
+ *   when the budget runs out the fallback rules above apply unchanged.
  *
  * Redirects are forwarded with redirect:"manual" so a Google/OAuth 302 reaches
  * the browser instead of being followed inside the Worker.
@@ -122,6 +136,13 @@ const DEFAULT_AUTH_WRITE_TIMEOUT_MS = 30000;
 // write, these two writes get their own allowance; every other write keeps
 // the generic window.
 const DEFAULT_VOICE_STT_WRITE_TIMEOUT_MS = 30000;
+// #9705 refused-connection retry budget: 35s from the first attempt covers the
+// worst restart stop (28.6s) plus start-ready time; the waits between attempts
+// are 0.5s, 1s, then 2s. A small write is buffered (and so replayable) only up
+// to 64KiB; larger bodies stream once and are never re-sent.
+const REFUSED_RETRY_BUDGET_MS = 35000; // tier-limit-keep: 3 restart-gap wait budget fixed by owner decision #9705
+const REFUSED_RETRY_DELAYS_MS = [500, 1000, 2000];
+const REFUSED_RETRY_SMALL_BODY_BYTES = 65536; // tier-limit-keep: 3 replay buffer bound for refused-connection retries
 const TIMED_OUT = Symbol("timed_out");
 const CONNECTION_REFUSED = Symbol("connection_refused");
 const TRANSPORT_FAILED = Symbol("transport_failed");
@@ -169,6 +190,52 @@ function connectionRefused(error) {
     /\b(?:ECONNREFUSED|connect(?:ion)? (?:failed|refused))\b/i.test(String(error?.message || ""));
 }
 
+async function readSmallBody(request) {
+  // Buffer a clone of the body for an identical replay after a refused
+  // connection. Returns null when the body is larger than the replay bound
+  // or cannot be cloned/read, meaning: stream it once, never re-send it.
+  // The original body is left untouched either way.
+  try {
+    if (!request.body) return new Uint8Array(0);
+
+    const declared = Number.parseInt(request.headers.get("content-length") || "", 10);
+    if (Number.isFinite(declared) && declared > REFUSED_RETRY_SMALL_BODY_BYTES) return null;
+
+    const reader = request.clone().body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      total += value.length;
+      if (total > REFUSED_RETRY_SMALL_BODY_BYTES) {
+        // Too large to replay: drain the clone, discarding, so the original
+        // stream stays readable for the single forward below. The clone
+        // reader is deliberately not cancelled here: with the other tee
+        // branch unread, that cancel may never settle.
+        chunks.length = 0;
+        for (;;) {
+          const rest = await reader.read();
+          if (rest.done) break;
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+
+    const buffered = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      buffered.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return buffered;
+  } catch {
+    return null;
+  }
+}
+
 function requestFailure(request, status, code, requestId) {
   // A browser that navigated here must not be shown the JSON body it cannot
   // read as a page; a machine call keeps the JSON it parses.
@@ -202,7 +269,7 @@ function originEnv(env) {
   return origin;
 }
 
-export function createFront({ fetchImpl = (...args) => fetch(...args), now = () => Date.now(), sign = signedRequestHeaders } = {}) {
+export function createFront({ fetchImpl = (...args) => fetch(...args), now = () => Date.now(), sign = signedRequestHeaders, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   // origin -> timestamp of the last upstream failure (short, request-scoped use)
   const unhealthySince = new Map();
 
@@ -232,41 +299,72 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
     });
   }
 
-  async function forward(request, target, env, timeoutMs, { requestId = null, answerBudgetMs = null } = {}) {
-    let headers;
-    try {
-      headers = await sign(request, env.PADIEM_COM2_EDGE_SECRET);
-    } catch {
-      // A local signing/configuration error is not evidence that COM2 is down.
-      return SIGNING_FAILED;
+  async function forward(request, target, env, timeoutMs, { requestId = null, answerBudgetMs = null, retryable = false } = {}) {
+    // A refused connection never delivered the request, so an eligible small
+    // write can be replayed byte-identical from the buffered clone. Buffering
+    // happens here, before the first attempt, because a body stream can be
+    // consumed only once. GET/HEAD carry no body to buffer. When buffering
+    // declines, the write streams once exactly as before and is not retried.
+    const startedAt = now();
+    let replayBody = null;
+    let canRetry = retryable;
+    if (canRetry && request.method !== "GET" && request.method !== "HEAD") {
+      replayBody = await readSmallBody(request);
+      if (replayBody === null) canRetry = false;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      headers.delete("host");
-      headers.set("x-forwarded-host", new URL(request.url).host);
-      headers.set("x-forwarded-proto", "https");
-      if (requestId) headers.set("x-request-id", requestId);
-      if (answerBudgetMs) headers.set("x-padiem-answer-budget-ms", String(answerBudgetMs));
-      const ip = request.headers.get("cf-connecting-ip");
-      if (ip) {
-        const prior = request.headers.get("x-forwarded-for");
-        headers.set("x-forwarded-for", prior ? `${prior}, ${ip}` : ip);
-        headers.set("x-real-ip", ip);
+
+    let retryIndex = 0;
+    for (;;) {
+      let headers;
+      try {
+        headers = await sign(request, env.PADIEM_COM2_EDGE_SECRET);
+      } catch {
+        // A local signing/configuration error is not evidence that COM2 is down.
+        return SIGNING_FAILED;
       }
-      const init = { method: request.method, headers, redirect: "manual", signal: controller.signal };
-      if (request.method !== "GET" && request.method !== "HEAD") {
-        init.body = request.body;
-        init.duplex = "half";
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        headers.delete("host");
+        headers.set("x-forwarded-host", new URL(request.url).host);
+        headers.set("x-forwarded-proto", "https");
+        if (requestId) headers.set("x-request-id", requestId);
+        if (answerBudgetMs) headers.set("x-padiem-answer-budget-ms", String(answerBudgetMs));
+        const ip = request.headers.get("cf-connecting-ip");
+        if (ip) {
+          const prior = request.headers.get("x-forwarded-for");
+          headers.set("x-forwarded-for", prior ? `${prior}, ${ip}` : ip);
+          headers.set("x-real-ip", ip);
+        }
+        const init = { method: request.method, headers, redirect: "manual", signal: controller.signal };
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          if (replayBody !== null) {
+            init.body = replayBody;
+          } else {
+            init.body = request.body;
+          }
+          init.duplex = "half";
+        }
+        const response = await fetchImpl(new Request(target.toString(), init));
+        // Headers are in: the stream may outlive any deadline (SSE); never abort it.
+        clearTimeout(timer);
+        return response;
+      } catch (error) {
+        clearTimeout(timer);
+        if (controller.signal.aborted) return TIMED_OUT;
+        if (!connectionRefused(error)) return TRANSPORT_FAILED;
+        if (!canRetry) return CONNECTION_REFUSED;
+
+        // A refused attempt waits out the restart inside the fixed budget.
+        // No attempt is scheduled past 35s from the first attempt, and no
+        // failure is recorded here: the caller marks the origin only when
+        // this final refusal comes back.
+        const delay = REFUSED_RETRY_DELAYS_MS[Math.min(retryIndex, REFUSED_RETRY_DELAYS_MS.length - 1)];
+        if (now() - startedAt + delay > REFUSED_RETRY_BUDGET_MS) return CONNECTION_REFUSED;
+        retryIndex += 1;
+        await sleep(delay);
+        if (now() - startedAt > REFUSED_RETRY_BUDGET_MS) return CONNECTION_REFUSED;
       }
-      const response = await fetchImpl(new Request(target.toString(), init));
-      // Headers are in: the stream may outlive any deadline (SSE); never abort it.
-      clearTimeout(timer);
-      return response;
-    } catch (error) {
-      clearTimeout(timer);
-      if (controller.signal.aborted) return TIMED_OUT;
-      return connectionRefused(error) ? CONNECTION_REFUSED : TRANSPORT_FAILED;
     }
   }
 
@@ -351,6 +449,8 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
       (url.pathname === "/api/voice/live-token" || url.pathname === "/api/voice/transcribe");
     const tusWrite = (request.method === "PATCH" || request.method === "POST") &&
       /^\/api\/projects\/[^/]+\/files\/tus(?:\/|$)/.test(url.pathname);
+    const uploadWrite = tusWrite ||
+      /multipart\/form-data/i.test(request.headers.get("content-type") || "");
     const upstreamTimeout = numeric(env.UPSTREAM_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
     const healthProbe = url.pathname === "/health" && (request.method === "GET" || request.method === "HEAD");
     const streaming = /text\/event-stream/i.test(request.headers.get("accept") || "") ||
@@ -382,10 +482,21 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
     // 답변 시간 예산: Chat derives the remaining Engine budget from this value. Only an
     // answer request carries it; ordinary writes keep their existing wire shape.
     const answerBudgetMs = answerRequest ? timeoutMs : null;
+    // #9705 stage 3: only a refused connection (the request never reached
+    // COM2) may be re-sent, and only for the classes below. Answer
+    // generation, app AI, book-AI records, account deletion, uploads (tus
+    // and multipart), MCP tool calls, auth/voice/OAuth writes, DELETE,
+    // OPTIONS and streaming stay single-shot; GET/HEAD and small-bodied
+    // POST/PUT/PATCH outside those classes may wait out a restart.
+    const refusedRetryable = !streaming && !answerRequest && !appsAI && !bookAIRecords &&
+      !accountDelete && !uploadWrite && !authWrite && !voiceSttWrite && !mcpRequest &&
+      !(oauthRequest && isWrite) &&
+      (request.method === "GET" || request.method === "HEAD" ||
+        request.method === "POST" || request.method === "PUT" || request.method === "PATCH");
 
     if (isWrite) {
       const started = now();
-      const response = await forward(request, target, env, timeoutMs, { requestId, answerBudgetMs });
+      const response = await forward(request, target, env, timeoutMs, { requestId, answerBudgetMs, retryable: refusedRetryable });
       if (answerRequest) {
         // One line per answer request: path, status, time to first byte, total time.
         // Never the body, never cookies, never identity.
@@ -423,7 +534,7 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
 
     const healthTtlMs = numeric(env.HEALTH_TTL_MS, DEFAULT_HEALTH_TTL_MS);
     if (healthy(origin.toString(), healthTtlMs)) {
-      const response = await forward(request, target, env, timeoutMs, { requestId });
+      const response = await forward(request, target, env, timeoutMs, { requestId, retryable: refusedRetryable });
       if (response === SIGNING_FAILED) return maintenanceResponse("read_fallback_static", requestId);
       if (healthProbe) {
         if (response !== TIMED_OUT && response !== CONNECTION_REFUSED &&

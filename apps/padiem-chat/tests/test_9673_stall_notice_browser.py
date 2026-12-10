@@ -100,7 +100,8 @@ def live(monkeypatch):
         "project_id TEXT, title TEXT, product_scope TEXT NOT NULL DEFAULT 'b62-chat', created_at TEXT, updated_at TEXT, "
         "deleted_at TEXT);"
         "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, "
-        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT);"
+        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT, "
+        "status TEXT NOT NULL DEFAULT 'complete');"
     )
     provider = ScriptedProvider()
     app = create_app(Settings(runtime_mode="mock"))
@@ -295,7 +296,7 @@ def test_delay_notice_before_the_first_character_is_unchanged(live, session):
     session.wait_for_text(STALL_NOTICE)
 
 
-def test_leaving_mid_answer_keeps_the_question_as_a_failed_turn(live, session):
+def test_leaving_mid_answer_saves_the_received_part_as_partial(live, session):
     live.provider.plan = ["부분", HOLD]
     session.open_and_send()
     session.wait_for_text("부분")
@@ -311,11 +312,12 @@ def test_leaving_mid_answer_keeps_the_question_as_a_failed_turn(live, session):
         if len(rows) >= 2:
             break
         time.sleep(0.1)
-    assert rows == [("user", USER_TEXT), ("assistant", INTERRUPTED_COPY)]
+    assert rows == [("user", USER_TEXT), ("assistant", "부분")]
+    assert live.db.execute("SELECT status FROM messages WHERE role='assistant'").fetchone()[0] == "partial"
 
     conversation_id = live.db.execute("SELECT id FROM conversations").fetchone()["id"]
     with urllib.request.urlopen(f"{live.base}/api/conversations/{conversation_id}", timeout=10) as reply:
         detail = json.load(reply)["conversation"]
     assert detail["messages"][-1] == {
-        "role": "assistant", "content": INTERRUPTED_COPY, "failed": True, "error_code": "interrupted",
+        "role": "assistant", "content": "부분", "status": "partial", "partial": True,
     }

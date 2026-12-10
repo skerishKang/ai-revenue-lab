@@ -2,6 +2,11 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const THEMES = ["light", "dark", "cinematic", "padiem-home", "padiem-glass"];
+  const asked = new URLSearchParams(location.search).get("theme");
+  if (THEMES.includes(asked)) {
+    document.documentElement.setAttribute("data-theme", asked);
+  }
   const B66_ADMIN_ORIGIN = String(
     (window.PADIEM_ADMIN_CONFIG || {}).b66AdminOrigin || ""
   ).replace(/\/+$/, "");
@@ -106,7 +111,7 @@
         : {};
       const role = typeof data.role === "string" ? data.role : null;
       const b66 = capabilities.b66_platform_admin === true || capabilities.b66_customer_admin === true;
-      $("roleBadge").textContent = role ? ROLE_LABELS[role] || role : b66 ? "B66 관리자" : "관리자 아님";
+      // #9555 PR-1: 권한 표시는 왼쪽 메뉴 아래 한 곳(roleCaption)만 남긴다.
       $("roleCaption").textContent = role ? ROLE_LABELS[role] || role : b66 ? "B66 관리자" : "관리자 권한 없음";
       if (data.authenticated !== true || !allowedFor(product, capabilities)) {
         $("gatePanel").hidden = false;

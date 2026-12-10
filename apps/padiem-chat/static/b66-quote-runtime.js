@@ -308,7 +308,19 @@
     // not-ready answer is final here: retrying it would be the duplicate this
     // reuse exists to remove. The direct read stays for a page where the flow
     // module is absent.
-    const flow = window.PadiemPcConnectFlow;
+    let flow = window.PadiemPcConnectFlow;
+    if (!flow && document.readyState === "loading") {
+      // The connect flow exposes itself at DOMContentLoaded, after this
+      // module's script. When the auth answer arrives while the page is
+      // still parsing (the #9565 early read), the flow has not opened yet:
+      // wait for it instead of sending a second, direct pairings read here.
+      // The tick after DOMContentLoaded lets the flow's own boot listener
+      // (registered later than this wait) run first. A page without the
+      // flow module still falls through to the direct read below.
+      await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      flow = window.PadiemPcConnectFlow;
+    }
     const sharedRead = flow && (typeof flow.read === "function" ? flow.read : flow.refresh);
     if (flow && typeof sharedRead === "function" && typeof flow.current === "function") {
       try {
