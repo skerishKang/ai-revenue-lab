@@ -14,7 +14,7 @@ import io
 import os
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 WATCH_DIR = HERE.parent / "connector-watch"
@@ -156,6 +156,111 @@ class TestChatHealthLoopbackWarning(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 module.run(health_url="http://127.0.0.1:8798/health")
             self.assertNotIn("HOST_WATCH_WARN", out.getvalue())
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 0
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class TestChatHealthRecheck(unittest.TestCase):
+    def setUp(self):
+        self.module = _load()
+
+    def test_first_answer_is_read_once(self):
+        module = self.module
+        clock = _FakeClock()
+        calls = []
+
+        def reader(url):
+            calls.append(url)
+            return 200
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = module.read_chat_health(
+                "http://127.0.0.1:8798/health", reader=reader, sleep=clock.sleep)
+        self.assertEqual(result, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(clock.sleeps, [])
+        self.assertNotIn("recheck_ok", out.getvalue())
+
+    def test_first_none_second_ok_rechecks_and_records(self):
+        module = self.module
+        clock = _FakeClock()
+        answers = iter([None, 200])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = module.read_chat_health(
+                "http://127.0.0.1:8798/health",
+                reader=lambda url: next(answers), sleep=clock.sleep)
+        self.assertEqual(result, 200)
+        self.assertEqual(module.health_verdict(result), ("ok", "chat_health_200"))
+        self.assertEqual(clock.sleeps, [20])
+        self.assertIn("recheck_ok", out.getvalue())
+
+    def test_both_none_keeps_the_existing_judgement(self):
+        module = self.module
+        clock = _FakeClock()
+        answers = iter([None, None])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = module.read_chat_health(
+                "http://127.0.0.1:8798/health",
+                reader=lambda url: next(answers), sleep=clock.sleep)
+        self.assertIsNone(result)
+        self.assertEqual(module.health_verdict(result), ("unknown", "chat_health_none"))
+        self.assertEqual(clock.sleeps, [20])
+        self.assertNotIn("recheck_ok", out.getvalue())
+
+    def test_second_error_status_keeps_the_existing_judgement(self):
+        module = self.module
+        clock = _FakeClock()
+        answers = iter([None, 500])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = module.read_chat_health(
+                "http://127.0.0.1:8798/health",
+                reader=lambda url: next(answers), sleep=clock.sleep)
+        self.assertEqual(result, 500)
+        self.assertEqual(module.health_verdict(result), ("stall", "chat_health_500"))
+        self.assertNotIn("recheck_ok", out.getvalue())
+
+    def _run_with_chat_answers(self, answers):
+        module = self.module
+        clock = _FakeClock()
+        notify = Mock(return_value="sent")
+        with patch.object(module, "read_properties",
+                          return_value={"ActiveState": "active", "NRestarts": 0,
+                                        "ExecMainStatus": 0}),                 patch.object(module, "read_journal",
+                             return_value="line_blocked_total=1 line_cleared_total=1"),                 patch.object(module, "read_health", side_effect=list(answers)) as reads,                 patch.object(module.time, "sleep", clock.sleep),                 patch.object(module, "_notify", notify),                 patch.object(module, "_previous",
+                             return_value={"state": "ok", "restarts": 0}),                 patch.object(module, "_remember", return_value=None):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                module.run(health_url="http://127.0.0.1:8798/health")
+        return out.getvalue(), reads, notify, clock
+
+    def test_run_rechecks_after_no_answer_and_stays_ok_without_notify(self):
+        text, reads, notify, clock = self._run_with_chat_answers([None, 200])
+        self.assertIn("HOST_WATCH=ok", text)
+        self.assertIn("HOST_WATCH_CHECK chat=ok", text)
+        self.assertIn("recheck_ok", text)
+        self.assertEqual(reads.call_count, 2)
+        self.assertEqual(clock.sleeps, [20])
+        notify.assert_not_called()
+
+    def test_run_with_two_no_answers_judges_as_before(self):
+        text, reads, notify, clock = self._run_with_chat_answers([None, None])
+        self.assertIn("HOST_WATCH=unknown", text)
+        self.assertIn("HOST_WATCH_CHECK chat=unknown reason=chat_health_none", text)
+        self.assertNotIn("recheck_ok", text)
+        self.assertEqual(reads.call_count, 2)
+        notify.assert_called_once()
 
 
 if __name__ == "__main__":

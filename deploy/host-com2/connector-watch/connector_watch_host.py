@@ -35,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,6 +66,7 @@ except Exception:  # pragma: no cover
 STATE_DIR = Path(os.environ.get("CONNECTOR_WATCH_STATE_DIR", "/var/lib/padiem-connector-watch"))
 JOURNAL_MINUTES = int(os.environ.get("CONNECTOR_WATCH_JOURNAL_MINUTES", "90"))
 REQUEST_TIMEOUT_SECONDS = 20
+CHAT_HEALTH_RECHECK_SECONDS = 20  # tier-limit-keep: 3 one re-read past a short restart gap, chat health only
 UNKNOWN_RENOTIFY_STREAK = 6  # tier-limit-keep: 3 six ten-minute runs make the one-hour unknown bound
 UNKNOWN_RENOTIFY_INTERVAL_SECONDS = 21600  # tier-limit-keep: 3 six hours between unknown reminders, no alert flood
 #: The same Resend request the Chat worker sends, kept local: this script is installed
@@ -401,6 +403,28 @@ def read_health(url: str) -> int | None:
         return None
 
 
+def read_chat_health(url: str = CHAT_HEALTH_URL, *, reader=None, sleep=None,
+                     recheck_seconds: int = CHAT_HEALTH_RECHECK_SECONDS) -> int | None:
+    """Chat only: a no-answer is re-read once after the gap.
+
+    A deployment restart answers nothing for a few tens of seconds;
+    reading once more past that gap keeps the window from being judged
+    as an outage. A second answer of 200 is recorded with one
+    recheck_ok line; any other second result is judged exactly as a
+    single read would be. Other reads keep the single read.
+    """
+    read = reader or read_health
+    sleep = sleep or time.sleep
+    first = read(url)
+    if first is not None:
+        return first
+    sleep(recheck_seconds)
+    second = read(url)
+    if second == 200:
+        print("HOST_WATCH_RECHECK=recheck_ok")
+    return second
+
+
 def _previous() -> dict[str, Any] | None:
     try:
         return json.loads((STATE_DIR / "last-state.json").read_text(encoding="utf-8"))
@@ -585,7 +609,7 @@ def run(*, unit: str = EXECUTOR_UNIT, journal_minutes: int = JOURNAL_MINUTES,
         "process": process_verdict(props),
         "restart": restart_verdict(props, previous),
         "counters": counters_verdict(counters, idle_seen=idle_seen),
-        "chat": health_verdict(read_health(health_url)),
+        "chat": health_verdict(read_chat_health(health_url)),
     }
     if QUEUE_BACKEND == "com2":
         checks.update(queue_checks())
