@@ -28,7 +28,10 @@ CONNECTOR_SHEET = "connector-pages.css"
 # #9564: the open-state caret rule moved to sidebar-section-controls.css (the
 # shared .sidebar-disclosure-icon rotation), so this sheet drops that one
 # selector; every remaining selector is unchanged and gains no strength.
-SELECTOR_SHA256 = "9bd184f978877cb4729cd3530fd32c615ed22997611f479d05b0c083b5dd4abc"
+# #9658: the start-screen hide rule drops #clawApprovedMemory (saved memory
+# lives in Settings now and must stay reachable from the Claw state); the
+# remaining selector gains no strength.
+SELECTOR_SHA256 = "e9aeaa1b32f02b2dafc80f30ebbc6ea4460b9c6517c2ccecbbf3e82e029eeca6"
 
 PREFIX = '.app-shell[data-state="claw"] .claw-workspace[data-view="general"] ~ .conversation'
 CARD = f"{PREFIX} .claw-home-card"

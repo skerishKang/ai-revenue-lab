@@ -61,21 +61,23 @@ const start = app.indexOf("  const CLAW_BOUNDED_REFUSAL_COPY");
 const end = app.indexOf("\n  function revealErrorState(", start);
 assert(start >= 0 && end > start, "source locator");
 let replays = 0;
-let historyOpens = 0;
-const history = { hidden: false, scrollIntoView() {}, querySelector: () => ({ focus() {} }) };
+// #9658: the run-history action navigates to the Library (filesNavButton),
+// where the history section lives now -- it no longer opens the Claw view.
+let libraryOpens = 0;
+const filesNavButton = { click() { libraryOpens += 1; } };
 const context = {
   Object,
   window: { PadiemClawRecoveryTruth: { copy: (state) => "recovery:" + state } },
   document: {
     documentElement: { lang: "ko" },
     createElement: element,
-    getElementById: (id) => (id === "clawRunHistory" ? history : null),
+    getElementById: (id) => (id === "filesNavButton" ? filesNavButton : null),
   },
   uiT: (key) => key,
   // B7 (12차, core 등록부): sliced failure helpers reach copy through it.
   coreModule: () => ({ uiT: (key) => key }),
   authState: { authenticated: true },
-  navModuleInstance: { openClawWorkspace() { historyOpens += 1; } },
+  navModuleInstance: { openClawWorkspace() { throw new Error("history action must not open the Claw workspace"); } },
   conversationState: { setConversationId() {} },
   projectModule: { renderProjectState() {} },
   requestAnswer: async () => { replays += 1; return false; },
@@ -119,7 +121,7 @@ assert(holdBox.children[1].textContent === "message", "bounded message rendered"
 assert(holdBox.children[2].textContent === "claw-general-model-unavailable-note", "HOLD hint");
 assert(!holdBox.children.some((x) => x.className === "retry-button"), "no one-click replay");
 holdBox.children[3].handlers.click();
-assert(historyOpens === 1 && replays === 0, "history action is GET-only, never a re-POST");
+assert(libraryOpens === 1 && replays === 0, "history action opens the Library, never a re-POST");
 
 const plainClaw = api.buildRetryBox(...args, true);
 assert(plainClaw.children[2].textContent === "claw-general-check-runs", "default hint preserved");

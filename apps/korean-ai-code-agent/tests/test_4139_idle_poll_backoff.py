@@ -173,10 +173,12 @@ class TestTheIdleWaitGrows(unittest.TestCase):
         self.assertTrue(all(g <= IDLE_POLL_BASE_SECONDS + 1 for g in clock.gaps[:8]),
                         "alternating skips keep the gaps at the base")
 
-    def test_a_channel_that_will_not_answer_is_the_operators_interval_not_a_backoff(self):
+    def test_a_channel_that_will_not_answer_starts_at_the_operators_interval_then_backs_off(self):
+        # #9705: this used to pin [5, 5] ("a refusal is a constant interval"). The first
+        # wait is still ORACLE_MESH_POLL_SECONDS; the next consecutive refusal doubles it.
         clock, executor = _run_loop(
             lambda _round: "refused" if _round in (1, 2) else ROUND_IDLE, stop_at=120.0)
-        self.assertEqual(clock.gaps[:2], [5, 5], "ORACLE_MESH_POLL_SECONDS governs refusals")
+        self.assertEqual(clock.gaps[:2], [5, 10], "the first refusal waits the operator's interval")
         self.assertEqual(clock.gaps[2], IDLE_POLL_BASE_SECONDS,
                          "the first empty answer after a refusal starts over at one second")
 

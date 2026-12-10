@@ -43,8 +43,9 @@ def serve_asset(route, path):
 
 
 class ClawStartFixture:
-    def __init__(self, execute_abort=False, authenticated=True):
+    def __init__(self, execute_abort=False, authenticated=True, stream_abort=False):
         self.execute_abort = execute_abort
+        self.stream_abort = stream_abort
         self.authenticated = authenticated
         self.memory_requests = 0
         self.sent = []
@@ -79,6 +80,8 @@ class ClawStartFixture:
                 "selection": {"tier": tier, "model": None, "basis": "basis-a",
                               "depth": None, "input_chars": None}})
         if path == "/api/chat/stream":
+            if self.stream_abort:
+                return route.abort()
             self.sent.append(route.request.post_data_json)
             return route.fulfill(content_type="text/event-stream", body=(
                 'event: meta\ndata: {"stream":true}\n\n'
@@ -248,6 +251,46 @@ def test_failure_hint_links_to_library_run_history():
         page.wait_for_function(
             "() => document.querySelector('.app-shell')?.dataset.state === 'library'", timeout=15000)
         expect(page.locator("#libraryView")).to_be_visible()
+
+
+def test_saved_memory_visible_in_settings_from_claw_state():
+    # Pair of the home-state settings check above: opening Settings while on
+    # the Claw start screen must still show the saved-memory section.
+    fixture = ClawStartFixture()
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        boot(page)
+        page.locator("#clawNavButton").click()
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'claw'", timeout=15000)
+        page.evaluate("document.getElementById('settingsButton').click()")
+        expect(page.locator("#settingsDialog")).to_be_visible(timeout=15000)
+        expect(page.locator("#clawApprovedMemory")).to_be_visible()
+        expect(page.locator("#clawApprovedList")).to_contain_text("선호도 메모")
+        capture(page, "settings-memory-from-claw-1440")
+
+
+def test_general_failure_history_button_opens_library():
+    fixture = ClawStartFixture(stream_abort=True)
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        page.route("**/*", fixture.route)
+        boot(page)
+        page.locator("#clawNavButton").click()
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'claw'", timeout=15000)
+        page.locator("#messageInput").fill("Claw에서 보낸 질문")
+        page.locator("#sendButton").click()
+        button = page.locator(".claw-check-runs-button")
+        expect(button).to_be_visible(timeout=15000)
+        button.click()
+        page.wait_for_function(
+            "() => document.querySelector('.app-shell')?.dataset.state === 'library'", timeout=15000)
+        expect(page.locator("#libraryView")).to_be_visible()
+        expect(page.locator("#clawRunHistory")).to_be_visible()
+        expect(page.locator("#clawRunHistoryList")).to_contain_text("견적서 작업")
+        capture(page, "general-failure-to-library-1440")
 
 
 def test_guest_saved_memory_stays_hidden_without_any_memory_request():

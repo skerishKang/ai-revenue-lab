@@ -303,8 +303,10 @@ class ConcurrentCadenceTests(unittest.TestCase):
         _worker_round(_IdleExecutor(), stop, idle=5, clock=lambda: 0.0)
         self.assertEqual(stop.waits[:7], [1, 2, 4, 8, 16, 32, 60])
 
-    def test_refusal_waits_the_operator_interval_and_resets(self):
+    def test_refusal_waits_the_operator_interval_first_then_backs_off(self):
+        # #9705: the first wait after a refusal is still the operator's interval; the
+        # constant 7, 7, 7 of #7994 became 7, then doubling up to the ceiling (15).
         from kagent.local_agent_mesh_concurrency import _worker_round
         stop = _RecordingStop(3)
         _worker_round(_IdleExecutor(refuse=True), stop, idle=7, clock=lambda: 0.0)
-        self.assertEqual(stop.waits, [7, 7, 7])
+        self.assertEqual(stop.waits, [7, 14, 15])

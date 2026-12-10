@@ -267,7 +267,8 @@ class WorkerSurvivesTests(unittest.TestCase):
         with contextlib.redirect_stderr(journal):
             _worker_round(executor, stop, idle=7, clock=lambda: 0.0)
         self.assertEqual(executor.calls, 3, "the worker stopped asking after a refusal")
-        self.assertEqual(stop.waits, [7, 7, 7])
+        # #9705: the first wait is the operator's interval, the rest double up to the ceiling.
+        self.assertEqual(stop.waits, [7, 14, 15])
         self.assertEqual(
             journal.getvalue().count(
                 "oracle-mesh-executor channel refusal: chat channel transport refused leg=queue"),
