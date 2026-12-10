@@ -238,14 +238,14 @@ class ConversationStore(StoreCore):
         if not conv:
             return None
         messages = await self._all(
-            "SELECT role, content, sequence_number, created_at FROM messages WHERE conversation_id=? ORDER BY sequence_number ASC",
+            "SELECT * FROM messages WHERE conversation_id=? ORDER BY sequence_number ASC",
             conversation_id,
         )
         return {
             "id": str(conv.get("id", "")), "title": str(conv.get("title", "")),
             "project_id": str(conv.get("project_id")) if conv.get("project_id") is not None else None,
             "created_at": str(conv.get("created_at", "")), "updated_at": str(conv.get("updated_at", "")),
-            "messages": [{"role": str(row.get("role", "")), "content": strip_pc_scope_marker(str(row.get("content", "")))} for row in messages if row.get("role") in {"user", "assistant"}],
+            "messages": [{"role": str(row.get("role", "")), "content": strip_pc_scope_marker(str(row.get("content", ""))), "status": str(row.get("status") or "complete")} for row in messages if row.get("role") in {"user", "assistant"}],
         }
 
     async def update_conversation(
