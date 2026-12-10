@@ -9,7 +9,9 @@ locale (no browser) and read the meta line of the rendered card:
 * each type the locale knows is shown with its label, in Korean and in English;
 * a type the locale does not know is shown as the stored code, never as a fallback sentence;
 * a card without a type shows an empty label, as before;
-* a page without the locale module shows the stored code.
+* a page without the locale module shows the stored code;
+* a fallback sentence in another language, from a lookup that does not know the key, never reaches
+  the card (the old check compared with one English sentence only).
 
 The Node process has a timeout.
 """
@@ -26,12 +28,12 @@ STATIC = Path(__file__).resolve().parents[1] / "static"
 NODE = shutil.which("node")
 CREATED = "2026-01-01T00:00:00Z"
 TYPES = ["customer_contact_candidate", "preference", "response_style", "work", "unknown_kind", None]
-FALLBACK_SENTENCE = "Unable to update this Claw status. Please try again."
+OTHER_FALLBACK = "상태를 바꾸지 못했습니다. 다시 시도해 주세요."
 
 SCRIPT = r'''
 const fs = require("fs");
 const vm = require("vm");
-const [staticDir, lang, typesJson] = process.argv.slice(1);
+const [staticDir, lang, typesJson, variant] = process.argv.slice(1);
 function makeElement(tag) {
   return {
     tagName: String(tag).toUpperCase(), className: "", textContent: "", dataset: {}, children: [],
@@ -54,7 +56,9 @@ if (lang !== "none") {
 load("chat-core-module.js");
 load("chat-memory-module.js");
 const core = sandbox.window.PadiemChatCoreModule.create({ clawFallbackCopy: {} });
-const memory = sandbox.window.PadiemChatMemoryModule.create({ uiT: core.uiT, clawT: core.clawT });
+// "other": a clawT whose fallback for an unknown key is a sentence in another language.
+const clawT = variant === "other" ? () => "상태를 바꾸지 못했습니다. 다시 시도해 주세요." : core.clawT;
+const memory = sandbox.window.PadiemChatMemoryModule.create({ uiT: core.uiT, clawT });
 const metas = JSON.parse(typesJson).map((type) => {
   const card = memory.renderApprovedMemoryCard({
     memory_id: "m1", memory_type: type, name: "name", note: "", status: "approved", created_at: "2026-01-01T00:00:00Z" });
@@ -64,9 +68,9 @@ process.stdout.write(JSON.stringify(metas));
 '''
 
 
-def _metas(lang: str) -> list[str]:
+def _metas(lang: str, variant: str = "") -> list[str]:
     result = subprocess.run(
-        [NODE, "-e", SCRIPT, str(STATIC), lang, json.dumps(TYPES)],
+        [NODE, "-e", SCRIPT, str(STATIC), lang, json.dumps(TYPES), variant],
         capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
     assert result.returncode == 0, result.stderr[-600:]
     return json.loads(result.stdout)
@@ -99,9 +103,7 @@ def test_no_shown_line_carries_the_fallback_sentence():
         assert not [line for line in _metas(lang) if "Unable to update" in line], lang
 
 
-def test_the_module_no_longer_compares_with_a_fallback_sentence_and_the_lookup_still_echoes_the_key():
-    assert FALLBACK_SENTENCE not in (STATIC / "chat-memory-module.js").read_text(encoding="utf-8")
-    # The card relies on this contract of the shipped lookup: a missing label answers with the key.
-    assert "labels[locale][key] || labels.ko[key] || key" in (STATIC / "locale.js").read_text(encoding="utf-8")
-    core = (STATIC / "chat-core-module.js").read_text(encoding="utf-8")
-    assert core[core.index("function uiT("):core.index("function idleNote(")].count("return key;") == 1
+def test_a_fallback_sentence_in_another_language_never_reaches_the_card():
+    for lang in ("ko", "en", "none"):
+        assert _metas(lang, "other") == _metas(lang), lang
+        assert not [line for line in _metas(lang, "other") if OTHER_FALLBACK in line], lang
