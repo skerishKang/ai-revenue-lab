@@ -28,8 +28,6 @@
 
 .rich-response-list li + li { margin-top: 5px; }
 
-.rich-response-list-text { margin: 2px 0 0; }
-
 .rich-response-quote {
   margin: 2px 0;
   padding: 9px 12px;
@@ -46,18 +44,15 @@
   border-top: 1px solid var(--rich-response-rule-edge);
 }
 
+/* #9672: 블록 배경은 화면 밝기를 따른다(표 카드·코드 머리 공통). */
 .rich-code-block,
 .rich-table-block {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--rich-response-block-edge);
   border-radius: var(--radius-sm);
+  background: var(--panel);
 }
-
-.rich-code-block { background: var(--pc-connect-surface); }
-
-/* #9672: 표 카드는 화면 밝기에 맞는 색으로 그린다. */
-.rich-table-block { background: var(--panel); }
 
 .rich-code-header,
 .rich-table-actions {

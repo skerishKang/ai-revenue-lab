@@ -279,7 +279,7 @@
       while (cursor < lines.length && lines[cursor].trim()
           && !isBlockStart(lines, cursor)) {
         const text = document.createElement("p");
-        text.className = "rich-response-list-text";
+        text.className = "rich-response-paragraph";
         appendInline(text, lines[cursor].trim());
         item.appendChild(text);
         cursor += 1;

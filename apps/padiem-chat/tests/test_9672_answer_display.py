@@ -120,7 +120,7 @@ def test_single_column_table_and_list_continuation_render_structurally():
               const content = document.querySelector('.assistant-content');
               const tables = content.querySelectorAll('.rich-table-block table');
               const first = tables[0];
-              const cont = content.querySelector('.rich-response-list li .rich-response-list-text');
+              const cont = content.querySelector('.rich-response-list li p');
               const list = content.querySelector('.rich-response-list');
               const firstPara = content.querySelector('p');
               return {
