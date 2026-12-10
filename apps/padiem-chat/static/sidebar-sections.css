@@ -97,6 +97,20 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection).is-collapse
   max-height: none;
 }
 
+/* 접힌 최근 대화: 아래 묶음이 제목 줄 바로 아래 붙는다.
+ * 펼친 구역은 목록이 위쪽 묶음의 남는 높이를 채우지만, 접으면 위쪽 묶음과
+ * trailing-space의 flex 성장이 제목 줄 아래 빈 공간으로 남는다.
+ * 접혔을 때만 두 성장을 거두고 아래 묶음의 auto 마진을 끈다. */
+html body .app-shell .sidebar:has(.sidebar-upper > #historySection.is-collapsed:not([hidden])) .sidebar-upper {
+  flex: 0 1 auto;
+}
+html body .app-shell .sidebar:has(.sidebar-upper > #historySection.is-collapsed:not([hidden])) .sidebar-trailing-space {
+  display: none;
+}
+html body .app-shell .sidebar:has(.sidebar-upper > #historySection.is-collapsed:not([hidden])) .sidebar-bottom {
+  margin-top: 0;
+}
+
 html body .app-shell .sidebar :is(#projectsSection, #historySection):not(.is-collapsed):not([hidden]) {
   flex: 0 0 auto;
   min-height: 0;

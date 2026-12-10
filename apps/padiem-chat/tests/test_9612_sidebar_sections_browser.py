@@ -342,6 +342,41 @@ class SidebarSections9612(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_folded_history_attaches_the_bottom_bundle(self):
+        # 접힌 최근 대화 아래에는 빈 여백이 남지 않는다: 아래 묶음은
+        # 제목 구역 바로 아래(사이드바 간격 12px)까지만 떨어지고,
+        # trailing-space는 접힘 동안 사라진다. 펼치면 원래대로 돌아온다.
+        for width, height in ((1440, 900), (390, 844)):
+            ctx, page, _seen = self.open(width, height)
+            try:
+                page.locator("#historyToggleButton").click()
+                page.wait_for_timeout(300)
+                geo = page.evaluate("""() => {
+                  const hist = document.getElementById('historySection');
+                  const bottom = document.querySelector('.sidebar-bottom');
+                  const trailing = document.querySelector('.sidebar-trailing-space');
+                  return {
+                    expanded: document.getElementById('historyToggleButton')
+                      .getAttribute('aria-expanded'),
+                    gap: Math.round(
+                      (bottom.getBoundingClientRect().top
+                       - hist.getBoundingClientRect().bottom) * 10) / 10,
+                    trailingDisplay: trailing ? getComputedStyle(trailing).display : null,
+                  };
+                }""")
+                self.assertEqual(geo["expanded"], "false", (width, geo))
+                self.assertLessEqual(geo["gap"], 12.5, (width, geo))
+                self.assertEqual(geo["trailingDisplay"], "none", (width, geo))
+                page.locator("#historyToggleButton").click()
+                page.wait_for_timeout(300)
+                restored = page.evaluate("""() => {
+                  const trailing = document.querySelector('.sidebar-trailing-space');
+                  return trailing ? getComputedStyle(trailing).display : null;
+                }""")
+                self.assertNotEqual(restored, "none", (width, restored))
+            finally:
+                ctx.close()
+
     def test_folded_history_sends_no_request_on_first_load(self):
         ctx, page, seen = self.open(history_memory=False)
         try:
