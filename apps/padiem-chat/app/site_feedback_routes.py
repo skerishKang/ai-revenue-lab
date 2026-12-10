@@ -24,6 +24,9 @@ from .view_only_privacy import view_only_masked
 SITE_ORIGINS = {
     'miraen-home': ('https://councillor-prototype-v2.pages.dev',),
     'bookai': ('https://bookai.padiem.net',),
+    # #9554: 의원 도구는 이 앱이 서빙하므로 같은 origin에서 접수한다.
+    # cgi·narabid는 다른 저장소라 위젯 설치 때 각 사이트 origin을 여기에 등록한다.
+    'council': ('https://chat.padiem.net',),
 }
 _SCREEN_PATHS = frozenset({
     '/', '/index.html', '/about.html', '/about', '/activity.html', '/activity',

@@ -199,21 +199,37 @@ say() { printf 'COM2_DEPLOY_%s\n' "$*"; }
 # install, start until ready) is read back from the journal instead of guessed. Whole
 # seconds, the same clock the readiness deadlines above use. The record never changes
 # a result: the status passes through, and a missing or failing logger is ignored.
-# deploy_chat and rollback_chat fill the two marks; every other service reports its
-# total only.
+# deploy_chat and rollback_chat fill the marks; every other service reports its total only.
+#   total           the whole step, including any preparation done beside the running unit
+#   prepare         work done BEFORE the stop (only when the step has such a part)
+#   down            from the stop until ready: the window the service was away
+#   stop            stop command plus waiting for the old process and its port to go
+#   install         what runs between the stop and the start (the link switch)
+#   start_to_ready  start command until the readiness ladder passes
+restart_prepared_at=''
 restart_stopped_at=''
 restart_installed_at=''
 logger_bin=${PADIEM_COM2_LOGGER:-logger}
+# What a deploy_* function returns when it failed before it touched the running service:
+# the loop must not roll back (a rollback stops the unit), and it ends the run as failed.
+deploy_untouched_rc=3
 timed_restart() {
-  local label=$1 began=$SECONDS status=0 ended line
+  local label=$1 began=$SECONDS status=0 ended line down_from
   shift
+  restart_prepared_at=''
   restart_stopped_at=''
   restart_installed_at=''
   "$@" || status=$?
   ended=$SECONDS
   line="RESTART_TIMING=$label total=$((ended - began))"
   if [[ -n $restart_stopped_at && -n $restart_installed_at ]]; then
-    line+=" stop=$((restart_stopped_at - began))"
+    down_from=$began
+    if [[ -n $restart_prepared_at ]]; then
+      down_from=$restart_prepared_at
+      line+=" prepare=$((restart_prepared_at - began))"
+    fi
+    line+=" down=$((ended - down_from))"
+    line+=" stop=$((restart_stopped_at - down_from))"
     line+=" install=$((restart_installed_at - restart_stopped_at))"
     line+=" start_to_ready=$((ended - restart_installed_at))"
   fi
@@ -751,6 +767,51 @@ assert_service_readable() {
   (( files == 0 && dirs == 0 ))
 }
 
+# #9705: compile the Chat runtime's bytecode into the mirror, once, here. The mirror is root
+# owned and the service may not write to it (ProtectSystem=strict), so without these files
+# every start compiled the app's modules from source again (a 56 s cold import is on record
+# above). Compiled by the interpreter the service runs, because bytecode carries that
+# interpreter's tag; checked-hash, so a file whose timestamp changed is still accepted when
+# its content matches (a timestamp pyc that goes stale is silently recompiled at every start
+# and can never be written back). The caller stays correct without it: any failure is a
+# warning and the service compiles as it always did.
+# $1 the mirror. Permissions follow the mirror's own rule: readable by every service.
+precompile_bytecode() {
+  local dir=$1 py=$chat_venv_python began=$SECONDS rel count status=0
+  local targets=()
+  if [[ ! -x $py ]]; then
+    say 'BYTECODE=SKIPPED reason=NO_CHAT_PYTHON'
+    return 0
+  fi
+  for rel in \
+    apps/padiem-chat/app \
+    packages/padiem-ai-core/padiem_ai_core \
+    packages/padiem-control-plane/padiem_control_plane \
+    packages/padiem-control-plane/com2_edge_proof.py \
+    packages/padiem-auth-verify/verify.py \
+    apps/korean-ai-code-agent/src/kagent \
+    apps/padiem-ai-engine/clients/python/padiem_ai_engine_client; do
+    [[ -e $dir/$rel ]] && targets+=("$dir/$rel")
+  done
+  if (( ${#targets[@]} == 0 )); then
+    say 'BYTECODE=SKIPPED reason=NO_TARGETS'
+    return 0
+  fi
+  "$py" -m compileall -q -j 0 --invalidation-mode checked-hash -- "${targets[@]}" \
+    >/dev/null 2>&1 || status=$?
+  find "$dir" -name __pycache__ -type d -exec chmod -R a+rX,u+w,go-w {} + 2>/dev/null || true
+  if [[ ${EUID} -eq 0 ]]; then
+    find "$dir" -name __pycache__ -type d -exec chown -R root:root {} + 2>/dev/null || true
+  fi
+  count=$(find "$dir" -name '*.pyc' | wc -l)
+  if (( status == 0 )); then
+    say "BYTECODE=COMPILED FILES=$((count + 0)) SECONDS=$((SECONDS - began))"
+  else
+    say "BYTECODE=PARTIAL FILES=$((count + 0)) COMPILE_STATUS=$status"
+  fi
+  return 0
+}
+
 stage_source() {
   # Mirror the target tree onto Linux storage. git archive reads objects, not
   # the working tree, so a 0600 checkout cannot poison the result.
@@ -759,6 +820,8 @@ stage_source() {
   if [[ -f "$target/$marker" && $(cat -- "$target/$marker") == "$resolved" ]]; then
     staged=$target
     say "SOURCE_STAGED=CACHED PATH=$target"
+    # A mirror staged before the bytecode step existed gets it now; one that has it keeps it.
+    precompile_bytecode "$target"
     return 0
   fi
   [[ ! -L $source_stage_dir ]] || fail STAGE_DIR_INVALID
@@ -776,6 +839,8 @@ stage_source() {
     rm -rf -- "$temp"
     fail STAGE_ARCHIVE_FAILED
   fi
+  # Before the permission pass below, so the bytecode gets the same ones.
+  precompile_bytecode "$temp"
   # The mirror is code only: readable by every service, writable by nobody else.
   chmod -R a+rX,u+w,go-w "$temp" || { rm -rf -- "$temp"; fail STAGE_CHMOD_FAILED; }
   if [[ ${EUID} -eq 0 ]]; then chown -R root:root "$temp" || true; fi
@@ -902,14 +967,31 @@ PY
   say "CHECKOUT=$ops_checkout"
 }
 
+# #9705: everything a Chat restart can do beside the running unit: the venv and hashed
+# requirements, the unit files, the proof that the service user can import the NEW tree
+# (through a candidate link set, so the live links are not touched) and the readability
+# check of that tree. None of it changes what the running process imports.
+prepare_chat() {
+  bash "$staged/deploy/host-com2/chat/install.sh" \
+    --prepare --source-root "$staged" || return 1
+  assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
+}
+
 deploy_chat() {
   local before_active=0
   if unit_running_or_restarting "$CHAT_UNIT"; then before_active=1; fi
+  # A failure here leaves the unit running exactly as it was: nothing is stopped, nothing
+  # is replaced, so there is nothing to roll back and the caller must not try.
+  if ! prepare_chat; then
+    say 'CHAT_PREPARE=FAILED SERVICE_UNTOUCHED=YES'
+    return "$deploy_untouched_rc"
+  fi
+  restart_prepared_at=$SECONDS
+  # The stop window is: stop, the link switch, start, readiness. Nothing else.
   with_service_stopped "$CHAT_UNIT" CHAT "$chat_port" || return 1
   restart_stopped_at=$SECONDS
   bash "$staged/deploy/host-com2/chat/install.sh" \
-    --apply --source-root "$staged" || return 1
-  assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
+    --switch --source-root "$staged" || return 1
   restart_installed_at=$SECONDS
   if (( before_active )); then
     "$systemctl_bin" start "$CHAT_UNIT" || return 1
@@ -2263,7 +2345,7 @@ run_deploy() {
   # mirror and its permissions must already be proven.
   verify_staged_source
 
-  local failed=0 ai_status=SKIP ai_code=none ai_output
+  local failed=0 ai_status=SKIP ai_code=none ai_output deploy_status=0 aborted_untouched=0
   declare -A was_active=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   for line in chat p01 b14 queue executor; do
     if (( ! wanted[$line] )); then continue; fi
@@ -2277,8 +2359,18 @@ run_deploy() {
     if [[ -z $maintenance_id && ( $line == chat || $line == queue || $line == executor ) ]]; then
       begin_deploy_maintenance
     fi
-    if timed_restart "$line" "deploy_$line"; then
+    deploy_status=0
+    timed_restart "$line" "deploy_$line" || deploy_status=$?
+    if (( deploy_status == 0 )); then
       result[$line]=PASS
+    elif (( deploy_status == deploy_untouched_rc )); then
+      # #9705: the service was never stopped, so there is nothing to roll back, and a
+      # rollback would stop the one thing that is still serving. End the run as failed
+      # before any other service is touched; the next run redeploys what did not land.
+      result[$line]=PREPARE_FAILED
+      failed=1
+      aborted_untouched=1
+      break
     elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
       failed=1
@@ -2287,6 +2379,11 @@ run_deploy() {
       failed=1
     fi
   done
+  if (( aborted_untouched )); then
+    for line in chat p01 b14 queue executor; do
+      if (( wanted[$line] )) && [[ ${result[$line]} == SKIP ]]; then result[$line]=NOT_ATTEMPTED; fi
+    done
+  fi
 
   tools_serialization=SKIP
   if (( ! failed )) && [[ ${result[chat]} == PASS ]] && [[ -x "$chat_venv_python" ]]; then
