@@ -51,11 +51,11 @@
     for (const row of body.channels || []) {
       const tr = document.createElement("tr");
       tr.append(
-        node("td", CHANNEL_LABELS[row.channel] || row.channel, "ops-alert-channel"),
+        node("td", CHANNEL_LABELS[row.channel] || row.channel, "ops-alert-channel col-name"),
         node("td", row.last_success || "-", "ops-audit-cell"),
-        node("td", row.last_failure || "-", "ops-audit-cell"),
+        node("td", row.last_failure || "-", "ops-audit-cell col-opt"),
         node("td", row.attempts ?? 0, "ops-audit-cell"),
-        node("td", row.abandoned ?? 0, "ops-audit-cell")
+        node("td", row.abandoned ?? 0, "ops-audit-cell col-opt")
       );
       tbody.append(tr);
     }
