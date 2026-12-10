@@ -23,8 +23,10 @@ import unittest
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # browserless env: class tests skip, static test below runs
+    sync_playwright = None
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 THEMES = ["padiem-glass", "light", "dark", "cinematic", "padiem-home"]
@@ -76,17 +78,32 @@ def _contrast(fg, bg):
 class SidebarSections9612(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("playwright is not installed")
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.port = cls.httpd.server_address[1]
-        cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch()
+        try:
+            cls.pw = sync_playwright().start()
+            cls.browser = cls.pw.chromium.launch()
+        except Exception:
+            cls.browser = None
+
+    def setUp(self):
+        if getattr(self, "browser", None) is None:
+            self.skipTest("playwright browser is not available")
 
     @classmethod
     def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.httpd.shutdown()
+        browser = getattr(cls, "browser", None)
+        if browser is not None:
+            browser.close()
+        pw = getattr(cls, "pw", None)
+        if pw is not None:
+            pw.stop()
+        httpd = getattr(cls, "httpd", None)
+        if httpd is not None:
+            httpd.shutdown()
 
     def open(self, width=1440, height=900, theme="light", history_memory=None):
         ctx = self.browser.new_context(viewport={"width": width, "height": height}, locale="ko-KR")
@@ -388,6 +405,29 @@ class SidebarSections9612(unittest.TestCase):
             self.assertGreaterEqual(seen["convs"], 1, seen)
         finally:
             ctx.close()
+
+
+def test_folded_attach_rules_parse_without_a_browser():
+    # 브라우저가 없는 실행에서도 접힘 규칙을 구조 파싱으로 확인한다.
+    # (이 파일의 나머지 검사는 setUpClass에서 브라우저가 없으면 건너뛴다.)
+    import importlib.util
+
+    tool_path = Path(__file__).resolve().parents[3] / "tools" / "chat_structure_audit.py"
+    spec = importlib.util.spec_from_file_location("chat_structure_audit_9612", tool_path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    _metrics, rules_by_sheet = tool.css_metrics()
+    attach = next(
+        (rules for path, rules in rules_by_sheet.items()
+         if path.name == "sidebar-folded-attach.css"), [])
+    by_tail = {}
+    for rule in attach:
+        for tail in (".sidebar-upper", ".sidebar-trailing-space", ".sidebar-bottom"):
+            if rule.selector.rstrip().endswith(tail) and "is-collapsed" in rule.selector:
+                by_tail[tail] = {decl.prop: decl.value for decl in rule.decls}
+    assert by_tail[".sidebar-upper"].get("flex") == "0 1 auto"
+    assert by_tail[".sidebar-trailing-space"].get("display") == "none"
+    assert by_tail[".sidebar-bottom"].get("margin-top") == "0"
 
 
 if __name__ == "__main__":
