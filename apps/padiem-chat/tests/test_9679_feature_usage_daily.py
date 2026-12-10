@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -16,10 +17,13 @@ import pytest
 from types import SimpleNamespace
 
 from app.feature_usage import (
+    ACTIVE_USERS,
     FEATURES,
     WEB_SEARCH_FAILED,
     WEB_SEARCH_OK,
     kst_day,
+    record_active_user,
+    record_active_user_for_request,
     record_feature_usage,
     record_util_for_request,
     recorder_for_db,
@@ -286,3 +290,129 @@ def test_shared_upsert_records_signup_only_when_the_row_is_new():
 
     run(scenario())
     assert counts_by_feature(db, kst_day()) == {"signup": 1}
+
+
+DAY_ONE = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+DAY_TWO = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
+
+
+def hash_rows(db, day):
+    return [
+        row[0]
+        for row in db.conn.execute(
+            "SELECT user_hash FROM active_user_hashes WHERE day=? ORDER BY user_hash",
+            (day,),
+        ).fetchall()
+    ]
+
+
+def test_same_user_counts_once_per_day():
+    db = make_db()
+
+    async def scenario():
+        for _ in range(3):
+            await record_active_user(db, "usr_" + "a" * 32, now=DAY_ONE)
+
+    run(scenario())
+    assert counts_by_feature(db, "2026-01-01") == {ACTIVE_USERS: 1}
+    assert len(hash_rows(db, "2026-01-01")) == 1
+
+
+def test_distinct_users_each_count_and_concurrent_same_user_counts_once():
+    db = make_db()
+
+    async def scenario():
+        await asyncio.wait_for(
+            asyncio.gather(
+                record_active_user(db, "usr_" + "a" * 32, now=DAY_ONE),
+                record_active_user(db, "usr_" + "a" * 32, now=DAY_ONE),
+                record_active_user(db, "usr_" + "b" * 32, now=DAY_ONE),
+            ),
+            timeout=5,
+        )
+
+    run(scenario())
+    assert counts_by_feature(db, "2026-01-01") == {ACTIVE_USERS: 2}
+    assert len(hash_rows(db, "2026-01-01")) == 2
+
+
+def test_user_counts_again_next_day_with_a_new_hash():
+    db = make_db()
+    user = "usr_" + "a" * 32
+
+    async def scenario():
+        await record_active_user(db, user, now=DAY_ONE)
+        day_one_hash = hash_rows(db, "2026-01-01")
+        await record_active_user(db, user, now=DAY_TWO)
+        await record_active_user(db, user, now=DAY_TWO)
+        return day_one_hash
+
+    day_one_hash = run(scenario())
+    assert counts_by_feature(db, "2026-01-01") == {ACTIVE_USERS: 1}
+    assert counts_by_feature(db, "2026-01-02") == {ACTIVE_USERS: 1}
+    assert len(day_one_hash) == 1
+    assert len(hash_rows(db, "2026-01-02")) == 1
+    assert day_one_hash != hash_rows(db, "2026-01-02")
+
+
+def test_past_day_hashes_and_secret_are_deleted():
+    db = make_db()
+
+    async def scenario():
+        await record_active_user(db, "usr_" + "a" * 32, now=DAY_ONE)
+        await record_active_user(db, "usr_" + "b" * 32, now=DAY_ONE)
+        await record_active_user(db, "usr_" + "a" * 32, now=DAY_TWO)
+
+    run(scenario())
+    assert hash_rows(db, "2026-01-01") == []
+    secrets = db.conn.execute(
+        "SELECT day FROM active_user_day_secrets ORDER BY day"
+    ).fetchall()
+    assert [row[0] for row in secrets] == ["2026-01-02"]
+
+
+def test_no_raw_user_identity_is_stored():
+    import hashlib
+
+    db = make_db()
+    user = "usr_dauexample1234567890abcdef"
+
+    async def scenario():
+        await record_active_user(db, user, now=DAY_ONE)
+
+    run(scenario())
+    dumped = []
+    for table in ("feature_usage_daily", "active_user_hashes", "active_user_day_secrets"):
+        dumped.extend(
+            [tuple(row) for row in db.conn.execute(f"SELECT * FROM {table}").fetchall()]
+        )
+    serialized = json.dumps(dumped, default=str)
+    assert user not in serialized
+    assert "dauexample" not in serialized
+    stored = hash_rows(db, "2026-01-01")
+    assert len(stored) == 1
+    assert stored[0] != hashlib.sha256(user.encode("utf-8")).hexdigest()
+    assert len(stored[0]) == 64
+
+
+def test_active_user_record_failure_is_swallowed(caplog):
+    with caplog.at_level(logging.WARNING, logger="app.feature_usage"):
+        run(record_active_user(ExplodingDb(), "usr_" + "a" * 32, now=DAY_ONE))
+    messages = [r for r in caplog.records if r.name == "app.feature_usage"]
+    assert len(messages) == 1
+    assert ACTIVE_USERS in messages[0].getMessage()
+
+
+def test_guest_is_not_counted_and_request_seam_records():
+    db = make_db()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(account_data_db=db)))
+
+    async def scenario():
+        await record_active_user(db, None, now=DAY_ONE)
+        await record_active_user(db, "", now=DAY_ONE)
+        await record_active_user_for_request(request, "usr_" + "a" * 32)
+
+    run(scenario())
+    assert counts_by_feature(db, "2026-01-01") == {}
+    assert counts_by_feature(db, kst_day()) == {ACTIVE_USERS: 1}

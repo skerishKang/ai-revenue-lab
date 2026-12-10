@@ -41,6 +41,7 @@ from .auth import (
     verified_oauth_return_target,
 )
 from .auth_abuse import UNAVAILABLE_WINDOW, AuthAbuseWindow
+from .feature_usage import record_active_user_for_request
 from .b66_signup_notifications import deliver_after_signup
 from .b54_canonical_session import (
     B54ServerAuthenticatedOwner,
@@ -377,6 +378,9 @@ async def auth_status(request: Request) -> JSONResponse:
             payload["persona_key_id"] = key_id      # #9377: 키 세션일 때만, 키 원본·해시 아님
         payload["member_grade"] = await verified_member_grade(request, uid)
         payload["account_method"] = await _account_method(store, uid)
+        # #9679 3단계: 로그인 사용자의 첫 인증 확인을 그날 접속으로 센다.
+        # 지난 날 해시는 지우고, 기록 실패는 이 응답(로그인 상태 확인)을 막지 않는다.
+        await record_active_user_for_request(request, uid)
     # Keep the legacy unavailable payload stable. Once auth is actually ready,
     # expose a bounded presentation state so the browser does not infer expiry.
     if ready:
