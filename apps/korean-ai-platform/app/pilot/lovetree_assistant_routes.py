@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route, Router
 
 from .lovetree_assistant import (
+    LOVETREE_JSON_BUDGET_SECONDS,
     LovetreeAssistantModel,
     LovetreeAssistantService,
     LovetreeRequestError,
@@ -19,6 +20,7 @@ from .lovetree_assistant import (
 )
 from .lovetree_assistant_runtime import (
     LOVETREE_CLIENT_KEY_ENV,
+    LOVETREE_JSON_MAX_OUTPUT_TOKENS,
     D1LovetreeStore,
     FormalFreeLovetreeClient,
     daily_limit_setting,
@@ -102,11 +104,21 @@ def _service(request: Request) -> LovetreeAssistantService:
     service = getattr(request.app.state, "lovetree_assistant_service", None)
     if service is None:
         model_client = FormalFreeLovetreeClient()
+        json_client = FormalFreeLovetreeClient(
+            lane="json",
+            budget_seconds=LOVETREE_JSON_BUDGET_SECONDS,
+            max_output_tokens=LOVETREE_JSON_MAX_OUTPUT_TOKENS,
+        )
         # The existing request-scoped D1 binding is shared across isolates.
         # Missing storage fails closed inside reserve without provider spend.
         ledger = D1LovetreeStore()
         service = LovetreeAssistantService(
-            LovetreeAssistantModel(model_client.complete, rank_source=model_client),
+            LovetreeAssistantModel(
+                model_client.complete,
+                rank_source=model_client,
+                json_complete=json_client.complete,
+                json_rank_source=json_client,
+            ),
             ledger,
             daily_limit=daily_limit_setting(),
         )
@@ -136,6 +148,11 @@ async def lovetree_assistant(request: Request):
             )
         return _error("lovetree_request_invalid", "입력 형식이 올바르지 않습니다.", 400)
     service = _service(request)
+    if body["mode"] != "capture":
+        # #9723: tree_tidy and intro are one-shot JSON lanes, never streams,
+        # with or without the capture one-shot format parameter.
+        answer = await service.assist(body)
+        return JSONResponse(answer, headers=_JSON_HEADERS)
     if request.query_params.get("format") == "json":
         answer = await service.assist(body)
         return JSONResponse(answer, headers=_JSON_HEADERS)

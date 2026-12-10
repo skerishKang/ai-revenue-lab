@@ -65,9 +65,10 @@ EXPECTED_TABLE_COLUMNS = {
     ],
     # #9622: content-free assistant calls and shared daily usage. The gate
     # replays these names only; request bodies have no columns to read back.
+    # #9723 appends the lane label as the last column via migration 0012.
     "lovetree_assistant_calls": [
         "id", "app_id", "task", "elapsed_ms", "rank", "status", "char_count",
-        "recorded_at",
+        "recorded_at", "feature",
     ],
     "lovetree_assistant_usage": ["user_hash", "day", "calls"],
     # #2351 phase 4: content-free moderation verdicts and shared daily usage.

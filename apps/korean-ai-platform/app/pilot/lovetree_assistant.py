@@ -4,6 +4,10 @@ The service never saves a moment or edits a tree. It returns prose separately
 from field proposals so the caller can apply proposals only after user review.
 The ledger stores operational metadata only; message and capture content stay
 out of both the ledger and the usage key.
+
+#9723 adds the one-shot JSON lanes tree_tidy and intro on the same endpoint.
+They share the capture daily counter and ledger, distinguished by the feature
+column, and their proposal bodies never reach the ledger either.
 """
 from __future__ import annotations
 
@@ -43,9 +47,30 @@ LOVETREE_CONTEXT_TAG_MAX_CHARS = 100  # tier-limit-keep: 3 caller tag-label boun
 LOVETREE_DRAFT_MEMO_MAX_CHARS = 4000  # tier-limit-keep: 3 current memo context bound
 LOVETREE_MOMENT_COUNT_MAX = 1_000_000  # tier-limit-keep: 3 receiving summary-number bound
 LOVETREE_TREE_NAME_MAX_CHARS = 200  # tier-limit-keep: 3 caller tree-summary bound
+LOVETREE_JSON_BUDGET_SECONDS = 60.0  # tier-limit-keep: 3 agreed whole-call budget for the JSON lanes
+LOVETREE_TIDY_MOMENT_LIMIT = 40  # tier-limit-keep: 3 agreed tidy moment count bound
+LOVETREE_TIDY_TITLE_MAX_CHARS = 100  # tier-limit-keep: 3 receiving tidy title bound
+LOVETREE_TIDY_NOTE_MAX_CHARS = 300  # tier-limit-keep: 3 receiving tidy note bound
+LOVETREE_TIDY_VOCAB_LIMIT = 30  # tier-limit-keep: 3 agreed vocabulary count bound
+LOVETREE_TIDY_TAGS_PER_MOMENT_CAP = 5  # tier-limit-keep: 3 server cap on the requested per-moment tag count
+LOVETREE_TIDY_TAG_MAX_CHARS_CAP = 24  # tier-limit-keep: 3 server cap on the requested tag length
+LOVETREE_DATE_MAX_CHARS = 32  # tier-limit-keep: 3 caller date label bound
+LOVETREE_INTRO_MOMENT_LIMIT = 20  # tier-limit-keep: 3 agreed intro moment count bound
+LOVETREE_INTRO_TITLE_MAX_CHARS = 100  # tier-limit-keep: 3 receiving intro title bound
+LOVETREE_INTRO_NOTE_MAX_CHARS = 300  # tier-limit-keep: 3 receiving intro note bound
+LOVETREE_INTRO_TOP_TAG_LIMIT = 10  # tier-limit-keep: 3 agreed top-tag count bound
+LOVETREE_INTRO_KIND_LIMIT = 3  # tier-limit-keep: 3 agreed blurb kind count bound
+LOVETREE_TREE_INTRO_MAX_CHARS = 300  # tier-limit-keep: 3 agreed tree_intro blurb bound
+LOVETREE_BOOK_OPENING_MAX_CHARS = 600  # tier-limit-keep: 3 agreed book_opening blurb bound
+LOVETREE_SHARE_LINE_MAX_CHARS = 80  # tier-limit-keep: 3 agreed share_line blurb bound
+LOVETREE_BLURB_MAX_CHARS = {
+    "tree_intro": LOVETREE_TREE_INTRO_MAX_CHARS,
+    "book_opening": LOVETREE_BOOK_OPENING_MAX_CHARS,
+    "share_line": LOVETREE_SHARE_LINE_MAX_CHARS,
+}
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
-_REQUEST_FIELDS = frozenset({"mode", "capture", "messages", "user_hash"})
+_REQUEST_FIELDS = frozenset({"mode", "capture", "tidy", "intro", "messages", "user_hash"})
 _REQUEST_OPTIONAL_FIELDS = frozenset({"locale"})
 LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
 _LOCALE_LANGUAGE_NAMES = {"ko": "한국어", "en": "영어", "ja": "일본어", "th": "태국어"}
@@ -86,7 +111,7 @@ class LovetreeModelUnavailable(RuntimeError):
 class LovetreeLedger(Protocol):
     async def reserve(self, *, user_hash: str, day: str, limit: int) -> bool: ...
     async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
-                     char_count: int) -> None: ...
+                     char_count: int, feature: str) -> None: ...
 
 
 class InMemoryLovetreeLedger:
@@ -103,10 +128,11 @@ class InMemoryLovetreeLedger:
         return True
 
     async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
-                     char_count: int):
+                     char_count: int, feature: str):
         self.rows.append({
             "app_id": "lovetree",
             "task": "lovetree_assistant",
+            "feature": feature,
             "elapsed_ms": elapsed_ms,
             "rank": rank,
             "status": status,
@@ -221,22 +247,7 @@ def _checked_object(value: Any, *, required: tuple[str, ...],
     return value
 
 
-def validate_lovetree_input(value: Any) -> dict[str, Any]:
-    reject_private_fields(value)
-    _checked_object(
-        value, required=("mode", "capture", "messages", "user_hash"),
-        optional=("locale",), path="",
-        message="lovetree_assistant request fields are invalid")
-    locale = value.get("locale")
-    if "locale" in value and (not isinstance(locale, str) or locale not in LOVETREE_LOCALES):
-        raise LovetreeRequestError(
-            "locale is invalid", field="locale", reason="invalid_value")
-    if value["mode"] != "capture":
-        # Phase 1 deliberately rejects tree_tidy and intro rather than silently
-        # treating them as capture.
-        raise LovetreeRequestError(
-            "only capture mode is available",
-            field="mode", reason="invalid_value")
+def _validated_user_hash(value: dict[str, Any]) -> str:
     user_hash = value["user_hash"]
     if not isinstance(user_hash, str):
         raise LovetreeRequestError(
@@ -246,6 +257,260 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         raise LovetreeRequestError(
             "a hashed user id is required",
             field="user_hash", reason="invalid_value")
+    return user_hash.lower()
+
+
+def _id_text(value: Any, *, field: str) -> str:
+    if not isinstance(value, str):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    if not _ID.fullmatch(value):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_value")
+    return value
+
+
+def _positive_int(value: Any, *, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_type")
+    if value < 1:
+        raise LovetreeRequestError(
+            f"{field} is invalid", field=field, reason="invalid_value")
+    return value
+
+
+def _optional_bounded_text(container: dict[str, Any], name: str, *,
+                           maximum: int, field: str) -> str | None:
+    if name not in container:
+        return None
+    return _bounded_text(container[name], maximum=maximum, field=field)
+
+
+def _validate_tidy_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+    user_hash = _validated_user_hash(value)
+    tidy = _checked_object(
+        value["tidy"], required=("tree", "moments", "vocab", "limits"),
+        optional=(), path="tidy", message="tidy fields are invalid")
+    tree = _checked_object(
+        tidy["tree"], required=("id", "name"), optional=(),
+        path="tidy.tree", message="tidy tree fields are invalid")
+    normalized_tree = {
+        "id": _id_text(tree["id"], field="tidy.tree.id"),
+        "name": _required_text(
+            tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
+            field="tidy.tree.name"),
+    }
+    moments = tidy["moments"]
+    if not isinstance(moments, list):
+        raise LovetreeRequestError(
+            "tidy moment list is invalid",
+            field="tidy.moments", reason="invalid_type")
+    if len(moments) > LOVETREE_TIDY_MOMENT_LIMIT:
+        raise LovetreeRequestError(
+            "tidy moment list is invalid",
+            field="tidy.moments", reason="too_many")
+    normalized_moments: list[dict[str, Any]] = []
+    seen_moments: set[str] = set()
+    for index, moment in enumerate(moments):
+        moment_path = f"tidy.moments[{index}]"
+        _checked_object(
+            moment, required=("id", "title", "note", "tags"),
+            optional=("emotion", "date", "video_title", "channel"),
+            path=moment_path, message="tidy moment fields are invalid")
+        moment_id = _id_text(moment["id"], field=f"{moment_path}.id")
+        if moment_id in seen_moments:
+            raise LovetreeRequestError(
+                "tidy moment id is invalid",
+                field=f"{moment_path}.id", reason="invalid_value")
+        seen_moments.add(moment_id)
+        normalized: dict[str, Any] = {
+            "id": moment_id,
+            "title": _required_text(
+                moment["title"], maximum=LOVETREE_TIDY_TITLE_MAX_CHARS,
+                field=f"{moment_path}.title"),
+            "note": _bounded_text(
+                moment["note"], maximum=LOVETREE_TIDY_NOTE_MAX_CHARS,
+                field=f"{moment_path}.note"),
+        }
+        for optional_name, maximum in (
+            ("emotion", LOVETREE_CONTEXT_TAG_MAX_CHARS),
+            ("date", LOVETREE_DATE_MAX_CHARS),
+            ("video_title", LOVETREE_VIDEO_TEXT_MAX_CHARS),
+            ("channel", LOVETREE_VIDEO_TEXT_MAX_CHARS),
+        ):
+            cleaned = _optional_bounded_text(
+                moment, optional_name, maximum=maximum,
+                field=f"{moment_path}.{optional_name}")
+            if cleaned is not None:
+                normalized[optional_name] = cleaned
+        normalized["tags"] = _string_list(
+            moment["tags"], limit=LOVETREE_DRAFT_TAG_LIMIT,
+            maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field=f"{moment_path}.tags")
+        normalized_moments.append(normalized)
+    limits = _checked_object(
+        tidy["limits"], required=("max_tags_per_moment", "tag_max_chars"),
+        optional=(), path="tidy.limits", message="tidy limits fields are invalid")
+    normalized_limits = {
+        "max_tags_per_moment": min(
+            _positive_int(limits["max_tags_per_moment"],
+                          field="tidy.limits.max_tags_per_moment"),
+            LOVETREE_TIDY_TAGS_PER_MOMENT_CAP),
+        "tag_max_chars": min(
+            _positive_int(limits["tag_max_chars"],
+                          field="tidy.limits.tag_max_chars"),
+            LOVETREE_TIDY_TAG_MAX_CHARS_CAP),
+    }
+    result: dict[str, Any] = {
+        "mode": "tree_tidy",
+        "tidy": {
+            "tree": normalized_tree,
+            "moments": normalized_moments,
+            "vocab": _string_list(
+                tidy["vocab"], limit=LOVETREE_TIDY_VOCAB_LIMIT,
+                maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="tidy.vocab"),
+            "limits": normalized_limits,
+        },
+        "user_hash": user_hash,
+    }
+    if "locale" in value:
+        result["locale"] = locale
+    return result
+
+
+def _validate_intro_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+    user_hash = _validated_user_hash(value)
+    intro = _checked_object(
+        value["intro"], required=("kinds", "tree", "moments"),
+        optional=(), path="intro", message="intro fields are invalid")
+    kinds = intro["kinds"]
+    if not isinstance(kinds, list):
+        raise LovetreeRequestError(
+            "intro kinds are invalid",
+            field="intro.kinds", reason="invalid_type")
+    if not kinds:
+        raise LovetreeRequestError(
+            "intro kinds are invalid",
+            field="intro.kinds", reason="invalid_value")
+    if len(kinds) > LOVETREE_INTRO_KIND_LIMIT:
+        raise LovetreeRequestError(
+            "intro kinds are invalid",
+            field="intro.kinds", reason="too_many")
+    normalized_kinds: list[str] = []
+    for index, kind in enumerate(kinds):
+        kind_field = f"intro.kinds[{index}]"
+        if not isinstance(kind, str) or kind not in LOVETREE_BLURB_MAX_CHARS:
+            raise LovetreeRequestError(
+                "intro kind is invalid",
+                field=kind_field, reason="invalid_value")
+        if kind in normalized_kinds:
+            raise LovetreeRequestError(
+                "intro kind is invalid",
+                field=kind_field, reason="invalid_value")
+        normalized_kinds.append(kind)
+    tree = _checked_object(
+        intro["tree"], required=("id", "name", "moment_count", "top_tags"),
+        optional=(), path="intro.tree", message="intro tree fields are invalid")
+    moment_count = tree["moment_count"]
+    if isinstance(moment_count, bool) or not isinstance(moment_count, int):
+        raise LovetreeRequestError(
+            "intro tree moment count is invalid",
+            field="intro.tree.moment_count", reason="invalid_type")
+    if not 0 <= moment_count <= LOVETREE_MOMENT_COUNT_MAX:
+        raise LovetreeRequestError(
+            "intro tree moment count is invalid",
+            field="intro.tree.moment_count", reason="invalid_value")
+    normalized_tree = {
+        "id": _id_text(tree["id"], field="intro.tree.id"),
+        "name": _required_text(
+            tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
+            field="intro.tree.name"),
+        "moment_count": moment_count,
+        "top_tags": _string_list(
+            tree["top_tags"], limit=LOVETREE_INTRO_TOP_TAG_LIMIT,
+            maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field="intro.tree.top_tags"),
+    }
+    moments = intro["moments"]
+    if not isinstance(moments, list):
+        raise LovetreeRequestError(
+            "intro moment list is invalid",
+            field="intro.moments", reason="invalid_type")
+    if len(moments) > LOVETREE_INTRO_MOMENT_LIMIT:
+        raise LovetreeRequestError(
+            "intro moment list is invalid",
+            field="intro.moments", reason="too_many")
+    normalized_moments: list[dict[str, Any]] = []
+    seen_moments: set[str] = set()
+    for index, moment in enumerate(moments):
+        moment_path = f"intro.moments[{index}]"
+        _checked_object(
+            moment, required=("id", "title", "note", "tags"),
+            optional=("date",),
+            path=moment_path, message="intro moment fields are invalid")
+        moment_id = _id_text(moment["id"], field=f"{moment_path}.id")
+        if moment_id in seen_moments:
+            raise LovetreeRequestError(
+                "intro moment id is invalid",
+                field=f"{moment_path}.id", reason="invalid_value")
+        seen_moments.add(moment_id)
+        normalized_moment: dict[str, Any] = {
+            "id": moment_id,
+            "title": _required_text(
+                moment["title"], maximum=LOVETREE_INTRO_TITLE_MAX_CHARS,
+                field=f"{moment_path}.title"),
+            "note": _bounded_text(
+                moment["note"], maximum=LOVETREE_INTRO_NOTE_MAX_CHARS,
+                field=f"{moment_path}.note"),
+        }
+        date_text = _optional_bounded_text(
+            moment, "date", maximum=LOVETREE_DATE_MAX_CHARS,
+            field=f"{moment_path}.date")
+        if date_text is not None:
+            normalized_moment["date"] = date_text
+        normalized_moment["tags"] = _string_list(
+            moment["tags"], limit=LOVETREE_DRAFT_TAG_LIMIT,
+            maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field=f"{moment_path}.tags")
+        normalized_moments.append(normalized_moment)
+    result: dict[str, Any] = {
+        "mode": "intro",
+        "intro": {
+            "kinds": normalized_kinds,
+            "tree": normalized_tree,
+            "moments": normalized_moments,
+        },
+        "user_hash": user_hash,
+    }
+    if "locale" in value:
+        result["locale"] = locale
+    return result
+
+
+def validate_lovetree_input(value: Any) -> dict[str, Any]:
+    reject_private_fields(value)
+    mode_hint = value.get("mode") if isinstance(value, dict) else None
+    if mode_hint == "tree_tidy":
+        required_fields: tuple[str, ...] = ("mode", "tidy", "user_hash")
+    elif mode_hint == "intro":
+        required_fields = ("mode", "intro", "user_hash")
+    else:
+        required_fields = ("mode", "capture", "messages", "user_hash")
+    _checked_object(
+        value, required=required_fields,
+        optional=("locale",), path="",
+        message="lovetree_assistant request fields are invalid")
+    locale = value.get("locale")
+    if "locale" in value and (not isinstance(locale, str) or locale not in LOVETREE_LOCALES):
+        raise LovetreeRequestError(
+            "locale is invalid", field="locale", reason="invalid_value")
+    if value["mode"] == "tree_tidy":
+        return _validate_tidy_input(value, locale)
+    if value["mode"] == "intro":
+        return _validate_intro_input(value, locale)
+    if value["mode"] != "capture":
+        raise LovetreeRequestError(
+            "only capture, tree_tidy and intro modes are available",
+            field="mode", reason="invalid_value")
+    user_hash = _validated_user_hash(value)
     capture = _checked_object(
         value["capture"], required=("video", "draft", "trees"), optional=(),
         path="capture", message="capture fields are invalid")
@@ -479,6 +744,167 @@ def validate_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tidy_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The tidy model context; the usage hash is deliberately excluded."""
+    context: dict[str, Any] = {
+        "mode": request["mode"],
+        "tidy": request["tidy"],
+    }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
+
+
+def intro_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The intro model context; the usage hash is deliberately excluded."""
+    context: dict[str, Any] = {
+        "mode": request["mode"],
+        "intro": request["intro"],
+    }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
+
+
+def render_tidy_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    limits = request["tidy"]["limits"]
+    instruction = (
+        "러브트리 태그 제안 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
+        "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"tag_proposals":[{"moment_id":"요청 moments의 id","tags":["태그"]}]} 입니다. '
+        "moment_id는 요청 tidy.moments에 있는 id 중 하나만 고르고, 제안이 없는 순간은 "
+        f"빼세요. 태그는 순간당 최대 {limits['max_tags_per_moment']}개, 한 개 최대 "
+        f"{limits['tag_max_chars']}자로 하고 vocab에 있는 말을 우선 쓰세요. 순간에 이미 "
+        "있는 tags와 겹치는 태그는 넣지 마세요. 개인정보나 다른 사람의 자료를 추측하지 마세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" tags는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    return (
+        instruction,
+        json.dumps(tidy_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+def render_intro_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    instruction = (
+        "러브트리 소개글 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
+        "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"blurb_proposals":[{"kind":"tree_intro","text":"소개글"}]} 입니다. '
+        "kind는 요청 intro.kinds 중 하나만 쓰고 각 kind를 한 번씩만 답하세요. "
+        "글자 상한은 tree_intro 300자, book_opening 600자, share_line 80자입니다. "
+        "주어진 트리와 순간들 안에서만 쓰고 개인정보나 다른 사람을 추측하지 마세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" text는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    return (
+        instruction,
+        json.dumps(intro_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+def _tidy_unavailable_answer() -> dict[str, Any]:
+    return {"status": "unavailable", "tag_proposals": []}
+
+
+def _intro_unavailable_answer() -> dict[str, Any]:
+    return {"status": "unavailable", "blurb_proposals": []}
+
+
+def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Keep only requested moments with bounded tags; never echo model extras."""
+    if not isinstance(raw, dict):
+        return _tidy_unavailable_answer()
+    supplied = raw.get("tag_proposals")
+    if not isinstance(supplied, list):
+        return _tidy_unavailable_answer()
+    tidy = request["tidy"]
+    allowed_ids = {moment["id"] for moment in tidy["moments"]}
+    max_tags = tidy["limits"]["max_tags_per_moment"]
+    max_chars = tidy["limits"]["tag_max_chars"]
+    completed = True
+    proposals: list[dict[str, Any]] = []
+    accepted: set[str] = set()
+    for entry in supplied:
+        if not isinstance(entry, dict):
+            completed = False
+            continue
+        if set(entry) - {"moment_id", "tags"}:
+            completed = False
+        moment_id = entry.get("moment_id")
+        if (not isinstance(moment_id, str) or moment_id not in allowed_ids
+                or moment_id in accepted):
+            # Unknown or repeated moment authority is discarded, never guessed.
+            completed = False
+            continue
+        supplied_tags = entry.get("tags")
+        if not isinstance(supplied_tags, list):
+            completed = False
+            continue
+        cleaned_tags: list[str] = []
+        for tag in supplied_tags:
+            if (not isinstance(tag, str) or not tag.strip()
+                    or len(tag.strip()) > max_chars or tag.strip() in cleaned_tags):
+                completed = False
+                continue
+            cleaned_tags.append(tag.strip())
+        if len(cleaned_tags) > max_tags:
+            cleaned_tags = cleaned_tags[:max_tags]
+            completed = False
+        if cleaned_tags:
+            proposals.append({"moment_id": moment_id, "tags": cleaned_tags})
+            accepted.add(moment_id)
+    return {
+        "status": "ok" if completed else "partial",
+        "tag_proposals": proposals,
+    }
+
+
+def validate_intro_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Keep only requested kinds; overlong blurbs are cut at their kind bound."""
+    if not isinstance(raw, dict):
+        return _intro_unavailable_answer()
+    supplied = raw.get("blurb_proposals")
+    if not isinstance(supplied, list):
+        return _intro_unavailable_answer()
+    requested_kinds = request["intro"]["kinds"]
+    completed = True
+    by_kind: dict[str, str] = {}
+    for entry in supplied:
+        if not isinstance(entry, dict):
+            completed = False
+            continue
+        if set(entry) - {"kind", "text"}:
+            completed = False
+        kind = entry.get("kind")
+        if (not isinstance(kind, str) or kind not in requested_kinds
+                or kind in by_kind):
+            completed = False
+            continue
+        text = entry.get("text")
+        if not isinstance(text, str) or not text.strip():
+            completed = False
+            continue
+        text = text.strip()
+        blurb_limit = LOVETREE_BLURB_MAX_CHARS[kind]
+        if len(text) > blurb_limit:
+            text = text[:blurb_limit]
+            completed = False
+        by_kind[kind] = text
+    if not by_kind:
+        return _intro_unavailable_answer()
+    if set(by_kind) != set(requested_kinds):
+        completed = False
+    return {
+        "status": "ok" if completed else "partial",
+        "blurb_proposals": [
+            {"kind": kind, "text": by_kind[kind]}
+            for kind in requested_kinds if kind in by_kind
+        ],
+    }
+
+
 class RankedAssistantText(str):
     """A JSON string carrying request-local rank evidence to the model facade."""
 
@@ -490,32 +916,59 @@ class RankedAssistantText(str):
 
 
 class LovetreeAssistantModel:
-    def __init__(self, complete, *, rank_source: Any | None = None):
+    def __init__(self, complete, *, rank_source: Any | None = None,
+                 json_complete=None, json_rank_source: Any | None = None):
         self.complete = complete
         self.rank_source = rank_source
+        self.json_complete = json_complete
+        self.json_rank_source = json_rank_source
         self.last_rank: int | None = None
         self.last_attempts: list[dict[str, Any]] = []
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
-        system, user = render_assistant_prompt(request)
+        mode = request.get("mode", "capture")
+        if mode == "tree_tidy":
+            system, user = render_tidy_prompt(request)
+            complete = self.json_complete or self.complete
+            rank_source = (
+                self.json_rank_source if self.json_complete is not None
+                else self.rank_source
+            )
+            unavailable = _tidy_unavailable_answer
+            validator = validate_tidy_model_answer
+        elif mode == "intro":
+            system, user = render_intro_prompt(request)
+            complete = self.json_complete or self.complete
+            rank_source = (
+                self.json_rank_source if self.json_complete is not None
+                else self.rank_source
+            )
+            unavailable = _intro_unavailable_answer
+            validator = validate_intro_model_answer
+        else:
+            system, user = render_assistant_prompt(request)
+            complete = self.complete
+            rank_source = self.rank_source
+            unavailable = _unavailable_answer
+            validator = validate_model_answer
         text = None
         try:
-            text = await self.complete(system=system, user=user)
+            text = await complete(system=system, user=user)
         finally:
             if hasattr(text, "attempts"):
                 self.last_rank = getattr(text, "rank", None)
                 self.last_attempts = [dict(row) for row in getattr(text, "attempts", [])]
-            elif self.rank_source is not None:
-                self.last_rank = getattr(self.rank_source, "last_rank", None)
-                self.last_attempts = list(getattr(self.rank_source, "last_attempts", []))
+            elif rank_source is not None:
+                self.last_rank = getattr(rank_source, "last_rank", None)
+                self.last_attempts = list(getattr(rank_source, "last_attempts", []))
         candidate = extract_first_json_object(text)
         if candidate is None:
-            return _unavailable_answer()
+            return unavailable()
         try:
             raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
-            return _unavailable_answer()
-        answer = validate_model_answer(raw, request)
+            return unavailable()
+        answer = validator(raw, request)
         # Keep execution evidence on this invocation's result. The model facade
         # is a singleton, so reading its mutable last_rank later would race.
         answer["_rank"] = self.last_rank
@@ -543,9 +996,21 @@ class LovetreeAssistantService:
         started = self.clock()
         status = "unavailable"
         rank: int | None = None
-        text = ""
+        char_count = 0
+        feature = "capture"
         try:
             request = validate_lovetree_input(incoming)
+            mode = request["mode"]
+            feature = mode
+            if mode == "tree_tidy":
+                unavailable_answer = _tidy_unavailable_answer
+                limited_answer = {"status": "limited", "tag_proposals": []}
+            elif mode == "intro":
+                unavailable_answer = _intro_unavailable_answer
+                limited_answer = {"status": "limited", "blurb_proposals": []}
+            else:
+                unavailable_answer = _unavailable_answer
+                limited_answer = _limited_answer()
             try:
                 allowed = await self.ledger.reserve(
                     user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
@@ -553,33 +1018,44 @@ class LovetreeAssistantService:
             except Exception:
                 # Quota storage failures must fail closed before provider spend.
                 logger.warning("lovetree_assistant_usage_unavailable")
-                answer = _unavailable_answer()
+                answer = unavailable_answer()
             else:
                 if not allowed:
-                    answer = _limited_answer()
+                    answer = limited_answer
                 else:
                     try:
                         answer = await self.model.generate(request)
                     except Exception:
-                        answer = _unavailable_answer()
+                        answer = unavailable_answer()
             status = answer["status"]
-            text = answer["text"]
             if status in {"ok", "partial"}:
                 rank = answer.get("_rank")
-            return {
-                "text": text,
-                "status": status,
-                "rank": rank,
-                "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
-                "proposals": answer["proposals"],
-            }
+            if mode == "capture":
+                char_count = len(answer["text"])
+                return {
+                    "text": answer["text"],
+                    "status": status,
+                    "rank": rank,
+                    "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
+                    "proposals": answer["proposals"],
+                }
+            if mode == "tree_tidy":
+                proposals = answer.get("tag_proposals", [])
+                char_count = sum(
+                    len(tag) for proposal in proposals for tag in proposal["tags"]
+                )
+                return {"status": status, "tag_proposals": proposals}
+            proposals = answer.get("blurb_proposals", [])
+            char_count = sum(len(proposal["text"]) for proposal in proposals)
+            return {"status": status, "blurb_proposals": proposals}
         finally:
             try:
                 await self.ledger.record(
                     status=status,
                     elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                     rank=rank,
-                    char_count=len(text),
+                    char_count=char_count,
+                    feature=feature,
                 )
             except Exception:
                 # A completed answer must not turn into a broken SSE/500 merely

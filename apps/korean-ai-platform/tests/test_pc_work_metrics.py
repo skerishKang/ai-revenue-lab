@@ -368,9 +368,9 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
     # 0003(pc_work_metrics) + 0004(attempt timeout_reason) + 0005(attempt
     # reasoning_effort), 0006(thought summary), 0007(attempt HTTP status),
     # 0008(assistant operational tables), 0009(moderation operational
-    # tables), 0010(translate operational tables), and 0011(scout reuse
-    # cache) all upgrade the old DB.
-    assert current.apply_migrations() == 9
+    # tables), 0010(translate operational tables), 0011(scout reuse
+    # cache), and 0012(assistant feature column) all upgrade the old DB.
+    assert current.apply_migrations() == 10
     assert current.apply_migrations() == 0
     columns = {row[1] for row in current.connect().execute("PRAGMA table_info(b14_model_call)")}
     assert {"pc_work_metrics_json", "pc_work_metrics_recorded_at"} <= columns
