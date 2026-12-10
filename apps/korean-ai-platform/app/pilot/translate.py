@@ -21,10 +21,18 @@ from .scout_draft import (
     SCOUT_FIRST_BYTE_SECONDS,
     extract_first_json_object,
 )
+from .user_tier import (
+    USER_TIER_FIELD,
+    USER_TIER_MEMBER,
+    daily_limit_applies,
+    normalize_user_tier,
+)
 
 TRANSLATE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
 TRANSLATE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
 TRANSLATE_BUDGET_SECONDS = 20.0  # tier-limit-keep: 3 agreed whole-call budget for one short text
+# #2528: this count is judged for members only. beta, ai_customer and admin skip it;
+# the call row still carries their tier.
 TRANSLATE_DAILY_LIMIT = 2000  # tier-limit-keep: 4 전체 물리 보호 상한, 등급 한도는 러브트리가 지킴
 TRANSLATE_SOURCE_MAX_CHARS = 4000  # tier-limit-keep: 3 agreed one-post source bound
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
@@ -36,7 +44,7 @@ TRANSLATE_ENABLED_TARGET_LANGS = frozenset({"ko", "en"})
 TRANSLATE_SOURCE_LANGS = frozenset(_ALL_TARGET_LANGS)
 TRANSLATE_CONTENT_TYPES = frozenset({"title", "comment"})
 _REQUEST_FIELDS = frozenset({"user_hash", "content_type", "source_text", "target_lang"})
-_REQUEST_OPTIONAL_FIELDS = frozenset({"source_lang"})
+_REQUEST_OPTIONAL_FIELDS = frozenset({"source_lang", USER_TIER_FIELD})
 _MAX_DETAILS = 50  # tier-limit-keep: 3 bounded error-detail count
 logger = logging.getLogger("korean-ai-platform.pilot.translate")
 _USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
@@ -64,7 +72,7 @@ class TranslateLedger(Protocol):
     async def record(self, *, content_type: str, source_lang: str | None,
                      detected_lang: str | None, target_lang: str, status: str,
                      rank: int | None, elapsed_ms: int, source_chars: int,
-                     translated_chars: int) -> None: ...
+                     translated_chars: int, tier: str = USER_TIER_MEMBER) -> None: ...
 
 
 class InMemoryTranslateLedger:
@@ -83,7 +91,7 @@ class InMemoryTranslateLedger:
     async def record(self, *, content_type: str, source_lang: str | None,
                      detected_lang: str | None, target_lang: str, status: str,
                      rank: int | None, elapsed_ms: int, source_chars: int,
-                     translated_chars: int):
+                     translated_chars: int, tier: str = USER_TIER_MEMBER):
         self.rows.append({
             "app_id": "lovetree",
             "content_type": content_type,
@@ -95,6 +103,7 @@ class InMemoryTranslateLedger:
             "elapsed_ms": elapsed_ms,
             "source_chars": source_chars,
             "translated_chars": translated_chars,
+            "tier": tier,
         })
 
 
@@ -148,7 +157,11 @@ def validate_translate_input(value: Any) -> dict[str, Any]:
             "translate request fields are invalid",
             details=[("body", "invalid_type")],
         )
-    details.extend(_private_field_details(value))
+    # The tier value is only compared with a closed set and never stored, so it is
+    # not scanned: a wrong tier must never turn into a 400.
+    details.extend(_private_field_details(
+        {key: child for key, child in value.items() if key != USER_TIER_FIELD}
+    ))
     for key in sorted(value, key=lambda item: str(item)):
         if key not in _REQUEST_FIELDS and key not in _REQUEST_OPTIONAL_FIELDS:
             details.append((key if isinstance(key, str) else "field", "unknown_field"))
@@ -192,6 +205,7 @@ def validate_translate_input(value: Any) -> dict[str, Any]:
         "source_text": source_text,
         "target_lang": target_lang,
         "source_lang": source_lang if "source_lang" in value else None,
+        USER_TIER_FIELD: normalize_user_tier(value.get(USER_TIER_FIELD)),
     }
 
 
@@ -314,10 +328,12 @@ class TranslateService:
         source_lang: str | None = None
         target_lang = ""
         source_chars = 0
+        tier = USER_TIER_MEMBER
         validated = False
         try:
             request = validate_translate_input(incoming)
             validated = True
+            tier = request[USER_TIER_FIELD]
             content_type = request["content_type"]
             target_lang = request["target_lang"]
             source_lang = request["source_lang"]
@@ -328,14 +344,18 @@ class TranslateService:
                 detected_lang = detected
                 translated_text = request["source_text"]
             else:
-                try:
-                    allowed = await self.ledger.reserve(
-                        app_id="lovetree", day=self.day_factory(), limit=self.daily_limit,
-                    )
-                except Exception:
-                    # Quota storage failures must fail closed before provider spend.
-                    logger.warning("translate_usage_unavailable")
-                    allowed = None
+                if not daily_limit_applies(tier):
+                    # beta, ai_customer and admin skip the per-day judgement.
+                    allowed = True
+                else:
+                    try:
+                        allowed = await self.ledger.reserve(
+                            app_id="lovetree", day=self.day_factory(), limit=self.daily_limit,
+                        )
+                    except Exception:
+                        # Quota storage failures must fail closed before provider spend.
+                        logger.warning("translate_usage_unavailable")
+                        allowed = None
                 if allowed is False:
                     status = "limited"
                 elif allowed:
@@ -370,6 +390,7 @@ class TranslateService:
                         elapsed_ms=max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                         source_chars=source_chars,
                         translated_chars=len(translated_text) if status == "ok" else 0,
+                        tier=tier,
                     )
                 except Exception:
                     # A completed answer must not turn into a broken 500 merely

@@ -466,8 +466,9 @@ def test_ledger_has_only_metadata_and_no_content_or_hash(monkeypatch):
     row = ledger.rows[0]
     assert set(row) == {
         "app_id", "content_type", "source_lang", "detected_lang", "target_lang",
-        "status", "rank", "elapsed_ms", "source_chars", "translated_chars",
+        "status", "rank", "elapsed_ms", "source_chars", "translated_chars", "tier",
     }
+    assert row["tier"] == "member"
     serialized = json.dumps(ledger.rows, ensure_ascii=False)
     for marker in ("source-marker-9698", "translated-marker-9698", USER_HASH):
         assert marker not in serialized
@@ -497,6 +498,7 @@ def test_d1_store_columns_usage_and_content_free_file(tmp_path):
     assert columns == {
         "id", "app_id", "content_type", "source_lang", "detected_lang", "target_lang",
         "status", "rank", "elapsed_ms", "source_chars", "translated_chars", "recorded_at",
+        "tier",
     }
     row = connection.execute(
         "SELECT app_id,content_type,source_lang,detected_lang,target_lang,status,rank,"
