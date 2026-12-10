@@ -14,7 +14,7 @@
 ## Remote deploy runbook (from COM1)
 1. Commands sent over SSH run in the COM2 Windows shell. Linux work is a script file: `scp` it, then `ssh … "bash <file>.sh"` (bash enters WSL; use relative paths, never `~`). Keep commands short; no heavy I/O on COM2 (no whole-tree backups, no tarball extraction).
 2. Deploy source is the WSL-side ops checkout `/opt/padiem/com2-deploy`: `git fetch`, detach at the merged SHA (LF bytes).
-   - Chat: stage → stop → `deploy/host-com2/chat/install.sh --apply` → `check_config.py` → start → `/health` 200. Set `PADIEM_COM2_PORT_WAIT_TIMEOUT` to 120 s or more.
+   - Chat: stage → stop → `deploy/host-com2/chat/install.sh --apply` → `check_config.py` → start → `/health` 200. Set `PADIEM_COM2_PORT_WAIT_TIMEOUT` to 120 s or more. `deploy_from_main.sh` (#9705) runs the same installer in two parts: `--prepare` beside the running unit (packages, unit files, import proof of the new tree), then stop → `--switch` (link swap) → start. A failed `--prepare` leaves the unit running; `--apply` stays for a manual run and for rollback.
    - P01: `deploy/host-com2/p01/stage_code.sh <src> /opt/padiem/p01` → restart → `health.py`; previous release and `rollback/` are kept.
    - Executor (kagent): install the merged blob (`git cat-file blob <sha>:<path>`, LF) into the kagent source directory with the service user as owner, clear `__pycache__`, `py_compile`, restart.
 3. Before any file change: single-file backup with a timestamp and the pre-change SHA in its name. After: sha256 equals the repository blob, unit `active`, zero error-level journal lines since restart.

@@ -22,7 +22,8 @@ _SPEC.loader.exec_module(_HARNESS)
 TIMEOUT = 180  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
 PREFIX = "COM2_DEPLOY_RESTART_TIMING="
 PHASES = re.compile(
-    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z-]+) total=(?P<total>\d+) stop=(?P<stop>\d+) "
+    r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z-]+) total=(?P<total>\d+)(?: prepare=(?P<prepare>\d+))? "
+    r"down=(?P<down>\d+) stop=(?P<stop>\d+) "
     r"install=(?P<install>\d+) start_to_ready=(?P<ready>\d+) status=(?P<status>\d+)")
 TOTAL_ONLY = re.compile(
     r"COM2_DEPLOY_RESTART_TIMING=(?P<label>[a-z-]+) total=(?P<total>\d+) status=(?P<status>\d+)")
@@ -35,15 +36,22 @@ exit "${FAKE_LOGGER_RC:-0}"
 ARITHMETIC = """set -euo pipefail
 source "$1"
 slow() {
+  SECONDS=$((SECONDS + 5)); restart_prepared_at=$SECONDS
   SECONDS=$((SECONDS + 9)); restart_stopped_at=$SECONDS
   SECONDS=$((SECONDS + 4)); restart_installed_at=$SECONDS
   SECONDS=$((SECONDS + 10))
   return "${FAKE_RC:-0}"
 }
+no_prepare() {
+  SECONDS=$((SECONDS + 9)); restart_stopped_at=$SECONDS
+  SECONDS=$((SECONDS + 4)); restart_installed_at=$SECONDS
+  SECONDS=$((SECONDS + 10))
+}
 plain() { SECONDS=$((SECONDS + 7)); }
 timed_restart chat slow || echo "RC=$?"
 timed_restart queue plain
 timed_restart chat plain
+timed_restart chat-rollback no_prepare
 """
 
 
@@ -71,8 +79,11 @@ class ChatRestartTimingTest(_HARNESS.DeployHarness):
         match = PHASES.fullmatch(chat[0])
         self.assertIsNotNone(match, chat[0])
         self.assertEqual(match["status"], "0")
+        # The preparation is beside the running unit; only the rest is the time it was away.
+        self.assertIsNotNone(match["prepare"], chat[0])
         self.assertEqual(
-            int(match["stop"]) + int(match["install"]) + int(match["ready"]), int(match["total"]))
+            int(match["stop"]) + int(match["install"]) + int(match["ready"]), int(match["down"]))
+        self.assertEqual(int(match["prepare"]) + int(match["down"]), int(match["total"]))
         self.assertIn("COM2_DEPLOY_SUMMARY=chat:PASS", result.stdout)
 
     def test_a_failed_start_records_the_failure_and_the_rollback_apart(self) -> None:
@@ -84,6 +95,9 @@ class ChatRestartTimingTest(_HARNESS.DeployHarness):
         forward, rollback = (PHASES.fullmatch(line) for line in lines)
         self.assertEqual((forward["label"], forward["status"]), ("chat", "1"))
         self.assertEqual((rollback["label"], rollback["status"]), ("chat-rollback", "0"))
+        # A rollback has no preparation of its own: everything it does is the stop window.
+        self.assertIsNone(rollback["prepare"])
+        self.assertEqual(int(rollback["down"]), int(rollback["total"]))
 
     def test_the_same_line_reaches_the_journal_under_its_own_tag(self) -> None:
         calls = self._logger()
@@ -133,21 +147,33 @@ class TimedRestartArithmeticTest(unittest.TestCase):
     def test_the_phases_are_the_gaps_between_the_marks(self) -> None:
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
-        first, second, third = timing_lines(result.stdout)
+        first, second, third, fourth = timing_lines(result.stdout)
         match = PHASES.fullmatch(first)
         self.assertIsNotNone(match, first)
         # Bash's SECONDS truncates, so one phase may read a second more than its jump.
+        self.assertIn(int(match["prepare"]), (5, 6))
         self.assertIn(int(match["stop"]), (9, 10))
         self.assertIn(int(match["install"]), (4, 5))
         self.assertIn(int(match["ready"]), (10, 11))
         self.assertEqual(
-            int(match["stop"]) + int(match["install"]) + int(match["ready"]), int(match["total"]))
-        self.assertIn(int(match["total"]), (23, 24))
+            int(match["stop"]) + int(match["install"]) + int(match["ready"]), int(match["down"]))
+        self.assertEqual(int(match["prepare"]) + int(match["down"]), int(match["total"]))
+        self.assertIn(int(match["down"]), (23, 24))
+        self.assertIn(int(match["total"]), (28, 29))
         self.assertEqual(match["status"], "0")
+
+    def test_a_step_without_a_preparation_reports_its_whole_time_as_the_window(self) -> None:
+        result = self._run()
+        match = PHASES.fullmatch(timing_lines(result.stdout)[3])
+        self.assertIsNotNone(match)
+        self.assertEqual(match["label"], "chat-rollback")
+        self.assertIsNone(match["prepare"])
+        self.assertEqual(int(match["down"]), int(match["total"]))
+        self.assertIn(int(match["total"]), (23, 24))
 
     def test_marks_left_by_one_service_never_leak_into_the_next(self) -> None:
         result = self._run()
-        _, second, third = timing_lines(result.stdout)
+        _, second, third, _ = timing_lines(result.stdout)
         for line in (second, third):
             self.assertIsNotNone(TOTAL_ONLY.fullmatch(line), line)
         self.assertIn(int(TOTAL_ONLY.fullmatch(second)["total"]), (7, 8))
