@@ -926,6 +926,15 @@ class MeshFailoverSupervisor:
             payload["handoff_route_target"] = (
                 decision.route_target if pending else None
             )
+            # The claim epoch stays put while a route is only intended, so one
+            # epoch can carry several route moves. The route command orders them
+            # by this generation: one more on every move, never back.
+            carried = previous.get("route_generation")
+            generation = carried if type(carried) is int and carried >= 0 else 0
+            if (EVENT_ROUTE_TO_ORACLE in decision.events
+                    or EVENT_ROUTE_TO_COM2 in decision.events):
+                generation += 1
+            payload["route_generation"] = generation
             if (was_pending and not pending and same_route
                     and type(previous.get("epoch")) is int
                     and decision.epoch > previous["epoch"]):

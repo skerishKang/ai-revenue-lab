@@ -27,10 +27,12 @@ Transport: PADIEM_MESH_FAILOVER_ROUTE_DELIVERY=0 (or unset) is inert.
 Enabling 1 requires configured route targets and an absolute
 PADIEM_MESH_ROUTE_COMMAND. The existing supervisor first persists its
 decision, then invokes that operator-approved executable with only the
-route_target and epoch as a JSON object on stdin. No credentials or tunnel
-arguments are sent. The executable must deliver intent to the machine that
-OWNS the existing SSH forward, apply it idempotently by epoch, reject replayed
-epochs, and acknowledge actual application; failures retry on the next tick.
+route_target, epoch and route_generation as a JSON object on stdin. No
+credentials or tunnel arguments are sent. The executable must deliver intent
+to the machine that OWNS the existing SSH forward, apply it idempotently per
+route generation, reject an older generation, a lower epoch or one generation
+naming two routes (kagent.local_agent_mesh_route_command), and acknowledge
+actual application; failures retry on the next tick.
 
 There is **no verified installed route-delivery adapter** or authenticated
 transport to the forward owner in the repository. The standby cannot assume
