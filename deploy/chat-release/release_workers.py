@@ -28,8 +28,16 @@ COMMAND_TIMEOUT = 60
 # (401, 404, 422 ...) stop at once.
 RETRY_DELAYS = (2, 4, 8, 16, 30)
 # A dispatch that may or may not have been accepted is looked up, never re-sent blindly:
-# the run needs a moment to appear in the listing, so the lookup is made twice.
+# the run needs a moment to appear in the listing. Right after dispatch the
+# listing can answer 404 (or come back empty) while the run is still being
+# created -- the 2026-12-10 Worker deploy stopped exactly there, then the
+# run appeared seconds later and succeeded alone. So a 404 from the listing
+# means "not yet visible", not "failed": keep looking every
+# RUN_LOOKUP_INTERVAL_SECONDS until RUN_LOOKUP_TIMEOUT_SECONDS has passed,
+# then fail with that same 404. Every other error keeps stopping at once.
 SETTLE_SECONDS = 15
+RUN_LOOKUP_INTERVAL_SECONDS = 5  # tier-limit-keep: 3 listing recheck cadence while a dispatched run becomes visible
+RUN_LOOKUP_TIMEOUT_SECONDS = 90  # tier-limit-keep: 3 bound for a dispatched run to appear in listings before failing
 # Runs that started this long before the dispatch still count as "already started".
 STARTED_WINDOW = 600
 # The GitHub CLI, so a test can stand a fake in for it.
@@ -377,13 +385,27 @@ class Release:
         return Plan(worker, version, sha, evidence, bool(changes))
 
     def started_run(self, stage: Stage, since: float) -> int | None:
-        """The run this dispatch already started, if any. Looked up twice because a run
-        takes a moment to show up. Several candidates are never guessed between."""
+        """The run this dispatch already started, if any. A run takes a moment to
+        show up in the listing, so look again on the visibility cadence until
+        RUN_LOOKUP_TIMEOUT_SECONDS has passed; a listing 404 inside that bound
+        means "not yet visible" and is retried, while every other error stops
+        at once, and a listing that stays 404 past the bound fails with it.
+        Several candidates are never guessed between."""
         path = (f"workflows/{stage.workflow}/runs?event=workflow_dispatch&branch=main"
                 f"&head_sha={self.target}&per_page=30")
-        for _ in range(2):
-            SLEEP(SETTLE_SECONDS)
-            listing = json_object(self.github(path), "started workflow runs")
+        attempts = 1 + max(0, (RUN_LOOKUP_TIMEOUT_SECONDS - SETTLE_SECONDS)
+                           // RUN_LOOKUP_INTERVAL_SECONDS)
+        last_not_visible: GithubError | None = None
+        for attempt in range(attempts):
+            SLEEP(SETTLE_SECONDS if attempt == 0 else RUN_LOOKUP_INTERVAL_SECONDS)
+            try:
+                listing = json_object(self.github(path), "started workflow runs")
+            except GithubError as error:
+                if error.reason != "http_404":
+                    raise
+                last_not_visible = error
+                continue
+            last_not_visible = None
             found = []
             for candidate in listing.get("workflow_runs", []):
                 try:
@@ -401,6 +423,8 @@ class Release:
                 raise ReleaseError("several runs started for this dispatch; inspect Actions before retrying")
             if found:
                 return found[0]
+        if last_not_visible is not None:
+            raise last_not_visible
         return None
 
     def dispatch(self, stage: Stage) -> int:
