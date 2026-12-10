@@ -166,9 +166,9 @@ def test_a_second_start_applies_nothing_and_records_the_same_migrations(host_dir
     """
     path, _ = host_dirs
     first = SqliteLedger(path)
-    assert first.apply_migrations() == 8
+    assert first.apply_migrations() == 9
     recorded = first.recorded_migrations()
-    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]
+    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0011"]
     first.close()
 
     restarted = SqliteLedger(path)
@@ -197,7 +197,7 @@ def test_a_later_migration_runs_once_and_in_order_after_the_first(host_dirs, tmp
     source = tmp_path / "migrations"
     shutil.copytree(APP_ROOT / "migrations", source)
     ledger = SqliteLedger(path, migrations_dir=source)
-    assert ledger.apply_migrations() == 8
+    assert ledger.apply_migrations() == 9
 
     # #9622 adds the real 0008 assistant tables, so the synthetic
     # "migration added later" becomes 0009 here.
@@ -207,7 +207,7 @@ def test_a_later_migration_runs_once_and_in_order_after_the_first(host_dirs, tmp
     )
     assert ledger.apply_migrations() == 1
     assert [name[:4] for name in ledger.recorded_migrations()] == [
-        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009",
+        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0011",
     ]
     # A third start sees both names recorded and runs neither script again.
     assert ledger.apply_migrations() == 0
@@ -249,7 +249,7 @@ def test_the_credential_source_column_names_two_states_and_defaults_to_pool(host
     """
     path, _ = host_dirs
     ledger = SqliteLedger(path)
-    assert ledger.apply_migrations() == 8
+    assert ledger.apply_migrations() == 9
     import sqlite3
 
     connection = sqlite3.connect(str(path))

@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
+from .call_ledger_store import ledger_binding
 from .scout_draft import (
     InMemoryScoutCache,
     InMemoryScoutLedger,
@@ -20,6 +21,7 @@ from .scout_draft import (
 from .scout_draft_runtime import (
     SCOUT_CLIENT_KEY_ENV,
     SCOUT_STORE_PATH_ENV,
+    D1ScoutReuseStore,
     FormalFreeScoutClient,
     SqliteScoutStore,
 )
@@ -94,6 +96,11 @@ async def scout_draft(request: Request) -> JSONResponse:
         store_path = _text_setting(SCOUT_STORE_PATH_ENV).strip()
         if store_path:
             cache = ledger = SqliteScoutStore(store_path)
+        elif ledger_binding() is not None:
+            # Shared across isolates through the B14 ledger binding; the
+            # dedicated-file and in-memory paths above/below stay for
+            # deployments without that binding.
+            cache, ledger = D1ScoutReuseStore(), InMemoryScoutLedger()
         else:
             cache, ledger = InMemoryScoutCache(), InMemoryScoutLedger()
         service = ScoutDraftService(ScoutModel(model_client.complete), cache, ledger)
