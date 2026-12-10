@@ -426,7 +426,10 @@ def _launcher(monkeypatch, workers):
 def _as_it_always_started(usual, port, workers):
     ((args, kwargs),) = usual
     assert args == ("app.local_cpython:build_app",)
-    assert set(kwargs) == {"factory", "host", "port", "workers", "server_header", "log_config"}
+    # #9705 added the graceful-stop limit; every other argument is exactly what it was.
+    assert set(kwargs) == {"factory", "host", "port", "workers", "server_header", "log_config",
+                           "timeout_graceful_shutdown"}
+    assert kwargs["timeout_graceful_shutdown"] == local_server.GRACEFUL_SHUTDOWN_SECONDS
     assert {key: kwargs[key] for key in ("factory", "host", "port", "workers", "server_header")} == {
         "factory": True, "host": "127.0.0.1", "port": port, "workers": workers,
         "server_header": False}
