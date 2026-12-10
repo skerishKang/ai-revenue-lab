@@ -42,7 +42,7 @@
    palette (#4428 dashboard pin). Values mirror padiem-tokens.css per theme. */
 .ops-panel{margin-top:16px;background:var(--ops-panel-bg);border-color:var(--ops-line);color:var(--ops-text)}
 .ops-panel .section-head h2{color:var(--ops-text)}
-.ops-panel .caption-note{color:var(--ops-muted)}
+.ops-panel .caption-note{color:var(--ops-muted);text-align:left}
 .ops-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px;border-bottom:1px solid var(--ops-line);padding-bottom:10px}
 .ops-tab{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-muted);border-radius:100px;padding:7px 14px;font-size:11px;font-weight:700;cursor:pointer}
 .ops-tab:hover:not(:disabled){border-color:var(--focus-ring);color:var(--ops-text)}
