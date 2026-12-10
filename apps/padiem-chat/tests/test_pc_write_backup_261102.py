@@ -2,15 +2,19 @@
 
 서버가 만든 **실제 명령 바이트**(_pc_write_command)를 PC 에이전트와 같은 호출
 (``powershell -NoProfile -NonInteractive -nologo -command -`` 표준 입력)로
-E:\\pc-write-sandbox-261102\\work 안에서 실행한다. 실제 파일시스템 효과(백업
-생성·내용·이름·복구)가 이 시험의 본체다. 페어링·디스패치 스테이징은 기존 레인
-시험이 고정하고, 이 파일은 명령 실행 계층의 파일시스템 계약을 고정한다.
+pytest basetemp 아래 샌드박스(#9692: 고정 드라이브 경로 폐기) 안에서 실행한다.
+실제 파일시스템 효과(백업 생성·내용·이름·복구)가 이 시험의 본체다. 페어링·
+디스패치 스테이징은 기존 레인 시험이 고정하고, 이 파일은 명령 실행 계층의
+파일시스템 계약을 고정한다.
 
-- 백업 위치: <루트 드라이브>:\\.padiem-backup\\<YYYY-MM-DD>\\<스탬프>-<relative 정화>
-  (PC_BACKUP_FOLDER — 같은 드라이브의 숨은 폴더. 이 폴더가 생기는 것 자체가
-  #5994의 설계이며, 시험 후에도 증거로 남겨 둔다.)
-- 지우지 않는 것: 샌드박스와 .padiem-backup 증거. 지운 것: 시험 주입물(실패 주입용
-  파일, 정션)만.
+- 제품 백업 위치: <루트 드라이브>:\\.padiem-backup\\<YYYY-MM-DD>\\<스탬프>-<relative 정화>
+  (PC_BACKUP_FOLDER — 같은 드라이브의 숨은 폴더. 이 유도는 아래 작은 시험이
+  그대로 고정한다. #9692: 이 시험은 ``backup_dir``를 샌드박스 안으로 넘겨
+  백업 증거가 드라이브 맨 위가 아닌 샌드박스 안에 쌓이게 한다. 제품 기본값은
+  바꾸지 않는다.)
+- 정리: 샌드박스는 pytest basetemp 아래에 있어 시험 세션 종료 시 지워지고,
+  비정상 종료분은 #9695의 시작 정리(48시간 지난 자기 폴더)가 치운다. 지우는
+  것: 시험 주입물(실패 주입용 파일, 정션)도 같은 정리 경로를 탄다.
 """
 from __future__ import annotations
 
@@ -41,10 +45,14 @@ from app.oracle_mesh_read_return_routes import (
     _pc_write_command,
 )
 
-SANDBOX = Path(r"E:\pc-write-sandbox-261102")
-ROOT = SANDBOX / "work"
+# #9692: the sandbox lives under pytest's basetemp (tmp_path_factory), never a
+# fixed drive path. The module fixture below fills these in before any test
+# runs; BACKUP_DIR points inside the sandbox so backup evidence stays there
+# instead of piling up at the drive root.
+SANDBOX: Path | None = None
+ROOT: Path | None = None
 TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-BACKUP_DIR = _pc_backup_dir(str(ROOT) + "\\", TODAY)
+BACKUP_DIR: str | None = None
 POWERSHELL = ["powershell", "-NoProfile", "-NonInteractive", "-nologo", "-command", "-"]
 
 
@@ -62,7 +70,7 @@ def run_pc(command: str, timeout: int = 240) -> dict:
 def write_command(root: Path, relative: str, content: bytes) -> str:
     return _pc_write_command(
         op="write", root=str(root), target=str(root / relative), relative=relative,
-        backup_dir=_pc_backup_dir(str(root) + "\\", TODAY),
+        backup_dir=BACKUP_DIR,
         content_b64=base64.b64encode(content).decode("ascii"),
     )
 
@@ -79,9 +87,21 @@ def re_sub(relative: str) -> str:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def sandbox():
+def sandbox(tmp_path_factory):
+    # #9692: basetemp sandbox (removed at session end; #9695 prunes crashes).
+    global SANDBOX, ROOT, BACKUP_DIR
+    SANDBOX = tmp_path_factory.mktemp("pc-write-sandbox")
+    ROOT = SANDBOX / "work"
+    BACKUP_DIR = str(SANDBOX / PC_BACKUP_FOLDER / TODAY)
     ROOT.mkdir(parents=True, exist_ok=True)
     yield
+
+
+def test_product_backup_dir_derivation_stays_drive_rooted():
+    """#9692 fixes the tests, not the product: the default backup folder is
+    still the hidden per-drive folder (pure derivation, creates nothing)."""
+    expected = f"{ROOT.drive}\\{PC_BACKUP_FOLDER}\\{TODAY}"
+    assert _pc_backup_dir(str(ROOT) + "\\", TODAY) == expected
 
 
 # ── 쓰기 ────────────────────────────────────────────────────────────────────
@@ -110,8 +130,9 @@ def test_overwrite_backs_up_the_original_first():
     assert account["ok"] is True
     assert account["verification"]["backup_exists"] is True
     backup = Path(account["backup"])
-    # 백업은 같은 드라이브의 숨은 폴더, 날짜 폴더 아래 스탬프+정화된 이름으로 생긴다.
-    assert backup.is_relative_to(Path("E:\\") / PC_BACKUP_FOLDER)
+    # #9692: 이 시험은 백업을 샌드박스 안으로 넘긴다 — 숨은 백업 폴더, 날짜
+    # 폴더 아래 스탬프+정화된 이름이라는 모양은 제품 기본값과 그대로다.
+    assert backup.is_relative_to(SANDBOX / PC_BACKUP_FOLDER)
     assert backup.parent == Path(BACKUP_DIR)
     assert backup.read_bytes() == original      # 백업 내용 == 원본
     assert target.read_bytes() == updated       # 본문은 새 내용
@@ -146,19 +167,23 @@ def test_failed_backup_stops_the_change():
 def _move_command(root: Path, relative: str, destination: str) -> str:
     return _pc_write_command(
         op="move", root=str(root), target=str(root / relative), relative=relative,
-        backup_dir=_pc_backup_dir(str(root) + "\\", TODAY),
+        backup_dir=BACKUP_DIR,
         destination=str(root / destination),
     )
 
 
-def test_move_renames_and_backs_up_the_source():
+def test_move_to_new_destination_renames_without_backup():
+    # 제품 계약(#6652): move 백업은 덮어써지는 목적지를 지킨다 — 목적지가 새로
+    # 없으면 백업이 없다. #9692 전 고정 샌드박스에 남은 목적지 파일이 옛 기대
+    # (원본 백업)를 가렸고, 깨끗한 basetemp 샌드박스에서는 이 분기가 그대로
+    # 드러난다. 덮는 경우의 백업 검증은 아래 시험이 그대로 고정한다.
     source = ROOT / "이동전.txt"
     source.write_bytes("이동되는 파일".encode("utf-8"))
     account = run_pc(_move_command(ROOT, "이동전.txt", "이동후.txt"))
     assert account["ok"] is True
+    assert account["backup"] is None
     assert not source.exists()
     assert (ROOT / "이동후.txt").read_bytes() == "이동되는 파일".encode("utf-8")
-    assert Path(account["backup"]).read_bytes() == "이동되는 파일".encode("utf-8")
 
 
 def test_move_onto_existing_destination_backs_up_the_destination():
@@ -182,7 +207,7 @@ def test_delete_backs_up_then_removes_and_is_restorable():
     target.write_bytes(content)
     account = run_pc(_pc_write_command(
         op="delete", root=str(ROOT), target=str(target), relative="삭제되는 파일.txt",
-        backup_dir=_pc_backup_dir(str(ROOT) + "\\", TODAY)))
+        backup_dir=BACKUP_DIR))
     assert account["ok"] is True
     assert account["verification"]["source_exists"] is False   # 원본 자리는 비었다
     backup = Path(account["backup"])
@@ -290,7 +315,7 @@ def test_delete_target_junction_is_refused_and_contents_survive():
     try:
         account = run_pc(_pc_write_command(
             op="delete", root=str(ROOT), target=str(link), relative="삭제대상링크",
-            backup_dir=_pc_backup_dir(str(ROOT) + "\\", TODAY)))
+            backup_dir=BACKUP_DIR))
         assert account["ok"] is False
         assert "바로가기 폴더" in account["reason"]
         assert (outside / "남아야할내용.txt").exists()   # 정션 대상 내용 온전

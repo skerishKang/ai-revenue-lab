@@ -146,10 +146,16 @@ test("a write is never retried on a second upstream and answers the maintenance 
 
 test("#6924 operational probes only target registered chat health routes", async () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-  const server = await readFile(
-    path.join(repoRoot, "apps", "padiem-chat", "app", "app_factory.py"),
-    "utf8",
+  // #9690: the util routes moved out of app_factory.py into
+  // app_factory_routes_ops_admin.py (wired via register_util_routes).
+  // Read the whole factory registration surface so the same assertions
+  // keep their strength wherever the registration lives.
+  const factoryFiles = ["app_factory.py", "app_factory_routes_ops_admin.py"];
+  const serverParts = await Promise.all(
+    factoryFiles.map((name) =>
+      readFile(path.join(repoRoot, "apps", "padiem-chat", "app", name), "utf8")),
   );
+  const server = serverParts.join("\n");
   assert.match(server, /Route\("\/health",/, "Chat must keep GET /health registered");
   assert.doesNotMatch(server, /Route\("\/api\/health"/, "Chat must not register /api/health");
 

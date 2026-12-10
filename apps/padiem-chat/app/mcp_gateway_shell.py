@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import json
 import logging
@@ -88,6 +89,8 @@ _DISPATCH_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _OUTPUT_HANDLE = re.compile(r"[0-9a-f]{64}\Z")
 #: Ops issue 102: a finished large read whose stored copy is still being made.
 PC_OUTPUT_STAGING = "pc_output_staging"
+#: #9588: set when the queue did not answer the pin read of an original that is still there.
+_PIN_UNANSWERED = contextvars.ContextVar("pc_pin_unanswered", default=False)
 _LOGGER = logging.getLogger("padiem_chat.request")
 
 
@@ -654,7 +657,16 @@ async def _dispatch_row(request, *, uid, dispatch_id):
         return None
 
 
-async def _private_dispatch_row(request, *, uid, dispatch_id):
+class _JobLookupUnavailable(Exception):
+    """#9588: the job row or its receipt could not be read; it is not a missing job."""
+
+
+def _queue_unanswered(exc) -> bool:
+    from .queue_store_proxy import queue_unanswered
+    return queue_unanswered(exc)
+
+
+async def _private_dispatch_row(request, *, uid, dispatch_id, strict=False):
     store = getattr(request.app.state, "history_store", None)
     reader = getattr(store, "get_pc_output_dispatch_for_owner", None)
     if not callable(reader):
@@ -662,6 +674,8 @@ async def _private_dispatch_row(request, *, uid, dispatch_id):
     try:
         return await reader(user_id=uid, dispatch_id=dispatch_id)
     except Exception:
+        if strict:
+            raise _JobLookupUnavailable() from None
         return None
 
 
@@ -684,6 +698,11 @@ async def _read_original(request, *, uid, dispatch, run_row):
         stored = await reader(user_id=uid, dispatch_id=dispatch["dispatch_id"],
                               conversation_id=conversation_id, message_id=message_id)
     except Exception as exc:
+        if _queue_unanswered(exc):
+            # #9588: no answer is not a missing original; a reader can say "finishing".
+            _PIN_UNANSWERED.set(True)
+            _log_store_failure(PC_OUTPUT_STAGING, exc, started)
+            return None
         _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if not isinstance(stored, tuple) or len(stored) != 2:
@@ -700,7 +719,8 @@ async def _read_original(request, *, uid, dispatch, run_row):
         return None
 
 
-async def _authorize_job(request, *, identity, job_id, require_receipt=True, allow_read=False):
+async def _authorize_job(request, *, identity, job_id, require_receipt=True, allow_read=False,
+                         strict=False):
     """Bind a job to (user, token, the PC the job itself names).
 
     2026-11-04 multi-device: one token can start jobs on several PCs, so the
@@ -708,10 +728,14 @@ async def _authorize_job(request, *, identity, job_id, require_receipt=True, all
     or stop touches (the Desktop Commander #599 shape: a job id must reach the
     machine that ran it). The receipt still binds the exact start call:
     (user, token, the PC the job was started on), read from the row.
+
+    With ``strict`` a store that raised is reported as _JobLookupUnavailable instead of
+    None, so a read can say "try again" rather than "no such job" (#9588).
     """
     if not _valid_job_id(job_id):
         return None
-    row = await _private_dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
+    row = await _private_dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id,
+                                      strict=strict)
     if (not isinstance(row, dict) or row.get("dispatch_id") != job_id
             or (row.get("kind") != "command" and not (allow_read and row.get("kind") == "read"))
             or row.get("user_id") != identity["user_id"]
@@ -725,6 +749,8 @@ async def _authorize_job(request, *, identity, job_id, require_receipt=True, all
             try:
                 tool = await receipt_tool(identity=scoped_identity, job_id=job_id)
             except Exception:
+                if strict:
+                    raise _JobLookupUnavailable() from None
                 return None
             return {**row, "_mcp_start_tool": tool} if tool else None
         owns = getattr(mcp_store, "owns_job_receipt", None)
@@ -734,6 +760,8 @@ async def _authorize_job(request, *, identity, job_id, require_receipt=True, all
             if not await owns(identity=scoped_identity, job_id=job_id):
                 return None
         except Exception:
+            if strict:
+                raise _JobLookupUnavailable() from None
             return None
     return row
 
@@ -752,7 +780,9 @@ def _status(dispatch: Mapping) -> str:
         return "running" if dispatch.get("claimed") is True or dispatch.get("state") == "received" else "queued"
     if dispatch.get("state") == "done":
         return "completed"
-    if dispatch.get("state") == "finishing":
+    if dispatch.get("state") in {"finishing", "store_failed"}:
+        # #9588: store_failed holds a result that arrived and is stored again when the
+        # executor resends it; the job has not failed and its output is not lost.
         return "finishing"
     if dispatch.get("termination") == "cancelled":
         return "cancelled"
@@ -896,7 +926,14 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
     if (not isinstance(run_id, str) or run.get("run_id") != run_id
             or dispatch.get("state") not in {"done", "failed"}):
         return None
-    output = await _read_original(request, uid=uid, dispatch=dispatch, run_row=run)
+    marker = _PIN_UNANSWERED.set(False)
+    try:
+        output = await _read_original(request, uid=uid, dispatch=dispatch, run_row=run)
+        pin_unanswered = _PIN_UNANSWERED.get()
+    finally:
+        _PIN_UNANSWERED.reset(marker)
+    if output is None and pin_unanswered:
+        return {"pending": True}
     if output is None:
         return None
     store = getattr(request.app.state, "history_store", None)
@@ -911,6 +948,11 @@ async def _output_reference(request, *, identity, subject_id, dispatch, private,
             source="mcp_shell", content=output,
         )
     except Exception as exc:
+        if _queue_unanswered(exc):
+            # #9588: begin/append got no answer. The queue keeps what it took at its
+            # durable offset and the original stays pinned, so the next read resumes.
+            _log_store_failure(PC_OUTPUT_STAGING, exc, started)
+            return {"pending": True}
         _log_store_failure("pc_output_unavailable", exc, started)
         return None
     if isinstance(ref, dict) and ref.get("pending") is True:
@@ -974,6 +1016,14 @@ def _terminal_without_output(result: dict, code: str) -> dict:
             "next": ("같은 job_id로 pc_shell_read를 다시 부르면 종료 코드와 상태는 그대로 읽을 수 있습니다. "
                      "출력 본문은 보관되지 않았을 수 있습니다."),
             "answer": "PC 작업이 끝났지만 출력을 읽지 못했습니다."}
+
+
+def _stored_read_failed(result: dict, ref: Mapping) -> dict:
+    """#9588: the stored copy exists (ref names it); only this read of it failed."""
+    return {**_terminal_without_output(result, "pc_output_read_failed"),
+            "output_ref": ref, "retryable": True,
+            "next": ("출력은 보관되어 있습니다. 같은 job_id와 offset으로 pc_shell_read를 "
+                     "다시 부르면 이어서 읽습니다.")}
 
 
 def _output_page_fields(page, *, offset: int, length: int, size: int) -> dict | None:
@@ -1058,8 +1108,14 @@ def _running_page_result(result, state, page):
 
 async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length,
                         require_receipt=True, paged=False, stored_only=False):
-    private = await _authorize_job(request, identity=identity, job_id=job_id,
-                                   require_receipt=require_receipt, allow_read=require_receipt)
+    try:
+        private = await _authorize_job(request, identity=identity, job_id=job_id,
+                                       require_receipt=require_receipt, allow_read=require_receipt,
+                                       strict=True)
+        lookup_failed = False
+    except _JobLookupUnavailable:
+        # #9588: a store that did not answer is "could not check", never "no such job".
+        private, lookup_failed = {}, True
     if private is None:
         # 남의 작업과 없는 작업은 구분해 알리지 않는다. 상태 모양만 항상 갖추고
         # 거부 문구는 기존 계약 그대로 둔다.
@@ -1068,7 +1124,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                 "bytes_returned": 0, "next_offset": offset, "committed_bytes": 0,  # tier-limit-keep: 3 fixed empty read schema, not a usage limit
                 "eof": True, "retryable": False,
                 "answer": "이 작업을 확인할 수 없습니다."}
-    dispatch = await _dispatch_row(request, uid=identity["user_id"], dispatch_id=job_id)
+    dispatch = None if lookup_failed else await _dispatch_row(
+        request, uid=identity["user_id"], dispatch_id=job_id)
     if not isinstance(dispatch, dict) or dispatch.get("run_id") != private.get("run_id"):
         return {"status": "unavailable", "code": "pc_job_status_unavailable", "job_id": job_id,
                 "output": "", "output_ref": None, "offset": offset,
@@ -1122,7 +1179,8 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
               "termination": dispatch.get("termination"), "exit_code": dispatch.get("exit_code"),
               "output": "", "offset": offset, "bytes_returned": 0, "next_offset": offset,
               "committed_bytes": 0, "eof": False, "_job_receipt": job_id}
-    if state not in {"queued", "running"}:
+    if state not in {"queued", "running", "finishing"}:
+        # #9588: a finishing job has not ended; its run closes when the result lands.
         await _settle_job_run(request, uid=identity["user_id"], run_id=dispatch["run_id"], state=state)
     if state == "skipped":
         return {**result, "code": SKIPPED_TURN_ENDED, "answer": SKIPPED_TURN_ENDED_ANSWER}
@@ -1318,10 +1376,10 @@ async def _stored_output_page(request, *, identity, subject_id, dispatch, privat
                                     run_id=dispatch["run_id"], device_id=private["device_id"],
                                     handle=ref["handle"], offset=cursor, length=asked)
             except Exception:
-                return _terminal_without_output(result, "pc_output_read_failed")
+                return _stored_read_failed(result, ref)
             fields = _output_page_fields(page, offset=cursor, length=asked, size=ref["size"])
             if fields is None:
-                return _terminal_without_output(result, "pc_output_read_failed")
+                return _stored_read_failed(result, ref)
             if parts and fields["bytes_returned"] > asked:
                 # The store finishes a character that the window cuts; past the requested
                 # length that character waits for the next read, which starts at cursor.
