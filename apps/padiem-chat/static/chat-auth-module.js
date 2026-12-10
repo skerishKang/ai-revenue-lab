@@ -261,7 +261,7 @@
     // final answer, ready or not, is what gets presented below.
     let data = null;
     try {
-      data = await fetchAuthStatusShared();
+      data = await fetchAuthStatusOnce({ fresh: true, boot: true });
       // The server reports a display-only hint; cookies remain HttpOnly.
       if (data.shared_login_enabled === true && data.ready === true && !data.authenticated &&
           (data.session_state === "guest" || data.session_state === "expired") && data.shared_session_present === true) {
@@ -401,13 +401,19 @@
   }
 
 
-  async function fetchAuthStatusShared() {
-    // #9565 3단계: 본 읽기는 부팅 비행(readBoot) 하나로 모은다. 비행이 답 없음·
+  async function fetchAuthStatusOnce(options) {
+    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead 하나로 모은다(중복 요청 제거).
+    // loadAuthStatus의 본 읽기는 fresh로 네트워크에 물어 캐시를 새로 채운다.
+    // #9565 3단계: boot 옵션은 부팅 비행(readBoot)으로 읽는다. 비행이 답 없음·
     // 비정상 응답·not ready에서 기존 규칙대로 한 번 재시도한 답을 돌려주므로
-    // 여기서는 다시 묻지 않는다. 공유 읽기가 없는 환경에서는 원래 재시도 루프로 돌아간다.
+    // 여기서는 다시 묻지 않는다. 비행이 없는 환경에서는 원래 재시도 루프로 돌아간다.
     const read = window.PadiemAuthStatusRead;
-    if (!read || !read.readBoot) {
-      // No boot flight in this environment: keep the one more ask here.
+    if (options && options.boot && read && read.readBoot) {
+      const answer = await read.readBoot({ fresh: true });
+      if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
+      return answer.data;
+    }
+    if (options && options.boot) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const data = await fetchAuthStatusOnce({ fresh: true });
@@ -418,15 +424,6 @@
       }
       throw new Error("auth status unavailable");
     }
-    const answer = await read.readBoot({ fresh: true });
-    if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
-    return answer.data;
-  }
-
-  async function fetchAuthStatusOnce(options) {
-    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead 하나로 모은다(중복 요청 제거).
-    // loadAuthStatus의 본 읽기는 fresh로 네트워크에 물어 캐시를 새로 채운다.
-    const read = window.PadiemAuthStatusRead;
     const answer = read
       ? await read.read(options)
       : await (async () => {

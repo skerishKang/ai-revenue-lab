@@ -351,7 +351,7 @@
         clearHistoryUI();
         return;
       }
-      // #7365 + #9565 3단계: a definitive guest sees the section heading and
+      // #7365 + #9565 stage 3: a definitive guest sees the section heading and
       // the honestly-empty note (applyAuthState draws the same shape). The
       // expand announcement from sidebar-sections can arrive after that
       // presentation when the auth answer came early; keep the guest shape

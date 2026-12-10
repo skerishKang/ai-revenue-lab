@@ -2100,12 +2100,8 @@
   }
 
   async function readAuthStatusWithRetry() {
-    // #6114 + #9565 3단계: a Python Worker restart can eat one status read
-    // (1101/1102). A request that produced NO answer never counts as
-    // signed-out. The one more ask now rides inside the shared boot flight
-    // (PadiemAuthStatusRead.readBoot in auth-session.js), so this caller
-    // does not ask again on its own. A definitive guest answer (a 200 that
-    // says ready and not authenticated) is not re-asked there either.
+    // #6114 + #9565 stage 3: a request that produced NO answer never counts
+    // as signed-out. The one more ask rides inside readBoot (auth-session.js).
     const shared = window.PadiemAuthStatusRead;
     if (shared && shared.readBoot) {
       try {
@@ -2114,7 +2110,6 @@
         return { ok: false, data: null };
       }
     }
-    // No boot flight in this environment: keep the one more ask here.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const answer = await readAuthStatusOnce();
