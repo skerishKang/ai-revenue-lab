@@ -367,9 +367,9 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
     current = SqliteLedger(path)
     # 0003(pc_work_metrics) + 0004(attempt timeout_reason) + 0005(attempt
     # reasoning_effort), 0006(thought summary), 0007(attempt HTTP status),
-    # 0008(assistant operational tables) and 0011(scout reuse cache) all
-    # upgrade the old DB.
-    assert current.apply_migrations() == 7
+    # 0008(assistant operational tables), 0009(moderation operational
+    # tables) and 0011(scout reuse cache) all upgrade the old DB.
+    assert current.apply_migrations() == 8
     assert current.apply_migrations() == 0
     columns = {row[1] for row in current.connect().execute("PRAGMA table_info(b14_model_call)")}
     assert {"pc_work_metrics_json", "pc_work_metrics_recorded_at"} <= columns
@@ -377,7 +377,8 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
         "SELECT name FROM sqlite_master WHERE type='table'")}
     assert tables == {
         "b14_model_call", "b14_model_call_attempt", "b14_local_migration",
-        "lovetree_assistant_calls", "lovetree_assistant_usage", "lovetree_scout_reuse",
+        "lovetree_assistant_calls", "lovetree_assistant_usage",
+        "moderation_calls", "moderation_usage", "lovetree_scout_reuse",
     }
     assert current.connect().execute("SELECT total_tokens FROM b14_model_call").fetchone()[0] == 120
     current.close()
