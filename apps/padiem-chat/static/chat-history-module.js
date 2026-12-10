@@ -342,9 +342,28 @@
   }
   async function loadRecentConversations() {
     if (!deps.authState.authenticated || !deps.authState.history_ready) {
+      const definitiveGuest = deps.authState.ready === true
+        && deps.authState.authenticated !== true
+        && deps.authState.session_state !== "expired";
       listState.loaded = false;
       listState.stale = false;
-      clearHistoryUI();
+      if (!definitiveGuest) {
+        clearHistoryUI();
+        return;
+      }
+      // #7365 + #9565 stage 3: a definitive guest sees the section heading and
+      // the honestly-empty note (applyAuthState draws the same shape). The
+      // expand announcement from sidebar-sections can arrive after that
+      // presentation when the auth answer came early; keep the guest shape
+      // here too so the note is not cleared away by whichever runs last.
+      listState.toolGroup = null;
+      stopWatchingMore();
+      deps.clawConversationIds.clear();
+      deps.clawConversationLabelsRead = null;
+      deps.historyList.replaceChildren();
+      deps.historySection.hidden = false;
+      deps.historyEmpty.hidden = false;
+      clearHistoryActionStatus();
       return;
     }
     if (historyCollapsed()) {
