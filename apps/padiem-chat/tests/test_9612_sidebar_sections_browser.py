@@ -360,9 +360,9 @@ class SidebarSections9612(unittest.TestCase):
             ctx.close()
 
     def test_folded_history_attaches_the_bottom_bundle(self):
-        # 접힌 최근 대화 아래에는 빈 여백이 남지 않는다: 아래 묶음은
-        # 제목 구역 바로 아래(사이드바 간격 12px)까지만 떨어지고,
-        # trailing-space는 접힘 동안 사라진다. 펼치면 원래대로 돌아온다.
+        # 접힌 최근 대화 아래에는 flex 성장이 만든 빈 공간이 남지 않는다:
+        # 위쪽 묶음과 trailing-space의 성장이 꺼지고 아래 묶음이 붙는다.
+        # 사이드바 간격(12px) 두 번은 그대로 남는다.
         for width, height in ((1440, 900), (390, 844)):
             ctx, page, _seen = self.open(width, height)
             try:
@@ -372,25 +372,30 @@ class SidebarSections9612(unittest.TestCase):
                   const hist = document.getElementById('historySection');
                   const bottom = document.querySelector('.sidebar-bottom');
                   const trailing = document.querySelector('.sidebar-trailing-space');
+                  const upper = document.querySelector('.sidebar-upper');
                   return {
                     expanded: document.getElementById('historyToggleButton')
                       .getAttribute('aria-expanded'),
                     gap: Math.round(
                       (bottom.getBoundingClientRect().top
                        - hist.getBoundingClientRect().bottom) * 10) / 10,
-                    trailingDisplay: trailing ? getComputedStyle(trailing).display : null,
+                    upperGrow: getComputedStyle(upper).flexGrow,
+                    trailingGrow: getComputedStyle(trailing).flexGrow,
                   };
                 }""")
                 self.assertEqual(geo["expanded"], "false", (width, geo))
-                self.assertLessEqual(geo["gap"], 12.5, (width, geo))
-                self.assertEqual(geo["trailingDisplay"], "none", (width, geo))
+                self.assertLessEqual(geo["gap"], 24.5, (width, geo))
+                self.assertEqual(geo["upperGrow"], "0", (width, geo))
+                self.assertEqual(geo["trailingGrow"], "0", (width, geo))
                 page.locator("#historyToggleButton").click()
                 page.wait_for_timeout(300)
                 restored = page.evaluate("""() => {
                   const trailing = document.querySelector('.sidebar-trailing-space');
-                  return trailing ? getComputedStyle(trailing).display : null;
+                  const upper = document.querySelector('.sidebar-upper');
+                  return [getComputedStyle(upper).flexGrow,
+                          getComputedStyle(trailing).flexGrow];
                 }""")
-                self.assertNotEqual(restored, "none", (width, restored))
+                self.assertEqual(restored, ["1", "1"], (width, restored))
             finally:
                 ctx.close()
 
@@ -417,17 +422,24 @@ def test_folded_attach_rules_parse_without_a_browser():
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     _metrics, rules_by_sheet = tool.css_metrics()
-    attach = next(
+    sections = next(
         (rules for path, rules in rules_by_sheet.items()
-         if path.name == "sidebar-folded-attach.css"), [])
-    by_tail = {}
-    for rule in attach:
-        for tail in (".sidebar-upper", ".sidebar-trailing-space", ".sidebar-bottom"):
-            if rule.selector.rstrip().endswith(tail) and "is-collapsed" in rule.selector:
-                by_tail[tail] = {decl.prop: decl.value for decl in rule.decls}
-    assert by_tail[".sidebar-upper"].get("flex") == "0 1 auto"
-    assert by_tail[".sidebar-trailing-space"].get("display") == "none"
-    assert by_tail[".sidebar-bottom"].get("margin-top") == "0"
+         if path.name == "sidebar-sections.css"), [])
+
+    def decls_of(rule):
+        return {decl.prop: decl.value for decl in rule.decls}
+
+    upper_growers = [r for r in sections
+                     if r.selector.rstrip().endswith(".sidebar-upper")
+                     and decls_of(r).get("flex") == "1 1 auto"]
+    conditional = [r for r in upper_growers if "is-collapsed" in r.selector]
+    assert conditional, "upper growth must be conditional on the folded state"
+    trailing = [r for r in sections
+                if r.selector.rstrip().endswith(".sidebar-trailing-space")
+                and decls_of(r).get("flex") == "1 1 auto"]
+    assert trailing and all("is-collapsed" in r.selector for r in trailing)
+    bottoms = [r for r in sections if r.selector.rstrip().endswith(".sidebar-bottom")]
+    assert any(decls_of(r).get("margin-top") == "0" for r in bottoms)
 
 
 if __name__ == "__main__":
