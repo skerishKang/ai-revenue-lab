@@ -13,12 +13,12 @@
   });
   const CAPABILITY_ROWS = Object.freeze([
     ["admin_hub", "총관리자 허브"],
-    ["role_management", "관리자 역할 지정·해제 (SUPER_ADMIN 전용)"],
+    ["role_management", "관리자 역할 지정·해제", "SUPER_ADMIN 전용"],
     ["chat_admin", "Chat 관리"],
     ["claw_admin", "Claw 관리"],
     ["central_model_admin", "B14·중앙 모델 관리"],
     ["b66_platform_admin", "B66 플랫폼 정책"],
-    ["b66_customer_admin", "B66 고객 데이터 (회원·문의)"],
+    ["b66_customer_admin", "B66 고객 데이터", "회원·문의"],
   ]);
   const PRODUCTS = Object.freeze([
     {
@@ -106,13 +106,15 @@
   function renderCapabilities(capabilities) {
     const list = $("capabilityList");
     list.textContent = "";
-    for (const [key, label] of CAPABILITY_ROWS) {
+    for (const [key, label, sub] of CAPABILITY_ROWS) {
       const allowed = capabilities[key] === true;
       const row = node("div", null, "capability-row");
       row.dataset.capability = key;
       row.dataset.allowed = allowed ? "true" : "false";
+      const labelSpan = node("span", label, "capability-label");
+      if (sub) labelSpan.append(node("span", sub, "capability-sub"));
       row.append(
-        node("span", label, "capability-label"),
+        labelSpan,
         node("span", allowed ? "✓ 사용 가능" : "— 없음", "capability-value " + (allowed ? "yes" : "no"))
       );
       list.append(row);
