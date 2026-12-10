@@ -96,6 +96,16 @@ def validate_worker_configuration(env=None, *, mountinfo_path=Path("/proc/self/m
 #: The application every listener serves.
 APP = "app.local_cpython:build_app"
 
+#: How long a stop waits for requests that are still open before it cancels them (#9705).
+#: uvicorn runs this wait first and the app's shutdown hooks after it, and the hooks may take
+#: up to SHUTDOWN_DRAIN_SECONDS (document conversions, app/document_convert_routes.py). The
+#: service manager kills the whole unit at TimeoutStopSec (30 s, the unit file), so the three
+#: have to fit: 0.1 s of uvicorn's own pause + this wait + the drain + a margin for the other
+#: hooks. test_stop_budget_9705.py reads all three numbers and fails when they stop fitting.
+#: Without a value the wait had no end, and 5 of 54 restarts in #261202's measurement ended
+#: at the old 90 s kill.
+GRACEFUL_SHUTDOWN_SECONDS = 3  # tier-limit-keep: 3 받는 쪽 한계: 서비스 관리자의 정지 제한(유닛 TimeoutStopSec) 안에 종료 훅 대기와 함께 들어가야 하는 열린 요청 대기 시간
+
 
 def _door_unavailable(code: str) -> None:
     """One line, then the caller starts the host the way it starts without a door."""
@@ -190,7 +200,8 @@ def serve_listeners(listeners, host: str, port: int, workers: int, *, app=None,
     if log_config is None:
         log_config = uvicorn_log_config(uvicorn.config.LOGGING_CONFIG)
     config = uvicorn.Config(APP if app is None else app, factory=factory, host=host, port=port,
-                            workers=workers, server_header=False, log_config=log_config)
+                            workers=workers, server_header=False, log_config=log_config,
+                            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
     try:
         if workers > 1:
             _supervisor(config, listeners).run()
@@ -237,7 +248,8 @@ def main(argv=None) -> int:
     from .access_log import uvicorn_log_config
     uvicorn.run(APP, factory=True, host=args.host,
                 port=args.port, workers=workers, server_header=False,
-                log_config=uvicorn_log_config(uvicorn.config.LOGGING_CONFIG))
+                log_config=uvicorn_log_config(uvicorn.config.LOGGING_CONFIG),
+                timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
     return 0
 
 
