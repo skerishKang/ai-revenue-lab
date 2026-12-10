@@ -543,8 +543,8 @@
     function startElapsed() {
       stopElapsed();
       elapsed.hidden = false;
-      tickElapsed();
       elapsedTimer = win.setInterval(tickElapsed, 1000);
+      tickElapsed();
     }
     // Results exist only after the meeting stops: before that the export row
     // stays hidden entirely (대표 결정 2026-11-08 — disabled gray buttons
@@ -616,6 +616,7 @@
       // Owner decision: a visitor may open the page. Recording, drafting and
       // Drive saving still require a session, so the note says what is missing
       // instead of the click doing nothing.
+      signedIn = win.PadiemAuthSession?.get?.()?.authenticated === true || signedIn;
       if (!signedIn) say("파디엠 로그인 후 회의 정리를 이용할 수 있습니다.");
       // Use the same app.js view synchronizer as Claw, Calendar, Connectors.
       win.dispatchEvent(new win.CustomEvent("padiem:meeting-open"));
