@@ -139,7 +139,7 @@ class _Console:
 
 
 class _Reads:
-    def read_bytes(self, **_options):
+    def read_bytes(self, *, node_ref, file_path, timeout_seconds, max_bytes=None):
         raise AssertionError("no read in this test")
 
 
