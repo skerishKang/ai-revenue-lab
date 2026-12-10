@@ -99,7 +99,7 @@ def _migrated_conn(*, before_status_migration: bool = False) -> sqlite3.Connecti
     db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     for path in sorted(MIGRATIONS.glob("*.sql")):
-        if before_status_migration and path.name.startswith("164_"):
+        if before_status_migration and path.name.startswith("165_"):
             continue
         db.executescript(path.read_text(encoding="utf-8"))
     db.execute("PRAGMA foreign_keys=OFF")
@@ -192,7 +192,7 @@ async def _run_to_end(app) -> list[bytes]:
     return bodies
 
 
-def test_migration_164_existing_rows_complete_legacy_failed_still_detected():
+def test_migration_165_existing_rows_complete_legacy_failed_still_detected():
     db = _migrated_conn(before_status_migration=True)
     cols = [row[1] for row in db.execute("PRAGMA table_info(messages)")]
     assert "status" not in cols
@@ -211,7 +211,7 @@ def test_migration_164_existing_rows_complete_legacy_failed_still_detected():
             "VALUES (?, 'chat_legacy', ?, ?, ?, '2026-01-01T00:00:00Z')",
             (f"msg_{seq}", seq, role, content),
         )
-    status_migration = next(MIGRATIONS.glob("164_*.sql"))
+    status_migration = next(MIGRATIONS.glob("165_*.sql"))
     db.executescript(status_migration.read_text(encoding="utf-8"))
 
     statuses = [row[0] for row in db.execute("SELECT status FROM messages ORDER BY sequence_number")]

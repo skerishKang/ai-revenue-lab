@@ -600,7 +600,7 @@ def test_the_read_only_surface_selects_metadata_and_counts_only(tmp_path, capsys
     # only column representatives need PRAGMA, so the statement count stays small
     # Migration 138 adds a column representative; 139 is a new table, so
     # sqlite_master proves it without increasing the PRAGMA-only bound.
-    # Migration 164 adds messages as a column representative, raising the
+    # Migration 165 adds messages as a column representative, raising the
     # PRAGMA-only bound from 20 to 21.
     assert tables and len(tables) <= 21
     # When migration 139 is explicitly included for its row-count evidence,

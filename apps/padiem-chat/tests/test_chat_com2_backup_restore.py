@@ -33,7 +33,7 @@ LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
 EXPECTED_MIGRATION_COUNT = 163
-EXPECTED_LAST_MIGRATION = "164_messages_status.sql"
+EXPECTED_LAST_MIGRATION = "165_messages_status.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):
