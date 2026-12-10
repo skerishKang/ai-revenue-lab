@@ -95,7 +95,14 @@ test("the maintenance page carries the header set too", async () => {
   // maintenance page: the front's own answer, not an upstream one.
   const refused = new Error("connect ECONNREFUSED 10.0.0.1:443");
   refused.code = "ECONNREFUSED";
-  const handle = createFront({ fetchImpl: async () => { throw refused; } });
+  // #9705: the refused write is retried inside the 35s budget first;
+  // drive it with a fake clock so the wait never really happens.
+  let clockNow = 0;
+  const handle = createFront({
+    fetchImpl: async () => { throw refused; },
+    now: () => clockNow,
+    sleep: async (ms) => { clockNow += ms; },
+  });
   const maintenance = await handle(
     new Request("https://chat.example.test/api/projects", {
       method: "POST",
