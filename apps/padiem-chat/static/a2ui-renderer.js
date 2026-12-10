@@ -32,6 +32,7 @@
   const MAX_COMPONENTS = 200; // tier-limit-keep: 1 화면 하나가 만드는 DOM 노드 수 보호
   const MAX_DEPTH = 12; // tier-limit-keep: 1 재귀 깊이 보호
   const MAX_TEXT_CHARS = 20000; // tier-limit-keep: 1 글 하나가 만드는 DOM 크기 보호
+  const MAX_DETAIL_CHARS = 40; // tier-limit-keep: 1 오류 보고에 담기는 모델 글자의 길이 보호
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
@@ -41,7 +42,7 @@
 
   const own = (target, key) => Object.prototype.hasOwnProperty.call(target, key);
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  const fail = (code, detail) => ({ code, detail: typeof detail === "string" ? detail.slice(0, 40) : "" });
+  const fail = (code, detail) => ({ code, detail: typeof detail === "string" ? detail.slice(0, MAX_DETAIL_CHARS) : "" });
 
   // ---- input -------------------------------------------------------------
   // One message object, an array of messages, or JSON lines.
@@ -175,7 +176,7 @@
     if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card")) return null;
     const parts = Array.from(node.children).map(shownText).filter((part) => part !== null);
     if (!parts.length) return null;
-    const labelled = node.classList.contains("a2ui-row") && parts.length > 1 && node.children[0].classList.contains("a2ui-text--caption");
+    const labelled = node.classList.contains("a2ui-row") && parts.length !== 1 && node.children[0].classList.contains("a2ui-text--caption");
     if (labelled) return parts[0] + ": " + parts.slice(1).join(" ");
     return parts.join(node.classList.contains("a2ui-row") ? " " : "\n");
   }
@@ -381,7 +382,7 @@
       }
       if (opts.strict === true && errors.length) return { ok: false, surfaces: [], errors };
       sections.forEach((section) => container.appendChild(section));
-      return { ok: sections.length > 0, surfaces: sections.map((section) => section.getAttribute("data-a2ui-surface")), errors };
+      return { ok: sections.length !== 0, surfaces: sections.map((section) => section.getAttribute("data-a2ui-surface")), errors };
     } catch (_) {
       return { ok: false, surfaces: [], errors: errors.concat(fail("RENDER_FAILED")) };
     }
