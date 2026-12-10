@@ -604,6 +604,30 @@
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
       return article;
     }
+    // #9591 1단계: 도중 끊긴 부분 답은 받은 내용 그대로 보여 주고 다시 받기(재생성)를 붙인다.
+    if (stored && stored.partial === true) {
+      const content = article.querySelector(".assistant-content");
+      const paragraph = document.createElement("p");
+      let partialText = text;
+      if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
+        partialText = window.PadiemChatLifecycle.stripTurnStatusFooter(partialText);
+      }
+      paragraph.textContent = partialText;
+      content.appendChild(paragraph);
+      const note = document.createElement("p");
+      note.className = "reference-note partial-answer-notice";
+      note.setAttribute("role", "status");
+      note.textContent = deps.uiT("partial-answer-cut");
+      content.appendChild(note);
+      if (retry && Array.isArray(retry.messages)) {
+        content.appendChild(buildRetryBox(
+          text, article, retry.messages, null, null, retry.context || {}, false,
+          deps.uiT("retry-receive"), null, true,
+        ));
+      }
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+      return article;
+    }
     // 11-03 audit: the chip named what it is without saying why it is there.
     // The hint rides the shared tooltip, so a hover, a keyboard focus and a
     // tap all read the same one line.
@@ -720,7 +744,8 @@
       deps.conversationState.setConversationId(retryContext.conversationId);
       deps.activeProject = retryContext.project;
       deps.renderProjectState();
-      const success = await deps.requestAnswer(retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest, true);
+      // #9591: 저장된 턴의 재시도는 스킬 스냅샷이 없어 서버 기본 모드를 보낸다(null 거부 방지).
+      const success = await deps.requestAnswer(retryMessages, retrySkill || "auto", retryAttachment, retryContext, clawGeneralRequest, true);
       if (success && deps.selectedAttachments === retryAttachment) deps.clearAttachment();
     }, { once: true });
     // PR1.1 (다): with the failure copy already in the body, the box is only

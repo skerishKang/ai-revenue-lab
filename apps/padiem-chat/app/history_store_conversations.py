@@ -238,14 +238,28 @@ class ConversationStore(StoreCore):
         if not conv:
             return None
         messages = await self._all(
-            "SELECT role, content, sequence_number, created_at FROM messages WHERE conversation_id=? ORDER BY sequence_number ASC",
+            "SELECT * FROM messages WHERE conversation_id=? ORDER BY sequence_number ASC",
             conversation_id,
         )
+        # #9591: complete 답은 상태 키를 생략해 종전 응답 모양을 유지하고,
+        # partial·failed만 상태를 실어 보낸다.
+        detail_messages = []
+        for row in messages:
+            if row.get("role") not in {"user", "assistant"}:
+                continue
+            entry = {
+                "role": str(row.get("role", "")),
+                "content": strip_pc_scope_marker(str(row.get("content", ""))),
+            }
+            status = str(row.get("status") or "complete")
+            if status != "complete":
+                entry["status"] = status
+            detail_messages.append(entry)
         return {
             "id": str(conv.get("id", "")), "title": str(conv.get("title", "")),
             "project_id": str(conv.get("project_id")) if conv.get("project_id") is not None else None,
             "created_at": str(conv.get("created_at", "")), "updated_at": str(conv.get("updated_at", "")),
-            "messages": [{"role": str(row.get("role", "")), "content": strip_pc_scope_marker(str(row.get("content", "")))} for row in messages if row.get("role") in {"user", "assistant"}],
+            "messages": detail_messages,
         }
 
     async def update_conversation(
