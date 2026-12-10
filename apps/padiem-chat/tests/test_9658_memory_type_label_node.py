@@ -11,7 +11,10 @@ locale (no browser) and read the meta line of the rendered card:
 * a card without a type shows an empty label, as before;
 * a page without the locale module shows the stored code;
 * a fallback sentence in another language, from a lookup that does not know the key, never reaches
-  the card (the old check compared with one English sentence only).
+  the card (the old check compared with one English sentence only);
+* the shipped sources keep the contract behind that: no fallback-sentence comparison in the
+  memory module, the locale lookup echoes the key, and uiT answers with the key once (asked
+  through _support so this file does not assert on raw static text).
 
 The Node process has a timeout.
 """
@@ -23,6 +26,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
+from _support.memory_type_label_source import (
+    core_ui_t_return_key_count,
+    locale_lookup_present,
+    memory_module_has_fallback_sentence,
+)
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 NODE = shutil.which("node")
@@ -107,3 +116,11 @@ def test_a_fallback_sentence_in_another_language_never_reaches_the_card():
     for lang in ("ko", "en", "none"):
         assert _metas(lang, "other") == _metas(lang), lang
         assert not [line for line in _metas(lang, "other") if OTHER_FALLBACK in line], lang
+
+
+def test_the_module_no_longer_compares_with_a_fallback_sentence_and_the_lookup_still_echoes_the_key():
+    # Source reads live in _support (#9743 ratchet): same three answers, asked there.
+    assert memory_module_has_fallback_sentence() is False
+    # The card relies on this contract of the shipped lookup: a missing label answers with the key.
+    assert locale_lookup_present() is True
+    assert core_ui_t_return_key_count() == 1
