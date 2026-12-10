@@ -37,6 +37,7 @@ def fail(status_text, code=1):
 
 BAD_GATEWAY = fail("gh: Bad Gateway (HTTP 502)")
 UNAVAILABLE = fail("gh: Service Unavailable (HTTP 503)")
+NOT_FOUND = fail("gh: Not Found (HTTP 404)")
 RESET = fail('Post "https://api.github.com/x": read: connection reset by peer')
 SECONDARY = fail("gh: You have exceeded a secondary rate limit. Please wait a few minutes. (HTTP 403)")
 
@@ -231,13 +232,22 @@ class WritesAreNeverResentBlindly(FakeGh):
         self.assertEqual(run_id, 777)
         self.assertEqual(len(self.posts()), 2)
         self.assertIn("GITHUB_RETRY=workflow_dispatch attempt=1 reason=http_503", out)
-        self.assertEqual(len(self.calls("/runs?")), 2)
+        # One started_run round now polls the listing for the whole visibility
+        # bound before anything is sent again.
+        lookups = 1 + (release.RUN_LOOKUP_TIMEOUT_SECONDS - release.SETTLE_SECONDS) \
+            // release.RUN_LOOKUP_INTERVAL_SECONDS
+        self.assertEqual(len(self.calls("/runs?")), lookups)
 
     def test_the_lookup_comes_before_every_new_request(self):
         self.dispatch_plan([BAD_GATEWAY, BAD_GATEWAY, ok('{"workflow_run_id": 5}')], [self.runs()])
         self.capture(self.release.dispatch, self.stage)
         order = ["POST" if row["method"] == "POST" else "GET" for row in self.calls()]
-        self.assertEqual(order, ["POST", "GET", "GET", "POST", "GET", "GET", "POST"])
+        # Each round polls the listing for the whole visibility bound (404 or
+        # empty both mean "not yet visible") before the next request is sent.
+        lookups = 1 + (release.RUN_LOOKUP_TIMEOUT_SECONDS - release.SETTLE_SECONDS) \
+            // release.RUN_LOOKUP_INTERVAL_SECONDS
+        expected = ["POST"] + ["GET"] * lookups + ["POST"] + ["GET"] * lookups + ["POST"]
+        self.assertEqual(order, expected)
 
     def test_an_accepted_request_with_an_unreadable_answer_is_never_repeated(self):
         self.dispatch_plan([ok("not json")], [self.runs(run_entry(444))])
@@ -260,6 +270,38 @@ class WritesAreNeverResentBlindly(FakeGh):
                 with self.assertRaises(release.GithubError):
                     self.capture(self.release.dispatch, self.stage)
                 self.assertEqual([row["method"] for row in self.calls()], ["POST"])
+
+    def test_a_run_that_appears_after_two_404s_is_resumed_not_resent(self):
+        self.dispatch_plan([BAD_GATEWAY], [NOT_FOUND, NOT_FOUND, self.runs(run_entry(555))])
+        run_id, out = self.capture(self.release.dispatch, self.stage)
+        self.assertEqual(run_id, 555)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(len(self.calls("/runs?")), 3)
+        self.assertIn("GITHUB_RESUME=workflow_dispatch run=555", out)
+        self.assertEqual(self.pauses, [release.SETTLE_SECONDS,
+                                       release.RUN_LOOKUP_INTERVAL_SECONDS,
+                                       release.RUN_LOOKUP_INTERVAL_SECONDS])
+
+    def test_a_run_that_never_appears_fails_with_the_404_after_the_bound(self):
+        lookups = 1 + (release.RUN_LOOKUP_TIMEOUT_SECONDS - release.SETTLE_SECONDS) \
+            // release.RUN_LOOKUP_INTERVAL_SECONDS
+        self.dispatch_plan([BAD_GATEWAY], [NOT_FOUND])
+        with self.assertRaises(release.GithubError) as caught:
+            self.capture(self.release.dispatch, self.stage)
+        self.assertEqual(caught.exception.reason, "http_404")
+        self.assertFalse(caught.exception.transient)
+        self.assertEqual(len(self.calls("/runs?")), lookups)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_a_401_from_the_listing_still_fails_at_once(self):
+        self.dispatch_plan([BAD_GATEWAY],
+                           [fail("gh: Bad credentials (HTTP 401)"), self.runs(run_entry(1))])
+        with self.assertRaises(release.GithubError) as caught:
+            self.capture(self.release.dispatch, self.stage)
+        self.assertEqual(caught.exception.reason, "http_401")
+        self.assertEqual(len(self.calls("/runs?")), 1)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual(self.pauses, [release.SETTLE_SECONDS])
 
     def test_several_candidate_runs_are_never_guessed_between(self):
         self.dispatch_plan([BAD_GATEWAY], [self.runs(run_entry(1), run_entry(2))])
