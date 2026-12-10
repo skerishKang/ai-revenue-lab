@@ -83,6 +83,28 @@ PC 연결, 끝난 순서 절차의 epoch(`handoff_verified_epoch`)가 모두 맞
   집지 않은 대기 작업이 같은 규칙을 따른다. 변경 가능성이 있는 명령은 다시 하기 전에 실제로
   바뀌었는지 먼저 확인하라는 안내가 붙는다.
 - 자동 재실행은 어느 경로에도 없다.
+- 순서 절차에서는 경로 의도를 적어도 epoch 가 그대로라서, 한 epoch 안에서 경로가 대기 → 주 → 대기로 오갈 수 있다.
+  그래서 감독기는 경로가 움직일 때마다 1씩 늘고 내려가지 않는 경로 세대(`route_generation`)를 결정 파일에 적고
+  경로 명령에 대상·epoch 와 함께 넘긴다. 순서 절차 모드(경로 전달 스위치 1)에서만 적으며, 기본 꺼짐의 결정 파일은 그대로다.
+
+### 경로 명령 판정 (`kagent.local_agent_mesh_route_command`)
+
+`PADIEM_MESH_ROUTE_COMMAND` 로 지정하는 실행 파일의 판정 부분이다. 마지막으로 처리한 요청을 장부
+(`PADIEM_MESH_ROUTE_LEDGER_PATH`)에 남기고, 종료 코드 0 은 제공자가 경로를 적용했고 다시 관측했을 때 그 경로 하나만
+활성인 경우뿐이다.
+
+| 받은 요청 | 처리 | 종료 코드 |
+|---|---|---|
+| 처음 받은 요청, 장부보다 새 세대(epoch 는 같거나 높음) | 시도를 장부에 먼저 적고 적용한 뒤 다시 관측 | 0, 관측이 안 맞으면 5 |
+| 장부와 같은 세대·대상·epoch | 다시 관측해 활성이면 그대로 성공, 아니면 같은 의도를 다시 적용 | 0 또는 5 |
+| 장부보다 낮은 세대나 낮은 epoch | 늦게 온 옛 의도로 보고 거부 | 4 |
+| 같은 세대인데 대상이나 epoch 가 다름 | 거부 | 4 |
+| 두 경로가 동시에 활성으로 보임, 제공자 오류 | 아무것도 바꾸지 않음. 오류 내용은 출력하지 않음 | 5 |
+| 제공자 미설정(기본) | 판정만 출력하고 아무것도 바꾸지 않음 | 3 |
+| 요청 형식·장부 경로·장부 내용이 잘못됨 | 장부를 덮어쓰지 않음 | 2 |
+
+경로를 실제로 옮기는 제공자는 아직 없다. 전용 터널 커넥터 교대, DNS, 부하 분산기 중 어느 방식으로 옮길지는 결정 사항이며,
+제공자는 정해진 방식으로 따로 추가하고 같은 시험을 통과해야 한다.
 
 ## 5. 복귀 규칙
 
@@ -110,9 +132,10 @@ PC 연결, 끝난 순서 절차의 epoch(`handoff_verified_epoch`)가 모두 맞
 
 | 시험 | 고정하는 동작 |
 |---|---|
-| `tests/test_9422_isolated_failover_rehearsal.py` | 오래된 하트비트 → 판정 → 경로 의도(epoch 불변) → 펜스 → 경로 명령(대상과 epoch 만 전달) → PC 재연결 → epoch 1 증가. 옛 활성 쪽 게이트 닫힘, 어느 순간에도 두 호스트가 동시에 열리지 않음, 복귀 순서, 감시기 연결, 모든 작업이 최대 1회 실행 |
+| `tests/test_9422_isolated_failover_rehearsal.py` | 오래된 하트비트 → 판정 → 경로 의도(epoch 불변) → 펜스 → 경로 명령(대상·epoch·경로 세대만 전달) → PC 재연결 → epoch 1 증가. 옛 활성 쪽 게이트 닫힘, 어느 순간에도 두 호스트가 동시에 열리지 않음, 복귀 순서, 감시기 연결, 모든 작업이 최대 1회 실행 |
 | `tests/test_9422_fault_judgement.py` | 새 판정 기준 단위 시험과 12-04~05 재생(옛 기준은 흔들리고 새 기준은 판정 1회, 복귀는 장애 종료 뒤) |
 | `tests/test_9422_primary_lease.py` | 임대 발급·적용·만료·회수·epoch 역행 거부, 펜스 증명의 대기 시간과 fail-closed |
+| `tests/test_9422_route_command.py` | 같은 epoch 안의 경로 왕복이 세대 순서대로 적용되고, 늦게 온 옛 의도·같은 세대의 다른 대상·epoch 역행은 거부. 적용 전 장부 기록, 양쪽 활성 거부, 제공자 미설정 시 무변경 |
 | `tests/test_9422_monitor_input.py` | 감시 판정 해석과 "감시기 단독 전환 불가" |
 | `scripts/ops/tests/test_9422_failover_deploy_bundle.py` | 단위 파일, 설치 스크립트의 점검 전용 기본값, 덮어쓰기 거부, 확인 문구 |
 | `scripts/ops/tests/test_9422_queue_b_restore.py` | 스냅샷 복원 검사 |
@@ -127,6 +150,7 @@ PC 연결, 끝난 순서 절차의 epoch(`handoff_verified_epoch`)가 모두 맞
 | `deploy/host-oracle/mesh-failover/failover.env.example` | 환경 파일 변수 이름(값 없음) |
 | `apps/korean-ai-code-agent/src/kagent/local_agent_mesh_primary_lease.py` | 임대 발급·적용·게이트·펜스 증명과 `grant`/`apply`/`status` 명령 |
 | `apps/korean-ai-code-agent/src/kagent/local_agent_mesh_monitor_input.py` | 감시 판정 읽기(하트비트만 조용한 경우 포함) |
+| `apps/korean-ai-code-agent/src/kagent/local_agent_mesh_route_command.py` | 경로 명령 판정(세대 순서, 멱등, 적용 확인 전 0 금지). 제공자 없음 |
 | `apps/korean-ai-code-agent/src/kagent/local_agent_mesh_judgement.py` | 새 판정 기준과 계획된 재시작 표식, `begin`/`end`/`status` 명령 |
 
 ## 9. 판정 기준: 12-04~05 사건 분석과 새 기준

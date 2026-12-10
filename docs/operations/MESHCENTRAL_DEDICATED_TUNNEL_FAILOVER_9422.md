@@ -79,16 +79,20 @@ takeover without independent and enforceable fencing.
 
 ## 4. Route command and independent fencing adapter
 
-PADIEM_MESH_ROUTE_COMMAND receives only the original two fields on stdin:
+PADIEM_MESH_ROUTE_COMMAND receives only these three fields on stdin:
 
 ~~~json
-{"route_target":"oracle","epoch":33}
+{"route_target":"oracle","epoch":33,"route_generation":1}
 ~~~
 
 - The example epoch is the **current committed claim epoch**. Route intent
   is distinct from committing the next claim epoch.
+- Because the epoch does not move with a route intent, one epoch can carry a
+  route to the standby, back and to the standby again. **route_generation**
+  grows by one on every route move and never goes back; the route command
+  orders intents by it (kagent.local_agent_mesh_route_command).
 - **PADIEM_MESH_FENCE_COMMAND** is a new optional absolute-path verifier.
-  It consumes the same two-field JSON and returns success **only if an
+  It consumes a two-field JSON (route_target, epoch) and returns success **only if an
   independently enforced prior-owner claim fence/lease is confirmed**.
   If absent, relative, untrusted, timed out or failed, it refuses to prove
   fencing. The route adapter cannot use a missing heartbeat as proof.

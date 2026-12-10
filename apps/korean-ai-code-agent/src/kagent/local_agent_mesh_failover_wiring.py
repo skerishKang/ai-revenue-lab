@@ -140,10 +140,16 @@ def configured_route_delivery(
             or route.get("target") != target
         ):
             raise ContractError("route delivery needs a complete route decision")
-        payload = json.dumps({"route_target": target, "epoch": epoch})
+        request: dict[str, Any] = {"route_target": target, "epoch": epoch}
+        if "route_generation" in state:
+            # The ordered handoff orders route moves within one epoch by it.
+            generation = state["route_generation"]
+            if type(generation) is not int or generation < 0:
+                raise ContractError("route delivery needs a complete route decision")
+            request["route_generation"] = generation
         try:
             result = execute(
-                [command], input=payload, text=True, capture_output=True,
+                [command], input=json.dumps(request), text=True, capture_output=True,
                 timeout=DEFAULT_HEARTBEAT_STALE_SECONDS,
             )
         except (OSError, subprocess.TimeoutExpired):

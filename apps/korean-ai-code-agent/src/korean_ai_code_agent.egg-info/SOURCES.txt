@@ -100,6 +100,7 @@ src/kagent/local_agent_mesh_failover.py
 src/kagent/local_agent_mesh_monitor_input.py
 src/kagent/local_agent_mesh_ordered_handoff.py
 src/kagent/local_agent_mesh_primary_lease.py
+src/kagent/local_agent_mesh_route_command.py
 src/kagent/local_agent_meshcentral_command_port.py
 src/kagent/local_agent_meshcentral_desktop_port.py
 src/kagent/local_agent_meshcentral_private_reader.py

@@ -369,8 +369,8 @@ class TakeoverOnAStaleHeartbeatTests(Rehearsal):
                          (START_EPOCH + 1, "oracle", "oracle"))
         self.assertEqual(done["handoff_verified_epoch"], START_EPOCH + 1)
         self.assertEqual(done["connection_route"]["target"], "oracle")
-        self.assertEqual(self.route_calls,
-                         [{"route_target": "oracle", "epoch": START_EPOCH}])
+        self.assertEqual(self.route_calls, [
+            {"route_target": "oracle", "epoch": START_EPOCH, "route_generation": 1}])
         self.assertEqual(self.pc.connected_to, "standby")
         self.assertTrue(self.standby_gate())
         self.assertFalse(self.primary_gate())
@@ -442,7 +442,8 @@ class OldOwnerStopsAcceptingTests(Rehearsal):
         done = self.saved()
         self.assertEqual((done["epoch"], done["route_target"], done["active_target"]),
                          (START_EPOCH + 2, "com2", "com2"))
-        self.assertEqual(self.route_calls, [{"route_target": "com2", "epoch": START_EPOCH + 1}])
+        self.assertEqual(self.route_calls, [
+            {"route_target": "com2", "epoch": START_EPOCH + 1, "route_generation": 2}])
         self.assertEqual(self.pc.connected_to, "primary")
         self.play(2 * MINUTE)
         self.assertTrue(self.primary_gate())
@@ -527,7 +528,8 @@ class MonitorCorroborationTests(Rehearsal):
         self.play(5 * MINUTE)
         self.monitor = ("fault", "mesh_unreachable")
         self.play_until(self.takeover_committed)
-        self.assertEqual(self.route_calls, [{"route_target": "oracle", "epoch": START_EPOCH}])
+        self.assertEqual(self.route_calls, [
+            {"route_target": "oracle", "epoch": START_EPOCH, "route_generation": 1}])
         self.assertEqual(self.saved()["epoch"], START_EPOCH + 1)
         self.assertEqual(self.saved()["monitor_status"], "mesh_fault")
         self.assertFalse(self.primary_gate())
@@ -568,7 +570,7 @@ class MonitorCorroborationTests(Rehearsal):
 class TimerPassEntryPointTests(unittest.TestCase):
     """One real timer pass through main() with every opt-in switch set."""
 
-    def test_main_stages_the_route_and_delivers_only_target_and_epoch(self):
+    def test_main_stages_the_route_and_delivers_only_target_epoch_and_generation(self):
         import time
         import kagent.local_agent_mesh_failover as controller_module
         import kagent.local_agent_mesh_failover_wiring as wiring
@@ -633,7 +635,8 @@ class TimerPassEntryPointTests(unittest.TestCase):
             self.assertEqual((saved["route_target"], saved["active_target"]), ("oracle", None))
             self.assertEqual(saved["epoch"], START_EPOCH)
             self.assertTrue(saved["handoff_pending"] and saved["handoff_route_acked"])
-            self.assertEqual(calls, [{"route_target": "oracle", "epoch": START_EPOCH}])
+            self.assertEqual(calls, [
+                {"route_target": "oracle", "epoch": START_EPOCH, "route_generation": 1}])
 
 
 if __name__ == "__main__":
