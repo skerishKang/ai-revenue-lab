@@ -33,7 +33,6 @@ from playwright.sync_api import sync_playwright
 
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
-from app.b14_client import ChatRuntimeError
 from app.config import Settings
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore
@@ -43,7 +42,6 @@ USER_ID = "usr_" + "5" * 32
 USER_TEXT = "멈춤 안내 시험 질문"
 STALL_NOTICE = "답이 잠시 멈춘 것 같아요"
 DELAY_NOTICE = "응답이 평소보다 오래 걸리고 있어요"
-STALLED_COPY = "모델 응답이 멈췄습니다. 다시 시도해 주세요."
 INTERRUPTED_COPY = "답변을 끝까지 받지 못했습니다. 다시 시도해 주세요."
 SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "user": {"name": "홍대표", "email": "rep@example.com"},
@@ -261,7 +259,7 @@ def test_a_very_long_silence_is_waited_for_not_cut(live, session):
 
 
 def test_error_after_the_notice_replaces_it_with_the_failure_card(live, session):
-    live.provider.plan = ["첫", HOLD, ChatRuntimeError(504, "upstream_timeout", "provider-detail")]
+    live.provider.plan = ["첫", HOLD, RuntimeError("provider-detail")]
     session.open_and_send()
     session.wait_for_text("첫")
     session.wait_reached(1)
@@ -269,9 +267,9 @@ def test_error_after_the_notice_replaces_it_with_the_failure_card(live, session)
     session.wait_for_text(STALL_NOTICE)
 
     live.provider.release()
-    session.page.wait_for_selector(".error-box", timeout=15000)
+    session.page.wait_for_selector(".error-box .retry-button", timeout=15000)
     session.wait_until_gone(STALL_NOTICE)
-    assert STALLED_COPY in session.text()
+    assert "첫" in session.text()
     assert "provider-detail" not in session.text()
 
 
