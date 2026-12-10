@@ -24,6 +24,7 @@ from .lovetree_assistant import (
     LOVETREE_BUDGET_SECONDS,
     LOVETREE_DAILY_LIMIT_DEFAULT,
     LOVETREE_FIRST_BYTE_SECONDS,
+    LOVETREE_JSON_BUDGET_SECONDS,
     LovetreeModelUnavailable,
     RankedAssistantText,
     extract_first_json_object,
@@ -75,23 +76,37 @@ class D1LovetreeStore:
         # local processes; no SELECT/check-then-act window exists.
         return row is not None
 
-    async def record(self, *, status: str, elapsed_ms: int, rank: int | None,
-                     char_count: int):
+    async def record(self, *, feature: str, status: str, elapsed_ms: int,
+                     rank: int | None, char_count: int):
         statement = self._binding().prepare(
             "INSERT INTO lovetree_assistant_calls "
-            "(app_id,task,elapsed_ms,rank,status,char_count) "
-            "VALUES('lovetree','lovetree_assistant',?,?,?,?)"
-        ).bind(elapsed_ms, rank, status, char_count)
+            "(app_id,task,feature,elapsed_ms,rank,status,char_count) "
+            "VALUES('lovetree','lovetree_assistant',?,?,?,?,?)"
+        ).bind(feature, elapsed_ms, rank, status, char_count)
         await _maybe_await(statement.run())
 
 
-def _assistant_shape_ok(parsed: Any) -> bool:
+def _assistant_shape_ok(parsed: Any, mode: str = "capture") -> bool:
+    if mode == "tree_tidy":
+        return isinstance(parsed, dict) and isinstance(parsed.get("tag_proposals"), list)
+    if mode == "intro":
+        return isinstance(parsed, dict) and isinstance(parsed.get("blurb_proposals"), list)
     return (
         isinstance(parsed, dict)
         and isinstance(parsed.get("text"), str)
         and bool(parsed.get("text", "").strip())
         and isinstance(parsed.get("proposals"), dict)
     )
+
+
+def _payload_mode(user: str) -> str:
+    """Mode named by our own prompt context; anything else stays capture."""
+    try:
+        payload = json.loads(user)
+    except (json.JSONDecodeError, TypeError):
+        return "capture"
+    mode = payload.get("mode") if isinstance(payload, dict) else None
+    return mode if mode in {"tree_tidy", "intro"} else "capture"
 
 
 class FormalFreeLovetreeClient:
@@ -109,19 +124,31 @@ class FormalFreeLovetreeClient:
             first_byte_seconds if first_byte_seconds is not None else LOVETREE_FIRST_BYTE_SECONDS
         )
         self.attempt_seconds = attempt_seconds if attempt_seconds is not None else LOVETREE_ATTEMPT_SECONDS
+        # An explicit budget always wins (tests); otherwise capture keeps the
+        # scout deadline and the JSON modes get their whole-call budget (#9723).
+        self._explicit_budget_seconds = budget_seconds
         self.budget_seconds = budget_seconds if budget_seconds is not None else LOVETREE_BUDGET_SECONDS
+
+    def _effective_budget(self, mode: str) -> float:
+        if self._explicit_budget_seconds is not None:
+            return self._explicit_budget_seconds
+        if mode in {"tree_tidy", "intro"}:
+            return LOVETREE_JSON_BUDGET_SECONDS
+        return self.budget_seconds
 
     async def complete(self, *, system: str, user: str) -> str:
         attempts: list[dict[str, Any]] = []
         self.last_rank = None
         self.last_attempts = []
-        deadline = time.perf_counter() + self.budget_seconds
-        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts))
+        mode = _payload_mode(user)
+        budget = self._effective_budget(mode)
+        deadline = time.perf_counter() + budget
+        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts, mode))
         try:
             # Unlike wait_for, asyncio.wait returns at the hard boundary even if
             # third-party preparation/cleanup mishandles cancellation. cleanup
             # itself is also bounded below, so normal completion is prompt.
-            done, _ = await asyncio.wait({work}, timeout=self.budget_seconds)
+            done, _ = await asyncio.wait({work}, timeout=budget)
             if work not in done:
                 work.cancel()
                 work.add_done_callback(_consume_task_outcome)
@@ -133,7 +160,7 @@ class FormalFreeLovetreeClient:
             self.last_attempts = [dict(row) for row in attempts]
 
     async def _complete_within(self, system: str, user: str, walk_deadline: float,
-                               attempts: list[dict[str, Any]]) -> str:
+                               attempts: list[dict[str, Any]], mode: str = "capture") -> str:
         if self.caller is not None:
             call = self.caller
         else:
@@ -190,7 +217,7 @@ class FormalFreeLovetreeClient:
                     except (json.JSONDecodeError, TypeError):
                         outcome = "bad_json"
                     else:
-                        if _assistant_shape_ok(parsed):
+                        if _assistant_shape_ok(parsed, mode):
                             outcome = "success"
                             text = candidate
                         else:

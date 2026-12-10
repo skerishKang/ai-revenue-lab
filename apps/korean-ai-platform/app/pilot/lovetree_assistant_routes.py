@@ -136,6 +136,10 @@ async def lovetree_assistant(request: Request):
             )
         return _error("lovetree_request_invalid", "입력 형식이 올바르지 않습니다.", 400)
     service = _service(request)
+    if body["mode"] != "capture":
+        # #9723: tree_tidy and intro answer once as JSON; capture keeps SSE.
+        answer = await service.assist(body)
+        return JSONResponse(answer, headers=_JSON_HEADERS)
     if request.query_params.get("format") == "json":
         answer = await service.assist(body)
         return JSONResponse(answer, headers=_JSON_HEADERS)
