@@ -121,8 +121,13 @@ _BACKGROUND_RUNS: dict[asyncio.Task, _BackgroundRun] = {}
 #: How long a normal shutdown (restart, deploy) waits for in-flight conversions
 #: before it stops them. A conversion that answers inside this window writes its
 #: own terminal state, so nothing is still writing when the host closes D1, R2
-#: and the SQLite reader pool.
-SHUTDOWN_DRAIN_SECONDS = 25.0
+#: and the SQLite reader pool. A conversion still running after it is stopped and
+#: recorded as ``convert_interrupted`` (a finished state the owner can run again).
+#: The stop shares the unit's 30 s limit with the wait for open requests
+#: (GRACEFUL_SHUTDOWN_SECONDS, app/local_server.py, 20 s): conversions are rare and
+#: answer streams are constant, so the conversions get the small share (owner
+#: decision 12-11). test_9705_stop_budget.py fails when the two stop fitting.
+SHUTDOWN_DRAIN_SECONDS = 7.0  # tier-limit-keep: 3 받는 쪽 한계: 서비스 관리자의 정지 제한(유닛 TimeoutStopSec 30초) 안에 열린 요청 대기 20초와 함께 들어가야 하는 문서 변환 종료 대기 시간, 대표 결정 12-11
 
 #: The error code recorded for an item whose conversion the shutdown had to
 #: stop. It is a finished state, not a working row: the owner can run it again.

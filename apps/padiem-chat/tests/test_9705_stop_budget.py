@@ -54,6 +54,13 @@ def test_the_graceful_wait_the_drain_and_the_other_hooks_fit_in_the_stop_limit()
             _unit_stop_seconds()))
 
 
+def test_a_long_answer_gets_the_larger_share_of_the_stop_and_conversions_the_smaller():
+    # Owner decision 12-11: answer streams are constant and are waited for up to 20 s; document
+    # conversions are rare and get 7 s. The fit test above caps the sum, this one pins the split.
+    assert local_server.GRACEFUL_SHUTDOWN_SECONDS == 20  # tier-limit-keep: 6 시험 값: 대표 결정 12-11의 답변 대기
+    assert document_convert_routes.SHUTDOWN_DRAIN_SECONDS == 7  # tier-limit-keep: 6 시험 값: 대표 결정 12-11의 변환 대기
+
+
 def test_uvicorn_still_waits_for_requests_before_it_runs_the_shutdown_hooks():
     # The sum above is only right while that is the order. If uvicorn changes it, the
     # budget has to be thought through again, so this fails instead of drifting.

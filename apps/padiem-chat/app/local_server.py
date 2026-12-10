@@ -97,14 +97,16 @@ def validate_worker_configuration(env=None, *, mountinfo_path=Path("/proc/self/m
 APP = "app.local_cpython:build_app"
 
 #: How long a stop waits for requests that are still open before it cancels them (#9705).
-#: uvicorn runs this wait first and the app's shutdown hooks after it, and the hooks may take
-#: up to SHUTDOWN_DRAIN_SECONDS (document conversions, app/document_convert_routes.py). The
-#: service manager kills the whole unit at TimeoutStopSec (30 s, the unit file), so the three
-#: have to fit: 0.1 s of uvicorn's own pause + this wait + the drain + a margin for the other
-#: hooks. test_stop_budget_9705.py reads all three numbers and fails when they stop fitting.
+#: Owner decision 12-10: a long answer stream is waited for up to this long, so it gets the
+#: larger share of the stop. uvicorn runs this wait first and the app's shutdown hooks after
+#: it, and the hooks may take up to SHUTDOWN_DRAIN_SECONDS (document conversions,
+#: app/document_convert_routes.py), which is rare and gets the small share. The service
+#: manager kills the whole unit at TimeoutStopSec (30 s, the unit file), so the three have to
+#: fit: 0.1 s of uvicorn's own pause + this wait + the drain + a margin for the other hooks.
+#: test_9705_stop_budget.py reads all three numbers and fails when they stop fitting.
 #: Without a value the wait had no end, and 5 of 54 restarts in #261202's measurement ended
 #: at the old 90 s kill.
-GRACEFUL_SHUTDOWN_SECONDS = 3  # tier-limit-keep: 3 받는 쪽 한계: 서비스 관리자의 정지 제한(유닛 TimeoutStopSec) 안에 종료 훅 대기와 함께 들어가야 하는 열린 요청 대기 시간
+GRACEFUL_SHUTDOWN_SECONDS = 20  # tier-limit-keep: 3 받는 쪽 한계: 서비스 관리자의 정지 제한(유닛 TimeoutStopSec 30초) 안에 문서 변환 종료 대기 7초와 함께 들어가야 하는 열린 요청(답변 스트림) 대기 시간, 대표 결정 12-11
 
 
 def _door_unavailable(code: str) -> None:
