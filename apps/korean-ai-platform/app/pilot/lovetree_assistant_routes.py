@@ -57,16 +57,17 @@ async def _secret(binding_name: str) -> str:
 async def _read_json(request: Request) -> Any:
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > LOVETREE_REQUEST_BODY_MAX_BYTES:
-        raise LovetreeRequestError("request too large")
+        raise LovetreeRequestError("request too large", field="", reason="too_long")
     payload = bytearray()
     async for chunk in request.stream():
         payload.extend(chunk)
         if len(payload) > LOVETREE_REQUEST_BODY_MAX_BYTES:
-            raise LovetreeRequestError("request too large")
+            raise LovetreeRequestError("request too large", field="", reason="too_long")
     try:
         return json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        raise LovetreeRequestError("request is not JSON") from None
+        raise LovetreeRequestError(
+            "request is not JSON", field="", reason="invalid_type") from None
 
 
 def _sse(event: str, payload: dict[str, Any]) -> str:
@@ -124,12 +125,12 @@ async def lovetree_assistant(request: Request):
     try:
         body = validate_lovetree_input(await _read_json(request))
     except LovetreeRequestError as exc:
-        if exc.field:
+        if exc.field is not None:
             return JSONResponse(
                 {"error": {
                     "code": "lovetree_request_invalid",
                     "message": "입력 형식이 올바르지 않습니다.",
-                    "details": [{"field": exc.field, "reason": exc.reason or "invalid"}],
+                    "details": [{"field": exc.field, "reason": exc.reason or "invalid_value"}],
                 }},
                 status_code=400, headers=_JSON_HEADERS,
             )

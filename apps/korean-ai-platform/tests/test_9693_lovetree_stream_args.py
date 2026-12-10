@@ -197,7 +197,8 @@ def test_locale_other_values_are_rejected_with_field_name(bad_locale):
 def test_unknown_top_level_field_is_still_rejected():
     with pytest.raises(LovetreeRequestError) as caught:
         validate_lovetree_input(req(private_note="x"))
-    assert caught.value.field is None
+    assert caught.value.field == "private_note"
+    assert caught.value.reason == "unknown_field"
     assert "request fields are invalid" in str(caught.value)
 
 
