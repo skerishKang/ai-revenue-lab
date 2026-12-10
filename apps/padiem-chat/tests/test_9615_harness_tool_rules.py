@@ -61,8 +61,16 @@ def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
     # pre-instruction, so they appear exactly once on plain and tool turns
     # alike; the English duplicates are gone, and the remaining tool rules
     # still travel only on turns that carry tools.
+    # #9672 (stage 2): Core composes that pre-instruction once where the
+    # system message is built, and the Chat client no longer adds its own
+    # copy to additional_system_context. The counts below therefore read
+    # the final composed system instruction the model receives, not the
+    # client-side request field.
+    from datetime import datetime, timezone
+
     from app.b14_client import _execution_request
     from app.task_modes import get_task_mode, TaskMode
+    from padiem_ai_core.execution_runtime import _compose_system_instruction
 
     skill = get_task_mode()
 
@@ -92,10 +100,11 @@ def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
         "One shell step at a time",
         "[turn-status: complete]",
     )
+    sample = datetime(2026, 12, 11, tzinfo=timezone.utc)
     plain = build(())
-    plain_context = plain.additional_system_context or ""
+    plain_context = _compose_system_instruction(plain, lambda: sample) or ""
     with_tools = build((ToolDefinition(name="pc_read", description="파일 읽기"),))
-    tool_context = with_tools.additional_system_context or ""
+    tool_context = _compose_system_instruction(with_tools, lambda: sample) or ""
     for context in (plain_context, tool_context):
         for marker in completion_markers:
             assert context.count(marker) == 1, marker
