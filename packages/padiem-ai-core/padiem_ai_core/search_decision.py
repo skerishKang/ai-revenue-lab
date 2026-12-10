@@ -35,6 +35,63 @@ class SearchDecision:
         return self.disposition is SearchDisposition.MUST_SEARCH
 
 
+# #9672: how a cue list is matched.
+#
+# A cue used to match as a bare substring, so "now" matched "know", "예약" matched "예약어" and an
+# everyday word could decide a search. A cue now matches as a word:
+#   * Latin-letter edges need a word boundary ("now" is not in "know"; "live" is not in "alive").
+#   * "stem" lists are verb and phrase stems ("검색", "알려", "요약해"): the Hangul edges stay open,
+#     because a Korean stem is followed by its ending.
+#   * "noun" lists are fact nouns ("환율", "예약", "대통령"): a noun may be followed by a particle
+#     ("환율이", "예약은"), a copula ("날씨예요") or a verb ("예약했어"), and by nothing else, so
+#     "예약어" and "대통령실" are other words. The left edge stays open: "서울날씨" is a compound.
+#   * "noun_strict" is "noun" with a closed left edge, for time words ("오늘" is not in "오늘날").
+_HANGUL = "가-힣"
+_NOUN_PARTICLES = (
+    "에서는", "에서도", "에서", "에게", "으로", "이랑", "이나", "까지", "부터", "보다", "처럼", "이란", "이라",
+    "입니다", "이에요", "예요", "에요", "이다", "인가요", "인가", "인지", "이죠", "이고", "이며", "죠",
+    "은", "는", "이", "가", "을", "를", "도", "만", "의", "에", "로", "과", "와", "랑", "나", "란", "야", "요",
+    "들", "대", "쯤", "께",
+)
+# Words that join a fact noun into one compound ("금리인상", "가격비교", "날씨예보"). They are about the
+# same fact, so the compound still asks for it; "예약어" and "장애인" are other words.
+_NOUN_COMPOUNDS = (
+    "인상", "인하", "변동", "전망", "예보", "속보", "추이", "상승", "하락", "폭등", "폭락", "급등", "급락",
+    "지수", "현황", "정보", "조회", "비교", "순위", "동향", "발표", "예측", "표", "제",
+)
+_NOUN_TAIL = (
+    rf"(?:(?:하|해|했|합|할|한|되|된|됐|돼)[{_HANGUL}]*"
+    rf"|(?:{'|'.join(_NOUN_COMPOUNDS)})?(?:{'|'.join(_NOUN_PARTICLES)})*(?![{_HANGUL}]))"
+)
+
+
+def _cue_pattern(cue: str, mode: str) -> str:
+    body = r"\s+".join(re.escape(part) for part in cue.split(" "))
+    first, last = cue[0], cue[-1]
+    left = right = ""
+    if first.isascii() and first.isalnum():
+        left = r"(?<![a-z0-9])"
+    elif mode == "noun_strict" and "가" <= first <= "힣":
+        left = rf"(?<![{_HANGUL}])"
+    if last.isascii() and last.isalnum():
+        right = r"(?![a-z0-9])"
+    elif mode != "stem" and "가" <= last <= "힣":
+        right = _NOUN_TAIL
+    return left + body + right
+
+
+class _Cues(tuple):
+    """A cue list that carries its own matcher (see the matching note above)."""
+
+    def __new__(cls, items: tuple[str, ...], mode: str) -> "_Cues":
+        obj = super().__new__(cls, items)
+        obj._regex = re.compile("|".join(_cue_pattern(cue, mode) for cue in items))
+        return obj
+
+    def found_in(self, text: str) -> bool:
+        return self._regex.search(text) is not None
+
+
 _EXPLICIT_SEARCH = (
     "검색",
     "찾아봐",
@@ -64,6 +121,8 @@ _FRESHNESS = (
     "실시간",
     "이번 주",
     "이번주",
+    "이번 주말",
+    "이번주말",
     "이번 달",
     "이번달",
     "올해",
@@ -75,8 +134,16 @@ _FRESHNESS = (
     "this week",
     "this month",
     "this year",
-    "live",
+    "live score",
+    "live stream",
+    "live broadcast",
+    "live news",
+    "live update",
+    "live result",
+    "live now",
     "tonight",
+    "currently",
+    "recently",
 )
 
 _VOLATILE_FACTS = (
@@ -100,6 +167,10 @@ _VOLATILE_FACTS = (
     "릴리스",
     "업데이트",
     "버전",
+    "최저임금",
+    "최저시급",
+    "최저 시급",
+    "세율",
     "news",
     "weather",
     "exchange rate",
@@ -110,6 +181,11 @@ _VOLATILE_FACTS = (
     "outage",
     "release",
     "version",
+    "prices",
+    "versions",
+    "releases",
+    "released",
+    "minimum wage",
 )
 
 _CURRENT_OFFICE = (
@@ -120,6 +196,7 @@ _CURRENT_OFFICE = (
     "시장 누구",
     "도지사",
     "현직",
+    "대통령실",
     "대표이사",
     "ceo",
     "president",
@@ -232,11 +309,9 @@ _STABLE_CONCEPT_CUES = (
     "explain",
 )
 
-_EXTERNAL_FACT_CUES = (
-    "사실이야",
-    "맞아?",
-    "맞나요",
-    "존재해",
+# #9672: "추천해줘" and "비교해줘" are everyday requests, not a request to verify a fact, so
+# they are no longer a signal on their own (a recommendation of a place is, see _VENUE_CUES).
+_EXTERNAL_FACT_NOUNS = (
     "출처",
     "통계",
     "연구",
@@ -244,17 +319,11 @@ _EXTERNAL_FACT_CUES = (
     "정책",
     "법률",
     "법규",
+    "법령",
+    "시행령",
     "규정",
     "사양",
     "스펙",
-    "지원하",
-    "추천",
-    "비교해",
-    "누구야",
-    "언제야",
-    "몇 년",
-    "몇년",
-    "is it true",
     "source",
     "statistics",
     "study",
@@ -262,13 +331,129 @@ _EXTERNAL_FACT_CUES = (
     "policy",
     "regulation",
     "spec",
-    "recommend",
-    "compare",
+)
+_EXTERNAL_FACT_PHRASES = (
+    "사실이야",
+    "맞아?",
+    "맞나요",
+    "존재해",
+    "지원하",
+    "누구야",
+    "언제야",
+    "몇 년",
+    "몇년",
+    "is it true",
+)
+
+# #9672: requests about the user's own plans, mood and meals. A freshness word in them dates the
+# user's situation ("이번 주 운동 계획"), it is not a question about the world.
+_PLAN_OR_DAILY_CUES = (
+    "계획 세",
+    "계획을 세",
+    "계획 짜",
+    "계획을 짜",
+    "일정 짜",
+    "일정을 짜",
+    "스케줄 짜",
+    "루틴",
+    "식단",
+    "메뉴",
+    "기분",
+    "피곤",
+    "우울",
+    "외롭",
+    "심심",
+    "슬프",
+    "짜증",
+    "졸려",
+    "컨디션",
+    "뭐 먹",
+    "먹을까",
+    "목표 세",
+    "목표를 세",
+    "가계부",
+    "make a plan",
+    "plan my",
+    "my mood",
+    "i feel",
+    "i'm feeling",
+)
+# A recommendation of a place or a shop is a question about the real world; a recommendation of a
+# dish, a book or a routine is not.
+_RECOMMEND_CUES = ("추천", "recommend", "recommendations")
+_VENUE_CUES = (
+    "장소",
+    "식당",
+    "맛집",
+    "카페",
+    "숙소",
+    "호텔",
+    "여행지",
+    "관광지",
+    "병원",
+    "약국",
+    "학원",
+    "미용실",
+    "가게",
+    "매장",
+    "근처",
+    "주변",
+    "restaurant",
+    "cafe",
+    "hotel",
+    "nearby",
+    "near me",
+)
+# The result of a match, a vote or a contest is a fact that only exists after the event.
+_EVENT_RESULT_MARKERS = (
+    "경기",
+    "대회",
+    "선거",
+    "리그",
+    "월드컵",
+    "올림픽",
+    "시상식",
+    "개표",
+    "game",
+    "match",
+    "election",
+    "tournament",
+    "league",
+)
+# Only a result that is days old needs a lookup: "어제 경기 결과". A bare "선거 결과" may be history.
+_RECENT_PAST_WORDS = (
+    "어제",
+    "그제",
+    "그저께",
+    "어젯밤",
+    "간밤",
+    "방금",
+    "지난주",
+    "지난 주",
+    "지난달",
+    "지난 달",
+    "yesterday",
+    "last night",
+    "last week",
+    "last month",
+)
+_RESULT_FORMS = (
+    "결과",
+    "스코어",
+    "순위",
+    "우승",
+    "결승",
+    "당선",
+    "result",
+    "score",
+    "standings",
+    "winner",
 )
 
 
 def _contains_any(text: str, values: tuple[str, ...]) -> bool:
-    return any(value in text for value in values)
+    matcher = values if isinstance(values, _Cues) else _Cues(values, "stem")
+    return matcher.found_in(text)
 
 
 def _compact(text: str) -> str:
@@ -297,7 +482,39 @@ def _asks_current_external_fact(normalized: str) -> bool:
         or _contains_any(compact, _CURRENT_OFFICE)
     ) and _contains_any(compact, _INFORMATION_REQUEST):
         return True
-    return False
+    return _asks_event_result(compact)
+
+
+def _asks_event_result(normalized: str) -> bool:
+    """Whether the request asks for the recent result of a match, a vote or a contest."""
+    compact = _compact(normalized)
+    return (
+        _contains_any(compact, _RECENT_PAST_WORDS)
+        and _contains_any(compact, _EVENT_RESULT_MARKERS)
+        and _contains_any(compact, _RESULT_FORMS)
+    )
+
+
+def _asks_local_recommendation(normalized: str) -> bool:
+    """Whether the request asks to recommend a place or a shop."""
+    compact = _compact(normalized)
+    return _contains_any(compact, _RECOMMEND_CUES) and _contains_any(compact, _VENUE_CUES)
+
+
+def _is_plan_or_daily_request(normalized: str) -> bool:
+    """A request about the user's own plan, mood or meal that asks for no current fact.
+
+    A volatile fact (a price, the weather, a rate), a current office holder or a place to go
+    keeps the request on the search path: "여행 계획 세우는데 날씨 알려줘" still needs the weather.
+    """
+    compact = _compact(normalized)
+    return (
+        _contains_any(compact, _PLAN_OR_DAILY_CUES)
+        and not _contains_any(compact, _VOLATILE_FACTS)
+        and not _contains_any(compact, _CURRENT_OFFICE)
+        and not _asks_local_recommendation(compact)
+        and not _asks_current_external_fact(compact)
+    )
 
 
 def _has_drafting_cue(normalized: str) -> bool:
@@ -468,6 +685,30 @@ _QUESTION_FORMS = (
     "find out",
 )
 
+# How every list is matched (see the matching note above). A list that is not named here is a stem
+# list.
+_EXPLICIT_SEARCH = _Cues(_EXPLICIT_SEARCH, "stem")
+_FRESHNESS = _Cues(_FRESHNESS, "noun_strict")
+_VOLATILE_FACTS = _Cues(_VOLATILE_FACTS, "noun")
+_CURRENT_OFFICE = _Cues(_CURRENT_OFFICE, "noun")
+_INFORMATION_REQUEST = _Cues(_INFORMATION_REQUEST, "stem")
+_TRANSFORMATION_CUES = _Cues(_TRANSFORMATION_CUES, "stem")
+_CREATIVE_CUES = _Cues(_CREATIVE_CUES, "stem")
+_DRAFTING_CUES = _Cues(_DRAFTING_CUES, "stem")
+_STABLE_CONCEPT_CUES = _Cues(_STABLE_CONCEPT_CUES, "stem")
+_EXTERNAL_FACT_NOUNS = _Cues(_EXTERNAL_FACT_NOUNS, "noun")
+_EXTERNAL_FACT_PHRASES = _Cues(_EXTERNAL_FACT_PHRASES, "stem")
+_PLAN_OR_DAILY_CUES = _Cues(_PLAN_OR_DAILY_CUES, "stem")
+_RECOMMEND_CUES = _Cues(_RECOMMEND_CUES, "stem")
+_VENUE_CUES = _Cues(_VENUE_CUES, "noun")
+_EVENT_RESULT_MARKERS = _Cues(_EVENT_RESULT_MARKERS, "noun")
+_RESULT_FORMS = _Cues(_RESULT_FORMS, "stem")
+_RECENT_PAST_WORDS = _Cues(_RECENT_PAST_WORDS, "noun_strict")
+_EXTERNAL_SCHEDULE_MARKERS = _Cues(_EXTERNAL_SCHEDULE_MARKERS, "noun")
+_SCHEDULE_QUESTION_FORMS = _Cues(_SCHEDULE_QUESTION_FORMS, "stem")
+_CURRENT_CONDITION_CUES = _Cues(_CURRENT_CONDITION_CUES, "stem")
+_QUESTION_FORMS = _Cues(_QUESTION_FORMS, "stem")
+
 
 
 def _last_clause(text: str) -> str:
@@ -562,6 +803,14 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
             evidence_required=False,
         )
 
+    # A request about the user's own plan, mood or meal needs no web evidence either (#9672). A
+    # freshness word in it ("이번 주 운동 계획", "지금 기분") dates the user's situation.
+    if _is_plan_or_daily_request(normalized):
+        return SearchDecision(
+            SearchDisposition.NO_SEARCH, "plan_or_daily_no_search", query,
+            evidence_required=False,
+        )
+
     # A source-bound transformation (요약·번역·다듬기 등) of the user's own
     # text likewise needs no web evidence. When the material itself is a
     # current external fact ("오늘 뉴스 요약해줘"), the branches below keep
@@ -587,6 +836,14 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
     ):
         return SearchDecision(
             SearchDisposition.MUST_SEARCH, "external_event_schedule", query,
+            evidence_required=True,
+        )
+
+    # The result of a match, a vote or a contest only exists after the event, so it is a web
+    # fact. A meeting of the user's own is not an event of that kind (#9672).
+    if _asks_event_result(normalized):
+        return SearchDecision(
+            SearchDisposition.MUST_SEARCH, "recent_event_result", query,
             evidence_required=True,
         )
 
@@ -657,7 +914,11 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
             evidence_required=False,
         )
 
-    if _contains_any(normalized, _EXTERNAL_FACT_CUES):
+    if (
+        _contains_any(normalized, _EXTERNAL_FACT_NOUNS)
+        or _contains_any(normalized, _EXTERNAL_FACT_PHRASES)
+        or _asks_local_recommendation(normalized)
+    ):
         return SearchDecision(
             SearchDisposition.SHOULD_SEARCH, "external_fact_verification", query,
             evidence_required=True,
