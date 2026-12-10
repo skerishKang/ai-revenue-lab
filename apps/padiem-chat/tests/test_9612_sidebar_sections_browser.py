@@ -23,8 +23,10 @@ import unittest
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # browserless env: class tests skip, static test below runs
+    sync_playwright = None
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 THEMES = ["padiem-glass", "light", "dark", "cinematic", "padiem-home"]
@@ -76,6 +78,8 @@ def _contrast(fg, bg):
 class SidebarSections9612(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("playwright is not installed")
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.port = cls.httpd.server_address[1]
@@ -84,9 +88,15 @@ class SidebarSections9612(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.httpd.shutdown()
+        browser = getattr(cls, "browser", None)
+        if browser is not None:
+            browser.close()
+        pw = getattr(cls, "pw", None)
+        if pw is not None:
+            pw.stop()
+        httpd = getattr(cls, "httpd", None)
+        if httpd is not None:
+            httpd.shutdown()
 
     def open(self, width=1440, height=900, theme="light", history_memory=None):
         ctx = self.browser.new_context(viewport={"width": width, "height": height}, locale="ko-KR")
@@ -342,6 +352,46 @@ class SidebarSections9612(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_folded_history_attaches_the_bottom_bundle(self):
+        # 접힌 최근 대화 아래에는 flex 성장이 만든 빈 공간이 남지 않는다:
+        # 위쪽 묶음과 trailing-space의 성장이 꺼지고 아래 묶음이 붙는다.
+        # 사이드바 간격(12px) 두 번은 그대로 남는다.
+        for width, height in ((1440, 900), (390, 844)):
+            ctx, page, _seen = self.open(width, height)
+            try:
+                page.locator("#historyToggleButton").click()
+                page.wait_for_timeout(300)
+                geo = page.evaluate("""() => {
+                  const hist = document.getElementById('historySection');
+                  const bottom = document.querySelector('.sidebar-bottom');
+                  const trailing = document.querySelector('.sidebar-trailing-space');
+                  const upper = document.querySelector('.sidebar-upper');
+                  return {
+                    expanded: document.getElementById('historyToggleButton')
+                      .getAttribute('aria-expanded'),
+                    gap: Math.round(
+                      (bottom.getBoundingClientRect().top
+                       - hist.getBoundingClientRect().bottom) * 10) / 10,
+                    upperGrow: getComputedStyle(upper).flexGrow,
+                    trailingGrow: getComputedStyle(trailing).flexGrow,
+                  };
+                }""")
+                self.assertEqual(geo["expanded"], "false", (width, geo))
+                self.assertLessEqual(geo["gap"], 24.5, (width, geo))
+                self.assertEqual(geo["upperGrow"], "0", (width, geo))
+                self.assertEqual(geo["trailingGrow"], "0", (width, geo))
+                page.locator("#historyToggleButton").click()
+                page.wait_for_timeout(300)
+                restored = page.evaluate("""() => {
+                  const trailing = document.querySelector('.sidebar-trailing-space');
+                  const upper = document.querySelector('.sidebar-upper');
+                  return [getComputedStyle(upper).flexGrow,
+                          getComputedStyle(trailing).flexGrow];
+                }""")
+                self.assertEqual(restored, ["1", "1"], (width, restored))
+            finally:
+                ctx.close()
+
     def test_folded_history_sends_no_request_on_first_load(self):
         ctx, page, seen = self.open(history_memory=False)
         try:
@@ -353,6 +403,36 @@ class SidebarSections9612(unittest.TestCase):
             self.assertGreaterEqual(seen["convs"], 1, seen)
         finally:
             ctx.close()
+
+
+def test_folded_attach_rules_parse_without_a_browser():
+    # 브라우저가 없는 실행에서도 접힘 규칙을 구조 파싱으로 확인한다.
+    # (이 파일의 나머지 검사는 setUpClass에서 브라우저가 없으면 건너뛴다.)
+    import importlib.util
+
+    tool_path = Path(__file__).resolve().parents[3] / "tools" / "chat_structure_audit.py"
+    spec = importlib.util.spec_from_file_location("chat_structure_audit_9612", tool_path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    _metrics, rules_by_sheet = tool.css_metrics()
+    sections = next(
+        (rules for path, rules in rules_by_sheet.items()
+         if path.name == "sidebar-sections.css"), [])
+
+    def decls_of(rule):
+        return {decl.prop: decl.value for decl in rule.decls}
+
+    upper_growers = [r for r in sections
+                     if r.selector.rstrip().endswith(".sidebar-upper")
+                     and decls_of(r).get("flex") == "1 1 auto"]
+    conditional = [r for r in upper_growers if "is-collapsed" in r.selector]
+    assert conditional, "upper growth must be conditional on the folded state"
+    trailing = [r for r in sections
+                if r.selector.rstrip().endswith(".sidebar-trailing-space")
+                and decls_of(r).get("flex") == "1 1 auto"]
+    assert trailing and all("is-collapsed" in r.selector for r in trailing)
+    bottoms = [r for r in sections if r.selector.rstrip().endswith(".sidebar-bottom")]
+    assert any(decls_of(r).get("margin-top") == "0" for r in bottoms)
 
 
 if __name__ == "__main__":
