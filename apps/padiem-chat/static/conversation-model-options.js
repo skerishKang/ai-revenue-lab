@@ -110,15 +110,26 @@
       link.type = "button";
       link.className = "mode-byok-settings-link";
       link.style.color = "var(--accent-strong)";
+      link.style.minHeight = "44px";
+      link.style.display = "inline-flex";
+      link.style.alignItems = "center";
+      link.style.gap = "6px";
       link.id = "modeByokSettingsLink";
       link.dataset.byokSettingsLink = "true";
       link.addEventListener("click", openByokSettings);
+      const icon = document.createElement("span");
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
+      const label = document.createElement("span");
+      label.className = "mode-byok-settings-label";
+      link.append(icon, label);
       const truth = panel.querySelector("[data-mode-truth]");
       if (truth) truth.after(link); else panel.appendChild(link);
     }
     // #9637: without a saved key the popover shows only the settings line.
     const hasKey = window.PadiemCustomSelection?.hasCredential?.() === true;
-    link.textContent = hasKey
+    const label = link.querySelector(".mode-byok-settings-label");
+    if (label) label.textContent = hasKey
       ? (english() ? "My API key (BYOK) in Settings →" : "내 API 키(BYOK) 설정 →")
       : (english() ? "Register your API key in Settings →" : "설정에서 키 등록 →");
     if (host && section && section.parentElement === host && panel.querySelector("#modeByokSettingsLink")) {
