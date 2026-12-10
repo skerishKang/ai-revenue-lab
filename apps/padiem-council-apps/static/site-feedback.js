@@ -11,7 +11,7 @@
   const style = document.createElement("style");
   style.textContent = [
     ".pf-cfb-open{position:fixed;right:16px;bottom:16px;z-index:9998;border:0;",
-    "border-radius:999px;padding:10px 16px;font-size:14px;cursor:pointer;",
+    "border-radius:999px;padding:12px 16px;min-height:44px;font-size:14px;cursor:pointer;",
     "background:#1d4ed8;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)}",
     ".pf-cfb-panel{position:fixed;right:16px;bottom:64px;z-index:9999;width:min(92vw,360px);",
     "background:#fff;color:#111;border:1px solid #d4d4d8;border-radius:12px;",
@@ -19,6 +19,7 @@
     ".pf-cfb-panel textarea{width:100%;min-height:110px;box-sizing:border-box}",
     ".pf-cfb-panel .pf-cfb-row{display:flex;gap:8px;justify-content:space-between;",
     "align-items:center;margin-top:10px}",
+    ".pf-cfb-panel button{min-height:44px}",
     ".pf-cfb-panel .pf-cfb-status{font-size:13px;color:#444}",
     ".pf-cfb-honeypot{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}",
   ].join("");
