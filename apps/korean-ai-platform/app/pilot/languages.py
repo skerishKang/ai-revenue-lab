@@ -211,7 +211,7 @@ _BY_CODE: dict[str, tuple[str, str, str]] = {
 
 def _lookup_keys(code: str, ko: str, en: str, native: str) -> set[str]:
     keys = {code, en.casefold(), native.casefold()}
-    stem = ko[:-1] if ko.endswith("어") else ko
+    stem = ko[:-1] if ko.endswith("어") else ko  # tier-limit-keep: 3 language-name suffix slice
     keys |= {ko, stem, f"{stem}어", f"{stem}어로", f"{stem}언어"}
     if ko.endswith("어"):
         keys.add(f"{ko}로")
