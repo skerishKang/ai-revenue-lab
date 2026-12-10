@@ -106,7 +106,7 @@
         : {};
       const role = typeof data.role === "string" ? data.role : null;
       const b66 = capabilities.b66_platform_admin === true || capabilities.b66_customer_admin === true;
-      $("roleBadge").textContent = role ? ROLE_LABELS[role] || role : b66 ? "B66 관리자" : "관리자 아님";
+      // #9555 PR-1: 권한 표시는 왼쪽 메뉴 아래 한 곳(roleCaption)만 남긴다.
       $("roleCaption").textContent = role ? ROLE_LABELS[role] || role : b66 ? "B66 관리자" : "관리자 권한 없음";
       if (data.authenticated !== true || !allowedFor(product, capabilities)) {
         $("gatePanel").hidden = false;
