@@ -142,3 +142,45 @@ def test_bad_partial_is_rejected_before_dispatch(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == code
     assert calls == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(("partial", "chunks", "expected"), [
+    ("준비했습니다", ("다", "음", "으로…"), "다음으로…"),
+    ("제목 ", (" ", "본문"), " 본문"),
+    ("끝.", (".", "다음"), ".다음"),
+    ("첫 줄\n", ("\n", "다음 줄"), "\n다음 줄"),
+    ("첫 문장. 준비했습니다.", ("준", "비했", "습니다.", " 다음입니다."), " 다음입니다."),
+    ("이제 자료를 모두 모아", ("자료", "를 모두 ", "모아", " 봅시다."), " 봅시다."),
+    ("다시 읽고 다시", ("다", "시", " 읽고 ", "다시", " 씁니다."), " 씁니다."),
+    ("다시 읽고 다시", ("다시", " 씁니다."), " 씁니다."),
+    ("앞 문장입니다.", ("니다.", " 다음"), "니다. 다음"),
+])
+def test_echo_boundary(monkeypatch, offline, stream, partial, chunks, expected, b14_service_proof_secret):
+    calls = install_attempts(monkeypatch, chunks, ())
+    response = asyncio.run(request(stream, partial, b14_service_proof_secret))
+    answer, meta = answer_and_meta(response, stream)
+    assert answer == expected
+    assert meta["continuation"] is True
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("partial", "first"), [
+    ("준비했습니다", "다"),
+    ("첫 문장의 가운데입니다. 끝", "운데"),
+    ("앞부분", "무관"),
+])
+def test_unrelated_first_chunk_is_not_held(partial, first):
+    async def source():
+        yield StreamEvent(delta_content=first)
+        pytest.fail("read ahead before emitting unrelated text")
+
+    async def check():
+        async with asyncio.timeout(5):  # tier-limit-keep: 4 bound offline test runtime
+            stream = continuation.trim_stream(source(), partial)
+            try:
+                assert (await anext(stream)).delta_content == first
+            finally:
+                await stream.aclose()
+
+    asyncio.run(check())

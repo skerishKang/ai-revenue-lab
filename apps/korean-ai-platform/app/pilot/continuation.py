@@ -1,5 +1,7 @@
 """Per-attempt answer continuation. Only fresh text commits a candidate."""
-from collections.abc import AsyncIterator
+import re
+from collections import deque
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 
 from .catalog import get_catalog_by_id
@@ -49,9 +51,30 @@ def messages_for(body: dict, model_id: str | None = None) -> list:
     return turns
 
 
+MIN_ECHO_CHARS = 2  # tier-limit-keep: 2 preserve single-character joins but allow short repeated words
+
+
+def _echo_starts(partial: str) -> Iterator[int]:
+    """Longest suffix first, starting at a word rather than inside one.
+
+    Require two word characters: a final syllable plus punctuation or spacing
+    is still ambiguous. Prefill uses the same evidence as instructed replies:
+    the prompt format alone cannot guarantee that an exact echo is absent.
+    """
+    tail = deque(re.finditer(r"\w", partial), maxlen=MIN_ECHO_CHARS)
+    if len(tail) < MIN_ECHO_CHARS:
+        return
+    last_start = tail[0].start()
+    for match in re.finditer(r"(?<!\w)\w", partial):
+        if match.start() > last_start:
+            break
+        yield match.start()
+
+
 def fresh_text(partial: str, text: str) -> str:
-    for size in range(min(len(partial), len(text)), 0, -1):
-        if partial.endswith(text[:size]):
+    for start in _echo_starts(partial):
+        size = len(partial) - start
+        if size <= len(text) and text.startswith(partial[start:]):
             return text[size:]
     return text
 
@@ -70,13 +93,20 @@ def trim_completed(body: dict, data: dict) -> None:
 
 async def trim_stream(source: AsyncIterator[StreamEvent], partial: str) -> AsyncIterator[StreamEvent]:
     pending = ""
+    candidates = list(_echo_starts(partial))
     resolved = visible = False
     try:
         async for event in source:
             if event.delta_content and not resolved:
+                offset = len(pending)
                 pending += event.delta_content
-                # A later chunk could still complete a longer suffix.
-                if len(pending) < len(partial) and pending in partial:
+                # Only an unfinished eligible suffix can justify reading ahead.
+                candidates = [
+                    start for start in candidates
+                    if start + len(pending) < len(partial)
+                    and partial.startswith(event.delta_content, start + offset)
+                ]
+                if candidates:
                     event = replace(event, delta_content=None, signature=None)
                 else:
                     text = fresh_text(partial, pending)
