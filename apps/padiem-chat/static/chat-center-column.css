@@ -1,0 +1,56 @@
+/* #9770: centre the chat column on the screen, not inside the panel that
+ * remains after the sidebar rail.
+ *
+ * Non-glass themes centre .conversation (920px cap) and the fixed composer
+ * inside .main-panel, so with the sidebar expanded the whole column sits
+ * half a rail (126px) right of the screen centre. From the boundary width
+ * below, the column is placed against the viewport instead:
+ * - .conversation margin-left puts its box centre on the viewport centre
+ *   (the 920px cap mirrors the winning width rule in padiem-editorial.css;
+ *   the margin-right auto from styles.css absorbs the remainder);
+ * - .composer-wrap left becomes 50vw (its translateX(-50%) still applies).
+ * The rail custom property is 252px expanded and 0px collapsed, so the
+ * same formulas centre the column in both sidebar states and the column
+ * does not move when the sidebar toggles. grid-template-columns and
+ * margin-left/left animate together (.15s, the sidebar's own motion
+ * duration) so the panel glide and the compensation stay in sync.
+ *
+ * Boundary: the visible column is 860px wide (message rows and composer,
+ * avatar included), so the smallest viewport that centres it without
+ * sliding under the expanded 252px rail is 860 + 2 * 252 = 1364. Below it
+ * the column would slide under the sidebar, so the previous
+ * panel-centred placement is kept there. (The 770px text measure alone
+ * would give 1274, but at that width the avatar and the composer's left
+ * edge already hide behind the rail, as measured at 1280 expanded.)
+ *
+ * The glass theme keeps its portrait composition (its width formulas
+ * reserve artwork space on the right); these rules apply to the shared
+ * non-glass layout only.
+ */
+:root {
+  --padiem-screen-center-column-min-width: 1364px;
+}
+
+@media (min-width: 1364px) {
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"] {
+    transition: grid-template-columns .15s ease;
+  }
+
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"] .conversation {
+    margin-left: calc((100vw - min(920px, calc(100% - 64px))) / 2 - var(--workspace-rail, 252px));
+    transition: margin-left .15s ease;
+  }
+
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"] .composer-wrap {
+    left: 50vw;
+    transition: left .15s ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"],
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"] .conversation,
+  html:not([data-theme="padiem-glass"]) .app-shell[data-state="chat"] .composer-wrap {
+    transition: none;
+  }
+}
