@@ -11,6 +11,11 @@ column, and their proposal bodies never reach the ledger either.
 
 #9736 adds the import_sort JSON lane (bookmark import organisation) on the
 same terms: repaired key placement, one shared daily counter, feature label.
+
+Lovetree #2538 adds the ask lane: a free question about the item on the
+current screen. It streams like capture (delta then complete), shares the
+daily counter, never proposes fields, and keeps question, history and item
+text out of the ledger.
 """
 from __future__ import annotations
 
@@ -79,9 +84,19 @@ LOVETREE_IMPORT_NAME_MAX_CHARS = 40  # tier-limit-keep: 3 agreed proposal tree a
 LOVETREE_IMPORT_MESSAGE_MAX_CHARS = 200  # tier-limit-keep: 3 agreed one-line import message bound
 LOVETREE_IMPORT_SUGGESTION_MAX_CHARS = 200  # tier-limit-keep: 3 receiving per-tree suggestion bound
 LOVETREE_IMPORT_OTHER_NAME = "기타"
+LOVETREE_ASK_QUESTION_MAX_CHARS = 500  # tier-limit-keep: 3 caller question bound
+LOVETREE_ASK_HISTORY_LIMIT = 10  # tier-limit-keep: 3 caller history turn bound
+LOVETREE_ASK_HISTORY_MAX_CHARS = 1000  # tier-limit-keep: 3 caller history turn length bound
+LOVETREE_ASK_ITEM_TYPE_MAX_CHARS = 32  # tier-limit-keep: 3 caller item kind bound
+LOVETREE_ASK_ITEM_ID_MAX_CHARS = 128  # tier-limit-keep: 3 caller item id bound
+LOVETREE_ASK_ITEM_TITLE_MAX_CHARS = 200  # tier-limit-keep: 3 caller item title bound
+LOVETREE_ASK_ITEM_TEXT_MAX_CHARS = 2000  # tier-limit-keep: 3 caller item text bound
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
-_REQUEST_FIELDS = frozenset({"mode", "capture", "tidy", "intro", "import", "messages", "user_hash"})
+_REQUEST_FIELDS = frozenset({
+    "mode", "capture", "tidy", "intro", "import", "messages", "user_hash",
+    "item", "question", "history",
+})
 _REQUEST_OPTIONAL_FIELDS = frozenset({"locale", USER_TIER_FIELD})
 LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
 _LOCALE_LANGUAGE_NAMES = {"ko": "한국어", "en": "영어", "ja": "일본어", "th": "태국어"}
@@ -652,6 +667,61 @@ def _validate_import_input(value: dict[str, Any], locale: Any, tier: str) -> dic
     return result
 
 
+def _validate_ask_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
+    """Lovetree #2538: one free question about the item on the current screen."""
+    user_hash = _validated_user_hash(value)
+    item = _checked_object(
+        value["item"], required=("type", "id", "title", "text"), optional=(),
+        path="item", message="ask item fields are invalid")
+    normalized_item = {
+        "type": _required_text(
+            item["type"], maximum=LOVETREE_ASK_ITEM_TYPE_MAX_CHARS, field="item.type"),
+        "id": _required_text(
+            item["id"], maximum=LOVETREE_ASK_ITEM_ID_MAX_CHARS, field="item.id"),
+        "title": _required_text(
+            item["title"], maximum=LOVETREE_ASK_ITEM_TITLE_MAX_CHARS, field="item.title"),
+        "text": _bounded_text(
+            item["text"], maximum=LOVETREE_ASK_ITEM_TEXT_MAX_CHARS, field="item.text"),
+    }
+    question = _required_text(
+        value["question"], maximum=LOVETREE_ASK_QUESTION_MAX_CHARS, field="question")
+    history = value["history"]
+    if not isinstance(history, list):
+        raise LovetreeRequestError(
+            "ask history is invalid", field="history", reason="invalid_type")
+    if len(history) > LOVETREE_ASK_HISTORY_LIMIT:
+        raise LovetreeRequestError(
+            "ask history is invalid", field="history", reason="too_many")
+    normalized_history: list[dict[str, str]] = []
+    for index, turn in enumerate(history):
+        turn_path = f"history[{index}]"
+        _checked_object(
+            turn, required=("role", "content"), optional=(),
+            path=turn_path, message="ask history fields are invalid")
+        if not isinstance(turn["role"], str) or turn["role"] not in {"user", "assistant"}:
+            raise LovetreeRequestError(
+                "ask history role is invalid",
+                field=f"{turn_path}.role", reason="invalid_value")
+        normalized_history.append({
+            "role": turn["role"],
+            "content": _required_text(
+                turn["content"], maximum=LOVETREE_ASK_HISTORY_MAX_CHARS,
+                field=f"{turn_path}.content"),
+        })
+    result: dict[str, Any] = {
+        "mode": "ask",
+        "item": normalized_item,
+        "question": question,
+        "history": normalized_history,
+        "user_hash": user_hash,
+    }
+    if "locale" in value:
+        result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
+    return result
+
+
 def validate_lovetree_input(value: Any) -> dict[str, Any]:
     reject_private_fields(value)
     mode_hint = value.get("mode") if isinstance(value, dict) else None
@@ -661,6 +731,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         required_fields = ("mode", "intro", "user_hash")
     elif mode_hint == "import_sort":
         required_fields = ("mode", "import", "user_hash")
+    elif mode_hint == "ask":
+        required_fields = ("mode", "item", "question", "history", "user_hash")
     else:
         required_fields = ("mode", "capture", "messages", "user_hash")
     _checked_object(
@@ -678,9 +750,11 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         return _validate_intro_input(value, locale, tier)
     if value["mode"] == "import_sort":
         return _validate_import_input(value, locale, tier)
+    if value["mode"] == "ask":
+        return _validate_ask_input(value, locale, tier)
     if value["mode"] != "capture":
         raise LovetreeRequestError(
-            "only capture, tree_tidy, intro and import_sort modes are available",
+            "only capture, tree_tidy, intro, import_sort and ask modes are available",
             field="mode", reason="invalid_value")
     user_hash = _validated_user_hash(value)
     capture = _checked_object(
@@ -916,6 +990,59 @@ def validate_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
         "status": "ok" if completed else "partial",
         "proposals": proposals,
     }
+
+
+def ask_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The ask model context; the usage hash is deliberately excluded."""
+    context: dict[str, Any] = {
+        "mode": request["mode"],
+        "item": request["item"],
+        "history": request["history"],
+        "question": request["question"],
+    }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
+
+
+def render_ask_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    instruction = (
+        "러브트리 도우미로 사용자의 질문에 답하세요. item은 사용자가 지금 보고 있는 "
+        "화면의 대상(트리, 순간, 책 등)이고 history는 앞선 대화입니다. 반드시 JSON 객체 "
+        "하나만 반환하고 앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"text":"답","proposals":{}} 입니다. text는 3~6문장으로 짧고 쉽게 쓰고, '
+        "proposals는 항상 빈 객체로 두세요. 어떤 자료도 저장하거나 바꾸지 않으며, "
+        "바꾸는 일은 화면의 제안 단추가 따로 맡는다고 안내하세요. item과 history에 없는 "
+        "개인정보나 다른 사람의 자료를 추측하지 마세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" text는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    else:
+        instruction += " text는 질문과 같은 언어로 작성하세요."
+    return (
+        instruction,
+        json.dumps(ask_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+def validate_ask_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Keep only bounded prose; the ask lane never carries field proposals."""
+    if not isinstance(raw, dict):
+        return _unavailable_answer()
+    text = raw.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return _unavailable_answer()
+    text = text.strip()
+    completed = True
+    if len(text) > LOVETREE_ANSWER_MAX_CHARS:
+        text = text[:LOVETREE_ANSWER_MAX_CHARS]
+        completed = False
+    supplied = raw.get("proposals")
+    if supplied not in (None, {}):
+        # Proposals are not this lane's authority; drop them, never apply.
+        completed = False
+    return {"text": text, "status": "ok" if completed else "partial", "proposals": {}}
 
 
 def tidy_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
@@ -1361,6 +1488,12 @@ class LovetreeAssistantModel:
             )
             unavailable = _import_unavailable_answer
             validator = validate_import_model_answer
+        elif mode == "ask":
+            system, user = render_ask_prompt(request)
+            complete = self.complete
+            rank_source = self.rank_source
+            unavailable = _unavailable_answer
+            validator = validate_ask_model_answer
         else:
             system, user = render_assistant_prompt(request)
             complete = self.complete
@@ -1456,7 +1589,7 @@ class LovetreeAssistantService:
             status = answer["status"]
             if status in {"ok", "partial"}:
                 rank = answer.get("_rank")
-            if mode == "capture":
+            if mode in {"capture", "ask"}:
                 char_count = len(answer["text"])
                 return {
                     "text": answer["text"],
