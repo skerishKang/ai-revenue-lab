@@ -89,6 +89,7 @@
   const listState = { loaded: false, accountKey: null, stale: false, cursor: null, loadingMore: false,
     moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
   let firstPageFlight = null;
+  let firstPageFlightAccountKey = null;
 
   function isToolRequestTitle(title) {
     return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
@@ -401,7 +402,10 @@
     // so its rows never stay on screen for the new account.
     const currentAccountKey = historyAccountKey();
     if (listState.loaded && listState.accountKey !== currentAccountKey) clearHistoryUI();
-    if (firstPageFlight) return firstPageFlight;
+    // Joining an in-flight first read is only safe for the account that
+    // started it; another account reads fresh instead (and the late old
+    // answer is discarded on arrival below).
+    if (firstPageFlight && firstPageFlightAccountKey === currentAccountKey) return firstPageFlight;
     const flight = (async () => {
     const epoch = deps.authViewEpoch;
     const sequence = ++historyReadSequence;
@@ -420,6 +424,7 @@
         if (attempt === 1) data = null;
       }
     }
+    if (historyAccountKey() !== currentAccountKey) return;
     if (!data) {
       listState.loaded = false;
       renderHistoryLoadFailed();
@@ -469,8 +474,12 @@
     })();
     if (!listState.loaded) {
       firstPageFlight = flight;
+      firstPageFlightAccountKey = currentAccountKey;
       flight.finally(() => {
-        if (firstPageFlight === flight) firstPageFlight = null;
+        if (firstPageFlight === flight) {
+          firstPageFlight = null;
+          firstPageFlightAccountKey = null;
+        }
       });
     }
     return flight;

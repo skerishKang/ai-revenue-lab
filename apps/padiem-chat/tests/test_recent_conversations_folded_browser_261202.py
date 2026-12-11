@@ -136,6 +136,67 @@ class SwitchableApi(Api):
             super().__call__(route)
 
 
+class DelayedSwitchableApi:
+    """State for _DelayedApiHandler: one switchable signed-in user, with the
+    first chat first-page answer held back until released. The delay lives
+    in the HTTP server thread, so the browser driver stays responsive."""
+
+    def __init__(self):
+        self.user = {"email": "first@example.local", "name": "첫째 사용자"}
+        self.lists = []
+        self.chat_requests = 0
+        self.release_first = threading.Event()
+
+
+class _DelayedApiHandler(_Quiet):
+    api = None
+
+    def _json(self, body, status=200):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        api = type(self).api
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/auth/status":
+            self._json({"ok": True, "ready": True, "authenticated": True, "history_ready": True,
+                        "project_files_ready": True, "shared_login_enabled": True,
+                        "shared_session_present": True, "session_state": "signed_in",
+                        "user": dict(api.user)})
+        elif parsed.path == "/api/projects":
+            name = "첫째 프로젝트" if api.user["name"].startswith("첫째") else "둘째 프로젝트"
+            self._json({"ok": True, "projects": [{"id": "project_one", "name": name,
+                                                  "instructions": "", "created_at": "2026-11-18T09:00:00Z",
+                                                  "updated_at": "2026-11-18T09:00:00Z"}],
+                        "next_cursor": None})
+        elif parsed.path == "/api/conversations":
+            api.lists.append("api/conversations?" + parsed.query)
+            query = parse_qs(parsed.query)
+            if (query.get("kind") or ["chat"])[0] == "chat" and not query.get("cursor"):
+                api.chat_requests += 1
+                if api.chat_requests == 1:
+                    user_at_request = dict(api.user)
+                    api.release_first.wait(timeout=20)
+                    prefix = "첫째 전용 대화" if user_at_request["name"].startswith("첫째") else "둘째 전용 대화"
+                else:
+                    prefix = "첫째 전용 대화" if api.user["name"].startswith("첫째") else "둘째 전용 대화"
+                rows = [{"id": "chat_%032d" % n, "title": "%s %d" % (prefix, n), "pinned": False,
+                         "updated_at": "2026-11-18T09:0%d:00Z" % n} for n in range(3)]
+                self._json({"conversations": rows, "next_cursor": None, "has_tool": False})
+            else:
+                self._json({"conversations": [], "next_cursor": None})
+        elif parsed.path == "/api/claw/runs":
+            self._json({"ok": True, "runs": []})
+        elif parsed.path.startswith("/api/"):
+            self._json({}, status=404)
+        else:
+            super().do_GET()
+
+
 def _recheck(browser_page):
     browser_page.evaluate("""() => {
         Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
@@ -368,3 +429,59 @@ def test_account_switch_clears_the_list_and_reads_for_the_new_account(site):
             context.close()
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
+def test_account_switch_during_first_read_never_draws_the_old_account():
+    api = DelayedSwitchableApi()
+    _DelayedApiHandler.api = api
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_DelayedApiHandler, directory=str(STATIC)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    site = f"http://127.0.0.1:{server.server_port}/index.html"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                context = browser.new_context(viewport={"width": 1440, "height": 950}, reduced_motion="reduce")
+                context.add_init_script(
+                    "try { if (!sessionStorage.getItem('__seeded')) { localStorage.setItem('%s', '1'); "
+                    "sessionStorage.setItem('__seeded', '1'); } } catch (e) {}" % KEY)
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(site + "?theme=light", wait_until="domcontentloaded")
+                page.wait_for_function(
+                    "() => document.getElementById('historySection') && !document.getElementById('historySection').hidden",
+                    timeout=15_000)
+                page.wait_for_timeout(500)
+                for _ in range(100):
+                    if api.chat_requests >= 1:
+                        break
+                    page.wait_for_timeout(100)
+                assert api.chat_requests == 1
+                assert "첫째 전용 대화" not in page.locator("#historyList").inner_text()
+                # The other account signs in while the first read is still out.
+                api.user = {"email": "second@example.local", "name": "둘째 사용자"}
+                _recheck(page)
+                page.wait_for_function(
+                    "() => document.getElementById('historyList').textContent.includes('둘째 전용 대화')",
+                    timeout=10_000)
+                assert api.chat_requests == 2, api.chat_requests
+                # The held answer arrives late; it must not draw over the new list.
+                api.release_first.set()
+                page.wait_for_timeout(900)
+                history_text = page.locator("#historyList").inner_text()
+                assert "둘째 전용 대화" in history_text
+                assert "첫째 전용 대화" not in history_text
+                assert api.lists == ["api/conversations?kind=chat&limit=20",
+                                     "api/conversations?kind=chat&limit=20"], api.lists
+                assert not errors, errors
+                context.close()
+            finally:
+                api.release_first.set()
+                browser.close()
+    finally:
+        api.release_first.set()
+        server.shutdown()
+        thread.join(timeout=5)
