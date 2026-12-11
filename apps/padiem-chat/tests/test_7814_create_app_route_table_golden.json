@@ -524,6 +524,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/admin/metrics",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "admin_metrics"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/session",
   "methods": [
    "GET",
