@@ -779,7 +779,10 @@ async def pilot_router_resolve(
             )
 
         from .platform_secrets import ensure_route_secrets
-        await ensure_route_secrets(model_id)
+        await ensure_route_secrets(
+            model_id,
+            product_tier=b14_opts.get("product_tier", "free"),
+        )
         decision = rcore.resolve_route(model_id, b14_opts)
 
         return JSONResponse({

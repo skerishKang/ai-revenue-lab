@@ -244,6 +244,13 @@ def test_the_default_request_names_the_free_grade_model_of_its_own() -> None:
     assert not hasattr(smoke, "REQUESTED_ROUTE")
     assert body["business14"]["product_tier"] == smoke.PRODUCT_TIER
     assert body["business14"]["max_retries"] == 0
+    # #9661: the probe carries the real client's conversation turn, so the
+    # serving lane resolves depth normal to the model's reasoning effort.
+    turn = body["business14"]["conversation_options"]
+    assert turn["grade"] == smoke.PRODUCT_TIER
+    assert turn["depth"] == "normal"
+    assert turn["administrator"] is False
+    assert turn["model_override"] is False
     # #7071: bounded, but large enough that reasoning-capable grade probes can
     # return visible text (32 exhausted on reasoning in 07:45 KST run).
     assert body["max_tokens"] == 256
@@ -267,6 +274,8 @@ def test_the_tier_request_names_the_exact_model(tier) -> None:
     body = json.loads(raw)
     assert body["model"] == smoke.declared_tier_model(tier)
     assert body["business14"]["product_tier"] == tier
+    assert body["business14"]["conversation_options"]["grade"] == tier
+    assert body["business14"]["conversation_options"]["depth"] == "normal"
     assert url == "https://b14.example.test/api/pilot/v1/chat/completions"
     assert smoke.PROOF_HEADER in headers and smoke.PROOF_TIME_HEADER in headers
 
