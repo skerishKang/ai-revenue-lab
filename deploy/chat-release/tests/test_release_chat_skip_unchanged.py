@@ -232,6 +232,18 @@ class PreviousShaTest(unittest.TestCase):
         logs = {"release_578.log": f"release SHA = {sha} (on main history)\nrelease complete; done\n"}
         self.assertEqual(self._previous_sha(logs), sha)
 
+    def test_transcript_indented_log_supplies_previous_sha(self):
+        # Real transcript lines carry the two-space Write-Info indent
+        # (release_576..582 logs). This shape returned prev=none in the
+        # 580 deploy, silently disabling every skip.
+        sha = "41b681b6d6c115479129225faa417424fcabee24"
+        logs = {"release_579.log": (
+            f"  release SHA = {sha} (on main history)\n"
+            "  STEP 6/6 report\n"
+            "  release complete; the summary below is the deploy record\n"
+        )}
+        self.assertEqual(self._previous_sha(logs), sha)
+
     def test_failed_log_is_ignored(self):
         sha = "a" * 40
         logs = {"release_579.log": f"release SHA = {sha} (on main history)\nSTEP2_FAIL: boom\n"}
@@ -253,6 +265,55 @@ class PreviousShaTest(unittest.TestCase):
         sha = "a" * 40
         logs = {"release_580.failed.log": f"release SHA = {sha} (on main history)\nrelease complete; done\n"}
         self.assertEqual(self._previous_sha(logs), "none")
+
+
+class RealPairTest(unittest.TestCase):
+    """The python-only pair from the 579 deploy: STEP 3/4 must skip.
+
+    c23f9ef6 -> 41b681b6 touched only Python (chat app + control plane),
+    no front/static/pages input, so the plan must read com2=deploy
+    front=skip. Needs both commits in the local history; shallow CI
+    checkouts skip instead of failing."""
+
+    PREV = "c23f9ef6d93a4f8d7828b81aae1a314be7f51c1c"
+    SHA = "41b681b6d6c115479129225faa417424fcabee24"
+
+    def test_python_only_pair_skips_front(self):
+        repo = HERE.resolve().parents[2]
+        for sha in (self.PREV, self.SHA):
+            probe = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
+                capture_output=True, text=True, timeout=60,
+            )
+            if probe.returncode != 0:
+                raise unittest.SkipTest(f"{sha[:8]} not in local history")
+        exe = _powershell_exe()
+        if exe is None:
+            raise unittest.SkipTest("no PowerShell runtime on this runner")
+        fns = _extract("Get-ReleaseSkipPlan", "Test-FrontInputPath",
+                       "Test-Com2ExcludedPath")
+        with tempfile.TemporaryDirectory() as tmp:
+            fn_path = Path(tmp) / "fns.ps1"
+            fn_path.write_text(fns, encoding="utf-8")
+            probe = (
+                "$ErrorActionPreference='Stop';"
+                f"Invoke-Expression ([IO.File]::ReadAllText('{str(fn_path).replace(chr(39), chr(39) * 2)}'));"
+                f"$p = Get-ReleaseSkipPlan '{self.PREV}' '{self.SHA}' '{repo}';"
+                "Write-Output ('com2=' + $p.Com2);"
+                "Write-Output ('front=' + $p.Front)"
+            )
+            proc = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-Command", probe],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+            parsed = {}
+            for line in proc.stdout.splitlines():
+                if "=" in line:
+                    key, value = line.strip().split("=", 1)
+                    parsed[key] = value
+            self.assertEqual(parsed.get("com2"), "deploy")
+            self.assertEqual(parsed.get("front"), "skip")
 
 
 class SourceContractTest(unittest.TestCase):

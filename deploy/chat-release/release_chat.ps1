@@ -853,8 +853,11 @@ function Get-PreviousReleaseSha([string]$Dir, [string]$CurrentLogPath) {
         }
         catch { continue }
         $text = $lines -join "`n"
-        if ($text -notmatch '(?m)^release complete(?:;|$)') { continue }
-        $shaMatch = [regex]::Match($text, '(?m)^release SHA = ([0-9a-f]{40}) ')
+        # Transcript lines carry a two-space indent from Write-Info; the
+        # markers are matched with optional leading whitespace (the same
+        # shape Test-ReleaseLogFinished accepts).
+        if ($text -notmatch '(?m)^\s*release complete(?:;|$)') { continue }
+        $shaMatch = [regex]::Match($text, '(?m)^\s*release SHA = ([0-9a-f]{40}) ')
         if ($shaMatch.Success) { return $shaMatch.Groups[1].Value }
     }
     return $null
