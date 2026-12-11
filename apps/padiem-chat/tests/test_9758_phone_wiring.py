@@ -18,6 +18,7 @@ from _support.pc_device_pairing import (
     OWNER,
     PC_PAIRING_CLAIM_PATH,
     PC_PAIRING_PATH,
+    PcPairingError,
     app_with,
     client,
     run,
@@ -224,3 +225,98 @@ def test_phone_link_without_approved_roots_stages_nothing(monkeypatch):
     status, body = _dispatch(state, _base_payload(device_id=DISPATCH_NODE))
     assert status != 200, body
     assert state.history_store.rows == {}
+
+
+def test_issue_shows_code_and_token_once_and_the_list_never_does():
+    async def journey():
+        app = app_with(store())
+        async with client(app) as session:
+            issued = await session.post(PC_PAIRING_PATH, json={})
+            listed = await session.get(PC_PAIRING_PATH)
+            return issued.status_code, issued.json(), listed.json()
+
+    status, body, listed = run(journey())
+    assert status == 201
+    pairing = body["pairing"]
+    assert pairing["code"]
+    assert pairing["expires_at"]
+    token = pairing["install_token"]
+    assert token
+    listed_text = json.dumps(listed, ensure_ascii=False)
+    assert pairing["code"] not in listed_text
+    assert token not in listed_text
+
+
+def test_register_route_passes_phone_shares_and_refuses_them_without_phone():
+    captured = {}
+
+    class _FakeStore:
+        async def redeem_code(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "outcome": "issued",
+                "device_key": {
+                    "version": "1", "ephemeral_public": "ab" * 32,
+                    "nonce": "cd" * 12, "ciphertext": "ef" * 48,
+                },
+                "node": "phone-abc123",
+            }
+
+        async def record_claim_failure(self, **kwargs):
+            return None
+
+    def wrap_hex():
+        return "ab" * 32
+
+    async def journey():
+        app = app_with(_FakeStore())
+        app.state.pc_device_keys_enabled = True
+        async with client(app) as session:
+            accepted = await session.post(PC_PAIRING_CLAIM_PATH, json={
+                "code": "any-code", "install_token": "any-token",
+                "device_key_wrap_public": wrap_hex(), "device_kind": "phone",
+                "shares": ["/storage/emulated/0/Download"],
+            })
+            refused = await session.post(PC_PAIRING_CLAIM_PATH, json={
+                "code": "any-code", "install_token": "any-token",
+                "device_key_wrap_public": wrap_hex(),
+                "shares": ["/storage/emulated/0/Download"],
+            })
+            return accepted.status_code, accepted.json(), refused.status_code, refused.json()
+
+    status, body, refused_status, _refused_body = run(journey())
+    assert status == 201, body
+    assert captured["device_key_registration"]["shares"] == ["/storage/emulated/0/Download"]
+    assert refused_status == 400
+
+
+def test_phone_root_approval_accepts_only_reported_candidates():
+    async def journey():
+        pairing = store()
+        issued = await pairing.issue_code(user_id=OWNER, issued_at=_now_value())
+        link = await pairing.redeem_code(
+            code=issued["code"], mesh_node_id=NODE, label=None, now=_now_value(),
+            verified=True, device_kind="phone",
+        )
+        download = "/storage/emulated/0/Download"
+        await pairing.seed_share_candidates(
+            owner=OWNER, link=link,
+            candidates=[{"path": download, "mapped_drive": None, "label": "Download"}],
+            moment=_now_value().isoformat(),
+        )
+        approved = await pairing.approve_root(
+            user_id=OWNER, link_id=link["link_id"], path=download, now=_now_value(),
+        )
+        refused = None
+        try:
+            await pairing.approve_root(
+                user_id=OWNER, link_id=link["link_id"],
+                path="/storage/emulated/0/Secret", now=_now_value(),
+            )
+        except PcPairingError as exc:
+            refused = exc
+        return approved, refused
+
+    approved, refused = run(journey())
+    assert approved["state"] == "active"
+    assert refused is not None

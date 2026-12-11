@@ -43,4 +43,5 @@ def test_guide_marks_what_only_a_phone_can_prove():
     # Secret examples stay fake: the token shape is the documented fake one,
     # and no pairing code is presented as a real value to copy.
     assert "pt_0123456789abcdef0123456789abcdef" in text
-    assert "현재 막히는 곳" in text
+    assert "막히는 곳" not in text
+    assert "휴대폰 연결 코드" in text
