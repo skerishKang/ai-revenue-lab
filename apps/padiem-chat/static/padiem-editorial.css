@@ -10,11 +10,15 @@
   --padiem-screen-center-column-min-width: 1364px;
   /* 100vw is only the gate: the shift is half the rail, not the viewport. */
   --chat-center-shift: calc(-1 * min(var(--workspace-rail) / 2, max(0px, (100vw - var(--padiem-screen-center-column-min-width) + 1px) * 1000)));
+  /* Centre shift + rail widths animate over .15s. Glass pins both
+     tokens to `all 0s ease` (its computed values before #9770). */
+  --chat-center-transition: translate .15s ease;
+  --app-shell-transition: grid-template-columns .15s ease;
 }
 
 .app-shell {
   grid-template-columns: var(--workspace-rail) minmax(0, 1fr);
-  transition: grid-template-columns .15s ease;
+  transition: var(--app-shell-transition);
 }
 
 .sidebar {
@@ -192,7 +196,7 @@
   --chat-message-stripe: var(--editorial-chat-message-stripe);
   width: min(920px, calc(100% - 64px));
   translate: var(--chat-center-shift) 0;
-  transition: translate .15s ease;
+  transition: var(--chat-center-transition);
   padding-top: clamp(34px, 5.2vh, 58px);
   padding-bottom: 248px;
 }
