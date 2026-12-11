@@ -591,7 +591,7 @@
                 )).map((link) => ({
                   deviceId: link.mesh_node_id,
                   deviceName: typeof link.label === "string" && link.label ? link.label : null,
-                  platform: null,
+                  platform: link.device_kind === "phone" ? "휴대폰" : null,
                   state: link.online === true ? "CONNECTED" : "ACTION_REQUIRED",
                   usable: link.online === true, revoked: false, expired: false,
                   executable: true, selectable: true,
