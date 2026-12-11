@@ -563,7 +563,7 @@ class CloudflareCanonicalIdentityAuthorityStore:
                     subject_ref,
                 )
             )
-            if subject_rows[1:]:
+            if len(subject_rows) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
                 raise ControlPlaneContractError(
                     "identity_authority_storage_error",
                     "canonical subject registration is ambiguous",
@@ -581,7 +581,7 @@ class CloudflareCanonicalIdentityAuthorityStore:
                     source, subject_ref,
                 )
             )
-            if source_by_subject[1:]:
+            if len(source_by_subject) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
                 raise ControlPlaneContractError(
                     "identity_authority_storage_error",
                     "canonical product identity link is ambiguous",
@@ -608,7 +608,7 @@ class CloudflareCanonicalIdentityAuthorityStore:
                     product, user_ref,
                 )
             )
-            if target_by_user[1:]:
+            if len(target_by_user) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
                 raise ControlPlaneContractError(
                     "identity_authority_storage_error",
                     "canonical product identity link is ambiguous",
@@ -683,7 +683,7 @@ class CloudflareCanonicalIdentityAuthorityStore:
                     product, user_ref,
                 )
             )
-            if rows[1:]:
+            if len(rows) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
                 raise ControlPlaneContractError(
                     "identity_authority_storage_error",
                     "canonical product identity link is ambiguous",

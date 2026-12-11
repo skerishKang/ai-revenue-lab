@@ -135,7 +135,7 @@ class SharedChatAuth:
                 or len(set(memberships)) != len(memberships)):
             self._journal(_B54_PRODUCT, _LINK_INVALID)
             return None
-        if memberships[1:]:
+        if len(memberships) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
             self._journal(_B54_PRODUCT, _TENANT_AMBIGUOUS)
             return None
         try:
