@@ -39,12 +39,7 @@
   }
 
   function stamp(value) {
-    if (typeof value !== "string" || !value) return "—";
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return "—";
-    const pad = (n) => String(n).padStart(2, "0");
-    return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate()) +
-      " " + pad(parsed.getHours()) + ":" + pad(parsed.getMinutes());
+    return window.PadiemAdminTime ? window.PadiemAdminTime.stamp(value) : "—";
   }
 
   function stateCell(row) {
