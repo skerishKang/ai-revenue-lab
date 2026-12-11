@@ -61,6 +61,17 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         self.assertIn("install-deps chromium", self.text)
         self.assertIn("install --only-shell chromium", self.text)
 
+    def test_uv_env_is_isolated_before_the_install_step(self):
+        steps = self.job["steps"]
+        names = [s.get("name", "") for s in steps]
+        prep = names.index("Prepare isolated job directories")
+        install = names.index("Locked test dependencies and Playwright Chromium")
+        self.assertLess(prep, install)
+        prep_run = steps[prep]["run"]
+        for var in ("UV_PROJECT_ENVIRONMENT", "UV_CACHE_DIR", "PLAYWRIGHT_BROWSERS_PATH"):
+            self.assertIn(f'>> "$GITHUB_ENV"', prep_run)
+            self.assertIn(var + "=", prep_run)
+
     def test_every_playwright_test_file_is_selected_and_sharded(self):
         self.assertIn("sync_playwright", self.text)
         self.assertIn("tests/test_*.py", self.text)
