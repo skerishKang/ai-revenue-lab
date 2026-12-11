@@ -150,7 +150,8 @@
           // message and waiting for a second click.
           if (error.code === "email_login_moved"
               && typeof error.loginUrl === "string"
-              && error.loginUrl.startsWith("/") && !error.loginUrl.startsWith("//")) {
+              && error.loginUrl.startsWith("/") && !error.loginUrl.startsWith("//")
+              && !error.loginUrl.startsWith("/\\")) {
             window.location.assign(error.loginUrl);
           }
           throw error;

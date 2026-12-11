@@ -1,0 +1,24 @@
+/* #9555 PR-4 — 공통 휴대폰 표 규칙. 표마다 따로 만들지 않고
+   data-admin-mobile-table 표가 함께 쓴다. 좁은 폭에서는 핵심 열만
+   남기고, 행을 누르면 아래에서 올라오는 카드로 전체 행을 보여 준다.
+   넓은 폭에서는 표가 지금 그대로다. */
+.ops-test-chip{flex:none;margin-left:4px;padding:0 4px;border:1px solid var(--ops-line);border-radius:4px;font-size:9px;line-height:16px;color:var(--ops-muted)}
+.ops-name-wrap{display:flex;align-items:center;min-width:0}
+.ops-name-text{min-width:0}
+.ops-table-sheet{border-top:1px solid var(--ops-line);background:var(--ops-panel-bg)}
+.ops-table-sheet[hidden]{display:none}
+.ops-table-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--ops-line)}
+.ops-table-sheet-title{margin:0;font-size:13px;color:var(--ops-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ops-table-sheet-close{min-width:44px;min-height:44px;border:1px solid var(--ops-line);border-radius:8px;background:var(--ops-panel-bg);color:var(--ops-text);font-size:14px}
+.ops-table-sheet-list{margin:0;padding:8px 12px 16px;max-height:65vh;overflow:auto}
+.ops-table-sheet-list dt{font-size:10px;color:var(--ops-muted);margin-top:8px}
+.ops-table-sheet-list dd{margin:2px 0 0;font-size:12px;color:var(--ops-text);overflow-wrap:anywhere}
+@media (max-width:640px){
+  table[data-admin-mobile-table]{table-layout:fixed;width:100%}
+  table[data-admin-mobile-table] th{white-space:normal}
+  table[data-admin-mobile-table] th.col-opt,table[data-admin-mobile-table] td.col-opt{display:none}
+  table[data-admin-mobile-table] .col-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  table[data-admin-mobile-table] .ops-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  table[data-admin-mobile-table] tbody tr{cursor:pointer}
+  .ops-table-sheet{position:fixed;left:0;right:0;bottom:0;z-index:60}
+}

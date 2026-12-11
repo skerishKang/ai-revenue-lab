@@ -644,8 +644,8 @@
     for (const name of ["internal", "percentage", "remaining"]) {
       const group = plan.groups[name];
       const row = node("tr");
-      for (const value of [labels[name], group.total, group.updated, group.failed, group.rollback]) {
-        row.append(node("td", value));
+      for (const [index, value] of [labels[name], group.total, group.updated, group.failed, group.rollback].entries()) {
+        row.append(node("td", value, ["col-opt", "col-name", "", "", "col-opt"][index] || undefined));
       }
       body.append(row);
     }
@@ -767,9 +767,9 @@
           ? version + " · " + updateLabels[item.update_result] +
             (item.update_registration_error ? " (" + item.update_registration_error + ")" : "") : version;
         const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "정보 없음");
-        for (const value of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
-          (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)]) {
-          row.append(node("td", value));
+        for (const [index, value] of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
+          (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)].entries()) {
+          row.append(node("td", value, ["col-name", "", "col-opt", "", "col-opt"][index] || undefined));
         }
         body.append(row);
       }

@@ -150,6 +150,8 @@
 .app-shell[data-state="chat"] .composer-wrap {
   padding-top: 32px;
   background: var(--rich-composer-fade);
+  translate: var(--chat-center-shift) 0;
+  transition: translate .15s ease;
 }
 
 .app-shell[data-state="chat"] .composer {

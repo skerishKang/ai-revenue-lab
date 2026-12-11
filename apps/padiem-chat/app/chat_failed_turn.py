@@ -9,12 +9,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from starlette.background import BackgroundTask
 
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
 from .history_text import _bounded_text, _now_iso
+
+_LOG = logging.getLogger(__name__)
+
+# #9781: 부분 답 저장의 shield 대기 상한(초). DB가 멈추면 서비스 종료가 이만큼만 늦어진다.
+SAVE_WAIT_CAP_SECONDS = 10  # tier-limit-keep: 4 부분 답 저장 대기 상한(초) #9781
 
 COPY_STALLED = "모델 응답이 멈췄습니다. 다시 시도해 주세요."
 COPY_LATE = "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요."
@@ -235,15 +241,29 @@ class TurnSaveGuard:
         await self._save_shielded()
 
     async def _save_shielded(self) -> None:
-        """취소가 반복해 전달돼도 저장 작업이 끝날 때까지 기다린다."""
+        """취소가 반복해 전달돼도 저장 작업이 끝날 때까지 기다린다.
+
+        #9781: 대기는 SAVE_WAIT_CAP_SECONDS를 넘기지 않는다. 상한을 넘기면
+        저장 작업은 취소하지 않고 그대로 둔 채 경고 한 줄만 남기고 돌아간다.
+        원래 취소를 다시 올리는 흐름은 호출부 그대로다.
+        """
         try:
             task = asyncio.ensure_future(self.save_interrupted())
         except RuntimeError:
             await self.save_interrupted()
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SAVE_WAIT_CAP_SECONDS
         while not task.done():
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                _LOG.warning("부분 답 저장 대기가 상한을 넘어 돌아갑니다")
+                return
             try:
-                await asyncio.shield(task)
+                await asyncio.wait_for(asyncio.shield(task), timeout=remaining)
+            except asyncio.TimeoutError:
+                _LOG.warning("부분 답 저장 대기가 상한을 넘어 돌아갑니다")
+                return
             except asyncio.CancelledError:
                 continue
 
