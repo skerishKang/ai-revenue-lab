@@ -147,6 +147,16 @@
     hide();
   }
 
+  /* #9807: the chip is fixed at show() time, but its anchor can move
+   * afterwards — a visual-viewport inset change shifts the fixed composer,
+   * and a font swap changes the chip's own size. Re-place a visible chip
+   * on those layout changes instead of leaving it over the buttons. */
+  function replaceIfVisible() {
+    if (!bubble || !currentAnchor || !currentAnchor.isConnected) return;
+    if (bubble.dataset.padiemTooltipState !== "visible") return;
+    place(currentAnchor);
+  }
+
   let dismissBound = false;
 
   function ensureDismissListeners() {
@@ -154,6 +164,13 @@
     dismissBound = true;
     document.addEventListener("pointerdown", onDocumentPointerDown, true);
     document.addEventListener("input", onDocumentInput, true);
+    window.addEventListener("resize", replaceIfVisible);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", replaceIfVisible);
+    }
+    if (document.fonts && document.fonts.addEventListener) {
+      document.fonts.addEventListener("loadingdone", replaceIfVisible);
+    }
   }
 
   function detach(anchor) {

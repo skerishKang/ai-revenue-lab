@@ -266,7 +266,26 @@ TEXT_BOX = r"""(selector) => Array.from(document.querySelectorAll(selector)).map
   }
   // A partly clipped last card is not a readable text sample: paint the
   // fully visible cards here and separately sample the cards after scrolling.
-  const fullyVisible = box[0] >= 0 && box[1] >= 0 &&
+  // The viewport alone is not the clip edge: a scroll view clips its
+  // content at its own rect, above the viewport bottom. Intersect the
+  // text box with every clipping ancestor (per axis) before deciding.
+  let clipped = [...box];
+  for (let node = el.parentElement; node && node.nodeType === 1; node = node.parentElement) {
+    const ancState = getComputedStyle(node);
+    if (ancState.overflowX === 'visible' && ancState.overflowY === 'visible') continue;
+    const r = node.getBoundingClientRect();
+    if (ancState.overflowX !== 'visible') {
+      clipped[0] = Math.max(clipped[0], r.left);
+      clipped[2] = Math.min(clipped[2], r.right);
+    }
+    if (ancState.overflowY !== 'visible') {
+      clipped[1] = Math.max(clipped[1], r.top);
+      clipped[3] = Math.min(clipped[3], r.bottom);
+    }
+  }
+  const unclipped = Math.abs(clipped[0] - box[0]) <= 1 && Math.abs(clipped[1] - box[1]) <= 1 &&
+    Math.abs(clipped[2] - box[2]) <= 1 && Math.abs(clipped[3] - box[3]) <= 1;
+  const fullyVisible = unclipped && box[0] >= 0 && box[1] >= 0 &&
     box[2] <= window.innerWidth && box[3] <= window.innerHeight;
   return {color: style.color, opacity, box, theme: document.documentElement.dataset.theme,
           shown: fullyVisible && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden'};
@@ -338,6 +357,9 @@ def test_painted_contrast_matrix(site):
                     page.add_init_script(FETCH_STUB)
                     page.goto(site + "?theme=" + theme, wait_until="load")
                     page.wait_for_timeout(1600)
+                    # Font loading must be settled (or failed) before the
+                    # painted boxes are read: a swap changes the text boxes.
+                    page.wait_for_function("document.fonts.status === 'loaded'", timeout=30_000)
                     assert page.evaluate("document.documentElement.dataset.theme") == theme
 
                     # 1) 연결 화면의 카드(이름·상태 줄).
