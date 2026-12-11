@@ -1136,8 +1136,9 @@ async def _run_claw_intermediate(page: Page) -> dict[str, Any]:
     for selector in (".conversation", "#composerForm", "#messageInput"):
         if not await page.locator(selector).is_visible():
             raise AssertionError(f"{selector} must stay visible in general Claw at 820px")
-    if await page.locator("#clawManualForm").is_visible():
-        raise AssertionError("#clawManualForm must stay hidden until the manual workflow is explicitly entered")
+    # #9663 stage 4: the manual form is removed; documents start in Util.
+    if await page.locator("#clawManualForm").count():
+        raise AssertionError("#clawManualForm must not exist on the general Claw view")
 
     entry = page.locator("#clawManualEntryButton")
     # First-use now shares Chat's clean composer.
@@ -1151,30 +1152,17 @@ async def _run_claw_intermediate(page: Page) -> dict[str, Any]:
     # open the form, and the removed shortcut must not be visible.
     if await entry.count() and await entry.is_visible():
         raise AssertionError("manual workflow shortcut must not remain on the Claw start screen")
+    # #9663 stage 4: the utility handoff event no longer opens anything;
+    # the general view stays put and no manual form exists to show.
     await page.evaluate("window.dispatchEvent(new CustomEvent('padiem:claw-manual-open'))")
-    await page.wait_for_function(
-        "() => document.querySelector('#clawWorkspace')?.dataset.view === 'manual'",
-        timeout=5_000,
-    )
-    if not await page.locator("#clawManualForm").is_visible():
-        raise AssertionError("#clawManualForm must become visible after explicit manual entry")
+    if await workspace.get_attribute("data-view") != "general":
+        raise AssertionError("the removed manual-open event must not change the Claw view")
+    if await page.locator("#clawManualForm").count():
+        raise AssertionError("#clawManualForm must not exist after the manual-open event")
 
     await _assert_no_horizontal_overflow(page, name)
     conversation_box = await _assert_in_viewport(page, ".conversation")
     composer_box = await _assert_in_viewport(page, "#composerForm")
-
-    direction = await page.locator(".claw-mode-bar-row").evaluate(
-        "el => getComputedStyle(el).flexDirection"
-    )
-    if direction != "column":
-        raise AssertionError(f"Claw mode bar must stack at shared mobile breakpoint: {direction!r}")
-
-    target_heights: dict[str, float] = {}
-    for selector in ("#clawGenerateBtn", "#clawExecuteButton"):
-        box = await page.locator(selector).bounding_box()
-        if not box or box["height"] < 44:
-            raise AssertionError(f"Claw touch target too small at 820px: {selector}={box}")
-        target_heights[selector] = box["height"]
 
     input_font_px = await page.locator("#messageInput").evaluate(
         "el => parseFloat(getComputedStyle(el).fontSize)"
@@ -1190,11 +1178,7 @@ async def _run_claw_intermediate(page: Page) -> dict[str, Any]:
         "general_workspace_canvas_hidden": True,
         "shared_conversation_visible": True,
         "shared_composer_visible": True,
-        "manual_form_hidden_by_default": True,
-        "manual_entry_reachable": True,
-        "manual_view_on_explicit_entry": True,
-        "mode_bar_direction": direction,
-        "touch_target_heights": target_heights,
+        "manual_form_absent": True,
         "input_font_px": input_font_px,
         "conversation_box": conversation_box,
         "composer_box": composer_box,
