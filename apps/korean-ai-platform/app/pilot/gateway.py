@@ -1105,10 +1105,17 @@ async def _handle_alpha_chat(
         require_tool_capability(candidates[0]["model_id"])
 
     async def _invoke_upstream_raw(current: dict[str, str]) -> dict[str, Any]:
-        from .conversation_policy import turn_depth
+        from .conversation_policy import tier_default_depth, turn_depth
 
         turn = b14_opts.get("conversation_options")
         depth = turn_depth(current["model_id"], turn, selected_model=model_id)
+        # #9652: a request with no signed turn still gets the tier default
+        # depth on a reasoning-capable model, so the primary is called
+        # under the same condition as an explicit-depth request.
+        default_depth = (
+            tier_default_depth(current["model_id"], b14_opts.get("product_tier"))
+            if turn is None else None
+        )
         if decision.credential_source == "platform_secret":
             return await plat.call_platform_chat_completions(
                 model_id=current["model_id"],
@@ -1118,7 +1125,8 @@ async def _handle_alpha_chat(
                 messages=continuation.messages_for(body, current["model_id"]),
                 temperature=body.get("temperature"),
                 max_tokens=body.get("max_tokens"),
-                **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
+                **({"conversation_depth": depth, "conversation_turn": True} if turn is not None
+                   else {"conversation_depth": default_depth} if default_depth is not None else {}),
                 **({"model_parameters": body["model_parameters"]}
                    if body.get("model_parameters") else {}),
                 # #5536: the tool declaration travels to the provider with the
