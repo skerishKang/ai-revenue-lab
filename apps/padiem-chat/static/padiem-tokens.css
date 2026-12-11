@@ -2047,13 +2047,13 @@ html[data-theme="padiem-home"] {
   --panel-text-strong: var(--muted);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
-     테마 토큰만 재사용한다(새 숫자 없음). */
+     테마 토큰만 재사용한다(새 숫자 없음). 홈 보조색은 실제 픽셀 4.47:1이라 더 짙은 기존 잉크. */
   --outputs-kicker-text: var(--panel-text-soft);
   --outputs-control-text: var(--panel-text-soft);
   --outputs-control-hover-text: var(--panel-text-max);
   --outputs-input-text: var(--panel-text-max);
   --outputs-content-text: var(--panel-text-max);
-  --outputs-secondary-text: var(--panel-text-strong);
+  --outputs-secondary-text: var(--standalone-subtle-text);
   --outputs-primary-text: var(--panel-text-max);
   --outputs-danger-text: var(--danger);
   --outputs-rule-edge: var(--line);
