@@ -488,7 +488,12 @@
     afterTurn() {
       void refresh({ preserveDraft: true });
     },
-    syncBanner: syncGradeBanner,
+    preparePanel() {
+      // The options can load before the panel exists. Mount the existing
+      // controls before the open path moves keyboard focus into the panel.
+      place();
+      syncGradeBanner();
+    },
   });
   void refresh();
 })();
