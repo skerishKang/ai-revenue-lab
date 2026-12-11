@@ -3,6 +3,8 @@
 from pathlib import Path
 import unittest
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/operations-policy-guard.yml"
@@ -33,7 +35,16 @@ class OperationsGuardBatchContract(unittest.TestCase):
 
     def test_both_original_job_ids_names_and_always_pr_trigger_remain(self):
         self.assertIn("name: Operations Policy Guard", self.source)
-        self.assertIn("\non:\n  pull_request:\n  workflow_dispatch:", self.source)
+        # Parse the trigger block instead of pinning adjacent lines: other
+        # triggers (merge_group) may sit between pull_request and
+        # workflow_dispatch, but the PR trigger itself stays unfiltered so
+        # this guard runs on every pull request.
+        document = yaml.safe_load(self.source)
+        events = document.get("on", document.get(True))
+        self.assertIsInstance(events, dict)
+        self.assertIn("pull_request", events)
+        self.assertIn("workflow_dispatch", events)
+        self.assertIsNone(events["pull_request"])
         self.assertIn("name: Operating policy consistency", self.policy)
         self.assertIn("name: Pull request contract report", self.reporter)
         self.assertIn("if: always()", self.reporter)

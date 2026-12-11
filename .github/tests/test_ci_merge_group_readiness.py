@@ -23,7 +23,6 @@ SCRIPTS = ROOT / ".github" / "scripts"
 
 EXPECTED_MERGE_GROUP_WORKFLOWS = {
     "b62-browser-qa-unified.yml",
-    "b62-cloudflare-worker-deploy.yml",
     "b62-padiem-chat-ci.yml",
     "b62-static-audits.yml",
     "deploy-bundle-boot-test.yml",
@@ -31,6 +30,11 @@ EXPECTED_MERGE_GROUP_WORKFLOWS = {
     "padiem-chat-contract-tests.yml",
     "tier-limit-guard.yml",
 }
+
+# b62-cloudflare-worker-deploy.yml is deliberately excluded: its preflight
+# job reads the real account with secret credentials, so no merge-group
+# run of this workflow may exist at all. The deploy job additionally stays
+# manual-only (see TestCloudflareDeployWorkflowStaysOutOfMergeGroup).
 
 # The value every merge_group trigger must carry.
 MERGE_GROUP_TRIGGER = {"types": ["checks_requested"]}
@@ -116,7 +120,6 @@ class TestPullRequestShapesUnchanged(unittest.TestCase):
             "padiem-chat-contract-tests.yml": {"paths"},
             "b62-static-audits.yml": {"paths"},
             "deploy-bundle-boot-test.yml": {"paths"},
-            "b62-cloudflare-worker-deploy.yml": {"paths"},
         }
         for name, keys in expected_keys.items():
             with self.subTest(workflow=name):
@@ -134,8 +137,6 @@ class TestPullRequestShapesUnchanged(unittest.TestCase):
         self.assertEqual(chat["push"], {"branches": ["main"]})
         audits = _triggers(_document("b62-static-audits.yml"))
         self.assertEqual(audits["push"]["branches"], ["main"])
-        deploy = _triggers(_document("b62-cloudflare-worker-deploy.yml"))
-        self.assertEqual(deploy["push"]["branches"], ["main"])
 
 
 class TestChatCiMergeGroupConditions(unittest.TestCase):
@@ -355,6 +356,28 @@ class TestBrowserPlanMergeGroup(unittest.TestCase):
             module, "urlopen", side_effect=AssertionError("called")
         ):
             self.assertIsNone(module.fetch_changed_paths(event, self._environ(), {}))
+
+
+class TestCloudflareDeployWorkflowStaysOutOfMergeGroup(unittest.TestCase):
+    def setUp(self):
+        self.document = _document("b62-cloudflare-worker-deploy.yml")
+
+    def test_no_merge_group_trigger(self):
+        self.assertNotIn("merge_group", _triggers(self.document))
+
+    def test_deploy_job_is_manual_main_only(self):
+        condition = str(self.document["jobs"]["deploy-mock"].get("if") or "")
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+        self.assertIn("inputs.allow_initial_mock_deploy == true", condition)
+
+    def test_deploy_command_lives_only_in_deploy_job(self):
+        for job_id, job in (self.document.get("jobs") or {}).items():
+            text = str(job)
+            if job_id == "deploy-mock":
+                self.assertIn("pywrangler deploy", text)
+            else:
+                self.assertNotIn("pywrangler deploy", text)
 
 
 if __name__ == "__main__":
