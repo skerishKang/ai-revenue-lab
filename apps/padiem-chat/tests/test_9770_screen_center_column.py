@@ -99,6 +99,8 @@ MEASURE_JS = """() => {
   return {
     vw: window.innerWidth,
     token: getComputedStyle(document.documentElement).getPropertyValue('--padiem-screen-center-column-min-width').trim(),
+    shift: getComputedStyle(document.querySelector('.app-shell')).getPropertyValue('--chat-center-shift').trim(),
+    theme: document.documentElement.dataset.theme,
     sidebar: geo('#sidebar'),
     conv: geo('.conversation'),
     list: geo('#messageList'),
@@ -164,7 +166,22 @@ def _measure(browser, site, theme, width, collapsed, reduced_motion=False, force
         page.wait_for_timeout(600)
     page.wait_for_timeout(400)
     data = page.evaluate(MEASURE_JS)
+    if theme == "padiem-glass":
+        # Compare to the unshifted portrait layout, including positions of
+        # descendants: a zero translate still creates a containing block.
+        data["unshifted"] = page.evaluate("""() => {
+          const nodes = ['.conversation', '#messageList', '.assistant-content', '.composer-wrap']
+            .map(selector => document.querySelector(selector));
+          const rects = () => nodes.map(node => node.getBoundingClientRect().toJSON());
+          const before = rects();
+          for (const node of [nodes[0], nodes[3]]) {
+            node.style.transitionProperty = 'none';
+            node.style.translate = 'none';
+          }
+          return {before, after: rects()};
+        }""")
     context.close()
+    assert data["theme"] == theme
     return data
 
 
@@ -237,6 +254,26 @@ def test_glass_theme_geometry_is_unchanged(browser, site):
     # Glass keeps its portrait composition: the column stays left of the
     # screen centre by the portrait reservation, exactly as before.
     assert abs(_diff(data["conv"], 1440) + 99.6) <= 3
+
+
+@pytest.mark.parametrize("theme", ["light", "dark", "padiem-home", "padiem-glass"])
+@pytest.mark.parametrize("width", [1440, BOUNDARY, 1280, 390])
+@pytest.mark.parametrize("collapsed", [False, True], ids=["expanded", "collapsed"])
+@pytest.mark.parametrize("force_gutter", [False, True], ids=["normal", "gutter"])
+def test_center_shift_by_theme_and_viewport(browser, site, theme, width, collapsed, force_gutter):
+    data = _measure(browser, site, theme, width, collapsed, force_gutter=force_gutter)
+    if force_gutter:
+        assert data["shell"]["w"] < width
+    if theme == "padiem-glass":
+        assert data["shift"] == "0px"
+        assert data["unshifted"]["before"] == data["unshifted"]["after"]
+        return
+    assert data["shift"]
+    panel_offset = 126 if width == 1280 and not collapsed else 0
+    for key in ("conv", "list", "wrap"):
+        assert abs(data[key]["cx"] - data["shell"]["cx"] - panel_offset) <= 2, (key, data)
+    if width >= 1280:
+        assert abs(data["content"]["w"] - 770) <= 1
 
 
 def test_centring_uses_visible_width_when_a_scrollbar_gutter_is_present(browser, site):

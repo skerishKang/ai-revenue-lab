@@ -150,10 +150,7 @@
 .app-shell[data-state="chat"] .composer-wrap {
   padding-top: 32px;
   background: var(--rich-composer-fade);
-  /* #9770: mirror the conversation shift in padiem-editorial.css. The
-     *1000 factor makes the shift a step at the named boundary width
-     (+1px so the boundary width itself shifts). */
-  translate: calc(-1 * min(var(--workspace-rail, 252px) / 2, max(0px, (100vw - var(--padiem-screen-center-column-min-width) + 1px) * 1000))) 0;
+  translate: var(--chat-center-shift) 0;
   transition: translate .15s ease;
 }
 

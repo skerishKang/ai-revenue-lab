@@ -312,14 +312,9 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
     --glass-mask-full: 34%;
   }
 
-  html[data-theme="padiem-glass"] body .app-shell .conversation {
+  html[data-theme="padiem-glass"] .conversation {
     background: rgba(242, 245, 247, .90);
     border-radius: 24px;
-    /* #9770: off for the glass portrait composition (see the shared
-       six-panel rule); the body element lifts this above the shared
-       chat rule in padiem-editorial.css at narrow widths too. */
-    translate: none;
-    transition: all 0s ease 0s;
   }
 
   html[data-theme="padiem-glass"] .composer-wrap {
@@ -368,15 +363,12 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
     opacity: .16;
   }
 
-  html[data-theme="padiem-glass"] body .app-shell .conversation {
+  html[data-theme="padiem-glass"] .conversation {
     /* #8954-13: keep the glass panel's rounded top below the 44px menu. */
     margin-top: 44px;
     border-radius: var(--radius-lg);
     padding-left: 14px;
     padding-right: 14px;
-    /* #9770: glass shift off (see the max-width:920px rule above). */
-    translate: none;
-    transition: all 0s ease 0s;
   }
 
   html[data-theme="padiem-glass"] .composer-wrap {

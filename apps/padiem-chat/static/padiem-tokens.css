@@ -2146,6 +2146,7 @@ html[data-theme="padiem-home"] {
 }
 
 html[data-theme="padiem-glass"] {
+  --chat-center-shift: 0px;
   /* #9566: 다섯 테마 공용 accent 값(padiem-foundation.css :root의 자체
      기본값이 이 이름을 정의하므로 테마 블록에서 같은 값으로 고정한다 —
      덮어쓰기가 아니라 다섯 테마 같은 값의 명시다). */
