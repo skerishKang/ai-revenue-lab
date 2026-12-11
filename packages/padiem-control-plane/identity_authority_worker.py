@@ -67,6 +67,8 @@ IDENTITY_RPC_INGRESS_METHODS: frozenset[str] = frozenset({
     "resolve_product_user_for_subject",
     "list_active_product_links_for_subject",
     "remove_product_link",
+    "resolve_or_create_product_link_for_subject",
+    "deactivate_product_link",
     "resolve_connector_workspace",
     "resolve_connector_context",
     # Source-evidenced COM2 Chat callers; existing per-method authority gates
@@ -137,6 +139,10 @@ _REVOKE_ALL_SESSIONS_KEYS = frozenset({"product_id", "product_user_id"})
 _REVERSE_PRODUCT_USER_KEYS = frozenset({"product_id", "canonical_subject_id"})
 _PRODUCT_LINK_LIST_KEYS = frozenset({"canonical_subject_id"})
 _REMOVE_PRODUCT_LINK_KEYS = frozenset({"product_id", "product_user_id", "canonical_subject_id", "account_deletion_operation_id"})
+# #9820: expected-subject creation names the already-bound pair and the
+# reviewed provider only. No provider_subject and no subject minting here.
+_EXPECTED_SUBJECT_LINK_KEYS = frozenset({"product_id", "source_product_id", "product_user_id", "canonical_subject_id", "auth_provider"})
+_DEACTIVATE_LINK_KEYS = frozenset({"product_id", "product_user_id", "canonical_subject_id"})
 # #7604: the account-deletion record read names the account number and nothing
 # else: no product, clock, hash or provider material is accepted.
 _ACCOUNT_DELETION_RECORD_KEYS = frozenset({"canonical_subject_id"})
@@ -340,6 +346,47 @@ class CanonicalIdentityDurableObject(
                 **({"expected_canonical_subject_id": expected} if expected is not None else {}),
             )
             return {"ok": True, "link": link.to_public_dict()}
+        except ControlPlaneContractError as exc:
+            return _safe_error(exc)
+
+    async def resolve_or_create_product_link_for_subject(self, payload: dict) -> dict:
+        """Bind an already-registered subject to one more product (#9820).
+
+        The request is closed to the expected pair plus the reviewed
+        provider. No provider_subject is accepted and no subject is
+        minted here; the store re-checks the ACTIVE source-product link
+        for the exact pair inside its transaction.
+        """
+        try:
+            wire = _closed(payload, _EXPECTED_SUBJECT_LINK_KEYS, "expected-subject link RPC")
+            link = self._store.resolve_or_create_product_link_for_subject(
+                product_id=wire["product_id"],
+                source_product_id=wire["source_product_id"],
+                product_user_id=wire["product_user_id"],
+                canonical_subject_id=wire["canonical_subject_id"],
+                auth_provider=wire["auth_provider"],
+                now=datetime.now().astimezone(),
+            )
+            return {"ok": True, "link": link.to_public_dict()}
+        except ControlPlaneContractError as exc:
+            return _safe_error(exc)
+
+    async def deactivate_product_link(self, payload: dict) -> dict:
+        """Revoke one product link and that product's sessions (#9820).
+
+        The request is closed to the exact product, product user and
+        canonical subject. The store keeps the row in the revoked state
+        and revokes only that product's sessions for the subject.
+        """
+        try:
+            wire = _closed(payload, _DEACTIVATE_LINK_KEYS, "product-link deactivation RPC")
+            link, revoked = self._store.deactivate_product_link(
+                product_id=wire["product_id"],
+                product_user_id=wire["product_user_id"],
+                canonical_subject_id=wire["canonical_subject_id"],
+                now=datetime.now().astimezone(),
+            )
+            return {"ok": True, "link": link.to_public_dict(), "revoked_sessions": revoked}
         except ControlPlaneContractError as exc:
             return _safe_error(exc)
 
@@ -779,6 +826,12 @@ class Default(WorkerEntrypoint):
 
     async def remove_product_link(self, payload: dict) -> dict:
         return await self._stub().remove_product_link(payload)
+
+    async def resolve_or_create_product_link_for_subject(self, payload: dict) -> dict:
+        return await self._stub().resolve_or_create_product_link_for_subject(payload)
+
+    async def deactivate_product_link(self, payload: dict) -> dict:
+        return await self._stub().deactivate_product_link(payload)
 
     async def issue_google_connect_ticket(self, payload: dict) -> dict:
         return await self._stub().issue_google_connect_ticket(payload)

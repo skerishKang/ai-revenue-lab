@@ -48,6 +48,7 @@ _SESSION_KEYS_TENANT = _SESSION_KEYS_LEGACY | {"tenant_id"}
 # count is the authoritative statement; the session list is the readable
 # projection of the same rows.
 _REVOKE_ALL_KEYS = frozenset({"ok", "revoked_count", "sessions"})
+_DEACTIVATE_LINK_KEYS = frozenset({"ok", "link", "revoked_sessions"})
 _SUBJECT_KEYS = frozenset({"subject_type", "subject_id"})
 _TICKET_KEYS = frozenset({"connect_ticket", "connector_id", "expires_at"})
 _CONNECTOR_WORKSPACE_KEYS_ABSENT = frozenset({"present"})
@@ -484,6 +485,93 @@ class CloudflareControlPlaneIdentityAuthority(AccountConnectorReadClient, Accoun
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity link is invalid.") from exc
+
+    async def resolve_or_create_product_link_for_subject(
+        self,
+        *,
+        product_id: str,
+        source_product_id: str,
+        product_user_id: str,
+        canonical_subject_id: str,
+        auth_provider: str,
+    ) -> ProductIdentityLink:
+        """Bind an already-registered subject to one more product (#9820).
+
+        The caller names only the expected pair and the reviewed
+        provider. No provider subject is accepted and no subject is
+        minted here; the authority re-checks the ACTIVE source-product
+        link for the exact pair inside its transaction.
+        """
+        if not all(isinstance(value, str) and value for value in (
+                product_id, source_product_id, product_user_id,
+                canonical_subject_id, auth_provider)):
+            raise IdentityBridgeError(
+                503, "control_plane_rpc_invalid",
+                "Canonical identity service returned invalid data.")
+        wire = _closed(
+            await self._rpc(
+                "resolve_or_create_product_link_for_subject",
+                {
+                    "product_id": product_id,
+                    "source_product_id": source_product_id,
+                    "product_user_id": product_user_id,
+                    "canonical_subject_id": canonical_subject_id,
+                    "auth_provider": auth_provider,
+                },
+                "link",
+            ),
+            _LINK_KEYS,
+            "identity link",
+        )
+        try:
+            _product_user_cache_invalidate(wire["product_id"], wire["canonical_subject_id"])
+            return ProductIdentityLink(
+                product_id=wire["product_id"],
+                product_user_id=wire["product_user_id"],
+                canonical_subject_id=wire["canonical_subject_id"],
+                state=IdentityLinkState(wire["state"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity link is invalid.") from exc
+
+    async def deactivate_product_link(
+        self, *, product_id: str, product_user_id: str, canonical_subject_id: str,
+    ) -> tuple[ProductIdentityLink, int]:
+        """Revoke one product link and that product's sessions (#9820)."""
+        if not all(isinstance(value, str) and value for value in (
+                product_id, product_user_id, canonical_subject_id)):
+            raise IdentityBridgeError(
+                503, "control_plane_rpc_invalid",
+                "Canonical identity service returned invalid data.")
+        envelope = _closed(
+            await self._rpc_envelope(
+                "deactivate_product_link",
+                {
+                    "product_id": product_id,
+                    "product_user_id": product_user_id,
+                    "canonical_subject_id": canonical_subject_id,
+                },
+            ),
+            _DEACTIVATE_LINK_KEYS,
+            "deactivated identity link",
+        )
+        revoked = envelope["revoked_sessions"]
+        if type(revoked) is not int or revoked < 0:
+            raise IdentityBridgeError(
+                503, "control_plane_rpc_invalid",
+                "Canonical identity service returned invalid data.")
+        wire = _closed(envelope["link"], _LINK_KEYS, "identity link")
+        try:
+            _product_user_cache_invalidate(wire["product_id"], wire["canonical_subject_id"])
+            link = ProductIdentityLink(
+                product_id=wire["product_id"],
+                product_user_id=wire["product_user_id"],
+                canonical_subject_id=wire["canonical_subject_id"],
+                state=IdentityLinkState(wire["state"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise IdentityBridgeError(503, "control_plane_rpc_invalid", "Canonical identity link is invalid.") from exc
+        return link, revoked
 
     async def establish_auth_session(
         self,
