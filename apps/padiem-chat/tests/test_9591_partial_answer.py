@@ -26,6 +26,7 @@ from app import conversation_routes as conversation_routes_module
 from app import history_reference
 from app.chat_failed_turn import (
     COPY_INTERRUPTED,
+    TurnSaveGuard,
     annotate_failed_messages,
     save_partial_exchange,
     save_success_exchange,
@@ -253,6 +254,39 @@ def test_error_after_delta_saves_partial_with_status():
     app = _app(_DeltaThenError(), store)
     asyncio.run(_run_to_end(app))
     assert _rows(db) == [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
+
+
+def test_partial_save_with_legacy_store_signature():
+    """assistant_partial을 모르는 저장소에서도 부분 답이 실패 문구로 바뀌지 않는다."""
+
+    class LegacyStore:
+        def __init__(self):
+            self.calls = []
+            self.updates = []
+
+        async def append_exchange(self, user_id, conversation_id, user_text, assistant_text, project_id=None, *, product_scope):
+            self.calls.append(assistant_text)
+            return conversation_id or "cid-legacy"
+
+        async def _first(self, sql, cid):
+            return {"id": "msg-legacy"}
+
+        async def _run(self, sql, *params):
+            self.updates.append(params)
+
+    async def scenario():
+        direct = LegacyStore()
+        saved = await save_partial_exchange(direct, USER_ID, None, Q1, PARTIAL)
+        interrupted = LegacyStore()
+        guard = TurnSaveGuard(interrupted, USER_ID, None, Q1)
+        await guard.interrupt(asyncio.CancelledError(), partial=PARTIAL)
+        return saved, direct, interrupted
+
+    saved, direct, interrupted = asyncio.run(scenario())
+    assert saved == "cid-legacy"
+    assert direct.calls == [PARTIAL]
+    assert direct.updates and direct.updates[0][0] == "partial"
+    assert interrupted.calls == [PARTIAL]
 
 
 def test_finish_saves_complete_with_status():
