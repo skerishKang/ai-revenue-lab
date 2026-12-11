@@ -19,7 +19,10 @@ from pathlib import Path
 
 import pytest
 
-sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
 STATIC = Path(__file__).resolve().parents[1] / "static"
 THEMES = ("light", "dark", "cinematic", "padiem-home", "padiem-glass")
 EXT_TABS = ("providers", "slots", "models", "conversation")
@@ -197,6 +200,7 @@ def _activate(page, tab):
 
 
 @pytest.mark.parametrize("tab", EXT_TABS)
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 def test_ext_tab_switch_keeps_intro(tab):
     server = _Server()
     try:
@@ -215,6 +219,7 @@ def test_ext_tab_switch_keeps_intro(tab):
         server.shutdown()
 
 
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 def test_ext_inputs_are_15px_44px_and_slot_adder_inside_card():
     server = _Server()
     try:
@@ -245,6 +250,7 @@ def test_ext_inputs_are_15px_44px_and_slot_adder_inside_card():
 
 
 @pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 def test_theme_loader_reads_theme_param_and_glass_sheets(theme):
     server = _Server()
     try:
@@ -277,6 +283,7 @@ def test_theme_loader_reads_theme_param_and_glass_sheets(theme):
 
 
 @pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 def test_ext_named_colors_keep_contrast(theme):
     server = _Server()
     try:
