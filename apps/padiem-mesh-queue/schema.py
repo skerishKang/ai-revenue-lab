@@ -120,7 +120,7 @@ QUEUE_MIGRATIONS = (
     # #9758: the link kind column the pairing store writes on every claim and
     # register reads back. Additive with a 'pc' default, so existing rows and
     # older databases keep serving PCs until the ledger applies it.
-    "166_pc_device_link_kind.sql",
+    "167_pc_device_link_kind.sql",
 )
 
 QUEUE_TABLES = (
