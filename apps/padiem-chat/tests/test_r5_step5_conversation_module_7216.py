@@ -568,7 +568,7 @@ results.showLanding = {
   runsDestroyed: domRegistry.clawRunHistory.destroyed,
 };
 
-// 10. An ongoing thread keeps the landing frame without the hero rule alone.
+// 10. An ongoing thread with messages hides the landing hero (user polish 2026-12-11).
 convPanel.dataset.continuousThread = "true";
 live.emptyState.hidden = true;
 live.messageList.childElementCount = 3;
@@ -1004,7 +1004,8 @@ def test_show_conversation_keeps_the_first_turn_landing(observed: dict) -> None:
     assert landing["panelsHidden"] == [True, True, True, True]
     assert landing["detailsClosed"] == [True, True]
     assert landing["runsDestroyed"] == 0
-    assert observed["showContinuing"] == {"thread": "true", "emptyHidden": False, "listHidden": False}
+    assert observed["showContinuing"].get("thread") is None
+    assert observed["showContinuing"] == {"emptyHidden": True, "listHidden": False}
     assert observed["showUsedSurface"] == {"thread": None, "emptyHidden": True, "listHidden": False}
 
 

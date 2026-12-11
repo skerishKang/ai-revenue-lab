@@ -178,11 +178,10 @@ class TurnSaveGuard:
     질문과 함께, 받은 답이 있으면 부분 답을, 없으면 실패 표시를 저장한다.
     새 태스크도 전역 상태도 두지 않는다.
 
-    * 운영 uvicorn(ASGI spec 2.3)은 브라우저가 떠나면 응답 작업을 취소한 뒤,
-      취소 범위가 끝나면 StreamingResponse 의 background 를 요청 작업 안에서
-      실행한다. 취소 범위 안의 await 는 다시 취소되므로 저장은 그 background 에서 한다.
-    * 생성기가 닫히는 경로(GeneratorExit)는 취소 범위도 background 도 없으므로
-      그 자리에서 저장한다.
+    * 운영 런타임은 브라우저가 떠나면 응답 생성기만이 아니라 앱 작업 자체를
+      취소한다. background 만 맡기면 그 취소에 함께 죽어 아무것도 남지 않으므로,
+      저장은 취소가 전달되는 그 자리에서 shield 로 끝까지 수행하고 background 는
+      남은 경우를 위한 안전망으로 둔다.
     * 같은 턴의 실패가 이미 저장돼 있으면 save_failed_exchange 가 중복을 막는다.
     """
 
@@ -233,8 +232,20 @@ class TurnSaveGuard:
         if self.settled:
             return
         self._interrupted = True
-        if isinstance(exc, GeneratorExit):
+        await self._save_shielded()
+
+    async def _save_shielded(self) -> None:
+        """취소가 반복해 전달돼도 저장 작업이 끝날 때까지 기다린다."""
+        try:
+            task = asyncio.ensure_future(self.save_interrupted())
+        except RuntimeError:
             await self.save_interrupted()
+            return
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
 
     async def save_interrupted(self) -> None:
         if not self._interrupted or self._saved or self.settled:
