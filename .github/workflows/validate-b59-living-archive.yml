@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Disable Microsoft apt source for Playwright dependencies
-        run: bash .github/scripts/playwright_apt_disable_microsoft_prod.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install Korean fonts and browser runtime
         shell: bash
         run: |

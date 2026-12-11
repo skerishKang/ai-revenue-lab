@@ -405,7 +405,7 @@ jobs:
           python -c "import fitz; print('PYMUPDF_READY', fitz.VersionBind)"
 
       - name: Disable Microsoft apt source for Playwright dependencies
-        run: bash .github/scripts/playwright_apt_disable_microsoft_prod.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install the Korean font family the gates measure
         shell: bash
         run: |

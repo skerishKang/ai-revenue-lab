@@ -64,6 +64,12 @@ def test_every_host_apt_job_disables_microsoft_prod_before_first_apt_step():
         assert called, (file_name, job_name, "shared disable step missing before first apt step")
         for step in steps[:first_apt]:
             if isinstance(step, dict) and SCRIPT_NAME in str(step.get("run", "")):
+                # Workspace-absolute path only: jobs differ in working-directory,
+                # and a relative ../../ prefix resolves wrongly in some of them.
+                assert '$GITHUB_WORKSPACE/.github/scripts/' + SCRIPT_NAME in str(step.get("run", "")), (
+                    file_name, job_name, "shared disable step must use the $GITHUB_WORKSPACE path")
+        for step in steps[:first_apt]:
+            if isinstance(step, dict) and SCRIPT_NAME in str(step.get("run", "")):
                 assert "|| true" not in str(step.get("run", "")), (file_name, job_name)
 
 

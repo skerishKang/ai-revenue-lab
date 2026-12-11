@@ -217,7 +217,7 @@ jobs:
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
     - name: Disable Microsoft apt source for Playwright dependencies
-      run: bash ../../.github/scripts/playwright_apt_disable_microsoft_prod.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -577,7 +577,7 @@ jobs:
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
     - name: Disable Microsoft apt source for Playwright dependencies
-      run: bash ../../.github/scripts/playwright_apt_disable_microsoft_prod.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -1485,7 +1485,7 @@ jobs:
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
     - name: Disable Microsoft apt source for Playwright dependencies
-      run: bash ../../.github/scripts/playwright_apt_disable_microsoft_prod.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -2048,7 +2048,7 @@ jobs:
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
     - name: Disable Microsoft apt source for Playwright dependencies
-      run: bash ../../.github/scripts/playwright_apt_disable_microsoft_prod.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -2857,7 +2857,7 @@ jobs:
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
     - name: Disable Microsoft apt source for Playwright dependencies
-      run: bash ../../.github/scripts/playwright_apt_disable_microsoft_prod.sh
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\

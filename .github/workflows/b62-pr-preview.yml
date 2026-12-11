@@ -171,7 +171,7 @@ jobs:
           key: b62-playwright-1.55.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Disable Microsoft apt source for Playwright dependencies
-        run: bash .github/scripts/playwright_apt_disable_microsoft_prod.sh
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install Chromium system libraries
         run: python -m playwright install-deps chromium
 
