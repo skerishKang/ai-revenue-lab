@@ -809,10 +809,12 @@ jobs:
 
           # Whenever the classifier selected focused Core tests (independent
           # or Chat-used package changes), that job is load-bearing too.
-          if [ "$LANE" != model_registration_only ] && [ -n "${CORE_TESTS:-}" ]; then
-            test "$PARSER_RESULT" = success
-          elif [ "$LANE" != model_registration_only ]; then
-            test "${PARSER_RESULT:-skipped}" = skipped
+          if [ "$LANE" != model_registration_only ]; then
+            if [ "$SCOPE" = core_focused_only ] || [ -n "${CORE_TESTS:-}" ]; then
+              test "$PARSER_RESULT" = success
+            else
+              test "${PARSER_RESULT:-skipped}" = skipped
+            fi
           fi
 
       - name: Record independent result boundaries (#5002)
