@@ -1,0 +1,197 @@
+# #9797: every Playwright browser test in apps/padiem-chat/tests runs once a
+# night on main, so a failure that no PR-selection lane picks up still lands
+# on main within a day. The unified Browser QA workflow carries curated QA
+# scenarios (and ignores apps/padiem-chat/tests/**), so this lane stays
+# separate: pytest shards over the whole browser-test file set, exactly once,
+# no retries, failures stay visible.
+#
+# Split: 4 shards dealt round-robin over the sorted playwright-using files,
+# on GitHub-hosted runners only. One fixed-title issue is reused for every
+# report (created on the first failure, commented on afterwards; an all-pass
+# night comments one line on that same issue when it exists).
+
+name: B62 Chat Browser Nightly
+
+on:
+  schedule:
+    # 19:00 UTC == 04:00 KST (KST 새벽)
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b62-chat-browser-nightly
+  cancel-in-progress: false
+
+jobs:
+  browser-tests:
+    name: chat browser tests ${{ matrix.shard }}/4
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: apps/padiem-chat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: "apps/padiem-chat/uv.lock"
+      - name: Locked test dependencies and Playwright Chromium
+        run: |
+          set -euo pipefail
+          uv sync --locked --extra dev
+          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" playwright==1.55.0
+          uv run --locked --no-sync python -m playwright install-deps chromium
+          uv run --locked --no-sync python -m playwright install --only-shell chromium
+      - name: Run this shard of the browser tests
+        id: pytest
+        env:
+          SHARD_IDX: ${{ matrix.shard }}
+          SHARDS: "4"
+        run: |
+          set -euo pipefail
+          all_tests=()
+          while IFS= read -r f; do
+            all_tests+=("$f")
+          done < <(grep -lE 'sync_playwright|importorskip\(.playwright|from playwright|import playwright' tests/test_*.py | sort)
+          mine=()
+          for i in "${!all_tests[@]}"; do
+            if (( (i + 1) % SHARDS == SHARD_IDX )); then
+              mine+=("${all_tests[i]}")
+            fi
+          done
+          if [ "${#mine[@]}" -eq 0 ]; then
+            echo "no browser test files in shard ${SHARD_IDX}" >&2
+            exit 1
+          fi
+          log="$RUNNER_TEMP/browser-nightly-shard-${SHARD_IDX}.log"
+          echo "shard ${SHARD_IDX}/${SHARDS}: ${#mine[@]} of ${#all_tests[@]} files"
+          set +e
+          uv run --locked --no-sync python -m pytest -q --tb=short "${mine[@]}" >"$log" 2>&1
+          code=$?
+          set -e
+          cat "$log"
+          exit "$code"
+      - name: Upload shard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-nightly-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-nightly-shard-${{ matrix.shard }}.log
+          retention-days: 14
+
+  nightly-report-issue:
+    name: reuse the fixed-title nightly issue
+    needs: [browser-tests]
+    if: ${{ always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Download shard logs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: browser-nightly-shard-*
+          merge-multiple: true
+          path: browser-nightly-logs
+      - name: Compose the report body
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import json
+          import os
+          import re
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          run_url = os.environ["RUN_URL"]
+          commit = os.environ["COMMIT"]
+          failed_shards = sorted(
+              key for key, value in needs.items()
+              if isinstance(value, dict) and value.get("result") == "failure")
+
+          def first_error(section_body):
+              for line in section_body.splitlines():
+                  stripped = line.strip()
+                  if stripped.startswith("E "):
+                      return stripped[2:].strip()[:200]
+              return ""
+
+          failures = []
+          for path in sorted(glob.glob("browser-nightly-logs/*.log")):
+              text = open(path, encoding="utf-8", errors="replace").read()
+              parts = re.split(r"(?m)^_{3,} (.+?) _{3,}$", text)
+              sections = {}
+              for i in range(1, len(parts) - 1, 2):
+                  header = parts[i].strip()
+                  header = re.sub(r"^ERROR at (setup|teardown) of ", "", header)
+                  sections[header] = first_error(parts[i + 1])
+              for match in re.finditer(r"(?m)^FAILED (\S+)", text):
+                  node = match.group(1)
+                  last = node.split("::")[-1]
+                  first = sections.get(last) or sections.get(last.split("[")[0], "")
+                  failures.append((node, first))
+
+          if failures:
+              lines = [
+                  f"야간 Chat 브라우저 시험 실패 {len(failures)}건 (커밋 {commit}).",
+                  "",
+                  f"실행 로그: {run_url}",
+                  "",
+              ]
+              for node, first in failures[:120]:
+                  suffix = f" — {first}" if first else ""
+                  lines.append(f"- {node}{suffix}")
+              if len(failures) > 120:
+                  lines.append(f"- … 외 {len(failures) - 120}건은 실행 로그 참조")
+          elif failed_shards:
+              lines = [
+                  f"야간 Chat 브라우저 시험 실행 실패 (샤드: {', '.join(failed_shards)}; 커밋 {commit}).",
+                  "",
+                  f"실행 로그: {run_url}",
+              ]
+          else:
+              lines = [f"야간 Chat 브라우저 시험 통과 (커밋 {commit}). 실행 로그: {run_url}"]
+          with open("nightly-report-body.txt", "w", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          print("\n".join(lines))
+          PY
+      - name: Comment on (or create) the fixed-title issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          title="[CI] 야간 Chat 브라우저 시험 실패"
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number --jq '.[0].number' 2>/dev/null || true)"
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body-file nightly-report-body.txt
+            echo "ISSUE_UPDATED=${existing}"
+          elif printf '%s' "${NEEDS_JSON}" | grep -q '"failure"'; then
+            gh issue create --title "${title}" --body-file nightly-report-body.txt
+            echo "ISSUE_CREATED"
+          else
+            echo "all shards passed and no tracking issue exists yet; nothing to comment"
+          fi
