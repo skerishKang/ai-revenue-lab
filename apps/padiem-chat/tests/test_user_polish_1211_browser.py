@@ -41,7 +41,9 @@ def _free_port() -> int:
 def chat_server(tmp_path_factory):
     port = _free_port()
     work = tmp_path_factory.mktemp("polish1211")
-    shutil.copy(CHAT_DIR / "tests" / "fixtures" / "models_private_fixture.json", work / "registry.json")
+    registry = work / "registry.json"
+    shutil.copy(CHAT_DIR / "tests" / "fixtures" / "models_private_fixture.json", registry)
+    registry.chmod(0o600)
     env = {**os.environ, "PADIEM_CHAT_RUNTIME_MODE": "mock", "PADIEM_CHAT_LIVE_ENABLED": "false",
            "PADIEM_MODELS_REGISTRY": str(work / "registry.json")}
     proc = subprocess.Popen(

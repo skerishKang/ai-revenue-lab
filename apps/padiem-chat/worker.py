@@ -1127,7 +1127,11 @@ class Default(WorkerEntrypoint):
         shared_login_flow = None
         if str(binding_value(self.env, "PADIEM_CHAT_SHARED_LOGIN_ENABLED") or "").strip().lower() == "true":
             from app.shared_login_flow import create_worker_shared_login_flow
-            shared_login_flow = await create_worker_shared_login_flow(self.env, identity_authority)
+            # #7161: pass the same renewal lifetime the local host passes, so
+            # the adapter re-establishes expired canonical sessions here too.
+            shared_login_flow = await create_worker_shared_login_flow(
+                self.env, identity_authority,
+                canonical_session_lifetime_seconds=settings.session_max_age_seconds)
         # #5484: the Engine admission authority resolves the engine
         # entitlement by CANONICAL subject. The B62 product-local
         # ``usr_*`` id is not a canonical subject id, so the Control

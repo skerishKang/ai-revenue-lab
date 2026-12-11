@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +31,16 @@ try:
     from playwright.sync_api import sync_playwright
 except ImportError:
     sync_playwright = None
+
+# 일지 집계는 서버 UTC 시계 기준 최근 30일 창(round_on >= 오늘-30일)만 센다.
+# 고정 날짜는 날짜가 지나면 창 밖으로 밀려나므로 같은 UTC 시계로 상대 날짜를
+# 만든다(test_8035_ops_round_scores.py #9562와 같은 기준). 창 안은 2일 전,
+# 경계 확인용 창 밖은 31일 전으로 둔다. 딱 30일 전 값은 실행 중 자정이
+# 넘어가면 포함 여부가 바뀔 수 있어 한 칸 안쪽·바깥쪽 값을 쓴다.
+_TODAY = datetime.now(timezone.utc)
+INSIDE_DAY = (_TODAY - timedelta(days=2)).strftime('%Y-%m-%d')
+OUTSIDE_DAY = (_TODAY - timedelta(days=31)).strftime('%Y-%m-%d')
+
 
 def _served_dir() -> Path:
     """서빙할 화면 폴더 경로. 이 시험은 시트 원문을 읽지 않고 동작만 본다."""
@@ -191,7 +202,7 @@ def test_the_administrator_enters_edits_and_hides_a_round_from_the_screen():
             page.wait_for_selector('#opsScoresPane:not([hidden])', timeout=15000)
             page.fill('#opsScoreName', 'AI 정호')
             page.fill('#opsScoreRound', '1')
-            page.fill('#opsScoreDay', '2026-11-19')
+            page.fill('#opsScoreDay', INSIDE_DAY)
             page.select_option('#opsScoreSource', 'ai')
             page.fill('#opsScoreReturn', '4')
             page.fill('#opsScorePretty', '5')
@@ -200,6 +211,7 @@ def test_the_administrator_enters_edits_and_hides_a_round_from_the_screen():
             page.wait_for_selector('#opsScoresList li.ops-score-row', timeout=15000)
             row = page.locator('#opsScoresList li.ops-score-row').first
             assert 'AI 정호' in row.inner_text()
+            assert INSIDE_DAY in row.inner_text()
             assert '다시 올 4' in row.inner_text()
             assert '예쁜가 5' in row.inner_text()
 
@@ -215,10 +227,45 @@ def test_the_administrator_enters_edits_and_hides_a_round_from_the_screen():
             page.wait_for_selector('#opsJournalBody tr', timeout=15000)
             body_text = page.locator('#opsJournalBody').inner_text()
             assert 'AI 정호' in body_text
+            assert INSIDE_DAY in body_text
+            metrics = page.locator('#opsJournalMetrics').inner_text()
+            assert '평균 다시 올 점수' in metrics and '2' in metrics
+
+            # 경계: 31일 전 회차는 새로 입력해도 30일 창 밖이라 일지에 보이지 않는다.
+            # 점수 목록 자체는 날짜로 거르지 않으므로, 창 밖 행이 목록에 떴는지
+            # 먼저 확인해 "만들기는 됐다"와 "일지에는 없다"를 분리한다.
+            page.click('#opsTabScores')
+            page.wait_for_selector('#opsScoresPane:not([hidden])', timeout=15000)
+            page.fill('#opsScoreName', '창 밖 회차')
+            page.fill('#opsScoreRound', '1')
+            page.fill('#opsScoreDay', OUTSIDE_DAY)
+            page.select_option('#opsScoreSource', 'ai')
+            page.fill('#opsScoreReturn', '1')
+            page.fill('#opsScorePretty', '3')
+            page.fill('#opsScoreMemo', '창 밖 회차')
+            page.click('#opsScoreSubmit')
+            page.wait_for_function(
+                "() => document.querySelector('#opsScoresList')"
+                ".innerText.includes('창 밖 회차')",
+                timeout=15000)
+
+            page.click('#opsTabJournal')
+            page.wait_for_selector('#opsJournalPane:not([hidden])', timeout=15000)
+            page.wait_for_selector('#opsJournalBody tr', timeout=15000)
+            body_text = page.locator('#opsJournalBody').inner_text()
+            assert 'AI 정호' in body_text and INSIDE_DAY in body_text
+            assert '창 밖 회차' not in body_text
+            assert OUTSIDE_DAY not in body_text
             metrics = page.locator('#opsJournalMetrics').inner_text()
             assert '평균 다시 올 점수' in metrics and '2' in metrics
 
             page.click('#opsTabScores')
+            page.locator('#opsScoresList li.ops-score-row').filter(
+                has_text='창 밖 회차').get_by_text('지우기').click()
+            page.wait_for_function(
+                "() => !document.querySelector('#opsScoresList')"
+                ".innerText.includes('창 밖 회차')",
+                timeout=15000)
             page.click('#opsScoresList li.ops-score-row >> nth=0 >> text=지우기')
             page.wait_for_selector('#opsScoresList li.ops-score-empty', timeout=15000)
             assert errors == [], errors
@@ -237,9 +284,9 @@ def test_the_administrator_enters_edits_and_hides_a_round_from_the_screen():
         try:
             rows = await final_audit.list_recent(limit=50)
             actions = [row['action'] for row in rows]
-            assert actions.count('round_score_create') == 1
+            assert actions.count('round_score_create') == 2
             assert actions.count('round_score_update') == 1
-            assert actions.count('round_score_hide') == 1
+            assert actions.count('round_score_hide') == 2
             assert await final_scores.list_scores() == []
         finally:
             conn.close()
