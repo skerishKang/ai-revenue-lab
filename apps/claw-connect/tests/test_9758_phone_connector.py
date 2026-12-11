@@ -315,3 +315,25 @@ def test_claim_body_carries_device_kind_only_when_named():
     outcome, _retry = claim_device_key(code="code-1", install_token="token-1", post=fake_post)
     assert outcome == "pending"
     assert "device_kind" not in bodies[-1]
+
+
+def test_claim_body_carries_phone_share_candidates(tmp_path):
+    from claw_connect.helper_device_registration import claim_device_key
+    from claw_connect.helper_door_client import DoorAnswer
+    from claw_connect.phone_connector import phone_share_candidates
+
+    shared = tmp_path / "shared"
+    (shared / "Download").mkdir(parents=True)
+    (shared / "DCIM").mkdir()
+    found = phone_share_candidates([shared / "Download", shared / "Pictures"])
+    assert found == [str((shared / "Download").resolve()), str((shared / "DCIM").resolve())]
+
+    bodies = []
+
+    def fake_post(path, headers, body):
+        bodies.append(json.loads(body))
+        return DoorAnswer(status=409, headers={}, body=b"{}")
+
+    claim_device_key(code="code-1", install_token="token-1", post=fake_post,
+                     device_kind="phone", shares=found)
+    assert bodies[-1]["shares"] == found

@@ -61,12 +61,15 @@ def open_envelope(envelope: Any, wrap_private: Any) -> bytes | None:
 
 def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any = None,
                      store: Callable[..., None] = store_device_key,
-                     device_kind: str | None = None) -> tuple[str, int | None]:
+                     device_kind: str | None = None,
+                     shares: list[str] | None = None) -> tuple[str, int | None]:
     """Redeem one fresh pairing for this PC's key and keep it: (outcome, retry_after).
 
     ``device_kind`` is the caller's word for what it is (#9758: the phone
     lane sends ``"phone"``); the server stores it on the link and treats
     every other value as a PC, so older callers simply omit it.
+    ``shares`` are the phone's reported candidate folders, sent only with
+    the phone kind.
     """
     try:
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -79,6 +82,8 @@ def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any
                                   WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()}
     if device_kind is not None:
         claim_body["device_kind"] = device_kind
+    if shares is not None:
+        claim_body["shares"] = shares
     body = json.dumps(claim_body, separators=(",", ":")).encode("utf-8")
     try:
         answer = post(CLAIM_PATH, {"Content-Type": "application/json"}, body)

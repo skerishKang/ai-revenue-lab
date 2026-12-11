@@ -2120,6 +2120,16 @@ class D1PcPairingStore:
             raise PcPairingError("root path invalid")
         row = await self._require_live_link(owner, link_id)
         roots = row["roots"]
+        # #9758: a phone link opens only folders it reported itself. An
+        # already-open folder stays approvable (idempotent re-approval);
+        # anything else the owner names by path is refused.
+        if row.get("device_kind") == "phone":
+            reported = {
+                root["path"] for root in roots
+                if root["state"] == _STATE_CANDIDATE or root["state"] == _STATE_ACTIVE
+            }
+            if normalized not in reported:
+                raise PcPairingError("phone root not reported")
         ref = root_ref_for(normalized)
         moment = _stamp(now)
         requested = normalize_root_label(label) if label is not None else None

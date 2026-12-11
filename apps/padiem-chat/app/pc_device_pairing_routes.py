@@ -182,6 +182,7 @@ _REASONS = {
     "install token not stored": "pc_pairing_unavailable",
     "mesh node identity invalid": "pc_pairing_node_invalid",
     "root path invalid": "pc_pairing_root_invalid",
+    "phone root not reported": "pc_pairing_root_invalid",
     "root reference invalid": "pc_pairing_root_invalid",
     "root label invalid": "pc_pairing_root_invalid",
     "root label exists": "pc_pairing_root_label_taken",
@@ -414,6 +415,10 @@ def _issued_pairing(request: Request, issued: dict[str, Any]) -> dict[str, Any]:
     return {
         "code_id": issued["code_id"],
         "code": issued["code"],
+        # #9758: the issuer is the one screen that may show the token (the
+        # phone lane types it by hand); list responses never carry either
+        # value, and the PC install lane keeps reading the install URL.
+        "install_token": issued.get("install_token"),
         "install_tag": issued["install_tag"],
         "install_url": personalized_install_url(
             agent_url=getattr(request.app.state, "pc_pairing_install_url", None),
@@ -1391,7 +1396,7 @@ async def pc_pairing_install_exe(request: Request) -> Response:
 
 async def _register_device_key(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
     _BASE = {"code", "install_token", WRAP_PUBLIC_FIELD}
-    if set(body) not in (_BASE, _BASE | {"device_kind"}) or not hex_32_bytes(
+    if set(body) not in (_BASE, _BASE | {"device_kind"}, _BASE | {"device_kind", "shares"}) or not hex_32_bytes(
         body[WRAP_PUBLIC_FIELD],
     ):
         return _error(400, "pc_pairing_body_invalid")
@@ -1403,10 +1408,19 @@ async def _register_device_key(request: Request, store: Any, body: dict[str, Any
     kind_word = body.get("device_kind")
     if kind_word is not None and not isinstance(kind_word, str):
         return _error(400, "pc_pairing_body_invalid")
+    # Phone share candidates travel only with the phone word; the queue
+    # store re-validates every path before it seeds one.
+    shares = body.get("shares")
+    if shares is not None and (
+            kind_word != "phone" or not isinstance(shares, list)
+            or not all(isinstance(entry, str) for entry in shares)):
+        return _error(400, "pc_pairing_body_invalid")
     registration = {"wrap_public": body[WRAP_PUBLIC_FIELD],
                     "source_sha256": source_digest(request)}
     if kind_word is not None:
         registration["device_kind"] = "phone" if kind_word == "phone" else "pc"
+    if shares is not None:
+        registration["shares"] = shares
     result, refused = await _await_store(
         store.redeem_code, code=code, install_token=token, now=_now(),
         device_key_registration=registration,
