@@ -145,6 +145,14 @@
           const error = new Error(message);
           error.code = data.error && typeof data.error.code === "string" ? data.error.code : "auth_error";
           if (typeof data.login_url === "string" && data.login_url) error.loginUrl = data.login_url;
+          // #7078 switch: the server moved email login to the common screen,
+          // so follow its same-site login_url at once instead of showing the
+          // message and waiting for a second click.
+          if (error.code === "email_login_moved"
+              && typeof error.loginUrl === "string"
+              && error.loginUrl.startsWith("/") && !error.loginUrl.startsWith("//")) {
+            window.location.assign(error.loginUrl);
+          }
           throw error;
         }
         // A 2xx without a route answer is not a success: reporting one here would

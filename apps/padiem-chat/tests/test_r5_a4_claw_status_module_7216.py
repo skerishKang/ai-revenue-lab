@@ -306,8 +306,9 @@ assert.ok(empty);
 
 mod.syncComposerForClaw(true);
 assert.equal(shell.dataset.clawTier, "pro");
-assert.equal(input.placeholder, "Paste a business request you received by chat, SMS, or email.");
-assert.equal(input.attrs["aria-describedby"], "clawStatus");
+// #9663 stage 4: the manual-view placeholder branch is removed with the form.
+assert.equal(input.placeholder, "What can I do? e.g. tidy files");
+assert.equal(input.attrs["aria-describedby"], undefined);
 mod.syncComposerForClaw(false);
 assert.equal(shell.dataset.clawTier, "pro");
 assert.equal(input.placeholder, "Ask anything");

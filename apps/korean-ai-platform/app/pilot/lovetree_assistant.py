@@ -8,6 +8,9 @@ out of both the ledger and the usage key.
 #9723 adds the one-shot JSON lanes tree_tidy and intro on the same endpoint.
 They share the capture daily counter and ledger, distinguished by the feature
 column, and their proposal bodies never reach the ledger either.
+
+#9736 adds the import_sort JSON lane (bookmark import organisation) on the
+same terms: repaired key placement, one shared daily counter, feature label.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from .scout_draft import (
     SCOUT_RESPONSE_DEADLINE_SECONDS,
     extract_first_json_object,
 )
+from .user_tier import USER_TIER_FIELD, daily_limit_applies, normalize_user_tier
 
 LOVETREE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
 LOVETREE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
@@ -68,10 +72,17 @@ LOVETREE_BLURB_MAX_CHARS = {
     "book_opening": LOVETREE_BOOK_OPENING_MAX_CHARS,
     "share_line": LOVETREE_SHARE_LINE_MAX_CHARS,
 }
+LOVETREE_IMPORT_ITEM_LIMIT = 200  # tier-limit-keep: 3 agreed import item count bound
+LOVETREE_IMPORT_TITLE_MAX_CHARS = 200  # tier-limit-keep: 3 receiving import title bound
+LOVETREE_IMPORT_INSTRUCTION_MAX_CHARS = 1000  # tier-limit-keep: 3 agreed caller instruction bound
+LOVETREE_IMPORT_NAME_MAX_CHARS = 40  # tier-limit-keep: 3 agreed proposal tree and branch name bound
+LOVETREE_IMPORT_MESSAGE_MAX_CHARS = 200  # tier-limit-keep: 3 agreed one-line import message bound
+LOVETREE_IMPORT_SUGGESTION_MAX_CHARS = 200  # tier-limit-keep: 3 receiving per-tree suggestion bound
+LOVETREE_IMPORT_OTHER_NAME = "기타"
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
-_REQUEST_FIELDS = frozenset({"mode", "capture", "tidy", "intro", "messages", "user_hash"})
-_REQUEST_OPTIONAL_FIELDS = frozenset({"locale"})
+_REQUEST_FIELDS = frozenset({"mode", "capture", "tidy", "intro", "import", "messages", "user_hash"})
+_REQUEST_OPTIONAL_FIELDS = frozenset({"locale", USER_TIER_FIELD})
 LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
 _LOCALE_LANGUAGE_NAMES = {"ko": "한국어", "en": "영어", "ja": "일본어", "th": "태국어"}
 _CAPTURE_FIELDS = frozenset({"video", "draft", "trees"})
@@ -287,7 +298,7 @@ def _optional_bounded_text(container: dict[str, Any], name: str, *,
     return _bounded_text(container[name], maximum=maximum, field=field)
 
 
-def _validate_tidy_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+def _validate_tidy_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     user_hash = _validated_user_hash(value)
     tidy = _checked_object(
         value["tidy"], required=("tree", "moments", "vocab", "limits"),
@@ -375,10 +386,12 @@ def _validate_tidy_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
     return result
 
 
-def _validate_intro_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+def _validate_intro_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     user_hash = _validated_user_hash(value)
     intro = _checked_object(
         value["intro"], required=("kinds", "tree", "moments"),
@@ -482,6 +495,160 @@ def _validate_intro_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
+    return result
+
+
+def _validate_import_previous_trees(value: Any, *, field: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise LovetreeRequestError(
+            "import previous tree list is invalid",
+            field=field, reason="invalid_type")
+    if len(value) > LOVETREE_TREE_LIMIT:
+        raise LovetreeRequestError(
+            "import previous tree list is invalid",
+            field=field, reason="too_many")
+    normalized_trees: list[dict[str, Any]] = []
+    for index, tree in enumerate(value):
+        tree_path = f"{field}[{index}]"
+        _checked_object(
+            tree, required=("name", "branches"), optional=(),
+            path=tree_path, message="import previous tree fields are invalid")
+        branches = tree["branches"]
+        if not isinstance(branches, list):
+            raise LovetreeRequestError(
+                "import previous branch list is invalid",
+                field=f"{tree_path}.branches", reason="invalid_type")
+        normalized_branches: list[dict[str, Any]] = []
+        for branch_index, branch in enumerate(branches):
+            branch_path = f"{tree_path}.branches[{branch_index}]"
+            _checked_object(
+                branch, required=("name", "keys"), optional=(),
+                path=branch_path, message="import previous branch fields are invalid")
+            keys = branch["keys"]
+            if not isinstance(keys, list):
+                raise LovetreeRequestError(
+                    "import previous key list is invalid",
+                    field=f"{branch_path}.keys", reason="invalid_type")
+            normalized_branches.append({
+                "name": _required_text(
+                    branch["name"], maximum=LOVETREE_IMPORT_NAME_MAX_CHARS,
+                    field=f"{branch_path}.name"),
+                "keys": [
+                    _id_text(key, field=f"{branch_path}.keys[{key_index}]")
+                    for key_index, key in enumerate(keys)
+                ],
+            })
+        normalized_trees.append({
+            "name": _required_text(
+                tree["name"], maximum=LOVETREE_IMPORT_NAME_MAX_CHARS,
+                field=f"{tree_path}.name"),
+            "branches": normalized_branches,
+        })
+    return normalized_trees
+
+
+def _validate_import_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
+    user_hash = _validated_user_hash(value)
+    imp = _checked_object(
+        value["import"], required=("items", "existing_trees"),
+        optional=("instruction", "previous"), path="import",
+        message="import fields are invalid")
+    items = imp["items"]
+    if not isinstance(items, list):
+        raise LovetreeRequestError(
+            "import item list is invalid",
+            field="import.items", reason="invalid_type")
+    if len(items) > LOVETREE_IMPORT_ITEM_LIMIT:
+        raise LovetreeRequestError(
+            "import item list is invalid",
+            field="import.items", reason="too_many")
+    normalized_items: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for index, item in enumerate(items):
+        item_path = f"import.items[{index}]"
+        _checked_object(
+            item, required=("key", "title"), optional=("channel", "folder"),
+            path=item_path, message="import item fields are invalid")
+        key = _id_text(item["key"], field=f"{item_path}.key")
+        if key in seen_keys:
+            raise LovetreeRequestError(
+                "import item key is invalid",
+                field=f"{item_path}.key", reason="invalid_value")
+        seen_keys.add(key)
+        normalized_item: dict[str, Any] = {
+            "key": key,
+            "title": _required_text(
+                item["title"], maximum=LOVETREE_IMPORT_TITLE_MAX_CHARS,
+                field=f"{item_path}.title"),
+        }
+        for optional_name in ("channel", "folder"):
+            cleaned = _optional_bounded_text(
+                item, optional_name, maximum=LOVETREE_VIDEO_TEXT_MAX_CHARS,
+                field=f"{item_path}.{optional_name}")
+            if cleaned is not None:
+                normalized_item[optional_name] = cleaned
+        normalized_items.append(normalized_item)
+    existing_trees = imp["existing_trees"]
+    if not isinstance(existing_trees, list):
+        raise LovetreeRequestError(
+            "import existing tree list is invalid",
+            field="import.existing_trees", reason="invalid_type")
+    if len(existing_trees) > LOVETREE_TREE_LIMIT:
+        raise LovetreeRequestError(
+            "import existing tree list is invalid",
+            field="import.existing_trees", reason="too_many")
+    normalized_existing: list[dict[str, Any]] = []
+    seen_trees: set[str] = set()
+    for index, tree in enumerate(existing_trees):
+        tree_path = f"import.existing_trees[{index}]"
+        _checked_object(
+            tree, required=("id", "name", "top_tags"), optional=(),
+            path=tree_path, message="import existing tree fields are invalid")
+        tree_id = _id_text(tree["id"], field=f"{tree_path}.id")
+        if tree_id in seen_trees:
+            raise LovetreeRequestError(
+                "import existing tree id is invalid",
+                field=f"{tree_path}.id", reason="invalid_value")
+        seen_trees.add(tree_id)
+        normalized_existing.append({
+            "id": tree_id,
+            "name": _required_text(
+                tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
+                field=f"{tree_path}.name"),
+            "top_tags": _string_list(
+                tree["top_tags"], limit=LOVETREE_INTRO_TOP_TAG_LIMIT,
+                maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS,
+                field=f"{tree_path}.top_tags"),
+        })
+    normalized_import: dict[str, Any] = {
+        "items": normalized_items,
+        "existing_trees": normalized_existing,
+    }
+    instruction = _optional_bounded_text(
+        imp, "instruction", maximum=LOVETREE_IMPORT_INSTRUCTION_MAX_CHARS,
+        field="import.instruction")
+    if instruction is not None:
+        normalized_import["instruction"] = instruction
+    if "previous" in imp:
+        previous = _checked_object(
+            imp["previous"], required=("trees",), optional=(),
+            path="import.previous",
+            message="import previous fields are invalid")
+        normalized_import["previous"] = {
+            "trees": _validate_import_previous_trees(
+                previous["trees"], field="import.previous.trees"),
+        }
+    result: dict[str, Any] = {
+        "mode": "import_sort",
+        "import": normalized_import,
+        "user_hash": user_hash,
+    }
+    if "locale" in value:
+        result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
     return result
 
 
@@ -492,23 +659,28 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         required_fields: tuple[str, ...] = ("mode", "tidy", "user_hash")
     elif mode_hint == "intro":
         required_fields = ("mode", "intro", "user_hash")
+    elif mode_hint == "import_sort":
+        required_fields = ("mode", "import", "user_hash")
     else:
         required_fields = ("mode", "capture", "messages", "user_hash")
     _checked_object(
         value, required=required_fields,
-        optional=("locale",), path="",
+        optional=("locale", USER_TIER_FIELD), path="",
         message="lovetree_assistant request fields are invalid")
     locale = value.get("locale")
     if "locale" in value and (not isinstance(locale, str) or locale not in LOVETREE_LOCALES):
         raise LovetreeRequestError(
             "locale is invalid", field="locale", reason="invalid_value")
+    tier = normalize_user_tier(value.get(USER_TIER_FIELD))
     if value["mode"] == "tree_tidy":
-        return _validate_tidy_input(value, locale)
+        return _validate_tidy_input(value, locale, tier)
     if value["mode"] == "intro":
-        return _validate_intro_input(value, locale)
+        return _validate_intro_input(value, locale, tier)
+    if value["mode"] == "import_sort":
+        return _validate_import_input(value, locale, tier)
     if value["mode"] != "capture":
         raise LovetreeRequestError(
-            "only capture, tree_tidy and intro modes are available",
+            "only capture, tree_tidy, intro and import_sort modes are available",
             field="mode", reason="invalid_value")
     user_hash = _validated_user_hash(value)
     capture = _checked_object(
@@ -636,6 +808,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         normalized["locale"] = locale
+    if USER_TIER_FIELD in value:
+        normalized[USER_TIER_FIELD] = tier
     return normalized
 
 
@@ -804,12 +978,58 @@ def render_intro_prompt(request: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def import_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The import_sort model context; the usage hash is deliberately excluded."""
+    context: dict[str, Any] = {
+        "mode": request["mode"],
+        "import": request["import"],
+    }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
+
+
+def render_import_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    instruction = (
+        "러브트리 가져오기 정리 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
+        "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"trees":[{"name":"트리름","branches":[{"name":"가지름","keys":["요청 items의 key"]}]}]'
+        ',"tag_suggestions":{"key":["태그"]},"suggested_per_tree":{"트리름":"이유"}'
+        ',"message":"한두 줄 안내"} 입니다. '
+        "trees는 최대 20개, 트리와 가지 이름은 최대 40자입니다. keys는 요청 "
+        "import.items에 있는 key만 쓰고 모든 key를 정확히 한 번씩 넣어 주세요. "
+        "어디에 넣을지 모르는 영상은 '기타' 트리의 '기타' 가지에 넣어 주세요. "
+        "instruction이 있으면 그 지시를 따르고 previous가 있으면 앞 정리안을 대화 "
+        "취지에 맞게 고쳐 주세요. tag_suggestions는 영상별로 최대 5개, 한 개 최대 "
+        "24자입니다. 개인정보나 다른 사람의 자료를 추측하지 마세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" 이름·message·태그는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    return (
+        instruction,
+        json.dumps(import_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
 def _tidy_unavailable_answer() -> dict[str, Any]:
     return {"status": "unavailable", "tag_proposals": []}
 
 
 def _intro_unavailable_answer() -> dict[str, Any]:
     return {"status": "unavailable", "blurb_proposals": []}
+
+
+def _import_unavailable_answer() -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "trees": [],
+        "message": "지금은 정리안을 만들 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    }
+
+
+def _import_limited_answer() -> dict[str, Any]:
+    return {"status": "limited", "trees": [], "message": "오늘은 여기까지예요."}
 
 
 def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
@@ -905,6 +1125,193 @@ def validate_intro_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, 
     }
 
 
+def _clean_import_name(value: Any) -> tuple[str | None, bool]:
+    if not isinstance(value, str):
+        return None, False
+    name = value.strip()
+    if not name:
+        return None, False
+    if len(name) > LOVETREE_IMPORT_NAME_MAX_CHARS:
+        return name[:LOVETREE_IMPORT_NAME_MAX_CHARS], True
+    return name, False
+
+
+def _append_import_branch(tree: dict[str, Any], branch: dict[str, Any]) -> None:
+    for existing in tree["branches"]:
+        if existing["name"] == branch["name"]:
+            existing["keys"].extend(branch["keys"])
+            return
+    tree["branches"].append(branch)
+
+
+def validate_import_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Repair placement so every requested key lands exactly once.
+
+    Unknown keys are dropped, repeated keys keep their first placement and
+    missing keys move to the '기타' tree. Names longer than the proposal cap
+    are cut at the cap, and trees past the cap merge their branches into the
+    last kept tree (reserving one slot for '기타' when keys are missing).
+    Every repair is counted in the separate ``repaired`` field.
+    """
+    if not isinstance(raw, dict):
+        return _import_unavailable_answer()
+    supplied_trees = raw.get("trees")
+    if not isinstance(supplied_trees, list):
+        return _import_unavailable_answer()
+    requested_keys = [item["key"] for item in request["import"]["items"]]
+    allowed_keys = set(requested_keys)
+    seen_keys: set[str] = set()
+    repaired = {
+        "dropped_unknown": 0,
+        "deduplicated": 0,
+        "moved_to_other": 0,
+        "truncated_names": 0,
+        "merged_trees": 0,
+    }
+    completed = True
+    if set(raw) - {"trees", "tag_suggestions", "suggested_per_tree", "message"}:
+        completed = False
+    cleaned_trees: list[dict[str, Any]] = []
+    for entry in supplied_trees:
+        if not isinstance(entry, dict):
+            completed = False
+            continue
+        if set(entry) - {"name", "branches"}:
+            completed = False
+        tree_name, tree_truncated = _clean_import_name(entry.get("name"))
+        supplied_branches = entry.get("branches")
+        if tree_name is None or not isinstance(supplied_branches, list):
+            completed = False
+            continue
+        if tree_truncated:
+            repaired["truncated_names"] += 1
+        branches: list[dict[str, Any]] = []
+        for supplied_branch in supplied_branches:
+            if not isinstance(supplied_branch, dict):
+                completed = False
+                continue
+            if set(supplied_branch) - {"name", "keys"}:
+                completed = False
+            branch_name, branch_truncated = _clean_import_name(
+                supplied_branch.get("name"))
+            supplied_keys = supplied_branch.get("keys")
+            if branch_name is None or not isinstance(supplied_keys, list):
+                completed = False
+                continue
+            if branch_truncated:
+                repaired["truncated_names"] += 1
+            keys: list[str] = []
+            for key in supplied_keys:
+                if not isinstance(key, str) or key not in allowed_keys:
+                    repaired["dropped_unknown"] += 1
+                    completed = False
+                    continue
+                if key in seen_keys:
+                    repaired["deduplicated"] += 1
+                    completed = False
+                    continue
+                seen_keys.add(key)
+                keys.append(key)
+            if keys:
+                branches.append({"name": branch_name, "keys": keys})
+        merged_branches: list[dict[str, Any]] = []
+        holder = {"branches": merged_branches}
+        for branch in branches:
+            _append_import_branch(holder, branch)
+        if merged_branches:
+            cleaned_trees.append({"name": tree_name, "branches": merged_branches})
+    missing_keys = [key for key in requested_keys if key not in seen_keys]
+    tree_cap = LOVETREE_TREE_LIMIT - (1 if missing_keys else 0)  # tier-limit-keep: 3 reserve one slot for the 기타 tree
+    if len(cleaned_trees) > tree_cap:
+        overflow = cleaned_trees[tree_cap:]
+        repaired["merged_trees"] += len(overflow)
+        base_tree = cleaned_trees[tree_cap - 1]
+        for overflow_tree in overflow:
+            for branch in overflow_tree["branches"]:
+                _append_import_branch(base_tree, branch)
+        cleaned_trees = cleaned_trees[:tree_cap]
+        completed = False
+    if missing_keys:
+        repaired["moved_to_other"] += len(missing_keys)
+        completed = False
+        other_tree = next(
+            (tree for tree in cleaned_trees
+             if tree["name"] == LOVETREE_IMPORT_OTHER_NAME),
+            None,
+        )
+        if other_tree is None:
+            other_tree = {"name": LOVETREE_IMPORT_OTHER_NAME, "branches": []}
+            cleaned_trees.append(other_tree)
+        _append_import_branch(
+            other_tree,
+            {"name": LOVETREE_IMPORT_OTHER_NAME, "keys": list(missing_keys)},
+        )
+    supplied_message = raw.get("message")
+    if isinstance(supplied_message, str) and supplied_message.strip():
+        message = supplied_message.strip()
+        if len(message) > LOVETREE_IMPORT_MESSAGE_MAX_CHARS:
+            message = message[:LOVETREE_IMPORT_MESSAGE_MAX_CHARS]
+            completed = False
+    else:
+        message = "정리안을 만들었어요. 확인하고 적용해 주세요."
+        completed = False
+    tag_suggestions: dict[str, list[str]] = {}
+    supplied_tags = raw.get("tag_suggestions")
+    if supplied_tags is not None:
+        if not isinstance(supplied_tags, dict):
+            completed = False
+        else:
+            for key, tags in supplied_tags.items():
+                if key not in allowed_keys or not isinstance(tags, list):
+                    completed = False
+                    continue
+                cleaned_tags: list[str] = []
+                for tag in tags:
+                    if (not isinstance(tag, str) or not tag.strip()
+                            or len(tag.strip()) > LOVETREE_TIDY_TAG_MAX_CHARS_CAP
+                            or tag.strip() in cleaned_tags):
+                        completed = False
+                        continue
+                    cleaned_tags.append(tag.strip())
+                if len(cleaned_tags) > LOVETREE_TIDY_TAGS_PER_MOMENT_CAP:
+                    cleaned_tags = cleaned_tags[:LOVETREE_TIDY_TAGS_PER_MOMENT_CAP]
+                    completed = False
+                if cleaned_tags:
+                    tag_suggestions[key] = cleaned_tags
+    suggested_per_tree: dict[str, str] = {}
+    supplied_suggestions = raw.get("suggested_per_tree")
+    if supplied_suggestions is not None:
+        if not isinstance(supplied_suggestions, dict):
+            completed = False
+        else:
+            if len(supplied_suggestions) > LOVETREE_TREE_LIMIT:
+                completed = False
+            for name, reason in list(supplied_suggestions.items())[:LOVETREE_TREE_LIMIT]:
+                cleaned_name, name_truncated = _clean_import_name(name)
+                if (cleaned_name is None or not isinstance(reason, str)
+                        or not reason.strip()
+                        or len(reason.strip()) > LOVETREE_IMPORT_SUGGESTION_MAX_CHARS):
+                    completed = False
+                    continue
+                if name_truncated:
+                    completed = False
+                suggested_per_tree[cleaned_name] = reason.strip()
+    if any(repaired.values()):
+        completed = False
+    answer: dict[str, Any] = {
+        "status": "ok" if completed else "partial",
+        "trees": cleaned_trees,
+        "message": message,
+    }
+    if tag_suggestions:
+        answer["tag_suggestions"] = tag_suggestions
+    if suggested_per_tree:
+        answer["suggested_per_tree"] = suggested_per_tree
+    if any(repaired.values()):
+        answer["repaired"] = repaired
+    return answer
+
+
 class RankedAssistantText(str):
     """A JSON string carrying request-local rank evidence to the model facade."""
 
@@ -945,6 +1352,15 @@ class LovetreeAssistantModel:
             )
             unavailable = _intro_unavailable_answer
             validator = validate_intro_model_answer
+        elif mode == "import_sort":
+            system, user = render_import_prompt(request)
+            complete = self.json_complete or self.complete
+            rank_source = (
+                self.json_rank_source if self.json_complete is not None
+                else self.rank_source
+            )
+            unavailable = _import_unavailable_answer
+            validator = validate_import_model_answer
         else:
             system, user = render_assistant_prompt(request)
             complete = self.complete
@@ -1008,25 +1424,35 @@ class LovetreeAssistantService:
             elif mode == "intro":
                 unavailable_answer = _intro_unavailable_answer
                 limited_answer = {"status": "limited", "blurb_proposals": []}
+            elif mode == "import_sort":
+                unavailable_answer = _import_unavailable_answer
+                limited_answer = _import_limited_answer()
             else:
                 unavailable_answer = _unavailable_answer
                 limited_answer = _limited_answer()
-            try:
-                allowed = await self.ledger.reserve(
-                    user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
-                )
-            except Exception:
-                # Quota storage failures must fail closed before provider spend.
-                logger.warning("lovetree_assistant_usage_unavailable")
-                answer = unavailable_answer()
-            else:
-                if not allowed:
-                    answer = limited_answer
+            tier = normalize_user_tier(request.pop(USER_TIER_FIELD, None))
+            if daily_limit_applies(tier):
+                try:
+                    allowed = await self.ledger.reserve(
+                        user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
+                    )
+                except Exception:
+                    # Quota storage failures must fail closed before provider spend.
+                    logger.warning("lovetree_assistant_usage_unavailable")
+                    answer = unavailable_answer()
                 else:
-                    try:
-                        answer = await self.model.generate(request)
-                    except Exception:
-                        answer = unavailable_answer()
+                    if not allowed:
+                        answer = limited_answer
+                    else:
+                        try:
+                            answer = await self.model.generate(request)
+                        except Exception:
+                            answer = unavailable_answer()
+            else:
+                try:
+                    answer = await self.model.generate(request)
+                except Exception:
+                    answer = unavailable_answer()
             status = answer["status"]
             if status in {"ok", "partial"}:
                 rank = answer.get("_rank")
@@ -1045,6 +1471,35 @@ class LovetreeAssistantService:
                     len(tag) for proposal in proposals for tag in proposal["tags"]
                 )
                 return {"status": status, "tag_proposals": proposals}
+            if mode == "import_sort":
+                import_trees = answer.get("trees", [])
+                import_message = answer.get("message", "")
+                char_count = (
+                    len(import_message)
+                    + sum(len(tree["name"]) for tree in import_trees)
+                    + sum(
+                        len(branch["name"])
+                        for tree in import_trees
+                        for branch in tree["branches"]
+                    )
+                    + sum(
+                        len(tag)
+                        for tags in answer.get("tag_suggestions", {}).values()
+                        for tag in tags
+                    )
+                )
+                import_result: dict[str, Any] = {
+                    "status": status,
+                    "trees": import_trees,
+                    "message": import_message,
+                }
+                if answer.get("tag_suggestions"):
+                    import_result["tag_suggestions"] = answer["tag_suggestions"]
+                if answer.get("suggested_per_tree"):
+                    import_result["suggested_per_tree"] = answer["suggested_per_tree"]
+                if answer.get("repaired"):
+                    import_result["repaired"] = answer["repaired"]
+                return import_result
             proposals = answer.get("blurb_proposals", [])
             char_count = sum(len(proposal["text"]) for proposal in proposals)
             return {"status": status, "blurb_proposals": proposals}

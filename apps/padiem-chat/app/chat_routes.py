@@ -30,7 +30,7 @@ from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
-from .chat_failed_turn import failure_copy_for, save_failed_exchange, save_success_exchange
+from .chat_failed_turn import TurnSaveGuard, failure_copy_for
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1142,7 +1142,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     latest_user = next((item["content"] for item in reversed(messages) if item["role"] == "user"), None)
     return tier_id, route_model, policy, client, stream, latest_user
 
-def _api_chat_stream_response(body_iterator):
+def _api_chat_stream_response(body_iterator, background=None):
     return StreamingResponse(
         body_iterator,
         status_code=200,
@@ -1151,6 +1151,7 @@ def _api_chat_stream_response(body_iterator):
             "Cache-Control": "no-cache, no-store",
             "X-Accel-Buffering": "no",
         },
+        background=background,
     )
 
 async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
@@ -1176,6 +1177,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
 
+        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id)  # #9673
+
         async def body_iterator():
             nonlocal stream, client
             # The model dispatch runs here, after the response headers and the
@@ -1191,8 +1194,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 async def _fail(code: str, *, started: bool, message=None):
                     # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
+                    # #9591: 이미 받은 답이 있으면 실패 문구 대신 부분 답을 남긴다.
                     frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved = await save_failed_exchange(store, uid, conversation_id, latest_user, copy, project_id=effective_project_id)
+                    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
                     payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
                     if saved: payload["conversation_id"] = saved
                     return payload
@@ -1284,10 +1288,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
                                         # 성공 답변으로 바꾼다(질문 중복 방지).
-                                        saved_id = await save_success_exchange(
-                                            store, uid, conversation_id, latest_user, answer,
-                                            project_id=effective_project_id,
-                                        )
+                                        saved_id = await guard.success(answer)
                                     except HistoryForbidden:
                                         yield _public_sse(
                                             "error",
@@ -1316,6 +1317,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         yield _public_sse("error", await _fail("malformed_upstream", started=True, message="AI 응답 형식을 확인할 수 없습니다. 다시 시도해 주세요."))
                         return
                     if tool_call is not None:
+                        guard.settled = True  # #9673: PC·커넥터 레인은 자기 결과를 스스로 저장한다
                         # The model asked for a PC tool instead of an answer.
                         # Stop reading the stream and let the PC lane re-verify
                         # the owner, grant and target before it executes
@@ -1438,8 +1440,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     timing.set_outcome("error")
                     yield _public_sse("error", await _fail(exc.code, started=True, message=exc.user_message))
 
-                except asyncio.CancelledError:
+                except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")
+                    await guard.interrupt(exc, partial=strip_turn_status_footer("".join(answer_parts)))  # #9673/#9591: 끊긴 턴은 받은 부분 답 또는 실패 표시를 남긴다
                     raise
                 except Exception:
                     timing.set_outcome("error")
@@ -1449,7 +1452,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     await _close_stream(stream)
                     timing.emit()
 
-        return with_history_reference_header(with_skill_header(_api_chat_stream_response(body_iterator()), skill_use), history_use)
+        return with_history_reference_header(with_skill_header(_api_chat_stream_response(body_iterator(), guard.background()), skill_use), history_use)
 
 
 # #2505: the frame decoder moved to ``app/binary_attachment_frame.py`` so the

@@ -24,10 +24,6 @@ def nav_js() -> str:
     return sheet("chat-nav-module.js")
 
 
-def claw_form() -> str:
-    return sheet("chat-claw-form-module.js")
-
-
 def claw_run() -> str:
     return sheet("chat-claw-run-module.js")
 
@@ -92,15 +88,15 @@ def static_diversion_tokens() -> list[str]:
 
 
 def manual_workflow_facts() -> dict:
-    form = claw_form()
+    # #9663 stage 4: the manual form and its preview fetch are gone. The
+    # execute fetch remains in the run module (history-card approvals and
+    # the dormant execute entry share it); documents start in Util.
     run = claw_run()
     html = index_html()
     return {
-        "form_submit_listener": 'clawManualForm.addEventListener("submit"' in form,
-        "preview_fetch": 'fetch("/api/claw/manual-intake/preview"' in form,
+        "form_absent": 'id="clawManualForm"' not in html,
+        "preview_fetch_absent": 'fetch("/api/claw/manual-intake/preview"' not in run,
         "execute_fetch": 'fetch("/api/claw/manual-intake/execute"' in run,
-        "action_value": "clawAction?.value" in form,
-        "missing_actions": [action for action in ('"quote"', '"order"', '"reply"', '"summary"') if action not in html],
     }
 
 
@@ -129,12 +125,12 @@ def view_facts() -> dict:
     app = app_js()
     session = session_js()
     general = function_body("openClawWorkspace")
-    manual = function_body("openClawManual")
     return {
         "general_view_set": 'clawWorkspace.dataset.view = "general"' in general,
-        "general_manual_hidden": "if (deps.clawManualForm) deps.clawManualForm.hidden = true;" in general,
-        "manual_view_set": 'clawWorkspace.dataset.view = "manual"' in manual,
-        "manual_visible": "if (deps.clawManualForm) deps.clawManualForm.hidden = false;" in manual,
+        "general_manual_form_absent": "clawManualForm" not in general,
+        # #9663 stage 4: openClawManual and the manual view are removed.
+        "manual_view_absent": 'clawWorkspace.dataset.view = "manual"' not in nav,
+        "manual_form_absent_in_nav": "clawManualForm" not in nav,
         "nav_general_count": nav.count('clawWorkspace.dataset.view = "general"'),
         "session_bind": "window.PadiemClawSession.bind({" in app,
         "general_reset_count": (
@@ -215,7 +211,6 @@ def memory_facts() -> dict:
     lines = index_html().splitlines()
     module = memory_module()
     app = app_js()
-    form = claw_form()
     hidden_by_id = {}
     for element_id in ("clawMemoryReview", "clawApprovedMemory"):
         matching = [line for line in lines if f'id="{element_id}"' in line]
@@ -223,6 +218,6 @@ def memory_facts() -> dict:
     return {
         "hidden_by_id": hidden_by_id,
         "definition_count": module.count("function renderMemoryProposalReview("),
-        "app_call_count": (app + form).count("app.renderMemoryProposalReview("),
-        "total_count": (app + module + form).count("renderMemoryProposalReview("),
+        "app_call_count": app.count("app.renderMemoryProposalReview("),
+        "total_count": (app + module).count("renderMemoryProposalReview("),
     }

@@ -1,0 +1,45 @@
+/* #9555 PR-2: extension-tab token mapping under a chosen theme.
+ * The --admin-model-ext-*, --credential-slots-* and primary-button tokens
+ * keep their single light values in padiem-tokens.css, so under a dark or
+ * cinematic data-theme the selected tab, model id, slot name, save
+ * buttons and placeholders stayed dark-on-dark. Once a theme is chosen
+ * (admin-theme-loader.js), these names read the shared Chat theme tokens
+ * instead — the same mapping shape admin-theme.css uses for the hub.
+ * Without data-theme nothing here applies and the pinned palette stands.
+ * Status colors (.state, summary chips) are a later step (#9555 PR-7). */
+html[data-theme] {
+  --admin-model-ext-tabs-bg: var(--panel);
+  --admin-model-ext-tabs-edge: 1px solid var(--line);
+  --admin-model-ext-tab-text: var(--muted);
+  --admin-model-ext-tab-hover-bg: var(--accent-soft);
+  --admin-model-ext-tab-hover-text: var(--text);
+  --admin-model-ext-tab-selected-text: var(--text);
+  --admin-model-ext-field-bg: var(--panel);
+  --admin-model-ext-field-text: var(--text);
+  --admin-model-ext-field-edge: 1px solid var(--line);
+  --admin-model-ext-form-label-text: var(--muted);
+  --admin-model-ext-value-text: var(--muted);
+  --admin-model-ext-placeholder-text: var(--muted);
+  --credential-slots-slot-name-text: var(--text);
+  --credential-slots-slot-name-caption-text: var(--muted);
+  --credential-slots-dim-text: var(--muted);
+  --credential-slots-tail-text: var(--text);
+  --admin-models-btn-primary-bg-3: var(--accent);
+  --admin-models-btn-primary-bg-4: var(--accent-strong);
+  --admin-models-btn-bg: var(--panel);
+  --admin-models-text-button-text-2: var(--text);
+}
+
+html[data-theme] .ext-form input::placeholder,
+html[data-theme] .ext-inline input::placeholder {
+  color: var(--admin-model-ext-placeholder-text);
+  opacity: 1;
+}
+
+/* Glass keeps the pinned light palette (admin-theme.css), where the
+   shared --muted read is too pale on the panel composite. */
+html[data-theme="padiem-glass"] {
+  --admin-model-ext-placeholder-text: var(--sub);
+  --credential-slots-dim-text: var(--text);
+  --credential-slots-slot-name-caption-text: var(--text);
+}

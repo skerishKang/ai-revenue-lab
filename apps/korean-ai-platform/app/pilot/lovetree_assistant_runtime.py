@@ -108,6 +108,8 @@ def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
         return isinstance(parsed.get("tag_proposals"), list)
     if mode == "intro":
         return isinstance(parsed.get("blurb_proposals"), list)
+    if mode == "import_sort":
+        return isinstance(parsed.get("trees"), list)
     return False
 
 

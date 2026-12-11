@@ -200,6 +200,36 @@
       window.PadiemChatLifecycle?.clearTaskEvent?.(article, "delayed");
     }
     armDelayNotice();
+    // #9673: the same quiet-gap clock keeps running after the first character.
+    // A stream that began and then goes silent leaves part of an answer on the
+    // screen with nothing that says why. After STALL_NOTICE_AFTER_MS without a
+    // new character the status card says the answer is paused and still being
+    // waited for; the next character clears it. Display only: the stream is
+    // never cut here (an answer is waited for), the server's own idle bound and
+    // next-candidate fallback decide when an attempt ends.
+    const STALL_NOTICE_AFTER_MS = 15000; // tier-limit-keep: 3 받는 쪽 한계 — 새 글자가 끊긴 뒤 상태 문구가 뜨는 표시 간격(스트림은 끊지 않음)
+    let stallTimer = null;
+    let stallShown = false;
+    function stopStallNotice() {
+      if (stallTimer && typeof clearTimeout === "function") clearTimeout(stallTimer);
+      stallTimer = null;
+      if (stallShown) {
+        stallShown = false;
+        window.PadiemChatLifecycle?.clearTaskEvent?.(article, "stalled");
+      }
+    }
+    function noteStreamActivity() {
+      stopStallNotice();
+      if (typeof setTimeout !== "function") return;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        if (!article.isConnected || article.dataset.lifecycle !== "streaming") return;
+        const disclosure = article.querySelector(".capability-kit-disclosure");
+        if (disclosure) disclosure.open = true;
+        window.PadiemChatLifecycle?.recordTaskEvent?.(article, "stalled");
+        stallShown = true;
+      }, STALL_NOTICE_AFTER_MS);
+    }
     function revealStreamStatus() {
       if (streamStatusOpened) return;
       const disclosure = article.querySelector(".capability-kit-disclosure");
@@ -454,6 +484,7 @@
             article.dataset.answerStarted = "true";
           }
           answer += data.delta;
+          noteStreamActivity();
           // #9615: the turn-status footer never reaches the visible answer.
           // The text node keeps the full stream for the done frame; the view
           // is re-rendered without the footer while it appears.
@@ -473,6 +504,7 @@
         }
         if (frame.event === "error") {
           disarmDelayNotice();
+          stopStallNotice();
           window.PadiemWaitingGuidance?.stop?.(article);
           if (clawGeneralRequest && verifiedClawRecovery && !verifiedClawRecovery.completionAllowed()) {
             terminalError = true;
@@ -523,6 +555,7 @@
         if (done) throw new Error(deps.uiT("stream-done-duplicate"));
         done = true;
         disarmDelayNotice();
+        stopStallNotice();
         window.PadiemWaitingGuidance?.stop?.(article);
         window.PadiemChatThoughtPanel?.settle?.(
           article, deps.uiT("orchestration-thinking-done-label"),
@@ -604,6 +637,7 @@
       }
       throw error;
     } finally {
+      stopStallNotice();
       if (streamScrollTrackingStarted) {
         try {
           window.__padiemConversationMotion?.endStreaming?.();

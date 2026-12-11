@@ -119,10 +119,8 @@
           const panel = document.getElementById(entry.panelId);
           if (panel) panel.hidden = entry.panelId !== page.panelId;
         });
-        const modeBar = document.getElementById("clawManualForm");
-        if (modeBar) modeBar.hidden = !(page.pageId === "claw" && view === "manual");
-        // #9658 (minimal B): no manual-entry button on the Claw start screen;
-        // the document form opens only through the utility quote path.
+        // #9663 stage 4: the Claw manual document form is removed; 견적서·발주서·답장
+        // work happens in the Util quote tool.
         deps.syncComposerForClaw(state === "claw");
         const chatNav = document.getElementById("newChatButton");
         const clawNav = document.getElementById("clawNavButton");
@@ -171,9 +169,8 @@
         }
       }
       function openClawWorkspace() {
-        // #3531: Claw opens on the general conversation view. The document
-        // workflow (manual form, workflow chrome) stays hidden until the user
-        // explicitly enters it via openClawManual.
+        // #3531: Claw opens on the general conversation view. (#9663 stage 4:
+        // the manual document form is gone; documents start in Util.)
         if (!deps.clawWorkspace) return;
         deps.shell.dataset.state = "claw";
         // #2505: entering Claw selects the Claw lane and keeps the same conversation,
@@ -184,7 +181,6 @@
         // existing conversation has not started. Do not reset live messages.
         if (deps.messageList.hidden && deps.messageList.children.length === 0) deps.emptyState.hidden = false;
         if (deps.app.clawAutomation) deps.app.clawAutomation.hidden = true;
-        if (deps.clawManualForm) deps.clawManualForm.hidden = true;
         if (deps.clawResultArea) deps.clawResultArea.hidden = false;
         setNavActive();
         deps.input.focus();
@@ -203,26 +199,16 @@
         deps.closeSidebar();
       }
 
-      function openClawManual() {
-        // Explicit entry into the document/quotation workflow only. The manual
-        // form and its workflow chrome are never shown by default.
-        if (!deps.clawWorkspace) return;
-        deps.shell.dataset.state = "claw";
-        // Chat/Claw separation: the document workflow belongs to the Claw conversation.
-        switchConversationProduct(deps.PRODUCT_CLAW);
-        deps.clawWorkspace.dataset.view = "manual";
-        if (deps.app.clawAutomation) deps.app.clawAutomation.hidden = true;
-        if (deps.clawManualForm) deps.clawManualForm.hidden = false;
-        if (deps.clawResultArea) deps.clawResultArea.hidden = false;
-        setNavActive();
-        deps.input.focus();
-        deps.closeSidebar();
-        deps.app.syncApprovedMemoryVisibility();
-        deps.syncClawRunHistoryVisibility();
-      }
-
       function openClawRunTarget(runId) {
         deps.pendingClawRunFocusId = runId;
+        // #9658: run history lives in the Library now. Open that surface so
+        // the pending focus resolves onto the run card; fall back to the
+        // Claw workspace where no library nav exists.
+        const filesNavButton = document.getElementById("filesNavButton");
+        if (filesNavButton && typeof filesNavButton.click === "function") {
+          filesNavButton.click();
+          return;
+        }
         openClawWorkspace();
       }
 
@@ -261,11 +247,6 @@
         setNavActive();
         deps.closeSidebar();
       });
-      const clawManualEntryButton = document.getElementById("clawManualEntryButton");
-      if (clawManualEntryButton) clawManualEntryButton.addEventListener("click", openClawManual);
-      // #9658: the utility quote tool's "continue in Claw" entry opens the
-      // document form (the start-screen button is gone in minimal B).
-      window.addEventListener("padiem:claw-manual-open", () => openClawManual());
       }
 
       return {
@@ -275,7 +256,6 @@
         switchConversationProduct,
         openClawWorkspace,
         openChatWorkspace,
-        openClawManual,
         openClawRunTarget,
         wireNavRouteListener,
         wireNavEntryListeners,

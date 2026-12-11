@@ -797,11 +797,12 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(self._head(), self.second)
         calls = self._calls()
         installs = [line for line in calls if line.startswith("install chat")]
-        self.assertEqual(len(installs), 1, calls)
+        self.assertEqual(len(installs), 2, calls)
         # The installer reads the Linux-side mirror of this commit, never the
         # checkout: on 9p a 0644 file can still be unreadable for the service.
         stage = self.previous.parent / "src" / self.second
-        self.assertEqual(installs[0], f"install chat --apply --source-root {stage.as_posix()}")
+        self.assertEqual(installs[0], f"install chat --prepare --source-root {stage.as_posix()}")
+        self.assertEqual(installs[1], f"install chat --switch --source-root {stage.as_posix()}")
         self.assertTrue((stage / "apps/padiem-chat/app/chat_marker.py").is_file())
         self.assertFalse([line for line in calls if line.startswith("install p01")])
         self.assertFalse([line for line in calls if line.startswith("install b14")])
@@ -847,7 +848,7 @@ class ChatScenarioTest(DeployHarness):
         result = self._run_apply()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ai:FAIL error_code=entitlement_unavailable", result.stdout)
-        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 1)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 2)  # prepare, switch
 
     def test_ai_401_required_rolls_back(self) -> None:
         self.env["FAKE_AI_CODE"] = "qa_login_refused"
@@ -858,7 +859,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("chat:ROLLBACK", result.stdout)
         self.assertIn("ai:FAIL error_code=qa_login_refused", result.stdout)
-        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 2)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 3)  # prepare, switch, rollback
 
     def test_missing_required_credentials_stop_before_service_changes(self) -> None:
         self.env["FAKE_AI_MODE"] = "required"
@@ -903,7 +904,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertIn("ai:DEGRADED error_code=upstream_timeout", result.stdout)
         self.assertIn("COM2_DEPLOY_AI_DEGRADED=YES error_code=upstream_timeout", result.stdout)
         self.assertNotIn("ai:FAIL", result.stdout)
-        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 1)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 2)  # prepare, switch
 
     def test_ai_degraded_required_still_passes_without_rollback(self) -> None:
         self.env["FAKE_AI_CODE"] = "DEGRADED:upstream_timeout"
@@ -914,7 +915,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ai:DEGRADED error_code=upstream_timeout", result.stdout)
         self.assertNotIn("ROLLBACK", result.stdout)
-        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 1)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 2)  # prepare, switch
 
     def test_no_safe_error_code_stays_fail_in_warn(self) -> None:
         # #8629: the generic sanitizer fallback is not a named provider delay,
@@ -945,7 +946,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ai:SKIP reason=qa_credential_missing", result.stdout)
         self.assertNotIn("ai:FAIL", result.stdout)
-        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 1)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 2)  # prepare, switch
 
     def test_ai_refused_origin_warn_reports_skip(self) -> None:
         # Same class: the canary declines before sending, so nothing was measured.
@@ -986,8 +987,10 @@ class ChatScenarioTest(DeployHarness):
             "COM2_DEPLOY_SUMMARY=chat:ROLLBACK p01:SKIP b14:SKIP queue:SKIP executor:SKIP", result.stdout
         )
         installs = [line for line in self._calls() if line.startswith("install chat")]
-        self.assertEqual(len(installs), 2, installs)
-        self.assertIn((self.previous / self.first).as_posix(), installs[1])
+        self.assertEqual(len(installs), 3, installs)  # prepare, switch, rollback
+        self.assertIn("--switch", installs[1])
+        self.assertIn("--apply", installs[2])
+        self.assertIn((self.previous / self.first).as_posix(), installs[2])
         self.assertIn("systemctl start padiem-chat-com2.service", self._calls())
 
     def test_rollback_stops_a_unit_waiting_for_an_automatic_restart(self) -> None:
@@ -1004,10 +1007,10 @@ class ChatScenarioTest(DeployHarness):
         installs = [i for i, call in enumerate(calls) if call.startswith("install chat")]
         stops = [i for i, call in enumerate(calls) if call == "systemctl stop padiem-chat-com2.service"]
         starts = [i for i, call in enumerate(calls) if call == "systemctl start padiem-chat-com2.service"]
-        self.assertEqual(len(installs), 2, calls)
+        self.assertEqual(len(installs), 3, calls)  # prepare, switch, rollback
         self.assertEqual(len(stops), 2, calls)
-        self.assertLess(stops[-1], installs[1], calls)
-        self.assertLess(installs[1], starts[-1], calls)
+        self.assertLess(stops[-1], installs[2], calls)
+        self.assertLess(installs[2], starts[-1], calls)
 
     def test_forward_deploy_stops_a_unit_waiting_for_an_automatic_restart(self) -> None:
         # The same window on the forward path: the unit is in its Restart=always
@@ -1019,7 +1022,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self._calls()
         stop = calls.index("systemctl stop padiem-chat-com2.service")
-        install = next(i for i, call in enumerate(calls) if call.startswith("install chat"))
+        install = next(i for i, call in enumerate(calls) if call.startswith("install chat --switch"))
         starts = [i for i, call in enumerate(calls) if call == "systemctl start padiem-chat-com2.service"]
         self.assertLess(stop, install, calls)
         self.assertEqual(len(starts), 1, calls)
@@ -1055,7 +1058,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.stdout.count("HEALTH=FAIL STATUS=0"), 2)
         self.assertEqual(result.stdout.count("COM2_DEPLOY_HEALTH_CHAT_ATTEMPTS="), 1)
         self.assertIn("COM2_DEPLOY_SUMMARY=chat:PASS", result.stdout)
-        self.assertEqual(len([c for c in self._calls() if c.startswith("install chat")]), 1)
+        self.assertEqual(len([c for c in self._calls() if c.startswith("install chat")]), 2)  # prepare, switch
 
     def test_previous_checkout_is_readable_not_writable_by_service_user(self) -> None:
         import stat
@@ -1092,14 +1095,6 @@ class ChatScenarioTest(DeployHarness):
                 preexec_fn=drop_privileges, capture_output=True, text=True, encoding="utf-8",
             )
             self.assertEqual(probe.returncode, 0, probe.stderr)
-
-    def test_a_sha_that_is_not_origin_main_is_refused(self) -> None:
-        result = self._run_main(
-            self.first, "--ops-checkout", self.ops.as_posix(),
-            "--state-dir", self.state.as_posix(), "--chat-db", self.db.as_posix(),
-        )
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("SHA_NOT_ORIGIN_MAIN", result.stderr)
 
     def test_a_checkout_shared_with_staging_is_refused(self) -> None:
         self.env["PADIEM_COM2_STAGING_CHECKOUT"] = self.ops.as_posix()

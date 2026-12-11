@@ -482,6 +482,9 @@ async def _account_link_subjects(db, user_id: str) -> list[str]:
 #: that subject so the records are deleted with the account.
 #: feature_usage_daily(#9679)는 사용자 식별 칸이 없는 일간 숫자 집계 표라
 #: 이 삭제 목록에 넣지 않는다. 남기는 이유는 운영 문서 2.3절에 적었다.
+#: ai_usage_daily(#9679 3단계)도 날짜·등급·작업 종류·개수·토큰뿐이라 넣지 않는다.
+#: active_user_hashes(#9679)는 그날만 남는 일일 해시 집합이라 날짜가 바뀌면
+#: 지난 날 행을 지우는 방식으로 정리하고, 비밀값 표도 그날 행만 남긴다.
 _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     # Children that only the parent row ties to the account.
     ("messages", "conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)"),

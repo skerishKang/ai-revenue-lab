@@ -24,9 +24,20 @@
       copied: "복사됨",
       copyFailed: "복사하지 못했습니다.",
       download: "내려받기",
+      workStart: "작업 시작",
+      working: "실제 작업을 시작하는 중…",
+      workingElapsed: "{seconds}초 경과",
+      longWait: "PC에서 작업 중입니다. 오래 걸리면 실행 이력에서 결과를 확인할 수 있습니다.",
+      approvalText: "승인이 필요합니다. 승인하면 실제 작업이 이어집니다.",
+      approve: "승인",
+      deny: "거부",
+      approvalProcessing: "승인을 처리하는 중…",
+      approvalFailed: "승인 처리에 실패했습니다. 다시 시도해 주세요.",
+      workDoc: "작업 문서 내려받기",
+      workFailed: "실제 작업을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+      executeForbidden: "인증된 Claw 실행 권한을 확인할 수 없습니다. 다시 로그인한 뒤 시도해 주세요.",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
-      clawExecute: "클로에서 이어서 작업하기",
       requestLabel: "받은 원문",
       requestPlaceholder: "받은 메시지를 그대로 붙여넣어 주세요. 견적서·발주서·답장 초안을 만듭니다.",
       channelLabel: "채널",
@@ -52,9 +63,20 @@
       copied: "Copied",
       copyFailed: "Couldn’t copy.",
       download: "Download",
+      workStart: "Start work",
+      working: "Starting the work…",
+      workingElapsed: "{seconds}s elapsed",
+      longWait: "The work is running on your PC. If it takes a while, you can check the result in run history.",
+      approvalText: "Approval is needed. Approving continues the work.",
+      approve: "Approve",
+      deny: "Deny",
+      approvalProcessing: "Processing your decision…",
+      approvalFailed: "Couldn’t process the decision. Try again.",
+      workDoc: "Download work document",
+      workFailed: "Couldn’t start the work. Try again shortly.",
+      executeForbidden: "We couldn’t confirm your authenticated Claw execution permission. Please sign in again and try again.",
       regenerate: "Draft again",
       refineChat: "Refine in chat",
-      clawExecute: "Run in Claw",
       requestLabel: "Request",
       requestPlaceholder: "Paste the request or message as received. This drafts a quotation, purchase order or reply.",
       channelLabel: "Channel",
@@ -89,6 +111,13 @@
 
   const MAX_REQUEST_CHARS = 12000; // tier-limit-keep: 3 P01 executable task receiving contract
   const MAX_SENDER_CHARS = 120; // tier-limit-keep: 5 회원 발신자 힌트 기본값
+  // #9663 follow-up: screen-only elapsed readout while work runs (no polling).
+  const WORK_WAIT_TICK_MS = 1000; // tier-limit-keep: 2 중복 방지 — 경과 문구를 다시 쓰는 표시 간격
+  const WORK_LONG_WAIT_SECONDS = 20; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
+  let activeWorkWaitStop = null;
+  function stopActiveWorkWait() {
+    if (typeof activeWorkWaitStop === "function") activeWorkWaitStop();
+  }
 
   const QUOTE_CHAT_COPY = Object.freeze({
     ko: Object.freeze({
@@ -215,6 +244,10 @@
 
   function errorMessage(err) {
     const status = err && err.status;
+    // #9663 stage 4 follow-up: a signed-in caller the server refuses for the
+    // Claw execute lane (403 canonical_b54_session_unavailable) is not a
+    // sign-in problem; show the permission sentence instead of 로그인 안내.
+    if (err && err.code === "canonical_b54_session_unavailable") return t("executeForbidden");
     if (status === 401 || status === 403) return t("authNeeded");
     if (status === 429) return t("rateLimited");
     const code = err && err.code;
@@ -223,6 +256,7 @@
     }
     if (code === "invalid_content") return t("required");
     if (code === "invalid_preview") return t("invalid");
+    if (code === "invalid_work") return t("workFailed");
     return t("generic");
   }
 
@@ -254,16 +288,6 @@
       throw error;
     }
     return data.preview;
-  }
-
-  function openClawQuote() {
-    const nav = document.getElementById("clawNavButton");
-    if (nav && typeof nav.click === "function") nav.click();
-    // #9658: the document form opens only through this utility path now;
-    // the nav module owns it (start-screen entry button removed).
-    window.dispatchEvent(new CustomEvent("padiem:claw-manual-open"));
-    const card = document.getElementById("clawQuoteCard");
-    if (card && typeof card.click === "function") card.click();
   }
 
   function buildScreen(initialMode) {
@@ -339,6 +363,14 @@
     status.setAttribute("aria-live", "polite");
     status.hidden = true;
 
+    // Elapsed readout ticks every second, so it stays out of the polite
+    // status region (role=timer is implicitly aria-live off).
+    const workWait = element("p", "util-quote-note");
+    workWait.id = "utilQuoteWorkWait";
+    workWait.setAttribute("role", "timer");
+    workWait.setAttribute("aria-live", "off");
+    workWait.hidden = true;
+
     const resultPane = element("div", "util-pane-result");
     resultPane.setAttribute("data-util-pane", "result");
 
@@ -362,16 +394,17 @@
     downloadBtn.type = "button";
     downloadBtn.disabled = true;
     downloadBtn.setAttribute("data-util-download", "");
+    const workBtn = element("button", "util-result-button", t("workStart"));
+    workBtn.type = "button";
+    workBtn.disabled = true;
+    workBtn.setAttribute("data-util-work-start", "");
     const againBtn = element("button", "util-result-button util-result-generate", t("regenerate"));
     againBtn.type = "button";
     againBtn.disabled = true;
     againBtn.setAttribute("data-util-regenerate", "");
-    const clawBtn = element("button", "util-result-button util-quote-claw", t("clawExecute"));
-    clawBtn.type = "button";
-    clawBtn.disabled = true;
-    clawBtn.setAttribute("data-util-claw", "");
     resultActions.appendChild(copyBtn);
     resultActions.appendChild(downloadBtn);
+    resultActions.appendChild(workBtn);
     resultActions.appendChild(againBtn);
     let refineBtn = null;
     if (hasChatMode) {
@@ -381,10 +414,12 @@
       refineBtn.setAttribute("data-util-refine-chat", "");
       resultActions.appendChild(refineBtn);
     }
-    resultActions.appendChild(clawBtn);
+    const approvalBox = element("div", "util-work-approval");
+    approvalBox.hidden = true;
     result.appendChild(resultTitle);
     result.appendChild(output);
     result.appendChild(resultActions);
+    result.appendChild(approvalBox);
     resultPane.appendChild(result);
 
     function setStatus(text, tone) {
@@ -394,7 +429,38 @@
     }
 
     let busy = false;
+    let workBusy = false;
     let lastPreview = null;
+    let workWaitTimer = null;
+    let workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
+    let workWaitLongShown = false;
+
+    function stopWorkWait() {
+      if (workWaitTimer !== null) {
+        clearInterval(workWaitTimer);
+        workWaitTimer = null;
+      }
+      if (activeWorkWaitStop === stopWorkWait) activeWorkWaitStop = null;
+      workWait.hidden = true;
+      workWait.textContent = "";
+    }
+
+    function startWorkWait() {
+      stopWorkWait();
+      activeWorkWaitStop = stopWorkWait;
+      workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
+      workWaitLongShown = false;
+      if (typeof setInterval !== "function") return;
+      workWaitTimer = setInterval(() => {
+        workWaitSeconds += 1;
+        workWait.hidden = false;
+        workWait.textContent = t("workingElapsed").replace("{seconds}", String(workWaitSeconds));
+        if (workWaitSeconds >= WORK_LONG_WAIT_SECONDS && !workWaitLongShown) {
+          workWaitLongShown = true;
+          setStatus(t("working") + " " + t("longWait"), "busy");
+        }
+      }, WORK_WAIT_TICK_MS);
+    }
 
     function readValues() {
       return {
@@ -428,7 +494,7 @@
     }
 
     async function runPreview(overrideValues, refinementNote) {
-      if (busy) return false;
+      if (busy || workBusy) return false;
       if (overrideValues) writeValues(overrideValues);
       if (refinementNote) {
         const currentText = String(content.value || "").trim();
@@ -446,9 +512,9 @@
       primary.disabled = true;
       copyBtn.disabled = true;
       downloadBtn.disabled = true;
+      workBtn.disabled = true;
       againBtn.disabled = true;
       if (refineBtn) refineBtn.disabled = true;
-      clawBtn.disabled = true;
       setStatus(t("previewing"), "busy");
       result.hidden = false;
       const previousPreview = lastPreview;
@@ -478,9 +544,196 @@
         const hasPreview = Boolean(lastPreview && lastPreview.result_text);
         copyBtn.disabled = !hasPreview;
         downloadBtn.disabled = !hasPreview;
+        workBtn.disabled = !hasPreview;
         againBtn.disabled = !hasPreview;
         if (refineBtn) refineBtn.disabled = !hasPreview;
-        clawBtn.disabled = !hasPreview;
+      }
+    }
+
+    // #9663 2단계: 수동 흐름과 같은 실행·승인 창구를 유틸에서 그대로 쓴다.
+    function setWorkControlsDisabled(disabled) {
+      primary.disabled = disabled;
+      copyBtn.disabled = disabled;
+      downloadBtn.disabled = disabled;
+      workBtn.disabled = disabled;
+      againBtn.disabled = disabled;
+      if (refineBtn) refineBtn.disabled = disabled;
+    }
+
+    function restoreResultControls() {
+      const hasPreview = Boolean(lastPreview && lastPreview.result_text);
+      primary.disabled = false;
+      copyBtn.disabled = !hasPreview;
+      downloadBtn.disabled = !hasPreview;
+      workBtn.disabled = !hasPreview;
+      againBtn.disabled = !hasPreview;
+      if (refineBtn) refineBtn.disabled = !hasPreview;
+    }
+
+    async function requestWork(values) {
+      const headers = { "Content-Type": "application/json", "Accept": "application/json" };
+      const transport = window.PadiemChatTransport;
+      const minted = transport && typeof transport.createRequestId === "function" ? transport.createRequestId() : "";
+      if (minted) headers["Idempotency-Key"] = `claw-${minted}`;
+      const response = await window.fetch("/api/claw/manual-intake/execute", {
+        method: "POST",
+        credentials: "include",
+        headers: headers,
+        body: JSON.stringify({
+          content: values.content,
+          channel: values.channel,
+          action: values.action,
+          sender_hint: values.sender_hint || null,
+        }),
+      });
+      if (!response.ok) {
+        const error = new Error("work failed");
+        error.status = response.status;
+        try {
+          const body = await response.json();
+          error.code = body && body.error && typeof body.error.code === "string" ? body.error.code : "";
+        } catch (_) { /* a non-JSON refusal keeps the status sentence */ }
+        throw error;
+      }
+      const data = await response.json().catch(() => null);
+      if (!data || data.ok !== true || !data.result || typeof data.result !== "object") {
+        const error = new Error("invalid work");
+        error.code = "invalid_work";
+        throw error;
+      }
+      return data.result;
+    }
+
+    async function downloadWorkArtifact(documentId, filename) {
+      try {
+        const resp = await window.fetch(`/api/claw/manual-intake/artifact/${encodeURIComponent(documentId)}`, { credentials: "include", cache: "no-store" });
+        if (!resp.ok) throw new Error("artifact failed");
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename || "document.docx";
+        anchor.hidden = true;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (_) {
+        setStatus(t("workFailed"), "error");
+      }
+    }
+
+    function renderWorkArtifact(artifact) {
+      approvalBox.replaceChildren();
+      approvalBox.hidden = true;
+      if (!artifact || typeof artifact.document_id !== "string"
+          || !/^doc_[A-Za-z0-9]{32}$/.test(artifact.document_id)) return;
+      const btn = element("button", "util-result-button", t("workDoc"));
+      btn.type = "button";
+      btn.setAttribute("data-util-work-artifact", "");
+      const documentId = artifact.document_id;
+      const filename = typeof artifact.filename === "string" ? artifact.filename : "";
+      btn.addEventListener("click", () => { void downloadWorkArtifact(documentId, filename); });
+      approvalBox.appendChild(btn);
+      approvalBox.hidden = false;
+    }
+
+    function renderWorkApproval(runId) {
+      approvalBox.replaceChildren();
+      approvalBox.hidden = false;
+      approvalBox.appendChild(element("p", "util-work-approval-copy", t("approvalText")));
+      const approve = element("button", "util-result-button", t("approve"));
+      approve.type = "button";
+      approve.setAttribute("data-util-work-approve", "");
+      const deny = element("button", "util-result-button", t("deny"));
+      deny.type = "button";
+      deny.setAttribute("data-util-work-deny", "");
+      const status = element("p", "util-status");
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      status.hidden = true;
+      async function decide(decision) {
+        if (workBusy) return;
+        workBusy = true;
+        approve.disabled = true;
+        deny.disabled = true;
+        workBtn.disabled = true;
+        status.hidden = false;
+        status.textContent = t("approvalProcessing");
+        try {
+          const response = await window.fetch("/api/claw/approvals/decision", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ run_id: runId, decision: decision }),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data || data.ok !== true || !data.result
+              || typeof data.result.run_id !== "string") {
+            throw new Error("approval failed");
+          }
+          applyWorkResult(data.result);
+          setStatus("", null);
+        } catch (_) {
+          status.hidden = false;
+          status.textContent = t("approvalFailed");
+        } finally {
+          workBusy = false;
+          if (approvalBox.querySelector("[data-util-work-approve]")) {
+            approve.disabled = false;
+            deny.disabled = false;
+          } else {
+            restoreResultControls();
+          }
+        }
+      }
+      approve.addEventListener("click", () => { void decide("approve"); });
+      deny.addEventListener("click", () => { void decide("deny"); });
+      approvalBox.appendChild(approve);
+      approvalBox.appendChild(deny);
+      approvalBox.appendChild(status);
+    }
+
+    function applyWorkResult(workResult) {
+      if (workResult.status === "waiting_approval" && workResult.approval_required === true
+          && typeof workResult.request_id === "string" && workResult.request_id) {
+        renderWorkApproval(workResult.request_id);
+        return;
+      }
+      approvalBox.replaceChildren();
+      approvalBox.hidden = true;
+      if (typeof workResult.result_text === "string" && workResult.result_text) {
+        const priorTitle = lastPreview && lastPreview.title;
+        lastPreview = {
+          title: typeof workResult.title === "string" && workResult.title ? workResult.title : priorTitle,
+          result_text: workResult.result_text,
+        };
+        if (lastPreview.title) resultTitle.textContent = String(lastPreview.title);
+        renderAnswer(output, workResult.result_text);
+      }
+      renderWorkArtifact(workResult.artifact);
+    }
+
+    async function runWork() {
+      if (workBusy || busy || !lastPreview || !lastPreview.result_text) return;
+      workBusy = true;
+      setWorkControlsDisabled(true);
+      approvalBox.replaceChildren();
+      approvalBox.hidden = true;
+      setStatus(t("working"), "busy");
+      startWorkWait();
+      try {
+        const workResult = await requestWork(readValues());
+        applyWorkResult(workResult);
+        setStatus("", null);
+      } catch (err) {
+        setStatus(errorMessage(err), "error");
+      } finally {
+        stopWorkWait();
+        workBusy = false;
+        if (!approvalBox.querySelector("[data-util-work-approve]")) {
+          restoreResultControls();
+        }
       }
     }
 
@@ -520,12 +773,14 @@
         inputPane.appendChild(form);
         inputPane.appendChild(chatIntake.root);
         inputPane.appendChild(status);
+        inputPane.appendChild(workWait);
         setMode(startMode, false);
       }
     }
     if (!chatIntake) {
       inputPane.appendChild(form);
       inputPane.appendChild(status);
+      inputPane.appendChild(workWait);
     }
 
     wrap.appendChild(inputPane);
@@ -539,7 +794,6 @@
     if (refineBtn) {
       refineBtn.addEventListener("click", () => { setMode("chat", true); });
     }
-    clawBtn.addEventListener("click", () => { openClawQuote(); });
     copyBtn.addEventListener("click", () => {
       const text = plainAnswer(lastPreview && lastPreview.result_text).trim();
       if (!text) return;
@@ -573,6 +827,7 @@
       anchor.remove();
       URL.revokeObjectURL(url);
     });
+    workBtn.addEventListener("click", () => { void runWork(); });
     return wrap;
   }
 
@@ -580,6 +835,7 @@
 
   function mount(host) {
     if (!host || typeof host.appendChild !== "function") return false;
+    stopActiveWorkWait();
     host.setAttribute("data-util-mounted", "form");
     const session = authSession();
     if (session && session.authenticated !== true) {
@@ -599,15 +855,25 @@
   }
 
   function remount() {
+    stopActiveWorkWait();
     if (!current || !current.host) return;
     const host = current.host;
-    if (host.isConnected === false) return;
+    if (host.isConnected === false) {
+      stopActiveWorkWait();
+      return;
+    }
     if (typeof host.replaceChildren !== "function") return;
     host.replaceChildren();
     mount(host);
   }
 
   window.addEventListener("padiem:auth-state", remount);
+  window.addEventListener("padiem:util-route", (event) => {
+    const detail = event && event.detail;
+    if (detail && detail.screen === "tool" && detail.id === "quote") return;
+    stopActiveWorkWait();
+  });
+  window.addEventListener("pagehide", stopActiveWorkWait);
 
   window.PadiemUtilQuote = Object.freeze({ mount: mount });
 })();

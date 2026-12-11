@@ -81,10 +81,11 @@ EXPECTED_TABLE_COLUMNS = {
     "moderation_usage": ["app_id", "day", "calls"],
     # #9698: content-free translate calls and shared daily usage. The gate
     # replays these names only; request bodies have no columns to read back.
+    # Lovetree #2528 appends the request tier as the last column via 0014 (after #9750's 0013).
     "translate_calls": [
         "id", "app_id", "content_type", "source_lang", "detected_lang",
         "target_lang", "status", "rank", "elapsed_ms", "source_chars",
-        "translated_chars", "recorded_at",
+        "translated_chars", "recorded_at", "tier",
     ],
     "translate_usage": ["app_id", "day", "calls"],
     # #9586 step 2: content-free scout draft reuse cache (ok drafts only).

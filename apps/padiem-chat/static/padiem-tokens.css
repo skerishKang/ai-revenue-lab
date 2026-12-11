@@ -475,7 +475,7 @@
   /* #7811 C2: foundation 바탕·크롬의 남은 리터럴을 쓰임새 토큰으로 옮긴다.
      :root 팔레트 정의(--bg·--panel·--accent 등)는 그대로 두고, 실제로 칠하는
      선언만 토큰을 읽는다. 값은 치환 전 리터럴 그대로다. */
-  /* #7811 token-family --foundation sha256=0aa1bdaf07b382688d189d8e140e4997bae536dc2a2fcf3ae55f9eb0b1315704 */
+  /* #7811 token-family --foundation sha256=e29a4a27dafa164714f98b6994b5fe361cfdeec273c0b968a884a3ad4edd5a33 */
   --foundation-subtle-wash: rgba(255, 255, 255, .045);
   --foundation-body-stop-1: #08090b;
   --foundation-body-stop-2: #0b0c0e;
@@ -494,8 +494,6 @@
   --foundation-sidebar-base: rgba(6, 7, 9, .86);
   --foundation-sidebar-shadow: rgba(0, 0, 0, .16);
   --foundation-strong-text: #fff;
-  /* #9612: 로고 P 마크 원래 바탕(#9566에서 공용 accent로 바꾼 값을 되돌림). */
-  --foundation-mark-base: rgba(10, 11, 13, .72);
   --foundation-mark-edge: rgba(255, 255, 255, .18);
   --foundation-mark-shadow: rgba(0, 0, 0, .22);
   --foundation-control-edge: rgba(255, 255, 255, .17);
@@ -2030,7 +2028,7 @@ html[data-theme="padiem-home"] {
   --surface-fade-deep: var(--panel);
   --surface-fade-solid: var(--panel);
   --panel-text-faint: var(--muted);
-  --panel-text-soft: var(--muted);
+  --panel-text-soft: var(--standalone-subtle-text);
   --panel-text-strong: var(--muted);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
@@ -2163,8 +2161,8 @@ html[data-theme="padiem-glass"] {
   --surface-fade-deep: var(--panel);
   --surface-fade-solid: var(--panel);
   --panel-text-faint: var(--muted);
-  --panel-text-soft: var(--muted);
-  --panel-text-strong: var(--muted);
+  --panel-text-soft: var(--standalone-subtle-text);
+  --panel-text-strong: var(--standalone-subtle-text);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
      테마 토큰만 재사용한다(새 숫자 없음). */

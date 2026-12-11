@@ -155,8 +155,9 @@
         const meta = document.createElement("div");
         meta.className = "claw-approved-card-meta";
         const memoryTypeKey = `claw-memory-type-${memory.memory_type || ""}`;
-        const memoryType = memory.memory_type ? deps.clawT(memoryTypeKey) : "";
-        meta.textContent = `${memoryType === memoryTypeKey ? memory.memory_type : memoryType} · ${memory.created_at || ""}`;
+        const memoryType = memory.memory_type ? deps.uiT(memoryTypeKey) : "";  // uiT answers with the key itself when the locale has no label (#9658)
+        const memoryTypeLabel = memoryType === memoryTypeKey ? memory.memory_type : memoryType;
+        meta.textContent = `${memoryTypeLabel} · ${memory.created_at || ""}`;
 
         const note = document.createElement("p");
         note.className = "claw-approved-card-note";
@@ -450,6 +451,10 @@
         // surface only); the settings dialog itself gates when it is seen.
         const show = deps.authState.authenticated === true;
         clawApprovedMemory.hidden = !show;
+        // #9601: hide the settings wrapper with the panel, so a guest sees
+        // no empty padded band between the memory and BYOK sections.
+        const wrapper = clawApprovedMemory.closest?.(".settings-section");
+        if (wrapper) wrapper.hidden = !show;
         if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;
         if (show) loadApprovedMemoryList();
       }

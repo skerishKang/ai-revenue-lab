@@ -34,7 +34,10 @@ RETRY_DELAYS = (2, 4, 8, 16, 30)
 # run appeared seconds later and succeeded alone. So a 404 from the listing
 # means "not yet visible", not "failed": keep looking every
 # RUN_LOOKUP_INTERVAL_SECONDS until RUN_LOOKUP_TIMEOUT_SECONDS has passed,
-# then fail with that same 404. Every other error keeps stopping at once.
+# then fail with that same 404. Every other error keeps stopping at once. The
+# run-detail read in ``wait`` shares this bound: right after dispatch the
+# receipt can carry the run id while the detail read still answers 404
+# (release 555 stopped on exactly that first detail read).
 SETTLE_SECONDS = 15
 RUN_LOOKUP_INTERVAL_SECONDS = 5  # tier-limit-keep: 3 listing recheck cadence while a dispatched run becomes visible
 RUN_LOOKUP_TIMEOUT_SECONDS = 90  # tier-limit-keep: 3 bound for a dispatched run to appear in listings before failing
@@ -199,6 +202,10 @@ def run(argv, label, *, cwd=None, data=None, github=None, retry=True):
 def github_call_name(path: str) -> str:
     if path.endswith("/dispatches"):
         return "workflow_dispatch"
+    if path == "refs" or path.startswith("refs/"):
+        return "git_refs"
+    if path.startswith("compare/"):
+        return "compare_main"
     if "/attempts/" in path and "/jobs" in path:
         return "run_jobs"
     if path.startswith("workflows/") and "/runs" in path:
@@ -296,6 +303,7 @@ class Release:
         self.wrangler = [installed_wrangler] if installed_wrangler else [npx, "--yes", "wrangler@4"]
         self.cloudflare_cwd = cloudflare_cwd
         self.target = target
+        self._pin_branch: str | None = None
 
     def cloudflare(self, worker: Worker, *args: str) -> dict:
         label = f"{worker.name}: Wrangler {' '.join(args[:2])}"
@@ -310,15 +318,22 @@ class Release:
         except ServedVersionResolutionError:
             raise ReleaseError(f"{worker.name}: expected one active version at 100% traffic") from None
 
-    def github(self, path: str, *, payload: dict | None = None) -> str:
+    def github(self, path: str, *, payload: dict | None = None, root: str = "actions",
+               method: str | None = None) -> str:
         # A read is tried again on a transient failure. A write is sent exactly once
         # here: re-sending it could start the workflow twice, so the caller decides.
         args = [*GH, "api", "-H", "X-GitHub-Api-Version: 2026-03-10"]
-        if payload is not None:
+        if method is not None:
+            args += ["--method", method]
+            if payload is not None:
+                args += ["--input", "-"]
+        elif payload is not None:
             args += ["--method", "POST", "--input", "-"]
-        return run([*args, f"repos/{REPO}/actions/{path}"], "GitHub Actions API",
+        location = f"repos/{REPO}/{root}/{path}" if root else f"repos/{REPO}/{path}"
+        return run([*args, location], "GitHub Actions API",
                    data=json.dumps(payload) if payload is not None else None,
-                   github=github_call_name(path), retry=payload is None)
+                   github=github_call_name(path),
+                   retry=payload is None and method != "DELETE")
 
     def production_job(self, stage: Stage, run_id: int, attempt: int) -> dict | None:
         jobs = json_object(self.github(f"runs/{run_id}/attempts/{attempt}/jobs"), "workflow jobs")
@@ -384,6 +399,65 @@ class Release:
         changes = changed_paths(self.repo, worker, sha, self.target)
         return Plan(worker, version, sha, evidence, bool(changes))
 
+    def _ensure_pin_branch(self) -> str:
+        """Point a throwaway release-pin/<short sha> ref at the target and return it.
+
+        The target must be main itself or an ancestor of the current main tip
+        (proven through the compare API's merge base, the same read the
+        main-currency guard makes): a merge that lands during the deploy no
+        longer moves the dispatch ref out from under the run, while a SHA
+        that is not on main history is still refused before anything posts.
+        """
+        if self._pin_branch:
+            return self._pin_branch
+        main = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
+                   "refresh GitHub main before dispatch", cwd=self.repo, github="git_ls_remote")
+        parts = main.split()
+        if len(parts) != 2 or parts[1] != "refs/heads/main" or not SHA_RE.fullmatch(parts[0]):
+            raise ReleaseError("main ref could not be read before dispatch")
+        main_sha = parts[0]
+        if main_sha != self.target:
+            comparison = json_object(
+                self.github(f"compare/{main_sha}...{self.target}", root=""),
+                "main ancestry compare")
+            anchor = comparison.get("merge_base_commit")
+            base = anchor.get("sha") if isinstance(anchor, dict) else None
+            if base != self.target:
+                raise ReleaseError("target SHA is not part of main history; rerun with a main SHA")
+        pin = f"release-pin/{self.target[:12]}"
+        existing: str | None = None
+        try:
+            created = json_object(
+                self.github("refs", payload={"ref": f"refs/heads/{pin}", "sha": self.target},
+                            root="git"),
+                "pin branch creation")
+            obj = created.get("object")
+            existing = obj.get("sha") if isinstance(obj, dict) else None
+        except GithubError as error:
+            if error.reason != "http_422":
+                raise
+            ref = json_object(self.github(f"refs/heads/{pin}", root="git"), "pin branch read")
+            obj = ref.get("object")
+            existing = obj.get("sha") if isinstance(obj, dict) else None
+        if existing != self.target:
+            raise ReleaseError(f"pin branch {pin} already exists at a different SHA")
+        self._pin_branch = pin
+        print(f"WORKER_PIN={pin} sha={self.target}", flush=True)
+        return pin
+
+    def _delete_pin_branch(self) -> str | None:
+        """Delete the pin branch; return an error line instead of raising."""
+        pin = self._pin_branch
+        if not pin:
+            return None
+        self._pin_branch = None
+        try:
+            self.github(f"refs/heads/{pin}", root="git", method="DELETE")
+        except GithubError as error:
+            return f"delete pin branch {pin} failed ({error.reason})"
+        print(f"WORKER_PIN_DELETED={pin}", flush=True)
+        return None
+
     def started_run(self, stage: Stage, since: float) -> int | None:
         """The run this dispatch already started, if any. A run takes a moment to
         show up in the listing, so look again on the visibility cadence until
@@ -391,7 +465,10 @@ class Release:
         means "not yet visible" and is retried, while every other error stops
         at once, and a listing that stays 404 past the bound fails with it.
         Several candidates are never guessed between."""
-        path = (f"workflows/{stage.workflow}/runs?event=workflow_dispatch&branch=main"
+        pin = self._pin_branch
+        if not pin:
+            raise ReleaseError("no pin branch recorded for this dispatch")
+        path = (f"workflows/{stage.workflow}/runs?event=workflow_dispatch&branch={pin}"
                 f"&head_sha={self.target}&per_page=30")
         attempts = 1 + max(0, (RUN_LOOKUP_TIMEOUT_SECONDS - SETTLE_SECONDS)
                            // RUN_LOOKUP_INTERVAL_SECONDS)
@@ -414,7 +491,7 @@ class Release:
                 except ValueError:
                     continue
                 if (type(candidate.get("id")) is int and candidate.get("head_sha") == self.target
-                        and candidate.get("head_branch") == "main"
+                        and candidate.get("head_branch") == pin
                         and candidate.get("event") == "workflow_dispatch"
                         and candidate.get("path") == f".github/workflows/{stage.workflow}"
                         and created >= since):
@@ -428,11 +505,8 @@ class Release:
         return None
 
     def dispatch(self, stage: Stage) -> int:
-        main = run(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
-                   "refresh GitHub main before dispatch", cwd=self.repo, github="git_ls_remote")
-        if main.split() != [self.target, "refs/heads/main"]:
-            raise ReleaseError("main advanced before dispatch; rerun with the current main SHA")
-        payload = {"ref": "main", "inputs": {"mode": stage.mode, "target_sha": self.target,
+        pin = self._ensure_pin_branch()
+        payload = {"ref": pin, "inputs": {"mode": stage.mode, "target_sha": self.target,
                                              "confirmation": stage.confirmation}}
         path = f"workflows/{stage.workflow}/dispatches"
         since = datetime.now(timezone.utc).timestamp() - STARTED_WINDOW
@@ -467,11 +541,29 @@ class Release:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def wait(self, stage: Stage, run_id: int) -> None:
+        pin = self._pin_branch
+        if not pin:
+            raise ReleaseError("workflow run has no recorded pin branch")
         deadline = time.monotonic() + WORKFLOW_WAIT
         next_update = 0.0
+        detail_not_visible = 0
         while time.monotonic() < deadline:
-            result = json_object(self.github(f"runs/{run_id}"), "workflow run")
-            if (result.get("head_sha") != self.target or result.get("head_branch") != "main"
+            try:
+                result = json_object(self.github(f"runs/{run_id}"), "workflow run")
+            except GithubError as error:
+                # Same visibility lag as the listing lookup: a 404 here right
+                # after dispatch means "not yet readable", so keep looking on
+                # the lookup cadence until the bound passes -- then fail with
+                # that same 404. Every other error still stops at once.
+                if error.reason != "http_404":
+                    raise
+                detail_not_visible += 1
+                if detail_not_visible > RUN_LOOKUP_TIMEOUT_SECONDS // RUN_LOOKUP_INTERVAL_SECONDS:
+                    raise
+                SLEEP(RUN_LOOKUP_INTERVAL_SECONDS)
+                continue
+            detail_not_visible = 0
+            if (result.get("head_sha") != self.target or result.get("head_branch") != pin
                     or result.get("event") != "workflow_dispatch"
                     or result.get("path") != f".github/workflows/{stage.workflow}"):
                 raise ReleaseError(f"run {run_id}: workflow or release SHA mismatch")
@@ -513,6 +605,22 @@ class Release:
                 print(f"WORKER_PLAN={worker.name} {'CHANGED' if item.changed else 'UNCHANGED'}"
                       f" sha={item.sha} version={item.version} via={item.evidence}", flush=True)
 
+        failure: BaseException | None = None
+        try:
+            self._run_stages(plan, apply)
+        except BaseException as exc:
+            failure = exc
+        delete_error = self._delete_pin_branch()
+        if delete_error and failure is None:
+            failure = ReleaseError(delete_error)
+        if failure is not None:
+            raise failure
+        # A retry of the same SHA must repeat a smoke that may have failed
+        # after the workflows already succeeded.
+        smoke_required = any(item.changed or item.sha == self.target for item in plan.values())
+        print(f"WORKER_SMOKE_REQUIRED={'YES' if smoke_required else 'NO'}", flush=True)
+
+    def _run_stages(self, plan, apply: bool) -> None:
         for stage in STAGES:
             if not any(plan[worker].changed for worker in stage.workers):
                 print(f"WORKER_WORKFLOW={stage.workflow} SKIP", flush=True)
@@ -531,10 +639,6 @@ class Release:
             self.wait(stage, run_id)
             for worker in stage.workers:
                 self.verify(worker, plan[worker].version)
-        # A retry of the same SHA must repeat a smoke that may have failed
-        # after the workflows already succeeded.
-        smoke_required = any(item.changed or item.sha == self.target for item in plan.values())
-        print(f"WORKER_SMOKE_REQUIRED={'YES' if smoke_required else 'NO'}", flush=True)
 
 
 def has_cloudflare_credentials() -> bool:

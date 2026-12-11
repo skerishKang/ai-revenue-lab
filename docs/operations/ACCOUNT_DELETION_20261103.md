@@ -162,6 +162,9 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | oracle_mesh_result_attempts | 마이그레이션 144. Chat과 Queue의 계정 삭제에서 `oracle_mesh_dispatch.user_id`를 익명화하는 같은 트랜잭션의 트리거가 해당 디스패치의 모든 시도 이력을 지운다. |
 | bookai_records | 공통 로그인 subject로 지운다. 배치 전에 `users.provider_subject`(공유 로그인 계정은 `'shared:'+subject`, `history.upsert_shared_user`)와 계정 링크 캐시(`auth_account_link_cache.owner_id`)를 읽어 `DELETE FROM bookai_records WHERE subject = ?`를 같은 배치에 넣는다 |
 | feature_usage_daily | 마이그레이션 163. 사용자·세션 식별 칸이 없는 일간 숫자 집계 표라 삭제 대상이 아니다(#9679) |
+| active_user_day_secrets | 마이그레이션 164. 그날 비밀값 1행만 남고 날짜가 바뀌면 지난 행을 지운다. 사용자 식별 정보가 없어 삭제 대상이 아니다(#9679) |
+| active_user_hashes | 마이그레이션 164. 그날 사용자 해시 집합만 남고 날짜가 바뀌면 지난 날 행을 지운다. 원문 아이디를 남기지 않아 삭제 대상 목록에 넣지 않는다(#9679) |
+| ai_usage_daily | 마이그레이션 166. 날짜·등급·작업 종류·호출 수·토큰 합계만 쌓이는 일간 집계 표라 삭제 대상이 아니다(#9679) |
 
 ### 2.3a 2026-11-12 재조사(#7557)로 더한 표
 

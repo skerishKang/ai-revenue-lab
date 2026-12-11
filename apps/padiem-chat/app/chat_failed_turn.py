@@ -8,6 +8,10 @@
 """
 from __future__ import annotations
 
+import asyncio
+
+from starlette.background import BackgroundTask
+
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
 from .history_text import _bounded_text, _now_iso
@@ -16,12 +20,16 @@ COPY_STALLED = "모델 응답이 멈췄습니다. 다시 시도해 주세요."
 COPY_LATE = "응답이 늦어 답변을 만들지 못했습니다. 다시 시도해 주세요."
 COPY_MODEL_GONE = "선택한 모델이 없어 등급 기본 모델로 바꿨습니다. 다시 시도해 주세요."
 COPY_GENERIC = "답변을 불러오지 못했습니다. 다시 시도해 주세요."
+# #9673: 답을 받는 도중 연결이 끊긴 턴. 브라우저가 떠난 경우와 중지 버튼을
+# 누른 경우를 서버는 구분할 수 없으므로 두 경우 모두에 맞는 문장으로 남긴다.
+COPY_INTERRUPTED = "답변을 끝까지 받지 못했습니다. 다시 시도해 주세요."
 
 _CATEGORIES: dict[str, str] = {
     COPY_STALLED: "model_stalled",
     COPY_LATE: "response_late",
     COPY_MODEL_GONE: "model_unavailable",
     COPY_GENERIC: "failed",
+    COPY_INTERRUPTED: "interrupted",
 }
 
 FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
@@ -68,23 +76,195 @@ async def save_failed_exchange(
         previous = next(tail, {})
         if (
             last.get("role") == "assistant"
-            and last.get("content") in _CATEGORIES
+            and _row_is_unfinished(last)
             and previous.get("role") == "user"
             and str(previous.get("content", "")).strip() == str(user_text).strip()
         ):
             return conversation_id
     try:
         if project_id is None:
-            return await store.append_exchange(
+            saved_id = await store.append_exchange(
                 uid, conversation_id, user_text, copy,
                 product_scope=PRODUCT_SCOPE_CHAT,
             )
-        return await store.append_exchange(
-            uid, conversation_id, user_text, copy,
-            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
-        )
+        else:
+            saved_id = await store.append_exchange(
+                uid, conversation_id, user_text, copy,
+                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+            )
     except Exception:
         return None
+    await _mark_last_assistant_status(store, saved_id, "failed")
+    return saved_id
+
+
+def _row_is_unfinished(message: dict) -> bool:
+    """#9591: 상태 칸(신규) 또는 예전 행의 실패 문구(레거시)로 미완성 턴을 판정."""
+    return (
+        message.get("status") in ("failed", "partial")
+        or message.get("content") in _CATEGORIES
+    )
+
+
+async def _mark_last_assistant_status(store, conversation_id, status: str) -> None:
+    """방금 저장된 마지막 assistant 행에 상태를 찍는다.
+
+    상태 칸이 아직 없는 DB(마이그레이션 전)에서는 실패 문구 대조가 계속
+    권위이므로 조용히 지나간다. 부분 답 행도 그 경우 내용으로만 남는다.
+    """
+    if store is None or not conversation_id:
+        return
+    try:
+        row = await store._first(
+            "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
+            "ORDER BY sequence_number DESC LIMIT 1",
+            conversation_id,
+        )
+        if row:
+            await store._run(
+                "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
+                status, str(row.get("id", "")), conversation_id,
+            )
+    except Exception:
+        pass
+
+
+async def save_partial_exchange(
+    store, uid, conversation_id, user_text, partial_text, *, project_id=None,
+) -> str | None:
+    """#9591 1단계: 도중 끊긴 답을 받은 내용 그대로 상태 partial로 저장한다."""
+    if store is None or not uid or not user_text or not str(partial_text or "").strip():
+        return None
+    if conversation_id:
+        try:
+            existing = await store.get_conversation(
+                uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT,
+            )
+        except Exception:
+            existing = None
+        messages = (existing or {}).get("messages") or []
+        tail = iter(reversed(messages))
+        last = next(tail, {})
+        previous = next(tail, {})
+        if (
+            last.get("role") == "assistant"
+            and _row_is_unfinished(last)
+            and previous.get("role") == "user"
+            and str(previous.get("content", "")).strip() == str(user_text).strip()
+        ):
+            return conversation_id
+    try:
+        if project_id is None:
+            saved_id = await store.append_exchange(
+                uid, conversation_id, user_text, partial_text,
+                product_scope=PRODUCT_SCOPE_CHAT,
+            )
+        else:
+            saved_id = await store.append_exchange(
+                uid, conversation_id, user_text, partial_text,
+                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+            )
+    except Exception:
+        return None
+    await _mark_last_assistant_status(store, saved_id, "partial")
+    return saved_id
+
+
+class TurnSaveGuard:
+    """#9673: 한 턴의 저장 결과를 추적해, 결과가 정해지기 전에 끊긴 턴도 남긴다.
+
+    성공 답 저장·실패 프레임·PC 레인 중 하나로 턴이 정해지면 settled 가 켜진다.
+    정해지기 전에 응답 생성기가 취소(CancelledError)되거나 닫히면(GeneratorExit)
+    질문과 함께, 받은 답이 있으면 부분 답을, 없으면 실패 표시를 저장한다.
+    새 태스크도 전역 상태도 두지 않는다.
+
+    * 운영 런타임은 브라우저가 떠나면 응답 생성기만이 아니라 앱 작업 자체를
+      취소한다. background 만 맡기면 그 취소에 함께 죽어 아무것도 남지 않으므로,
+      저장은 취소가 전달되는 그 자리에서 shield 로 끝까지 수행하고 background 는
+      남은 경우를 위한 안전망으로 둔다.
+    * 같은 턴의 실패가 이미 저장돼 있으면 save_failed_exchange 가 중복을 막는다.
+    """
+
+    def __init__(self, store, uid, conversation_id, user_text, project_id=None) -> None:
+        self.store = store
+        self.uid = uid
+        self.conversation_id = conversation_id
+        self.user_text = user_text
+        self.project_id = project_id
+        self.settled = False
+        self._partial = ""
+        self._interrupted = False
+        self._saved = False
+
+    async def fail(self, copy: str, partial: str = "") -> str | None:
+        if partial and str(partial).strip():
+            saved = await save_partial_exchange(
+                self.store, self.uid, self.conversation_id, self.user_text, partial,
+                project_id=self.project_id,
+            )
+        else:
+            saved = await save_failed_exchange(
+                self.store, self.uid, self.conversation_id, self.user_text, copy,
+                project_id=self.project_id,
+            )
+        self.settled = True
+        return saved
+
+    async def success(self, answer: str) -> str | None:
+        """성공 답을 저장한다. 저장 도중 취소되면 턴은 아직 정해지지 않은 것으로 둔다."""
+        try:
+            saved = await save_success_exchange(
+                self.store, self.uid, self.conversation_id, self.user_text, answer,
+                project_id=self.project_id,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.settled = True
+            raise
+        self.settled = True
+        return saved
+
+    async def interrupt(self, exc: BaseException, partial: str = "") -> None:
+        """응답 생성기가 취소되거나 닫힐 때 부른다. 정해진 턴이면 아무것도 하지 않는다."""
+        if partial:
+            self._partial = partial
+        if self.settled:
+            return
+        self._interrupted = True
+        await self._save_shielded()
+
+    async def _save_shielded(self) -> None:
+        """취소가 반복해 전달돼도 저장 작업이 끝날 때까지 기다린다."""
+        try:
+            task = asyncio.ensure_future(self.save_interrupted())
+        except RuntimeError:
+            await self.save_interrupted()
+            return
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+
+    async def save_interrupted(self) -> None:
+        if not self._interrupted or self._saved or self.settled:
+            return
+        self._saved = True
+        if self._partial and str(self._partial).strip():
+            await save_partial_exchange(
+                self.store, self.uid, self.conversation_id, self.user_text, self._partial,
+                project_id=self.project_id,
+            )
+            return
+        await save_failed_exchange(
+            self.store, self.uid, self.conversation_id, self.user_text, COPY_INTERRUPTED,
+            project_id=self.project_id,
+        )
+
+    def background(self) -> BackgroundTask:
+        """취소 범위가 끝난 뒤 요청 작업 안에서 끊긴 턴을 저장한다(정해진 턴은 그냥 지나간다)."""
+        return BackgroundTask(self.save_interrupted)
 
 
 async def _replace_failed_last(
@@ -119,7 +299,7 @@ async def _replace_failed_last(
     except Exception:
         return False
     rows = await store._all(
-        "SELECT id, role, content FROM messages WHERE conversation_id=? "
+        "SELECT * FROM messages WHERE conversation_id=? "
         "ORDER BY sequence_number DESC LIMIT 2",
         cid,
     )
@@ -128,7 +308,7 @@ async def _replace_failed_last(
     last, previous = rows[0], rows[1]
     if str(last.get("role", "")) != "assistant" or str(previous.get("role", "")) != "user":
         return False
-    if str(last.get("content", "")) not in FAILED_CONTENTS:
+    if str(last.get("content", "")) not in FAILED_CONTENTS and str(last.get("status") or "") not in ("failed", "partial"):
         return False
     if str(previous.get("content", "")) != user_content:
         return False
@@ -136,10 +316,17 @@ async def _replace_failed_last(
     await store._put_full_message(
         cid, answer_id, answer.strip(), preview_limit=message_chars,
     )
-    await store._run(
-        "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
-        assistant_content, answer_id, cid,
-    )
+    try:
+        await store._run(
+            "UPDATE messages SET content=?, status='complete' WHERE id=? AND conversation_id=?",
+            assistant_content, answer_id, cid,
+        )
+    except Exception:
+        # 상태 칸이 없는 DB에서는 내용만 바꾼다(레거시 문구 판정이 계속 권위).
+        await store._run(
+            "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+            assistant_content, answer_id, cid,
+        )
     await store._run(
         "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
         _now_iso(), cid, uid,
@@ -183,8 +370,11 @@ def annotate_failed_messages(conversation: dict) -> dict:
     for message in messages:
         if not isinstance(message, dict) or message.get("role") != "assistant":
             continue
+        if message.get("status") == "partial":
+            message["partial"] = True
+            continue
         category = _CATEGORIES.get(message.get("content"))
-        if category is not None:
+        if category is not None or message.get("status") == "failed":
             message["failed"] = True
-            message["error_code"] = category
+            message["error_code"] = category or "failed"
     return conversation

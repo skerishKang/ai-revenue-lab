@@ -51,7 +51,8 @@ from typing import Any, Callable, Mapping
 from .enrollment_http import (
     DEFAULT_TIMEOUT_SECONDS, MAX_RESPONSE_BYTES, EnrollmentTransportError, _validate_origin,
 )
-from .helper_device_key import DeviceKey, DeviceKeyRefused, load_device_key
+from .device_key_storage import load_device_key
+from .helper_device_key import DeviceKey, DeviceKeyRefused
 
 _LOG = logging.getLogger(__name__)
 

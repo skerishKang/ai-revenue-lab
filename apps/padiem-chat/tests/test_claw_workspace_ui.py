@@ -55,16 +55,17 @@ def test_natural_language_input_is_the_composer_and_zoom_safe() -> None:
     assert facts["missing_markup"] == []
     assert facts["missing_css"] == []
     assert facts["workspace_font_16"] is True
-    assert facts["intake_font_16"] is True
-    # The disclosure fields must not regress to the old 13.6px form controls.
+    # #9663 stage 4: the intake form (and its disclosure fields) is removed.
+    assert facts["intake_absent"] is True
     assert facts["old_small_control"] is False
 
 
 def test_actions_are_optional_overrides_not_mandatory_cards() -> None:
     facts = action_facts()
-    assert facts["chips_present"] is True
-    assert facts["action_count"] >= 4
-    assert facts["aria_pressed"] is True
+    # #9663 stage 4: the action chips left with the manual form.
+    assert facts["chips_present"] is False
+    assert facts["action_count"] == 0
+    assert facts["aria_pressed"] is False
     # The old mandatory action-card grid is gone.
     assert facts["old_grid"] is False
 

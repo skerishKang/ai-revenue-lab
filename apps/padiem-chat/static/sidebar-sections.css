@@ -9,7 +9,6 @@
 html body .app-shell .sidebar .sidebar-upper {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -34,18 +33,13 @@ html body .app-shell .sidebar .sidebar-upper {
 /* 짧은 화면: 위쪽 묶음만 줄어 스크롤되고 아래 묶음은 화면에 남는다.
  * sidebar.css의 내부 스크롤 예산(min-height)은 그대로 두되, 위쪽 묶음
  * 자체가 flex 자식으로 줄어들 수 있게 한다. */
-html body .app-shell .sidebar .sidebar-upper {
+html body .app-shell .sidebar:not(:has(.sidebar-upper > .recent-section.is-collapsed:not([hidden]))) .sidebar-upper {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
 }
 
 html body .app-shell .sidebar .sidebar-upper > :is(#projectsSection, #historySection) {
-  flex-shrink: 1;
-  min-height: 0;
-}
-
-html body .app-shell .sidebar .sidebar-upper {
   flex-shrink: 1;
 }
 
@@ -64,21 +58,18 @@ html body .app-shell .sidebar .sidebar-bottom-tools {
   overflow-y: auto;
 }
 
-html body .app-shell .sidebar .sidebar-bottom-tools,
-html body .app-shell .sidebar .sidebar-bottom {
-  min-height: 0;
-}
-
 html body .app-shell .sidebar .sidebar-bottom {
   display: flex;
   flex-direction: column;
+  margin-top: 0;
+  min-height: 0;
 }
 
 html body .app-shell .sidebar .sidebar-upper {
-  gap: 16px;
+  gap: 10px;
 }
 
-html body .app-shell .sidebar .sidebar-trailing-space {
+html body .app-shell .sidebar:not(:has(.sidebar-upper > .recent-section.is-collapsed:not([hidden]))) .sidebar-trailing-space {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -95,11 +86,25 @@ html body .app-shell .sidebar :is(#projectsSection, #historySection).is-collapse
   flex: 0 0 auto;
   min-height: 0;
   max-height: none;
+  margin-top: 0;
+}
+
+/* 접으면 제목 줄만 남는다: 머리줄 위 여백(구분선 자리)도 접는다. */
+html body .app-shell .sidebar :is(#projectsSection, #historySection).is-collapsed .section-heading-row {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
 }
 
 html body .app-shell .sidebar :is(#projectsSection, #historySection):not(.is-collapsed):not([hidden]) {
-  flex: 0 0 auto;
-  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* 짧은 높이에서 프로젝트 구역이 먼저 줄어 최근 대화 첫 항목이
+ * 제목 아래 바로 보이게 한다(프로젝트 목록은 구역 안에서 스크롤된다). */
+html body .app-shell .sidebar #projectsSection:not(.is-collapsed):not([hidden]) {
+  flex-shrink: 3;
+  min-height: 64px;
 }
 
 /* ── 머리: 접기 단추는 브랜드 줄 오른쪽 끝(흐름 배치) ───────────────

@@ -38,7 +38,6 @@ from .claw_telegram_delivery_routes import (
 from .claw_routes import (
     claw_approval_decision,
     claw_manual_intake_artifact,
-    claw_manual_intake_preview,
     claw_manual_intake_execute,
     claw_manual_intake_quote_compare,
     claw_runs_history,
@@ -104,7 +103,6 @@ from .util_excel_routes import UTIL_EXCEL_REVIEW_PATH, util_excel_review
 
 def register_claw_routes(routes: list) -> None:
     routes.extend([
-        Route("/api/claw/manual-intake/preview", claw_manual_intake_preview, methods=["POST"]),
         Route(UTIL_QUOTE_PREVIEW_PATH, util_quote_preview, methods=["POST"]),
         Route(UTIL_EXCEL_REVIEW_PATH, util_excel_review, methods=["POST"]),
         Route("/api/claw/manual-intake/execute", claw_manual_intake_execute, methods=["POST"]),
