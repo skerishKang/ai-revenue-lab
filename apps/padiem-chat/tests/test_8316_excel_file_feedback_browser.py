@@ -108,7 +108,10 @@ def test_file_picker_is_localized_and_review_waits_for_attachment(site, width, t
             assert picker.is_visible()
             assert picker.get_attribute("role") == "button"
             assert not submit.is_enabled()
-            assert "XLSX" in page.locator(".util-result-output").inner_text()
+            # #9287(873bdc02d): 안내 문구는 대표 확인 문구로 바뀌어 결과 칸은
+            # "엑셀 파일"로 형식을 알리고, 실제 확장자는 파일 칸에서 배운다.
+            assert "엑셀 파일을 선택하고 검토를 시작하면" in page.locator(".util-result-output").inner_text()
+            assert ".xlsx" in form.inner_text()
             with page.expect_file_chooser() as chooser:
                 picker.click()
             chooser.value.set_files({

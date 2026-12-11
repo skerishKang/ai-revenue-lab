@@ -28,6 +28,7 @@
   }
   function clearHistoryUI() {
     listState.loaded = false;
+    listState.accountKey = null;
     listState.stale = false;
     listState.toolGroup = null;
     stopWatchingMore();
@@ -81,16 +82,34 @@
   const TOOL_REQUEST_PREFIX = "\uc678\ubd80 AI \ub3c4\uad6c \uc694\uccad:";
   // The one conversation a connector keeps per token and day (#21) carries this title.
   const CONNECTOR_CONVERSATION_PREFIX = "\uc678\ubd80 AI PC \uc791\uc5c5";
-  // 2026-12-02: the recent list is one page at a time and starts folded.
+  // 2026-12-02: the recent list is one page at a time. #9612 made expanded the
+  // default (#9667); a remembered fold is honored by sidebar-sections.
   const HISTORY_PAGE_SIZE = 20;
   const historyButtons = new Map();
-  const listState = { loaded: false, stale: false, cursor: null, loadingMore: false,
+  const listState = { loaded: false, accountKey: null, stale: false, cursor: null, loadingMore: false,
     moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
+  let firstPageFlight = null;
+  let firstPageFlightAccountKey = null;
 
   function isToolRequestTitle(title) {
     return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
   }
   // The folded list is not read: it loads when the person opens it.
+  // The account the loaded page belongs to, from the identity the screen
+  // already shows (no new request). The wire profile carries no id, so the
+  // mailbox string is the stable key; without one nothing is remembered.
+  function historyAccountKey() {
+    const user = deps.authState && deps.authState.user;
+    const email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    return email ? "email:" + email : null;
+  }
+  function historyListLoaded() {
+    // A recheck may skip the reread only for the same account that loaded
+    // the page; another tab signing in with a different account must not
+    // inherit this tab's rows.
+    return listState.loaded === true && !listState.stale
+      && listState.accountKey !== null && listState.accountKey === historyAccountKey();
+  }
   function historyCollapsed() {
     const section = deps.historySection;
     return Boolean(section && section.classList && section.classList.contains("is-collapsed"));
@@ -375,6 +394,19 @@
       deps.historyEmpty.hidden = true;
       return;
     }
+    // #9797: at boot two triggers can ask for the first page at once (the
+    // sidebar-sections expand announcement and the auth-ready read). While
+    // the first read is in flight, later callers join it instead of asking
+    // the server again. Once a page has loaded, refresh reads fetch fresh.
+    // A loaded page from another account is cleared before the fresh read,
+    // so its rows never stay on screen for the new account.
+    const currentAccountKey = historyAccountKey();
+    if (listState.loaded && listState.accountKey !== currentAccountKey) clearHistoryUI();
+    // Joining an in-flight first read is only safe for the account that
+    // started it; another account reads fresh instead (and the late old
+    // answer is discarded on arrival below).
+    if (firstPageFlight && firstPageFlightAccountKey === currentAccountKey) return firstPageFlight;
+    const flight = (async () => {
     const epoch = deps.authViewEpoch;
     const sequence = ++historyReadSequence;
     deps.clawConversationLabelsRead = null;
@@ -392,6 +424,7 @@
         if (attempt === 1) data = null;
       }
     }
+    if (historyAccountKey() !== currentAccountKey) return;
     if (!data) {
       listState.loaded = false;
       renderHistoryLoadFailed();
@@ -426,6 +459,7 @@
       deps.historyEmpty.hidden = data.has_tool === true;
       if (data.has_tool !== true) deps.historyEmpty.hidden = normalConversationCount + toolRequestRows.length !== 0;
       listState.loaded = true;
+      listState.accountKey = currentAccountKey;
       // Optional thread labels never hold the conversation list behind an
       // independent identity/Engine read. The list is already usable here.
       if (data.conversations.length) {
@@ -437,6 +471,18 @@
       listState.loaded = false;
       renderHistoryLoadFailed();
     }
+    })();
+    if (!listState.loaded) {
+      firstPageFlight = flight;
+      firstPageFlightAccountKey = currentAccountKey;
+      flight.finally(() => {
+        if (firstPageFlight === flight) {
+          firstPageFlight = null;
+          firstPageFlightAccountKey = null;
+        }
+      });
+    }
+    return flight;
   }
   // Which saved conversations are Claw threads decides which screen one opens on.
   // The list asks about the rows it has just drawn (never before drawing them), one
@@ -674,8 +720,8 @@
         });
         window.addEventListener("resize", placeOpenHistoryMenus);
         deps.historyList.addEventListener("scroll", placeOpenHistoryMenus, { passive: true });
-        // The list starts folded and is read when it is opened (2026-12-02). A list
-        // that was never read, or that changed while folded, is read now.
+        // A folded list is read when it is opened. A list that was never
+        // read, or that changed while folded, is read now.
         document.addEventListener("padiem:sidebar-section", (event) => {
           const detail = event && event.detail;
           if (!detail || detail.kind !== "history" || detail.expanded !== true) return;
@@ -690,6 +736,7 @@
         renderHistoryLoadFailed,
         fetchRecentConversations,
         loadRecentConversations,
+        historyListLoaded,
         ensureClawConversationLabels,
         clearHistoryActionStatus,
         showHistoryActionStatus,

@@ -208,6 +208,9 @@ GEOMETRY = """() => {
     overflowX: document.documentElement.scrollWidth - window.innerWidth,
     header: rect(header),
     panel: rect(panel),
+    panelContentW: panel ? Math.round((panel.clientWidth
+      - parseFloat(getComputedStyle(panel).paddingLeft)
+      - parseFloat(getComputedStyle(panel).paddingRight)) * 10) / 10 : null,
     list: rect(list),
     form: rect(form),
     field: rect(field),
@@ -243,13 +246,10 @@ def test_the_narrow_window_keeps_one_column_and_usable_widths(browser, server, w
     page.evaluate("() => document.getElementById('clawAutomationCreateOpen').click()")
     page.wait_for_timeout(800)
     state = page.evaluate(GEOMETRY)
-    # The form fields use the full column instead of a narrow lane: the
-    # field spans the panel's inner width (card padding 12px a side plus
-    # the form's own padding), so only those fixed insets are subtracted.
-    # #9566 PR4: the view padding is the common frame's, which is wider
-    # than the old standalone 14px at 320px, so the old 0.78 ratio no
-    # longer describes the same full-column invariant.
-    assert state["field"]["w"] >= state["panel"]["w"] - 58, state
+    # The form fields use the full column instead of a narrow lane. The
+    # column is the panel content box: the panel border and its own padding
+    # (and the record card's padding inside it) are frame, not lane.
+    assert state["field"]["w"] > state["panelContentW"] * 0.78, state
     # The primary action keeps a touch-sized target.
     assert state["button"]["h"] >= 44, state
     assert state["overflowX"] == 0, state

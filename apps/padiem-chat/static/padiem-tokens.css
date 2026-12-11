@@ -1651,7 +1651,7 @@ html[data-theme="light"] {
   --assistant-surface-bg: #ffffff;
   --assistant-surface-border: #e3e3e9;
   --input-text: #19191d;
-  --placeholder: #9b9ca5;
+  --placeholder: #6f7079;
   --topbar-bg: rgba(248,248,251,.86);
   --glass: rgba(255,255,255,.72);
   /* #7811 C2 foundation: light가 실제로 쓰는 아이콘·푸터 선. */
@@ -1752,7 +1752,7 @@ html[data-theme="dark"] {
      강조 글자는 밝은 톤 #79bce7(어두운 판 위 8.5:1). 기존 #9bcdf0 채움 위
      어두운 글자는 보내기 단추의 통일된 남색과 어긋나서 함께 맞췄다. */
   --accent: #2f6f99;
-  --sidebar-avatar-signed-in-ink: var(--accent);
+  --sidebar-avatar-signed-in-ink: var(--accent-strong);
   --accent-contrast: #ffffff;
   --accent-soft: rgba(121, 188, 231, .16);
   --accent-strong: #79bce7;
@@ -1873,7 +1873,7 @@ html[data-theme="cinematic"] {
   --tool-primary-focus-outline: #88c9ff;
   /* #9566: 다크 블록과 같은 근거의 값 조정(채움 공용 남색·강조 글자 밝은 톤). */
   --accent: #2f6f99;
-  --sidebar-avatar-signed-in-ink: var(--accent);
+  --sidebar-avatar-signed-in-ink: var(--accent-strong);
   --accent-contrast: #ffffff;
   --accent-soft: rgba(121, 188, 231, .16);
   --accent-strong: #79bce7;
@@ -2146,6 +2146,7 @@ html[data-theme="padiem-home"] {
 }
 
 html[data-theme="padiem-glass"] {
+  --chat-center-shift: 0px;
   /* #9566: 다섯 테마 공용 accent 값(padiem-foundation.css :root의 자체
      기본값이 이 이름을 정의하므로 테마 블록에서 같은 값으로 고정한다 —
      덮어쓰기가 아니라 다섯 테마 같은 값의 명시다). */
@@ -2304,7 +2305,7 @@ html[data-theme="padiem-glass"] {
   --glass-heading-ink: #16212a;
   --glass-secondary-copy-ink: #44515d;
   --glass-card-ink: #18232c;
-  --glass-input-placeholder-ink: rgba(37, 48, 58, .48);
+  --glass-input-placeholder-ink: #53606c;
   --glass-control-ink: #25333e;
   /* #7811 C3(261205): padiem-glass-brand-polish.css에 남은 색 리터럴을 역할
      토큰으로. 값은 치환 전 리터럴 그대로다. 바탕이 styles.css(바이트 고정)나

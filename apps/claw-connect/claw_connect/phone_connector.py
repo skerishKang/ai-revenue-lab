@@ -20,6 +20,31 @@ from typing import Any
 
 SETTINGS_NAME = "helper-direct.json"
 SECRET_NAME = "phone-secret"
+CANDIDATE_LIMIT = 8  # tier-limit-keep: 3 받는 쪽 한계 - 휴대폰이 한 번에 보고하는 승인 후보 폴더 수 (서버 상한과 맞춤)
+
+
+def phone_share_candidates(roots: list[Path]) -> list[str]:
+    """Folders the phone reports as approval candidates at registration.
+
+    Each allowed root itself and the usual shared-storage names beside or
+    under it, restricted to folders that exist on this device. Paths are
+    resolved the same way the executor resolves them, so an approved
+    candidate is the exact string the device will be asked to open.
+    """
+    found: list[str] = []
+    seen: set[str] = set()
+    names = ("Download", "Documents", "DCIM", "Pictures")
+    for root in roots:
+        base = Path(root).expanduser()
+        options = [base]
+        options.extend(base / name for name in names)
+        options.extend(base.parent / name for name in names)
+        for option in options:
+            resolved = option.resolve()
+            if resolved.is_dir() and str(resolved) not in seen:
+                seen.add(str(resolved))
+                found.append(str(resolved))
+    return found[:CANDIDATE_LIMIT]
 
 
 def _state_dir(value: str | None) -> Path:
@@ -97,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     key_path = state_dir / "device-key" / "helper-device-key.json"
+    roots = [Path(p) for p in args.allowed_dir] if args.allowed_dir else default_allowed_roots()
     try:
         load_device_key(key_path)
     except DeviceKeyRefused:
@@ -108,14 +134,13 @@ def main(argv: list[str] | None = None) -> int:
         outcome, _retry = claim_device_key(
             code=args.code, install_token=args.install_token,
             post=https_post(settings.report_host), key_file=key_path, store=store_device_key,
-            device_kind="phone")
+            device_kind="phone", shares=phone_share_candidates(roots))
         if outcome != "issued":
             print(f"phone_connector state=off reason=phone_claim_{outcome}")
             return 2
         print("phone_connector state=key_issued")
 
     secret = _ensure_secret(state_dir / SECRET_NAME)
-    roots = [Path(p) for p in args.allowed_dir] if args.allowed_dir else default_allowed_roots()
     executor = PhoneFilesExecutor(roots, record_path=state_dir / "phone-move-record.jsonl")
     handle = start_direct_helper(
         secret_file=str(state_dir / SECRET_NAME),

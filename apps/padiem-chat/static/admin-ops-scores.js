@@ -96,13 +96,18 @@
     const people = journal?.personas || [];
     for (const person of people) {
       const tr = document.createElement("tr");
+      const nameCell = node("td", null, "ops-audit-cell col-name");
+      const nameWrap = node("span", null, "ops-name-wrap");
+      nameWrap.append(node("span", person.persona, "ops-name-text"));
+      if (person.source === "ai") nameWrap.append(node("span", "시험", "ops-test-chip"));
+      nameCell.append(nameWrap);
       tr.append(
-        node("td", person.persona, "ops-audit-cell"),
-        node("td", SOURCE_LABELS[person.source] || person.source, "ops-audit-cell"),
+        nameCell,
+        node("td", SOURCE_LABELS[person.source] || person.source, "ops-audit-cell col-opt"),
         node("td", person.rounds, "ops-audit-cell"),
         node("td", person.latest_score ?? "-", "ops-audit-cell"),
-        node("td", trendText(person.entries || []), "ops-audit-cell ops-score-trend"),
-        node("td", person.latest_on || "-", "ops-audit-cell")
+        node("td", trendText(person.entries || []), "ops-audit-cell ops-score-trend col-opt"),
+        node("td", person.latest_on || "-", "ops-audit-cell col-opt")
       );
       tbody.append(tr);
     }

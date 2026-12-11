@@ -53,6 +53,46 @@ COMPLETION_RULES = (
 _COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 
 
+# #9655 stage 2: the mail-card guidance a Chat lane appends to its composed
+# system context only when the screen declared card capability (?a2ui=on).
+# A lane that never declares it keeps the rendered preinstruction and the
+# rest of its context byte-identical; the template below is the exact shape
+# the stage-1 renderer draws, mail button included.
+MAIL_CARD_GUIDE = (
+    "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
+    "블록 밖 설명은 한두 줄로 짧게 쓰세요. 그 밖의 질문에는 a2ui 블록을 쓰지 마세요. "
+    "블록은 아래 예시와 같은 createSurface 하나로 만들고, dataModel.mail의 to·subject·body에 "
+    "받는 사람·제목·본문을 담으세요. 단추는 '복사'와 '메일로 보내기'만 쓰세요. 예시:\n"
+    "```a2ui\n"
+    "{\n"
+    '  "version": "1.0",\n'
+    '  "createSurface": {\n'
+    '    "surfaceId": "mail_card",\n'
+    '    "catalogId": "padiem-chat-v1",\n'
+    '    "components": [\n'
+    '      {"id": "root", "component": "Card", "child": "mail"},\n'
+    '      {"id": "mail", "component": "Column", "children": ["to_row", "subject_row", "divider", "body", "actions"]},\n'
+    '      {"id": "to_row", "component": "Row", "children": ["to_label", "to_value"]},\n'
+    '      {"id": "to_label", "component": "Text", "text": "받는 사람", "variant": "caption"},\n'
+    '      {"id": "to_value", "component": "Text", "text": {"@path": "/mail/to"}},\n'
+    '      {"id": "subject_row", "component": "Row", "children": ["subject_label", "subject_value"]},\n'
+    '      {"id": "subject_label", "component": "Text", "text": "제목", "variant": "caption"},\n'
+    '      {"id": "subject_value", "component": "Text", "text": {"@path": "/mail/subject"}},\n'
+    '      {"id": "divider", "component": "Divider"},\n'
+    '      {"id": "body", "component": "Text", "text": {"@path": "/mail/body"}},\n'
+    '      {"id": "actions", "component": "Row", "children": ["copy_button", "mail_button"], "justify": "end"},\n'
+    '      {"id": "copy_label", "component": "Text", "text": "복사"},\n'
+    '      {"id": "copy_button", "component": "Button", "child": "copy_label", "action": {"functionCall": {"@call": "copyText", "args": {"target": "mail"}}}},\n'
+    '      {"id": "mail_label", "component": "Text", "text": "메일로 보내기"},\n'
+    '      {"id": "mail_button", "component": "Button", "child": "mail_label", "variant": "primary", "action": {"functionCall": {"@call": "openMail", "args": {"to": {"@path": "/mail/to"}, "subject": {"@path": "/mail/subject"}, "body": {"@path": "/mail/body"}}}}}\n'
+    "    ],\n"
+    '    "dataModel": {"mail": {"to": "받는 사람", "subject": "제목", "body": "본문"}}\n'
+    "  }\n"
+    "}\n"
+    "```"
+)
+
+
 def render_dispatch_preinstruction(sample: datetime) -> str:
     """Render the trusted dispatch context for exactly one wall-clock sample."""
     if not isinstance(sample, datetime):
@@ -121,6 +161,7 @@ def render_product_identity_instruction(product: str, verified_tier: str | None)
 __all__ = [
     "ANSWER_STYLE_RULES",
     "ASIA_SEOUL",
+    "MAIL_CARD_GUIDE",
     "PREINSTRUCTION_VERSION",
     "render_dispatch_preinstruction",
     "render_product_identity_instruction",

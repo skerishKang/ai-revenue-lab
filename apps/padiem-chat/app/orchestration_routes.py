@@ -79,7 +79,8 @@ from .orchestration_stream import (
     wants_ndjson,
 )
 from .public_chat import public_chat_result
-from .request_contract import BrowserRequestError, _validate_payload_async
+from .request_contract import BrowserRequestError, _validate_payload_async, declared_a2ui_cards
+from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .pc_correlation import run_hash
 from .usage_gate import UsageGate
 
@@ -748,6 +749,8 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
         pc_turn_note(
             pc_offer, pc_connected=pc_connected, omitted_reason=reason,
         ) if note_applies else "",
+        # #9655 stage 2: same declared-only guide as the direct Chat lanes.
+        MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "",
     )
     if model_first_on:
         model_first_response = await _answer_model_first(
@@ -1182,6 +1185,7 @@ async def _answer_model_first(
     context = join_system_context(
         context,
         pc_turn_note(tools) if pc_note_applies(user_text, tools) else "",
+        MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "",
     )
     common = dict(
         timing=timing,

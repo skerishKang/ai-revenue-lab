@@ -71,7 +71,10 @@ REMAINING = {
     'html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer': {
         "background": HOME_COMPOSER_BG_RULE,
     },
-    'html[data-theme="padiem-home"] .composer textarea::placeholder': {"color": "#7a869a"},
+    # #261211 readability: the hard-coded gray painted under AA on the
+    # home photo; the note now reads the per-theme muted ink (painted
+    # contrast pinned by test_261211_placeholder_contrast_browser.py).
+    'html[data-theme="padiem-home"] .composer textarea::placeholder': {"color": "var(--muted)"},
 }
 
 #: token → {theme: value} for every theme value this pass added. Themes not

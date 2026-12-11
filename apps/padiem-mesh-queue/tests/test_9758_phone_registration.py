@@ -56,13 +56,16 @@ class _Store:
     async def issue(self, *, issued_at=None):
         return await self.pairing.issue_code(user_id=OWNER, issued_at=issued_at or NOW)
 
-    def register(self, issued, wrap, *, kind: str | None = "phone", token=None, extra=None):
+    def register(self, issued, wrap, *, kind: str | None = "phone", token=None, extra=None,
+                 shares=None):
         registration = {
             "wrap_public": wrap.public_key().public_bytes_raw().hex(),
             "source_sha256": SOURCE,
         }
         if kind is not None:
             registration["device_kind"] = kind
+        if shares is not None:
+            registration["shares"] = shares
         if extra:
             registration.update(extra)
         return _run(self.keys.register(
@@ -160,3 +163,44 @@ def test_pc_registration_without_observation_still_waits(tmp_path):
     assert result["outcome"] == "pending"
     assert store.link_rows() == []
     assert store.conn.execute("SELECT COUNT(*) FROM pc_device_keys").fetchone()[0] == 0
+
+
+def _roots_of(store):
+    import json
+
+    row = store.conn.execute(
+        "SELECT roots_json FROM pc_device_links WHERE device_kind='phone'"
+    ).fetchone()
+    return json.loads(row[0]) if row else []
+
+
+def test_phone_registration_seeds_only_valid_share_candidates(tmp_path):
+    store = _Store(tmp_path)
+    download = "/storage/emulated/0/Download"
+    pictures = "/storage/emulated/0/Pictures"
+    issued = _run(store.issue())
+    wrap = X25519PrivateKey.generate()
+    result = store.register(issued, wrap, shares=[
+        download, "relative/path", pictures, download + "/../escape",
+    ])
+    assert result["outcome"] == "issued", result
+    roots = _roots_of(store)
+    assert [root["path"] for root in roots] == [download, pictures]
+    assert all(root["state"] == "candidate" for root in roots)
+
+    # A fresh registration from the same wrap refreshes the candidate list
+    # instead of adding a second link.
+    second_code = _run(store.issue())
+    second = store.register(second_code, wrap, shares=[pictures])
+    assert second["outcome"] == "issued", second
+    assert second["node"] == result["node"]
+    assert [root["path"] for root in _roots_of(store)] == [pictures]
+
+
+def test_phone_registration_over_the_candidate_cap_is_refused(tmp_path):
+    store = _Store(tmp_path)
+    issued = _run(store.issue())
+    wrap = X25519PrivateKey.generate()
+    shares = [f"/storage/emulated/0/folder-{index}" for index in range(9)]
+    assert store.register(issued, wrap, shares=shares)["outcome"] == "unknown"
+    assert store.link_rows() == []

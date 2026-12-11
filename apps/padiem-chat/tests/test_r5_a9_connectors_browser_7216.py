@@ -110,7 +110,12 @@ def test_connectors_nav_click_transitions_to_the_standalone_view(tmp_path) -> No
 
                 page.route("**/*", route)
                 page.goto(f"{base}/index.html", wait_until="load")
+                # #7787(d29786ce8): 앱 연결 단추는 프로필 메뉴 안에 있다. 게스트
+                # 메뉴를 먼저 열어 보이는 상태로 만든 뒤에야 눌 수 있다.
+                page.wait_for_selector("#profileGuestMenuButton", state="visible", timeout=15000)
+                page.click("#profileGuestMenuButton")
                 page.wait_for_selector("#connectorsNavButton", state="visible", timeout=15000)
+                assert page.get_attribute("#profileGuestMenuButton", "aria-expanded") == "true"
                 page.wait_for_timeout(600)
 
                 before = page.evaluate(
@@ -165,6 +170,9 @@ def test_connectors_nav_click_transitions_to_the_standalone_view(tmp_path) -> No
                 assert seen_api == ["/api/connectors/status"], seen_api
 
                 # 다시 클릭: 마운트 가드(그리드 1개 유지) + 열 때마다 상태 1회 재판정.
+                # 첫 클릭이 프로필 메뉴를 닫으므로 메뉴부터 다시 연다.
+                page.click("#profileGuestMenuButton")
+                page.wait_for_selector("#connectorsNavButton", state="visible", timeout=15000)
                 page.click("#connectorsNavButton")
                 page.wait_for_timeout(900)
                 repeat = page.evaluate(

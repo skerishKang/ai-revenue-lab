@@ -85,6 +85,8 @@
 }
 
 .a2ui-button {
+  display: inline-flex;
+  align-items: center;
   min-height: 36px;
   padding: 4px 14px;
   border: 1px solid var(--a2ui-control-edge);
@@ -92,6 +94,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 

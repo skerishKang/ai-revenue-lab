@@ -126,6 +126,14 @@ def test_web_server_gate_still_moves_old_screens_to_the_common_login():
           caught = await attempt(movedReply("//evil.example/phish"));
           assert.equal(caught.code, "email_login_moved");
           assert.equal(location.assigned, null, "a protocol-relative login_url must not be followed");
+          // A backslash right after the slash is read as a path separator by
+          // browsers, so it can leave the site just like "//" does.
+          caught = await attempt(movedReply("/\\evil.example/phish"));
+          assert.equal(caught.code, "email_login_moved");
+          assert.equal(location.assigned, null, "a backslash login_url must not be followed");
+          caught = await attempt(movedReply("/\\\\evil.example/phish"));
+          assert.equal(caught.code, "email_login_moved");
+          assert.equal(location.assigned, null, "a double-backslash login_url must not be followed");
           console.log(JSON.stringify({ ok: true }));
         })().catch((error) => { console.error(error); process.exit(1); });
         """

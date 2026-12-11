@@ -6,7 +6,14 @@ from typing import Any, Awaitable, Callable, Sequence
 
 from .contracts import Evidence
 from .tier_limits import ADMIN_LIMITS, MEMBER_LIMITS, TierLimits
-from .source_quality import INSTITUTION_NAMES, SourceQualityPolicy, has_primary_source, select_grounding_evidence
+from .source_quality import (
+    INSTITUTION_NAMES,
+    SourceQualityPolicy,
+    SourceTier,
+    assess_source_quality,
+    has_primary_source,
+    select_grounding_evidence,
+)
 from .web_runtime import (
     MAX_QUERY_CHARS,
     MAX_RESULTS,
@@ -91,14 +98,32 @@ def _is_institutional_numeric(query: str) -> bool:
 
 
 def _supplementary_official_query(query: str) -> str:
-    """The one supplementary search for a missing official source (#9672)."""
+    """The one supplementary search for a missing official source (#9672).
+
+    The providers take only a query string, so the domain restriction rides
+    in the query itself as ``site:`` operators over the matched institutions'
+    hosts. Without it the supplement returned the same blogs the first search
+    already had, and the official pages never reached the provider's top
+    results. A provider that ignores operators still cannot hurt: supplement
+    results are tier-checked before they may lead the evidence.
+    """
     folded = query.casefold()
     names: list[str] = []
+    hosts: list[str] = []
     for term, host in _INSTITUTION_TERMS:
+        if term not in folded:
+            continue
         name = INSTITUTION_NAMES.get(host)
-        if name and term in folded and name not in names:
+        if name and name not in names:
             names.append(name)
-    return " ".join([query, *names, "공식"]).strip()
+        if host not in hosts:
+            hosts.append(host)
+    parts = [query, *names]
+    if hosts:
+        parts.append(" OR ".join(f"site:{host}" for host in hosts))
+    if "공식" not in folded:
+        parts.append("공식")
+    return " ".join(parts).strip()
 
 
 class GroundingRuntimeError(RuntimeError):
@@ -487,6 +512,117 @@ def dedupe_evidence(
     return out
 
 
+def _merge_supplementary_evidence(
+    supplement_query: str,
+    evidence: list[Evidence],
+    extra: Sequence[Evidence],
+    *,
+    policy: GroundingPolicy,
+) -> list[Evidence]:
+    """Lead with official supplement hits, then the first-round evidence.
+
+    Supplement hits are assessed against the supplement query, not the
+    original one: an institution page rarely repeats the user's exact words
+    (a 국민연금 page does not say "4대보험"), so scoring it against the
+    original query rejected the very sources the supplement exists to find.
+    Primary-tier hits are accepted on tier alone because the supplement query
+    already restricted the search to official hosts; other hits still need
+    the normal relevance bar.
+    """
+    quality_policy = policy.source_quality_policy
+    primary: list[tuple[Evidence, float, float]] = []
+    rest: list[tuple[Evidence, float, float]] = []
+    seen: set[str] = set()
+    for item in extra:
+        if not isinstance(item, Evidence) or not isinstance(item.url, str):
+            continue
+        try:
+            key = normalize_public_url(item.url)
+        except ValueError:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        assessment = assess_source_quality(supplement_query, item, policy=quality_policy)
+        entry = (item, assessment.total_score, assessment.relevance_score)
+        if assessment.tier is SourceTier.PRIMARY:
+            primary.append(entry)
+        elif assessment.relevance_score >= quality_policy.min_relevance_score:
+            rest.append(entry)
+
+    def _order(entries: list[tuple[Evidence, float, float]]) -> list[Evidence]:
+        return [
+            item
+            for item, _total, _relevance in sorted(
+                entries,
+                key=lambda entry: (-entry[1], -entry[2], entry[0].url or "", entry[0].id),
+            )
+        ]
+
+    return dedupe_evidence(
+        [*_order(primary), *evidence, *_order(rest)],
+        limit=policy.max_simple_sources,
+        max_allowed=policy.max_simple_sources,
+    )
+
+
+async def supplement_official_evidence(
+    provider: WebProvider,
+    query: str,
+    evidence: Sequence[Evidence],
+    *,
+    policy: GroundingPolicy,
+    enabled: bool = True,
+) -> tuple[list[Evidence], bool]:
+    """The one #9672 supplementary search, shared by every grounding lane.
+
+    Returns the merged evidence and whether an official source is still
+    missing. The Chat automatic lane (``prepare_search_grounding``) used to
+    skip this entirely, so production Chat never searched for the institution
+    pages at all; both lanes now call this same helper. A lane with a
+    one-query-per-turn contract (B66's fixed-query boundary) passes
+    ``enabled=False``.
+    """
+    selected = list(evidence)
+    if not enabled or not _is_institutional_numeric(query) or has_primary_source(
+        selected, policy.source_quality_policy
+    ):
+        return selected, False
+    supplement_query = _supplementary_official_query(query)
+    try:
+        extra = await provider.search(
+            supplement_query, limit=policy.search_limit_per_query,
+        )
+    except WebRuntimeError:
+        extra = []
+    if extra:
+        selected = _merge_supplementary_evidence(
+            supplement_query, selected, extra, policy=policy,
+        )
+    return selected, not has_primary_source(selected, policy.source_quality_policy)
+
+
+def prepare_official_confirmation_context(
+    *,
+    policy: GroundingPolicy,
+    additional_system_context: str | None,
+    max_total_context_chars: int | None,
+) -> PreparedGrounding:
+    """Evidence-free context for an institutional-number question (#9672).
+
+    Raising ``no_evidence`` here made the Chat lane answer from memory with
+    bare figures and no source cards. The confirmation note goes to the model
+    instead, so it says the numbers could not be verified rather than
+    presenting them as settled.
+    """
+    project_context = additional_system_context.strip() if isinstance(additional_system_context, str) else ""
+    preamble = f"{policy.preamble.rstrip()}\n- {OFFICIAL_MISSING_NOTE}"
+    context = f"{project_context}\n\n{preamble}" if project_context else preamble
+    if max_total_context_chars is not None and len(context) > max_total_context_chars:
+        raise GroundingRuntimeError("context_budget_exceeded", "combined context exceeds product budget", 422)
+    return PreparedGrounding(context=context, evidence=())
+
+
 class GroundedResearchRuntime:
     def __init__(self, web_provider: WebProvider, *, policy: GroundingPolicy | None = None):
         self._web_provider = web_provider
@@ -527,24 +663,9 @@ class GroundedResearchRuntime:
         # #9672: an institutional-number question with no official source in
         # the first results gets exactly one supplementary search naming the
         # institution, inside the same per-query limit.
-        official_missing = False
-        if _is_institutional_numeric(query) and not has_primary_source(
-            evidence, self._policy.source_quality_policy
-        ):
-            try:
-                extra = await self._web_provider.search(
-                    _supplementary_official_query(query),
-                    limit=self._policy.search_limit_per_query,
-                )
-            except WebRuntimeError:
-                extra = []
-            if extra:
-                evidence = self._quality_select(
-                    query, [*evidence, *extra], limit=self._policy.max_simple_sources
-                )
-            official_missing = not has_primary_source(
-                evidence, self._policy.source_quality_policy
-            )
+        evidence, official_missing = await supplement_official_evidence(
+            self._web_provider, query, evidence, policy=self._policy,
+        )
         # Reuse research planning only when a single relevant result might
         # leave part of a multi-part question unanswered.
         if len(evidence) == 1 and planner is not None:
@@ -597,12 +718,26 @@ class GroundedResearchRuntime:
         max_total_context_chars: int,
         planner: PlannerCallback | None = None,
     ) -> GroundedSynthesisResult:
-        prepared = await self.prepare_search(
-            query,
-            additional_system_context=additional_system_context,
-            max_total_context_chars=max_total_context_chars,
-            planner=planner,
-        )
+        try:
+            prepared = await self.prepare_search(
+                query,
+                additional_system_context=additional_system_context,
+                max_total_context_chars=max_total_context_chars,
+                planner=planner,
+            )
+        except GroundingRuntimeError as exc:
+            # #9672: synthesis still runs for an institutional-number question
+            # with no usable evidence, but on the confirmation-note context
+            # instead of bare memory. The evidence-only prepare_search lane
+            # keeps failing closed with no_evidence: reporting success with
+            # zero sources is exactly what its callers must not do.
+            if exc.code != "no_evidence" or not _is_institutional_numeric(query):
+                raise
+            prepared = prepare_official_confirmation_context(
+                policy=self._policy,
+                additional_system_context=additional_system_context,
+                max_total_context_chars=max_total_context_chars,
+            )
         synthesis = await synthesizer(prepared.context)
         return GroundedSynthesisResult(synthesis=synthesis, prepared=prepared)
 

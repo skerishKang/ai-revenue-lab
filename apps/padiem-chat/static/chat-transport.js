@@ -358,6 +358,23 @@
       : wire;
   }
 
+  // #9655 stage 2: while the address carries ?a2ui=on (the same switch that
+  // lets this screen draw a2ui cards), declare card capability on the
+  // request so the server may add the mail-card guide to its context.
+  // Off: the payload object travels untouched, exactly as before.
+  function cardCapabilityEnabled() {
+    try {
+      return new URLSearchParams(window.location.search).get("a2ui") === "on";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function withCardCapability(payload) {
+    if (!payload || typeof payload !== "object" || !cardCapabilityEnabled()) return payload;
+    return { ...payload, a2ui_cards: true };
+  }
+
   // #2505: one attachment wire for both product lanes. A text document stays in
   // the JSON body; a binary original (PDF/DOCX/PPTX/XLSX) or an image travels as
   // the header+bytes frame the server decodes. Chat and Claw send the same
@@ -378,7 +395,7 @@
   }
 
   async function requestCompleted(payload, signal) {
-    const wire = withDeviceSelection(payload);
+    const wire = withDeviceSelection(withCardCapability(payload));
     const { body, contentType } = attachmentRequestBody(wire);
     const response = await fetch("/api/chat", {
       method: "POST",
@@ -595,7 +612,7 @@
     const liveReady = await clawLiveEventsAvailable(signal);
     // Reuse the existing owner-scoped PC chooser; no manual device ID input.
     // The selected id is only a hint: canonical Identity/Broker decide authority.
-    const wired = withDeviceSelection(payload);
+    const wired = withDeviceSelection(withCardCapability(payload));
     // #2505: an attached document uses the same wire as Chat, including the
     // binary frame for a PDF/DOCX/PPTX/XLSX original.
     const { body, contentType: requestContentType } = attachmentRequestBody(wired);
@@ -623,6 +640,9 @@
   }
 
   async function requestStreaming(payload, signal) {
+    // #9655 stage 2: declare card capability before both lanes split, so the
+    // orchestration attempt and the direct-stream fallback carry it alike.
+    payload = withCardCapability(payload);
     const wire = withDeviceSelection(payload);
     // The server-owned opt-in defaults off; the legacy custom path stays exact.
     const byokViaB14 = payload && payload.custom && window.PadiemCustomSelection?.viaEngine?.() === true;
