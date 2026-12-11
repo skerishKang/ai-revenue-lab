@@ -40,14 +40,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # CGI(Chat 전용 자체 실행기) 우선 배정: 온라인 대수를 세어 이 실행의 샤드를
+  # CGI로 보낼지 정한다. 실패해도 아래 잡은 호스트 실행기로 돈다.
+  # CGI 실행기에는 브라우저 의존성(Playwright Chromium 등) 설치가 필요할 수 있다.
+  browser-tests-runner:
+    name: Chat browser tests 실행기 고르기
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      labels: ${{ steps.pick.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 실행기 고르기
+        id: pick
+        continue-on-error: true
+        env:
+          USE_CGI_RUNNER: ${{ vars.USE_CGI_RUNNER || '0' }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
+          HOSTED_LABEL: ubuntu-24.04
+          HOSTED_AVG_SECONDS: "750"
+        run: node .github/scripts/ci_pick_runners.mjs
+
   browser-tests:
     name: chat browser tests ${{ matrix.shard }}/4${{ github.event_name == 'pull_request' && ' (observation)' || '' }}
+    needs: browser-tests-runner
     if: >-
       (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
       github.ref == 'refs/heads/main' ||
       (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '')
     continue-on-error: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.browser-tests-runner.outputs.labels || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     permissions:
       contents: read
