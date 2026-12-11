@@ -846,7 +846,7 @@ async def revoke_with_httpx(data):
                 raise ValueError('revoke_failed')
 
 
-async def create_worker_shared_login_flow(env, authority):
+async def create_worker_shared_login_flow(env, authority, canonical_session_lifetime_seconds=None):
     """No secrets or routes are loaded while the explicit switch is off."""
     from .worker_config import binding_value, resolve_secret_binding
     if str(binding_value(env, 'PADIEM_CHAT_SHARED_LOGIN_ENABLED') or '').strip().lower() != 'true':
@@ -872,7 +872,8 @@ async def create_worker_shared_login_flow(env, authority):
         client_id = str(binding_value(env, 'PADIEM_CHAT_SHARED_AUTH_CLIENT_ID') or 'b62').strip()
         public_base_url = binding_value(env, 'PADIEM_CHAT_PUBLIC_BASE_URL')
         verifier = WorkerJwksVerifier(audience=client_id)
-        auth = SharedChatAuth(verifier=verifier, authority=authority, legacy=current_user_id)
+        auth = SharedChatAuth(verifier=verifier, authority=authority, legacy=current_user_id,
+                              canonical_session_lifetime_seconds=canonical_session_lifetime_seconds)
 
         async def provision(request, user, access, tokens):
             from .b66_signup_notifications import deliver_after_signup
