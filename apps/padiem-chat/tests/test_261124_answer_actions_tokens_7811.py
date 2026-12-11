@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 
+from _support import theme_sheets as sheets
 from _support.calendar_palette import (
     answer_actions_rules,
     answer_actions_source,
@@ -73,10 +74,19 @@ def test_new_tokens_hold_the_pre_change_literals():
 
 
 def test_time_text_is_the_themed_exception():
-    """시각 토큰만 테마별 재칠을 허용한다 — 루트 리터럴은 유지된다."""
+    """시각 토큰만 테마별 재칠을 허용한다 — 루트 리터럴과 테마별 값이 고정된다."""
     found, overridden = token_values()
     assert found.get("--answer-actions-time-text") == "#7b8792"
     assert "--answer-actions-time-text" in overridden
+    expected = {
+        "light": "var(--standalone-subtle-text)",
+        "dark": "var(--muted)",
+        "padiem-home": "var(--standalone-subtle-text)",
+        "padiem-glass": "var(--standalone-subtle-text)",
+        "cinematic": None,
+    }
+    for theme, value in expected.items():
+        assert sheets.token_value(theme, "--answer-actions-time-text") == value, theme
 
 
 def test_reused_token_is_defined_in_root_and_not_theme_overridden():

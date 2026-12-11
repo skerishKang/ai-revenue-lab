@@ -238,7 +238,9 @@ def test_bright_theme_chat_state_regression():
     }
     for theme, fade in bright_fade.items():
         assert sheets.token_value(theme, "--rich-composer-fade") == fade, theme
-        assert sheets.token_value(theme, "--rich-composer-note") == "var(--muted)", theme
+        # #9555 readability: bright note ink strengthened for AA (painted
+        # contrast pinned by test_9555_readability_contrast_browser.py).
+        assert sheets.token_value(theme, "--rich-composer-note") == "var(--standalone-subtle-text)", theme
     chat = '.app-shell[data-state="chat"]'
     wrap = sheets.rules_with_selector("padiem-rich.css", f"{chat} .composer-wrap")
     assert any(sheets.decl_map(rule).get("background") == "var(--rich-composer-fade)" for rule in wrap)
