@@ -297,6 +297,42 @@ _DRAFTING_CUES = (
     "compose",
 )
 
+# #9672: a writing target and a writing request in the same sentence decide a
+# drafting request, words in between ("좀", "하나", "짧게") notwithstanding.
+# Enumerating every fuller phrase ("감사 인사 메일 좀 써줘") as its own cue
+# missed the natural phrasings, so a freshness word in the same sentence
+# forced a search the draft never needed.
+_WRITING_OBJECTS = (
+    "메일",
+    "이메일",
+    "문자",
+    "편지",
+    "카드",
+    "인사",
+    "인사말",
+    "공지",
+    "안내문",
+    "축사",
+)
+_WRITING_VERBS = (
+    "써",
+    "써줘",
+    "써 줘",
+    "작성",
+    "초안",
+    "다듬어",
+)
+# A fact word in the same request keeps the pair rule out of the way: the
+# request is judged by the existing branches below, as before.
+_WRITING_FACT_WORDS = (
+    "뉴스",
+    "알려줘",
+    "찾아줘",
+    "검색",
+    "최신",
+    "얼마",
+)
+
 _STABLE_CONCEPT_CUES = (
     "무슨 뜻",
     "뜻이 뭐",
@@ -517,10 +553,24 @@ def _is_plan_or_daily_request(normalized: str) -> bool:
     )
 
 
+def _has_writing_pair(normalized: str) -> bool:
+    """A writing target and a writing request sharing one sentence (#9672)."""
+    compact = _compact(normalized)
+    if _contains_any(compact, _WRITING_FACT_WORDS):
+        return False
+    return any(
+        _contains_any(sentence, _WRITING_OBJECTS)
+        and _contains_any(sentence, _WRITING_VERBS)
+        for sentence in re.split(r"[.!?\n]+", compact)
+    )
+
+
 def _has_drafting_cue(normalized: str) -> bool:
     compact = _compact(normalized)
-    return _contains_any(compact, _DRAFTING_CUES) or _contains_any(
-        compact, _CREATIVE_CUES
+    return (
+        _contains_any(compact, _DRAFTING_CUES)
+        or _contains_any(compact, _CREATIVE_CUES)
+        or _has_writing_pair(compact)
     )
 
 
@@ -695,6 +745,9 @@ _INFORMATION_REQUEST = _Cues(_INFORMATION_REQUEST, "stem")
 _TRANSFORMATION_CUES = _Cues(_TRANSFORMATION_CUES, "stem")
 _CREATIVE_CUES = _Cues(_CREATIVE_CUES, "stem")
 _DRAFTING_CUES = _Cues(_DRAFTING_CUES, "stem")
+_WRITING_OBJECTS = _Cues(_WRITING_OBJECTS, "noun")
+_WRITING_VERBS = _Cues(_WRITING_VERBS, "stem")
+_WRITING_FACT_WORDS = _Cues(_WRITING_FACT_WORDS, "stem")
 _STABLE_CONCEPT_CUES = _Cues(_STABLE_CONCEPT_CUES, "stem")
 _EXTERNAL_FACT_NOUNS = _Cues(_EXTERNAL_FACT_NOUNS, "noun")
 _EXTERNAL_FACT_PHRASES = _Cues(_EXTERNAL_FACT_PHRASES, "stem")

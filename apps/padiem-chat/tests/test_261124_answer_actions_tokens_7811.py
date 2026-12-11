@@ -2,15 +2,21 @@
 
 The 11 colour declarations in ``answer-actions.css`` paint the same accent
 values in all five themes. One declaration reuses an existing root-only token;
-nine new ``--answer-actions-*`` tokens live only in ``:root`` of
+eight new ``--answer-actions-*`` tokens live only in ``:root`` of
 ``padiem-tokens.css``. This pins each declared value and the exact token the
 sheet must read, so a theme override or a stray literal cannot repaint them.
+
+``--answer-actions-time-text`` is the one exception (#9555 readability): a
+single root gray cannot clear AA on both the light panels and the dark ones,
+so the four named themes repaint it from existing per-theme tokens. Its
+painted contrast is pinned by ``test_9555_readability_contrast_browser.py``.
 """
 
 from __future__ import annotations
 
 import re
 
+from _support import theme_sheets as sheets
 from _support.calendar_palette import (
     answer_actions_rules,
     answer_actions_source,
@@ -21,7 +27,6 @@ from _support.calendar_palette import (
 NEW_TOKENS = {
     "--answer-actions-avatar-wash": "rgba(101, 87, 232, 0.12)",
     "--answer-actions-avatar-edge": "rgba(101, 87, 232, 0.28)",
-    "--answer-actions-time-text": "#7b8792",
     "--answer-actions-edge": "rgba(101, 87, 232, 0.22)",
     "--answer-actions-bg": "rgba(255, 255, 255, 0.55)",
     "--answer-actions-text": "#4c3fd1",
@@ -66,6 +71,22 @@ def test_new_tokens_hold_the_pre_change_literals():
     for name, expected in NEW_TOKENS.items():
         assert found.get(name) == expected, f"{name} = {found.get(name)}"
     assert not (set(NEW_TOKENS) & overridden), "a theme repaints an answer-actions token"
+
+
+def test_time_text_is_the_themed_exception():
+    """시각 토큰만 테마별 재칠을 허용한다 — 루트 리터럴과 테마별 값이 고정된다."""
+    found, overridden = token_values()
+    assert found.get("--answer-actions-time-text") == "#7b8792"
+    assert "--answer-actions-time-text" in overridden
+    expected = {
+        "light": "var(--standalone-subtle-text)",
+        "dark": "var(--muted)",
+        "padiem-home": "var(--standalone-subtle-text)",
+        "padiem-glass": "var(--standalone-subtle-text)",
+        "cinematic": None,
+    }
+    for theme, value in expected.items():
+        assert sheets.token_value(theme, "--answer-actions-time-text") == value, theme
 
 
 def test_reused_token_is_defined_in_root_and_not_theme_overridden():

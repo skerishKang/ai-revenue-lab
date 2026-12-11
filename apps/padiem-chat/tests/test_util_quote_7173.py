@@ -278,7 +278,11 @@ const windowObj = {
   PadiemAnswerCopy: { copyText: (value) => { copies.push(value); return Promise.resolve(true); } },
 };
 class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ""; } }
-const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, CustomEvent: windowObj.CustomEvent, Blob: FakeBlob, URL: { createObjectURL: (blob) => { downloads.push(blob); return "blob:fake-1"; }, revokeObjectURL: () => {} } };
+const intervals = new Map();
+let nextIntervalId = 1;
+function tickIntervals(count) { for (let i = 0; i < count; i += 1) { Array.from(intervals.values()).forEach((entry) => entry.fn()); } }
+function countOccurrences(haystack, needle) { return haystack.split(needle).length - 1; }
+const sandbox = { document: document, window: windowObj, console: console, setTimeout: () => 0, clearTimeout: () => {}, setInterval: (fn, ms) => { const id = nextIntervalId; nextIntervalId += 1; intervals.set(id, { fn: fn, ms: ms }); return id; }, clearInterval: (id) => { intervals.delete(id); }, CustomEvent: windowObj.CustomEvent, Blob: FakeBlob, URL: { createObjectURL: (blob) => { downloads.push(blob); return "blob:fake-1"; }, revokeObjectURL: () => {} } };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(markdownSource, sandbox, { filename: "util-tools-markdown.js" });
@@ -302,6 +306,90 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
     authState = { authenticated: true };
     listeners["padiem:auth-state"]();
     check("auth_event_remounts_form", Boolean(find(host, ".util-form")) && !find(host, ".util-gate"));
+    console.log(JSON.stringify(result));
+    return;
+  }
+
+  if (scenario.waitJourney) {
+    const host = El("div"); host.className = "util-tool-body";
+    check("wait_mount", api.mount(host) === true);
+    const form = find(host, ".util-form");
+    find(host, "#utilQuoteField-content").value = "A상사에서 10박스 견적 요청";
+    form.listeners.submit({ preventDefault() {} });
+    await tick(); await tick();
+    const workBtn = find(host, "[data-util-work-start]");
+    check("wait_work_present", Boolean(workBtn) && workBtn.disabled === false);
+    const waitElNow = () => find(host, "#utilQuoteWorkWait");
+    workBtn.click();
+    await tick(); await tick();
+    check("wait_timer_started", intervals.size === 1);
+    check("wait_hidden_before_first_tick", Boolean(waitElNow()) && waitElNow().hidden === true);
+    const longCopy = "PC에서 작업 중입니다. 오래 걸리면 실행 이력에서 결과를 확인할 수 있습니다.";
+    tickIntervals(3);
+    check("wait_elapsed_grows", Boolean(waitElNow()) && waitElNow().textContent === "3초 경과" && waitElNow().hidden === false);
+    check("wait_no_long_guidance_before_threshold", countOccurrences(text(host), longCopy) === 0);
+    tickIntervals(17);
+    check("wait_elapsed_at_threshold", Boolean(waitElNow()) && waitElNow().textContent === "20초 경과");
+    check("wait_long_guidance_once_at_threshold", countOccurrences(text(host), longCopy) === 1);
+    tickIntervals(5);
+    check("wait_elapsed_keeps_growing", Boolean(waitElNow()) && waitElNow().textContent === "25초 경과");
+    check("wait_long_guidance_still_once", countOccurrences(text(host), longCopy) === 1);
+    check("wait_status_still_busy", Boolean(find(host, "#utilQuoteStatus")) && find(host, "#utilQuoteStatus").hidden === false);
+    const waitMode = scenario.waitJourney.mode || "success";
+    if (waitMode === "authLoss") {
+      authState = { authenticated: false };
+      listeners["padiem:auth-state"]();
+      check("wait_timer_stopped_on_auth_loss", intervals.size === 0);
+      check("wait_auth_loss_shows_gate", Boolean(find(host, ".util-gate")));
+      pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+      pendingResolve = null;
+      await tick(); await tick();
+      tickIntervals(3);
+      const freshWait = find(host, "#utilQuoteWorkWait");
+      check("wait_stale_completion_no_repaint", Boolean(find(host, ".util-gate")) && !find(host, "[data-util-work-approve]"));
+      check("wait_stale_timer_stays_stopped", intervals.size === 0 && (!freshWait || (freshWait.hidden === true && String(freshWait.textContent || "") === "")));
+      result.text = text(host);
+      console.log(JSON.stringify(result));
+      return;
+    }
+    if (waitMode === "navigateAway") {
+      if (listeners["padiem:util-route"]) listeners["padiem:util-route"]({ type: "padiem:util-route", detail: { screen: "list" } });
+      check("wait_timer_stopped_on_navigation", intervals.size === 0);
+      const host2 = El("div"); host2.className = "util-tool-body";
+      check("wait_navigation_mounts_fresh", api.mount(host2) === true && Boolean(find(host2, ".util-form")));
+      pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+      pendingResolve = null;
+      await tick(); await tick();
+      tickIntervals(3);
+      check("wait_navigation_stale_no_repaint", !find(host2, "[data-util-work-approve]") && intervals.size === 0);
+      const freshWait2 = find(host2, "#utilQuoteWorkWait");
+      check("wait_navigation_fresh_wait_hidden", Boolean(freshWait2) && freshWait2.hidden === true && String(freshWait2.textContent || "") === "");
+      result.text = text(host2);
+      console.log(JSON.stringify(result));
+      return;
+    }
+    if (waitMode === "fail") {
+      pendingResolve({ ok: false, status: 403, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: false, error: { code: "canonical_b54_session_unavailable", message: "" } }) });
+      pendingResolve = null;
+      await tick(); await tick();
+      check("wait_timer_stopped_after_failure", intervals.size === 0);
+      check("wait_cleared_after_failure", Boolean(waitElNow()) && waitElNow().hidden === true && String(waitElNow().textContent || "") === "");
+      check("wait_failure_shows_permission_copy", /권한을 확인할 수 없습니다/.test(text(host)));
+      tickIntervals(3);
+      check("wait_failure_timer_stays_stopped", intervals.size === 0 && Boolean(waitElNow()) && waitElNow().hidden === true);
+      result.text = text(host);
+      console.log(JSON.stringify(result));
+      return;
+    }
+    pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_done1", channel: "email", action: "order_draft", title: "실행 결과", result_text: "실행 결과 본문", status: "succeeded" } }) });
+    pendingResolve = null;
+    await tick(); await tick();
+    check("wait_timer_stopped_after_success", intervals.size === 0);
+    check("wait_cleared_after_success", Boolean(waitElNow()) && waitElNow().hidden === true && String(waitElNow().textContent || "") === "");
+    check("wait_result_rendered", text(host).indexOf("실행 결과") >= 0);
+    tickIntervals(3);
+    check("wait_timer_stays_stopped_after_success", intervals.size === 0 && Boolean(waitElNow()) && waitElNow().hidden === true && countOccurrences(text(host), longCopy) === 0);
+    result.text = text(host);
     console.log(JSON.stringify(result));
     return;
   }
@@ -805,3 +893,62 @@ def test_behaviour_async_approval_decision_cannot_outlive_auth_loss() -> None:
                             "approval_stale_decision_no_repaint",
                             "approval_stale_decision_no_extra_post",
                             "approval_relogin_fresh_form_no_stale_controls"))
+
+
+# #9663 follow-up: while util work runs, the screen clock shows elapsed
+# seconds and, once, the long-wait guidance; the ticker is a screen timer
+# only (no polling, no automatic replay) and stops on completion, failure,
+# auth loss and navigation away.
+
+def test_work_wait_copy_declared_for_both_languages() -> None:
+    assert '"{seconds}초 경과"' in QUOTE_JS
+    assert "PC에서 작업 중입니다. 오래 걸리면 실행 이력에서 결과를 확인할 수 있습니다." in QUOTE_JS
+    assert '"{seconds}s elapsed"' in QUOTE_JS
+    assert "The work is running on your PC. If it takes a while, you can check the result in run history." in QUOTE_JS
+    assert "WORK_LONG_WAIT_SECONDS" in QUOTE_JS
+
+
+def test_behaviour_work_wait_elapsed_grows_long_guidance_once_and_timer_stops_on_success() -> None:
+    result = _run_harness({"waitJourney": {},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("wait_mount", "wait_work_present", "wait_timer_started",
+                            "wait_hidden_before_first_tick", "wait_elapsed_grows",
+                            "wait_no_long_guidance_before_threshold",
+                            "wait_elapsed_at_threshold", "wait_long_guidance_once_at_threshold",
+                            "wait_elapsed_keeps_growing", "wait_long_guidance_still_once",
+                            "wait_status_still_busy", "wait_timer_stopped_after_success",
+                            "wait_cleared_after_success", "wait_result_rendered",
+                            "wait_timer_stays_stopped_after_success"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_work_wait_timer_stops_on_failure() -> None:
+    result = _run_harness({"waitJourney": {"mode": "fail"},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("wait_timer_started", "wait_elapsed_grows",
+                            "wait_long_guidance_once_at_threshold",
+                            "wait_timer_stopped_after_failure", "wait_cleared_after_failure",
+                            "wait_failure_shows_permission_copy",
+                            "wait_failure_timer_stays_stopped"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_work_wait_timer_stops_on_auth_loss_and_stale_completion_is_inert() -> None:
+    result = _run_harness({"waitJourney": {"mode": "authLoss"},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("wait_timer_started", "wait_elapsed_grows",
+                            "wait_timer_stopped_on_auth_loss", "wait_auth_loss_shows_gate",
+                            "wait_stale_completion_no_repaint",
+                            "wait_stale_timer_stays_stopped"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_work_wait_timer_stops_on_navigation() -> None:
+    result = _run_harness({"waitJourney": {"mode": "navigateAway"},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("wait_timer_started", "wait_elapsed_grows",
+                            "wait_timer_stopped_on_navigation",
+                            "wait_navigation_mounts_fresh",
+                            "wait_navigation_stale_no_repaint",
+                            "wait_navigation_fresh_wait_hidden"))
+    _assert_journey_authority(result, execute_posts=1)

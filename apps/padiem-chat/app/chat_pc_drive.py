@@ -1602,6 +1602,14 @@ async def _execute_chat_pc_files_lane(
             wait_seconds=result_wait_seconds,
         )
     except B62OrchestrationError as exc:
+        if exc.code == "pc_phone_unsupported":
+            # #9758: the phone answered first with its own refusal; the turn
+            # answers with that sentence, not with a PC failure card.
+            await _append_lane_notice(
+                request, store, uid=uid, run_id=lane_run_id,
+                content="휴대폰은 이 작업을 지원하지 않습니다.", status="failed",
+            )
+            return "휴대폰은 이 작업을 지원하지 않습니다.", staged_conversation_id
         if exc.code in PC_PATH_SCOPE_REFUSALS:
             # #7841: the place asked for is outside the owner's granted folders.
             # Nothing is widened and nothing failed: the turn answers with what

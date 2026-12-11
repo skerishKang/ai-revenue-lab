@@ -187,8 +187,9 @@
     document.querySelectorAll("[data-padiem-tooltip][data-locale-title]").forEach((element) => {
       const key = element.dataset.localeTitle;
       if (!key) return;
-      element.setAttribute("data-padiem-tooltip", text(key, lang));
-      element.removeAttribute("title");
+      const value = text(key, lang);
+      element.setAttribute("data-padiem-tooltip", value);
+      if (element.dataset.localeAriaLabel) element.setAttribute("title", value);
     });
     setCombinedHeading(lang);
     const input = document.getElementById("messageInput");
