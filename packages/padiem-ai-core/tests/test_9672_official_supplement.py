@@ -69,6 +69,29 @@ async def test_institutional_question_without_official_source_is_marked_once():
     assert prepared.context.count(OFFICIAL_MISSING_NOTE) == 1
 
 
+async def test_four_insurances_question_names_all_three_institutions_once():
+    provider = FakeProvider([BLOG], [OFFICIAL])
+
+    await _prepare(provider, "4대보험 요율 표로 정리해줘")
+
+    assert len(provider.queries) == 2
+    supplement = provider.queries[1]
+    for name in ("국민연금공단", "국민건강보험공단", "근로복지공단"):
+        assert name in supplement
+    assert supplement.count("공식") == 1
+
+
+async def test_institutional_question_without_a_named_institution_says_official_once():
+    income_blog = _evidence("blog.example.net", 4, "올해 기준 중위소득 정리", "기준 중위소득 안내 글입니다.")
+    provider = FakeProvider([income_blog], [income_blog])
+
+    await _prepare(provider, "올해 기준 중위소득 알려줘")
+
+    assert len(provider.queries) == 2
+    assert provider.queries[1].count("공식") == 1
+    assert provider.queries[1].endswith("공식")
+
+
 async def test_non_institutional_question_gets_no_supplementary_search():
     weather_blog = _evidence("blog.example.net", 3, "오늘 날씨 안내", "오늘 날씨 정리 글입니다.")
     provider = FakeProvider([weather_blog])

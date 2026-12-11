@@ -55,6 +55,7 @@ _INSTITUTIONAL_NUMERIC_CUES = (
     "최저임금",
     "최저시급",
     "기준금리",
+    "중위소득",
     "부담률",
     "국민연금",
     "건강보험",
@@ -63,6 +64,13 @@ _INSTITUTIONAL_NUMERIC_CUES = (
 )
 # Query word -> host in DEFAULT_AUTHORITATIVE_DOMAINS (source_quality).
 _INSTITUTION_TERMS = (
+    # #9672: one word can name several institutions (the four insurances).
+    ("4대보험", "nps.or.kr"),
+    ("4대보험", "nhis.or.kr"),
+    ("4대보험", "comwel.or.kr"),
+    ("4대 보험", "nps.or.kr"),
+    ("4대 보험", "nhis.or.kr"),
+    ("4대 보험", "comwel.or.kr"),
     ("국민연금", "nps.or.kr"),
     ("연금", "nps.or.kr"),
     ("건강보험", "nhis.or.kr"),
@@ -86,8 +94,7 @@ def _supplementary_official_query(query: str) -> str:
         name = INSTITUTION_NAMES.get(host)
         if name and term in folded and name not in names:
             names.append(name)
-    suffix = " ".join(names) if names else "공식"
-    return f"{query} {suffix} 공식".strip()
+    return " ".join([query, *names, "공식"]).strip()
 
 
 class GroundingRuntimeError(RuntimeError):
