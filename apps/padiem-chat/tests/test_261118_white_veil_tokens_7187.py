@@ -183,7 +183,7 @@ CHANGED = {
     ],
     "padiem-rich.css": [
         ("background", "rgba(255, 255, 255, .05)", "var(--surface-veil-faint)"),
-        ("background", "rgba(255, 255, 255, .05)", "var(--surface-veil-faint)"),
+        # #9672: 표 머리 배경은 화면 밝기를 따르는 var(--bg)로 옮겼다.
         ("background", "rgba(255, 255, 255, .06) !important", "var(--surface-veil-soft) !important"),
         ("border-color", "rgba(255, 255, 255, .22)", "var(--line-veil-faint)"),
         ("background", "rgba(255, 255, 255, .035)", "var(--surface-veil-ghost)"),
@@ -388,8 +388,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     first-use 1선언은 #7811 C3(bright-readability)에서 --composer-home-edge를 읽게 되며 빠졌다.
     workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.
     설정 시트의 .34 mist 테두리 1선언은 7811 C6에서 칠하지 못하던 줄로 지워지며 빠졌다.
+    #9672에서 표 머리 베일 1선언이 --bg로 옮기며 빠졌다.
     C3에서 결과 카드와 문서·응답을 분리해 두 그룹이 같은 inset 값을 읽는다.)"""
-    assert sum(len(items) for items in CHANGED.values()) == 85
+    assert sum(len(items) for items in CHANGED.values()) == 84
     ghost = sum(
         1
         for items in CHANGED.values()
