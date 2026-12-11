@@ -14,7 +14,7 @@
 .ops-table-sheet-list dt{font-size:10px;color:var(--ops-muted);margin-top:8px}
 .ops-table-sheet-list dd{margin:2px 0 0;font-size:12px;color:var(--ops-text);overflow-wrap:anywhere}
 @media (max-width:640px){
-  table[data-admin-mobile-table]{table-layout:fixed;width:100%}
+  table[data-admin-mobile-table]{table-layout:fixed;width:100%;min-width:0}
   table[data-admin-mobile-table] th{white-space:normal}
   table[data-admin-mobile-table] th.col-opt,table[data-admin-mobile-table] td.col-opt{display:none}
   table[data-admin-mobile-table] .col-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
