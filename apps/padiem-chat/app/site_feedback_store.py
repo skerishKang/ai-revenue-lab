@@ -175,7 +175,7 @@ class D1SiteFeedbackStore:
         await self._cleanup_rate(now)
         return record
 
-    async def list_entries(self, *, site=None, sites=None, status='all', cursor=None):
+    def _scope_predicates(self, site, sites, status):
         predicates, values = [], []
         if site is not None:
             predicates.append('site=?')
@@ -191,10 +191,26 @@ class D1SiteFeedbackStore:
         if status != 'all':
             predicates.append('status=?')
             values.append(status)
+        return predicates, values
+
+    async def list_entries(self, *, site=None, sites=None, status='all', cursor=None,
+                           page_limit=None, offset=0):
+        if page_limit is not None and cursor:
+            raise ValueError('feedback_invalid_request')
+        predicates, values = self._scope_predicates(site, sites, status)
         if cursor:
             predicates.append('(created_at,id) < (SELECT created_at,id FROM site_feedback WHERE id=?)')
             values.append(cursor)
         where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        if page_limit is not None:
+            rows = await self._rows('SELECT ' + _COLUMNS + ' FROM site_feedback' + where
+                                    + ' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?',
+                                    *values, page_limit, offset)
+            try:
+                records = [SiteFeedbackRecord.from_row(row) for row in rows]
+            except Exception:
+                raise FeedbackUnavailable() from None
+            return records, None
         rows = await self._rows('SELECT ' + _COLUMNS + ' FROM site_feedback' + where
                                 + ' ORDER BY created_at DESC,id DESC LIMIT ?',
                                 *values, PAGE_SIZE + 1)
@@ -203,6 +219,12 @@ class D1SiteFeedbackStore:
         except Exception:
             raise FeedbackUnavailable() from None
         return records, records[-1].id if len(rows) > PAGE_SIZE else None
+
+    async def count_entries(self, *, site=None, sites=None, status='all'):
+        predicates, values = self._scope_predicates(site, sites, status)
+        where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        rows = await self._rows('SELECT count(*) AS n FROM site_feedback' + where, *values)
+        return int(rows[0]['n'])
 
     async def get_record(self, feedback_id):
         if not SITE_FEEDBACK_ID.fullmatch(feedback_id):

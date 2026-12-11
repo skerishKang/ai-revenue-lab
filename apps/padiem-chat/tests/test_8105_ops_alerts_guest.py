@@ -61,7 +61,7 @@ def test_a_guest_on_admin_never_calls_the_alert_api():
                       wait_until='domcontentloaded', timeout=30000)
             page.wait_for_selector('#gatePanel:not([hidden])', timeout=15000)
             page.wait_for_timeout(1200)
-            page.evaluate("() => { document.getElementById('opsAlertReload').click();"
+            page.evaluate("() => { document.getElementById('refreshBtn').click();"
                           " document.getElementById('opsAlertDispatch').click(); }")
             page.wait_for_timeout(800)
             ctx.close()
