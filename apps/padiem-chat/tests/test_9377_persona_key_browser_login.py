@@ -352,3 +352,42 @@ def test_storage_state_failure_does_not_overwrite_existing_output(site, tmp_path
     assert BAD not in capsys.readouterr().out
     assert tool.main(["--key-file", str(key_file), "--origin", origin, "--out", str(key_file)]) == 64
     assert key_file.read_text() == BAD
+
+
+class BookAIDriver:
+    """#9374: 북AI 의 모양 — 세션 확인은 /auth/session, 키 세션만 persona_key_id 를 알려 준다."""
+
+    def __init__(self, *, central=False):
+        self.session = {"authenticated": True, "account_id": "sub_central_fixture"} if central else None
+        self.posts = []
+
+    def open(self, url):
+        pass
+
+    def fetch(self, method, path, body=None):
+        if (method, path) == ("GET", "/auth/session"):
+            return 200, self.session or {"authenticated": False, "account_id": None}
+        assert (method, path) == ("POST", "/api/auth/persona-key"), (method, path)
+        self.posts.append(body)
+        if body != {"key": KEY_A}:
+            return 401, {"error": {"code": "persona_key_invalid"}}
+        self.session = {"authenticated": True, "account_id": "sub_persona_fixture", "persona_key_id": ID_A}
+        return 200, {"ok": True}
+
+    def close(self):
+        pass
+
+
+def test_bookai_site_logs_in_then_is_already_logged_in_and_stops_on_another_login(tmp_path):
+    assert tool.SITES["bookai"]["status_path"] == "/auth/session"
+    key_file = tmp_path / "k.key"
+    key_file.write_text(KEY_A + "\n")
+    (tmp_path / "k.key.id").write_text(ID_A + "\n")
+    args = dict(key=KEY_A, key_file=str(key_file), origin="https://bookai.example.test",
+                site=tool.SITES["bookai"])
+    driver = BookAIDriver()
+    assert tool.login(driver, **args) == tool.LOGGED_IN
+    assert tool.login(driver, **args) == tool.ALREADY and driver.posts == [{"key": KEY_A}]
+    central = BookAIDriver(central=True)
+    assert tool.login(central, **args) == tool.OTHER_ACCOUNT and central.posts == []
+    assert tool.login(BookAIDriver(), **{**args, "key": BAD}) == tool.REFUSED

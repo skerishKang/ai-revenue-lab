@@ -439,7 +439,9 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
     const canonicalWrites = String(env.COM2_CANONICAL || "off").trim().toLowerCase() === "writes";
     // App AI needs time for a completed model response; records stay on COM2.
     const appsAI = request.method === "POST" && url.pathname === "/api/apps/ai";
-    const bookAIRecords = url.pathname === "/api/bookai/records";
+    // #9374: the BookAI key-login checks carry a persona key, so they stay on COM2 exactly like
+    // records: a refused connection answers 503 and never reaches the old Cloudflare backup.
+    const bookAIRecords = url.pathname === "/api/bookai/records" || url.pathname.startsWith("/api/bookai/persona-key/");
     const accountDelete = request.method === "POST" && new Set([
       "/api/account/delete", "/api/account/shared-delete", "/api/bookai/account/shared-delete",
     ]).has(url.pathname);

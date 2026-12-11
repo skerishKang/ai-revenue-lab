@@ -47,3 +47,6 @@ python apps/padiem-chat/tools/persona_key_browser_login.py --key-file <키 파�
 
 ## 다른 사이트
 사이트별 차이는 `SITES` 의 한 줄(키 로그인 경로, 상태 경로, 키 식별자 필드)이다. 같은 경로·응답 모양(#9374 규격)을 따르는 사이트는 한 줄을 더해 `--site <이름>` 으로 쓴다.
+
+## 북AI (#9374)
+같은 키 파일로 북AI 도 로그인한다: `--site bookai --site-url https://bookai.padiem.net`. 북AI 는 같은 로그인 경로(`POST /api/auth/persona-key`)를 열고, 세션 확인(`GET /auth/session`)이 키 세션일 때만 `persona_key_id` 를 알려 준다. 키 한 개로 Chat 과 북AI 가 모두 열리며(AI 고객 한 명 = 키 하나), 키를 끊으면 두 곳의 세션이 모두 끊긴다. 키 발급·목록·끊기는 Chat 관리자 경로(`/api/admin/persona-keys`)와 `persona_key_issue.py` 를 그대로 쓴다.
