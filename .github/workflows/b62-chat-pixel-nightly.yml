@@ -31,6 +31,8 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash .github/scripts/playwright_apt_disable_microsoft_prod.sh
       - name: Install pixel tool dependencies
         run: |
           set -euo pipefail

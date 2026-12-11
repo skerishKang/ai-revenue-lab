@@ -15,6 +15,7 @@ on:
       - "apps/padiem-chat/static/**"
       - ".github/workflows/b62-pr-preview.yml"
       - ".github/scripts/b62_pr_preview_glass_qa.py"
+      - ".github/scripts/playwright_apt_disable_microsoft_prod.sh"
 
 permissions:
   contents: read
@@ -169,6 +170,8 @@ jobs:
           # the binary is identical, so this lane does not need its own copy.
           key: b62-playwright-1.55.0-${{ runner.os }}-${{ runner.arch }}
 
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash .github/scripts/playwright_apt_disable_microsoft_prod.sh
       - name: Install Chromium system libraries
         run: python -m playwright install-deps chromium
 
