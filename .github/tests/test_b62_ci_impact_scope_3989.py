@@ -624,8 +624,97 @@ class B62ScopeTests(unittest.TestCase):
                 self.assertTrue(module.chat_source_changed([file(path)]))
                 self.assertEqual(module.impact_scope([file(path)]), module.FULL)
                 self.assertEqual(workflow.count(f'      - "{path}"'), 1)
+        # Any other control-plane source is imported by Chat too; only its
+        # tests and docs carry no Chat runtime surface.
+        self.assertTrue(module.chat_source_changed([
+            file("packages/padiem-control-plane/padiem_control_plane/contracts.py")]))
         self.assertFalse(module.chat_source_changed([
-            file("packages/padiem-control-plane/unrelated.py")]))
+            file("packages/padiem-control-plane/tests/test_contracts.py")]))
+        self.assertFalse(module.chat_source_changed([
+            file("packages/padiem-control-plane/README.md")]))
+
+    def test_chat_used_package_sources_trigger_the_chat_suite(self):
+        # Paths apps/padiem-chat/pyproject.toml depends on by file path and
+        # app code imports/loads: control-plane, auth-verify, the Engine
+        # client and the kagent adapter. Packages Chat never imports
+        # (conversation-ui, embedded-runtime) stay out.
+        for path in (
+            "packages/padiem-control-plane/padiem_control_plane/contracts.py",
+            "packages/padiem-auth-verify/verify.py",
+            "apps/padiem-ai-engine/clients/python/padiem_ai_engine_client/client.py",
+            "apps/korean-ai-code-agent/src/kagent/claw_automation.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(module.chat_source_changed([file(path)]), path)
+        for path in (
+            "packages/padiem-auth-verify/README.md",
+            "packages/padiem-auth-verify/tests/test_verify.py",
+            "packages/padiem-conversation-ui/composer-core.js",
+            "packages/padiem-embedded-runtime/padiem_embedded_runtime/approval_presentation.py",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(module.chat_source_changed([file(path)]), path)
+
+    def _run_main_with_files(self, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output.txt"
+            event = fake_event()
+            event["pull_request"]["changed_files"] = len(files)
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}, clear=False), \
+                    patch.object(module, "_load_event_files",
+                                 return_value=(event, "pull_request", files)):
+                module.main()
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_used_core_module_change_selects_chat_full_and_focused_core(self):
+        # #9741 shape: dispatch_preinstruction is inside the B62 closure, so
+        # a one-file Core change is a Chat change (full suite) and still
+        # selects the Core tests covering the affected modules.
+        values = self._run_main_with_files([
+            file("packages/padiem-ai-core/padiem_ai_core/dispatch_preinstruction.py")])
+        self.assertEqual(values["scope"], "full")
+        self.assertEqual(values["chat_source_changed"], "true")
+        self.assertIn("dispatch_preinstruction", values["core_modules"].split())
+        self.assertIn("test_dispatch_preinstruction_4465.py",
+                      values["core_tests"].split())
+
+    def test_used_core_module_mixed_with_chat_tests_selects_both(self):
+        values = self._run_main_with_files([
+            file("packages/padiem-ai-core/padiem_ai_core/dispatch_preinstruction.py"),
+            file("packages/padiem-ai-core/padiem_ai_core/grounding_runtime.py"),
+            file("apps/padiem-chat/tests/test_9672_answer_rules.py"),
+        ])
+        self.assertEqual(values["scope"], "full")
+        self.assertEqual(values["chat_source_changed"], "true")
+        self.assertIn("test_grounding_runtime.py", values["core_tests"].split())
+        self.assertIn("test_dispatch_preinstruction_4465.py",
+                      values["core_tests"].split())
+
+    def test_independent_core_module_keeps_focused_path_without_chat_full(self):
+        values = self._run_main_with_files([
+            file("packages/padiem-ai-core/padiem_ai_core/pdf_authoring.py")])
+        self.assertEqual(values["scope"], "core_focused_only")
+        self.assertEqual(values["chat_source_changed"], "false")
+        self.assertEqual(values["core_tests"], "test_pdf_authoring_2827.py")
+
+    def test_core_docs_only_change_keeps_the_reduced_path(self):
+        values = self._run_main_with_files([
+            file("packages/padiem-ai-core/README.md")])
+        self.assertEqual(values["chat_source_changed"], "false")
+        self.assertEqual(values["core_tests"], "")
+
+    def test_core_closure_helpers_classify_used_and_independent_modules(self):
+        used = [file("packages/padiem-ai-core/padiem_ai_core/dispatch_preinstruction.py")]
+        independent = [file("packages/padiem-ai-core/padiem_ai_core/pdf_authoring.py")]
+        self.assertIs(
+            module.core_change_touches_product(module.REPO_ROOT, used, "b62"), True)
+        self.assertIs(
+            module.core_change_touches_product(
+                module.REPO_ROOT, independent, "b62"), False)
+        self.assertIs(
+            module.core_change_touches_product(module.REPO_ROOT, [
+                file("packages/padiem-ai-core/tests/test_pdf_authoring_2827.py")],
+                "b62"), False)
 
     def test_chat_source_scopes_emit_the_full_pytest_trigger(self):
         cases = (
@@ -673,6 +762,15 @@ class B62ScopeTests(unittest.TestCase):
         self.assertIn("needs.b62-chat-pytest.result", text)
         self.assertIn('test "$CHAT_RESULT" = success', text)
         self.assertIn('test "$CHAT_RESULT" = skipped', text)
+
+    def test_workflow_focused_core_job_also_runs_for_selected_core_tests(self):
+        text = (ROOT / ".github/workflows/b62-padiem-chat-ci.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "needs.registry-ci-plan.outputs.scope == 'core_focused_only' || "
+            "needs.registry-ci-plan.outputs.core_tests != ''", text)
+        self.assertIn(
+            "CORE_TESTS: ${{ needs.registry-ci-plan.outputs.core_tests }}", text)
+        self.assertIn('test "$PARSER_RESULT" = success', text)
 
     def test_b14_isolated_pilot_app_and_test_modules_prove_worker_source_unchanged(self):
         # B62 Workerd probes import B62 sources/Core, not the independent B14

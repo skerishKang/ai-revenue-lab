@@ -51,9 +51,10 @@ SUBJECT_KEY_COLUMNS = {
 #: Tables the batch handles outside the delete lists, plus the audit INSERT.
 #: feature_usage_daily(#9679)는 사용자 식별 칸이 없는 일간 숫자 집계 표라
 #: 삭제하지 않고 남긴다. 같은 이유로 그날 비밀값 표와 그날 해시 집합 표도
-#: 남긴다(지난 날 행은 날짜가 바뀌면 지운다).
+#: 남긴다(지난 날 행은 날짜가 바뀌면 지운다). ai_usage_daily(#9679 3단계)도
+#: 날짜·등급·작업 종류·개수·토큰뿐이라 남긴다.
 SPECIAL_HANDLED = frozenset({
-    "users", "account_deletion_audit", "feature_usage_daily",
+    "users", "account_deletion_audit", "feature_usage_daily", "ai_usage_daily",
     "active_user_day_secrets", "active_user_hashes",
 })
 

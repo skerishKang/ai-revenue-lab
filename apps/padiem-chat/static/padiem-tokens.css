@@ -1544,7 +1544,8 @@ html[data-theme="light"] {
   --rich-composer-fade: linear-gradient(to bottom, transparent, var(--bg) 28%, var(--bg));
   --rich-composer-border: var(--composer-border);
   --rich-composer-shadow: var(--composer-shadow);
-  --rich-composer-note: var(--muted);
+  --rich-composer-note: var(--standalone-subtle-text);
+  --answer-actions-time-text: var(--standalone-subtle-text);
   /* #8024: bright panels reuse existing tokens; no new numeric values. */
   --surface-panel-deep: var(--panel);
   --surface-panel-solid: var(--panel);
@@ -1671,6 +1672,7 @@ html[data-theme="dark"] {
   --surface-fade-deep: rgba(19,20,23,.92);
   --surface-fade-solid: #131417;
   --rich-composer-fade: linear-gradient(to bottom, transparent, rgba(19,20,23,.92) 34%, #131417 76%);
+  --answer-actions-time-text: var(--muted);
   --themes-c3-brand-ink: #f4f5f6;
   --themes-c3-empty-copy-ink: rgba(255,255,255,.60);
   --themes-c3-page-background: #10151c;
@@ -2016,7 +2018,8 @@ html[data-theme="padiem-home"] {
   --rich-composer-fade: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%);
   --rich-composer-border: rgba(26,34,48,.10);
   --rich-composer-shadow: 0 14px 40px rgba(26,34,48,.09), inset 0 1px 0 rgba(255,255,255,.85);
-  --rich-composer-note: var(--muted);
+  --rich-composer-note: var(--standalone-subtle-text);
+  --answer-actions-time-text: var(--standalone-subtle-text);
   /* #8024: bright panels reuse existing tokens; no new numeric values. */
   --surface-panel-deep: var(--panel);
   --surface-panel-solid: var(--panel);
@@ -2163,11 +2166,12 @@ html[data-theme="padiem-glass"] {
   --panel-text-faint: var(--muted);
   --panel-text-soft: var(--standalone-subtle-text);
   --panel-text-strong: var(--standalone-subtle-text);
+  --answer-actions-time-text: var(--standalone-subtle-text);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
      테마 토큰만 재사용한다(새 숫자 없음). */
   --outputs-kicker-text: var(--panel-text-soft);
-  --outputs-control-text: var(--panel-text-soft);
+  --outputs-control-text: var(--panel-text-max);
   --outputs-control-hover-text: var(--panel-text-max);
   --outputs-input-text: var(--panel-text-max);
   --outputs-content-text: var(--panel-text-max);

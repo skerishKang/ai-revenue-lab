@@ -34,6 +34,21 @@ API_TIMEOUT_SECONDS = 20
 USER_AGENT = "padiem-main-currency-guard/1.0"
 FAIL_MARKER = "MAIN_CURRENCY=FAIL"
 PASS_BASES = frozenset({"identical", "ancestor"})
+RELEASE_PIN_PREFIX = "release-pin/"
+
+
+def is_release_pin_dispatch(ref_name: str, target: str, branch_tip: str) -> bool:
+    """True only for a run the deploy script dispatched from its pin branch.
+
+    The release script pins the target on a ``release-pin/<sha>`` branch and
+    dispatches the worker gates from that ref, so main moving during the
+    deploy is expected there and ancestry alone decides. Both halves must
+    hold - the ref the workflow actually ran on carries the pin prefix, and
+    the branch tip the API names for that ref is exactly the target - so a
+    typed input alone can never claim the pin path.
+    """
+    return (ref_name.startswith(RELEASE_PIN_PREFIX)
+            and bool(branch_tip) and branch_tip == target)
 
 
 def classify(target: str, main: str, *, merge_base: str | None) -> str:
@@ -133,6 +148,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="a path this release ships; repeatable")
     parser.add_argument("--ancestor-only", action="store_true",
                         help="pass on main ancestry alone, without the shipped-path diff")
+    parser.add_argument("--ref-name", default="",
+                        help="the ref this run actually executed on (github.ref_name)")
+    parser.add_argument("--branch-tip", default="",
+                        help="the tip commit the API names for --ref-name")
     args = parser.parse_args(argv)
     if not args.ancestor_only and not args.paths:
         parser.error("--path is required unless --ancestor-only is given")
@@ -152,12 +171,17 @@ def main(argv: list[str] | None = None) -> int:
     if resolved.returncode != 0 or not resolved.stdout.strip():
         print(f"{FAIL_MARKER} reason=main_ref_unreadable", file=sys.stderr)
         return 1
+    resolved_target_sha = resolved_target.stdout.strip()
+    pin_dispatch = is_release_pin_dispatch(
+        args.ref_name, resolved_target_sha, args.branch_tip.strip())
+    if pin_dispatch:
+        print(f"MAIN_CURRENCY_RELEASE_PIN=verified ref={args.ref_name}", file=sys.stderr)
     return evaluate(
-        resolved_target.stdout.strip(), resolved.stdout.strip(), args.paths or [],
+        resolved_target_sha, resolved.stdout.strip(), args.paths or [],
         repo=os.environ.get("GITHUB_REPOSITORY", ""),
         token=os.environ.get("GITHUB_TOKEN", ""),
         api=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
-        ancestor_only=args.ancestor_only,
+        ancestor_only=args.ancestor_only or pin_dispatch,
     )
 
 

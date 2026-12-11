@@ -18,12 +18,24 @@ from types import SimpleNamespace
 
 from app.feature_usage import (
     ACTIVE_USERS,
+    ERROR_HTTP_4XX,
+    ERROR_HTTP_5XX,
+    ERROR_MODEL_STALL,
+    ERROR_PROVIDER,
     FEATURES,
     WEB_SEARCH_FAILED,
     WEB_SEARCH_OK,
+    WEB_SEARCH_ZERO,
+    ai_error_recorder_for_db,
+    ai_tier_label,
+    ai_usage_recorder_for_db,
+    ai_work_type_label,
+    classify_ai_error,
     kst_day,
     record_active_user,
     record_active_user_for_request,
+    record_ai_usage,
+    record_error_usage,
     record_feature_usage,
     record_util_for_request,
     recorder_for_db,
@@ -185,7 +197,29 @@ def test_adapter_records_provider_success_and_failure():
     assert counts_by_feature(db, today) == {
         WEB_SEARCH_FAILED: 2,
         WEB_SEARCH_OK: 1,
+        WEB_SEARCH_ZERO: 1,
     }
+
+
+def test_adapter_nonempty_result_is_not_counted_as_zero():
+    db = make_db()
+    recorder = recorder_for_db(db)
+    assert recorder is not None
+    today = kst_day()
+
+    class JunkProvider:
+        async def search(self, query, limit=5):
+            return [object()]
+
+        async def fetch(self, url):
+            raise AssertionError("fetch is not used here")
+
+    async def scenario():
+        adapter = _CoreWebProviderAdapter(JunkProvider(), recorder)
+        assert await adapter.search("질문") == []
+
+    run(scenario())
+    assert counts_by_feature(db, today) == {WEB_SEARCH_OK: 1}
 
 
 def test_record_util_for_request_only_records_declared_scope():
@@ -416,3 +450,217 @@ def test_guest_is_not_counted_and_request_seam_records():
     run(scenario())
     assert counts_by_feature(db, "2026-01-01") == {}
     assert counts_by_feature(db, kst_day()) == {ACTIVE_USERS: 1}
+
+
+# --- #9679 3단계: AI 사용량·오류 일간 기록 -----------------------------------
+
+
+def ai_usage_rows(db, day):
+    return [
+        tuple(row)
+        for row in db.conn.execute(
+            "SELECT tier, work_type, calls, input_tokens, output_tokens "
+            "FROM ai_usage_daily WHERE day=? ORDER BY tier, work_type",
+            (day,),
+        ).fetchall()
+    ]
+
+
+def test_ai_usage_table_has_only_aggregate_columns():
+    db = make_db()
+    columns = [
+        row[1] for row in db.conn.execute("PRAGMA table_info(ai_usage_daily)")
+    ]
+    assert columns == ["day", "tier", "work_type", "calls", "input_tokens", "output_tokens"]
+
+
+def test_ai_usage_increments_once_per_call_and_sums_tokens():
+    db = make_db()
+    moment = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    async def scenario():
+        await record_ai_usage(db, "pro", "claw", 10, 5, now=moment)
+        await record_ai_usage(db, "pro", "claw", 7, 3, now=moment)
+        await record_ai_usage(db, "free", "chat", 1, 2, now=moment)
+
+    run(scenario())
+    assert ai_usage_rows(db, "2026-01-01") == [
+        ("free", "chat", 1, 1, 2),
+        ("pro", "claw", 2, 17, 8),
+    ]
+
+
+def test_ai_usage_labels_normalize_and_never_store_raw_values():
+    db = make_db()
+    moment = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    async def scenario():
+        await record_ai_usage(db, "usr_secret_tier", "b66", -1, None, now=moment)
+        await record_ai_usage(db, "MAX", "bogus-surface", 4, 6, now=moment)
+
+    run(scenario())
+    rows = ai_usage_rows(db, "2026-01-01")
+    assert rows == [
+        ("max", "unknown", 1, 4, 6),
+        ("unknown", "b14", 1, 0, 0),
+    ]
+    assert "usr_secret" not in json.dumps(rows)
+    assert ai_tier_label(" Pro ") == "pro"
+    assert ai_tier_label(None) == "unknown"
+    assert ai_work_type_label("b66") == "b14"
+    assert ai_work_type_label("util") == "util"
+
+
+def test_ai_usage_rolls_over_at_korean_midnight():
+    db = make_db()
+
+    async def scenario():
+        await record_ai_usage(
+            db, "pro", "chat", 3, 1,
+            now=datetime(2026, 1, 1, 15, 30, tzinfo=timezone.utc))
+
+    run(scenario())
+    assert ai_usage_rows(db, "2026-01-01") == []
+    assert ai_usage_rows(db, "2026-01-02") == [("pro", "chat", 1, 3, 1)]
+
+
+def test_ai_usage_record_failure_is_swallowed(caplog):
+    with caplog.at_level(logging.WARNING, logger="app.feature_usage"):
+        run(record_ai_usage(ExplodingDb(), "pro", "chat", 1, 1))
+    messages = [r for r in caplog.records if r.name == "app.feature_usage"]
+    assert len(messages) == 1
+
+
+def test_ai_error_classification_buckets():
+    assert classify_ai_error("upstream_timeout") == ERROR_MODEL_STALL
+    assert classify_ai_error("upstream_timeout", 503) == ERROR_MODEL_STALL
+    assert classify_ai_error("upstream_error", 404) == ERROR_HTTP_4XX
+    assert classify_ai_error("upstream_server_error", 503) == ERROR_HTTP_5XX
+    assert classify_ai_error("empty_upstream_answer", None, "upstream_empty_answer") == ERROR_PROVIDER
+    assert classify_ai_error("upstream_unavailable") == ERROR_PROVIDER
+    assert classify_ai_error("invalid_request", 422, "bad_request") == ERROR_HTTP_4XX
+    assert classify_ai_error("something_else") is None
+    assert classify_ai_error(None, "503", None) is None
+
+
+def test_error_recorder_increments_once_and_ignores_unknown_buckets():
+    db = make_db()
+    moment = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+    async def scenario():
+        recorder = ai_error_recorder_for_db(db)
+        assert recorder is not None
+        await recorder(ERROR_PROVIDER)
+        await record_error_usage(db, ERROR_MODEL_STALL, now=moment)
+        await record_error_usage(db, "error_bogus", now=moment)
+        await record_error_usage(db, None, now=moment)
+
+    run(scenario())
+    assert counts_by_feature(db, kst_day()) == {ERROR_PROVIDER: 1}
+    assert counts_by_feature(db, "2026-01-01") == {ERROR_MODEL_STALL: 1}
+
+
+def test_complete_text_records_usage_once_and_error_bucket_on_failure():
+    from types import SimpleNamespace as NS
+
+    from app import b14_client as bc
+    from app.config import Settings
+    from app.task_modes import get_task_mode
+    from padiem_ai_core.contracts import RunMetadata, RunStatus, UsageMetadata
+
+    seen_usage, seen_errors = [], []
+
+    async def usage_recorder(tier, work_type, input_tokens, output_tokens):
+        seen_usage.append((tier, work_type, input_tokens, output_tokens))
+
+    async def error_recorder(error_type):
+        seen_errors.append(error_type)
+
+    usage = UsageMetadata(input_tokens=10, output_tokens=5, total_tokens=15)
+    route = NS(request_id="r1", route_mode="manual", selected_model="m", selected_provider="p")
+
+    class OkRuntime:
+        def __init__(self, **kwargs):
+            pass
+
+        async def run(self, request):
+            return NS(answer="ok", route=route, metadata=NS(usage=usage))
+
+    class StallRuntime:
+        def __init__(self, **kwargs):
+            pass
+
+        async def run(self, request):
+            raise bc.ExecutionRuntimeError(
+                "upstream_timeout", "safe",
+                metadata=RunMetadata(trace_id="t1", app_id="padiem-chat",
+                                     agent_id="general-agent", status=RunStatus.FAILED),
+            )
+
+    settings = Settings(runtime_mode="b14", b14_base_url="https://b14.example")
+    client = bc.B14Client(settings, ai_usage_recorder=usage_recorder,
+                          ai_error_recorder=error_recorder)
+
+    async def scenario():
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(bc, "ExecutionRuntime", OkRuntime):
+            result = await client._complete_text(
+                [{"role": "user", "content": "질문"}], skill=get_task_mode(), model="probe-model",
+                additional_system_context=None, product_tier="pro", product="claw")
+            assert result["answer"] == "ok"
+        with __import__("unittest.mock", fromlist=["patch"]).patch.object(bc, "ExecutionRuntime", StallRuntime):
+            try:
+                await client._complete_text(
+                    [{"role": "user", "content": "질문"}], skill=get_task_mode(), model="probe-model",
+                    additional_system_context=None, product_tier="pro", product="claw")
+            except bc.ChatRuntimeError:
+                pass
+            else:
+                raise AssertionError("stall error must propagate")
+
+    run(scenario())
+    assert seen_usage == [("pro", "claw", 10, 5)]
+    assert seen_errors == [ERROR_MODEL_STALL]
+
+
+def test_stream_core_records_last_usage_once_on_done():
+    from types import SimpleNamespace as NS
+    from unittest.mock import patch
+
+    from app import b14_client as bc
+    from app.config import Settings
+    from app.model_policy import request_tier_context
+    from padiem_ai_core.contracts import UsageMetadata
+
+    seen_usage, seen_errors = [], []
+
+    async def usage_recorder(tier, work_type, input_tokens, output_tokens):
+        seen_usage.append((tier, work_type, input_tokens, output_tokens))
+
+    async def error_recorder(error_type):
+        seen_errors.append(error_type)
+
+    class FakeStreamRuntime:
+        def __init__(self, **kwargs):
+            pass
+
+        async def stream(self, request):
+            yield NS(tool_call=None, delta_thought=None, delta_content="hi",
+                     finish_reason=None, done=False,
+                     usage=UsageMetadata(input_tokens=3, output_tokens=2, total_tokens=5))
+            yield NS(tool_call=None, delta_thought=None, delta_content="",
+                     finish_reason="stop", done=True,
+                     usage=UsageMetadata(input_tokens=10, output_tokens=5, total_tokens=15))
+
+    settings = Settings(runtime_mode="b14", b14_base_url="https://b14.example")
+    client = bc.B14Client(settings, ai_usage_recorder=usage_recorder,
+                          ai_error_recorder=error_recorder)
+
+    async def scenario():
+        with patch.object(bc, "StreamingExecutionRuntime", FakeStreamRuntime), \
+                request_tier_context("plus"):
+            events = [event async for event in client._stream_core(NS(), product="claw")]
+        assert events[-1].done is True
+
+    run(scenario())
+    assert seen_usage == [("plus", "claw", 10, 5)]
+    assert seen_errors == []

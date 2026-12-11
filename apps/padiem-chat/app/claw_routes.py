@@ -1,12 +1,15 @@
 """Claw Manual Intake Preview + Real Execution Routes (#2086 / #2215).
 
 Provides:
-- POST /api/claw/manual-intake/preview — deterministic preview (existing)
 - POST /api/claw/manual-intake/execute — real P01/Engine-backed execution (#2215)
 - POST /api/claw/manual-intake/quote-compare — deterministic supplier quote
   comparison and draft-only negotiation (#2812)
 
-The preview route remains deterministic and never calls provider/P01.
+(#9663 stage 4: the /api/claw/manual-intake/preview route is removed with
+the Claw manual form. Previews go through /api/util/quote/preview, which
+delegates to claw_manual_intake_preview below; the handler stays shared.)
+
+The preview handler remains deterministic and never calls provider/P01.
 The execute route consumes a Worker-native P01 adapter composed from trusted
 B62 bindings at app/route composition time (see ``claw_p01_composition``) and
 exposed on ``app.state.claw_p01_adapter``. It never reads ``os.environ``. The

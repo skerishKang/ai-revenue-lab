@@ -161,3 +161,39 @@ def test_a_bare_freshness_statement_still_may_continue_without_evidence() -> Non
     decision = decide_search("오늘은 집에 있을 거야.")
     assert decision.disposition is SearchDisposition.MUST_SEARCH
     assert decision.evidence_required is False
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "올해 거래처 연말 감사 인사 메일 좀 써줘",
+        "직원들한테 보낼 공지 짧게 써줘",
+        "카톡 인사 문자 하나 써 줘",
+        "거래처 담당자님께 보낼 연말 감사 인사 메일 좀 써줘. 올해 거래 고맙다는 내용으로 써줘",
+        "새해 인사 카드 하나 써줘",
+        "행사 축사 초안 써줘",
+    ],
+)
+def test_a_writing_object_with_a_writing_verb_is_not_searched(prompt: str) -> None:
+    # #9672: the writing target and the writing request in one sentence decide,
+    # words in between ("좀", "하나", "짧게") do not break the pair, and a date
+    # word that only dates the draft does not force a search either.
+    decision = _no_search(prompt)
+    assert decision.reason == "writing_request_no_search"
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "인사 메일 예절 최신 뉴스 알려줘",
+        "공지 메일 최신 버전 알려줘",
+    ],
+)
+def test_a_writing_pair_with_a_fact_word_still_searches(prompt: str) -> None:
+    _must_search(prompt)
+
+
+def test_a_year_end_tax_change_still_searches_without_evidence_required() -> None:
+    # 종전 판정 그대로: 올해 신선도 단어로 검색하되, 근거 없으면 정상 답으로 계속할 수 있다.
+    decision = decide_search("올해 연말정산 바뀐 거 정리해줘")
+    assert decision.disposition is SearchDisposition.MUST_SEARCH

@@ -60,8 +60,14 @@ def open_envelope(envelope: Any, wrap_private: Any) -> bytes | None:
 
 
 def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any = None,
-                     store: Callable[..., None] = store_device_key) -> tuple[str, int | None]:
-    """Redeem one fresh pairing for this PC's key and keep it: (outcome, retry_after)."""
+                     store: Callable[..., None] = store_device_key,
+                     device_kind: str | None = None) -> tuple[str, int | None]:
+    """Redeem one fresh pairing for this PC's key and keep it: (outcome, retry_after).
+
+    ``device_kind`` is the caller's word for what it is (#9758: the phone
+    lane sends ``"phone"``); the server stores it on the link and treats
+    every other value as a PC, so older callers simply omit it.
+    """
     try:
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
     except ImportError:
@@ -69,9 +75,11 @@ def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any
     if not isinstance(code, str) or not code or not isinstance(install_token, str) or not install_token:
         return REFUSED, None
     wrap = X25519PrivateKey.generate()
-    body = json.dumps({"code": code, "install_token": install_token,
-                       WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()},
-                      separators=(",", ":")).encode("utf-8")
+    claim_body: dict[str, Any] = {"code": code, "install_token": install_token,
+                                  WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()}
+    if device_kind is not None:
+        claim_body["device_kind"] = device_kind
+    body = json.dumps(claim_body, separators=(",", ":")).encode("utf-8")
     try:
         answer = post(CLAIM_PATH, {"Content-Type": "application/json"}, body)
     except Exception:

@@ -284,18 +284,6 @@ def test_standalone_chat_path_keeps_stream_transport() -> None:
     assert _count(trace, "transport:clawGeneral") == 0, trace
 
 
-def test_claw_shell_with_visible_manual_form_does_not_use_general_lane() -> None:
-    result = _run_harness()
-    manual = result["clawManualVisible"]
-    trace = manual["trace"]
-
-    # A Claw shell whose explicit manual form is visible is NOT the generic
-    # composer; it must not be routed onto the general P01 lane.
-    assert trace[0] == "route_decided:false", trace
-    assert _count(trace, "transport:streaming") == 1, trace
-    assert _count(trace, "transport:clawGeneral") == 0, trace
-
-
 def test_request_answer_no_longer_derives_route_from_live_shell_state() -> None:
     block = _js_function(STREAM_SOURCE, "requestAnswer")
     # The live-state predicate must be gone from requestAnswer: re-deriving it

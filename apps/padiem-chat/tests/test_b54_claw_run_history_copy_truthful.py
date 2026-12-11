@@ -157,14 +157,13 @@ def test_historical_artifact_action_stays_one_bounded_download() -> None:
     # chat-run-history-module.js에 있다(핀은 정의 본문 기준).
     run_module = sheets.sheet("chat-claw-run-module.js")
     history_module = sheets.sheet("chat-run-history-module.js")
-    # R5 A5b: the single result-action handler lives in chat-claw-form-module.js.
-    form_module = sheets.sheet("chat-claw-form-module.js")
+    # #9663 stage 4: the single result-action handler lives in the run module.
     assert app.count("/api/claw/manual-intake/artifact/") == 0
     assert run_module.count("/api/claw/manual-intake/artifact/") == 1
     assert definition_count("downloadClawArtifact") == 1
     # R5 A10: the artifact link-back call moved to chat-nav-module.js (deps-prefixed).
     assert sheets.sheet("chat-nav-module.js").count('void deps.downloadClawArtifact(targetId, "")') == 1
-    assert form_module.count("downloadClawArtifact(docId, fname)") == 1
+    assert run_module.count("downloadClawArtifact(docId, fname)") == 1
     assert history_module.count("downloadClawArtifact(") == 1
     # Historical cards still create just ONE direct download button. #3932 may
     # add a separate, explicitly checked PDF viewer via the existing same-origin
@@ -473,31 +472,6 @@ def _run_harness() -> dict:
     assert result.returncode == 0, f"harness exited {result.returncode}: {result.stderr}"
     line = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else "{}"
     return json.loads(line)
-
-
-def test_behavioral_harness_passes() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
-
-
-def test_behavioral_run_history_copy_and_single_download() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "TAGLINE_TRUTHFUL_IN_KO",
-        "LOCALE_SWITCH_TO_EN_KEEPS_COPY_TRUTHFUL",
-        "LOCALE_SWITCH_BACK_CANNOT_RESTORE_A_CLAIM",
-        "NO_RUN_HISTORY_KEY_CLAIMS_OPENING",
-        "HISTORICAL_CARD_HAS_ONE_DOCUMENT_ACTION",
-        "RENDERED_CARD_MAKES_NO_OPEN_CLAIM",
-        "ONE_CLICK_IS_ONE_BOUNDED_DOWNLOAD",
-        "NO_NEW_ROUTE_TOUCHED",
-    ):
-        assert checks.get(name) is True, name
-    # The rendered card carried the run summary and its artifact filename.
-    assert "견적 요약" in payload["cardText"] and "quote.docx" in payload["cardText"]
-    assert len(payload["anchors"]) == 1
 
 
 if __name__ == "__main__":

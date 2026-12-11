@@ -32,30 +32,18 @@
       let clawWaitAnnouncedStage = 0;
 
       function syncComposerForClaw(isClaw) {
-        const { input, shell, clawWorkspace } = deps;
+        const { input, shell } = deps;
         if (!input) return;
         if (isClaw) shell.dataset.clawTier = deps.selectedProductTier();
-        // #3531: the business-request prompt belongs to the explicit manual
-        // workflow view only. The general Claw view shares the generic prompt
-        // so placeholder parity with Chat Home holds.
-        const manualView = isClaw && clawWorkspace && clawWorkspace.dataset.view === "manual";
-        if (manualView) {
-          input.placeholder = deps.localeOr("claw-request-placeholder", "Paste a business request you received by chat, SMS, or email.");
-          input.setAttribute("aria-describedby", "clawStatus");
-          // Executable Claw task authority is validated by the server.
-          // No separate pilot-era 4,000-character browser ceiling.
-        } else {
-          // #7166: the general Claw view gets its own one-line placeholder so the
-          // shared composer says what Claw does instead of repeating Chat's.
-          input.placeholder = isClaw
-            ? deps.localeOr("claw-input-placeholder", "What can I do? e.g. tidy files")
-            : deps.localeOr("input", "Ask anything");
-          input.removeAttribute("aria-describedby");
-          input.removeAttribute("aria-invalid");
-          // General Claw and Chat accept provider-native prompts. The distinct
-          // manual executable tasks keep their separate tool authorization and bounds.
-          input.removeAttribute("maxlength");
-        }
+        // #9663 stage 4: the manual workflow view is removed with its form.
+        // #7166: the general Claw view gets its own one-line placeholder so the
+        // shared composer says what Claw does instead of repeating Chat's.
+        input.placeholder = isClaw
+          ? deps.localeOr("claw-input-placeholder", "What can I do? e.g. tidy files")
+          : deps.localeOr("input", "Ask anything");
+        input.removeAttribute("aria-describedby");
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("maxlength");
       }
 
       function setClawStatus(message, state, localeKey) {

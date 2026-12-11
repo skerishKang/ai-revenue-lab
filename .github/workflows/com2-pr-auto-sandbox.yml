@@ -18,10 +18,12 @@ concurrency:
 jobs:
   verify:
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.pull_requests[0].number != null
+      ((github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.pull_requests[0].number != null) ||
+       (github.event.workflow_run.event == 'merge_group' &&
+        github.event.workflow_run.head_sha != ''))
     name: COM2 auto PR policy sandbox
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -33,10 +35,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.workflow_run.pull_requests[0].number }}
           EXPECTED: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
-          [[ "$PR" =~ ^[1-9][0-9]{0,7}$ ]]
           [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$SOURCE_EVENT" == "merge_group" ]]; then
+            echo "sha=$EXPECTED" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$PR" =~ ^[1-9][0-9]{0,7}$ ]]
           data="$(curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR}" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["head"]["sha"], d["state"], d["head"]["repo"]["full_name"])')"
           [[ "$data" == "$EXPECTED open $GITHUB_REPOSITORY" ]]
           echo "sha=$EXPECTED" >> "$GITHUB_OUTPUT"

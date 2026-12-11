@@ -1,9 +1,9 @@
 """#9555 PR-5 — 허브 페이지 중복 정리 계약 (실제 브라우저, 정적 서버 + API 대역).
 
 1. 페이지 제목은 머리(h1)에 한 번만 있다. 본문에 같은 이름의 소제목이 없다.
-2. 전역 새로고침 아이콘만 "새로고침"이고, 패널 단추는 패널 이름에 맞춘
-   "… 다시 읽기" 이름으로 모두 다르다. 동작(클릭 시 읽는 경로)은 종전과 같다.
-3. 알림 채널 패널의 다시 읽기 단추는 카드 가운데가 아니라 오른쪽에 붙는다.
+2. 패널별 다시 읽기 단추는 없다(대표 결정 2026-12-11). 머리 새로고침
+   아이콘 하나("새로고침")가 지금 보고 있는 탭·페이지를 다시 읽는다.
+3. 알림 채널 페이지에서는 새로고침 아이콘이 알림 상태를 다시 읽는다.
 4. 운영센터 받은함이 비면 빈 공간이 아니라 안내 한 줄 행을 보인다.
 """
 from __future__ import annotations
@@ -25,16 +25,11 @@ ADMIN_SESSION = {"ok": True, "authenticated": True, "role": "ADMIN",
                  "capabilities": {"admin_hub": True, "chat_admin": True}}
 PAGE_TITLES = {"overview": "개요", "ops": "운영센터", "alerts": "알림 채널",
                "pc": "PC", "audit": "감사 기록"}
-RELOAD_NAMES = {
-    "refreshBtn": "새로고침",
-    "opsReload": "받은함 목록 다시 읽기",
-    "opsMembersReload": "회원 목록 다시 읽기",
-    "opsScoresReload": "점수 입력 목록 다시 읽기",
-    "opsJournalReload": "사용 일지 목록 다시 읽기",
-    "opsNewsReload": "새 소식 관리 목록 다시 읽기",
-    "opsAlertReload": "알림 상태 다시 읽기",
-    "opsAuditReload": "최근 감사 기록 목록 다시 읽기",
-}
+RELOAD_NAMES = {"refreshBtn": "새로고침"}
+REMOVED_RELOAD_IDS = (
+    "opsReload", "opsMembersReload", "opsScoresReload", "opsJournalReload",
+    "opsNewsReload", "opsAlertReload", "opsAuditReload",
+)
 EMPTY_INBOX_TEXT = "아직 받은 의견이 없습니다."
 LONG_BODY = "긴의견본문입니다" * 25 + " " + "token" * 40
 LONG_CHAT_ITEM = {"id": "fb_0000000000000000000000000000aa01", "body": LONG_BODY,
@@ -75,7 +70,10 @@ class _Server:
         self.web.shutdown()
 
     def stub(self, page, long_items=False):
+        self.calls = []
+
         def handle(route):
+            self.calls.append(route.request.url)
             path = route.request.url.split("?")[0]
 
             def send(body, status=200):
@@ -104,7 +102,7 @@ class _Server:
 
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
-def test_hub_pages_have_one_title_and_distinct_reload_names():
+def test_hub_pages_have_one_title_and_only_the_refresh_icon():
     server = _Server()
     try:
         with sync_playwright() as pw:
@@ -133,16 +131,17 @@ def test_hub_pages_have_one_title_and_distinct_reload_names():
                 assert seen["h1"] == title, page_id
                 assert seen["titleCount"] == 1, (page_id, seen)
                 assert seen["names"] == RELOAD_NAMES, (page_id, seen["names"])
-                names = list(seen["names"].values())
-                assert len(names) == len(set(names)), (page_id, names)
-                assert names.count("새로고침") == 1, (page_id, names)
+                removed = page.evaluate("""(ids) => ids.filter(
+                    (id) => document.getElementById(id) !== null)""",
+                    REMOVED_RELOAD_IDS)
+                assert removed == [], (page_id, removed)
             browser.close()
     finally:
         server.shutdown()
 
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
-def test_empty_inbox_shows_one_line_notice_and_alert_button_sits_right():
+def test_empty_inbox_shows_one_line_notice_and_refresh_icon_reads_alerts():
     server = _Server()
     try:
         with sync_playwright() as pw:
@@ -155,19 +154,17 @@ def test_empty_inbox_shows_one_line_notice_and_alert_button_sits_right():
               .map((el) => el.textContent.trim())""")
             assert rows == [EMPTY_INBOX_TEXT], rows
             page.goto(server.base + "#alerts", wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_selector("#opsAlertReload", timeout=15000)
+            page.wait_for_selector("#alertsPanel:not([hidden])", timeout=15000)
             page.wait_for_timeout(400)
-            box = page.evaluate("""() => {
-              const btn = document.getElementById('opsAlertReload').getBoundingClientRect();
-              const panel = document.getElementById('alertsPanel').getBoundingClientRect();
-              const again = document.getElementById('opsAlertDispatch').getBoundingClientRect();
-              return {btnX: btn.x, btnRight: btn.right, panelX: panel.x, panelRight: panel.right,
-                      againX: again.x};
-            }""")
-            # 다시 읽기 단추는 패널 오른쪽 절반에 있고, 다시 보내기 바로 왼쪽에 붙는다.
-            assert box["btnX"] > box["panelX"] + (box["panelRight"] - box["panelX"]) / 2, box
-            assert box["againX"] >= box["btnRight"] - 1, box
-            assert box["btnRight"] <= box["panelRight"], box
+            before = sum(1 for url in server.calls if "/api/admin/ops-alerts" in url)
+            page.locator("#refreshBtn").click()
+            for _ in range(50):
+                if sum(1 for url in server.calls
+                       if "/api/admin/ops-alerts" in url) > before:
+                    break
+                page.wait_for_timeout(200)
+            else:
+                raise AssertionError("새로고침 아이콘이 알림 상태를 다시 읽지 않았다")
             browser.close()
     finally:
         server.shutdown()
@@ -202,7 +199,7 @@ MOBILE_FIT_JS = """() => {
     docW: document.documentElement.scrollWidth,
     rows: rights('#opsInboxPane .ops-row'),
     selects: rights('#opsInboxPane .ops-status-select'),
-    chips: rights('#opsInboxPane .ops-filter'),
+    filters: rights('#opsCenterPanel .ops-filter-select'),
   };
 }"""
 
@@ -222,7 +219,7 @@ def test_inbox_cards_fit_mobile_widths_with_long_text():
                 for step in ("collapsed", "expanded"):
                     seen = page.evaluate(MOBILE_FIT_JS)
                     assert seen["docW"] <= width, (width, step, seen)
-                    for group in ("rows", "selects", "chips"):
+                    for group in ("rows", "selects", "filters"):
                         assert seen[group], (width, step, group, seen)
                         for right in seen[group]:
                             assert right <= width, (width, step, group, right, seen)

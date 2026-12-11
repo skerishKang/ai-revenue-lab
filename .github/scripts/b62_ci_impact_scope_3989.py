@@ -8,6 +8,10 @@ modules, helpers those tests import, and plain docs -- run exactly the affected
 modules; a helper nothing imports or conftest.py falls back to the full suite.
 B14-only edits retain Chat pytest and Worker packaging but skip unchanged real
 Worker boots; source/runtime changes retain their full applicable gates.
+Changes to package paths the Chat app imports (padiem-ai-core modules proved
+in its import closure, padiem-control-plane, padiem-auth-verify, the Engine
+client and the kagent adapter) select the full Chat suite and the focused
+Core tests covering the affected modules; docs/test-only edits there do not.
 Unknown event/API/changes => full.
 """
 from __future__ import annotations
@@ -22,7 +26,11 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_core_import_scope import core_focused_plan  # noqa: E402
+from ci_core_import_scope import (  # noqa: E402
+    core_affected_plan,
+    core_change_touches_product,
+    core_focused_plan,
+)
 from b62_css_token_scope import (  # noqa: E402
     css_token_proof,
     is_css_token_evidence_change,
@@ -185,6 +193,33 @@ def _has_static_change(files: object) -> bool:
     )
 
 
+# Package paths the Chat app actually imports or loads at runtime, beyond
+# its own tree: padiem-control-plane and the Engine client / kagent adapter
+# are path dependencies in apps/padiem-chat/pyproject.toml, and
+# padiem-auth-verify is imported (``auth_shadow_verify`` /
+# ``cpython_shared_login``) and loaded from the repo package by
+# ``session_revocation_guard``. A source change under one of these paths can
+# change what Chat runs, so the full Chat suite is load-bearing for it.
+# packages/padiem-ai-core is proved per module by import closure in main()
+# instead of a blanket prefix. Test files and docs under these paths carry
+# no runtime surface and keep the reduced lanes.
+_CHAT_USED_PACKAGE_PREFIXES = (
+    "packages/padiem-control-plane/",
+    "packages/padiem-auth-verify/",
+    "apps/padiem-ai-engine/clients/python/",
+    "apps/korean-ai-code-agent/",
+)
+
+
+def _is_chat_used_package_source(path: str) -> bool:
+    if not path.endswith(".py"):
+        return False
+    if not any(path.startswith(prefix) for prefix in _CHAT_USED_PACKAGE_PREFIXES):
+        return False
+    parts = path.split("/")
+    return "tests" not in parts and not parts[-1].startswith("test_")
+
+
 def chat_source_changed(files: object) -> bool:
     """True when a change touches the shipped Chat Python surface.
 
@@ -214,7 +249,7 @@ def chat_source_changed(files: object) -> bool:
             "packages/padiem-control-plane/internal_rpc_ingress.py",
         } or (
             path.startswith("apps/padiem-chat/app/") and path.endswith(".py")
-        ):
+        ) or _is_chat_used_package_source(path):
             return True
     return False
 
@@ -737,6 +772,9 @@ def changed_files(event: dict, event_name: str, repository: str, token: str):
         head = (pr.get("head") or {}).get("sha")
     elif event_name == "push":
         base, head = event.get("before"), event.get("after")
+    elif event_name == "merge_group":
+        group = event.get("merge_group") or {}
+        base, head = group.get("base_sha"), group.get("head_sha")
     else:
         return None
     if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{40}", s) and set(s) != {"0"} for s in (base, head)):
@@ -940,6 +978,30 @@ def main() -> None:
             else:
                 core_tests = tuple(plan.get("tests") or ())
                 core_modules = tuple(plan.get("modules") or ())
+        if isinstance(files, list) and any(
+            isinstance(row, dict) and isinstance(row.get("filename"), str)
+            and row["filename"].startswith("packages/padiem-ai-core/padiem_ai_core/")
+            and row["filename"].endswith(".py")
+            for row in files
+        ):
+            # A Core source change that reaches the B62 runtime closure (or
+            # cannot be proved disjoint) is a Chat change: #9741 altered the
+            # exact system context Chat assembles, yet chat_source_changed
+            # stayed false and the full Chat suite was skipped. Run the full
+            # Chat suite for such changes, and select the Core tests that
+            # cover the affected modules either way; when no focused Core
+            # selection is provable, the full Chat suite is the backstop.
+            touches = core_change_touches_product(REPO_ROOT, files, "b62")
+            affected_plan = None
+            if scope != CORE_FOCUSED_ONLY:
+                affected_plan = core_affected_plan(REPO_ROOT, files, "b62")
+                if affected_plan is not None:
+                    core_tests = tuple(affected_plan.get("tests") or ())
+                    core_modules = tuple(affected_plan.get("modules") or ())
+            if touches is not False or (
+                scope != CORE_FOCUSED_ONLY and affected_plan is None
+            ):
+                chat_source = True
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
         scope = FULL
         chat_source = True

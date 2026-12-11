@@ -6,7 +6,7 @@ and that the geometry stays the three-column Plan 4 grid.
 """
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.frame_council_memory_source import (
-    app_factory_source, app_js, chat_app_context_js, claw_form_module_js,
+    app_factory_source, app_js, chat_app_context_js,
     claw_run_module_js, council_app_js, glass_gutter_css, glass_portrait_css,
     index_html, memory_module_js, run_history_module_js, strict_deps_js,
     util_app_js, util_menu_css, util_menu_js,

@@ -263,6 +263,13 @@ def _owner_fixture(page):
         status=200, content_type="application/json",
         body=json.dumps({"ok": True, "available": True, "ownerScoped": True, "devices": []}),
     ))
+    # The shipped connect flow reads /api/pc/pairings on load; that read is
+    # what lets the composer pill settle to "disconnected" with no PC. The
+    # static server 404s it, which left the pill on "checking" forever.
+    page.route(re.compile(r".*/api/pc/pairings$"), lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"links": [], "codes": []}),
+    ))
 
 
 @requires_browser
