@@ -60,13 +60,37 @@
     el.textContent = message || "";
   }
 
+  const SEOUL_PARTS = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+
+  function parseAdminTime(iso) {
+    // Server stamps are UTC ("...Z", "+00:00") or naive ("2026-12-11 00:21:00").
+    // Naive values are read as UTC so the Seoul conversion below is exact
+    // regardless of the viewer's own timezone. Explicit offsets are honored.
+    let text = String(iso).trim().replace(" ", "T");
+    if (/[+-]\d{4}$/.test(text)) {
+      text = text.slice(0, -2) + ":" + text.slice(-2);
+    }
+    if (!/(Z|[+-]\d{2}:\d{2})$/i.test(text)) {
+      text += /T\d{2}:/.test(text) ? "Z" : "T00:00:00Z";
+    }
+    const parsed = new Date(text);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
   function fmtDate(iso) {
     if (typeof iso !== "string" || iso.length < 10) return "";
-    const [d, t] = iso.split("T");
-    const parts = d.split("-");
-    return `${Number(parts[0])}. ${Number(parts[1])}. ${Number(parts[2])}.` +
-      (t ? ` ${t.slice(0, 5)}` : "");
+    const parsed = parseAdminTime(iso);
+    if (!parsed) return "";
+    const out = {};
+    for (const part of SEOUL_PARTS.formatToParts(parsed)) out[part.type] = part.value;
+    const hasTime = /[T ]\d{2}:/.test(iso);
+    return `${Number(out.year)}. ${Number(out.month)}. ${Number(out.day)}.` +
+      (hasTime ? ` ${out.hour}:${out.minute}` : "");
   }
+  window.PadiemAdminFmtDate = fmtDate;
 
   async function call(url, options) {
     const response = await fetch(url, {

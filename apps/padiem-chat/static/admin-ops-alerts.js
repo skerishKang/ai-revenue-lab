@@ -33,6 +33,12 @@
     return { status: response.status, body };
   }
 
+  function alertStamp(value) {
+    const fmt = window.PadiemAdminFmtDate;
+    const formatted = fmt ? fmt(value) : "";
+    return formatted || value || "-";
+  }
+
   function paint(body) {
     const configured = body.configured || [];
     const config = $("opsAlertConfig");
@@ -52,8 +58,8 @@
       const tr = document.createElement("tr");
       tr.append(
         node("td", CHANNEL_LABELS[row.channel] || row.channel, "ops-alert-channel"),
-        node("td", row.last_success || "-", "ops-audit-cell"),
-        node("td", row.last_failure || "-", "ops-audit-cell"),
+        node("td", alertStamp(row.last_success), "ops-audit-cell"),
+        node("td", alertStamp(row.last_failure), "ops-audit-cell"),
         node("td", row.attempts ?? 0, "ops-audit-cell"),
         node("td", row.abandoned ?? 0, "ops-audit-cell")
       );
