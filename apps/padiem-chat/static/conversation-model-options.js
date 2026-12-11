@@ -468,12 +468,29 @@
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {
       contextSnapshot.conversationOptionsDraft = null;
-      if (!data?.models?.length || !selection || selection.tier !== payload.tier || payload.custom || custom()) return;
+      if (!data?.models?.length || !selection || payload.custom || custom()) return;
       if (contextSnapshot.conversationId !== currentId()) return;
       // #9653: send the depth the picker shows, concretely. The selection
       // may still carry a null-for-default depth (older stored value); the
       // visible select value is what the user sees and what must be applied.
       const shownDepth = depth?.value || "";
+      if (selection.tier !== payload.tier) {
+        // The picker display follows the server-resolved grade, which can
+        // carry a different tier name than the pill in the payload. Skipping
+        // the attach here drops conversation_options entirely: on an
+        // existing conversation the server falls back to the stored
+        // selection (which is what is shown), but a NEW conversation has
+        // nothing stored, so the shown depth would never be sent or saved
+        // and the turn would silently apply the grade default instead.
+        // Send the shown depth concretely and let the server resolve it
+        // against the effective grade row, exactly as it already does for
+        // a picked tier name that differs from the effective grade.
+        if (contextSnapshot.conversationId || !shownDepth) return;
+        const mismatchSelection = { tier: payload.tier, depth: shownDepth };
+        payload.conversation_options = { ...mismatchSelection };
+        contextSnapshot.conversationOptionsDraft = mismatchSelection;
+        return;
+      }
       if (shownDepth) selection = { ...selection, depth: shownDepth };
       payload.conversation_options = { ...selection };
       if (!contextSnapshot.conversationId) contextSnapshot.conversationOptionsDraft = selection;
