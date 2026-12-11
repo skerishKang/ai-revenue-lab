@@ -476,6 +476,9 @@
     const list = $("opsInboxList");
     list.replaceChildren();
     for (const item of state.inboxItems) list.append(paintAny(item));
+    if (!state.inboxItems.length) {
+      list.append(node("li", "아직 받은 의견이 없습니다.", "ops-row"));
+    }
   }
 
   async function loadInbox(reset) {
