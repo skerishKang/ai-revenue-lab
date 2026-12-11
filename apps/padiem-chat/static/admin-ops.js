@@ -20,7 +20,7 @@
     new: "새 의견(미처리)", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
   });
   const FILTERS = Object.freeze([
-    ["all", "전체"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
+    ["all", "모든 상태"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
     ["fixed", "고침"], ["deferred", "나중에"],
   ]);
   // #7690 후속: 받은함은 Chat 의견과 사이트 의견을 함께 본다. 사이트 이름은
@@ -30,7 +30,7 @@
     lovetree: "러브트리", "miraen-home": "임미란 홈페이지", bookai: "북AI",
   });
   const SOURCES = Object.freeze([
-    ["all", "전체"], ["chat", "Chat"],
+    ["all", "모든 사이트"], ["chat", "Chat"],
     ["lovetree", "러브트리"], ["miraen-home", "임미란 홈페이지"], ["bookai", "북AI"],
   ]);
   const INBOX_HASH = "#ops-inbox";
@@ -264,10 +264,16 @@
     if (item.is_ai_tester) {
       head.append(node("span", "AI 테스터", "ops-chip ops-chip-ai"));
     }
-    const sender = node("button", senderName(item), "ops-row-sender ops-link");
-    sender.type = "button";
-    sender.title = "회원 상세 열기";
-    sender.addEventListener("click", () => { void openMemberDetail(item.sender_user_id); });
+    /* 보기 전용 관리자: 이름은 글자만 보인다(회원 상세로 가지 않는다). */
+    const viewOnly = document.documentElement.dataset.adminViewOnly === "1";
+    const sender = viewOnly
+      ? node("span", senderName(item), "ops-row-sender")
+      : node("button", senderName(item), "ops-row-sender ops-link");
+    if (!viewOnly) {
+      sender.type = "button";
+      sender.title = "회원 상세 열기";
+      sender.addEventListener("click", () => { void openMemberDetail(item.sender_user_id); });
+    }
     head.append(sender);
     const select = document.createElement("select");
     select.className = "ops-status-select";
@@ -572,6 +578,8 @@
 
   async function openMemberDetail(user_id) {
     if (!user_id) return;
+    /* 받은함에서 눌러도 회원 탭으로 가야 상세가 보인다. */
+    selectTab("members");
     setStatus("opsMembersStatus", "회원 상세를 불러오는 중…");
     try {
       const { status: code, body } = await call(

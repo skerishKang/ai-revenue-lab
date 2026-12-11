@@ -71,7 +71,10 @@ async def _central_admin(request: Request) -> JSONResponse | None:
         # #9555: 보기 전용 세션의 읽기 응답은 개인 식별 값을 서버에서 가린다.
         # 표식은 이 문을 통과한 요청에만 세워져 응답 만들기가 한 번 더 역할을
         # 묻지 않는다. 총관리자 경로는 표식 없이 원본을 내보낸다.
-        request.state.admin_view_only = True
+        # Per-request scope only: request.state's backing dict is not
+        # guaranteed request-private across Starlette deployments, and a
+        # leaked flag would mask names for SUPER_ADMIN/ADMIN too.
+        request.scope["admin_view_only"] = True
     request.state.catalog_limits = tier_limits.limits_for_admin(is_admin)
     return None
 
