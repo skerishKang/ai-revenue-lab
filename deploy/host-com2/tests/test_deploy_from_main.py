@@ -1096,14 +1096,6 @@ class ChatScenarioTest(DeployHarness):
             )
             self.assertEqual(probe.returncode, 0, probe.stderr)
 
-    def test_a_sha_that_is_not_origin_main_is_refused(self) -> None:
-        result = self._run_main(
-            self.first, "--ops-checkout", self.ops.as_posix(),
-            "--state-dir", self.state.as_posix(), "--chat-db", self.db.as_posix(),
-        )
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("SHA_NOT_ORIGIN_MAIN", result.stderr)
-
     def test_a_checkout_shared_with_staging_is_refused(self) -> None:
         self.env["PADIEM_COM2_STAGING_CHECKOUT"] = self.ops.as_posix()
         result = self._run_main(

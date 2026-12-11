@@ -80,11 +80,46 @@ async def _open_claw(page: Page, *, width: int) -> bool:
     # test_9658_claw_start_browser); it must not be visible here any more.
     if await entry.count() and await entry.is_visible():
         raise AssertionError("manual workflow shortcut must not remain on the Claw general view")
-    return on_arrival
     # The preceding Chat fixture is intentionally long and may leave the page
     # scrolled. Geometry parity must compare each surface from the same origin.
     await page.evaluate("window.scrollTo(0, 0)")
-    await page.wait_for_timeout(80)
+    # The Claw entrance animates the topbar height (and with it the
+    # conversation lane) into place over ~200ms while the conversation's
+    # offset from the topbar bottom stays constant. Measuring the
+    # conversation at animation start and the topbar mid-animation reads
+    # a false overlap (conversation y is still at its start offset while
+    # the topbar has already grown past it), which is the mobile-390
+    # gutter flake. Wait until both boxes stop moving across consecutive
+    # frames (bounded, so a perpetually animating surface cannot hang
+    # the probe) before any geometry is measured.
+    await page.evaluate(
+        """async () => {
+          const pick = () => {
+            const c = document.querySelector('.conversation')?.getBoundingClientRect();
+            const t = document.querySelector('.topbar')?.getBoundingClientRect();
+            return c && t ? [c.y, t.y + t.height] : null;
+          };
+          let prev = pick();
+          let frames = 0;
+          await new Promise((resolve) => {
+            const step = () => {
+              const cur = pick();
+              frames += 1;
+              if (
+                (cur && prev && Math.abs(cur[0] - prev[0]) < 0.01 && Math.abs(cur[1] - prev[1]) < 0.01) ||
+                frames > 180
+              ) {
+                resolve();
+                return;
+              }
+              prev = cur;
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          });
+        }"""
+    )
+    return on_arrival
 
 
 async def _capture(page: Page, *, name: str, width: int, height: int) -> dict[str, Any]:

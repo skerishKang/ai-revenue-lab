@@ -102,7 +102,7 @@ html[data-theme="padiem-glass"] body .app-shell:is([data-state="chat"],[data-sta
 }
 
 .app-shell .error-box .retry-button {
-  min-height: 32px;
+  min-height: 44px;
   width: fit-content;
   align-self: flex-start;
   margin-inline-end: 8px;
