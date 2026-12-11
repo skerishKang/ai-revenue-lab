@@ -69,6 +69,16 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         )
         self.assertIn("browser-tests-runner", self.job["needs"])
 
+    def test_self_hosted_skips_apt_and_checks_libraries(self):
+        # Self-hosted runners get no apt rights: the deps step verifies the
+        # required libraries instead of installing, and fails closed when
+        # one is missing. Hosted runners keep installing via apt.
+        text = self.text
+        self.assertIn("grep -q 'self-hosted'", text)
+        self.assertIn("LIB_CHECK=PASS", text)
+        self.assertIn("MISSING_LIB=", text)
+        self.assertIn("playwright install-deps chromium", text)
+
     def test_four_shards_fail_fast_off(self):
         matrix = self.job["strategy"]["matrix"]
         self.assertEqual(matrix["shard"], [0, 1, 2, 3])

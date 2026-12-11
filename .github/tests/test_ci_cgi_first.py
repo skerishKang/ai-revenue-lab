@@ -84,12 +84,13 @@ class WorkflowContractTest(unittest.TestCase):
         cls.chat = CHAT_CI.read_text(encoding="utf-8")
         cls.browser = BROWSER_CI.read_text(encoding="utf-8")
 
-    def test_chat_pytest_pick_job_and_fallback(self):
-        self.assertIn("chat-pytest-runner:", self.chat)
-        self.assertIn("ci_pick_runners.mjs", self.chat)
-        self.assertIn("needs: [registry-ci-plan, chat-pytest-runner]", self.chat)
-        self.assertIn("fromJSON(needs.chat-pytest-runner.outputs.labels || '[\"ubuntu-latest\"]')",
-                      self.chat)
+    def test_full_pytest_stays_on_hosted_runner(self):
+        # The full suite embeds Windows-PowerShell-bound tests, so its shards
+        # stay on the hosted runner; only the browser observation shards
+        # go CGI-first. No picker job lives in this workflow.
+        self.assertNotIn("chat-pytest-runner", self.chat)
+        self.assertIn("needs: registry-ci-plan\n", self.chat)
+        self.assertIn("runs-on: ubuntu-latest", self.chat)
 
     def test_browser_pick_job_and_fallback(self):
         self.assertIn("browser-tests-runner:", self.browser)
@@ -103,10 +104,9 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("name: chat browser tests ${{ matrix.shard }}/4", self.browser)
 
     def test_pick_is_gated_by_repo_var_and_token(self):
-        for text in (self.chat, self.browser):
-            self.assertIn("vars.USE_CGI_RUNNER", text)
-            self.assertIn("secrets.RUNNER_PICKER_TOKEN", text)
-            self.assertIn("continue-on-error: true", text)
+        self.assertIn("vars.USE_CGI_RUNNER", self.browser)
+        self.assertIn("secrets.RUNNER_PICKER_TOKEN", self.browser)
+        self.assertIn("continue-on-error: true", self.browser)
 
     def test_fork_gate_lives_in_picker(self):
         picker = PICKER.read_text(encoding="utf-8")

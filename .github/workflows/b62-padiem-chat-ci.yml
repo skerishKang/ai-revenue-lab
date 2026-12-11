@@ -538,39 +538,14 @@ jobs:
   # longest check of every Chat PR). The same files now run in four fixed
   # shards at once; every test file lands in exactly one shard and the
   # aggregate below still reads one result for the whole matrix.
-  # CGI(Chat 전용 자체 실행기) 우선 배정: 온라인 대수를 세어 이 실행의 샤드를
-  # CGI로 보낼지 정한다. 실패해도 아래 잡은 호스트 실행기로 돈다(필수 검사 유지).
-  chat-pytest-runner:
-    name: Chat pytest 실행기 고르기
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      labels: ${{ steps.pick.outputs.labels }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github/scripts
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: 실행기 고르기
-        id: pick
-        continue-on-error: true
-        env:
-          USE_CGI_RUNNER: ${{ vars.USE_CGI_RUNNER || '0' }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
-          RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
-          HOSTED_LABEL: ubuntu-latest
-          HOSTED_AVG_SECONDS: "400"
-        run: node .github/scripts/ci_pick_runners.mjs
-
+  # 전체 시험 샤드는 호스트 실행기에 둔다: 샤드 안의 상당수 시험이 Windows
+  # PowerShell 환경을 전제로 해 자체 실행기(WSL)에서는 깨진다. CGI 우선
+  # 배정은 브라우저 관찰 샤드(b62-chat-browser-nightly.yml)에만 적용한다.
   b62-chat-pytest:
     name: B62 Chat full pytest (app change) ${{ matrix.shard }}/4
-    needs: [registry-ci-plan, chat-pytest-runner]
+    needs: registry-ci-plan
     if: ${{ needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.registry-ci-plan.outputs.chat_source_changed == 'true')) }}
-    runs-on: ${{ fromJSON(needs.chat-pytest-runner.outputs.labels || '["ubuntu-latest"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

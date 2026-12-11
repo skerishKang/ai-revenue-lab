@@ -337,7 +337,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         # #6801: chat_only PRs used to run no Chat pytest module at all.
         chat_job = job("b62-chat-pytest", self.source)
         self.assertIn("name: B62 Chat full pytest (app change)", chat_job)
-        self.assertIn("needs: [registry-ci-plan, chat-pytest-runner]", chat_job)
+        self.assertIn("needs: registry-ci-plan", chat_job)
         self.assertIn("needs.registry-ci-plan.outputs.chat_source_changed == 'true'", chat_job)
         self.assertIn("Run the full B62 Chat pytest suite (fail closed)", chat_job)
         self.assertIn("uv run --locked python -m pytest -q", chat_job)
