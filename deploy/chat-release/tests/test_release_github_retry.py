@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE.parent))
 import release_workers as release
 
 TARGET = "b" * 40
+PIN = f"release-pin/{TARGET[:12]}"
 SECRET = "ghp_" + "x" * 30
 BODY = "private response body text"
 
@@ -161,10 +162,11 @@ class ReadsAreRetried(FakeGh):
     def test_the_status_read_after_a_finished_workflow_survives_one_failure(self):
         stage = release.VOICE_STAGE
         run_json = json.dumps({
-            "head_sha": TARGET, "head_branch": "main", "event": "workflow_dispatch",
+            "head_sha": TARGET, "head_branch": PIN, "event": "workflow_dispatch",
             "path": f".github/workflows/{stage.workflow}", "status": "completed",
             "conclusion": "success", "run_attempt": 1})
         jobs = json.dumps({"jobs": [{"name": stage.job, "conclusion": "success", "id": 8}]})
+        self.release._pin_branch = PIN
         self.plan({"match": "runs/123/attempts/1/jobs", "responses": [ok(jobs)]},
                   {"match": "runs/123", "responses": [BAD_GATEWAY, ok(run_json)]})
         self.capture(self.release.wait, stage, 123)
@@ -188,7 +190,7 @@ class ReadsAreRetried(FakeGh):
 def run_entry(run_id, *, when=None, sha=TARGET, workflow=None):
     stage = release.EDGE_STAGE
     created = when or datetime.now(timezone.utc)
-    return {"id": run_id, "head_sha": sha, "head_branch": "main", "event": "workflow_dispatch",
+    return {"id": run_id, "head_sha": sha, "head_branch": PIN, "event": "workflow_dispatch",
             "path": f".github/workflows/{workflow or stage.workflow}",
             "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
@@ -209,7 +211,9 @@ class WritesAreNeverResentBlindly(FakeGh):
         self.stage = release.EDGE_STAGE
 
     def dispatch_plan(self, post, runs):
-        self.plan({"match": "dispatches", "method": "POST", "responses": post},
+        self.plan({"match": "/git/refs", "method": "POST",
+                   "responses": [ok(json.dumps({"object": {"sha": TARGET}}))]},
+                  {"match": "dispatches", "method": "POST", "responses": post},
                   {"match": "/runs?", "responses": runs})
 
     def runs(self, *entries):
@@ -242,11 +246,12 @@ class WritesAreNeverResentBlindly(FakeGh):
         self.dispatch_plan([BAD_GATEWAY, BAD_GATEWAY, ok('{"workflow_run_id": 5}')], [self.runs()])
         self.capture(self.release.dispatch, self.stage)
         order = ["POST" if row["method"] == "POST" else "GET" for row in self.calls()]
-        # Each round polls the listing for the whole visibility bound (404 or
-        # empty both mean "not yet visible") before the next request is sent.
+        # The pin ref is created once up front, then each round polls the
+        # listing for the whole visibility bound (404 or empty both mean
+        # "not yet visible") before the next request is sent.
         lookups = 1 + (release.RUN_LOOKUP_TIMEOUT_SECONDS - release.SETTLE_SECONDS) \
             // release.RUN_LOOKUP_INTERVAL_SECONDS
-        expected = ["POST"] + ["GET"] * lookups + ["POST"] + ["GET"] * lookups + ["POST"]
+        expected = ["POST", "POST"] + ["GET"] * lookups + ["POST"] + ["GET"] * lookups + ["POST"]
         self.assertEqual(order, expected)
 
     def test_an_accepted_request_with_an_unreadable_answer_is_never_repeated(self):
@@ -269,7 +274,8 @@ class WritesAreNeverResentBlindly(FakeGh):
                 self.dispatch_plan([fail(text)], [self.runs(run_entry(1))])
                 with self.assertRaises(release.GithubError):
                     self.capture(self.release.dispatch, self.stage)
-                self.assertEqual([row["method"] for row in self.calls()], ["POST"])
+                self.assertEqual([row["method"] for row in self.calls("dispatches")], ["POST"])
+                self.assertEqual([row for row in self.calls() if row["method"] == "GET"], [])
 
     def test_a_run_that_appears_after_two_404s_is_resumed_not_resent(self):
         self.dispatch_plan([BAD_GATEWAY], [NOT_FOUND, NOT_FOUND, self.runs(run_entry(555))])
@@ -336,7 +342,7 @@ class WritesAreNeverResentBlindly(FakeGh):
         self.dispatch_plan([BAD_GATEWAY, ok('{"workflow_run_id": 3}')], [self.runs()])
         self.capture(self.release.dispatch, self.stage)
         body = json.loads(self.posts()[0]["stdin"])
-        self.assertEqual(body, {"ref": "main", "inputs": {
+        self.assertEqual(body, {"ref": PIN, "inputs": {
             "mode": self.stage.mode, "target_sha": TARGET, "confirmation": self.stage.confirmation}})
         self.assertNotIn(SECRET, self.stdout)
         self.assertNotIn(BODY, self.stdout)
@@ -397,6 +403,10 @@ $r = Invoke-GithubRead "git_fetch" {
 class RunDetailVisibility(FakeGh):
     """The detail read right after dispatch can 404 briefly (release 555)."""
 
+    def setUp(self):
+        super().setUp()
+        self.release._pin_branch = PIN
+
     def not_found_error(self):
         return release.GithubError("run status: command failed (exit 1, http_404)",
                                    transient=False, reason="http_404")
@@ -406,7 +416,7 @@ class RunDetailVisibility(FakeGh):
 
     def completed_run(self):
         return json.dumps({
-            "head_sha": TARGET, "head_branch": "main", "event": "workflow_dispatch",
+            "head_sha": TARGET, "head_branch": PIN, "event": "workflow_dispatch",
             "path": f".github/workflows/{release.EDGE_STAGE.workflow}",
             "status": "completed", "conclusion": "success", "run_attempt": 1})
 

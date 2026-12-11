@@ -216,12 +216,11 @@
               </section>
             </section>
 
-            <section class="admin-page" id="pagePc" data-admin-page="pc" hidden aria-labelledby="pcPageHeading">
-              <h2 id="pcPageHeading" class="page-heading">PC</h2>
-              <section class="panel note-panel" aria-labelledby="pcManagedHeading" id="pcManagedPanel" hidden>
+            <section class="admin-page" id="pagePc" data-admin-page="pc" hidden>
+              <section class="panel note-panel ops-panel" aria-labelledby="pcManagedHeading" id="pcManagedPanel" hidden>
                 <div class="section-head"><h2 id="pcManagedHeading">PC 관리(계약)</h2><span class="tiny-status" id="pcManagedStatus"></span></div>
                 <p class="caption-note">관리 PC에서는 관리자가 SYSTEM 권한으로 명령을 실행할 수 있습니다. 표시는 계약된 PC 연결에만 적용됩니다.</p>
-                <ul class="mcp-settings-list" id="pcManagedList"></ul>
+                <ul class="ops-inbox-list" id="pcManagedList"></ul>
                 <p class="caption-note" id="pcManagedError" hidden></p>
               </section>
               <section class="panel ops-panel" id="pcPanel">
@@ -244,15 +243,19 @@
                     </table>
                     <p class="ops-status" id="opsPcRolloutStatus" role="status" hidden></p>
                   </div>
-                  <div>
+                  <div class="ops-audit-block">
+                    <h4>업데이터 갱신</h4>
                     <button class="ops-reload" id="opsPcRefreshPreview" type="button" data-admin-write="1">업데이터 갱신 미리 보기</button>
                     <button class="ops-reload" id="opsPcRefreshApply" type="button" data-admin-write="1" disabled>갱신 실행</button>
                     <p class="ops-status" id="opsPcRefreshStatus" role="status" hidden></p>
                   </div>
+                  <div class="ops-audit-block">
+                    <h4>PC별 버전</h4>
                   <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsPcVersionsHeading">
                     <thead><tr><th scope="col">PC</th><th scope="col">도우미 버전 / 빌드</th><th scope="col" class="col-opt">Mesh Agent 버전</th><th scope="col">최근 상태 확인 (UTC)</th><th scope="col" class="col-opt">업데이터 갱신</th></tr></thead>
                     <tbody id="opsPcVersionsBody"></tbody>
                   </table>
+                  </div>
                   <p class="ops-status" id="opsPcVersionsStatus" role="status" hidden></p>
                   <p class="caption-note">연결된 PC의 도우미 버전과 갱신 상태를 표시합니다. 값이 없으면 상태 보고가 아직 도착하지 않은 것입니다. 미리 보기는 읽기 전용이며 실제 PC를 변경하지 않습니다.</p>
                 </div>
