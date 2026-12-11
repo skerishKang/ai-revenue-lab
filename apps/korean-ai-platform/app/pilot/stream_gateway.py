@@ -53,6 +53,7 @@ async def _first_token_attempt_scope(timeout_seconds: float, *, final_completed:
             yield
 from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.catalog import get_catalog_by_id
+from app.pilot import continuation
 from app.pilot.errors import (
     InvalidRequest,
     MalformedUpstreamResponse,
@@ -314,6 +315,8 @@ def _encode_event(
         # the provider issued one; a call without it keeps its exact shape.
         if call.signature is not None:
             payload["signature"] = call.signature
+        if event.continuation:
+            payload["business14"] = {"continuation": True}
         return b"event: tool_call\n" + _encode_data_frame(payload)
     if event.done:
         if tools_declared and event.finish_reason is not None:
@@ -356,6 +359,8 @@ def _encode_event(
             fallback_used=fallback_used,
         ),
     }
+    if event.continuation:
+        payload["business14"]["continuation"] = True
     if event.usage is not None:
         payload["usage"] = _usage_dict(event.usage)
     # #4727: the token a provider attached to this chunk's own text part. It is
@@ -777,11 +782,13 @@ async def _user_credential_stream_preview(
 
     iterator: AsyncIterator[StreamEvent] = stream_user_credential_chat_completions(
         credential=credential,
-        messages=body["messages"],
+        messages=continuation.messages_for(body),
         temperature=body.get("temperature"),
         max_tokens=body.get("max_tokens"),
         **({"transport": transport} if transport is not None else {}),
     )
+    if partial := body["business14"].get("continuation"):
+        iterator = continuation.trim_stream(iterator, partial)
     initial_events: list[StreamEvent] = []
     attempt_started = time.perf_counter()
     chain_deadline = time.monotonic() + get_timeout_policy().chain_budget_seconds
@@ -1063,7 +1070,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     upstream_model=upstream_model,
                     provider=provider,
                     platform_provider_id=platform_provider_id,
-                    messages=body["messages"],
+                    messages=continuation.messages_for(body, selected_model),
                     temperature=body.get("temperature"),
                     max_tokens=body.get("max_tokens"),
                     **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
@@ -1075,6 +1082,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     native_plain_first=native_plain_first,
                 )
 
+                if partial := body["business14"].get("continuation"):
+                    iterator = continuation.trim_stream(iterator, partial)
                 initial_events: list[StreamEvent] = []
                 thought_chars = 0
                 priming_ttft_ms: int | None = None
@@ -1190,7 +1199,10 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         continue
                     if (
                         attempt_index + 1 < len(attempt_candidates)
-                        and rcore.is_error_fallback_allowed(exc.code, reason=getattr(exc, "reason", None))
+                        and (
+                            (partial and exc.code == "empty_stream_answer")
+                            or rcore.is_error_fallback_allowed(exc.code, reason=getattr(exc, "reason", None))
+                        )
                     ):
                         logger.warning(
                             "stream_preview_pre_start_fallback request_id=%s attempt=%d code=%s",
