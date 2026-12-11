@@ -112,8 +112,8 @@
   const MAX_REQUEST_CHARS = 12000; // tier-limit-keep: 3 P01 executable task receiving contract
   const MAX_SENDER_CHARS = 120; // tier-limit-keep: 5 회원 발신자 힌트 기본값
   // #9663 follow-up: screen-only elapsed readout while work runs (no polling).
-  const WORK_WAIT_TICK_MS = 1000;
-  const WORK_LONG_WAIT_SECONDS = 20;
+  const WORK_WAIT_TICK_MS = 1000; // tier-limit-keep: 2 중복 방지 — 경과 문구를 다시 쓰는 표시 간격
+  const WORK_LONG_WAIT_SECONDS = 20; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
   let activeWorkWaitStop = null;
   function stopActiveWorkWait() {
     if (typeof activeWorkWaitStop === "function") activeWorkWaitStop();
@@ -432,7 +432,7 @@
     let workBusy = false;
     let lastPreview = null;
     let workWaitTimer = null;
-    let workWaitSeconds = 0;
+    let workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
     let workWaitLongShown = false;
 
     function stopWorkWait() {
@@ -448,7 +448,7 @@
     function startWorkWait() {
       stopWorkWait();
       activeWorkWaitStop = stopWorkWait;
-      workWaitSeconds = 0;
+      workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
       workWaitLongShown = false;
       if (typeof setInterval !== "function") return;
       workWaitTimer = setInterval(() => {
