@@ -170,7 +170,7 @@ from .auth_routes import (
     password_reset_request,
 )
 from .auto_grounding import AutoGroundingService
-from .feature_usage import recorder_for_db
+from .feature_usage import ai_error_recorder_for_db, ai_usage_recorder_for_db, recorder_for_db
 from .voice_stt_routes import IDENTITY_PATH as VOICE_IDENTITY_PATH
 from .voice_stt_routes import TRANSCRIBE_PATH as VOICE_TRANSCRIBE_PATH
 from .voice_stt_routes import LIVE_TOKEN_PATH as VOICE_LIVE_TOKEN_PATH
@@ -1073,7 +1073,11 @@ def install_auth_client_state(
     # Fail closed until CP supplies verified user Drive WRITE grant and owner-scoped upload session.
     app.state.meeting_drive_upload_session_port = meeting_drive_upload_session_port
     app.state.google_oauth = GoogleOAuthClient(resolved, transport=auth_transport)
-    app.state.b14_client = PadiemTierB14Client(resolved, transport=transport)
+    app.state.b14_client = PadiemTierB14Client(
+        resolved, transport=transport,
+        ai_usage_recorder=ai_usage_recorder_for_db(d1_binding),
+        ai_error_recorder=ai_error_recorder_for_db(d1_binding),
+    )
     # B14 catalog source for the final dispatch guard (#4483).  Built from the
     # same base URL as the B14 client; absent when no B14 base URL is configured
     # (guard then degrades to unguarded dispatch).
