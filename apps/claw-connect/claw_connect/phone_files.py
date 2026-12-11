@@ -128,37 +128,79 @@ class PhoneFilesExecutor:
             "modified_at": _iso(info.st_mtime),
         }
 
+    def _pc_row(self, path: Path) -> dict[str, Any]:
+        entry = self._entry(path)
+        return {
+            "Name": entry["name"], "Length": entry["size"],
+            "Modified": entry["modified_at"], "PSIsContainer": entry["type"] == "dir",
+        }
+
     def _list_files(self, operation: dict[str, Any]) -> dict[str, Any]:
         root = self._resolve(operation.get("path"))
-        if not root.is_dir():
-            raise PhoneRefused("phone_path_invalid")
         depth = operation.get("depth", 1)
         offset = operation.get("offset", 0)
         if type(depth) is not int or not 0 <= depth <= MAX_LIST_DEPTH or type(offset) is not int or offset < 0:
             raise PhoneRefused("phone_operation_invalid")
-        found: list[Path] = []
+        if depth > 1 and offset != 0:
+            raise PhoneRefused("phone_operation_invalid")
+        if root.is_file():
+            entry = self._entry(root)
+            return {
+                "op": LIST_OP, "path": str(root), "entries": [entry],
+                "total": 1, "truncated": False, "offset": offset, "has_more": False,
+                "target_is_file": True, "items": [self._pc_row(root)],
+            }
+        if not root.is_dir():
+            raise PhoneRefused("phone_path_invalid")
+        # The server's own page order is folders first, then name (#5015);
+        # depth follows the PC builder: 1 is this folder, 2 adds one level.
+        effective_depth = max(depth, 1)
+        if effective_depth == 1:
+            try:
+                children = sorted(
+                    root.iterdir(),
+                    key=lambda p: (not p.is_dir(), p.name.lower()),
+                )
+            except OSError:
+                raise PhoneRefused("phone_path_unreadable") from None
+            total = len(children)
+            page = children[offset:offset + PAGE_LIMIT]
+            return {
+                "op": LIST_OP, "path": str(root),
+                "entries": [self._entry(p) for p in page],
+                "total": total, "truncated": False, "offset": offset,
+                "has_more": offset + len(page) < total, "target_is_file": False,
+                "items": [self._pc_row(p) for p in page],
+            }
+        found: list[tuple[Path, str, int]] = []
         overflow = False
 
-        def walk(directory: Path, remaining: int) -> None:
+        def walk(directory: Path, level: int) -> None:
             nonlocal overflow
             try:
                 children = sorted(directory.iterdir(), key=lambda p: p.name.lower())
             except OSError:
                 raise PhoneRefused("phone_path_unreadable") from None
             for child in children:
-                if len(found) >= offset + PAGE_LIMIT:
+                if len(found) >= PAGE_LIMIT:
                     overflow = True
                     return
-                found.append(child)
-                if remaining > 0 and child.is_dir() and not child.is_symlink():
-                    walk(child, remaining - 1)
+                relative = child.relative_to(root).as_posix()
+                found.append((child, relative, level))
+                if level < effective_depth and child.is_dir() and not child.is_symlink():
+                    walk(child, level + 1)
 
-        walk(root, depth)
-        page = found[offset:offset + PAGE_LIMIT]
+        walk(root, 1)
+        found.sort(key=lambda item: item[1])
         return {
             "op": LIST_OP, "path": str(root),
-            "entries": [self._entry(p) for p in page],
-            "total": len(found), "truncated": overflow,
+            "entries": [self._entry(p) for p, _rel, _level in found],
+            "total": len(found), "truncated": overflow, "offset": 0,
+            "has_more": False, "target_is_file": False, "depth": effective_depth,
+            "items": [
+                {**self._pc_row(p), "relative_path": rel, "depth": level}
+                for p, rel, level in found
+            ],
         }
 
     def _read_file(self, operation: dict[str, Any]) -> dict[str, Any]:
@@ -222,9 +264,19 @@ class PhoneFilesExecutor:
                 total += 1
                 if len(matches) < PAGE_LIMIT:
                     matches.append(candidate)
+        entries = []
+        for candidate in matches:
+            entry = self._entry(candidate)
+            entry["path"] = candidate.relative_to(root).as_posix()
+            entry["size_bytes"] = entry["size"]
+            entry["modified_utc"] = entry["modified_at"]
+            entries.append(entry)
         return {
             "op": SEARCH_OP, "path": str(root),
-            "entries": [self._entry(p) for p in matches],
+            "ok": True, "mode": "name", "query": name_contains or "",
+            "engine": "list", "office": "none", "count": len(matches),
+            "time_truncated": False, "scan_truncated": False,
+            "entries": entries,
             "total": total, "truncated": total > PAGE_LIMIT,
         }
 
@@ -339,9 +391,20 @@ def build_phone_request(job: Any) -> dict[str, Any] | None:
     """A direct-door job this phone lane can run, or None (caller refuses it)."""
     if not isinstance(job, dict):
         return None
+    operation = job.get("operation")
+    if isinstance(operation, dict) and operation.get("phone_file") is True:
+        # #9758 stage 2: the server stages phone work as a command-lane row
+        # whose command text is the gateway operation as JSON. Only the
+        # marker plus a file operation in that text may run here.
+        try:
+            parsed = json.loads(job.get("command_text") or "")
+        except (TypeError, ValueError):
+            return None
+        if isinstance(parsed, dict) and parsed.get("op") in FILE_OPS:
+            return parsed
+        return None
     if job.get("kind") != "file":
         return None
-    operation = job.get("operation")
     if not isinstance(operation, dict) or operation.get("op") not in FILE_OPS:
         return None
     return dict(operation)
@@ -360,7 +423,12 @@ def make_phone_execute(executor: PhoneFilesExecutor) -> Callable[[dict[str, Any]
                 "stderr_b64": base64.b64encode(refused.code.encode("utf-8")).decode("ascii"),
             })
             return
-        payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        # A read answers with the file's own text (the shape the PC read
+        # lane returns); every other op answers with its result object.
+        if operation.get("op") == READ_OP:
+            payload = str(result["content"]).encode("utf-8")
+        else:
+            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
         sink.send({"status": "stdout", "data_b64": base64.b64encode(payload).decode("ascii")})
         sink.send({"status": "ok", "exit_code": 0})
 
