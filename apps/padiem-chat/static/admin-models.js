@@ -124,6 +124,7 @@
       checkbox.type = "checkbox";
       checkbox.value = key;
       checkbox.setAttribute("aria-label", product.name + " 변경 대상");
+      checkbox.dataset.adminWrite = "1";
       const slider = node("span", null, "switch-track");
       slider.setAttribute("aria-hidden", "true");
       checkbox.addEventListener("change", updateSelection);

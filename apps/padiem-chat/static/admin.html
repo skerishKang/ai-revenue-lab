@@ -143,19 +143,19 @@
                 <div class="ops-pane" id="opsScoresPane" role="tabpanel" aria-labelledby="opsTabScores" hidden>
                   <div class="ops-score-form">
                     <label class="ops-score-field"><span class="ops-score-label">고객 이름</span>
-                      <input class="ops-score-input" id="opsScoreName" type="text" maxlength="120" autocomplete="off"></label>
+                      <input class="ops-score-input" id="opsScoreName" type="text" maxlength="120" autocomplete="off" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">회차</span>
-                      <input class="ops-score-input" id="opsScoreRound" type="number" min="1" max="9999" step="1"></label>
+                      <input class="ops-score-input" id="opsScoreRound" type="number" min="1" max="9999" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">날짜</span>
-                      <input class="ops-score-input" id="opsScoreDay" type="date"></label>
+                      <input class="ops-score-input" id="opsScoreDay" type="date" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">출처</span>
-                      <select class="ops-score-input" id="opsScoreSource"></select></label>
+                      <select class="ops-score-input" id="opsScoreSource" data-admin-write="1"></select></label>
                     <label class="ops-score-field"><span class="ops-score-label">다시 올 점수(1~5)</span>
-                      <input class="ops-score-input" id="opsScoreReturn" type="number" min="1" max="5" step="1"></label>
+                      <input class="ops-score-input" id="opsScoreReturn" type="number" min="1" max="5" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">예쁜가(1~5)</span>
-                      <input class="ops-score-input" id="opsScorePretty" type="number" min="1" max="5" step="1"></label>
+                      <input class="ops-score-input" id="opsScorePretty" type="number" min="1" max="5" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field ops-score-memo-field"><span class="ops-score-label">짧은 메모</span>
-                      <input class="ops-score-input" id="opsScoreMemo" type="text" maxlength="400" autocomplete="off"></label>
+                      <input class="ops-score-input" id="opsScoreMemo" type="text" maxlength="400" autocomplete="off" data-admin-write="1"></label>
                     <div class="ops-score-actions">
                       <button class="ops-reload" id="opsScoreSubmit" type="button" data-admin-write="1">점수 저장</button>
                       <button class="ops-reload" id="opsScoreCancel" type="button" hidden>고치기 취소</button>
@@ -182,17 +182,17 @@
                 <div class="ops-pane" id="opsNewsPane" role="tabpanel" aria-labelledby="opsTabNews" hidden>
                   <form class="ops-news-form" id="opsNewsForm">
                     <label class="ops-news-field"><span>배포 버전 (YYYY.MM.DD)</span>
-                      <input id="opsNewsVersion" class="ops-news-input" type="text" placeholder="2026.11.20" pattern="[0-9]{4}[.][0-9]{2}[.][0-9]{2}" maxlength="10"></label>
+                      <input id="opsNewsVersion" class="ops-news-input" type="text" placeholder="2026.11.20" pattern="[0-9]{4}[.][0-9]{2}[.][0-9]{2}" maxlength="10" data-admin-write="1"></label>
                     <label class="ops-news-field"><span>종류</span>
-                      <select id="opsNewsKind" class="ops-news-input"><option value="improved">좋아진 점</option><option value="fixed">고친 점</option></select></label>
+                      <select id="opsNewsKind" class="ops-news-input" data-admin-write="1"><option value="improved">좋아진 점</option><option value="fixed">고친 점</option></select></label>
                     <label class="ops-news-field"><span>출처</span>
-                      <select id="opsNewsSource" class="ops-news-input"><option value="none">없음</option><option value="ai_tester">AI 테스터</option><option value="user">사용자 의견</option></select></label>
+                      <select id="opsNewsSource" class="ops-news-input" data-admin-write="1"><option value="none">없음</option><option value="ai_tester">AI 테스터</option><option value="user">사용자 의견</option></select></label>
                     <label class="ops-news-field ops-news-wide"><span>제목</span>
-                      <input id="opsNewsTitle" class="ops-news-input" type="text" maxlength="120" required></label>
+                      <input id="opsNewsTitle" class="ops-news-input" type="text" maxlength="120" required data-admin-write="1"></label>
                     <label class="ops-news-field ops-news-wide"><span>설명</span>
-                      <textarea id="opsNewsDetail" class="ops-news-input" rows="4" maxlength="1000" required></textarea></label>
+                      <textarea id="opsNewsDetail" class="ops-news-input" rows="4" maxlength="1000" required data-admin-write="1"></textarea></label>
                     <label class="ops-news-field ops-news-wide"><span>추가 연결할 의견 번호 (쉼표 또는 줄바꿈으로 구분)</span>
-                      <textarea id="opsNewsFeedback" class="ops-news-input" rows="2" placeholder="fb_…"></textarea></label>
+                      <textarea id="opsNewsFeedback" class="ops-news-input" rows="2" placeholder="fb_…" data-admin-write="1"></textarea></label>
                     <p class="caption-note ops-news-wide" id="opsNewsLinked" hidden></p>
                     <div class="ops-news-actions ops-news-wide">
                       <button class="ops-reload" id="opsNewsSubmit" type="submit" data-admin-write="1">새 소식 작성</button>
