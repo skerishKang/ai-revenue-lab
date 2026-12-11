@@ -114,7 +114,7 @@ def test_history_is_usable_before_optional_run_labels_and_discards_old_auth_repl
     # slice carries them and the module-level state they share, so the body still runs
     # exactly as shipped.
     helpers = "".join(function(name, history_module) for name in (
-        "isToolRequestTitle", "historyCollapsed", "buildConversationRow", "stopWatchingMore",
+        "isToolRequestTitle", "historyCollapsed", "historyAccountKey", "buildConversationRow", "stopWatchingMore",
         "drawMoreRow", "insertListRow", "drawConversationPage", "buildToolGroup",
         "buildLazyToolGroup", "loadMoreConversations", "enrichClawLabels"))
     result = run_node(PRELUDE + STRICT + """

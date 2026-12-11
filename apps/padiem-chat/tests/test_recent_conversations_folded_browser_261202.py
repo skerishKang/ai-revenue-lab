@@ -96,6 +96,53 @@ class Api:
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
 
+class SwitchableApi(Api):
+    """Two accounts behind one stub: the signed-in user can switch between
+    page loads, as when another tab signs in with the other account."""
+
+    def __init__(self):
+        super().__init__()
+        self.user = {"email": "first@example.local", "name": "첫째 사용자"}
+        self.project_requests = 0
+
+    def __call__(self, route):
+        url = urlparse(route.request.url)
+        if url.path == "/api/auth/status":
+            body = {"ok": True, "ready": True, "authenticated": True, "history_ready": True,
+                    "project_files_ready": True, "shared_login_enabled": True,
+                    "shared_session_present": True, "session_state": "signed_in",
+                    "user": dict(self.user)}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+        elif url.path == "/api/projects":
+            self.project_requests += 1
+            name = "첫째 프로젝트" if self.user["name"].startswith("첫째") else "둘째 프로젝트"
+            body = {"ok": True, "projects": [{"id": "project_one", "name": name,
+                                              "instructions": "", "created_at": "2026-11-18T09:00:00Z",
+                                              "updated_at": "2026-11-18T09:00:00Z"}],
+                    "next_cursor": None}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+        elif url.path == "/api/conversations":
+            self.lists.append(route.request.url.split("127.0.0.1:")[1].split("/", 1)[1])
+            query = parse_qs(url.query)
+            if (query.get("kind") or ["chat"])[0] == "chat" and not query.get("cursor"):
+                prefix = "첫째 전용 대화" if self.user["name"].startswith("첫째") else "둘째 전용 대화"
+                rows = [{"id": "chat_%032d" % n, "title": "%s %d" % (prefix, n), "pinned": False,
+                         "updated_at": "2026-11-18T09:0%d:00Z" % n} for n in range(3)]
+                body = {"conversations": rows, "next_cursor": None, "has_tool": False}
+            else:
+                body = {"conversations": [], "next_cursor": None}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+        else:
+            super().__call__(route)
+
+
+def _recheck(browser_page):
+    browser_page.evaluate("""() => {
+        Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+
+
 def _open(browser, site, width, height, theme, api, *, remembered=None, storage_broken=False):
     context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce")
     if remembered is not None:
@@ -266,6 +313,57 @@ def test_the_choice_is_remembered_and_a_blocked_storage_still_works(site):
             page.wait_for_timeout(300)
             assert page.locator("#historyToggleButton").get_attribute("aria-expanded") == "false"
             assert len(api.lists) == 1
+            assert not errors, errors
+            context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
+def test_same_account_recheck_reads_the_first_page_exactly_once(site):
+    api = SwitchableApi()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            context, page, errors = _open(browser, site, 1440, 950, "light", api, remembered="1")
+            page.locator("#historyList .history-item").first.wait_for(state="visible", timeout=10_000)
+            assert api.lists == ["api/conversations?kind=chat&limit=20"]
+            _recheck(page)
+            page.wait_for_timeout(900)
+            assert api.lists == ["api/conversations?kind=chat&limit=20"], api.lists
+            assert "첫째 전용 대화" in page.locator("#historyList").inner_text()
+            assert not errors, errors
+            context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
+def test_account_switch_clears_the_list_and_reads_for_the_new_account(site):
+    api = SwitchableApi()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            context, page, errors = _open(browser, site, 1440, 950, "light", api, remembered="1")
+            page.locator("#historyList .history-item").first.wait_for(state="visible", timeout=10_000)
+            assert api.lists == ["api/conversations?kind=chat&limit=20"]
+            assert "첫째 전용 대화" in page.locator("#historyList").inner_text()
+            assert "첫째 프로젝트" in page.locator("#projectsList").inner_text()
+            # Another tab signed in with the other account; this tab only rechecks.
+            api.user = {"email": "second@example.local", "name": "둘째 사용자"}
+            _recheck(page)
+            page.wait_for_function(
+                "() => document.getElementById('historyList').textContent.includes('둘째 전용 대화')",
+                timeout=10_000)
+            page.wait_for_timeout(300)
+            assert api.lists == ["api/conversations?kind=chat&limit=20",
+                                 "api/conversations?kind=chat&limit=20"], api.lists
+            history_text = page.locator("#historyList").inner_text()
+            assert "둘째 전용 대화" in history_text
+            assert "첫째 전용 대화" not in history_text
+            projects_text = page.locator("#projectsList").inner_text()
+            assert "둘째 프로젝트" in projects_text
+            assert "첫째 프로젝트" not in projects_text
             assert not errors, errors
             context.close()
         finally:

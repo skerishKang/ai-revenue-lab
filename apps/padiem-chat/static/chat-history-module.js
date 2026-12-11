@@ -28,6 +28,7 @@
   }
   function clearHistoryUI() {
     listState.loaded = false;
+    listState.accountKey = null;
     listState.stale = false;
     listState.toolGroup = null;
     stopWatchingMore();
@@ -85,7 +86,7 @@
   // default (#9667); a remembered fold is honored by sidebar-sections.
   const HISTORY_PAGE_SIZE = 20;
   const historyButtons = new Map();
-  const listState = { loaded: false, stale: false, cursor: null, loadingMore: false,
+  const listState = { loaded: false, accountKey: null, stale: false, cursor: null, loadingMore: false,
     moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
   let firstPageFlight = null;
 
@@ -93,8 +94,20 @@
     return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
   }
   // The folded list is not read: it loads when the person opens it.
+  // The account the loaded page belongs to, from the identity the screen
+  // already shows (no new request). The wire profile carries no id, so the
+  // mailbox string is the stable key; without one nothing is remembered.
+  function historyAccountKey() {
+    const user = deps.authState && deps.authState.user;
+    const email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    return email ? "email:" + email : null;
+  }
   function historyListLoaded() {
-    return listState.loaded === true && !listState.stale;
+    // A recheck may skip the reread only for the same account that loaded
+    // the page; another tab signing in with a different account must not
+    // inherit this tab's rows.
+    return listState.loaded === true && !listState.stale
+      && listState.accountKey !== null && listState.accountKey === historyAccountKey();
   }
   function historyCollapsed() {
     const section = deps.historySection;
@@ -384,6 +397,10 @@
     // sidebar-sections expand announcement and the auth-ready read). While
     // the first read is in flight, later callers join it instead of asking
     // the server again. Once a page has loaded, refresh reads fetch fresh.
+    // A loaded page from another account is cleared before the fresh read,
+    // so its rows never stay on screen for the new account.
+    const currentAccountKey = historyAccountKey();
+    if (listState.loaded && listState.accountKey !== currentAccountKey) clearHistoryUI();
     if (firstPageFlight) return firstPageFlight;
     const flight = (async () => {
     const epoch = deps.authViewEpoch;
@@ -437,6 +454,7 @@
       deps.historyEmpty.hidden = data.has_tool === true;
       if (data.has_tool !== true) deps.historyEmpty.hidden = normalConversationCount + toolRequestRows.length !== 0;
       listState.loaded = true;
+      listState.accountKey = currentAccountKey;
       // Optional thread labels never hold the conversation list behind an
       // independent identity/Engine read. The list is already usable here.
       if (data.conversations.length) {
