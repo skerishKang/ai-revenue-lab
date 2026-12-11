@@ -35,6 +35,7 @@ from padiem_ai_core.tool_channel import ToolDefinition
 
 from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
+from .feature_usage import PC_NO_RESPONSE, record_for_request
 from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
 from .harness_tool_rules import strip_turn_status_footer
@@ -1663,6 +1664,8 @@ async def _execute_chat_pc_files_lane(
             content=notice_text, status="failed",
             summary=PC_RESULT_WINDOW_EXPIRED,
         )
+        if state == "failed":
+            await record_for_request(request, PC_NO_RESPONSE)
         return notice_text, staged_conversation_id
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
