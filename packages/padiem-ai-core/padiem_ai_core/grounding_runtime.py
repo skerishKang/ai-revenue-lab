@@ -699,12 +699,6 @@ class GroundedResearchRuntime:
         # evidence text, URLs, provider response data or credentials.
         outcome = "PROVIDER_EMPTY" if not found else "QUALITY_FILTER_REJECTED" if not evidence else "QUALITY_SELECTED"
         print("GROUNDING_SEARCH_EVIDENCE=" + outcome, flush=True)
-        if not evidence and official_missing:
-            return prepare_official_confirmation_context(
-                policy=self._policy,
-                additional_system_context=additional_system_context,
-                max_total_context_chars=max_total_context_chars,
-            )
         prepared = prepare_combined_grounding_context(
             evidence,
             additional_system_context=additional_system_context,
@@ -724,12 +718,26 @@ class GroundedResearchRuntime:
         max_total_context_chars: int,
         planner: PlannerCallback | None = None,
     ) -> GroundedSynthesisResult:
-        prepared = await self.prepare_search(
-            query,
-            additional_system_context=additional_system_context,
-            max_total_context_chars=max_total_context_chars,
-            planner=planner,
-        )
+        try:
+            prepared = await self.prepare_search(
+                query,
+                additional_system_context=additional_system_context,
+                max_total_context_chars=max_total_context_chars,
+                planner=planner,
+            )
+        except GroundingRuntimeError as exc:
+            # #9672: synthesis still runs for an institutional-number question
+            # with no usable evidence, but on the confirmation-note context
+            # instead of bare memory. The evidence-only prepare_search lane
+            # keeps failing closed with no_evidence: reporting success with
+            # zero sources is exactly what its callers must not do.
+            if exc.code != "no_evidence" or not _is_institutional_numeric(query):
+                raise
+            prepared = prepare_official_confirmation_context(
+                policy=self._policy,
+                additional_system_context=additional_system_context,
+                max_total_context_chars=max_total_context_chars,
+            )
         synthesis = await synthesizer(prepared.context)
         return GroundedSynthesisResult(synthesis=synthesis, prepared=prepared)
 
