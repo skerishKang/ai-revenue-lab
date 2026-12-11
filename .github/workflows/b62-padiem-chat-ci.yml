@@ -641,6 +641,7 @@ jobs:
           SOURCE_READ: ${{ needs.registry-ci-plan.outputs.source_read_tests }}
           SOURCE_READ_RESULT: ${{ needs.b62-source-read-tests.result }}
           CHAT_SOURCE_CHANGED: ${{ needs.registry-ci-plan.outputs.chat_source_changed }}
+          CORE_TESTS: ${{ needs.registry-ci-plan.outputs.core_tests }}
           ALWAYS_FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           MAIN_PUSH: ${{ github.event_name == 'push' }}
           CHAT_RESULT: ${{ needs.b62-chat-pytest.result }}
@@ -806,6 +807,16 @@ jobs:
             test "$CHAT_RESULT" = skipped
           fi
 
+          # Whenever the classifier selected focused Core tests (independent
+          # or Chat-used package changes), that job is load-bearing too.
+          if [ "$LANE" != model_registration_only ]; then
+            if [ "$SCOPE" = core_focused_only ] || [ -n "${CORE_TESTS:-}" ]; then
+              test "$PARSER_RESULT" = success
+            else
+              test "${PARSER_RESULT:-skipped}" = skipped
+            fi
+          fi
+
       - name: Record independent result boundaries (#5002)
         if: always()
         env:
@@ -835,7 +846,7 @@ jobs:
   b62-core-parser-focused:
     name: B62 focused independent Core
     needs: registry-ci-plan
-    if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.scope == 'core_focused_only' }}
+    if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && (needs.registry-ci-plan.outputs.scope == 'core_focused_only' || needs.registry-ci-plan.outputs.core_tests != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -845,16 +856,16 @@ jobs:
           python-version: '3.12'
       - name: Install focused Core test dependencies
         run: python -m pip install --disable-pip-version-check -e 'packages/padiem-ai-core[dev]'
-      - name: Validate the changed independent Core contract
+      - name: Validate the changed Core contract tests
         env:
           CORE_TESTS: ${{ needs.registry-ci-plan.outputs.core_tests }}
           CORE_MODULES: ${{ needs.registry-ci-plan.outputs.core_modules }}
         run: |
           set -euo pipefail
-          # #5341: only the Core modules proven outside the B62 runtime import
-          # closure changed. Compile the package, import the changed modules and
-          # run the Core tests that cover them. The B62 Chat runtime, Worker
-          # bundle and B14 contract are unchanged by such a change set.
+          # #5341: Core modules proven outside the B62 runtime import closure
+          # changed, or modules Chat imports changed and the classifier
+          # selected the tests covering the affected modules. Compile the
+          # package, import the changed modules and run those Core tests.
           python -m compileall -q packages/padiem-ai-core/padiem_ai_core
           if [ -n "$CORE_MODULES" ]; then
             read -r -a modules <<< "$CORE_MODULES"
