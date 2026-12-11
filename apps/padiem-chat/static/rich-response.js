@@ -284,6 +284,26 @@
         item.appendChild(text);
         cursor += 1;
       }
+      // #9650: 빈 줄 뒤에 들여쓴(공백 2칸 이상 또는 탭) 문단도 같은 항목의
+      // 문단으로 본다. 빈 줄 뒤 들여쓰지 않은 줄은 목록 밖 문단으로 남는다.
+      for (;;) {
+        let lookahead = cursor;
+        while (lookahead < lines.length && !lines[lookahead].trim()) {
+          lookahead += 1;
+        }
+        if (lookahead === cursor || lookahead >= lines.length) break;
+        if (isBlockStart(lines, lookahead)) break;
+        if (!/^(?:\t| {2,})/.test(lines[lookahead])) break;
+        cursor = lookahead;
+        while (cursor < lines.length && lines[cursor].trim()
+            && !isBlockStart(lines, cursor)) {
+          const text = document.createElement("p");
+          text.className = "rich-response-paragraph";
+          appendInline(text, lines[cursor].trim());
+          item.appendChild(text);
+          cursor += 1;
+        }
+      }
       list.appendChild(item);
     }
     container.appendChild(list);

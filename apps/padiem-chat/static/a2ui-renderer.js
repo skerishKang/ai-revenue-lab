@@ -242,6 +242,30 @@
     return resolve(value, ctx.surface, ctx.errors);
   }
 
+  // The mail "to" field doubles as the card's recipient label, so the model
+  // often puts a name ("거래처 담당자") there. Only values shaped like one or
+  // more comma-separated addresses (local@domain, no spaces, angle brackets
+  // or scheme punctuation) may fill the mailto address slot; anything else
+  // leaves the slot empty (mailto:?subject=…) and the user fills the
+  // recipient in their mail app. The card still shows the name as written.
+  function mailAddressSlot(value) {
+    if (typeof value !== "string") return "";
+    const encoded = [];
+    for (const part of value.split(",")) {
+      const addr = part.trim();
+      if (!addr || /[\s<>:\/?#\[\]\\]/.test(addr)) return "";
+      const at = addr.split("@");
+      if (at.length !== 2) return "";
+      const local = at[0];
+      const domain = at[1];
+      if (!local || !domain || !domain.includes(".")
+        || local.startsWith(".") || local.endsWith(".")
+        || domain.startsWith(".") || domain.endsWith(".")) return "";
+      encoded.push(encodeURIComponent(addr));
+    }
+    return encoded.join(",");
+  }
+
   function mailHref(def, ctx) {
     const args = def.action.functionCall.args;
     if (!isObject(args)) return null;
@@ -256,7 +280,7 @@
     const query = [];
     if (fields.subject) query.push("subject=" + encodeURIComponent(fields.subject));
     if (fields.body) query.push("body=" + encodeURIComponent(fields.body));
-    return "mailto:" + encodeURIComponent(fields.to) + (query.length ? "?" + query.join("&") : "");
+    return "mailto:" + mailAddressSlot(fields.to) + (query.length ? "?" + query.join("&") : "");
   }
 
   const BUILDERS = Object.freeze({
