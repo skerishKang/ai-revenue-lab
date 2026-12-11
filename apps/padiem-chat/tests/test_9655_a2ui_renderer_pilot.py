@@ -372,6 +372,56 @@ def test_mail_button_builds_the_mailto_from_the_data_model(browser, base):
     assert page.errors == []
 
 
+@requires_browser
+def test_mail_button_leaves_the_address_slot_empty_for_a_name_recipient(browser, base):
+    # 받는 사람이 이름이면 mailto 주소 칸은 비우고, 화면 표시는 이름을 그대로 둔다.
+    mail = {"to": "거래처 담당자", "subject": "연말 감사 인사", "body": "안녕하세요."}
+    page = _open(browser, base)
+    result = _draw(page, mail_sample(mail))
+    assert result["ok"] is True and result["errors"] == []
+    assert mail["to"] in result["text"]
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    href = anchor.get_attribute("href")
+    assert href.startswith("mailto:?subject=")
+    assert href == expected_mailto("", mail["subject"], mail["body"])
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("to,expected_slot", [
+    ("team@example.com", quote("team@example.com", safe="-_.!~*'()")),
+    ("a@example.com, b@example.org",
+     quote("a@example.com", safe="-_.!~*'()") + "," + quote("b@example.org", safe="-_.!~*'()")),
+], ids=["single_address", "multiple_addresses"])
+def test_mail_button_fills_the_address_slot_for_real_addresses(browser, base, to, expected_slot):
+    page = _open(browser, base)
+    result = _draw(page, _mail_button_messages(data={"to": to, "subject": "제목", "body": "본문"}))
+    assert result["ok"] is True and result["errors"] == []
+    href = page.locator("#host a").get_attribute("href")
+    assert href.startswith("mailto:" + expected_slot + "?subject=")
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("to", [
+    "거래처 담당자 <boss@example.com>",
+    "mailto:boss@example.com",
+    "boss @example.com",
+], ids=["angle_and_space", "scheme_mixed", "space_inside"])
+def test_mail_button_leaves_the_address_slot_empty_for_unshaped_recipients(browser, base, to):
+    page = _open(browser, base)
+    result = _draw(page, _mail_button_messages(data={"to": to, "subject": "제목", "body": "본문"}))
+    assert result["ok"] is True and result["errors"] == []
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    assert anchor.inner_text() == "메일로 보내기"
+    href = anchor.get_attribute("href")
+    assert href.startswith("mailto:?subject=")
+    assert href == expected_mailto("", "제목", "본문")
+    assert page.errors == []
+
+
 def _mail_button_messages(label="메일로 보내기", call=None, data=None):
     components = [
         {"id": "root", "component": "Column", "children": ["go"]},
@@ -557,7 +607,8 @@ def test_with_the_flag_the_screen_declares_cards_and_the_mail_button_links(brows
     anchor = card.locator("a.a2ui-button")
     assert anchor.count() == 1
     assert anchor.inner_text() == "메일로 보내기"
-    assert anchor.get_attribute("href") == expected_mailto(mail["to"], mail["subject"], mail["body"])
+    # 픽스처의 받는 사람은 이름이라 주소 칸은 비고 제목·본문만 링크에 실린다.
+    assert anchor.get_attribute("href") == expected_mailto("", mail["subject"], mail["body"])
     assert page.errors == []
 
 
