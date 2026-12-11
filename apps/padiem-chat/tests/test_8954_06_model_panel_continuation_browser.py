@@ -100,32 +100,21 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
         assert panel.count() == 1
         # 등급 목록은 이미 보인다(#9601 후속). 넘침 단언은 패널 상한을 좁혀
         # 같은 긴 내용으로 계속 강제한다(등급 행 강제 펼침은 그대로 둔다).
-        # 패널이 늦게 다시 그려지면 강제 펼침이 풀릴 수 있어, 넘침이 생길
-        # 때까지 같은 강제를 반복한다. 단언은 그대로다.
-        state = {}
-        for _ in range(60):
-            try:
-                panel.evaluate("""el => {
-                  el.querySelectorAll('.mode-option-list [data-mode-value]').forEach(b => {
-                    b.hidden = false; b.removeAttribute('hidden'); b.style.display = '';
-                  });
-                  const list = el.querySelector('.mode-option-list');
-                  if (list) list.hidden = false;
-                  el.style.maxHeight = '300px';
-                }""")
-                state = panel.evaluate("""el => {const s=getComputedStyle(el), r=el.getBoundingClientRect();
-                  const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
-                  const last=actions[actions.length-1];
-                  return {top:r.top,bottom:r.bottom,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,
-                    boxShadow:s.boxShadow,scrollbarWidth:s.scrollbarWidth,background:s.backgroundColor,
-                    backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
-                }""")
-            except Exception:  # noqa: BLE001 - 패널이 다시 그려지는 동안의 분리만 넘긴다
-                page.wait_for_timeout(200)
-                continue
-            if state["scrollHeight"] > state["clientHeight"] + 100:
-                break
-            page.wait_for_timeout(200)
+        panel.evaluate("""el => {
+          el.querySelectorAll('.mode-option-list [data-mode-value]').forEach(b => {
+            b.hidden = false; b.removeAttribute('hidden'); b.style.display = '';
+          });
+          const list = el.querySelector('.mode-option-list');
+          if (list) list.hidden = false;
+          el.style.maxHeight = '300px';
+        }""")
+        state = panel.evaluate("""el => {const s=getComputedStyle(el), r=el.getBoundingClientRect();
+          const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
+          const last=actions[actions.length-1];
+          return {top:r.top,bottom:r.bottom,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,
+            boxShadow:s.boxShadow,scrollbarWidth:s.scrollbarWidth,background:s.backgroundColor,
+            backgroundImage:s.backgroundImage,lastText:last?.textContent?.trim(),lastTop:last?.getBoundingClientRect().top};
+        }""")
         assert state["top"] >= 0 and state["bottom"] <= 844, (width, theme, state)
         assert state["scrollHeight"] > state["clientHeight"] + 100, state
         assert "inset" in state["boxShadow"], (width, theme, state)
@@ -134,31 +123,12 @@ def test_tier_panel_signals_scroll_and_last_action_can_be_reached(browser, url, 
             assert "linear-gradient" in state["backgroundImage"], state
         assert state["lastTop"] > state["bottom"], state
         # Reach the bottom action with native scrolling, never dispatch a synthetic click.
-        # 다시 그려지면 스크롤 위치가 풀리므로, 스크롤이 실제로 움직일
-        # 때까지 강제 펼침과 스크롤을 함께 반복한다. 단언은 그대로다.
-        after = {}
-        for _ in range(60):
-            try:
-                panel.evaluate("""el => {
-                  el.querySelectorAll('.mode-option-list [data-mode-value]').forEach(b => {
-                    b.hidden = false; b.removeAttribute('hidden'); b.style.display = '';
-                  });
-                  const list = el.querySelector('.mode-option-list');
-                  if (list) list.hidden = false;
-                  el.style.maxHeight = '300px';
-                }""")
-                panel.evaluate("el => { el.scrollTop = el.scrollHeight; }")
-                after = panel.evaluate("""el => {const r=el.getBoundingClientRect();
-                  const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
-                  const last=actions[actions.length-1].getBoundingClientRect();
-                  return {scrollTop:el.scrollTop,bottom:r.bottom,lastBottom:last.bottom,lastTop:last.top};
-                }""")
-            except Exception:  # noqa: BLE001 - 다시 그려지는 동안의 분리만 넘긴다
-                page.wait_for_timeout(200)
-                continue
-            if after["scrollTop"] > 0:
-                break
-            page.wait_for_timeout(200)
+        panel.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+        after = panel.evaluate("""el => {const r=el.getBoundingClientRect();
+          const actions=[...el.querySelectorAll('button')].filter(b => b.getBoundingClientRect().height>0);
+          const last=actions[actions.length-1].getBoundingClientRect();
+          return {scrollTop:el.scrollTop,bottom:r.bottom,lastBottom:last.bottom,lastTop:last.top};
+        }""")
         assert after["scrollTop"] > 0, after
         assert after["lastTop"] >= 0 and after["lastBottom"] <= after["bottom"] + 1, after
         # 회원 패널이 관리자 패널보다 짧다(관리자 행·커스텀 구역이 더 붙은 효과).

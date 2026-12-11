@@ -175,9 +175,11 @@ def open_menu(page, width, index=0):
     more = page.locator(".sidebar-sections-more-row .recent-item")
     if more.count():
         more.first.click()
-        page.wait_for_timeout(400)
+        page.locator("#historyList .history-row").nth(index).locator("summary").wait_for(
+            state="visible", timeout=5000)
     page.locator("#historyList .history-row").nth(index).locator("summary").click()
-    page.wait_for_timeout(400)
+    page.locator("#historyList .history-row").nth(index).locator(".history-actions-menu").wait_for(
+        state="visible", timeout=5000)
 
 
 def menu_metrics(page, index=0):
@@ -326,12 +328,19 @@ def test_glass_menu_flips_above_when_the_viewport_has_no_space(browser, server):
         page.wait_for_timeout(300)
         last = page.locator("#historyList .history-row").last
         last.locator("summary").evaluate("el => el.click()")
-        page.wait_for_timeout(400)
+        last.locator(".history-actions-menu").wait_for(state="visible", timeout=5000)
         info = menu_metrics(page, -1)
         assert info["placement"] is None, info
         assert info["menu"]["top"] >= info["row"]["bottom"] - 1, info
         page.set_viewport_size({"width": 390, "height": 360})
-        page.wait_for_timeout(800)
+        page.wait_for_function(
+            """() => {
+              const rows = document.querySelectorAll('#historyList .history-row');
+              const actions = rows[rows.length - 1]?.querySelector('.history-actions');
+              return actions?.getAttribute('data-menu-placement') === 'above';
+            }""",
+            timeout=5000,
+        )
         info = menu_metrics(page, -1)
         assert info["placement"] == "above", info
         assert info["menu"]["bottom"] <= info["row"]["top"] + 1, info

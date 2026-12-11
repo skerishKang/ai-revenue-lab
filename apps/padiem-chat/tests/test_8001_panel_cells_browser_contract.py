@@ -185,10 +185,10 @@ class PanelCellsOneColorContract(unittest.TestCase):
         page.route("**/api/chat/conversation-options*", respond(ADMIN_OPTIONS))
         page.route("**/api/account/model-selection", respond(ADMIN_SELECTION))
         page.reload(wait_until="load", timeout=45000)
-        page.wait_for_timeout(1800)
-        self.set_theme(page, theme)
+        # 고정 대기 대신 실제 상태로 기다린다: 대화 행이 붙은 뒤 테마를 맞춘다.
         page.locator(".history-row .history-more").first.wait_for(
             state="attached", timeout=10000)
+        self.set_theme(page, theme)
         self.open_mode_panel(page)
         page.locator("#modeAdminGradeSelect").wait_for(state="visible", timeout=10000)
 
