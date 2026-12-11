@@ -63,8 +63,9 @@ async def _open_claw(page: Page, *, width: int) -> bool:
     for selector in (".conversation", "#composerForm", "#messageInput"):
         if not await page.locator(selector).is_visible():
             raise AssertionError(f"{selector} must stay visible on Claw general view")
-    if await page.locator("#clawManualForm").is_visible():
-        raise AssertionError("#clawManualForm must stay hidden on Claw general view")
+    # #9663 stage 4: the manual form is removed; documents start in Util.
+    if await page.locator("#clawManualForm").count():
+        raise AssertionError("#clawManualForm must not exist on Claw general view")
     # History: #4726 once suppressed the manual-entry bar under the first-use
     # hero and re-showed it when the hero ended. #9658 (selection B) removed
     # the start-screen shortcut entirely; the assertions below pin the new
@@ -597,23 +598,14 @@ async def _capture(page: Page, *, name: str, width: int, height: int) -> dict[st
         raise AssertionError(
             f"{name} Claw placeholder does not fit the input box: {copy['scrollHeight']} > {copy['clientHeight']}"
         )
-    # Explicit manual entry only: the document workflow — and its quote
-    # action selection — appears after the utility "continue in Claw" event
-    # (padiem:claw-manual-open, #9658 selection B), never by default and
-    # never from a start-screen button. No workflow action may be
-    # pre-selected on entry.
-    if await page.locator("#clawQuoteCard").get_attribute("aria-pressed") != "false":
-        raise AssertionError(f"{name} quote action must not be pre-selected before explicit selection")
+    # #9663 stage 4: the manual workflow is removed entirely. The old
+    # utility handoff event opens nothing, and no workflow action chip
+    # exists to pre-select.
     await page.evaluate("window.dispatchEvent(new CustomEvent('padiem:claw-manual-open'))")
-    await page.wait_for_function(
-        "() => document.querySelector('#clawWorkspace')?.dataset.view === 'manual'",
-        timeout=5_000,
-    )
-    if not await page.locator("#clawManualForm").is_visible():
-        raise AssertionError(f"{name} manual form must become visible after explicit manual entry")
-    await page.locator("#clawQuoteCard").click()
-    if await page.locator("#clawQuoteCard").get_attribute("aria-pressed") != "true":
-        raise AssertionError(f"{name} explicit quote selection must be visibly selected")
+    if await page.locator("#clawWorkspace").get_attribute("data-view") != "general":
+        raise AssertionError(f"{name} the removed manual-open event must not change the Claw view")
+    if await page.locator("#clawManualForm").count() or await page.locator("#clawQuoteCard").count():
+        raise AssertionError(f"{name} manual workflow elements must not exist")
 
     screenshot = f"{name}-shared-gutter.png"
     await page.screenshot(path=str(OUT_DIR / screenshot), full_page=True)
@@ -630,11 +622,7 @@ async def _capture(page: Page, *, name: str, width: int, height: int) -> dict[st
         "claw_viewport_safe": True,
         "claw_placeholder_own_locale_key": True,
         "claw_general_default_view": True,
-        "claw_manual_hidden_by_default": True,
-        "claw_manual_entry_reachable": True,
-        "claw_manual_view_on_explicit_entry": True,
-        "claw_no_preselected_workflow_action": True,
-        "claw_explicit_quote_selection": True,
+        "claw_manual_form_absent": True,
         "conversation": conversation,
         "composer": composer,
         "inner_gutter_left_px": inner_gutter_left,

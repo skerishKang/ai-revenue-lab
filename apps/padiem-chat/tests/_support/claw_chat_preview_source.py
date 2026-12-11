@@ -17,5 +17,9 @@ def app_js() -> str:
     return (_STATIC / "app.js").read_text(encoding="utf-8")
 
 
-def form_js() -> str:
-    return (_STATIC / "chat-claw-form-module.js").read_text(encoding="utf-8")
+def run_js() -> str:
+    return (_STATIC / "chat-claw-run-module.js").read_text(encoding="utf-8")
+
+
+def util_quote_js() -> str:
+    return (_STATIC / "util-quote.js").read_text(encoding="utf-8")

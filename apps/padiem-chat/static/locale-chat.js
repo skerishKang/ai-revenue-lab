@@ -172,7 +172,7 @@
       "retry-receive": "다시 받기",
       "try-again": "잠시 후 다시 시도해 주세요.",
       "generation-cancelled": "만들기 취소됨",
-      "generation-cancelled-copy": "만들고 있는 답변을 취소했습니다. 완성되지 않은 내용은 저장하거나 내보낼 수 없습니다.",
+      "generation-cancelled-copy": "만들고 있는 답변을 취소했습니다. 받은 부분은 대화에 저장됩니다.",
       "attachment-image-note": "선택한 사진은 이 질문과 함께 한 번만 보내집니다.",
       "attachment-document-note": "선택한 문서는 이 질문의 참고 자료로만 사용되며 대화 기록에 파일 내용이 저장되지 않습니다.",
       "attachment-hwpx-note": "HWPX의 글자를 읽습니다. 표와 이미지의 내용은 일부 읽지 못할 수 있습니다.",
@@ -206,7 +206,7 @@
       "stream-complete-invalid": "AI 스트리밍 답이 정상적으로 완료되지 않았습니다.",
       "stream-done-duplicate": "AI 스트리밍 완료 신호가 중복되었습니다.",
       "stream-incomplete": "AI 스트리밍 답이 완료되지 않았습니다. 다시 시도해 주세요.",
-      "answer-cancelled-note": "답변 만들기를 취소했습니다. 완성되지 않은 내용은 저장하거나 내보낼 수 없습니다.",
+      "answer-cancelled-note": "답변 만들기를 취소했습니다. 받은 부분은 대화에 저장됩니다.",
       "model-unavailable-retrying": "선택한 AI 모델을 사용할 수 없어 기본 모델로 다시 시도하고 있습니다.",
     },
     en: {
@@ -377,7 +377,7 @@
       "retry-receive": "Receive again",
       "try-again": "Please try again shortly.",
       "generation-cancelled": "Generation cancelled",
-      "generation-cancelled-copy": "Answer generation was cancelled. Incomplete content cannot be saved or exported.",
+      "generation-cancelled-copy": "Answer generation was cancelled. The part received so far is saved in the conversation.",
       "attachment-image-note": "The selected photo will be sent once with this question.",
       "attachment-document-note": "The selected document is used only as reference for this question. Its contents are not stored in conversation history.",
       "attachment-hwpx-note": "Reading the HWPX text. Tables and images may only be partially read.",
@@ -411,7 +411,7 @@
       "stream-complete-invalid": "The streaming answer did not complete correctly.",
       "stream-done-duplicate": "The streaming completion signal was duplicated.",
       "stream-incomplete": "The streaming answer did not complete. Please try again.",
-      "answer-cancelled-note": "Answer generation was cancelled. Incomplete content cannot be saved or exported.",
+      "answer-cancelled-note": "Answer generation cancelled. The part received so far is saved in the conversation.",
       "model-unavailable-retrying": "The selected AI model is unavailable; retrying with the default model.",
     }
   };

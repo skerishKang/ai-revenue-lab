@@ -60,13 +60,7 @@
     el.textContent = message || "";
   }
 
-  function fmtDate(iso) {
-    if (typeof iso !== "string" || iso.length < 10) return "";
-    const [d, t] = iso.split("T");
-    const parts = d.split("-");
-    return `${Number(parts[0])}. ${Number(parts[1])}. ${Number(parts[2])}.` +
-      (t ? ` ${t.slice(0, 5)}` : "");
-  }
+  const fmtDate = window.PadiemAdminFmtDate;
 
   async function call(url, options) {
     const response = await fetch(url, {
@@ -476,6 +470,9 @@
     const list = $("opsInboxList");
     list.replaceChildren();
     for (const item of state.inboxItems) list.append(paintAny(item));
+    if (!state.inboxItems.length) {
+      list.append(node("li", "아직 받은 의견이 없습니다.", "ops-row"));
+    }
   }
 
   async function loadInbox(reset) {

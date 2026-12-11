@@ -124,3 +124,194 @@ def test_pr_only_checks_do_not_rerun_the_same_commit_on_ready_for_review() -> No
         assert "pull_request" in triggers, name
         types = (triggers["pull_request"] or {}).get("types") or []
         assert "ready_for_review" not in types, name
+
+
+# --- #9770 step 1: the cancellation rule now covers every workflow file ---
+#
+# Rule (docs/CI-IMPROVEMENT-MEASUREMENT-DESIGN-9770-2026-12-11.md §4.5):
+# - every workflow declares a top-level concurrency group;
+# - a pull_request workflow either cancels superseded runs (per-PR group),
+#   cancels only its pull_request runs (per-PR group + serial group for other
+#   events), or is a classified serial gate in SERIAL_GATE_ALLOWLIST below;
+# - a new workflow file that omits the rule fails here because it is in
+#   neither allowlist. Existing serial gates stay serial: classifying a new
+#   gate means adding its file name to the allowlist in a reviewed change.
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+
+NO_CONCURRENCY_ALLOWLIST = frozenset({
+    "audit-cloudflare-pages-credentials.yml",
+    "b14-ledger-d1-provision-gate.yml",
+    "b54-engine-d1-0009-0013-readonly.yml",
+    "b54-engine-d1-provision-gate.yml",
+    "b54-engine-deploy-gate-completed-diagnostics.yml",
+    "b54-engine-drive-s4-readonly-gate.yml",
+    "b54-engine-production-smoke-only-gate.yml",
+    "b62-chat-staging-deploy.yml",
+    "b62-mobile-touch-hosted-fallback.yml",
+    "b64-d1-provision-gate.yml",
+    "cloudflare-r2-readonly-auth-probe.yml",
+    "padiem-live-scenario-simulation.yml",
+    "validate-portfolio-console-pr-434.yml",
+})
+
+SERIAL_GATE_ALLOWLIST = frozenset({
+    "b14-agnes-production-smoke.yml",
+    "b14-candidate-live-smoke.yml",
+    "b14-exlab-live-oneshot.yml",
+    "b14-gemini-live-oneshot.yml",
+    "b14-gemini-served-version-readonly.yml",
+    "b14-model-evaluation-live.yml",
+    "b54-calendar-authority-provision-gate.yml",
+    "b54-calendar-grant-seed-gate.yml",
+    "b54-calendar-production-readiness-preflight.yml",
+    "b54-calendar-read-production-canary.yml",
+    "b54-claw-502-retained-telemetry-readonly.yml",
+    "b54-claw-history-014-015-apply-gate.yml",
+    "b54-claw-history-014-015-readonly.yml",
+    "b54-cloudflare-zone-route-readonly-probe.yml",
+    "b54-control-plane-identity-production-redeploy.yml",
+    "b54-drive-grant-d1-readonly-attestation.yml",
+    "b54-drive-read-production-canary.yml",
+    "b54-drive-runtime-retained-telemetry-readonly.yml",
+    "b54-engine-a6-readonly-attestation.yml",
+    "b54-engine-a7-admission-readonly.yml",
+    "b54-engine-a7-authenticated-user-canary.yml",
+    "b54-engine-a7-cp-admission-production-activation.yml",
+    "b54-engine-caller-authority-readonly-gate.yml",
+    "b54-engine-caller-credential-regeneration-gate.yml",
+    "b54-engine-caller-registry-base-v1-b54-kagent-removal-gate.yml",
+    "b54-engine-caller-registry-overlay-rotation-gate.yml",
+    "b54-engine-caller-registry-v1-provision-gate.yml",
+    "b54-engine-credential-equivalence-diagnostic-gate.yml",
+    "b54-engine-e9-shared-runtime-readonly.yml",
+    "b54-engine-google-oauth-binding-readonly.yml",
+    "b54-engine-same-process-write-auth-diagnostic-gate.yml",
+    "b54-gcp-seoul-n2-live-probe-gate.yml",
+    "b54-gmail-grant-d1-readonly-preflight.yml",
+    "b54-gmail-read-production-canary.yml",
+    "b54-google-oauth-edge-origin-reconciliation.yml",
+    "b54-google-oauth-edge-production-redeploy.yml",
+    "b54-google-oauth-private-workers-production-activation.yml",
+    "b54-google-oauth-production-gate.yml",
+    "b54-google-oauth-readonly-main-audit.yml",
+    "b54-google-oauth-state-production-redeploy.yml",
+    "b54-local-agent-ingress-remediation-redeploy.yml",
+    "b54-local-agent-public-ingress-activation.yml",
+    "b54-local-agent-public-ingress-gate.yml",
+    "b54-slack-grant-seed-gate.yml",
+    "b54-slack-production-readiness-preflight.yml",
+    "b54-slack-read-production-canary.yml",
+    "b54-telegram-authority-provision-gate.yml",
+    "b54-telegram-grant-seed-gate.yml",
+    "b54-telegram-production-readiness-preflight.yml",
+    "b54-telegram-read-production-canary.yml",
+    "b54-vercel-parser-live-probe-gate.yml",
+    "b60-production-deploy.yml",
+    "b62-auth-d1-migration-012-gate.yml",
+    "b62-b66-e2e-skill-provision-gate.yml",
+    "b62-chat-quota-snapshot-readonly.yml",
+    "b62-claw-d1-migration-008-gate.yml",
+    "b62-claw-d1-migration-040-gate.yml",
+    "b62-claw-d1-migration-054-gate.yml",
+    "b62-claw-live-config-activation-gate.yml",
+    "b62-claw-mesh-d1-migration-048-gate.yml",
+    "b62-claw-mesh-d1-migration-049-gate.yml",
+    "b62-claw-production-smoke-gate.yml",
+    "b62-d1-migrate-gate.yml",
+    "b62-d1-migration-062-gate.yml",
+    "b62-d1-migration-081-gate.yml",
+    "b62-google-auth-activation-gate.yml",
+    "b62-google-auth-production-activation-gate.yml",
+    "b62-identity-shadow-d1-readonly-diagnostic.yml",
+    "b62-live-logout-reuse-check.yml",
+    "b62-live-long-context-canary.yml",
+    "b62-p01-sse-immutable-forensic.yml",
+    "b62-password-auth-fast-production-activation.yml",
+    "b62-password-identity-production-activation.yml",
+    "b62-production-code-deploy-gate.yml",
+    "b62-public-origin-migration-gate.yml",
+    "b62-script-lineage-comparator.yml",
+    "b62-worker-tail-readonly.yml",
+    "b62-workspace-r2-binding-gate.yml",
+    "b64-cloudflare-zone-route-readonly-probe.yml",
+    "b66-3396-cgi-two-browser-readonly.yml",
+    "b66-cgi-final-handoff-smoke.yml",
+    "b66-cgi-partial-live-canary.yml",
+    "b66-neutral-pages-beta.yml",
+    "b66-pdf-renderer-production-gate.yml",
+    "b67-drive-case-folder-d1-readonly-gate.yml",
+    "chat-com2-cutover-gate.yml",
+    "connector-lane-watch.yml",
+    "hark-web-first-runtime-activation.yml",
+    "ops-readonly-status.yml",
+    "padiem-auth-deploy-gate.yml",
+    "padiem-auth-domain-gate.yml",
+    "padiem-auth-update-gate.yml",
+    "padiem-voice-mode1-production-release.yml",
+    "pc-connector-canary.yml",
+})
+
+
+def _workflow_files():
+    return sorted(
+        p for p in WORKFLOWS_DIR.iterdir() if p.suffix in (".yml", ".yaml")
+    )
+
+
+def _cancel_kind(value):
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str) and "github.event_name == 'pull_request'" in value:
+        return "pr-expression"
+    return "other"
+
+
+def _group_is_pr_scoped(group: str) -> bool:
+    return (
+        "pull_request.number" in group
+        or "format('pr-" in group
+        or 'format("pr-' in group
+        or "github.ref" in group
+    )
+
+
+def test_all_workflows_declare_concurrency() -> None:
+    offenders = []
+    for path in _workflow_files():
+        if path.name in NO_CONCURRENCY_ALLOWLIST:
+            continue
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        concurrency = data.get("concurrency")
+        if not isinstance(concurrency, dict) or not str(
+            concurrency.get("group") or ""
+        ):
+            offenders.append(path.name)
+    assert not offenders, offenders
+
+
+def test_concurrency_allowlists_still_match_files() -> None:
+    present = {p.name for p in _workflow_files()}
+    assert NO_CONCURRENCY_ALLOWLIST <= present
+    assert SERIAL_GATE_ALLOWLIST <= present
+
+
+def test_pull_request_workflows_declare_a_cancellation_choice() -> None:
+    offenders = []
+    for path in _workflow_files():
+        if path.name in NO_CONCURRENCY_ALLOWLIST:
+            continue
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if "pull_request" not in _triggers(data):
+            continue
+        concurrency = data.get("concurrency") or {}
+        group = str(concurrency.get("group") or "")
+        kind = _cancel_kind(concurrency.get("cancel-in-progress"))
+        if kind == "false" and path.name not in SERIAL_GATE_ALLOWLIST:
+            offenders.append(f"{path.name}: serial gate not classified")
+        elif kind == "other":
+            offenders.append(f"{path.name}: cancel-in-progress not declared")
+        elif kind in ("true", "pr-expression") and not _group_is_pr_scoped(group):
+            offenders.append(f"{path.name}: group is not PR-scoped")
+    assert not offenders, offenders

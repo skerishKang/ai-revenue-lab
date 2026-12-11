@@ -2131,12 +2131,6 @@
     ]
    ],
    [
-    "/api/claw/manual-intake/preview",
-    [
-     "POST"
-    ]
-   ],
-   [
     "/api/util/quote/preview",
     [
      "POST"
@@ -4855,12 +4849,6 @@
     [
      "GET",
      "HEAD"
-    ]
-   ],
-   [
-    "/api/claw/manual-intake/preview",
-    [
-     "POST"
     ]
    ],
    [

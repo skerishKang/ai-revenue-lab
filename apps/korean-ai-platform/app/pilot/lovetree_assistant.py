@@ -29,6 +29,7 @@ from .scout_draft import (
     SCOUT_RESPONSE_DEADLINE_SECONDS,
     extract_first_json_object,
 )
+from .user_tier import USER_TIER_FIELD, daily_limit_applies, normalize_user_tier
 
 LOVETREE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
 LOVETREE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
@@ -81,7 +82,7 @@ LOVETREE_IMPORT_OTHER_NAME = "기타"
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
 _REQUEST_FIELDS = frozenset({"mode", "capture", "tidy", "intro", "import", "messages", "user_hash"})
-_REQUEST_OPTIONAL_FIELDS = frozenset({"locale"})
+_REQUEST_OPTIONAL_FIELDS = frozenset({"locale", USER_TIER_FIELD})
 LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
 _LOCALE_LANGUAGE_NAMES = {"ko": "한국어", "en": "영어", "ja": "일본어", "th": "태국어"}
 _CAPTURE_FIELDS = frozenset({"video", "draft", "trees"})
@@ -297,7 +298,7 @@ def _optional_bounded_text(container: dict[str, Any], name: str, *,
     return _bounded_text(container[name], maximum=maximum, field=field)
 
 
-def _validate_tidy_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+def _validate_tidy_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     user_hash = _validated_user_hash(value)
     tidy = _checked_object(
         value["tidy"], required=("tree", "moments", "vocab", "limits"),
@@ -385,10 +386,12 @@ def _validate_tidy_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
     return result
 
 
-def _validate_intro_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+def _validate_intro_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     user_hash = _validated_user_hash(value)
     intro = _checked_object(
         value["intro"], required=("kinds", "tree", "moments"),
@@ -492,6 +495,8 @@ def _validate_intro_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
     return result
 
 
@@ -544,7 +549,7 @@ def _validate_import_previous_trees(value: Any, *, field: str) -> list[dict[str,
     return normalized_trees
 
 
-def _validate_import_input(value: dict[str, Any], locale: Any) -> dict[str, Any]:
+def _validate_import_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     user_hash = _validated_user_hash(value)
     imp = _checked_object(
         value["import"], required=("items", "existing_trees"),
@@ -642,6 +647,8 @@ def _validate_import_input(value: dict[str, Any], locale: Any) -> dict[str, Any]
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
     return result
 
 
@@ -658,18 +665,19 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         required_fields = ("mode", "capture", "messages", "user_hash")
     _checked_object(
         value, required=required_fields,
-        optional=("locale",), path="",
+        optional=("locale", USER_TIER_FIELD), path="",
         message="lovetree_assistant request fields are invalid")
     locale = value.get("locale")
     if "locale" in value and (not isinstance(locale, str) or locale not in LOVETREE_LOCALES):
         raise LovetreeRequestError(
             "locale is invalid", field="locale", reason="invalid_value")
+    tier = normalize_user_tier(value.get(USER_TIER_FIELD))
     if value["mode"] == "tree_tidy":
-        return _validate_tidy_input(value, locale)
+        return _validate_tidy_input(value, locale, tier)
     if value["mode"] == "intro":
-        return _validate_intro_input(value, locale)
+        return _validate_intro_input(value, locale, tier)
     if value["mode"] == "import_sort":
-        return _validate_import_input(value, locale)
+        return _validate_import_input(value, locale, tier)
     if value["mode"] != "capture":
         raise LovetreeRequestError(
             "only capture, tree_tidy, intro and import_sort modes are available",
@@ -800,6 +808,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
     }
     if "locale" in value:
         normalized["locale"] = locale
+    if USER_TIER_FIELD in value:
+        normalized[USER_TIER_FIELD] = tier
     return normalized
 
 
@@ -1420,22 +1430,29 @@ class LovetreeAssistantService:
             else:
                 unavailable_answer = _unavailable_answer
                 limited_answer = _limited_answer()
-            try:
-                allowed = await self.ledger.reserve(
-                    user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
-                )
-            except Exception:
-                # Quota storage failures must fail closed before provider spend.
-                logger.warning("lovetree_assistant_usage_unavailable")
-                answer = unavailable_answer()
-            else:
-                if not allowed:
-                    answer = limited_answer
+            tier = normalize_user_tier(request.pop(USER_TIER_FIELD, None))
+            if daily_limit_applies(tier):
+                try:
+                    allowed = await self.ledger.reserve(
+                        user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
+                    )
+                except Exception:
+                    # Quota storage failures must fail closed before provider spend.
+                    logger.warning("lovetree_assistant_usage_unavailable")
+                    answer = unavailable_answer()
                 else:
-                    try:
-                        answer = await self.model.generate(request)
-                    except Exception:
-                        answer = unavailable_answer()
+                    if not allowed:
+                        answer = limited_answer
+                    else:
+                        try:
+                            answer = await self.model.generate(request)
+                        except Exception:
+                            answer = unavailable_answer()
+            else:
+                try:
+                    answer = await self.model.generate(request)
+                except Exception:
+                    answer = unavailable_answer()
             status = answer["status"]
             if status in {"ok", "partial"}:
                 rank = answer.get("_rank")

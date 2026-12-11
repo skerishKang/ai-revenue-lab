@@ -419,43 +419,6 @@ def _run_harness() -> dict:
     return json.loads(line)
 
 
-def test_behavioral_harness_passes() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
-
-
-def test_behavioral_approve_requires_explicit_click() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    approve = [r for r in payload["requests"] if r["method"] == "POST" and r["url"].startswith("/api/claw/memory/approve")]
-    assert len(approve) == 1
-    assert approve[0]["body"]["approved"] is True
-
-
-def test_behavioral_reject_endpoint_called() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    reject = [r for r in payload["requests"] if r["method"] == "POST" and r["url"].startswith("/api/claw/memory/reject")]
-    assert len(reject) == 1
-
-
-def test_behavioral_edit_sends_only_name_and_note() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    patch = [r for r in payload["requests"] if r["method"] == "PATCH"]
-    assert len(patch) == 1
-    assert sorted(patch[0]["body"]) == ["name", "note"]
-    assert patch[0]["body"] == {"name": "B업체 수정", "note": "새 메모"}
-
-
-def test_behavioral_delete_asks_first_and_then_deletes_once() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    deletes = [r for r in payload["requests"] if r["method"] == "DELETE"]
-    assert len(deletes) == 1
-    assert deletes[0]["url"] == "/api/claw/memory/mem_b"
-
-
 def test_edit_and_delete_controls_are_wired() -> None:
     source = _app_source()
     assert 'method: "PATCH"' in source

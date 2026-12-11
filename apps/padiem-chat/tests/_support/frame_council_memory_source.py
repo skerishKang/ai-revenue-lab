@@ -70,9 +70,5 @@ def strict_deps_js() -> str:
     return (_TESTS / "_r5_strict_deps.js").read_text(encoding="utf-8")
 
 
-def claw_form_module_js() -> str:
-    return (_STATIC / "chat-claw-form-module.js").read_text(encoding="utf-8")
-
-
 def claw_run_module_js() -> str:
     return (_STATIC / "chat-claw-run-module.js").read_text(encoding="utf-8")

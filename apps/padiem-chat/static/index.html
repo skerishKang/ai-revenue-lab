@@ -74,7 +74,6 @@
   <link rel="stylesheet" href="./pc-delegation-settings.css" />
   <link rel="stylesheet" href="./pc-delegation-empty-guidance.css" />
   <link rel="stylesheet" href="./mcp-gateway-settings.css" />
-  <link rel="stylesheet" href="./claw-manual-intake.css" />
   <link rel="stylesheet" href="./claw-queue-line.css" />
   <link rel="stylesheet" href="./claw-workspace.css" />
   <link rel="stylesheet" href="./claw-memory-edit.css" />
@@ -1246,7 +1245,7 @@
         </section>
       </section>
       <section class="composer-wrap" data-locale-aria-label="composer" aria-label="메시지 작성">
-        <button type="button" class="claw-mobile-composer-toggle" id="clawMobileComposerToggle" aria-expanded="true" aria-controls="clawManualForm clawVerifiedModelHint">등급 설정 접기</button>
+        <button type="button" class="claw-mobile-composer-toggle" id="clawMobileComposerToggle" aria-expanded="true" aria-controls="clawVerifiedModelHint">등급 설정 접기</button>
         <div class="project-banner" id="projectBanner" hidden>
           <div class="project-banner-copy"><span data-locale-key="project-banner">프로젝트</span><strong id="activeProjectName"></strong><small id="activeProjectFiles" hidden></small></div>
           <div class="project-banner-actions">
@@ -1254,56 +1253,8 @@
             <button id="exitProjectButton" type="button" data-locale-key="project-exit">나가기</button>
           </div>
         </div>
-        <!-- #9658 minimal B: 문서 초안 작성 단추는 시작 화면에 두지 않는다.
-             수동 양식은 유틸의 클로에서 이어서 작업하기 경로로만 열린다. -->
-        <form class="claw-mode-bar" id="clawManualForm" data-locale-aria-label="claw-form-aria" aria-label="수동 인입 양식" hidden>
-          <div class="claw-mode-bar-row">
-            <div class="claw-chips" role="group" aria-label="Claw 작업 선택">
-              <button type="button" class="claw-chip" id="clawQuoteCard" data-claw-action="quote" aria-pressed="false"><span data-locale-key="claw-chip-quote">견적서</span></button>
-              <button type="button" class="claw-chip" id="clawOrderCard" data-claw-action="order" aria-pressed="false"><span data-locale-key="claw-chip-order">발주서</span></button>
-              <button type="button" class="claw-chip" id="clawReplyCard" data-claw-action="reply" aria-pressed="false"><span data-locale-key="claw-chip-reply">답장</span></button>
-              <button type="button" class="claw-chip" id="clawRequestsCard" data-claw-action="summary" aria-pressed="false"><span data-locale-key="claw-chip-summary">요청 정리</span></button>
-            </div>
-            <div class="claw-actions">
-              <button type="submit" class="claw-generate-button" id="clawGenerateBtn" data-locale-key="claw-btn-generate">초안 만들기</button>
-              <button type="button" class="claw-execute-button" id="clawExecuteButton" data-locale-key="claw-btn-execute">실제 작업 시작</button>
-            </div>
-          </div>
-          <details class="claw-meta">
-            <summary data-locale-key="claw-meta-summary">출처 · 거래처 (선택)</summary>
-            <div class="claw-meta-fields">
-              <label class="claw-field">
-                <span data-locale-key="claw-field-channel">원문 채널</span>
-                <select id="clawChannel">
-                  <option value="kakao">KakaoTalk</option>
-                  <option value="sms">SMS</option>
-                  <option value="email">Email</option>
-                  <option value="telegram">Telegram</option>
-                  <option value="discord">Discord</option>
-                  <option value="other">Other</option>
-                </select>
-              </label>
-              <label class="claw-field">
-                <span data-locale-key="claw-field-sender">보낸 사람 또는 거래처 (선택)</span>
-                <input type="text" id="clawSender" maxlength="120" autocomplete="off" data-locale-placeholder="claw-sender-placeholder" placeholder="예: 고객사 또는 담당자 이름" />
-              </label>
-            </div>
-          </details>
-          <select id="clawAction" class="claw-action-carrier" aria-hidden="true" tabindex="-1">
-            <option value="quote" data-locale-key="claw-opt-quote">견적서 초안</option>
-            <option value="order" data-locale-key="claw-opt-order">발주서 초안</option>
-            <option value="reply" data-locale-key="claw-opt-reply">답장 초안</option>
-            <option value="summary" data-locale-key="claw-opt-summary">요청사항 정리</option>
-          </select>
-          <p class="claw-actions-hint" data-locale-key="claw-actions-hint" hidden>미리보기: 저장 없이 바로 확인 · 실제 작업: AI가 완성하고 필요하면 문서로 저장</p>
-          <p class="claw-status" id="clawStatus" role="status" aria-live="polite" hidden></p>
-          <p class="claw-wait" id="clawWait" role="timer" aria-live="off" hidden></p>
-          <p class="claw-recovery-hint" id="clawRetryHint" hidden></p>
-          <div class="claw-retry" id="clawRetryBox" hidden>
-            <p class="claw-retry-copy" id="clawRetryCopy"></p>
-            <button type="button" class="claw-retry-button" id="clawRetryButton" data-locale-key="claw-btn-retry" disabled aria-disabled="true">다시 시도</button>
-          </div>
-        </form>
+        <!-- #9663 4단계: Claw 수동 문안 양식은 제거됐다. 견적서·발주서·답장은
+             유틸의 견적 도구에서 만들고 시작한다. -->
         <form class="composer" id="composerForm">
           <div class="attachment-tray" id="attachmentTray" hidden>
             <ul class="attachment-chip-list" id="attachmentChipList"></ul>
@@ -1557,8 +1508,6 @@
   <script src="./chat-claw-status-module.js"></script>
   <!-- R5 A5a: Claw manual run artifacts, approval controls, and the single execute entry point. -->
   <script src="./chat-claw-run-module.js"></script>
-  <!-- R5 A5b: Claw manual form submit/preview and the execute/retry control wiring. -->
-  <script src="./chat-claw-form-module.js"></script>
   <!-- R5 A6: Android WebView login handoff start/claim/poll and its controls. -->
   <script src="./chat-android-handoff-module.js"></script>
   <script src="./chat-core-module.js"></script>

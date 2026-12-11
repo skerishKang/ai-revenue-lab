@@ -2,6 +2,11 @@
 
 Five original browser lanes remain required. Full B62 Chat/static security
 checks and Claw's source-owned browser/Node tests are never suppressed.
+
+#9663 stage 4: claw-manual-intake.css is removed with the manual form, so
+the isolation proof now fails open (the missing sheet runs every lane)
+instead of selecting the five owners. The planner branch stays as the
+fail-open guard for any future sheet at that path.
 """
 from __future__ import annotations
 
@@ -42,30 +47,32 @@ class ClawManualCSSScopeContract(unittest.TestCase):
         self.assertEqual(planner.CLAW_MANUAL_INTAKE_CSS, CLAW_CSS)
         self.assertEqual(planner.CLAW_MANUAL_QA_OWNERS, KEEP)
         self.assertEqual(len(planner.load_paths()), 17)
-        self.assertTrue(planner.claw_manual_css_is_isolated())
-        self.assertEqual(chosen(CLAW_CSS), KEEP)
+        # #9663 stage 4: the sheet is removed with the manual form. The
+        # isolation proof fails open: a change at that path runs every lane.
+        self.assertFalse(planner.claw_manual_css_is_isolated())
+        self.assertEqual(chosen(CLAW_CSS), set(planner.load_paths()))
         self.assertNotIn(CLAW_CSS, planner.GLASS_TAIL_UNCHANGED_LEAVES)
         html = (ROOT / "apps/padiem-chat/static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="./claw-manual-intake.css"', html)
-        self.assertIn('class="claw-field"', html)
+        self.assertNotIn('href="./claw-manual-intake.css"', html)
+        self.assertNotIn('class="claw-field"', html)
 
     def test_shared_mixed_and_other_claw_changes_keep_full_original_ownership(self):
-        self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/app.js"),
-                         chosen("apps/padiem-chat/static/app.js") | KEEP)
+        # Fail-open covers every combination touching the removed path.
+        all_lanes = set(planner.load_paths())
+        self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/app.js"), all_lanes)
         self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/padiem-first-use.css"),
-                         set(planner.load_paths()))
-        self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/app/app_factory.py"),
-                         chosen("apps/padiem-chat/app/app_factory.py") | KEEP)
+                         all_lanes)
+        self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/app/app_factory.py"), all_lanes)
         self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/claw-workspace.css"),
-                         chosen("apps/padiem-chat/static/claw-workspace.css") | KEEP)
+                         all_lanes)
         self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/claw-local-handoff.js"),
-                         chosen("apps/padiem-chat/static/claw-local-handoff.js") | KEEP)
+                         all_lanes)
         self.assertEqual(chosen(CLAW_CSS, "apps/padiem-chat/static/b66-quote-runtime.js"),
-                         KEEP)
+                         all_lanes)
         self.assertEqual(chosen(CLAW_CSS, ".github/scripts/b62_browser_qa_path_plan.py"),
-                         set(planner.load_paths()))
+                         all_lanes)
         self.assertEqual(chosen(CLAW_CSS, ".github/tests/test_3989_claw_manual_css_scope.py"),
-                         set(planner.load_paths()))
+                         all_lanes)
 
     def test_unknown_or_global_css_selector_never_skips_any_lane(self):
         valid = """.claw-field { gap: 4px; }

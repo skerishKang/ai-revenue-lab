@@ -2028,7 +2028,7 @@ html[data-theme="padiem-home"] {
   --surface-fade-deep: var(--panel);
   --surface-fade-solid: var(--panel);
   --panel-text-faint: var(--muted);
-  --panel-text-soft: var(--muted);
+  --panel-text-soft: var(--standalone-subtle-text);
   --panel-text-strong: var(--muted);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
@@ -2161,8 +2161,8 @@ html[data-theme="padiem-glass"] {
   --surface-fade-deep: var(--panel);
   --surface-fade-solid: var(--panel);
   --panel-text-faint: var(--muted);
-  --panel-text-soft: var(--muted);
-  --panel-text-strong: var(--muted);
+  --panel-text-soft: var(--standalone-subtle-text);
+  --panel-text-strong: var(--standalone-subtle-text);
   --panel-text-max: var(--text);
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
      테마 토큰만 재사용한다(새 숫자 없음). */

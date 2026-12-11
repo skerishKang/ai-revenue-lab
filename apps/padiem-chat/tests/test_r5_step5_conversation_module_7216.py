@@ -495,6 +495,7 @@ results.safeFlag = api.safeLocalUiMessage({ uiMessageSafe: true, message: "m" },
 // 4. Approval/memory error copy maps status/code to the shipped keys.
 results.approval401 = api.approvalDecisionErrorMessage(null, { status: 401 });
 results.approval404 = api.approvalDecisionErrorMessage({ error: { code: "approval_not_available" } }, null);
+results.approvalForbidden = api.approvalDecisionErrorMessage({ error: { code: "canonical_b54_session_unavailable" } }, { status: 403 });
 results.approvalOther = api.approvalDecisionErrorMessage(null, null);
 results.memoryApproval = api.approvedMemoryErrorMessage({ error: { code: "explicit_approval_required" } }, null);
 results.memoryInvalid = api.approvedMemoryErrorMessage({ error: { code: "invalid_proposal" } }, null);
@@ -966,6 +967,7 @@ def test_module_pure_helpers_match_the_closed_over_originals(observed: dict) -> 
     assert observed["safeFlag"] is True
     assert observed["approval401"] == "claw-error-auth-needed"
     assert observed["approval404"] == "claw-approval-not-available"
+    assert observed["approvalForbidden"] == "claw-error-execute-forbidden"
     assert observed["approvalOther"] == "claw-approval-error"
     assert observed["memoryApproval"] == "claw-memory-error-approval"
     assert observed["memoryInvalid"] == "claw-memory-error-invalid"

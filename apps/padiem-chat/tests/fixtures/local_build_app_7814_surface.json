@@ -1817,12 +1817,6 @@
    ]
   ],
   [
-   "/api/claw/manual-intake/preview",
-   [
-    "POST"
-   ]
-  ],
-  [
    "/api/util/quote/preview",
    [
     "POST"

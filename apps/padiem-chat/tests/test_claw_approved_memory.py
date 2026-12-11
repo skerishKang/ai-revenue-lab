@@ -228,7 +228,7 @@ def test_preview_does_not_create_approved_memory_row() -> None:
     store = _InMemoryApprovedStore()
     client = _memory_client(store)
     preview = client.post(
-        "/api/claw/manual-intake/preview",
+        "/api/util/quote/preview",
         json={"content": "견적 요청 테스트.", "channel": "kakao", "action": "quote", "sender_hint": "A업체"},
     )
     assert preview.status_code == 200
@@ -380,12 +380,22 @@ def test_invalid_memory_id_and_unavailable_store_shapes() -> None:
 
 
 def test_anonymous_phase_a_reply_and_summary_unchanged() -> None:
+    # #9663 stage 4: previews require sign-in now (Util route). Anonymous
+    # callers are refused; signed-in reply/summary previews are unchanged.
     settings = Settings.from_values(runtime_mode="mock", live_enabled="false", auth_mode="off")
     app = create_app(settings=settings)
     client = TestClient(app)
     for action in ("reply", "summary"):
         resp = client.post(
-            "/api/claw/manual-intake/preview",
+            "/api/util/quote/preview",
+            json={"content": "Phase A 내용.", "channel": "sms", "action": action},
+        )
+        assert resp.status_code == 401
+        assert resp.json()["error"]["code"] == "unauthorized"
+    signed = _memory_client(_InMemoryApprovedStore())
+    for action in ("reply", "summary"):
+        resp = signed.post(
+            "/api/util/quote/preview",
             json={"content": "Phase A 내용.", "channel": "sms", "action": action},
         )
         assert resp.status_code == 200

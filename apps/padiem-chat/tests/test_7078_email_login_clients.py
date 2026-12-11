@@ -55,17 +55,18 @@ def test_web_server_gate_still_moves_old_screens_to_the_common_login():
         const vm = require("node:vm");
         const source = fs.readFileSync(process.argv[process.argv.length - 1], "utf8");
         const location = { assigned: null, assign(url) { this.assigned = url; } };
+        let reply = {
+          ok: false,
+          status: 409,
+          json: async () => ({
+            error: { code: "email_login_moved", message: "moved" },
+            login_url: "/auth/shared/start",
+          }),
+        };
         const ctx = {
           window: null,
           document: { documentElement: { lang: "ko" }, getElementById: () => null, createElement: () => ({ append() {}, setAttribute() {}, dataset: {}, hidden: true }) },
-          fetch: async (path) => ({
-            ok: false,
-            status: 409,
-            json: async () => ({
-              error: { code: "email_login_moved", message: "moved" },
-              login_url: "/auth/shared/start",
-            }),
-          }),
+          fetch: async (path) => reply,
           setTimeout, clearTimeout, console, Error, Object, Array, String,
           Number, Boolean, Promise, Map, Set, JSON, Date, URL,
         };
@@ -80,18 +81,51 @@ def test_web_server_gate_still_moves_old_screens_to_the_common_login():
         };
         const dialogDeps = { uiT: (key) => key, renderAndroidHandoff() {} };
         const api = ctx.window.PadiemChatLoginDialogModule.create(dialogDeps);
-        (async () => {
-          // The reset paths still go through passwordAuthRequest, so a 409
-          // there still carries the switch login url for an old screen.
+        const movedReply = (loginUrl) => ({
+          ok: false, status: 409,
+          json: async () => ({ error: { code: "email_login_moved", message: "moved" }, login_url: loginUrl }),
+        });
+        async function attempt(response, resetAssigned = true) {
+          reply = response;
+          if (resetAssigned) location.assigned = null;
           let caught = null;
           try {
             await api.passwordAuthRequest("/api/auth/password/reset/request", { email: "owner@example.test" });
           } catch (error) {
             caught = error;
           }
+          return caught;
+        }
+        (async () => {
+          // The reset paths still go through passwordAuthRequest, so a 409
+          // there still carries the switch login url for an old screen. On
+          // that code the dialog must follow a same-site login_url at once.
+          let caught = await attempt(movedReply("/auth/shared/start"));
           assert.ok(caught, "the password request must surface the 409");
           assert.equal(caught.code, "email_login_moved");
           assert.equal(caught.loginUrl, "/auth/shared/start");
+          assert.equal(location.assigned, "/auth/shared/start",
+            "moved 409 with a local login_url must navigate immediately");
+          // Another 409 code and a 401 stay as shown messages, no navigation.
+          caught = await attempt({
+            ok: false, status: 409,
+            json: async () => ({ error: { code: "account_exists", message: "taken" }, login_url: "/auth/shared/start" }),
+          });
+          assert.equal(caught.code, "account_exists");
+          assert.equal(location.assigned, null, "a non-moved 409 must not navigate");
+          caught = await attempt({
+            ok: false, status: 401,
+            json: async () => ({ error: { code: "invalid_credentials", message: "no" } }),
+          });
+          assert.equal(caught.code, "invalid_credentials");
+          assert.equal(location.assigned, null, "a 401 must not navigate");
+          // An off-site login_url is never followed, even on the moved code.
+          caught = await attempt(movedReply("https://evil.example/phish"));
+          assert.equal(caught.code, "email_login_moved");
+          assert.equal(location.assigned, null, "an https login_url must not be followed");
+          caught = await attempt(movedReply("//evil.example/phish"));
+          assert.equal(caught.code, "email_login_moved");
+          assert.equal(location.assigned, null, "a protocol-relative login_url must not be followed");
           console.log(JSON.stringify({ ok: true }));
         })().catch((error) => { console.error(error); process.exit(1); });
         """
