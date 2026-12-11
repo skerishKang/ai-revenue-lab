@@ -76,12 +76,17 @@
     if (!body) return;
     focusableRows(body);
     new MutationObserver(() => focusableRows(body)).observe(body, { childList: true });
+    // 행 안 단추·입력란을 누르면 카드가 아니라 원래 동작(저장·수정·입력)을 따른다.
+    const onInteractive = (event) =>
+      Boolean(event.target.closest && event.target.closest("button, input, select, textarea, a"));
     body.addEventListener("click", (event) => {
+      if (onInteractive(event)) return;
       const row = event.target.closest("tr");
       if (row) open(table, row);
     });
     body.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
+      if (onInteractive(event)) return;
       const row = event.target.closest("tr");
       if (!row) return;
       event.preventDefault();

@@ -102,8 +102,9 @@
     return el;
   }
 
-  function cell(content) {
+  function cell(content, className) {
     const td = node("td");
+    if (className) td.className = className;
     td.append(content);
     return td;
   }
@@ -235,13 +236,13 @@
     }
     for (const row of rows) {
       const tr = node("tr");
-      const name = node("div", null, "slot-name");
+      const name = node("div", null, "slot-name col-name");
       name.append(node("strong", row.display_name || row.provider_id));
       if (row.display_name) name.append(node("small", row.provider_id, "dim"));
-      tr.append(cell(name), cell(node("span", row.base_origin, "tail")));
+      tr.append(cell(name), cell(node("span", row.base_origin, "tail"), "col-opt"));
       tr.append(cell(node("span",
         row.credential_source === "platform_secret" ? slotLabel(row.credential_binding_name) : "키 없음",
-        "dim")));
+        "dim"), "col-opt"));
       tr.append(cell(node("span", row.enabled ? "사용" : "꺼짐", "state " + (row.enabled ? "good" : "idle"))));
       const edit = node("button", "수정", "btn");
       edit.type = "button";
@@ -276,7 +277,7 @@
     for (const number of slotNumbers()) {
       const binding = "PADIEM_B14_CREDENTIAL_" + String(number).padStart(2, "0");
       const tr = node("tr");
-      const name = node("td");
+      const name = node("td", null, "col-name");
       const strong = node("strong", "슬롯 " + String(number).padStart(2, "0"), "slot-name");
       strong.append(node("small", binding));
       name.append(strong);
@@ -289,7 +290,7 @@
       } else {
         providers.append(node("span", "비어 있음", "dim"));
       }
-      tr.append(cell(providers));
+      tr.append(cell(providers, "col-opt"));
 
       const input = document.createElement("input");
       input.type = "password";
@@ -328,13 +329,13 @@
     }
     for (const model of models) {
       const tr = node("tr");
-      const name = node("td");
+      const name = node("td", null, "col-name");
       name.append(node("strong", model.display_name || model.id, "slot-name"));
       name.append(node("small", model.id, "dim"));
       tr.append(name);
-      tr.append(cell(node("span", model.provider_id, "provider-tag")));
+      tr.append(cell(node("span", model.provider_id, "provider-tag"), "col-opt"));
       const tiers = model.visible_tiers?.map((tier) => gradeNames[tier]).join(" · ") || "기존 등급 설정";
-      tr.append(cell(node("span", tiers + (model.default_candidate ? " · 기본 후보" : ""))));
+      tr.append(cell(node("span", tiers + (model.default_candidate ? " · 기본 후보" : "")), "col-opt"));
       const provider = providerRows().find((row) => row.provider_id === model.provider_id);
       const live = model.enabled && provider?.enabled;
       tr.append(cell(node("span", live ? "사용" : "꺼짐", "state " + (live ? "good" : "idle"))));
@@ -368,7 +369,7 @@
     }
     for (const modelId of retired) {
       const tr = node("tr");
-      tr.append(cell(node("span", modelId, "tail")));
+      tr.append(cell(node("span", modelId, "tail"), "col-name"));
       const restore = node("button", "복구", "btn");
       restore.type = "button";
       restore.addEventListener("click", () => retireModel(modelId, modelId, false));
