@@ -113,3 +113,11 @@ status, 응답 글자 수만 저장합니다. 요청·대화·메모·프롬프�
 - 본문 저장 금지·tree_id 거르기·개인정보 거부 제거 변이가 각각 검출됨
 
 외부 공급자나 운영 서버는 시험에서 호출하지 않습니다.
+
+## 러브트리 #2538: ask 모드 (화면 대상 자유 질문)
+
+- 요청: `mode: "ask"`, `user_hash`, `item{type,id,title,text}`, `question`, `history[{role,content}]`. 선택 필드 `locale`, `user_tier`.
+- 상한: question 500자, history 10턴·턴당 1000자, item.type 32자, item.id 128자, item.title 200자, item.text 2000자.
+- 응답: capture와 같은 SSE(`delta` 다음 `complete`). `?format=json`이면 한 번에 JSON. `proposals`는 항상 빈 객체이며 모델이 칸 제안을 보내도 버리고 `partial`로 표시한다.
+- 하루 횟수: capture·tree_tidy·intro·import_sort와 같은 계수기를 쓴다. free만 센다.
+- 장부: `feature = 'ask'`, 운영 값만 남긴다(질문·대화·화면 글·user_hash는 남기지 않는다). 0015 마이그레이션이 feature CHECK에 `ask`를 더한다.
