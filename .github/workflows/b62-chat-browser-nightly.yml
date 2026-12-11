@@ -1,6 +1,6 @@
 # #9797: every Playwright browser test in apps/padiem-chat/tests runs once a
-# night on main, so a failure that no PR-selection lane picks up still lands
-# on main within a day. The unified Browser QA workflow carries curated QA
+# night on main and in observation mode on relevant ready PRs. The unified
+# Browser QA workflow carries curated QA
 # scenarios (and ignores apps/padiem-chat/tests/**), so this lane stays
 # separate: pytest shards over the whole browser-test file set, exactly once,
 # no retries, failures stay visible.
@@ -13,22 +13,40 @@
 name: B62 Chat Browser Nightly
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "apps/padiem-chat/**"
+      - "packages/padiem-ai-core/**"
+      - "packages/padiem-ai-engine-client/**"
+      - "packages/padiem-control-plane/**"
+      - ".github/workflows/b62-chat-browser-nightly.yml"
+      - ".github/scripts/playwright_apt_disable_microsoft_prod.sh"
   schedule:
     # 19:00 UTC == 04:00 KST (KST 새벽)
     - cron: "0 19 * * *"
   workflow_dispatch:
+    inputs:
+      baseline_main_sha:
+        description: "Exact main SHA to test with this workflow revision (optional)"
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: b62-chat-browser-nightly
-  cancel-in-progress: false
+  group: b62-chat-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '' && format('baseline-{0}', github.run_id) || 'nightly') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   browser-tests:
-    name: chat browser tests ${{ matrix.shard }}/4
-    if: github.ref == 'refs/heads/main'
+    name: chat browser tests ${{ matrix.shard }}/4${{ github.event_name == 'pull_request' && ' (observation)' || '' }}
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '')
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -43,7 +61,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.baseline_main_sha || github.sha }}
           persist-credentials: false
+      - name: Check out the setup helper from the workflow revision for baseline runs
+        if: github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .browser-baseline-tools
+          sparse-checkout: .github/scripts/playwright_apt_disable_microsoft_prod.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify the pinned main baseline
+        if: github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != ''
+        env:
+          BASELINE_SHA: ${{ inputs.baseline_main_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$BASELINE_SHA" ]]
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASELINE_SHA...main" --jq .status)"
+          [[ "$status" == "identical" || "$status" == "ahead" ]]
+          helper=.github/scripts/playwright_apt_disable_microsoft_prod.sh
+          if [[ ! -f "$GITHUB_WORKSPACE/$helper" ]]; then
+            cp "$GITHUB_WORKSPACE/.browser-baseline-tools/$helper" "$GITHUB_WORKSPACE/$helper"
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -69,6 +111,17 @@ jobs:
           uv sync --locked --extra dev
           uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" playwright==1.55.0
           uv run --locked --no-sync python -m playwright install-deps chromium
+      - name: Restore pinned Chromium
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: b62-playwright-headless-shell-1.55.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Prepare Chromium headless shell
+        run: |
+          set -euo pipefail
+          # Hosted jobs have separate homes; use the cache seed's exact path.
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           uv run --locked --no-sync python -m playwright install --only-shell chromium
       - name: Run this shard of the browser tests
         id: pytest
@@ -80,7 +133,7 @@ jobs:
           all_tests=()
           while IFS= read -r f; do
             all_tests+=("$f")
-          done < <(grep -lE 'sync_playwright|importorskip\(.playwright|from playwright|import playwright' tests/test_*.py | sort)
+          done < <(grep -lE 'sync_playwright|importorskip\(.playwright|from playwright|import playwright' tests/test_*.py | LC_ALL=C sort)
           mine=()
           for i in "${!all_tests[@]}"; do
             if (( (i + 1) % SHARDS == SHARD_IDX )); then
@@ -99,6 +152,42 @@ jobs:
           set -e
           cat "$log"
           exit "$code"
+      - name: Summarize browser results
+        if: always()
+        working-directory: .
+        env:
+          SHARD: ${{ matrix.shard }}
+          TEST_OUTCOME: ${{ steps.pytest.outcome }}
+          MODE: ${{ github.event_name == 'pull_request' && 'observation' || 'main validation' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import html
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          shard = os.environ["SHARD"]
+          outcome = os.environ["TEST_OUTCOME"]
+          print(f"### Chat browser shard {shard}/4 ({os.environ['MODE']})")
+          revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
+          if revision.returncode == 0:
+              print(f"\nTest checkout: `{revision.stdout.strip()}`")
+          log = Path(os.environ["RUNNER_TEMP"]) / f"browser-nightly-shard-{shard}.log"
+          if log.is_file():
+              failures = re.findall(r"(?m)^(?:FAILED|ERROR) (.+)$", log.read_text(errors="replace"))
+              if failures:
+                  print("\nFailed or errored tests:\n<pre>")
+                  for failure in dict.fromkeys(line.partition(" - ")[0] for line in failures):
+                      print(html.escape(failure))
+                  print("</pre>")
+          if outcome == "success":
+              print("\nPytest passed.")
+          elif outcome == "failure":
+              print("\nPytest failed. See the shard log for tracebacks or collection errors.")
+          else:
+              print(f"\nPytest did not complete ({outcome or 'not started'}). See the job steps for setup or cancellation details.")
+          PY
       - name: Upload shard log
         if: always()
         uses: actions/upload-artifact@v4
@@ -110,7 +199,7 @@ jobs:
   nightly-report-issue:
     name: reuse the fixed-title nightly issue
     needs: [browser-tests]
-    if: ${{ always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
+    if: ${{ always() && github.event_name != 'pull_request' && inputs.baseline_main_sha == '' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
