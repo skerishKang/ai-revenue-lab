@@ -298,6 +298,7 @@
       input.placeholder = "새 키 값";
       input.dataset.slotNumber = String(number);
       input.setAttribute("aria-label", "슬롯 " + number + " 새 키 값");
+      input.dataset.adminWrite = "1";
       const wrap = node("div", null, "ext-inline");
       wrap.append(input);
       tr.append(cell(wrap));
@@ -406,6 +407,7 @@
     input.type = "text";
     input.placeholder = "새 슬롯 번호";
     input.setAttribute("aria-label", "새 슬롯 번호");
+    input.dataset.adminWrite = "1";
     const button = node("button", "슬롯 추가", "btn");
     button.type = "button";
     button.addEventListener("click", () => {
