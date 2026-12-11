@@ -52,6 +52,15 @@ jobs:
           version: "0.13.5"
           enable-cache: true
           cache-dependency-glob: "apps/padiem-chat/uv.lock"
+      - name: Prepare isolated job directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/b62-nightly-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$work/uv-cache" "$work/browser"
+          echo "UV_PROJECT_ENVIRONMENT=$work/venv" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$work/uv-cache" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$work/browser" >> "$GITHUB_ENV"
       - name: Locked test dependencies and Playwright Chromium
         run: |
           set -euo pipefail
