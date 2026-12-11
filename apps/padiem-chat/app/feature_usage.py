@@ -30,6 +30,14 @@ TABLE = "feature_usage_daily"
 #: 웹 검색 제공자 호출 결과. 성공과 실패를 따로 센다.
 WEB_SEARCH_OK = "web_search_ok"
 WEB_SEARCH_FAILED = "web_search_failed"
+#: 제공자 호출은 성공했지만 결과가 0건이었던 횟수. 성공 횟수의 부분집합이다.
+WEB_SEARCH_ZERO = "web_search_zero"
+#: AI 호출 오류의 종류별 일간 개수. 공급처 HTTP 상태가 있으면 상태 묶음이
+#: 공급처 실패보다 먼저 차지하고, 상태가 없는 공급처 오류만 공급처 실패로 센다.
+ERROR_MODEL_STALL = "error_model_stall"
+ERROR_PROVIDER = "error_provider_failure"
+ERROR_HTTP_4XX = "error_http_4xx"
+ERROR_HTTP_5XX = "error_http_5xx"
 #: 자동 이어가기가 실제로 발동한 횟수(#9659의 이어가기 고리).
 AUTO_CONTINUATION = "auto_continuation"
 #: Claw 작업 실행이 시작된 횟수.
@@ -51,12 +59,53 @@ def util_feature(scope: str) -> str:
 FEATURES = frozenset({
     WEB_SEARCH_OK,
     WEB_SEARCH_FAILED,
+    WEB_SEARCH_ZERO,
+    ERROR_MODEL_STALL,
+    ERROR_PROVIDER,
+    ERROR_HTTP_4XX,
+    ERROR_HTTP_5XX,
     AUTO_CONTINUATION,
     CLAW_RUN,
     SIGNUP,
     ACTIVE_USERS,
     *(util_feature(scope) for scope in UTIL_SCOPES),
 })
+
+AI_USAGE_TABLE = "ai_usage_daily"
+
+#: AI 호출 집계의 등급·작업 종류 고정 사전. 모르는 값은 unknown으로 모은다.
+AI_TIERS = frozenset({"free", "plus", "pro", "max", "admin", "unknown"})
+AI_WORK_TYPES = frozenset({"chat", "claw", "util", "b14", "unknown"})
+
+
+def ai_tier_label(value: Any) -> str:
+    normalized = value.strip().lower() if isinstance(value, str) else ""
+    return normalized if normalized in AI_TIERS else "unknown"
+
+
+def ai_work_type_label(value: Any) -> str:
+    normalized = value.strip().lower() if isinstance(value, str) else ""
+    if normalized == "b66":
+        return "b14"
+    return normalized if normalized in AI_WORK_TYPES else "unknown"
+
+
+def classify_ai_error(code: Any, upstream_status_code: Any = None,
+                      diagnostic_class: Any = None) -> str | None:
+    """AI 호출 오류를 일간 버킷 하나로 접는다. 세지 않을 오류는 None이다."""
+
+    code_text = code if isinstance(code, str) else ""
+    if code_text == "upstream_timeout":
+        return ERROR_MODEL_STALL
+    if isinstance(upstream_status_code, int) and not isinstance(upstream_status_code, bool):
+        if 400 <= upstream_status_code < 500:
+            return ERROR_HTTP_4XX
+        if upstream_status_code >= 500:
+            return ERROR_HTTP_5XX
+    diagnostic = diagnostic_class if isinstance(diagnostic_class, str) else ""
+    if diagnostic.startswith("upstream_") or code_text.startswith("upstream_"):
+        return ERROR_PROVIDER
+    return None
 
 
 def kst_day(moment: datetime | None = None) -> str:
@@ -82,6 +131,76 @@ async def record_feature_usage(
         ).bind(kst_day(now), feature).run()
     except Exception:  # noqa: BLE001 - 기록 실패가 요청을 실패로 만들지 않는다
         _log.warning("feature usage record failed feature=%s", feature)
+
+
+def _non_negative_int(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+async def record_ai_usage(
+    db: Any, tier: Any, work_type: Any, input_tokens: Any, output_tokens: Any = 0,
+    *, calls: int = 1, now: datetime | None = None,
+) -> None:
+    """AI 호출 한 건의 횟수와 토큰을 등급·작업 종류별 하루 자리에 더한다.
+
+    호출 장부에 이미 있는 응답 사용량을 하루 단위로 모으는 기록이며, 실패해도
+    예외를 올리지 않는다.
+    """
+
+    if db is None:
+        return
+    try:
+        await db.prepare(
+            f"INSERT INTO {AI_USAGE_TABLE} "
+            "(day, tier, work_type, calls, input_tokens, output_tokens) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(day, tier, work_type) DO UPDATE SET "
+            "calls = calls + excluded.calls, "
+            "input_tokens = input_tokens + excluded.input_tokens, "
+            "output_tokens = output_tokens + excluded.output_tokens"
+        ).bind(
+            kst_day(now), ai_tier_label(tier), ai_work_type_label(work_type),
+            _non_negative_int(calls), _non_negative_int(input_tokens),
+            _non_negative_int(output_tokens),
+        ).run()
+    except Exception:  # noqa: BLE001 - 기록 실패가 요청을 실패로 만들지 않는다
+        _log.warning("ai usage record failed tier=%s work_type=%s",
+                     ai_tier_label(tier), ai_work_type_label(work_type))
+
+
+async def record_error_usage(
+    db: Any, error_type: Any, *, now: datetime | None = None
+) -> None:
+    """오류 버킷 하나를 오늘 자리에 1 올린다. 세지 않을 종류는 무시한다."""
+
+    if isinstance(error_type, str) and error_type in FEATURES:
+        await record_feature_usage(db, error_type, now=now)
+
+
+def ai_usage_recorder_for_db(
+    db: Any,
+) -> Callable[[str, str, int, int], Awaitable[None]] | None:
+    """저장소에 묶인 AI 사용량 기록 콜백. 저장소가 없으면 None."""
+
+    if db is None:
+        return None
+
+    async def record(tier: str, work_type: str, input_tokens: int, output_tokens: int) -> None:
+        await record_ai_usage(db, tier, work_type, input_tokens, output_tokens)
+
+    return record
+
+
+def ai_error_recorder_for_db(db: Any) -> Callable[[str], Awaitable[None]] | None:
+    """저장소에 묶인 AI 오류 기록 콜백. 저장소가 없으면 None."""
+
+    if db is None:
+        return None
+
+    async def record(error_type: str) -> None:
+        await record_error_usage(db, error_type)
+
+    return record
 
 
 def recorder_for_db(db: Any) -> Callable[[str], Awaitable[None]] | None:

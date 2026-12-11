@@ -51,7 +51,7 @@ from .dispatch_quota import DispatchAwareB14Client, _refund_active_reservation
 from .padiem_super_admin_bootstrap import resolve_super_admin_bootstrap
 from .platform_admin_roles import D1PlatformAdminRoleStore
 from .push_http_transport import build_host_push_transport
-from .feature_usage import recorder_for_db
+from .feature_usage import ai_error_recorder_for_db, ai_usage_recorder_for_db, recorder_for_db
 from .grounding import GroundedChatService
 from .history import D1HistoryStore
 from .local_r2 import ThreadedLocalDiskR2
@@ -841,6 +841,8 @@ def _install_local_b14_gate(
             service_transport=completion_transport,
             stream_transport=stream_transport,
             require_service_binding=True,
+            ai_usage_recorder=ai_usage_recorder_for_db(db),
+            ai_error_recorder=ai_error_recorder_for_db(db),
         )
         # Anything the app factory built FROM the previous client has to be
         # rebuilt here, exactly as worker.py does: GroundedChatService captured
