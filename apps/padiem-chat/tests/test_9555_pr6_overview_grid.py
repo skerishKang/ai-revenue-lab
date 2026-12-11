@@ -73,6 +73,7 @@ def _open_hub(browser, port, width):
     page.goto(f"http://127.0.0.1:{port}/admin.html", wait_until="networkidle")
     page.wait_for_selector(".hub-card", timeout=8000)
     page.wait_for_selector(".capability-row", timeout=8000)
+    page.evaluate("() => document.fonts.ready.then(() => true)")
     return page
 
 

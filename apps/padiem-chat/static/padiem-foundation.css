@@ -13,8 +13,8 @@
   --danger: #ff9d9d;
   --shadow: 0 24px 80px rgba(0, 0, 0, .34);
   --radius-md: 16px;
-  --font-body: "SUIT Variable", "IBM Plex Sans KR", system-ui, sans-serif;
-  --font-display: "SUITE Variable", "SUIT Variable", system-ui, sans-serif;
+  --font-body: "Padiem Arrow", "SUIT Variable", "IBM Plex Sans KR", system-ui, sans-serif;
+  --font-display: "Padiem Arrow", "SUITE Variable", "SUIT Variable", system-ui, sans-serif;
   --font-label: Manrope, "SUIT Variable", system-ui, sans-serif;
 }
 
@@ -40,6 +40,17 @@
   font-weight: 300 900;
   font-display: swap;
   src: url('https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.woff2') format('woff2-variations');
+}
+
+/* #9654: SUIT/SUITE draw U+2192 as a chevron, so a sentence arrow reads as >.
+   This arrow-only face sits first in the stacks above; unicode-range keeps
+   every other glyph on SUIT/SUITE. Sources are local fonts whose arrow has a shaft. */
+@font-face {
+  font-family: 'Padiem Arrow';
+  font-display: swap;
+  src: local('Segoe UI'), local('Noto Sans KR'), local('IBM Plex Sans KR'),
+    local('Apple SD Gothic Neo'), local('Helvetica Neue'), local('DejaVu Sans'), local('Noto Sans');
+  unicode-range: U+2192;
 }
 
 html {
@@ -149,6 +160,7 @@ a:focus-visible {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: .02em;
+  white-space: nowrap;
 }
 
 /* #9612 후속: 로고 P 마크는 다섯 테마 공통 브랜드 색으로 되돌린다

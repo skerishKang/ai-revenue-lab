@@ -207,6 +207,41 @@
     banner.textContent = text;
   }
 
+  // #9814 후속(#9660): 늦은 응답으로 다시 그릴 때 선택지 목록이 같으면 기존
+  // option 요소를 그대로 둔다. 새로 만들면 펼쳐진 드롭다운과 확장된 라벨이
+  // 풀린다. 목록이 실제로 바뀔 때만 항목을 재사용하며 순서를 맞춘다.
+  function reconcileOptions(select, entries) {
+    const current = [...select.options];
+    const same = current.length === entries.length && entries.every((entry, index) => {
+      const option = current[index];
+      return option.value === entry.value
+        && (option.dataset.fullLabel || "") === (entry.fullLabel || "")
+        && (option.dataset.shortLabel || "") === (entry.shortLabel || "")
+        && (entry.fullLabel !== undefined || entry.shortLabel !== undefined
+          || option.textContent === entry.label);
+    });
+    if (same) return;
+    const byValue = new Map();
+    for (const option of current) {
+      if (!byValue.has(option.value)) byValue.set(option.value, option);
+    }
+    const next = entries.map((entry) => {
+      let option = byValue.get(entry.value);
+      if (option) byValue.delete(entry.value);
+      else option = new Option(entry.label, entry.value);
+      option.textContent = entry.label;
+      if (entry.fullLabel !== undefined) option.dataset.fullLabel = entry.fullLabel;
+      if (entry.shortLabel !== undefined) option.dataset.shortLabel = entry.shortLabel;
+      if (entry.title !== undefined) option.title = entry.title;
+      return option;
+    });
+    const keep = new Set(next);
+    for (const option of [...select.options]) {
+      if (!keep.has(option)) option.remove();
+    }
+    for (const option of next) select.appendChild(option);
+  }
+
   function display() {
     const policy = selectedPolicy();
     syncGradeBanner();
@@ -222,19 +257,24 @@
     if (modelField) modelField.hidden = !adminMenu;
     if (lengthField) lengthField.hidden = !adminMenu;
     if (adminMenu) {
-      model.replaceChildren(...data.models.map((item, index) => {
+      reconcileOptions(model, data.models.map((item, index) => {
         const fullLabel = index === 0 ? item.label + " (등급 기본)" : item.label;
-        const option = new Option(shortModelLabel(item.label, index === 0), index === 0 ? "" : item.ref);
-        option.dataset.fullLabel = fullLabel;
-        option.dataset.shortLabel = option.textContent;
-        option.title = fullLabel;
-        return option;
+        const shortLabel = shortModelLabel(item.label, index === 0);
+        return {
+          value: index === 0 ? "" : item.ref,
+          label: shortLabel,
+          fullLabel,
+          shortLabel,
+          title: fullLabel,
+        };
       }));
       syncModelTooltip();
       model.value = data.models[0].ref === selection?.model ? "" : selection?.model || "";
       length.min = policy.input_default ?? "";
       length.max = policy.input_max ?? "";
-      length.value = selection?.input_chars ?? policy.input_default ?? "";
+      if (document.activeElement !== length) {
+        length.value = selection?.input_chars ?? policy.input_default ?? "";
+      }
       $("conversationInputRange").textContent = policy.input_max === null ? ""
         : policy.input_default?.toLocaleString("ko-KR") + "–" + policy.input_max?.toLocaleString("ko-KR") + "자";
       setHidden(model, data.models.length < 2);
@@ -244,11 +284,14 @@
       length.disabled = true;
     }
     const choices = policy.depth_choices || [];
-    depth.replaceChildren(...choices.map((choice) => new Option(depthLabels[choice] || choice, choice)));
     const wantedDepth = selection?.depth || policy.depth_default || choices[0] || "";
+    const depthEntries = choices.map((choice) => ({
+      value: choice, label: depthLabels[choice] || choice,
+    }));
     if (wantedDepth && !choices.includes(wantedDepth)) {
-      depth.appendChild(new Option(depthLabels[wantedDepth] || wantedDepth, wantedDepth));
+      depthEntries.push({ value: wantedDepth, label: depthLabels[wantedDepth] || wantedDepth });
     }
+    reconcileOptions(depth, depthEntries);
     depth.value = wantedDepth;
     const synthesizedDepth = wantedDepth !== "" && !choices.includes(wantedDepth);
     setHidden(depth, depth.options.length === 0
@@ -291,7 +334,10 @@
       data = next;
       const draftPolicy = selectedPolicy();
       const matches = draftPolicy && selection?.basis === draftPolicy.basis;
-      selection = preserveDraft && !cid && matches && selection?.tier === tier ? selection : next.selection;
+      // #9814 후속: 같은 계정·같은 권한 재확인에서는 저장 안 한 선택(생각
+      // 깊이·등급 선택)을 지우지 않는다. 저장 중인 PUT은 위 saveQueue 대기로
+      // 끝난 뒤라, 서버가 돌려준 선택으로 덮을 필요가 없다.
+      selection = preserveDraft && matches && selection?.tier === tier ? selection : next.selection;
       display();
     } catch {
       if (ticket !== fetchGeneration) return;
@@ -372,13 +418,36 @@
     display();
     void refresh();
   });
+  // #9814 후속(#9548): 인증 재확인이 같은 계정·같은 권한을 확인한 것이면
+  // 선택을 지우지 않는다. 지우면 패널이 숨었다 다시 그려져 펼침과 스크롤
+  // 위치가 풀리고, 저장 안 한 생각 깊이도 기본값으로 돌아간다. 계정이나
+  // 권한(등급·관리자 여부)이 실제로 바뀔 때만 기본값으로 되돌린다.
+  function authSnapshot() {
+    const session = window.PadiemAuthSession?.get?.();
+    if (!session) return null;
+    const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    return [
+      session.ownerKey || "",
+      session.authenticated === true ? "in" : "out",
+      administrator ? "admin" : "member",
+      currentTier(),
+    ].join("|");
+  }
+  let authIdentity = authSnapshot();
   window.addEventListener("padiem:auth-state", () => {
+    const nextIdentity = authSnapshot();
+    if (authIdentity !== null && nextIdentity === authIdentity) {
+      void refresh({ preserveDraft: true });
+      return;
+    }
+    authIdentity = nextIdentity;
     data = selection = null;
     error.hidden = true;
     display();
     void refresh();
   });
   window.addEventListener("padiem:tierchange", () => {
+    authIdentity = authSnapshot();
     data = selection = null;
     display();
     void refresh();

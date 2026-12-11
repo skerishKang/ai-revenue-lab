@@ -15,7 +15,7 @@
 .btn.primary.gate-button{background:var(--admin-gate-primary-bg);color:var(--admin-gate-primary-text);border-color:var(--admin-gate-primary-bg)}
 .btn.primary.gate-button:hover{background:var(--admin-gate-primary-hover-bg)}
 .capability-panel,.note-panel{margin-top:16px}
-.capability-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 18px}
+.capability-list{display:grid;grid-auto-rows:1fr;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 18px}
 .capability-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:var(--admin-capability-row-edge);background:var(--admin-capability-row-bg);border-radius:var(--radius-sm);padding:11px 13px;min-width:0;min-height:68px}
 .capability-label{display:grid;gap:2px;font-size:15px;line-height:1.5;font-weight:650;color:var(--admin-capability-label-text);overflow-wrap:anywhere}
 .capability-sub{font-size:13px;line-height:1.5;font-weight:400;color:var(--muted)}

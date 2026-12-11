@@ -344,6 +344,7 @@
   // from the window.
   let authReadInFlight = null;
   let authReadAt = 0;
+  let accountReadAt = 0;
   let authReadKey = "";
   const AUTH_READ_SHARED_WINDOW_MS = 10000;
   // #5554: the tier restore of the CURRENT auth generation. The outgoing
@@ -2123,7 +2124,8 @@
     return String(auth.authenticated === true) + "|" + (auth.ownerKey || "") + "|" + (auth.sessionState || "");
   }
 
-  async function readAuthFresh() {
+  async function readAuthFresh(shareAccountReads) {
+    const previousAuthKey = currentAuthKey();
     let nextAuth = EMPTY_AUTH;
     try {
       const answer = await readAuthStatusWithRetry();
@@ -2142,20 +2144,20 @@
       authReadKey = currentAuthKey();
     }
     if (!auth.authenticated) clearCustomState();
-    // #5554: the administrator probe and this account's stored model selection
-    // are two INDEPENDENT reads of the same signed-in session. They used to run
-    // one after the other, so every outgoing request waited for two sequential
-    // round trips (measured 5.5s of pure stall before the request even left the
-    // browser). They now run CONCURRENTLY; the selection is still APPLIED only
-    // after the administrator presence is known, because the administrator lane
-    // may only be restored for a verified administrator.
-    const selectionRead = auth.authenticated ? fetchAccountSelection(epoch) : null;
+    // #5554: the independent administrator probe and account selection run
+    // CONCURRENTLY; the selection is applied only after the administrator lane
+    // is known, because only a verified administrator may restore that lane.
+    // #7073: a quick BACKGROUND recheck of this session reuses its account lists.
+    const reuseAccountReads = shareAccountReads && auth.authenticated && previousAuthKey === currentAuthKey()
+      && accountReadAt > 0 && Date.now() - accountReadAt < AUTH_READ_SHARED_WINDOW_MS;
+    const selectionRead = auth.authenticated && !reuseAccountReads ? fetchAccountSelection(epoch) : null;
+    if (selectionRead) accountReadAt = Date.now();
     await refreshAdminPresence(epoch);
     if (selectionRead) {
       // #5222: restore this account's own last selection, after the server
       // re-verified the member grade and the administrator lane.
       commitAccountSelection(await selectionRead);
-    } else {
+    } else if (!auth.authenticated) {
       // A signed-out browser keeps no account selection.
       accountSelection = null;
     }
@@ -2170,7 +2172,7 @@
     }
     if (window.PadiemTierLabelGate) window.PadiemTierLabelGate.settle(); syncModeCopy(); // #9500: 이 세대 서버 응답이 끝났으므로 여기서 한 번 그린다
     syncAll();
-    if (auth.authenticated) void refreshCustomStatus();
+    if (auth.authenticated && !reuseAccountReads) void refreshCustomStatus();
     return auth;
   }
 
@@ -2192,18 +2194,16 @@
         && authReadKey === currentAuthKey()) {
       return Promise.resolve(auth);
     }
-    const run = readAuthFresh();
+    const run = readAuthFresh(background);
     const flight = run.catch(() => EMPTY_AUTH);
     authReadInFlight = flight;
     flight.finally(() => {
       if (authReadInFlight === flight) authReadInFlight = null;
     });
     authRefreshTail = flight;
-    // #5554: an outgoing request waits for the restore of the generation it
-    // depends on. A BACKGROUND refresh (window focus, a UI text mismatch) only
-    // refreshes the state; it must never become the prerequisite of a request
-    // that is already leaving, because it re-reads the account selection and
-    // held the user's message in the composer for seconds.
+    // #5554: an outgoing request waits for its own generation's restore. A
+    // BACKGROUND refresh never becomes a new prerequisite for a request that
+    // is already leaving and holding the user's message in the composer.
     if (!background) tierRestoreTail = run;
     return run;
   }

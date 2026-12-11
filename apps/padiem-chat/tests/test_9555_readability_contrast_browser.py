@@ -14,7 +14,6 @@ import io
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -32,6 +31,9 @@ except ImportError:
 
 APP_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = APP_DIR.parents[1]
+
+sys.path.insert(0, str(APP_DIR))
+from _registry_switch_default import copy_fixture_registry  # noqa: E402
 THEMES = ("light", "dark", "padiem-home", "padiem-glass")
 VIEWPORTS = ((1440, 900), (390, 844))
 TEXT_AA = 4.5
@@ -140,13 +142,12 @@ def _free_port():
 SERVER_TAIL_LINES = 40
 
 
-def _server_command(port):
+def _server_command(port, registry_path):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT / "packages" / "padiem-ai-core")
     env["PADIEM_CHAT_RUNTIME_MODE"] = "mock"
     env["PADIEM_CHAT_LIVE_ENABLED"] = "false"
-    env["PADIEM_MODELS_REGISTRY"] = str(
-        APP_DIR / "tests" / "fixtures" / "models_private_fixture.json")
+    env["PADIEM_MODELS_REGISTRY"] = str(registry_path)
     server_python = sys.executable
     for candidate in (APP_DIR / ".venv" / "Scripts" / "python.exe",
                       APP_DIR / ".venv" / "bin" / "python"):
@@ -221,16 +222,12 @@ def _live_server(argv, env, port):
 
 @pytest.fixture(scope="module")
 def live_base(tmp_path_factory):
-    # POSIX rejects a world-readable private registry. A checkout is normally
-    # 0644, so give the mock server its own owner-only fixture copy instead of
-    # changing the checked-in fixture's permissions for the whole test run.
-    registry = tmp_path_factory.mktemp("readability") / "registry.json"
-    shutil.copyfile(APP_DIR / "tests" / "fixtures" / "models_private_fixture.json",
-                    registry)
-    registry.chmod(0o600)
+    # POSIX rejects a world-readable private registry, so the mock server
+    # reads the staged owner-only copy the shared helper returns.
+    registry = copy_fixture_registry(
+        tmp_path_factory.mktemp("readability") / "registry.json")
     port = _free_port()
-    argv, env = _server_command(port)
-    env["PADIEM_MODELS_REGISTRY"] = str(registry)
+    argv, env = _server_command(port, registry)
     with _live_server(argv, env, port) as base:
         yield base
 

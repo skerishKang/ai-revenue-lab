@@ -26,6 +26,9 @@ except ImportError:
 
 APP_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = APP_DIR.parents[1]
+
+sys.path.insert(0, str(APP_DIR))
+from _registry_switch_default import copy_fixture_registry  # noqa: E402
 THEMES = ("light", "dark", "padiem-home", "padiem-glass")
 VIEWPORTS = ((1440, 900), (390, 844))
 TEXT_AA = 4.5
@@ -83,14 +86,17 @@ def _free_port():
 
 
 @pytest.fixture(scope="module")
-def live_base():
+def live_base(tmp_path_factory):
     port = _free_port()
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT / "packages" / "padiem-ai-core")
     env["PADIEM_CHAT_RUNTIME_MODE"] = "mock"
     env["PADIEM_CHAT_LIVE_ENABLED"] = "false"
-    env["PADIEM_MODELS_REGISTRY"] = str(
-        APP_DIR / "tests" / "fixtures" / "models_private_fixture.json")
+    # POSIX rejects a world-readable private registry, so the mock server
+    # reads the staged owner-only copy the shared helper returns.
+    registry = copy_fixture_registry(
+        tmp_path_factory.mktemp("placeholder") / "registry.json")
+    env["PADIEM_MODELS_REGISTRY"] = str(registry)
     server_python = sys.executable
     for candidate in (APP_DIR / ".venv" / "Scripts" / "python.exe",
                       APP_DIR / ".venv" / "bin" / "python"):
