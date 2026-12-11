@@ -794,9 +794,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=join_system_context(
-                    reference_context, MAIL_CARD_GUIDE if a2ui_cards else ""
-                ),
+                reference_context=join_system_context(reference_context, MAIL_CARD_GUIDE if a2ui_cards else ""),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -1136,13 +1134,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     stream = client.stream_text_auto(
         messages,
         skill=skill,
-        # #9655 stage 2: the mail-card guide joins the composed context only
-        # on a turn whose screen declared card capability. Without the
-        # declaration this join is the previous one, byte for byte.
-        additional_system_context=join_system_context(
-            reference_context, pc_note, connector_note,
-            MAIL_CARD_GUIDE if a2ui_cards else "",
-        ),
+        additional_system_context=join_system_context(reference_context, pc_note, connector_note, MAIL_CARD_GUIDE if a2ui_cards else ""),
         **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
     )
     timing.mark("lane")
@@ -1629,10 +1621,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=join_system_context(
-                    reference_context,
-                    MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "",
-                ),
+                reference_context=join_system_context(reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else ""),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -1758,11 +1747,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 result["conversation_id"] = saved_id
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     await record_util_for_request(request, util_scope)
-    # #9655 stage 2: only a turn whose screen declared card capability gains
-    # the mail-card guide; every other turn keeps reference_context unchanged.
-    reference_context = join_system_context(
-        reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else ""
-    )
+    reference_context = join_system_context(reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "")
     try:
         async with chat_request_tier_context(request, raw.get("tier", "free")):
             if tool_request is None:
