@@ -95,6 +95,26 @@ def test_an_official_source_is_listed_before_an_equally_relevant_general_one() -
     assert selection.assessments[0].tier is SourceTier.PRIMARY
 
 
+def test_an_official_source_outranks_a_more_relevant_blog_when_search_is_required() -> None:
+    # #9672: for a must-search question the tier decides before the blended
+    # score, so a strongly on-topic blog cannot outrank the institution.
+    blog = Evidence(
+        id="blog", title="기준금리 결정 내용 안내", url="https://blog.example.net/post/1",
+        snippet="기준금리 결정 내용 전체 정리", retrieved_at="2026-12-01T00:00:00Z",
+        provider="web", source_type="search",
+    )
+    official = Evidence(
+        id="official", title="기준금리", url="https://www.bok.or.kr/notice/2",
+        snippet="공지사항 안내 페이지입니다.", retrieved_at="2026-12-01T00:00:00Z",
+        provider="web", source_type="search",
+    )
+
+    selection = select_grounding_evidence("기준금리 결정 내용", [blog, official])
+
+    assert [item.id for item in selection.evidence][0] == "official"
+    assert selection.assessments[0].tier is SourceTier.PRIMARY
+
+
 def test_the_default_list_is_short_normalised_and_inside_the_hint_bound() -> None:
     policy = SourceQualityPolicy()
     assert policy.authoritative_domains == DEFAULT_AUTHORITATIVE_DOMAINS
