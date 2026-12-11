@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import json
 import secrets
 
 from cryptography.exceptions import InvalidSignature
@@ -17,9 +18,13 @@ from app.pc_device_key_wire import (
     CONNECT_SIGNATURE_DOMAIN, JOBS_SIGNATURE_DOMAIN, KEY_WRAP_CONTEXT, connect_message,
     hex_32_bytes, jobs_message, report_message, valid_report_proof,
 )
-from app.pc_device_pairing_store import _hash, _mesh_node_id, _stamp, tag_from_agent_name
+from app.pc_device_pairing_store import (
+    _STATE_CANDIDATE, _hash, _mesh_node_id, _root_row, _stamp, normalize_root_path,
+    tag_from_agent_name,
+)
 
 ROTATION_GRACE_SECONDS = 300  # tier-limit-keep: 1 old signing key may finish reports briefly
+PHONE_CANDIDATE_LIMIT = 8  # tier-limit-keep: 3 받는 쪽 한계 - 휴대폰이 한 번에 보고하는 승인 후보 폴더 수
 REPORT_SKEW_SECONDS = 120  # tier-limit-keep: 1 bounded signature freshness and replay lifetime
 FAILURE_WINDOW_SECONDS = 600  # tier-limit-keep: 6 per-source authentication failure window
 FAILURE_LIMIT = 10  # tier-limit-keep: 6 per-source authentication failures per surface
@@ -60,6 +65,33 @@ def _valid_signature(public: str, signature: str, message: bytes) -> bool:
     except (InvalidSignature, ValueError):
         return False
     return True
+
+
+def _phone_candidates(shares):
+    """The phone's reported folders that may become approval candidates.
+
+    Absolute, traversal-free paths only, deduplicated in report order.
+    ``None`` means the report itself was malformed (not a list, or over the
+    cap after filtering) and the registration is refused.
+    """
+    if shares is None:
+        return []
+    if not isinstance(shares, list):
+        return None
+    found: list[str] = []
+    seen: set[str] = set()
+    for entry in shares:
+        if not isinstance(entry, str):
+            continue
+        normalized = normalize_root_path(entry)
+        if normalized is None or not normalized.startswith("/") or normalized.startswith("//"):
+            continue
+        if ".." in normalized.split("/"):
+            continue
+        if normalized not in seen:
+            seen.add(normalized)
+            found.append(normalized)
+    return found if len(found) <= PHONE_CANDIDATE_LIMIT else None
 
 
 class PcDeviceKeyStore:
@@ -124,7 +156,8 @@ class PcDeviceKeyStore:
         """Redeem a fresh observed pairing once and return only a sealed signing key."""
         if not isinstance(registration, dict) or set(registration) not in (
                 {"wrap_public", "source_sha256"},
-                {"wrap_public", "source_sha256", "device_kind"}):
+                {"wrap_public", "source_sha256", "device_kind"},
+                {"wrap_public", "source_sha256", "device_kind", "shares"}):
             return {"outcome": "unknown"}
         # #9758: only the phone word renames the link; every other value
         # keeps the PC kind the link already carries.
@@ -151,7 +184,7 @@ class PcDeviceKeyStore:
         if phone_kind:
             return await self._register_phone(
                 pairing=pairing, wrap_public=wrap_public, source=source,
-                epoch=epoch, stamp=stamp, proof=proof)
+                epoch=epoch, stamp=stamp, proof=proof, shares=registration.get("shares"))
         if pairing["device_key_observed_link_id"] is None:
             return {"outcome": "pending"}
         try:
@@ -205,7 +238,7 @@ class PcDeviceKeyStore:
         return {"outcome": "issued", "device_key": sealed,
                 "node": link["mesh_node_id"] if link is not None else None}
 
-    async def _register_phone(self, *, pairing, wrap_public, source, epoch, stamp, proof):
+    async def _register_phone(self, *, pairing, wrap_public, source, epoch, stamp, proof, shares):
         """#9758: issue a phone key against a link this call creates pending.
 
         The caller already proved the fresh pairing (one-time code, install
@@ -216,7 +249,15 @@ class PcDeviceKeyStore:
         that. A second registration from the same wrap key reuses the same
         pending (or active) link and rotates its key instead of minting a
         second row; a revoked link is never resurrected.
+
+        ``shares`` are the folders the phone reports seeing. Only absolute,
+        traversal-free paths inside the cap are seeded, as candidates that
+        grant nothing until the owner opens them.
         """
+        candidates = _phone_candidates(shares)
+        if candidates is None:
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
         try:
             fingerprint, sealed = _seal_device_key(wrap_public)
         except ValueError:
@@ -226,11 +267,15 @@ class PcDeviceKeyStore:
         node = "phone-" + wrap_fingerprint
         owner, code_id = pairing["user_id"], pairing["code_id"]
         existing = await self.db.prepare(
-            "SELECT link_id, state FROM pc_device_links WHERE user_id=? AND mesh_node_id=?"
+            "SELECT link_id, state, roots_json FROM pc_device_links "
+            "WHERE user_id=? AND mesh_node_id=?"
         ).bind(owner, node).first()
         if existing is not None and existing["state"] == "revoked":
             await self._record_failure("registration", source, epoch)
             return {"outcome": "unknown"}
+        candidate_rows = [
+            _root_row(path, stamp, state=_STATE_CANDIDATE) for path in candidates
+        ]
         statements = []
         if existing is None:
             link_id = "pclink_" + secrets.token_hex(16)
@@ -238,12 +283,33 @@ class PcDeviceKeyStore:
                 INSERT INTO pc_device_links(
                     link_id, user_id, mesh_node_id, label, state, roots_json,
                     pairing_code_id, created_at, updated_at, revoked_at, device_kind)
-                SELECT ?, ?, ?, NULL, 'pending_verification', '[]', ?, ?, ?, NULL, 'phone'
+                SELECT ?, ?, ?, NULL, 'pending_verification', ?, ?, ?, ?, NULL, 'phone'
             """ + _FRESH_PAIRING + """
                 AND c.state='pending' RETURNING link_id
-            """).bind(link_id, owner, node, code_id, stamp, stamp, *proof))
+            """).bind(link_id, owner, node,
+                      json.dumps(candidate_rows, ensure_ascii=False, separators=(",", ":")),
+                      code_id, stamp, stamp, *proof))
         else:
             link_id = existing["link_id"]
+            try:
+                kept = [
+                    row for row in json.loads(existing["roots_json"] or "[]")
+                    if isinstance(row, dict) and row.get("state") != _STATE_CANDIDATE
+                ]
+            except (TypeError, ValueError):
+                await self._record_failure("registration", source, epoch)
+                return {"outcome": "unknown"}
+            kept_paths = {row.get("path") for row in kept}
+            merged = kept + [row for row in candidate_rows if row["path"] not in kept_paths]
+            statements.append(self.db.prepare("""
+                UPDATE pc_device_links SET roots_json=?, updated_at=?
+                WHERE link_id=? AND user_id=? AND mesh_node_id=?
+                  AND state IN ('pending_verification', 'active')
+                  AND device_kind='phone' AND paused_at IS NULL
+                  AND device_keys_disabled=0
+                RETURNING link_id
+            """).bind(json.dumps(merged, ensure_ascii=False, separators=(",", ":")),
+                     stamp, link_id, owner, node))
         statements.append(self.db.prepare("""
             INSERT INTO pc_device_keys(link_id, current_sha256, paired_at)
             SELECT ?, ?, ?
