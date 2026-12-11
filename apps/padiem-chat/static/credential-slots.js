@@ -38,27 +38,8 @@
     box.textContent = message || "";
   }
 
-  const SEOUL_PARTS = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul", year: "numeric", month: "2-digit",
-    day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
-
   function stamp(value) {
-    if (typeof value !== "string" || !value) return "—";
-    // Same reading rule as the hub screens: naive stamps are UTC, explicit
-    // offsets are honored, and the result always renders in Asia/Seoul.
-    let text = value.trim().replace(" ", "T");
-    if (/[+-]\d{4}$/.test(text)) {
-      text = text.slice(0, -2) + ":" + text.slice(-2);
-    }
-    if (!/(Z|[+-]\d{2}:\d{2})$/i.test(text)) {
-      text += /T\d{2}:/.test(text) ? "Z" : "T00:00:00Z";
-    }
-    const parsed = new Date(text);
-    if (Number.isNaN(parsed.getTime())) return "—";
-    const out = {};
-    for (const part of SEOUL_PARTS.formatToParts(parsed)) out[part.type] = part.value;
-    return `${out.year}-${out.month}-${out.day} ${out.hour}:${out.minute}`;
+    return window.PadiemAdminTime ? window.PadiemAdminTime.stamp(value) : "—";
   }
 
   function stateCell(row) {
