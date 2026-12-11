@@ -1054,10 +1054,16 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         )
                     )
                 )
-                from .conversation_policy import turn_depth
+                from .conversation_policy import tier_default_depth, turn_depth
 
                 turn = body.get("business14", {}).get("conversation_options")
                 depth = turn_depth(selected_model, turn, selected_model=body["model"])
+                # #9652: same tier-default rule as the completed lane.
+                default_depth = (
+                    tier_default_depth(
+                        selected_model, body.get("business14", {}).get("product_tier"))
+                    if turn is None else None
+                )
                 iterator = stream_platform_chat_completions(
                     model_id=selected_model,
                     upstream_model=upstream_model,
@@ -1066,7 +1072,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     messages=body["messages"],
                     temperature=body.get("temperature"),
                     max_tokens=body.get("max_tokens"),
-                    **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
+                    **({"conversation_depth": depth, "conversation_turn": True} if turn is not None
+                       else {"conversation_depth": default_depth} if default_depth is not None else {}),
                     **({"model_parameters": body["model_parameters"]}
                        if body.get("model_parameters") else {}),
                     **({"tools": body["tools"], "tool_choice": body.get("tool_choice")}
