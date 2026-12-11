@@ -34,6 +34,25 @@ SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "project_files_ready": True, "shared_login_enabled": True,
              "shared_session_present": True, "session_state": "signed_in"}
 SELECTION = {"ok": True, "selection": {"tier": "free"}, "restorable_tier": "free"}
+# #9569 (#9576) + #9625: 회원 패널의 등급 칸은 숨고, 관리자만 등급 선택
+# 필드(#modeAdminGradeSelect)를 본다. 패널 검침은 그 관리자 흐름을 쓴다.
+ADMIN_OPTIONS = {"ok": True, "tier": "max", "administrator": True, "show_models": True,
+                 "grade_label": "Max",
+                 "models": [{"ref": "fixture-model", "basis": "fixture-basis",
+                             "label": "Fixture Model", "depth_default": "normal",
+                             "depth_choices": ["off", "normal", "deep"],
+                             "input_default": None, "input_max": None}],
+                 "selection": {"tier": "max", "model": None, "basis": "fixture-basis",
+                               "depth": "normal", "input_chars": None}}
+ADMIN_SELECTION = {"ok": True, "selection": {"tier": "max"}, "restorable_tier": "max"}
+# 등급 선택 필드 배경(--mode-presentation-field-bg) 테마별 계산값.
+FIELD_BG_BY_THEME = {
+    "light": "rgba(255, 255, 255, 0.8)",
+    "dark": "rgba(255, 255, 255, 0.08)",
+    "cinematic": "rgba(255, 255, 255, 0.08)",
+    "padiem-home": "rgba(255, 255, 255, 0.08)",
+    "padiem-glass": "rgba(255, 255, 255, 0.82)",
+}
 CONVS = {"ok": True, "conversations": [
     {"id": "c1", "title": "첫 인사와 안내", "pinned": True, "updated_at": "2026-11-18T09:00:00Z"},
     {"id": "c2", "title": "문서 요약 물어본 대화", "pinned": False, "updated_at": "2026-11-18T08:00:00Z"},
@@ -151,6 +170,28 @@ class PanelCellsOneColorContract(unittest.TestCase):
         page.click(".composer-tier-trigger", timeout=4000)
         page.wait_for_timeout(420)
 
+    def open_admin_mode_panel(self, page, theme):
+        # 관리자 세션으로 다시 불러온 뒤 등급 선택 필드가 보이는 패널을 연다.
+        def respond(payload):
+            def handler(route):
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps(payload))
+            return handler
+        page.route("**/api/b66/admin/me",
+                   respond({"ok": True, "admin": True, "state": "admin"}))
+        page.route("**/api/admin/session", respond({
+            "ok": True, "authenticated": True, "role": "SUPER_ADMIN",
+            "capabilities": {"admin_hub": True, "chat_admin": True}}))
+        page.route("**/api/chat/conversation-options*", respond(ADMIN_OPTIONS))
+        page.route("**/api/account/model-selection", respond(ADMIN_SELECTION))
+        page.reload(wait_until="load", timeout=45000)
+        # 고정 대기 대신 실제 상태로 기다린다: 대화 행이 붙은 뒤 테마를 맞춘다.
+        page.locator(".history-row .history-more").first.wait_for(
+            state="attached", timeout=10000)
+        self.set_theme(page, theme)
+        self.open_mode_panel(page)
+        page.locator("#modeAdminGradeSelect").wait_for(state="visible", timeout=10000)
+
     def close_mode_panel(self, page):
         page.keyboard.press("Escape")
         page.wait_for_timeout(260)
@@ -222,21 +263,27 @@ class PanelCellsOneColorContract(unittest.TestCase):
                                      f"{theme}: 선택 칸이 호버에 흔들린다")
                     self.close_settings(page)
 
-                    # 모델·등급 선택: 칸 배경 한 색, 호버 한 단계, 선택 칸 유지.
-                    self.open_mode_panel(page)
-                    groups = page.evaluate(CELLS_JS, [
-                        {"sel": ".mode-presentation-panel .mode-option", "label": "등급칸"}])
-                    base_mode = [c["bg"] for g in groups for c in g["values"] if not c["pressed"]]
-                    self.assert_uniform(base_mode, f"{theme} 모델칸 배경")
-                    selected_mode = [c["bg"] for g in groups for c in g["values"] if c["pressed"]]
-                    self.assertEqual(len(selected_mode), 1, f"{theme}: 선택 등급칸 수")
-                    hover_mode = self.hover_bg(page, ".mode-presentation-panel .mode-option")
-                    self.assertNotEqual(hover_mode, base_mode[0],
-                                        f"{theme}: 모델칸 호버가 변하지 않는다")
-                    hover_pressed = self.hover_bg(
-                        page, ".mode-presentation-panel .mode-option", pressed=True)
-                    self.assertEqual(hover_pressed, selected_mode[0],
-                                     f"{theme}: 선택 등급칸이 호버에 흔들린다")
+                    # 모델·등급 선택: #9569(#9576)와 #9625 이후 등급 칸(.mode-option)은
+                    # 회원에게 숨고 관리자만 등급 선택 필드(#modeAdminGradeSelect)를
+                    # 본다. 패널 칸 계약은 그 필드와 생각 깊이 필드로 잰다.
+                    self.open_admin_mode_panel(page, theme)
+                    grade = page.locator("#modeAdminGradeSelect")
+                    self.assertEqual(
+                        grade.evaluate("s => [...s.options].map(o => o.value)"),
+                        ["free", "plus", "pro", "max", "admin"],
+                        f"{theme}: 등급 선택지")
+                    # 관리자 세션에서는 지금 등급이 관리자 등급으로 표시된다.
+                    self.assertEqual(grade.input_value(), "admin",
+                                     f"{theme}: 현재 등급 선택")
+                    self.assertEqual(
+                        grade.evaluate(
+                            "s => getComputedStyle(s).backgroundColor"),
+                        FIELD_BG_BY_THEME[theme], f"{theme} 등급 필드 배경")
+                    depth = page.locator("#conversationDepth")
+                    self.assertTrue(depth.is_visible(),
+                                    f"{theme}: 생각 깊이 필드가 보이지 않는다")
+                    self.assertEqual(depth.input_value(), "normal",
+                                     f"{theme}: 현재 생각 깊이")
                     self.close_mode_panel(page)
 
                     # ⋮ 메뉴: 칸은 투명 한 색, 항목·삭제 호버가 같은 한 단계.
@@ -279,11 +326,11 @@ class PanelCellsOneColorContract(unittest.TestCase):
             self.assertEqual(got["cellBg"], got["probeBg"], "설정칸 호버 토큰 불일치")
             self.close_settings(page)
 
-            self.open_mode_panel(page)
-            self.hover_bg(page, ".mode-presentation-panel .mode-option")
+            self.open_admin_mode_panel(page, "light")
+            self.hover_bg(page, "#modeAdminGradeSelect")
             got = page.evaluate(PROBE_JS, [
-                ".mode-presentation-panel .mode-option", 0, "--control-wash-hover", False])
-            self.assertEqual(got["cellBg"], got["probeBg"], "모델칸 호버 토큰 불일치")
+                "#modeAdminGradeSelect", 0, "--mode-presentation-field-bg", False])
+            self.assertEqual(got["cellBg"], got["probeBg"], "등급 필드 배경 토큰 불일치")
             self.close_mode_panel(page)
 
             self.open_row_menu(page)
@@ -298,7 +345,7 @@ class PanelCellsOneColorContract(unittest.TestCase):
             # ⋮칸)은 그대로다.
             before_mode = page.evaluate(
                 "s => getComputedStyle(document.querySelector(s)).backgroundColor",
-                ".mode-presentation-panel .mode-option")
+                "#modeAdminGradeSelect")
             before_menu = page.evaluate(
                 "s => getComputedStyle(document.querySelector(s)).backgroundColor",
                 ".history-actions-menu .history-menu-action")
@@ -312,8 +359,8 @@ class PanelCellsOneColorContract(unittest.TestCase):
                              f"변조가 칸에 반영되지 않았다: {after_choice}")
             self.assertEqual(
                 page.evaluate("s => getComputedStyle(document.querySelector(s)).backgroundColor",
-                              ".mode-presentation-panel .mode-option"),
-                before_mode, "제어 쌍(모델칸)이 함께 변했다")
+                              "#modeAdminGradeSelect"),
+                before_mode, "제어 쌍(등급 필드)이 함께 변했다")
             page.evaluate("document.documentElement.style.removeProperty('--card-bg')")
             page.wait_for_timeout(120)
 

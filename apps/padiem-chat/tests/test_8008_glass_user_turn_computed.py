@@ -155,7 +155,7 @@ EXPECTED_DESKTOP = {
                "width": "26px", "height": "26px", "padding": "0px", "display": "grid",
                "border-radius": "6px", "background-color": "rgba(0, 0, 0, 0)",
                "color": "rgb(83, 96, 108)", "cursor": "pointer"},
-    "actionTime": {"color": "rgb(123, 135, 146)", "white-space": "nowrap",
+    "actionTime": {"color": "rgb(61, 76, 89)", "white-space": "nowrap",
                    "margin-right": "2px"},
 }
 # 좁은 화면: 본문 글자만 16px/1.72로 내려간다(같은 파일의 좁은 화면 규칙).
