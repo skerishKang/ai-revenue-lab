@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -219,9 +220,17 @@ def _live_server(argv, env, port):
 
 
 @pytest.fixture(scope="module")
-def live_base():
+def live_base(tmp_path_factory):
+    # POSIX rejects a world-readable private registry. A checkout is normally
+    # 0644, so give the mock server its own owner-only fixture copy instead of
+    # changing the checked-in fixture's permissions for the whole test run.
+    registry = tmp_path_factory.mktemp("readability") / "registry.json"
+    shutil.copyfile(APP_DIR / "tests" / "fixtures" / "models_private_fixture.json",
+                    registry)
+    registry.chmod(0o600)
     port = _free_port()
     argv, env = _server_command(port)
+    env["PADIEM_MODELS_REGISTRY"] = str(registry)
     with _live_server(argv, env, port) as base:
         yield base
 
