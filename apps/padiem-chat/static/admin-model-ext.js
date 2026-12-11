@@ -5,7 +5,6 @@
   const $ = (id) => document.getElementById(id);
   const API = "/api/admin/model-admin";
   const POLICY_BLOCKS = [
-    ".content > .intro",
     "#modeBadge",
     ".content > .route-panel",
     ".content > .work-grid",
@@ -425,7 +424,10 @@
     });
     const wrap = node("div", null, "ext-inline");
     wrap.append(input, button);
-    $("slotsHeading").parentElement.append(wrap);
+    const section = $("extPageSlots");
+    const note = section ? section.querySelector(".route-note") : null;
+    if (note) note.after(wrap);
+    else if (section) section.append(wrap);
   }
 
   function renderRegistry(data) {

@@ -1,5 +1,5 @@
 /* #5108 admin hub surface. Inherits the admin-models palette. */
-.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .hub-card{position:relative;display:grid;align-content:start;gap:8px;min-height:150px;padding:19px 20px;border:1px solid var(--line);border-radius:var(--radius-md, 16px);background:var(--surface);box-shadow:var(--admin-hub-card-shadow);color:var(--ink)}
 .hub-card:hover,.hub-card:focus-visible{border-color:var(--admin-hub-card-hover-edge);box-shadow:var(--admin-hub-card-hover-shadow);transform:translateY(-1px)}
 .hub-card-tag{justify-self:start;background:var(--admin-hub-tag-bg);color:var(--admin-hub-tag-text);border-radius:100px;padding:4px 9px;font-size:10px;font-weight:700}
@@ -14,14 +14,14 @@
 .btn.gate-button{width:auto;margin:0;border:1px solid var(--line);background:var(--admin-gate-button-bg);color:var(--admin-gate-button-text)}
 .btn.primary.gate-button{background:var(--admin-gate-primary-bg);color:var(--admin-gate-primary-text);border-color:var(--admin-gate-primary-bg)}
 .btn.primary.gate-button:hover{background:var(--admin-gate-primary-hover-bg)}
-.capability-panel{margin-top:16px}
-.capability-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 18px}
-.capability-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:var(--admin-capability-row-edge);background:var(--admin-capability-row-bg);border-radius:var(--radius-sm);padding:11px 13px;min-width:0}
-.capability-label{font-size:11px;font-weight:650;color:var(--admin-capability-label-text);overflow-wrap:anywhere}
-.capability-value{font-size:10px;font-weight:750;white-space:nowrap}
+.capability-panel,.note-panel{margin-top:16px}
+.capability-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 18px}
+.capability-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:var(--admin-capability-row-edge);background:var(--admin-capability-row-bg);border-radius:var(--radius-sm);padding:11px 13px;min-width:0;min-height:68px}
+.capability-label{display:grid;gap:2px;font-size:15px;line-height:1.5;font-weight:650;color:var(--admin-capability-label-text);overflow-wrap:anywhere}
+.capability-sub{font-size:13px;line-height:1.5;font-weight:400;color:var(--muted)}
+.capability-value{font-size:13px;font-weight:750;white-space:nowrap}
 .capability-value.yes{color:var(--good)}
 .capability-value.no{color:var(--admin-capability-no-text)}
-.note-panel{margin-top:16px}
 .policy-list{margin:0;padding-left:19px;color:var(--admin-policy-list-text);font-size:12px;line-height:1.9}
 .policy-list a{color:var(--admin-policy-link-text);font-weight:700}
 .policy-list a:hover{text-decoration:underline}
@@ -42,7 +42,7 @@
    palette (#4428 dashboard pin). Values mirror padiem-tokens.css per theme. */
 .ops-panel{margin-top:16px;background:var(--ops-panel-bg);border-color:var(--ops-line);color:var(--ops-text)}
 .ops-panel .section-head h2{color:var(--ops-text)}
-.ops-panel .caption-note{color:var(--ops-muted)}
+.ops-panel .caption-note{color:var(--ops-muted);text-align:left}
 .ops-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px;border-bottom:1px solid var(--ops-line);padding-bottom:10px}
 .ops-tab{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-muted);border-radius:100px;padding:7px 14px;font-size:11px;font-weight:700;cursor:pointer}
 .ops-tab:hover:not(:disabled){border-color:var(--focus-ring);color:var(--ops-text)}
@@ -56,15 +56,15 @@
 .ops-reload{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:7px 12px;font-size:11px;font-weight:700;cursor:pointer}
 .ops-status{margin:10px 0 0;font-size:11px;color:var(--ops-muted)}
 .ops-inbox-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
-.ops-row{border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));border-radius:var(--radius-sm);padding:13px 15px;display:grid;gap:8px}
+.ops-row{border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));border-radius:var(--radius-sm);padding:13px 15px;display:grid;gap:8px;min-width:0}
 .ops-row-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ops-row-date{font-size:10px;color:var(--ops-muted)}
 .ops-row-sender{font-size:11px;font-weight:700;color:var(--ops-text);overflow-wrap:anywhere}
-.ops-chip{font-size:9px;font-weight:800;border-radius:100px;padding:3px 8px}
+.ops-chip{font-size:9px;font-weight:800;border-radius:100px;padding:3px 8px;overflow-wrap:anywhere}
 .ops-chip-ai{box-shadow:inset 0 0 0 1px var(--ops-line);color:var(--ops-text)}
 .ops-status-select{appearance:none;border:1px solid var(--ops-line);background:var(--ops-panel-bg);color:var(--ops-text);border-radius:8px;padding:5px 9px;font-size:10px;font-weight:700;margin-left:auto}
 .ops-row-body{margin:0;font-size:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
-.ops-row-news{margin:0;font-size:10px;color:var(--ops-muted)}
+.ops-row-news{margin:0;font-size:10px;color:var(--ops-muted);overflow-wrap:anywhere}
 .ops-reply{border-left:2px solid var(--ops-line);margin:0;padding:4px 0 4px 10px;font-size:11px;line-height:1.6;color:var(--ops-muted);white-space:pre-wrap;overflow-wrap:anywhere}
 .ops-reply-ops{border-left-color:var(--focus-ring);color:var(--ops-text)}
 .ops-reply-form{display:flex;flex-wrap:wrap;gap:7px;align-items:flex-start;margin-top:2px}

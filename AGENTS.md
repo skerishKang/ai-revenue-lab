@@ -217,6 +217,13 @@ Do not turn every available/automatically-triggered test into a required gate. D
 - Ready 전환으로 같은 커밋의 검사를 다시 돌리지 않는다. 초안에서 이미 돈 검사를 Ready 전환 때 다시 돌리는 워크플로는 두지 않는다(검사 종류는 줄이지 않고, 같은 커밋을 두 번 돌리는 것만 없앤다).
 - 무거운 검사(B62 Chat CI·통합 브라우저 QA)는 Ready에서만 돈다. 초안에서는 `DEV_FAST_GATE`와 로컬 시험으로 확인하고, 다 끝난 뒤 Ready로 바꾼다.
 
+## 캡처·CI 재실행·실패 원인 판단 (2026-12-11)
+
+- 화면 캡처·녹화 파일은 이 공개 저장소에 커밋하지 않는다(`docs/screenshots/` 포함). 지시받은 비공개 작업 기록 저장소에 올리고, 공개 PR 본문에는 "비공개 작업 기록에 올렸다"는 한 줄만 쓴다. 기존 `docs/screenshots/` 파일은 따라 할 관례가 아니다.
+- CI 실패를 재실행(rerun)하지 않는다. 실패 시험 이름과 첫 단언 줄을 먼저 보고한다. 고친 커밋을 push해서 CI가 새로 도는 것은 괜찮다.
+- "내 변경과 무관한 실패"라고 쓰려면 근거를 같이 적는다: 실패 시각의 `main` 상태, 같은 시각 다른 PR이나 `main`에서 같은 실패가 났다는 실행 링크. 근거가 없으면 먼저 `main`을 합쳐 다시 push 한다.
+- 브라우저 권한 창처럼 사람 손이 필요한 창에서 멈춰 기다리지 않는다. 권한을 미리 준 자동 브라우저로 바꾸거나 그 항목만 건너뛰고 나머지를 끝낸 뒤 보고한다.
+
 ## Non-negotiable rules
 
 - Re-read current remote state immediately before mutation, review, and merge.
