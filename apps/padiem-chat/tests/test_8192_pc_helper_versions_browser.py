@@ -76,9 +76,9 @@ def test_admin_table_displays_versions_and_guest_does_not_request_it():
                     assert rows.count() == 3
                     assert rows.first.locator("td").all_inner_texts() == [
                         "…xample", "0.3.0-rc1 (aaaaaaaaaaaa) · 업데이트 완료",
-                        "2026-02-16T00:43:44.000Z", "2026. 11. 21. 01:02", "자동 갱신 제외 · SYSTEM 권한 없음"]
+                        "2026-02-16T00:43:44.000Z", "2026. 11. 21. 10:02", "자동 갱신 제외 · SYSTEM 권한 없음"]
                     assert rows.nth(1).locator("td").all_inner_texts() == [
-                        "…ersion", "0.3.0-rc2", "정보 없음", "2026. 11. 21. 01:02", "미확인"]
+                        "…ersion", "0.3.0-rc2", "정보 없음", "2026. 11. 21. 10:02", "미확인"]
                     assert "C:\\Private" not in page.locator("#opsPcVersionsBody").inner_text()
                     assert rows.last.locator("td").all_inner_texts() == [
                         "…nknown", "보고 없음", "보고 없음", "보고 없음", "미확인"]
