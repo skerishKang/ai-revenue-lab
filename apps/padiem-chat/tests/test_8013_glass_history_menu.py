@@ -170,8 +170,16 @@ def open_menu(page, width, index=0):
     if width <= 620:
         page.click("#mobileMenu")
         page.wait_for_timeout(350)
+    # #9612 (#9667): 펼친 최근 대화는 세 줄과 "더 보기" 줄만 먼저 보이고,
+    # 나머지 줄은 그 줄을 눌러야 드러난다 (#9304의 접힘·페이지와 별개).
+    more = page.locator(".sidebar-sections-more-row .recent-item")
+    if more.count():
+        more.first.click()
+        page.locator("#historyList .history-row").nth(index).locator("summary").wait_for(
+            state="visible", timeout=5000)
     page.locator("#historyList .history-row").nth(index).locator("summary").click()
-    page.wait_for_timeout(400)
+    page.locator("#historyList .history-row").nth(index).locator(".history-actions-menu").wait_for(
+        state="visible", timeout=5000)
 
 
 def menu_metrics(page, index=0):
@@ -310,14 +318,29 @@ def test_glass_menu_is_opaque_opens_below_and_clicks_hovers(browser, server):
 
 @requires_browser
 def test_glass_menu_flips_above_when_the_viewport_has_no_space(browser, server):
-    ctx, page, errors = open_page(browser, server, 390, 360)
+    # #9612 (#9667) 이후 모바일 서랍의 최근 대화 목록은 화면 위쪽에 얇게
+    # 놓여, 360 높이에서도 마지막 행 아래에 메뉴가 들어간다. 같은 행에서
+    # 화면을 줄이면 아래 공간이 사라지고 메뉴가 행 위로 뒤집힌다.
+    ctx, page, errors = open_page(browser, server, 390, 844)
     try:
         open_menu(page, 390)
         page.locator("#historyList").evaluate("el => { el.scrollTop = el.scrollHeight; }")
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(300)
         last = page.locator("#historyList .history-row").last
-        last.locator("summary").click()
-        page.wait_for_timeout(400)
+        last.locator("summary").evaluate("el => el.click()")
+        last.locator(".history-actions-menu").wait_for(state="visible", timeout=5000)
+        info = menu_metrics(page, -1)
+        assert info["placement"] is None, info
+        assert info["menu"]["top"] >= info["row"]["bottom"] - 1, info
+        page.set_viewport_size({"width": 390, "height": 360})
+        page.wait_for_function(
+            """() => {
+              const rows = document.querySelectorAll('#historyList .history-row');
+              const actions = rows[rows.length - 1]?.querySelector('.history-actions');
+              return actions?.getAttribute('data-menu-placement') === 'above';
+            }""",
+            timeout=5000,
+        )
         info = menu_metrics(page, -1)
         assert info["placement"] == "above", info
         assert info["menu"]["bottom"] <= info["row"]["top"] + 1, info

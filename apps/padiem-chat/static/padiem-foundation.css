@@ -160,6 +160,7 @@ a:focus-visible {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: .02em;
+  white-space: nowrap;
 }
 
 /* #9612 후속: 로고 P 마크는 다섯 테마 공통 브랜드 색으로 되돌린다

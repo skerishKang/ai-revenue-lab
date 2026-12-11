@@ -107,6 +107,10 @@ def _open(browser, static_url, width, height, theme):
     page.goto(static_url + "/?theme=" + theme, wait_until="domcontentloaded",
               timeout=30_000)
     page.wait_for_timeout(800)
+    # The fixed 800ms alone can still be inside font loading on a slow
+    # runner: the swap changes hint/chip widths and the composer layout
+    # settles only once loading finishes. Wait for that condition itself.
+    page.wait_for_function("document.fonts.status === 'loaded'", timeout=30_000)
     return ctx, page
 
 
@@ -133,10 +137,14 @@ def test_composer_notice_and_chip_stay_off_the_buttons(static_url, width, height
         # The shared chip: keyboard focus on send shows it after ~120ms.
         page.evaluate("document.getElementById('sendButton').focus()")
         page.wait_for_timeout(350)
-        chip = page.evaluate(MEASURE)["chip"]
+        # Compare the chip with the buttons at this same instant, not the
+        # hint-time boxes: a layout that settles between the two phases
+        # would otherwise report overlaps against stale rectangles.
+        chip_state = page.evaluate(MEASURE)
+        chip = chip_state["chip"]
         assert chip and chip["painted"], (theme, width, state)
         assert page.evaluate(TOOLTIP_STATE) == "visible", (theme, width)
-        covered = [b for b in state["buttons"] if _overlaps(chip, b)]
+        covered = [b for b in chip_state["buttons"] if _overlaps(chip, b)]
         assert covered == [], (theme, width, covered)
 
         # The first keystroke closes it, immediately.

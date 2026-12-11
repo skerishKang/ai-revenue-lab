@@ -209,7 +209,7 @@
     if (action) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "library-item-action";
+      button.className = "library-item-action tool-secondary";
       button.textContent = action.label;
       button.addEventListener("click", (event) => {
         if (event && typeof event.stopPropagation === "function") event.stopPropagation();

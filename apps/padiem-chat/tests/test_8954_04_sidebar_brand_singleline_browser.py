@@ -57,6 +57,7 @@ def test_sidebar_brand_stays_single_line_and_clear_of_controls(browser, url, the
         page.goto(f"{url}?theme={theme}", wait_until="domcontentloaded")
         if width == 390:
             page.locator("#mobileMenu").click(timeout=5000)
+        page.evaluate("() => document.fonts.ready.then(() => true)")
         state = page.evaluate("""() => {
           const brand=document.querySelector('.brand-row .brand');
           const text=brand.querySelector('span:last-child');

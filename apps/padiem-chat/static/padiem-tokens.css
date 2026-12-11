@@ -1631,6 +1631,10 @@ html[data-theme="light"] {
   --blue: #6557e8;
   --danger: #b3261e;
   --success: #1a6b3a;
+  --admin-status-ok-ink: var(--success);
+  --admin-status-warn-ink: #8a5a00;
+  --admin-status-bad-ink: var(--danger);
+  --admin-status-idle-ink: var(--muted);
   --success-surface: rgba(34, 158, 94, 0.08);
   --success-border: rgba(34, 158, 94, 0.18);
   --danger-surface: rgba(220, 62, 62, 0.07);
@@ -1811,6 +1815,10 @@ html[data-theme="dark"] {
   --blue: #9fc0dd;
   --danger: #ff9d9d;
   --success: #8be9a8;
+  --admin-status-ok-ink: var(--success);
+  --admin-status-warn-ink: var(--gold);
+  --admin-status-bad-ink: var(--danger);
+  --admin-status-idle-ink: var(--muted);
   --success-surface: rgba(34, 158, 94, 0.08);
   --success-border: rgba(34, 158, 94, 0.18);
   --danger-surface: rgba(220, 62, 62, 0.07);
@@ -1919,6 +1927,10 @@ html[data-theme="cinematic"] {
   --blue: #88c9ff;
   --danger: #ff9d9d;
   --success: #8be9a8;
+  --admin-status-ok-ink: var(--success);
+  --admin-status-warn-ink: var(--gold);
+  --admin-status-bad-ink: var(--danger);
+  --admin-status-idle-ink: var(--muted);
   --success-surface: rgba(34, 158, 94, 0.08);
   --success-border: rgba(34, 158, 94, 0.18);
   --danger-surface: rgba(220, 62, 62, 0.07);
@@ -2104,6 +2116,10 @@ html[data-theme="padiem-home"] {
   --blue: #5aa0e6;
   --danger: #b3261e;
   --success: #14532d;
+  --admin-status-ok-ink: var(--success);
+  --admin-status-warn-ink: #8a5a00;
+  --admin-status-bad-ink: var(--danger);
+  --admin-status-idle-ink: var(--muted);
   --success-surface: rgba(34, 158, 94, 0.08);
   --success-border: rgba(34, 158, 94, 0.18);
   --danger-surface: rgba(220, 62, 62, 0.07);
@@ -2272,6 +2288,10 @@ html[data-theme="padiem-glass"] {
   --blue: #79bce7;
   --danger: #7f1d1d;
   --success: #14532d;
+  --admin-status-ok-ink: #0b3d20;
+  --admin-status-warn-ink: #5c3d00;
+  --admin-status-bad-ink: var(--danger);
+  --admin-status-idle-ink: var(--text);
   --success-surface: rgba(247, 251, 249, .92);
   --success-border: rgba(20, 83, 45, .28);
   --danger-surface: rgba(253, 247, 247, .92);

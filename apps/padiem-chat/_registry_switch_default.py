@@ -10,12 +10,24 @@ or override the variable with monkeypatch, which wins over this default.
 from __future__ import annotations
 
 import atexit
-import json
 import os
 import tempfile
 from pathlib import Path
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "tests" / "fixtures" / "models_private_fixture.json"
+
+
+def copy_fixture_registry(destination: Path) -> Path:
+    """Stage the placeholder fixture at *destination* with owner-only mode.
+
+    A checked-in fixture is world-readable on POSIX, and the loader refuses
+    such a document before parsing it, so a server a test launches must read
+    a staged copy instead of the repository file. The copy is byte-identical
+    to the fixture; the checked-in file keeps its mode and content.
+    """
+    destination.write_bytes(FIXTURE_PATH.read_bytes())
+    os.chmod(destination, 0o600)
+    return destination
 
 
 def ensure_default_registry_switch() -> str | None:
@@ -25,12 +37,10 @@ def ensure_default_registry_switch() -> str | None:
         return None
     if not FIXTURE_PATH.is_file():
         return None
-    document = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
     handle = tempfile.NamedTemporaryFile(
         prefix="padiem-models-fixture-", suffix=".json", delete=False)
-    handle.write(json.dumps(document).encode("utf-8"))
     handle.close()
-    os.chmod(handle.name, 0o600)
-    os.environ["PADIEM_MODELS_REGISTRY"] = handle.name
-    atexit.register(os.unlink, handle.name)
-    return handle.name
+    staged = copy_fixture_registry(Path(handle.name))
+    os.environ["PADIEM_MODELS_REGISTRY"] = str(staged)
+    atexit.register(os.unlink, staged)
+    return str(staged)

@@ -80,8 +80,8 @@ TAGLINE_INK = "--standalone-tagline-text"
 HEADER_THEME = "padiem-home"
 TAGLINE_SELECTOR = ".standalone-view-tagline"
 KICKER_SELECTOR = (
-    '.app-shell:is([data-state="meeting"],[data-state="automation"],[data-state="connectors"],'
-    '[data-state="calendar"],[data-state="library"],[data-state="util"],[data-state="settings"]) '
+    '.app-shell:is([data-state="meeting"],[data-state="connectors"],'
+    '[data-state="calendar"],[data-state="util"],[data-state="settings"]) '
     ":is(.standalone-view-kicker,.library-kicker)"
 )
 #: padiem-home 머리가 놓이는 바탕은 본문 그라데이션이라 토큰 하나로 정해지지
@@ -293,9 +293,9 @@ CONNECTORS_HEADER_TARGETS = (
 )
 #: 같은 kicker 규칙을 쓰는 다른 독립 화면(내비 단추 id, kicker).
 OTHER_HEADER_PAGES = (
-    ("automationNavButton", "#automationView .standalone-view-kicker"),
+    ("automationNavButton", "#automationView .tool-kicker"),
     ("calendarNavButton", "#calendarView .tool-kicker"),
-    ("filesNavButton", "#libraryKicker"),
+    ("filesNavButton", "#libraryView .tool-kicker"),
 )
 
 TEXT_BOX = r"""(selector) => Array.from(document.querySelectorAll(selector)).map((el) => {
@@ -415,12 +415,13 @@ def test_painted_contrast_matrix(site):
                         for nav, kicker in OTHER_HEADER_PAGES:
                             page.evaluate("(id) => document.getElementById(id).click()", nav)
                             page.wait_for_timeout(900)
-                            # #9566 PR3: the frame hides the calendar kicker on
-                            # narrow screens; painted contrast applies where shown.
-                            if kicker == "#calendarView .tool-kicker" and width <= 920:
+                            # #9566 PR3·PR4·PR5: the frame hides tool kickers
+                            # on narrow screens; painted contrast applies
+                            # where shown.
+                            if kicker.endswith(".tool-kicker") and width <= 920:
                                 hidden = page.evaluate(
-                                    "() => getComputedStyle(document.querySelector("
-                                    "'#calendarView .tool-kicker')).display === 'none'")
+                                    "(sel) => getComputedStyle(document.querySelector(sel))"
+                                    ".display === 'none'", kicker)
                                 assert hidden, "frame hides the narrow kicker"
                                 continue
                             _observe(observations, theme, width,
