@@ -211,10 +211,14 @@ async def plan_b66_search(
         return B66SearchOutcome("withheld_private", "public_query_not_approved")
 
     try:
+        # One bounded public query per turn is this boundary's contract: the
+        # #9672 official supplement would emit a second, derived query, so
+        # this lane opts out explicitly.
         plan = await grounding.prepare(
             [{"role": "user", "content": public_query}],
             skill=_DIALOGUE_SKILL,
             additional_system_context=None,
+            official_supplement=False,
         )
     except GroundingError as exc:
         # Core reports a successful-but-usable-nothing retrieval as no_evidence.
