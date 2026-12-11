@@ -49,7 +49,6 @@
 .ops-tab.selected{background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-color:var(--ops-line);box-shadow:inset 0 0 0 1px var(--ops-line)}
 .ops-tab:disabled{opacity:.55;cursor:not-allowed}
 .ops-inbox-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px}
-.section-head-actions{display:flex;gap:9px}
 .ops-filters{display:flex;flex-wrap:wrap;gap:6px}
 .ops-filter{appearance:none;border:1px solid transparent;background:transparent;color:var(--ops-muted);border-radius:100px;padding:5px 11px;font-size:10px;font-weight:750;cursor:pointer}
 .ops-filter:hover{color:var(--ops-text)}
