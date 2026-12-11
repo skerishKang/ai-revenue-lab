@@ -82,7 +82,8 @@ from .claw_attachment_context import (
     AttachmentValidationError,
     parse_claw_turn_attachments_async,
 )
-from .request_contract import BrowserRequestError, parse_custom_selection
+from .request_contract import BrowserRequestError, declared_a2ui_cards, parse_custom_selection
+from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .claw_first_turn_authority import (
     B54VerifiedCodingContextV1,
     FirstTurnAuthorityError,
@@ -590,6 +591,11 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     combined_system_context = combine_claw_skill_context(context["combined_system_context"], skill_use)
     if history_context:
         combined_system_context = (combined_system_context + "\n\n" if combined_system_context else "") + history_context
+    # #9655 stage 2: declared-only mail-card guide, same as the Chat lanes.
+    if declared_a2ui_cards(data):
+        combined_system_context = (
+            combined_system_context + "\n\n" if combined_system_context else ""
+        ) + MAIL_CARD_GUIDE
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
     await record_used_skill(request, skill_use, run.run_id, user_text)

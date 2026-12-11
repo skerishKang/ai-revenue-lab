@@ -97,6 +97,13 @@
 
 .a2ui-button:hover:not(:disabled) { border-color: currentColor; }
 
+/* The one mailto anchor (#9655 stage 2) wears the button skin. */
+a.a2ui-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .a2ui-button--primary {
   border-color: var(--a2ui-primary-bg);
   background: var(--a2ui-primary-bg);

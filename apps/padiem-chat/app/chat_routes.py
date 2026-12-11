@@ -50,7 +50,8 @@ from .connector_result_context import connector_result_context_chars, cut_connec
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
 from .public_chat import public_chat_result
-from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_product_surface, declared_util_scope
+from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_a2ui_cards, declared_product_surface, declared_util_scope
+from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .request_telemetry import emit_stage_event
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
@@ -782,7 +783,7 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
     if history_error is not None: return history_error, None
     return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use)
 
-async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context):
+async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, a2ui_cards: bool = False):
     # PADIEM Custom: the owner's key goes directly to the explicitly selected
     # provider. No B14 binding/router/registry/default/fallback/secret lookup
     # happens on this path, so it stays usable while B14 is unavailable.
@@ -793,7 +794,9 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=reference_context,
+                reference_context=join_system_context(
+                    reference_context, MAIL_CARD_GUIDE if a2ui_cards else ""
+                ),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -1070,7 +1073,7 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
     timing.mark("grounding")
     return grounding_notice, auto_plan, reference_context, client
 
-async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding):
+async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards: bool = False):
     tier_id, route_model = tier_binding
     policy = resolve_request_model_policy(messages)
     # The dispatch guard, the PC tool offer and the connector READ offer
@@ -1133,8 +1136,12 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     stream = client.stream_text_auto(
         messages,
         skill=skill,
+        # #9655 stage 2: the mail-card guide joins the composed context only
+        # on a turn whose screen declared card capability. Without the
+        # declaration this join is the previous one, byte for byte.
         additional_system_context=join_system_context(
-            reference_context, pc_note, connector_note
+            reference_context, pc_note, connector_note,
+            MAIL_CARD_GUIDE if a2ui_cards else "",
         ),
         **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
     )
@@ -1161,7 +1168,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
-    custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context)
+    custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, a2ui_cards=declared_a2ui_cards(raw))
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
     if preflight_response is not None: return preflight_response
@@ -1175,7 +1182,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         return skill_error
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
-        tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
+        tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards=declared_a2ui_cards(raw))
 
         guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id)  # #9673
 
@@ -1622,7 +1629,10 @@ async def api_chat(request: Request) -> JSONResponse:
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=reference_context,
+                reference_context=join_system_context(
+                    reference_context,
+                    MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "",
+                ),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -1748,6 +1758,11 @@ async def api_chat(request: Request) -> JSONResponse:
                 result["conversation_id"] = saved_id
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     await record_util_for_request(request, util_scope)
+    # #9655 stage 2: only a turn whose screen declared card capability gains
+    # the mail-card guide; every other turn keeps reference_context unchanged.
+    reference_context = join_system_context(
+        reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else ""
+    )
     try:
         async with chat_request_tier_context(request, raw.get("tier", "free")):
             if tool_request is None:
