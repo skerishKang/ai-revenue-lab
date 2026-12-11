@@ -737,6 +737,9 @@ def changed_files(event: dict, event_name: str, repository: str, token: str):
         head = (pr.get("head") or {}).get("sha")
     elif event_name == "push":
         base, head = event.get("before"), event.get("after")
+    elif event_name == "merge_group":
+        group = event.get("merge_group") or {}
+        base, head = group.get("base_sha"), group.get("head_sha")
     else:
         return None
     if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{40}", s) and set(s) != {"0"} for s in (base, head)):

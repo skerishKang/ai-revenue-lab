@@ -56,6 +56,8 @@ on:
       - "packages/padiem-control-plane/canonical_connector_enrollment_consent_rpc.py"
       - "packages/padiem-control-plane/wrangler.identity-authority.jsonc"
       - ".github/workflows/b62-cloudflare-worker-deploy.yml"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       allow_initial_mock_deploy:
