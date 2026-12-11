@@ -24,7 +24,6 @@ from css_rules import declaration, parse_rules
 from _support.claw_continuity import (
     app_source,
     calendar_css,
-    claw_form_source,
     claw_run_source,
     claw_status_source,
     panel_layout_css,
@@ -43,8 +42,6 @@ INDEX = index_html()
 APP = app_source()
 # #7216 R5 A5a: Claw 실행 본문은 chat-claw-run-module.js에 있다(핀은 정의 본문 기준).
 CLAW_RUN = claw_run_source()
-# R5 A5b: the manual form submit/preview handler lives in its own module.
-CLAW_FORM = claw_form_source()
 CLAW_STATUS = claw_status_source()
 WORKSPACE_CSS = workspace_css()
 GLASS_CSS = glass_css()
@@ -74,13 +71,8 @@ def test_claw_bottom_composer_visible() -> None:
     # hide the conversation (#3531: general keeps the primary surface).
     inbox_rule = WORKSPACE_CSS.split('.claw-workspace:not([data-view="manual"]):not([data-view="general"]) ~ .conversation {', 1)[1].split("}", 1)[0]
     assert "display: none !important" in inbox_rule
-    # The intake form now lives inside the composer wrap, above #composerForm.
-    wrap = INDEX.split('class="composer-wrap"', 1)[1]
-    assert 'class="claw-mode-bar" id="clawManualForm"' in wrap
-    assert wrap.index('class="claw-mode-bar"') < wrap.index('class="composer" id="composerForm"')
-    # And it is a sibling, never nested inside the chat composer form.
-    composer_form = wrap.split('class="composer" id="composerForm"', 1)[1].split("</form>", 1)[0]
-    assert "clawManualForm" not in composer_form
+    # #9663 stage 4: the manual intake form is removed from the composer wrap.
+    assert "clawManualForm" not in INDEX
 
 
 # ── CLAW_MESSAGE_INPUT_PRIMARY ───────────────────────────────────────────────
@@ -96,14 +88,11 @@ def test_claw_message_input_primary() -> None:
     from _support.claw_general_routing_view import composer_submit_facts
     assert composer_submit_facts()["submits_prompt"]
     assert not composer_submit_facts()["forbidden"]
-    # Preview and execute read the composer value; the API contract is unchanged.
+    # Execute reads the composer value; the API contract is unchanged.
     assert (APP + CLAW_STATUS).count('const body = (input.value || "").trim();') == 1
-    assert CLAW_FORM.count('const body = (deps.input.value || "").trim();') == 1
-    assert 'fetch("/api/claw/manual-intake/preview"' in CLAW_FORM
     assert 'fetch("/api/claw/manual-intake/execute"' in CLAW_RUN
-    # Placeholder/limit sync for the claw mode, re-applied on locale change.
+    # Placeholder sync for the claw mode, re-applied on locale change.
     assert 'function syncComposerForClaw' in (APP + CLAW_STATUS)
-    assert 'localeOr("claw-request-placeholder"' in (APP + CLAW_STATUS)
     assert "syncComposerForClaw(shell.dataset.state === \"claw\")" in APP
 
 
@@ -247,14 +236,6 @@ def test_claw_surfaces_render_in_conversation_not_workspace() -> None:
     assert 'id="clawApprovedMemory"' not in ws
     settings = INDEX.split('id="savedMemorySettingsSection"', 1)[1]
     assert 'id="clawApprovedMemory"' in settings.split("</section>", 1)[0]
-
-
-def test_claw_status_lives_in_mode_bar_not_conversation() -> None:
-    # The single canonical status region sits in the compact mode bar (composer
-    # area), keeping the conversation's polite live region free of a nested one.
-    assert 'id="clawStatus"' not in _conversation_inner()
-    wrap = INDEX.split('class="composer-wrap"', 1)[1]
-    assert 'id="clawStatus"' in wrap
 
 
 def test_request_echo_is_plain_user_message() -> None:

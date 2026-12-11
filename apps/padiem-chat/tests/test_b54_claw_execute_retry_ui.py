@@ -91,27 +91,6 @@ def _app_source() -> str:
 # ── static structural contracts ────────────────────────────────────────────
 
 
-def test_recovery_surface_is_declared_inside_the_claw_form() -> None:
-    for element_id in (
-        "clawRetryHint",
-        "clawRetryBox",
-        "clawRetryCopy",
-        "clawRetryButton",
-    ):
-        assert static_assets.element(element_id) is not None, element_id
-    # The retry action is an explicit button, never a form submit, and it starts
-    # hidden and disabled: nothing can be sent until the cooldown expires.
-    tag, attrs = static_assets.element("clawRetryButton")
-    assert tag == "button"
-    assert attrs["type"] == "button"
-    assert "claw-retry-button" in attrs["class"].split()
-    assert attrs["data-locale-key"] == "claw-btn-retry"
-    assert "disabled" in attrs and attrs["aria-disabled"] == "true"
-    assert "hidden" in static_assets.element("clawRetryBox")[1]
-    assert "hidden" in static_assets.element("clawRetryHint")[1]
-    assert sum(1 for tag, _attrs in static_assets.index_tags() if tag == "h1") == 1
-
-
 def test_consumes_the_existing_retry_after_header_without_new_authority() -> None:
     app = _app_source()
     retry_source = definition_source("clawRetryAfterFromResponse")
@@ -166,12 +145,12 @@ def test_the_retry_after_bound_lives_on_the_server() -> None:
 
 def test_no_automatic_or_timer_driven_execution() -> None:
     app = _app_source()
-    # Both the primary button and the retry button funnel through one function.
-    # R5 A5b: the execute/retry wiring moved to chat-claw-form-module.js; the
-    # two explicit invocation sites stay exactly two (no timers, no auto-run).
-    form_module = static_assets.form_module_source()
+    # #9663 stage 4: the form's execute/retry wiring is gone, so no shipped
+    # source invokes runClawExecution automatically or by timer (no auto-run).
+    run_module = static_assets.run_module_source()
     assert app.count("void runClawExecution();") == 0
-    assert form_module.count("void deps.runClawExecution();") == 2
+    assert run_module.count("void runClawExecution();") == 0
+    assert run_module.count("void deps.runClawExecution();") == 0
     assert definition_count("runClawExecution") == 1
     # The cooldown ticker only re-renders copy and control state.
     ticker_source = definition_source("beginClawRetryCooldown")
@@ -286,41 +265,14 @@ def test_retry_target_is_the_visible_form_not_a_hidden_snapshot() -> None:
     assert "input.value = \"\";" not in body
 
 
-def test_auth_loss_and_navigation_clear_recovery_state(behavioral_harness_payload: dict) -> None:
-    """로그인 상태 소실과 홈 복귀는 진행 중인 Claw 실행 복구 상태를 함께 지운다.
-
-    #7186 R2: 원문 문자열(`deps.clearClawRecovery({ syncControls: true });` 등
-    배선 줄) 대신 (1) 실제 모듈을 실행한다 — chat-conversation-module.js의
-    resetConversationView가 clearClawRecovery를 { syncControls: true } 인자로,
-    clearClawWait를 함께 부르는지, claw-session.js가 인증 상태 소실 때 같은
-    인자로 부르는지(로그인 상태에서는 부르지 않는지) 관찰한다. (2) app.js의 실제
-    배선(clearRecovery: clearClawRecovery)은 같은 파일의 실 app.js 행동 하네스가
-    실행으로 증명한다: 인증 상태 소실과 홈 왕복 뒤 복구 면이 사라진다.
-    """
-    observed = attachment_module_observations()
-    reset_view = observed["conv"]["teardown"]["resetView"]
-    assert reset_view["clearClawRecoveryArgs"] == [{"syncControls": True}]
-    assert reset_view["clearClawWait"] == 1
-    session = observed["session"]
-    assert session["authLoss"]["recoveryArgs"] == [{"syncControls": True}]
-    assert session["authLoss"]["waitCalls"] == 1
-    assert session["authenticated"]["recoveryCalls"] == 0
-    assert session["authenticated"]["waitCalls"] == 0
-    # app.js wiring, executed: the real-app.js journey clears the recovery
-    # surface on auth loss and on the home round-trip.
-    checks = behavioral_harness_payload["checks"]
-    assert checks["AUTH_LOSS_CLEARS_RETRY_STATE"] is True
-    assert checks["NAVIGATION_CLEARS_RETRY_STATE"] is True
-
-
 def test_locale_keys_are_declared_for_both_languages() -> None:
     for key in RECOVERY_KEYS:
         assert key in static_assets.locale_keys("ko"), key
         assert key in static_assets.locale_keys("en"), key
     app = _app_source()
-    retry_button = static_assets.element("clawRetryButton")
-    assert retry_button is not None
-    assert retry_button[1]["data-locale-key"] == "claw-btn-retry"
+    # #9663 stage 4: the retry button left with the manual form; the locale
+    # keys and runtime copy resolution in the status module remain.
+    assert static_assets.element("clawRetryButton") is None
     # Runtime-resolved keys go through the Claw locale helper, with the seconds
     # value passed as a variable rather than concatenated into a key.
     retry_source = definition_source("renderClawRetryBox")
@@ -1180,80 +1132,6 @@ def behavioral_harness_payload() -> dict:
     payload = _run_harness()
     assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
     return payload
-
-
-def test_behavioral_harness_passes(behavioral_harness_payload: dict) -> None:
-    assert behavioral_harness_payload.get("ok") is True, behavioral_harness_payload
-
-
-def test_behavioral_execute_recovery_journey(behavioral_harness_payload: dict) -> None:
-    payload = behavioral_harness_payload
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "RETRY_AFTER_VISIBLE_COOLDOWN",
-        "NO_RETRY_POST_DURING_COUNTDOWN",
-        "RETRY_READY_AFTER_COOLDOWN",
-        "EXPLICIT_RETRY_AFTER_COOLDOWN_SINGLE_POST",
-        "RECOVERY_CLEARED_ON_SUCCESS",
-        "DOUBLE_CLICK_SINGLE_FLIGHT",
-        "MISSING_RETRY_AFTER_NO_COUNTDOWN_CLAIM",
-        "MALFORMED_ZERO_NEGATIVE_RETRY_AFTER_FAILS_CLOSED",
-        "HUGE_RETRY_AFTER_FOLLOWED_AS_SENT",
-        "NAV_EDIT_DURING_COOLDOWN_NO_POST",
-        "EXECUTE_POST_COUNT_MATCHES_USER_ACTIONS",
-        "RETRY_TARGET_IS_VISIBLE_FORM",
-        "NAVIGATION_CLEARS_RETRY_STATE",
-        "NAVIGATION_RELEASES_COOLDOWN",
-        "LOCALE_CHANGE_RERENDERS_COOLDOWN_COPY",
-        "AUTH_LOSS_CLEARS_RETRY_STATE",
-        "AUTH_FAILURE_IS_GUIDANCE_NOT_RETRY",
-        "AMBIGUOUS_FAILURE_SAFE_RETRY_CLAIM",
-        "NO_AUTOMATIC_POST_AFTER_AMBIGUOUS_FAILURE",
-        "PRE_DISPATCH_503_IS_NOT_AMBIGUOUS",
-        "HOLD_503_SHOWS_MODEL_UNAVAILABLE_COPY",
-        "HOLD_503_IS_NOT_AMBIGUOUS",
-        "HOLD_503_COPY_IS_LOCALE_DRIVEN",
-        "HOLD_503_LEAVES_NO_UNCERTAIN_LATCH",
-        "NETWORK_FAILURE_IS_AMBIGUOUS_AND_NOT_REPLAYED",
-        "EDITING_COMPOSING_RELEASES_UNCERTAIN_LATCH",
-        "SAME_CONTENT_RESEND_BLOCKED_AFTER_UNCERTAIN_OUTCOME",
-        "PREVIEW_STAYS_AVAILABLE_WHILE_EXECUTE_IS_LATCHED",
-        "NEW_WORK_RUNS_AFTER_UNCERTAIN_OUTCOME",
-        "RESTORING_UNCERTAIN_CONTENT_REBLOCKS_IT",
-        "WIRE_CONTENT_CHANGE_RELEASES_LATCH_AND_DISPATCHES_ONCE",
-        "TWO_UNCERTAIN_REQUESTS_BOTH_STAY_BLOCKED",
-        "IN_FLIGHT_FAILURE_LEAVES_OTHER_COMPOSITION_USABLE",
-        "IN_FLIGHT_B_RUNS_WHILE_A_STAYS_BLOCKED",
-    ):
-        assert checks.get(name) is True, name
-
-
-def test_behavioral_execute_posts_stay_within_existing_authority(behavioral_harness_payload: dict) -> None:
-    payload = behavioral_harness_payload
-    assert payload.get("ok") is True, payload
-    execute_posts = [r for r in payload["requests"] if r["url"] == "/api/claw/manual-intake/execute"]
-    assert execute_posts, "no execute POST recorded"
-    assert all(r["method"] == "POST" for r in execute_posts)
-    # Every recorded request targets an existing route: no new endpoint appears.
-    allowed = {
-        "/api/auth/status",
-        "/api/auth/logout",
-        "/api/projects",
-        "/api/conversations",
-        "/api/claw/runs",
-        "/api/claw/memory",
-        "/api/claw/inbox/tasks",
-        "/api/claw/manual-intake/execute",
-        # Registered draft route (app_factory.py:296), exercised to prove the
-        # execute latch does not collateral-block the preview lane.
-        "/api/claw/manual-intake/preview",
-    }
-    urls = {r["url"].split("?")[0] for r in payload["requests"]}
-    assert urls <= allowed, urls - allowed
-    # Retry never doubles the dispatch: every dispatched execute POST is
-    # accounted for by exactly one explicit user action in the harness.
-    assert payload["checks"].get("EXECUTE_POST_COUNT_MATCHES_USER_ACTIONS") is True
 
 
 if __name__ == "__main__":

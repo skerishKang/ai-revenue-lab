@@ -98,7 +98,7 @@ def test_three_workflow_actions_and_grade_status_stay_functional():
     for id_ in ("clawExcelStartButton", "clawCompareStartButton",
                 "clawWebOfficeDetails",
                 "clawVerifiedModelHint", "messageInput", "sendButton",
-                "clawMobileComposerToggle", "clawManualForm", "clawRetryButton"):
+                "clawMobileComposerToggle"):
         assert id_ in nodes, id_
     assert "clawVerifiedModelSelect" not in nodes
     assert "clawModelIdInput" not in nodes
