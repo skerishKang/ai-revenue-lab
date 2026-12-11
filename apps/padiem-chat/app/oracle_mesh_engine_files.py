@@ -451,6 +451,106 @@ async def _stage_phone_file_job(
     return _engine_pc_job_response(response, requested_mode)
 
 
+async def _phone_files_dispatch(
+    request: Request, *, payload: dict, op: str, search_mode: str | None,
+    roots: list, selected: str | None, session: Any, uid: str, target: dict,
+    requested_mode: str,
+) -> JSONResponse:
+    """#9758: one phone operation, staged structured or refused here.
+
+    The picking and refusals mirror the PC branches they replace; the only
+    differences are the ones the phone lane owns: no shell command is built,
+    a move needs the confirmation the upstream approval already gave (an
+    explicit unconfirmed marker refuses), and search keeps to its first
+    resolved root.
+    """
+    if op not in ("list", "read", "search", "move") or (
+            op == "search" and search_mode == "content"):
+        return _error(422, "pc_phone_unsupported", "휴대폰은 이 작업을 지원하지 않습니다.")
+    tool_call_ref = payload.get("tool_call_ref")
+    if not isinstance(tool_call_ref, str) or _PC_FILES_SAFE_REF.fullmatch(tool_call_ref) is None:
+        return _error(422, "oracle_mesh_file_call_invalid")
+    command_workspace = await _dispatch_workspace_id(request, uid, session)
+    if not command_workspace:
+        return _error(503, "oracle_mesh_workspace_unavailable")
+    retry = {"file_retry_fingerprint": payload["file_retry_fingerprint"]} \
+        if "file_retry_fingerprint" in payload else {}
+    if op == "search":
+        search_roots = _pc_files_search_roots(roots, payload.get("path"))
+        if search_roots is None:
+            return _error(422, "oracle_mesh_file_path_invalid")
+        if pc_search_roots(search_roots) is None:
+            return _error(503, "oracle_mesh_file_root_unavailable")
+        query = pc_search_query(payload.get("query"))
+        if query is None:
+            return _error(422, "oracle_mesh_file_search_invalid")
+        return await _stage_phone_file_job(
+            request,
+            gateway_op={"op": "claw.pc.search_files", "path": search_roots[0]["path"],
+                        "name_contains": query},
+            short_op=op, payload=payload, requested_mode=requested_mode,
+            selected=selected, session=session, uid=uid,
+            command_workspace=command_workspace, tool_call_ref=tool_call_ref,
+            target=target, read_only=True, retry=retry,
+        )
+    picked = _pc_files_pick_root(roots, payload.get("path"))
+    if picked is None:
+        return _error(422, "oracle_mesh_file_path_invalid")
+    root, relative = picked
+    resolved = root.rstrip("/") + ("/" + relative if relative else "")
+    if op == "read":
+        if not relative:
+            return _error(422, "oracle_mesh_file_path_invalid")
+        return await _stage_phone_file_job(
+            request, gateway_op={"op": "claw.pc.read_file", "path": resolved},
+            short_op=op, payload=payload, requested_mode=requested_mode,
+            selected=selected, session=session, uid=uid,
+            command_workspace=command_workspace, tool_call_ref=tool_call_ref,
+            target=target, read_only=True, retry=retry,
+        )
+    if op == "move":
+        if "confirmed" in payload and payload["confirmed"] is not True:
+            return _error(403, "pc_phone_move_unconfirmed", "이동 확인을 먼저 받아 주세요.")
+        picked_destination = _pc_files_pick_root(roots, payload.get("destination"))
+        if picked_destination is None:
+            return _error(422, "oracle_mesh_file_path_invalid")
+        destination_root, destination_relative = picked_destination
+        if destination_root != root or not destination_relative:
+            return _error(422, "oracle_mesh_file_path_invalid")
+        destination_path = destination_root.rstrip("/") + "/" + destination_relative
+        return await _stage_phone_file_job(
+            request,
+            gateway_op={"op": "claw.pc.move_file", "path": resolved,
+                        "destination": destination_path, "confirmed": True},
+            short_op=op, payload=payload, requested_mode=requested_mode,
+            selected=selected, session=session, uid=uid,
+            command_workspace=command_workspace, tool_call_ref=tool_call_ref,
+            target=target, read_only=False, retry=retry,
+        )
+    from .member_grade_access import verified_pc_tool_limits
+
+    tool_limits = await verified_pc_tool_limits(request, uid)
+    depth = payload.get("depth", 1)
+    list_max_depth = getattr(tool_limits, "list_max_depth", None)
+    if type(depth) is not int or depth < 1 or (
+            list_max_depth is not None and depth > list_max_depth):
+        return _error(422, "oracle_mesh_file_depth_invalid")
+    if payload.get("recursive") is True:
+        return _error(422, "oracle_mesh_file_recursive_unsupported")
+    offset = payload.get("offset", 0)
+    if type(offset) is not int or offset < 0:
+        return _error(422, "oracle_mesh_file_offset_invalid")
+    return await _stage_phone_file_job(
+        request,
+        gateway_op={"op": "claw.pc.list_files", "path": resolved,
+                    "depth": depth, "offset": offset},
+        short_op=op, payload=payload, requested_mode=requested_mode,
+        selected=selected, session=session, uid=uid,
+        command_workspace=command_workspace, tool_call_ref=tool_call_ref,
+        target=target, read_only=True, retry=retry,
+    )
+
+
 async def _engine_pc_files_call_dispatch(
     request: Request, *, payload: dict, requested_mode: str, mode: str,
     scope_claim: dict | None, roots: list, selected: str | None,
@@ -469,15 +569,16 @@ async def _engine_pc_files_call_dispatch(
         # constructor. The existing owner/path/size/idempotency checks follow.
         if scope_claim is not None and claim_op not in scope_claim["ops"]:
             return _error(403, "pc_scope_denied"), {}
-        # #9758: a phone link takes list/read/search/move only. Anything else
-        # is answered here, before any job is staged for the device.
-        is_phone = target.get("device_kind") == "phone"
-        if is_phone and (
-            op not in ("list", "read", "search", "move")
-            or (op == "search" and search_mode == "content")
-        ):
-            return _error(422, "pc_phone_unsupported",
-                          "휴대폰은 이 작업을 지원하지 않습니다."), {}
+        # #9758: a phone link takes list/read/search/move only, staged as
+        # structured file jobs by the helper below; anything else is
+        # answered there before any job exists for the device.
+        if target.get("device_kind") == "phone":
+            phone_response = await _phone_files_dispatch(
+                request, payload=payload, op=op, search_mode=search_mode, roots=roots,
+                selected=selected, session=session, uid=uid, target=target,
+                requested_mode=requested_mode,
+            )
+            return phone_response, {}
         search_roots = None
         if op == "search":
             # No folder named means every approved root, in order: the owner's
@@ -548,24 +649,6 @@ async def _engine_pc_files_call_dispatch(
                 destination_path = destination_root.rstrip("/") + "/" + destination_relative
                 if job_operation is not None:
                     job_operation["destination"] = payload["destination"]
-            if is_phone:
-                # Only the move reaches here (every other write op was
-                # refused above). The Engine call that arrives here has
-                # already passed the signed proof, the scope claim naming
-                # this op, and the upstream approval pause; an explicit
-                # unconfirmed marker still refuses the move outright.
-                if "confirmed" in payload and payload["confirmed"] is not True:
-                    return _error(403, "pc_phone_move_unconfirmed",
-                                  "이동 확인을 먼저 받아 주세요."), {}
-                return await _stage_phone_file_job(
-                    request,
-                    gateway_op={"op": "claw.pc.move_file", "path": resolved,
-                                "destination": destination_path, "confirmed": True},
-                    short_op=op, payload=payload, requested_mode=requested_mode,
-                    selected=selected, session=session, uid=uid,
-                    command_workspace=command_workspace, tool_call_ref=tool_call_ref,
-                    target=target, read_only=False, retry=retry,
-                ), {}
             command = _pc_write_command(
                 op=op,
                 root=root,
@@ -597,17 +680,6 @@ async def _engine_pc_files_call_dispatch(
             )
             return _engine_pc_job_response(response, requested_mode), {}
         if op == "read":
-            if is_phone:
-                root_text = root if isinstance(root, str) else ""
-                resolved_read = root_text.rstrip("/") + ("/" + relative if relative else "")
-                return await _stage_phone_file_job(
-                    request,
-                    gateway_op={"op": "claw.pc.read_file", "path": resolved_read},
-                    short_op=op, payload=payload, requested_mode=requested_mode,
-                    selected=selected, session=session, uid=uid,
-                    command_workspace=command_workspace, tool_call_ref=tool_call_ref,
-                    target=target, read_only=True, retry=retry,
-                ), {}
             # #5015: the read reuses the existing kind="read" MeshCentral
             # download lane. No shell command is built for it.
             response = await dispatch_oracle_mesh_file_read_intent(
@@ -657,17 +729,6 @@ async def _engine_pc_files_call_dispatch(
                 return _error(422, "oracle_mesh_file_search_invalid"), {}
             if job_operation is not None:
                 job_operation["search_query"] = query
-            if is_phone:
-                return await _stage_phone_file_job(
-                    request,
-                    gateway_op={"op": "claw.pc.search_files",
-                                "path": search_roots[0]["path"] if search_roots else "",
-                                "name_contains": query},
-                    short_op=op, payload=payload, requested_mode=requested_mode,
-                    selected=selected, session=session, uid=uid,
-                    command_workspace=command_workspace, tool_call_ref=tool_call_ref,
-                    target=target, read_only=True, retry=retry,
-                ), {}
             try:
                 command = search_pc_page(
                     payload=payload, roots=search_roots, query=query, mode=search_mode,
@@ -715,18 +776,6 @@ async def _engine_pc_files_call_dispatch(
             # the search op instead, so the flag is refused here by name rather
             # than left to fail inside the builder.
             return _error(422, "oracle_mesh_file_recursive_unsupported"), {}
-        if is_phone:
-            root_text = root if isinstance(root, str) else ""
-            resolved_list = root_text.rstrip("/") + ("/" + relative if relative else "")
-            return await _stage_phone_file_job(
-                request,
-                gateway_op={"op": "claw.pc.list_files", "path": resolved_list,
-                            "depth": depth, "offset": payload.get("offset", 0)},
-                short_op=op, payload=payload, requested_mode=requested_mode,
-                selected=selected, session=session, uid=uid,
-                command_workspace=command_workspace, tool_call_ref=tool_call_ref,
-                target=target, read_only=True, retry=retry,
-            ), {}
         try:
             command = list_pc_page(
                 payload=payload, root=root, relative=relative, limits=tool_limits,
