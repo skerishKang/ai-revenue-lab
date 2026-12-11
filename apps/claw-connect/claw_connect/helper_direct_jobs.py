@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -42,6 +43,7 @@ from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
 )
+from .phone_files import build_phone_request
 
 _LOG = logging.getLogger(__name__)
 
@@ -330,7 +332,8 @@ class DirectHelper:
 
     def __init__(self, *, door: HelperDoorClient, jobs: JobsDoor, secret: bytes, limit: int,
                  execute: Callable, status_path: Path | None = None,
-                 job_wait: Callable[[float], bool] | None = None) -> None:
+                 job_wait: Callable[[float], bool] | None = None,
+                 phone_execute: Callable | None = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -340,6 +343,7 @@ class DirectHelper:
         self._execute = execute
         self._status_path = status_path
         self._job_wait = job_wait
+        self._phone_execute = phone_execute
         self._runs: dict[str, JobRun] = {}
         self._lock = threading.Lock()
         self._status_lock = threading.Lock()
@@ -379,8 +383,21 @@ class DirectHelper:
             if dispatch_id in self._runs:
                 return
         request = build_request(job, self._secret)
-        run = JobRun(job, jobs=self.jobs, execute=self._execute if request is not None else _refuse,
-                     request=request, wait=self._job_wait or stop.wait, clock=self.door.now)
+        phone_request = None
+        if request is None and self._phone_execute is not None:
+            # #9758 stage 1: a non-Windows phone lane takes structured file
+            # jobs only; shell material still refuses on this platform.
+            phone_request = build_phone_request(job)
+        chosen_execute: Callable = _refuse
+        chosen_request: Any = request
+        if request is None and phone_request is not None and self._phone_execute is not None:
+            chosen_execute = self._phone_execute
+            chosen_request = phone_request
+        elif request is not None:
+            chosen_execute = self._execute
+        run = JobRun(job, jobs=self.jobs, execute=chosen_execute,
+                     request=chosen_request,
+                     wait=self._job_wait or stop.wait, clock=self.door.now)
         with self._lock:
             self._runs[run.dispatch_id] = run
             self.taken += 1
@@ -465,6 +482,10 @@ class DirectHandle:
         self._thread = thread
         self._stop = stop
 
+    @property
+    def thread(self) -> threading.Thread:
+        return self._thread
+
     def stop(self) -> None:
         from .enrollment_http import DEFAULT_TIMEOUT_SECONDS
 
@@ -479,7 +500,8 @@ def status_path() -> Path | None:
 
 def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings: Callable | None = None,
                         load_key: Callable | None = None, post_factory: Callable | None = None,
-                        execute: Callable = _serve, limit: int | None = None) -> DirectHandle | None:
+                        execute: Callable = _serve, limit: int | None = None,
+                        phone_execute: Callable | None = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -492,7 +514,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
         return None
     if settings is None:
         return None
-    from .helper_device_key import DeviceKeyRefused, load_device_key
+    from .device_key_storage import load_device_key
+    from .helper_device_key import DeviceKeyRefused
     from .helper_door_client import https_post
 
     try:
@@ -500,13 +523,20 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     except DeviceKeyRefused as refused:
         _LOG.info("helper_direct state=off reason=%s", refused.code)
         return None
+    if phone_execute is None and sys.platform != "win32":
+        # #9758 stage 1: off Windows the direct lane runs the phone file
+        # executor instead of the Windows shell service.
+        from .phone_files import default_phone_execute
+
+        phone_execute = default_phone_execute()
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host))
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
-                          execute=execute, status_path=status_path())
+                          execute=execute, status_path=status_path(),
+                          phone_execute=phone_execute)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()

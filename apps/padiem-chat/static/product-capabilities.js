@@ -2087,8 +2087,9 @@
   }
 
   async function readAuthStatusOnce() {
-    // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead(auth-session.js)로 모은다(단독 하니스용 원래 읽기도 유지).
+    // #9565 PR1 + 3단계: 상태 읽기는 PadiemAuthStatusRead(auth-session.js)의 부팅 비행으로 모은다(단독 하니스용 원래 읽기도 유지).
     const read = window.PadiemAuthStatusRead;
+    if (read && read.readBoot) return read.readBoot();
     if (read) return read.read(); // auth-session.js 공용 읽기(단독 하니스용 원래 읽기 유지)
     const response = await nativeFetch("/api/auth/status", {
       headers: { "Accept": "application/json" },
@@ -2099,10 +2100,16 @@
   }
 
   async function readAuthStatusWithRetry() {
-    // #6114: a Python Worker restart can eat one status read (1101/1102). A
-    // request that produced NO answer never counts as signed-out: ask once
-    // more before the projection reports unreachable. A definitive guest
-    // answer (a 200 that says ready and not authenticated) is not re-asked.
+    // #6114 + #9565 stage 3: a request that produced NO answer never counts
+    // as signed-out. The one more ask rides inside readBoot (auth-session.js).
+    const shared = window.PadiemAuthStatusRead;
+    if (shared && shared.readBoot) {
+      try {
+        return await readAuthStatusOnce();
+      } catch (_) {
+        return { ok: false, data: null };
+      }
+    }
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const answer = await readAuthStatusOnce();

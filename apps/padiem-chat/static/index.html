@@ -15,6 +15,13 @@
        font has arrived, which is the waiting that swap exists to remove). -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <!-- #9565: the first sign-in status read (/api/auth/status) is sent from here, before the stylesheets
+       and the ~130 scripts below have finished, and auth-session.js takes the answer over. It used to
+       leave from app.js, among the last scripts to run. async + fetchpriority="high": the script is
+       fetched at once and runs without holding the parser (a plain script would stop the parsing for
+       one round trip and the first paint came later), and it skips itself if auth-session.js is
+       already there. -->
+  <script async fetchpriority="high" src="./auth-preread.js"></script>
   <title>Padiem Chat</title>
   <!-- #5080 the glass theme belongs to the first paint. theme-init.js used to
        append these two stylesheets at runtime, which put them ahead of
@@ -37,6 +44,7 @@
   <link rel="stylesheet" href="./documents.css" />
   <link rel="stylesheet" href="./outputs.css" />
   <link rel="stylesheet" href="./rich-response.css" />
+  <link rel="stylesheet" href="./a2ui-surface.css" />
   <link rel="stylesheet" href="./search-sources.css" />
   <link rel="stylesheet" href="./chat-pc-session.css" />
   <link rel="stylesheet" href="./chat-feedback.css" />
@@ -165,7 +173,7 @@
            empty/text area starts a chat; the right icon invokes existing #4471 Search. -->
       <!-- Chat + Claw: one top-level interaction group. -->
       <div class="sidebar-chat-claw-group">
-        <div class="sidebar-actions-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
+        <div class="sidebar-actions-row sidebar-unified-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
         <button class="new-chat" id="newChatButton" type="button"><span aria-hidden="true">＋</span><span data-locale-key="new-chat">새 채팅</span></button>
         <button class="side-item sidebar-search-item" id="sidebarSearchButton" type="button" disabled aria-disabled="true" data-locale-aria-label="search" aria-label="검색" data-locale-title="search" title="검색"><span class="side-icon" aria-hidden="true">⌕</span><span class="visually-hidden" data-locale-key="search">검색</span></button>
       </div>
@@ -1597,6 +1605,8 @@
   <script src="./a11y.js"></script>
   <script src="./search-sources.js"></script>
   <script src="./rich-response.js"></script>
+  <script src="./a2ui-renderer.js"></script>
+  <script src="./a2ui-chat-mount.js"></script>
   <script src="./outputs.js"></script>
   <script src="./conversation-export.js"></script>
   <script src="./claw-quote-compare.js"></script>

@@ -78,7 +78,9 @@ async def maybe_history_reference(request, raw, current_conversation_id, existin
                 excerpt = True
                 continue
             # #9632 후속: 실패 안내 문구는 지난 답이 아니다.
-            if row["role"] == "assistant" and category_for_copy(content):
+            if row["role"] == "assistant" and (
+                category_for_copy(content) or row.get("status") in ("partial", "failed")
+            ):
                 excerpt = True
                 continue
             # Never copy a partly masked credential, identity or sensitive text.

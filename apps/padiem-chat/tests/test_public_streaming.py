@@ -339,7 +339,7 @@ def test_done_before_visible_content_is_an_instream_error_frame_not_a_fake_done(
     assert "event: done" not in response.text
 
 
-def test_post_start_error_emits_one_bounded_error_no_done_and_writes_failed_history():
+def test_post_start_error_emits_one_bounded_error_no_done_and_writes_partial_history():
     settings = _google_settings()
     store = MemoryHistoryStore()
     client = ScriptedClient(
@@ -358,7 +358,7 @@ def test_post_start_error_emits_one_bounded_error_no_done_and_writes_failed_hist
     assert "event: done" not in response.text
     # #9632 후속: 실패 턴도 저장한다(답변 자리에는 실패 문구).
     assert len(store.append_calls) == 1
-    assert store.append_calls[0]["assistant_text"] == "답변을 불러오지 못했습니다. 다시 시도해 주세요."
+    assert store.append_calls[0]["assistant_text"] == "부분 답변"
 
 
 def test_stream_end_without_done_emits_malformed_error_and_no_fake_done():

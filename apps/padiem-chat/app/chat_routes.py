@@ -1194,8 +1194,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 async def _fail(code: str, *, started: bool, message=None):
                     # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
+                    # #9591: 이미 받은 답이 있으면 실패 문구 대신 부분 답을 남긴다.
                     frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved = await guard.fail(copy)
+                    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
                     payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
                     if saved: payload["conversation_id"] = saved
                     return payload
@@ -1441,7 +1442,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")
-                    await guard.interrupt(exc)  # #9673: 끊긴 턴은 질문과 실패 표시를 남긴다
+                    await guard.interrupt(exc, partial=strip_turn_status_footer("".join(answer_parts)))  # #9673/#9591: 끊긴 턴은 받은 부분 답 또는 실패 표시를 남긴다
                     raise
                 except Exception:
                     timing.set_outcome("error")

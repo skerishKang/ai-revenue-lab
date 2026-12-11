@@ -125,6 +125,12 @@ if (mode === "landing") {
   live.messageList.hidden = true;
   api.showConversation();
   result = snapshot();
+} else if (mode === "second-turn") {
+  conversationPanel.dataset.continuousThread = "true";
+  live.emptyState.hidden = false;
+  live.messageList.replaceChildren(makeElement("m1"), makeElement("m2"));
+  api.showConversation();
+  result = snapshot();
 } else if (mode === "restored") {
   conversationPanel.dataset.continuousThread = "true";
   live.emptyState.hidden = false;
@@ -162,6 +168,15 @@ def test_first_user_turn_preserves_original_hero_and_appends_messages() -> None:
     # 스트리밍 와이어링(submitPrompt)의 showConversation 호출점은 아직 app.js에
     # 있다. 이 구역이 모듈로 이동하는 PR에서 이 문자열 계약을 옮겨야 한다.
     assert 'showConversation({ preserveClaw: clawGeneralRequest });' in definition_source('submitPrompt')
+
+
+def test_second_turn_hides_the_first_screen_cards() -> None:
+    # #9632 점검 후속: 대화가 이미 있으면 첫 화면 카드는 숨긴다. 첫 턴의
+    # 인라인 랜딩(위 시험)은 유지되지만, 메시지가 있는 턴부터는 히어로가 남지 않는다.
+    result = _run_mode("second-turn")
+    assert result["emptyHidden"] is True
+    assert result["thread"] is None
+    assert result["messages"] == 2
 
 
 def test_saved_conversation_reopens_without_hero_and_new_chat_resets() -> None:

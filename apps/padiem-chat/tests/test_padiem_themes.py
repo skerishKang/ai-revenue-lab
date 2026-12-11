@@ -222,9 +222,9 @@ def test_bright_theme_chat_state_regression():
         "var(--editorial-chat-avatar-shadow)"
     )
     assert sheets.rule_declarations("padiem-foundation.css", ".brand-mark,\n.assistant-avatar")["color"] == (
-        # #9612: 마크·아바타 공용 블록의 색을 원래 값으로 되돌린다.
-        # 바탕은 마크 바탕 토큰, 아바타 바탕·색은 테마 덮개가 다시 칠한다.
-        "var(--chat-avatar-ink, var(--foundation-strong-text))"
+        # #9612 후속: 마크·아바타 공용 블록의 색을 #9667 직전 공용 accent로
+        # 되돌린다. 아바타 바탕·색은 테마 덮개가 다시 칠한다.
+        "var(--accent-contrast)"
     )
 
     # #7811 C3: the bright chat-state fade behind the composer and the note

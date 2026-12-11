@@ -259,39 +259,36 @@
     // A request that produced NO answer is never a signed-out answer: ask once
     // more before the browser presents unreachable. A definitive guest answer
     // (a 200 that says ready and not authenticated) is never re-asked.
+    // #9565 3단계: that one more ask now rides inside the shared boot flight
+    // (PadiemAuthStatusRead.readBoot in auth-session.js), together with the
+    // #8699 not-ready retry: a first answer that is not ready is not a
+    // sign-out (the session check can be served by a Worker whose identity
+    // cache is still cold), so the flight asks once more before projecting
+    // any session shape. Nothing is applied while the retry is in flight:
+    // the neutral "pending" presentation stays on screen, and the flight's
+    // final answer, ready or not, is what gets presented below.
     let data = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        // #8699: a first answer that is not ready is not a sign-out. The
-        // session check can be served by a Worker whose identity cache is
-        // still cold, so ask once more before projecting any session shape.
-        // Nothing is applied while the retry is in flight: the neutral
-        // "pending" presentation stays on screen.
-        data = await fetchAuthStatusOnce({ fresh: true });
-        // The server reports a display-only hint; cookies remain HttpOnly.
-        if (data.shared_login_enabled === true && data.ready === true && !data.authenticated &&
-            (data.session_state === "guest" || data.session_state === "expired") && data.shared_session_present === true) {
-          // #6679: a stale shared-session cookie makes the refresh endpooint
-          // answer 503/401 while /api/auth/status still answers definitively.
-          // A refresh failure is not "unreachable": the status above is a real
-          // server answer naming this browser a guest, and the login entry
-          // must act on it instead of hiding behind a failed renewal. The
-          // server clears a rejected shared cookie itself (401 path), so the
-          // next status read converges on a plain guest.
-          try {
-            const renewed = await fetch("/auth/shared/refresh", { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" });
-            if (renewed.ok) {
-              data = await fetchAuthStatusOnce({ fresh: true });
-            }
-          } catch (_) { /* keep the definitive guest status; never mask it as unreachable */ }
-        }
-        // Only a ready answer is a decision. A not-ready answer is retried once
-        // above; the second answer, ready or not, is what gets presented.
-        if (data && data.ready === true) break;
-        if (attempt === 1) break;
-      } catch (_) {
-        if (attempt === 1) data = null;
+    try {
+      data = await fetchAuthStatusOnce({ fresh: true, boot: true });
+      // The server reports a display-only hint; cookies remain HttpOnly.
+      if (data.shared_login_enabled === true && data.ready === true && !data.authenticated &&
+          (data.session_state === "guest" || data.session_state === "expired") && data.shared_session_present === true) {
+        // #6679: a stale shared-session cookie makes the refresh endpooint
+        // answer 503/401 while /api/auth/status still answers definitively.
+        // A refresh failure is not "unreachable": the status above is a real
+        // server answer naming this browser a guest, and the login entry
+        // must act on it instead of hiding behind a failed renewal. The
+        // server clears a rejected shared cookie itself (401 path), so the
+        // next status read converges on a plain guest.
+        try {
+          const renewed = await fetch("/auth/shared/refresh", { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" });
+          if (renewed.ok) {
+            data = await fetchAuthStatusOnce({ fresh: true });
+          }
+        } catch (_) { /* keep the definitive guest status; never mask it as unreachable */ }
       }
+    } catch (_) {
+      data = null;
     }
     try {
       if (!data) throw new Error("auth status unavailable");
@@ -299,6 +296,15 @@
       scheduleSharedRefresh();
       const sidebarReads = [];
       if (deps.authState.authenticated) {
+        // #9612 + #9565 3단계: sidebar-sections.js applies the remembered
+        // fold when its script runs, after app.js. The early auth answer can
+        // arrive before that, and a folded list must ask for nothing: wait
+        // until parsing is done (every sync script has run) before the
+        // sidebar reads check the fold. The account presentation above is
+        // already applied, so this only defers the two list reads.
+        if (typeof document !== "undefined" && document.readyState === "loading") {
+          await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+        }
         sidebarReads.push(deps.loadProjects(), deps.loadRecentConversations());
       }
       deps.syncApprovedMemoryVisibility();
@@ -406,7 +412,26 @@
   async function fetchAuthStatusOnce(options) {
     // #9565 PR1: 상태 읽기는 PadiemAuthStatusRead 하나로 모은다(중복 요청 제거).
     // loadAuthStatus의 본 읽기는 fresh로 네트워크에 물어 캐시를 새로 채운다.
+    // #9565 3단계: boot 옵션은 부팅 비행(readBoot)으로 읽는다. 비행이 답 없음·
+    // 비정상 응답·not ready에서 기존 규칙대로 한 번 재시도한 답을 돌려주므로
+    // 여기서는 다시 묻지 않는다. 비행이 없는 환경에서는 원래 재시도 루프로 돌아간다.
     const read = window.PadiemAuthStatusRead;
+    if (options && options.boot && read && read.readBoot) {
+      const answer = await read.readBoot({ fresh: true });
+      if (!answer.ok || !answer.data) throw new Error("auth status unavailable");
+      return answer.data;
+    }
+    if (options && options.boot) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const data = await fetchAuthStatusOnce({ fresh: true });
+          if (data.ready === true || attempt === 1) return data;
+        } catch (error) {
+          if (attempt === 1) throw error;
+        }
+      }
+      throw new Error("auth status unavailable");
+    }
     const answer = read
       ? await read.read(options)
       : await (async () => {
