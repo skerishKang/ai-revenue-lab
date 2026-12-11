@@ -6,7 +6,8 @@
  * (admin-theme-loader.js), these names read the shared Chat theme tokens
  * instead — the same mapping shape admin-theme.css uses for the hub.
  * Without data-theme nothing here applies and the pinned palette stands.
- * Status colors (.state, summary chips) are a later step (#9555 PR-7). */
+ * #9555 PR-7: status text (.ext-status, .state) and summary chips
+ * (.slot-chip) read the per-theme --admin-status-*-ink tokens instead. */
 html[data-theme] {
   --admin-model-ext-tabs-bg: var(--panel);
   --admin-model-ext-tabs-edge: 1px solid var(--line);
@@ -28,6 +29,21 @@ html[data-theme] {
   --admin-models-btn-primary-bg-4: var(--accent-strong);
   --admin-models-btn-bg: var(--panel);
   --admin-models-text-button-text-2: var(--text);
+  --admin-model-ext-status-text: var(--admin-status-idle-ink);
+  --admin-model-ext-status-good-text: var(--admin-status-ok-ink);
+  --admin-model-ext-status-warn-text: var(--admin-status-warn-ink);
+  --admin-model-ext-status-bad-text: var(--admin-status-bad-ink);
+  --credential-slots-state-good-text: var(--admin-status-ok-ink);
+  --credential-slots-state-warn-text: var(--admin-status-warn-ink);
+  --credential-slots-state-bad-text: var(--admin-status-bad-ink);
+  --credential-slots-state-muted-text: var(--admin-status-idle-ink);
+  --credential-slots-state-idle-dot: var(--admin-status-idle-ink);
+  --credential-slots-state-warn-dot: var(--admin-status-warn-ink);
+  --credential-slots-chip-bg: var(--panel);
+  --credential-slots-chip-edge: 1px solid var(--line);
+  --credential-slots-chip-text: var(--muted);
+  --credential-slots-chip-title-text: var(--text);
+  --credential-slots-error-code-text: var(--danger);
 }
 
 html[data-theme] .ext-form input::placeholder,
@@ -42,4 +58,5 @@ html[data-theme="padiem-glass"] {
   --admin-model-ext-placeholder-text: var(--sub);
   --credential-slots-dim-text: var(--text);
   --credential-slots-slot-name-caption-text: var(--text);
+  --credential-slots-chip-text: var(--text);
 }
