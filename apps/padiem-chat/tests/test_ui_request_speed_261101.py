@@ -82,6 +82,7 @@ const applyAuthState=data=>{authState=data};
 const scheduleSharedRefresh=()=>{};
 const loadProjects=()=>{events.push('projects');return projects.promise};
 const loadRecentConversations=()=>{events.push('history');return history.promise};
+const historyListLoaded=()=>false;
 const syncApprovedMemoryVisibility=()=>events.push('memory');
 const syncClawRunHistoryVisibility=()=>events.push('runs');
 const deps=r5StrictDeps({
@@ -91,6 +92,7 @@ const deps=r5StrictDeps({
  get scheduleSharedRefresh(){return scheduleSharedRefresh},
  get loadProjects(){return loadProjects},
  get loadRecentConversations(){return loadRecentConversations},
+ get historyListLoaded(){return historyListLoaded},
  get syncApprovedMemoryVisibility(){return syncApprovedMemoryVisibility},
  get syncClawRunHistoryVisibility(){return syncClawRunHistoryVisibility}}, "ui_request_speed.loadAuthStatus");
 (async()=>{
@@ -119,6 +121,7 @@ def test_history_is_usable_before_optional_run_labels_and_discards_old_auth_repl
 const HISTORY_PAGE_SIZE=20,TOOL_REQUEST_PREFIX='tool-request:',CONNECTOR_CONVERSATION_PREFIX='connector-work';
 const historyButtons=new Map();
 const listState={loaded:false,stale:false,cursor:null,loadingMore:false,moreRow:null,observer:null,pinnedLabelDrawn:false,toolGroup:null};
+let firstPageFlight=null;
 """ + helpers + function("loadRecentConversations", history_module) + """
 let authViewEpoch=1,historyReadSequence=0,clawConversationLabelsRead=null;
 let authState={authenticated:true,history_ready:true};
