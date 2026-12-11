@@ -87,14 +87,17 @@ def test_markdown_is_rendered_and_the_copy_is_plain() -> None:
         assert sink not in QUOTE_JS, sink
 
 
-def test_the_screen_has_one_primary_button_and_the_secondary_claw_action() -> None:
+def test_the_screen_has_one_primary_button_and_no_claw_secondary() -> None:
     assert 'element("button", "util-generate tool-primary"' in QUOTE_JS
     assert QUOTE_JS.count('element("button", "util-generate tool-primary"') == 1
     assert 'element("button", "util-result-button", t("copy"))' in QUOTE_JS
     assert 'element("button", "util-result-button util-result-generate", t("regenerate"))' in QUOTE_JS
-    assert 'element("button", "util-result-button util-quote-claw", t("clawExecute"))' in QUOTE_JS
-    assert 'document.getElementById("clawNavButton")' in QUOTE_JS
-    assert 'document.getElementById("clawQuoteCard")' in QUOTE_JS
+    # #9663 stage 4: the secondary "continue in Claw" action is removed; the
+    # work-start action on this screen is the only execution entry.
+    assert "util-quote-claw" not in QUOTE_JS
+    assert "clawExecute" not in QUOTE_JS
+    assert 'document.getElementById("clawNavButton")' not in QUOTE_JS
+    assert 'document.getElementById("clawQuoteCard")' not in QUOTE_JS
     assert 'setStatus(t("required"), "error")' in QUOTE_JS
 
 
@@ -109,12 +112,11 @@ def test_the_sheet_uses_tokens_and_responsive_guards() -> None:
     rules = parse_rules(QUOTE_CSS)
     row = [r for r in rules if ".util-quote-form .util-field-row" in r.selectors]
     assert row and declaration(row[0], "grid-template-columns") == "1fr 1fr"
-    claw = find_rules_with_selector(rules, ".util-quote-claw")
-    assert claw and declaration(claw[0], "border-color") == "var(--input-border-strong)"
+    # #9663 stage 4: the secondary Claw action styles are gone with the button.
+    assert find_rules_with_selector(rules, ".util-quote-claw") == []
     assert "var(--line," not in QUOTE_CSS
     assert "var(--focus-ring," not in QUOTE_CSS
     assert "@media (max-width: 720px)" in QUOTE_CSS
-    assert "@media (prefers-reduced-motion: reduce)" in QUOTE_CSS
 
 
 # ── behaviour: the real util-quote.js in a Node DOM shim ───────────────────
@@ -212,13 +214,38 @@ function jsonResponse(status, payload) {
     json: () => Promise.resolve(payload),
   });
 }
+let pendingResolve = null;
+let pendingDecisionResolve = null;
 function executeResponse(spec) {
+  if (spec && Array.isArray(spec.queue)) {
+    const next = spec.queue.length ? spec.queue.shift() : {};
+    return executeResponse(next);
+  }
+  if (spec && spec.pending) {
+    return new Promise((resolve) => { pendingResolve = resolve; });
+  }
+  if (spec && spec.status && spec.status !== 200) {
+    return jsonResponse(spec.status, { ok: false, error: { code: spec.code || "", message: "" } });
+  }
+  if (spec && spec.throw) {
+    return Promise.reject(new Error("network"));
+  }
   if (spec && spec.waiting) {
     return jsonResponse(200, { ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } });
   }
   return jsonResponse(200, { ok: true, result: { request_id: "run_done1", channel: "email", action: "order_draft", title: "실행 결과", result_text: "# 실행 결과\\n\\n- 완료된 항목", status: "succeeded", artifact: { document_id: "doc_0123456789abcdef0123456789abcdef", filename: "order.docx", media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", byte_length: 10 } } });
 }
 function decisionResponse(spec) {
+  if (spec && Array.isArray(spec.queue)) {
+    const next = spec.queue.length ? spec.queue.shift() : {};
+    return decisionResponse(next);
+  }
+  if (spec && spec.pending) {
+    return new Promise((resolve) => { pendingDecisionResolve = resolve; });
+  }
+  if (spec && spec.status && spec.status !== 200) {
+    return jsonResponse(spec.status, { ok: false, error: { code: spec.code || "", message: "" } });
+  }
   if (spec && spec.cancelled) {
     return jsonResponse(200, { ok: true, result: { run_id: "run_waiting1", status: "cancelled", approval_required: false, result_text: "승인이 거절되었습니다." } });
   }
@@ -275,6 +302,109 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
     authState = { authenticated: true };
     listeners["padiem:auth-state"]();
     check("auth_event_remounts_form", Boolean(find(host, ".util-form")) && !find(host, ".util-gate"));
+    console.log(JSON.stringify(result));
+    return;
+  }
+
+  if (scenario.workJourney) {
+    const host = El("div"); host.className = "util-tool-body";
+    check("journey_mount", api.mount(host) === true);
+    const form = find(host, ".util-form");
+    const content = find(host, "#utilQuoteField-content");
+    const channel = find(host, "#utilQuoteField-channel");
+    const action = find(host, "#utilQuoteField-action");
+    const sender = find(host, "#utilQuoteField-sender_hint");
+    content.value = "A상사에서 10박스 견적 요청";
+    if (channel) channel.value = "email";
+    if (action) action.value = "order";
+    if (sender) sender.value = "A상사 담당자";
+    form.listeners.submit({ preventDefault() {} });
+    await tick(); await tick();
+    const workBtn = find(host, "[data-util-work-start]");
+    check("journey_work_present", Boolean(workBtn) && workBtn.disabled === false);
+    const execReqs = () => requests.filter(r => String(r.url).indexOf("/manual-intake/execute") >= 0);
+    workBtn.click();
+    await tick(); await tick();
+    check("journey_first_execute_sent", execReqs().length === 1);
+    result.journeyFirstText = text(host);
+    if (scenario.workJourney.pending) {
+      check("journey_working_text", /실제 작업을 시작하는 중/.test(text(host)));
+      const statusEl = find(host, "#utilQuoteStatus");
+      check("journey_status_exact_working", Boolean(statusEl) && statusEl.textContent === "실제 작업을 시작하는 중…" && statusEl.hidden === false);
+      check("journey_no_elapsed_claim", Boolean(statusEl) && !/[0-9%{]/.test(String(statusEl.textContent || "")));
+      check("journey_work_disabled", workBtn.disabled === true);
+      const primaryBtn = find(host, ".util-generate");
+      const copyBtnNow = find(host, "[data-util-copy]");
+      check("journey_controls_disabled_while_pending", Boolean(primaryBtn) && primaryBtn.disabled === true && Boolean(copyBtnNow) && copyBtnNow.disabled === true);
+      workBtn.click();
+      await tick(); await tick();
+      check("journey_duplicate_blocked", execReqs().length === 1);
+      check("journey_no_polling_while_pending", requests.length === 2);
+      if (scenario.workJourney.authLossDuringPending) {
+        authState = { authenticated: false };
+        listeners["padiem:auth-state"]();
+        check("journey_auth_loss_pending_shows_gate", Boolean(find(host, ".util-gate")) && !find(host, ".util-form"));
+        pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+        pendingResolve = null;
+        await tick(); await tick();
+        check("journey_stale_completion_no_repaint", Boolean(find(host, ".util-gate")) && !find(host, "[data-util-work-approve]") && !find(host, ".util-form"));
+        check("journey_stale_completion_no_extra_post", execReqs().length === 1);
+        if (scenario.workJourney.relogin) {
+          authState = { authenticated: true };
+          listeners["padiem:auth-state"]();
+          check("journey_relogin_form_present", Boolean(find(host, ".util-form")));
+          check("journey_relogin_no_stale_approval", !find(host, "[data-util-work-approve]"));
+          const reloginWork = find(host, "[data-util-work-start]");
+          check("journey_relogin_work_disabled_until_draft", Boolean(reloginWork) && reloginWork.disabled === true);
+        }
+        result.text = text(host);
+        console.log(JSON.stringify(result));
+        return;
+      }
+      if (scenario.workJourney.navigateAway) {
+        const host2 = El("div"); host2.className = "util-tool-body";
+        check("journey_navigation_mounts_fresh_screen", api.mount(host2) === true && Boolean(find(host2, ".util-form")));
+        const freshWork = find(host2, "[data-util-work-start]");
+        check("journey_navigation_fresh_no_working_state", Boolean(freshWork) && freshWork.disabled === true && !/실제 작업을 시작하는 중/.test(text(host2)));
+        pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+        pendingResolve = null;
+        await tick(); await tick();
+        check("journey_navigation_stale_no_repaint", !find(host2, "[data-util-work-approve]") && !/실제 작업을 시작하는 중/.test(text(host2)));
+        check("journey_navigation_no_extra_post", execReqs().length === 1);
+        const content2 = find(host2, "#utilQuoteField-content");
+        content2.value = "새 화면 견적 요청";
+        const beforeNavPreview = requests.length;
+        find(host2, ".util-form").listeners.submit({ preventDefault() {} });
+        await tick(); await tick();
+        const navWork = find(host2, "[data-util-work-start]");
+        check("journey_navigation_new_screen_usable", requests.length === beforeNavPreview + 1 && Boolean(navWork) && navWork.disabled === false);
+        result.text = text(host2);
+        console.log(JSON.stringify(result));
+        return;
+      }
+      pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+      pendingResolve = null;
+      await tick(); await tick();
+      check("journey_approval_after_release", Boolean(find(host, "[data-util-work-approve]")));
+      if (scenario.workJourney.authLoss) {
+        authState = { authenticated: false };
+        listeners["padiem:auth-state"]();
+        check("journey_auth_loss_clears_approval", !find(host, "[data-util-work-approve]"));
+        check("journey_auth_loss_shows_gate", Boolean(find(host, ".util-gate")));
+      }
+    } else {
+      check("journey_work_reenabled", workBtn.disabled === false);
+      content.value = "재작성한 초안";
+      workBtn.click();
+      await tick(); await tick();
+      check("journey_retry_sent", execReqs().length === 2);
+      check("journey_retry_uses_current_value", execReqs().length === 2 && execReqs()[1].body.content === "재작성한 초안");
+      const output = find(host, "#utilQuoteOutput");
+      check("journey_retry_result_rendered", Boolean(output) && text(output).indexOf("실행 결과") >= 0);
+      const doneStatus = find(host, "#utilQuoteStatus");
+      check("journey_success_clears_working", Boolean(doneStatus) && doneStatus.hidden === true && String(doneStatus.textContent || "").indexOf("실제 작업을 시작하는 중") < 0);
+    }
+    result.text = text(host);
     console.log(JSON.stringify(result));
     return;
   }
@@ -358,9 +488,7 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   await tick();
   check("regenerate_requests_again", requests.length === 2);
 
-  find(host, "[data-util-claw]").click();
-  check("claw_secondary_navigates", calls.indexOf("claw-nav") >= 0 && calls.indexOf("claw-card") >= 0);
-  check("claw_secondary_dispatches_manual_open", dispatched.indexOf("padiem:claw-manual-open") >= 0);
+  check("claw_secondary_absent", find(host, "[data-util-claw]") === null);
 
   const workBtn = find(host, "[data-util-work-start]");
   check("work_button_present", Boolean(workBtn));
@@ -377,8 +505,54 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
     check("work_waiting_no_artifact_yet", !find(host, "[data-util-work-artifact]"));
     const cancelled = Boolean(scenario.decision && scenario.decision.cancelled);
     const beforeDecision = requests.length;
-    find(host, cancelled ? "[data-util-work-deny]" : "[data-util-work-approve]").click();
+    const approveBtnNow = find(host, "[data-util-work-approve]");
+    const denyBtnNow = find(host, "[data-util-work-deny]");
+    const approvalBoxNow = find(host, ".util-work-approval");
+    const approvalStatusNow = approvalBoxNow ? find(approvalBoxNow, ".util-status") : null;
+    check("approval_status_silent_until_action", Boolean(approvalStatusNow) && approvalStatusNow.hidden === true && String(approvalStatusNow.textContent || "") === "");
+    const decisionBtn = find(host, cancelled ? "[data-util-work-deny]" : "[data-util-work-approve]");
+    decisionBtn.click();
     await tick(); await tick();
+    if (scenario.decision && scenario.decision.pending) {
+      check("approval_busy_disables_both", Boolean(approveBtnNow) && approveBtnNow.disabled === true && Boolean(denyBtnNow) && denyBtnNow.disabled === true);
+      check("approval_busy_shows_processing", Boolean(approvalStatusNow) && /승인을 처리하는 중/.test(String(approvalStatusNow.textContent || "")));
+      decisionBtn.click();
+      await tick(); await tick();
+      check("approval_single_flight", requests.filter(r => String(r.url).indexOf("/approvals/decision") >= 0).length === 1);
+      if (scenario.decision.authLossDuringPending) {
+        authState = { authenticated: false };
+        listeners["padiem:auth-state"]();
+        check("approval_auth_loss_shows_gate", Boolean(find(host, ".util-gate")) && !find(host, "[data-util-work-approve]"));
+        pendingDecisionResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { run_id: "run_waiting1", status: "succeeded", approval_required: false, result_text: "# 승인 후 결과\\n\\n- 승인된 항목" } }) });
+        pendingDecisionResolve = null;
+        await tick(); await tick();
+        check("approval_stale_decision_no_repaint", Boolean(find(host, ".util-gate")) && !find(host, "[data-util-work-approve]") && text(host).indexOf("승인 후 결과") < 0);
+        check("approval_stale_decision_no_extra_post", requests.filter(r => String(r.url).indexOf("/approvals/decision") >= 0).length === 1);
+        if (scenario.decision.relogin) {
+          authState = { authenticated: true };
+          listeners["padiem:auth-state"]();
+          check("approval_relogin_fresh_form_no_stale_controls", Boolean(find(host, ".util-form")) && !find(host, "[data-util-work-approve]"));
+        }
+        result.text = text(host);
+        console.log(JSON.stringify(result));
+        return;
+      }
+      pendingDecisionResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { run_id: "run_waiting1", status: "succeeded", approval_required: false, result_text: "# 승인 후 결과\\n\\n- 승인된 항목" } }) });
+      pendingDecisionResolve = null;
+      await tick(); await tick();
+    }
+    if (scenario.decision && scenario.decision.status && scenario.decision.status !== 200) {
+      const failBox = find(host, ".util-work-approval");
+      const failStatus = failBox ? find(failBox, ".util-status") : null;
+      check("approval_error_state", Boolean(failStatus) && /승인 처리에 실패했습니다/.test(String(failStatus.textContent || "")));
+      const failApprove = find(host, "[data-util-work-approve]");
+      const failDeny = find(host, "[data-util-work-deny]");
+      check("approval_busy_released_on_error", Boolean(failApprove) && failApprove.disabled === false && Boolean(failDeny) && failDeny.disabled === false);
+      check("approval_error_single_post", requests.filter(r => String(r.url).indexOf("/approvals/decision") >= 0).length === 1);
+      result.text = text(host);
+      console.log(JSON.stringify(result));
+      return;
+    }
     const decReq = requests.slice(beforeDecision).find(r => String(r.url).indexOf("/approvals/decision") >= 0);
     check("approval_posts_decision", Boolean(decReq) && decReq.body.decision === (cancelled ? "deny" : "approve") && decReq.body.run_id === "run_waiting1");
     check("approval_result_rendered", text(output).indexOf("승인 후 결과") >= 0 || text(output).indexOf("승인이 거절되었습니다") >= 0);
@@ -435,7 +609,7 @@ def test_behaviour_quote_preview_copy_regenerate_and_claw_secondary() -> None:
         "copy_plain_no_markers", "copy_keeps_bullets", "copy_feedback",
         "download_button_present", "download_enabled_with_result", "download_one_file",
         "download_filename_by_action", "download_plain_no_markers", "download_keeps_bullets",
-        "regenerate_requests_again", "claw_secondary_navigates",
+        "regenerate_requests_again", "claw_secondary_absent",
         "work_button_present", "work_enabled_with_result", "work_posts_execute",
         "work_payload_from_form", "work_payload_no_tier_or_conversation",
         "work_result_rendered", "work_artifact_button_present", "work_artifact_fetched",
@@ -467,7 +641,8 @@ def test_behaviour_work_start_waits_for_approval() -> None:
     _assert_checks(result, (
         "work_button_present", "work_posts_execute",
         "work_waiting_shows_approval", "work_waiting_keeps_preview",
-        "work_waiting_no_artifact_yet", "approval_posts_decision",
+        "work_waiting_no_artifact_yet", "approval_status_silent_until_action",
+        "approval_posts_decision",
         "approval_result_rendered", "approval_box_closed_after_terminal",
     ))
 
@@ -476,7 +651,157 @@ def test_behaviour_work_start_deny_renders_refusal() -> None:
     result = _run_harness({"execute": {"waiting": True},
                            "decision": {"cancelled": True}})
     _assert_checks(result, (
-        "work_waiting_shows_approval", "approval_posts_decision",
+        "work_waiting_shows_approval", "approval_status_silent_until_action",
+        "approval_posts_decision",
         "approval_result_rendered", "approval_box_closed_after_terminal",
     ))
     assert "승인이 거절되었습니다" in result["text"]
+
+
+# #9663 stage 4 follow-up (#9782): the deleted manual-form journeys ported to
+# the util work-start lane. What the util lane shows instead of the removed
+# form machinery (elapsed clock, long-wait announcements, Retry-After
+# cooldown, uncertain-outcome latch): while pending, only the static polite
+# status "실제 작업을 시작하는 중…" with every control disabled; on failure
+# one error sentence (401 login, 403 canonical permission, plain 403 login,
+# network/other generic) and the work button immediately re-enabled for a
+# manual retry that re-reads the visible values. There is no automatic
+# replay and no polling; execute count always equals explicit clicks.
+
+_JOURNEY_ALLOWED_URLS = {
+    "/api/util/quote/preview",
+    "/api/claw/manual-intake/execute",
+}
+
+
+def _assert_journey_authority(result: dict, *, execute_posts: int) -> None:
+    urls = [r["url"] for r in result["requests"]]
+    assert set(urls) <= _JOURNEY_ALLOWED_URLS, urls
+    posts = [r for r in result["requests"] if r["url"] == "/api/claw/manual-intake/execute"]
+    assert len(posts) == execute_posts, posts
+    assert all((r.get("init") or {}).get("method") == "POST" for r in posts), posts
+
+
+def test_behaviour_work_403_canonical_shows_permission_copy_and_retry_uses_current_value() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [
+                               {"status": 403, "code": "canonical_b54_session_unavailable"}, {}]}})
+    _assert_checks(result, ("journey_mount", "journey_work_present",
+                            "journey_first_execute_sent", "journey_work_reenabled",
+                            "journey_retry_sent", "journey_retry_uses_current_value",
+                            "journey_retry_result_rendered", "journey_success_clears_working"))
+    first = result.get("journeyFirstText") or ""
+    assert "인증된 Claw 실행 권한을 확인할 수 없습니다" in first, first
+    assert "로그인이 필요합니다" not in first, first
+    assert "실제 작업을 시작하는 중" not in first, first
+    _assert_journey_authority(result, execute_posts=2)
+
+
+def test_behaviour_work_401_shows_login_guidance() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [
+                               {"status": 401, "code": "unauthorized"}, {}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_work_reenabled",
+                            "journey_success_clears_working"))
+    first = result.get("journeyFirstText") or ""
+    assert "로그인이 필요합니다" in first, first
+    assert "권한을 확인할 수 없습니다" not in first, first
+    assert "실제 작업을 시작하는 중" not in first, first
+    _assert_journey_authority(result, execute_posts=2)
+
+
+def test_behaviour_work_plain_403_keeps_login_guidance() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [
+                               {"status": 403, "code": ""}, {}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_work_reenabled"))
+    first = result.get("journeyFirstText") or ""
+    assert "로그인이 필요합니다" in first, first
+    assert "권한을 확인할 수 없습니다" not in first, first
+    _assert_journey_authority(result, execute_posts=2)
+
+
+def test_behaviour_work_network_failure_shows_generic_sentence_without_automatic_replay() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [{"throw": True}, {}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_work_reenabled",
+                            "journey_retry_sent", "journey_success_clears_working"))
+    first = result.get("journeyFirstText") or ""
+    assert "초안을 만들지 못했습니다" in first, first
+    assert "실제 작업을 시작하는 중" not in first, first
+    _assert_journey_authority(result, execute_posts=2)
+
+
+def test_behaviour_work_pending_blocks_duplicate_and_auth_loss_clears() -> None:
+    result = _run_harness({"workJourney": {"pending": True, "authLoss": True},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_working_text",
+                            "journey_status_exact_working", "journey_no_elapsed_claim",
+                            "journey_work_disabled", "journey_controls_disabled_while_pending",
+                            "journey_duplicate_blocked", "journey_no_polling_while_pending",
+                            "journey_approval_after_release",
+                            "journey_auth_loss_clears_approval",
+                            "journey_auth_loss_shows_gate"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_work_pending_auth_loss_stale_completion_is_inert_and_relogin_is_fresh() -> None:
+    result = _run_harness({"workJourney": {"pending": True, "authLossDuringPending": True,
+                                            "relogin": True},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_working_text",
+                            "journey_status_exact_working", "journey_no_elapsed_claim",
+                            "journey_duplicate_blocked", "journey_no_polling_while_pending",
+                            "journey_auth_loss_pending_shows_gate",
+                            "journey_stale_completion_no_repaint",
+                            "journey_stale_completion_no_extra_post",
+                            "journey_relogin_form_present",
+                            "journey_relogin_no_stale_approval",
+                            "journey_relogin_work_disabled_until_draft"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_work_navigation_away_clears_working_state_and_stale_completion_is_inert() -> None:
+    result = _run_harness({"workJourney": {"pending": True, "navigateAway": True},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_working_text",
+                            "journey_duplicate_blocked",
+                            "journey_navigation_mounts_fresh_screen",
+                            "journey_navigation_fresh_no_working_state",
+                            "journey_navigation_stale_no_repaint",
+                            "journey_navigation_no_extra_post",
+                            "journey_navigation_new_screen_usable"))
+    _assert_journey_authority(result, execute_posts=1)
+
+
+def test_behaviour_approval_pending_disables_both_and_blocks_duplicate() -> None:
+    result = _run_harness({"execute": {"waiting": True},
+                           "decision": {"pending": True}})
+    _assert_checks(result, ("work_waiting_shows_approval",
+                            "approval_status_silent_until_action",
+                            "approval_busy_disables_both", "approval_busy_shows_processing",
+                            "approval_single_flight", "approval_posts_decision",
+                            "approval_result_rendered", "approval_box_closed_after_terminal"))
+    decisions = [r for r in result["requests"]
+                 if r["url"] == "/api/claw/approvals/decision"]
+    assert len(decisions) == 1, decisions
+
+
+def test_behaviour_approval_failure_shows_error_and_releases_buttons() -> None:
+    result = _run_harness({"execute": {"waiting": True},
+                           "decision": {"status": 500}})
+    _assert_checks(result, ("approval_status_silent_until_action",
+                            "approval_error_state", "approval_busy_released_on_error",
+                            "approval_error_single_post"))
+
+
+def test_behaviour_async_approval_decision_cannot_outlive_auth_loss() -> None:
+    result = _run_harness({"execute": {"waiting": True},
+                           "decision": {"pending": True, "authLossDuringPending": True,
+                                        "relogin": True}})
+    _assert_checks(result, ("approval_status_silent_until_action",
+                            "approval_busy_disables_both", "approval_single_flight",
+                            "approval_auth_loss_shows_gate",
+                            "approval_stale_decision_no_repaint",
+                            "approval_stale_decision_no_extra_post",
+                            "approval_relogin_fresh_form_no_stale_controls"))

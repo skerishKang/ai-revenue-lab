@@ -13,10 +13,6 @@ def app() -> str:
     return claw_static.sheet("app.js")
 
 
-def form() -> str:
-    return claw_static.sheet("chat-claw-form-module.js")
-
-
 def index() -> str:
     return claw_static.sheet("index.html")
 
@@ -27,10 +23,6 @@ def locale() -> str:
 
 def workspace_css() -> str:
     return claw_static.sheet("claw-workspace.css")
-
-
-def intake_css() -> str:
-    return claw_static.sheet("claw-manual-intake.css")
 
 
 def memory_module() -> str:

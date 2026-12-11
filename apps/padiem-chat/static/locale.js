@@ -215,7 +215,7 @@
       ["#themePicker", "aria-label", "theme-picker"], ["#languagePicker", "aria-label", "language-picker"], [".starter-grid", "aria-label", "starter-grid"], [".composer-wrap", "aria-label", "composer"], ["#attachmentThumb", "alt", "attachment-preview-alt"],
       ["#removeAttachment", "aria-label", "attachment-remove"], ["#cancelStreamButton", "aria-label", "cancel-answer"], ["#sendButton", "aria-label", "send"],
       ["#projectDialogClose", "aria-label", "project-close"], ["#savedOutputClose", "aria-label", "saved-output-close"], ["#savedOutputContent", "aria-label", "saved-output-content"],
-      ["#clawManualForm", "aria-label", "claw-form-aria"], [".claw-chips", "aria-label", "claw-actions-aria"], ["#connectorsDialog .capability-grid, #connectorsViewBody .capability-grid", "aria-label", "connectors-grid-aria"]
+      ["#connectorsDialog .capability-grid, #connectorsViewBody .capability-grid", "aria-label", "connectors-grid-aria"]
     ].forEach(([selector, attribute, key]) => setAttribute(selector, attribute, key, lang));
     const messageLabel = document.querySelector("label[for='messageInput']");
     if (messageLabel) messageLabel.textContent = text("message-input-label", lang);

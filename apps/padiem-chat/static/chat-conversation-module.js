@@ -566,6 +566,7 @@
     const code = data && data.error && typeof data.error.code === "string" ? data.error.code : "";
     const status = response ? response.status : 0;
     if (code === "unauthorized" || status === 401) return deps.clawT("claw-error-auth-needed");
+    if (code === "canonical_b54_session_unavailable") return deps.clawT("claw-error-execute-forbidden");
     if (code === "approval_not_available" || status === 404) return deps.clawT("claw-approval-not-available");
     return deps.clawT("claw-approval-error");
   }

@@ -116,10 +116,11 @@ def test_artifact_ready_copy_promises_only_a_download() -> None:
 
 def test_one_wiring_path_reuses_the_existing_bounded_route() -> None:
     # #7216 R5 A5a: 다운로드 본문은 chat-claw-run-module.js에 있다(핀은 정의 본문 기준).
-    # R5 A5b: the single result-action handler lives in chat-claw-form-module.js.
+    # #9663 stage 4: the single result-action handler lives in the run module
+    # (wireClawResultDocx), wired from app.js at the old form position.
     # Exactly one control is wired to the download, and the route is untouched.
     assert sheet_count("app.js", f'{DOCUMENT_ACTION_ID}.addEventListener("click"') == 0
-    assert sheet_count("chat-claw-form-module.js", f'{DOCUMENT_ACTION_ID}.addEventListener("click"') == 1
+    assert sheet_count("chat-claw-run-module.js", f'{DOCUMENT_ACTION_ID}.addEventListener("click"') == 1
     assert sheet_count("app.js", "/api/claw/manual-intake/artifact/") == 0
     assert sheet_count("chat-claw-run-module.js", "/api/claw/manual-intake/artifact/") == 1
     assert sheet_has("chat-claw-run-module.js", "/api/claw/manual-intake/artifact/${encodeURIComponent(documentId)}")
@@ -132,7 +133,7 @@ def test_one_wiring_path_reuses_the_existing_bounded_route() -> None:
     # #7216 R5 A5a: run-history 호출 지점은 chat-run-history-module.js에 있다.
     # R5 A10: the artifact link-back call moved to chat-nav-module.js (deps-prefixed).
     assert sheet_count("chat-nav-module.js", 'void deps.downloadClawArtifact(targetId, "")') == 1
-    assert sheet_count("chat-claw-form-module.js", "downloadClawArtifact(docId, fname)") == 1
+    assert sheet_count("chat-claw-run-module.js", "downloadClawArtifact(docId, fname)") == 1
     assert sheet_count("chat-run-history-module.js", "downloadClawArtifact(") == 1
     # R5 A10: the calendar link-back listener moved to chat-nav-module.js.
     assert sheet_has("chat-nav-module.js", 'padiem:calendar-open-link')
@@ -577,39 +578,6 @@ def _run_harness() -> dict:
     assert result.returncode == 0, f"harness exited {result.returncode}: {result.stderr}"
     line = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else "{}"
     return json.loads(line)
-
-
-def test_behavioral_harness_passes() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
-
-
-def test_behavioral_single_truthful_document_action() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "ONE_DOCUMENT_ACTION_IN_MARKUP",
-        "ACTION_LABEL_IS_DECLARED_AND_DOWNLOAD_ONLY",
-        "BOTH_LANGUAGES_PROMISE_DOWNLOAD_ONLY",
-        "ARTIFACT_EXPOSES_SINGLE_DOWNLOAD_ACTION",
-        "SINGLE_CLICK_IS_ONE_BOUNDED_DOWNLOAD",
-        "LOCALE_SWITCH_KEEPS_TRUTHFUL_ACTION_COPY",
-        "LOCALE_SWITCH_BACK_KEEPS_TRUTHFUL_ACTION_COPY",
-        "NO_ARTIFACT_RESULT_EXPOSES_NO_DOCUMENT_ACTION",
-        "CLEARED_ACTION_CANNOT_REPLAY_ARTIFACT",
-        "ACTION_FOLLOWS_THE_CURRENT_RESULT",
-        "NO_DUPLICATE_DOWNLOAD_FOR_ONE_RESULT",
-        "NO_NEW_ROUTE_TOUCHED",
-    ):
-        assert checks.get(name) is True, name
-    # One download per user click, and every download used the bounded route.
-    assert len(payload["anchors"]) == 2, payload["anchors"]
-    for anchor in payload["anchors"]:
-        assert anchor["href"] == "blob:x"
-    # The removed control is not merely hidden: the app never looks it up, so
-    # nothing in the result surface can claim to open a document.
-    assert "clawResultOpen" not in app_identifiers()
 
 
 if __name__ == "__main__":

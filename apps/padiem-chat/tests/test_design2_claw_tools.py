@@ -35,14 +35,13 @@ def test_phone_opens_workflow_collapsed_without_disabling_the_input():
 def test_retry_and_elapsed_status_keep_original_contract_and_one_hint():
     html = sheet("index.html")
     result = html.index('class="claw-result" id="clawResultArea"')
-    manual = html.index('id="clawManualForm"')
     composer = html.index('id="composerForm"')
-    assert result < html.index('id="clawExecuteHint"') < manual
-    assert manual < html.index('id="clawStatus"') < html.index('id="clawWait"')
-    assert html.index('id="clawWait"') < html.index('id="clawRetryHint"')
-    assert html.index('id="clawRetryHint"') < html.index('id="clawRetryBox"') < composer
-    assert html.count('id="clawStatus"') == html.count('id="clawRetryBox"') == 1
-    assert 'class="claw-actions-hint" data-locale-key="claw-actions-hint" hidden' in html
+    assert result < html.index('id="clawExecuteHint"') < composer
+    # #9663 stage 4: the manual form (and its status/wait/retry elements)
+    # is removed; the result area keeps the single execute hint.
+    assert 'id="clawManualForm"' not in html
+    assert 'id="clawStatus"' not in html
+    assert 'class="claw-actions-hint" data-locale-key="claw-actions-hint" hidden' not in html
     js = sheet("chat-claw-status-module.js")
     assert "if (clawResultArea) clawResultArea.dataset.clawState = state;" in js
     assert "clawStatus.hidden = Boolean(shownInResult)" not in js

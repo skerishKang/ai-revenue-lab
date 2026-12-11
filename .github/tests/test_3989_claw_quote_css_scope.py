@@ -38,7 +38,9 @@ class ClawQuoteCSSScopeContract(unittest.TestCase):
         self.assertEqual(planner.CLAW_QUOTE_COMPARE_CSS, QUOTECSS)
         self.assertTrue(planner.claw_quote_css_is_isolated())
         self.assertEqual(selected(QUOTECSS), KEEP)
-        self.assertEqual(selected(MANUALCSS, QUOTECSS), KEEP)
+        # #9663 stage 4: the manual sheet is removed, so a change touching
+        # its path fails open to every lane even beside the quote sheet.
+        self.assertEqual(selected(MANUALCSS, QUOTECSS), set(planner.load_paths()))
         self.assertEqual(len(planner.load_paths()), 17)
         self.assertNotIn(QUOTECSS, planner.GLASS_TAIL_UNCHANGED_LEAVES)
         html = (ROOT / "apps/padiem-chat/static/index.html").read_text(encoding="utf-8")
@@ -67,7 +69,7 @@ class ClawQuoteCSSScopeContract(unittest.TestCase):
             with self.subTest(plan=plan):
                 self.assertEqual(selected(QUOTECSS, plan), set(planner.load_paths()))
         self.assertEqual(selected(QUOTECSS, MANUALCSS, "apps/padiem-chat/static/app.js"),
-                         selected("apps/padiem-chat/static/app.js") | KEEP)
+                         set(planner.load_paths()))
 
     def test_selector_whitelist_allows_actual_responsive_claw_rules(self):
         safe = '''

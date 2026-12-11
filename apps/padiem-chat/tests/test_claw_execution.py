@@ -1059,21 +1059,6 @@ def test_no_silent_preview_fallback_after_execute(client: TestClient) -> None:
     assert data["ok"] is False
 
 
-def test_preview_route_remains_non_provider_if_preserved(client: TestClient) -> None:
-    payload = {
-        "content": "가상 테스트: 견적서 요청.",
-        "channel": "kakao",
-        "action": "quote",
-        "sender_hint": "A업체",
-    }
-    resp = client.post("/api/claw/manual-intake/preview", json=payload)
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["ok"] is True
-    assert "preview" in data
-    assert data["preview"]["connector_required"] is False
-
-
 def test_no_auto_send_or_connector_write() -> None:
     app = _app_with_identity()
     app.state.workspace_document_store = _make_workspace_store()
@@ -1311,22 +1296,6 @@ def test_no_credential_raw_text_in_response(client: TestClient) -> None:
 # ── Web UI wiring contracts (#2215) ────────────────────────────────────────
 
 
-def test_execute_button_exists_in_served_html() -> None:
-    attrs = index_element_attrs("clawExecuteButton")
-    assert attrs is not None
-    assert attrs.get("type") == "button"
-
-
-def test_execute_handler_is_attached_in_app_js() -> None:
-    assert js_statement("app.js", 'document.getElementById("clawExecuteButton")')
-    assert js_statement("chat-claw-form-module.js",
-                        'clawExecuteButton.addEventListener("click"')
-    assert js_statement("chat-claw-form-module.js",
-                        "clawExecuteButton.dataset.clawExecuteWired")
-    assert js_statement("chat-claw-run-module.js",
-                        '"Idempotency-Key": idempotencyKey')
-
-
 def test_execute_handler_calls_a_registered_route(client: TestClient) -> None:
     registered = {getattr(route, "path", None) for route in client.app.routes}
     assert EXECUTE_ROUTE_PATH in registered
@@ -1350,11 +1319,6 @@ def test_executed_result_is_not_labelled_as_preview() -> None:
     assert locale_value("claw-result-badge-run", "en") == "Real run"
 
 
-def test_preview_path_still_uses_preview_label() -> None:
-    assert js_statement("chat-claw-form-module.js", "revealClawCard(preview.title)")
-    assert "claw-result-badge" in index_locale_keys()
-
-
 # ── B62 UsageGate boundary on the real-execution path ──────────────────────
 
 
@@ -1362,7 +1326,6 @@ QUOTA_SALT = "claw-gate-quota-salt-not-a-real-secret-000001"
 SESSION_SECRET = "claw-gate-session-secret-not-a-real-credential-0"
 SIGNED_IN_USER_ID = "usr_" + "7" * 32
 TRUSTED_IP = "203.0.113.77"
-PREVIEW_ROUTE_PATH = "/api/claw/manual-intake/preview"
 GATE_PAYLOAD = {
     "content": "가상 테스트: A업체가 9월 말까지 샘플 20개 견적서를 요청함.",
     "channel": "kakao",
@@ -1595,17 +1558,6 @@ def test_quota_denial_does_not_expose_internal_quota_state() -> None:
     for internal in ("anon_", "burst", "daily", "subject_type", "bucket"):
         assert internal not in body
     assert resp.headers["cache-control"] == "no-store, max-age=0"
-
-
-def test_preview_never_calls_the_usage_gate_or_the_p01_adapter() -> None:
-    gate = RecordingUsageGate(_denied_decision())
-    adapter = _make_adapter()
-    with TestClient(_gated_app(gate)) as client, _injected_adapter(client, adapter):
-        resp = client.post(PREVIEW_ROUTE_PATH, json=GATE_PAYLOAD, headers={"cf-connecting-ip": TRUSTED_IP})
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
-    assert gate.calls == []
-    adapter.execute.assert_not_called()
 
 
 def test_usage_gate_is_applied_before_p01_adapter_construction() -> None:
