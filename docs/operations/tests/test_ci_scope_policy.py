@@ -151,7 +151,8 @@ def _assert_b62_chat_ci_scope(document: dict) -> None:
     # CTO 2026-11-02: the complete Chat regression moved to one nightly main
     # run, so the schedule trigger is now part of the gate contract. The push
     # and pull_request scopes below are unchanged.
-    assert set(events) == {"push", "pull_request", "schedule", "workflow_dispatch"}
+    assert set(events) == {"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"}
+    assert events["merge_group"] == {"types": ["checks_requested"]}
     assert events["workflow_dispatch"] is None
     assert events["schedule"] == [{"cron": "0 18 * * *"}]
 

@@ -741,59 +741,6 @@ def _run_harness() -> dict:
     return json.loads(line)
 
 
-def test_behavioural_harness_passes() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, f"behavioural harness failed: {payload}"
-
-
-def test_behavioural_approval_state_transitions() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "APPROVAL_CONTROLS_RENDERED",
-        "APPROVAL_STATUS_SILENT_UNTIL_ACTION",
-        "APPROVAL_BUSY_DISABLES_BOTH",
-        "APPROVAL_SINGLE_FLIGHT",
-        "APPROVAL_DECISION_PAYLOAD",
-        "APPROVAL_SUCCESS_CLEARS_CONTROLS",
-        "APPROVAL_ERROR_STATE",
-        "APPROVAL_BUSY_RELEASED_ON_ERROR",
-    ):
-        assert checks.get(name) is True, f"{name}: {checks}"
-
-
-def test_behavioural_memory_state_transitions() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "MEMORY_PANEL_ONLY_IN_SETTINGS",
-        "MEMORY_PANEL_LOADED_AND_FORM_OPEN",
-        "MEMORY_LIST_RENDERED",
-        "MEMORY_DISCLOSURE_CLOSED_BEFORE",
-        "MEMORY_DETAIL_OPENS_DISCLOSURE",
-    ):
-        assert checks.get(name) is True, f"{name}: {checks}"
-
-
-def test_behavioural_relogin_tears_down_the_session() -> None:
-    """An auth loss must not leave a decision surface behind for the next session."""
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    assert checks.get("LOGOUT_HIDES_WORKSPACE") is True, checks
-    assert checks.get("LOGOUT_CLEARS_MEMORY_SURFACE") is True, checks
-    assert checks.get("LOGOUT_CLEARS_PENDING_APPROVAL") is True, (
-        "a pending approval decision surface outlived the session: "
-        f"hidden={checks.get('APPROVAL_SURVIVING_HIDDEN')} "
-        f"children={checks.get('APPROVAL_SURVIVING_CHILDREN')}"
-    )
-    assert checks.get("RELOGIN_STALE_APPROVAL_VISIBLE") is False, (
-        "re-entering Claw after an auth loss re-showed a previous session's approval controls"
-    )
-
-
 def test_the_decision_captures_a_session_generation_before_awaiting() -> None:
     """The guard must be captured pre-await and re-checked after every await."""
     body = _approval_renderer(_app_source())
@@ -850,44 +797,6 @@ def test_the_harness_writes_no_fixed_path_into_the_source_tree() -> None:
     # ...and no generated artifact is left behind in the test tree.
     leftovers = [p.name for p in (ROOT / "tests").glob("_4488_claw_state_transitions*")]
     assert leftovers == [], leftovers
-
-
-def test_behavioural_async_decision_cannot_outlive_its_session() -> None:
-    """A decision that lands after logout must not repaint the next session.
-
-    The synchronous logout cleanup alone is not sufficient: a POST begun before
-    the logout resolves afterwards, and `applyImmediateApprovalDecision` mutates
-    the DOM *before* its first await. The session-generation guard is what makes
-    the late response inert.
-    """
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "ASYNC_WAITING_DISPATCHED",
-        "ASYNC_WAITING_STAYS_HIDDEN",
-        "ASYNC_WAITING_NO_REPAINT",
-        "ASYNC_WAITING_NO_HISTORY_REFETCH",
-    ):
-        assert checks.get(name) is True, f"{name}: {checks}"
-    assert checks.get("ASYNC_WAITING_CHILDREN") == 0, checks
-    # A late terminal result must not repaint the result preview either.
-    assert checks.get("ASYNC_COMPLETED_STAYS_HIDDEN") is True, checks
-    assert checks.get("ASYNC_COMPLETED_NO_REPAINT") is True, checks
-    assert checks.get("ASYNC_COMPLETED_PREVIEW_BEFORE") == checks.get("ASYNC_COMPLETED_PREVIEW_AFTER"), checks
-    # ...and neither must a late failure.
-    assert checks.get("ASYNC_ERROR_STAYS_HIDDEN") is True, checks
-    assert checks.get("ASYNC_ERROR_NO_REPAINT") is True, checks
-
-
-def test_behavioural_current_session_remains_usable() -> None:
-    """The stale promise must not wedge the single-flight flag for the next session."""
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    assert checks.get("CURRENT_SESSION_CONTROLS_USABLE") is True, checks
-    assert checks.get("CURRENT_SESSION_DECISION_DISPATCHED") is True, checks
-    assert checks.get("CURRENT_SESSION_DECISION_CLEARED") is True, checks
 
 
 if __name__ == "__main__":

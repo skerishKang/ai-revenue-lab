@@ -37,6 +37,8 @@
   <script src="./admin-ops-site-reply.js" defer></script>
   <!-- #9494: 감사 기록 페이지 모듈(운영센터에서 분리). -->
   <script src="./admin-ops-audit.js" defer></script>
+  <script src="./admin-time.js" defer></script>
+<script src="./admin-ops-inbox.js" defer></script>
   <script src="./admin-ops.js" defer></script>
   <script src="./admin-table-mobile.js" defer></script>
 </head>
@@ -97,29 +99,40 @@
 
             <section class="admin-page" id="pageOps" data-admin-page="ops" hidden>
               <section class="panel ops-panel" id="opsCenterPanel">
-                <div class="ops-tabs" role="tablist" aria-label="운영센터 탭">
-                  <button class="ops-tab selected" id="opsTabInbox" role="tab" aria-selected="true" aria-controls="opsInboxPane" type="button">받은함</button>
-                  <button class="ops-tab" id="opsTabMembers" role="tab" aria-selected="false" aria-controls="opsMembersPane" type="button">회원</button>
-                  <button class="ops-tab" id="opsTabJournal" role="tab" aria-selected="false" aria-controls="opsJournalPane" type="button">사용 일지</button>
-                  <button class="ops-tab" id="opsTabScores" role="tab" aria-selected="false" aria-controls="opsScoresPane" type="button">점수 입력</button>
-                  <button class="ops-tab" id="opsTabNews" role="tab" aria-selected="false" aria-controls="opsNewsPane" type="button">새 소식 관리</button>
+                <div class="ops-tabs-row">
+                  <div class="ops-tabs" role="tablist" aria-label="운영센터 탭">
+                    <button class="ops-tab selected" id="opsTabInbox" role="tab" aria-selected="true" aria-controls="opsInboxPane" type="button">받은함</button>
+                    <button class="ops-tab" id="opsTabMembers" role="tab" aria-selected="false" aria-controls="opsMembersPane" type="button">회원</button>
+                    <button class="ops-tab" id="opsTabJournal" role="tab" aria-selected="false" aria-controls="opsJournalPane" type="button">사용 일지</button>
+                    <button class="ops-tab" id="opsTabScores" role="tab" aria-selected="false" aria-controls="opsScoresPane" type="button">점수 입력</button>
+                    <button class="ops-tab" id="opsTabNews" role="tab" aria-selected="false" aria-controls="opsNewsPane" type="button">새 소식 관리</button>
+                  </div>
+                  <div class="ops-inbox-filters" id="opsInboxFilters">
+                    <select class="ops-filter-select" id="opsStatusFilter" aria-label="상태 거르기"></select>
+                    <select class="ops-filter-select" id="opsSourceFilter" aria-label="출처 거르기"></select>
+                  </div>
                 </div>
                 <div class="ops-pane" id="opsInboxPane" role="tabpanel" aria-labelledby="opsTabInbox">
-                  <div class="ops-inbox-bar">
-                    <div class="ops-filters" id="opsFilters" role="group" aria-label="상태 거르기"></div>
-                    <div class="ops-filters" id="opsSourceFilters" role="group" aria-label="출처 거르기"></div>
-                    <button class="ops-reload" id="opsReload" type="button">받은함 목록 다시 읽기</button>
-                  </div>
                   <p class="ops-status" id="opsStatus" hidden></p>
                   <ul class="ops-inbox-list" id="opsInboxList"></ul>
-                  <button class="ops-more" id="opsMore" type="button" hidden>더 보기</button>
+                  <div class="ops-pager" id="opsPager" hidden>
+                    <button class="ops-reload" id="opsPagePrev" type="button">이전</button>
+                    <span id="opsPageNumbers"></span>
+                    <button class="ops-reload" id="opsPageNext" type="button">다음</button>
+                    <label>페이지당
+                      <select class="ops-filter-select" id="opsPageSize" aria-label="페이지당 개수">
+                        <option value="10">10개</option>
+                        <option value="30" selected>30개</option>
+                        <option value="50">50개</option>
+                        <option value="100">100개</option>
+                      </select></label>
+                  </div>
                   <p class="caption-note">Chat 의견(/api/admin/feedback)과 사이트 의견(/api/admin/site-feedback)을 함께 봅니다. 의견마다 "펼치기"를 눌러 메모·답글 입력칸을 엽니다. 사이트 의견은 답글을 보낼 수 없어 운영 메모만 가능해요. 상태 바꾸기·AI 테스터 표시도 여기서 할 수 있어요.</p>
                 </div>
                 <div class="ops-pane" id="opsMembersPane" role="tabpanel" aria-labelledby="opsTabMembers" hidden>
                   <div class="ops-inbox-bar">
                     <input class="ops-search" id="opsMemberSearch" type="search"
                       placeholder="이름·이메일·회원 번호로 찾기" aria-label="회원 검색">
-                    <button class="ops-reload" id="opsMembersReload" type="button">회원 목록 다시 읽기</button>
                   </div>
                   <p class="ops-status" id="opsMembersStatus" hidden></p>
                   <div id="opsMemberDetail" hidden></div>
@@ -146,7 +159,6 @@
                     <div class="ops-score-actions">
                       <button class="ops-reload" id="opsScoreSubmit" type="button" data-admin-write="1">점수 저장</button>
                       <button class="ops-reload" id="opsScoreCancel" type="button" hidden>고치기 취소</button>
-                      <button class="ops-reload" id="opsScoresReload" type="button">점수 입력 목록 다시 읽기</button>
                     </div>
                   </div>
                   <p class="ops-status" id="opsScoreStatus" hidden></p>
@@ -158,7 +170,6 @@
                   <div class="ops-inbox-bar">
                     <label class="ops-score-field"><span class="ops-score-label">기간(일)</span>
                       <input class="ops-score-input" id="opsJournalDays" type="number" min="1" max="365" step="1" value="30"></label>
-                    <button class="ops-reload" id="opsJournalReload" type="button">사용 일지 목록 다시 읽기</button>
                   </div>
                   <div class="ops-metrics" id="opsJournalMetrics"></div>
                   <table class="ops-journal-table" data-admin-mobile-table aria-labelledby="opsJournalHeading">
@@ -186,7 +197,6 @@
                     <div class="ops-news-actions ops-news-wide">
                       <button class="ops-reload" id="opsNewsSubmit" type="submit" data-admin-write="1">새 소식 작성</button>
                       <button class="ops-reload" id="opsNewsCancel" type="button" hidden>고치기 취소</button>
-                      <button class="ops-reload" id="opsNewsReload" type="button">새 소식 관리 목록 다시 읽기</button>
                     </div>
                   </form>
                   <p class="ops-status" id="opsNewsStatus" role="status" hidden></p>
@@ -201,7 +211,6 @@
                 <div class="ops-alert-block">
                   <div class="section-head compact"><h3 id="opsAlertHeading">알림 상태</h3>
                     <span class="header-actions">
-                    <button class="ops-reload" id="opsAlertReload" type="button">알림 상태 다시 읽기</button>
                     <button class="ops-reload" id="opsAlertDispatch" type="button">다시 보내기</button></span></div>
                   <p class="ops-alert-config" id="opsAlertConfig"></p>
                   <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsAlertHeading">
@@ -263,8 +272,7 @@
             <section class="admin-page" id="pageAudit" data-admin-page="audit" hidden>
               <section class="panel ops-panel" id="auditPanel">
                 <div class="ops-audit-block">
-                  <div class="section-head compact"><h3 id="opsAuditHeading">최근 감사 기록</h3>
-                    <button class="ops-reload" id="opsAuditReload" type="button">최근 감사 기록 목록 다시 읽기</button></div>
+                  <div class="section-head compact"><h3 id="opsAuditHeading">최근 감사 기록</h3></div>
                   <table class="ops-audit-table" data-admin-mobile-table aria-labelledby="opsAuditHeading">
                     <thead><tr><th scope="col">시각</th><th scope="col">누가</th><th scope="col">무엇</th><th scope="col" class="col-opt">대상</th></tr></thead>
                     <tbody id="opsAuditBody"></tbody>

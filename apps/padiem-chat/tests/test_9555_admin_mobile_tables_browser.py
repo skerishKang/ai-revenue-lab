@@ -125,9 +125,9 @@ def test_mobile_tables_key_columns_row_card_and_test_chip():
             page.keyboard.press("Escape")
             page.wait_for_selector(".ops-table-sheet[hidden]", state="attached", timeout=10000)
 
-            # 새로고침(기간) 필터 동작은 그대로: 다시 읽으면 요청이 또 나간다.
+            # 새로고침 아이콘 동작은 그대로: 다시 읽으면 요청이 또 나간다.
             before = COUNTS.get("/api/admin/round-scores", 0)
-            page.click("#opsJournalReload")
+            page.click("#refreshBtn")
             page.wait_for_function(f"() => true", timeout=1000)
             page.wait_for_timeout(400)
             assert COUNTS.get("/api/admin/round-scores", 0) > before

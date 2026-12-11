@@ -274,8 +274,6 @@
       resetForm();
       setStatus("opsScoreStatus", "");
     });
-    $("opsScoresReload").addEventListener("click", () => { void load(); });
-    $("opsJournalReload").addEventListener("click", () => { void load(); });
     $("opsJournalDays").addEventListener("change", () => { void load(); });
   }
 

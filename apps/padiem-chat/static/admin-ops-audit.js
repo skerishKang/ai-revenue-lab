@@ -66,7 +66,6 @@
   function wire() {
     if (wired) return;
     wired = true;
-    $("opsAuditReload").addEventListener("click", () => { void load(); });
   }
 
   window.PadiemOpsAudit = Object.freeze({

@@ -1032,16 +1032,8 @@
   const clawExecuteHint = document.getElementById("clawExecuteHint");
 
   let clawInFlight = false;
-  const clawForm = app.provide("clawForm",
-    window.PadiemChatClawFormModule.create(Object.setPrototypeOf({
-      get clearClawArtifact() { return clawRun.clearClawArtifact; },
-      get renderClawRequestEcho() { return clawRun.renderClawRequestEcho; },
-      get revealClawCard() { return clawRun.revealClawCard; },
-      get runClawExecution() { return clawRun.runClawExecution; },
-      get noteClawContentEdited() { return clawStatusModule().noteClawContentEdited; },
-      get app() { return app; },
-    }, app)));
-  clawForm.initializeAction(clawAction?.value || "quote");
+  // #9663 stage 4: the Claw manual form module is gone with its screen; the
+  // result-card document button is wired by the run module itself.
   let clawLastDispatchKey = "";
   // In-flight elapsed wait state (#2763). Owned by the wait block below.
   let clawWaitStartedAt = 0;
@@ -1224,11 +1216,9 @@
   // entry bar (#3531 keeps the workspace canvas hidden in general/manual
   // views, so the entry lives beside the manual-entry control instead).
   // In-conversation run status/results are unchanged.
-  clawForm.wireModeChips();
   navModuleInstance.setNavActive();
 
-
-  clawForm.wireManualForm();
+  clawRun.wireClawResultDocx();
 
   // Keep preview/execute hints in sync with locale switches (data-locale-key auto-syncs static text,
   // but status and dynamic card chrome need manual refresh when language toggles).
@@ -1291,8 +1281,6 @@
   clawStatusModule().setClawAreaState("idle");
   clawRun.clearClawArtifact();
 
-
-  clawForm.wireExecuteControls();
 
   // R5 A2: the approved-memory module owns its declarations (rule (a)) and
   // wires its refresh listener here at the original position (rule (b)).

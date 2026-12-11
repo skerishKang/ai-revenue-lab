@@ -63,7 +63,7 @@ jobs:
         run: python -m pytest -q .github/tests/test_playwright_runner_policy.py .github/tests/test_b62_tests_only_queue_watch.py
 
       - name: CI concurrency and flake ledger contracts
-        run: python -m pytest -q .github/tests/test_ci_concurrency_per_pr.py .github/tests/test_ci_flake_ledger.py
+        run: python -m pytest -q .github/tests/test_ci_concurrency_per_pr.py .github/tests/test_ci_flake_ledger.py .github/tests/test_ci_merge_group_readiness.py
 
       # Fork operating rule: keep all_external_contributors approval required; CTO must review the fork PR workflow diff before approving any run.
       - name: Repository CI scope policy

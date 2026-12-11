@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
 
         outcome, _retry = claim_device_key(
             code=args.code, install_token=args.install_token,
-            post=https_post(settings.report_host), key_file=key_path, store=store_device_key)
+            post=https_post(settings.report_host), key_file=key_path, store=store_device_key,
+            device_kind="phone")
         if outcome != "issued":
             print(f"phone_connector state=off reason=phone_claim_{outcome}")
             return 2

@@ -118,11 +118,16 @@ def test_prepare_search_grounding_fails_closed_when_quality_gate_rejects_every_r
         ]
     )
 
+    # #9672: a 기준금리 question is institutional-numeric, so an all-rejected
+    # result now takes the official-confirmation context instead of raising.
+    # The generic fail-closed path is pinned here with a non-institutional
+    # question; the institutional zero-evidence case lives in
+    # test_9672_official_supplement.py.
     with pytest.raises(GroundingRuntimeError) as info:
         run(
             prepare_search_grounding(
                 provider,
-                "현재 한국은행 기준금리",
+                "현재 서울 날씨",
                 additional_system_context=None,
                 max_total_context_chars=14_000,
             )

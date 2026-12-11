@@ -2349,14 +2349,6 @@
  },
  {
   "type": "Route",
-  "path": "/api/claw/manual-intake/preview",
-  "methods": [
-   "POST"
-  ],
-  "endpoint": "claw_manual_intake_preview"
- },
- {
-  "type": "Route",
   "path": "/api/util/quote/preview",
   "methods": [
    "POST"

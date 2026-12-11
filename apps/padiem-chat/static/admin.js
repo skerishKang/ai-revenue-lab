@@ -232,7 +232,8 @@
     if (heal) {
       const note = document.createElement("span");
       note.className = "ops-row-date";
-      note.textContent = "자가 복구: " + heal.action + " · " + heal.detail + " · " + heal.at;
+      const healAt = window.PadiemAdminFmtDate ? window.PadiemAdminFmtDate(heal.at) : "";
+      note.textContent = "자가 복구: " + heal.action + " · " + heal.detail + " · " + (healAt || heal.at);
       title.append(document.createTextNode(" · "), note);
     }
     const box = document.createElement("input");

@@ -20,6 +20,8 @@ on:
       # packages/padiem-ai-core, so a Core edit must re-run this lane too.
       - "packages/padiem-ai-core/**"
       - ".github/workflows/padiem-chat-contract-tests.yml"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:

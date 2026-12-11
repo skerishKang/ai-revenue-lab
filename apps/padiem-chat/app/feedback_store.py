@@ -172,7 +172,10 @@ class D1FeedbackStore:
             raise FeedbackDailyLimit()
         return record
 
-    async def list_entries(self, *, user_id=None, status='all', cursor=None):
+    async def list_entries(self, *, user_id=None, status='all', cursor=None,
+                           page_limit=None, offset=0):
+        if page_limit is not None and cursor:
+            raise ValueError('feedback_invalid_request')
         predicates, values = [], []
         if user_id is not None:
             predicates.append('f.user_id=?')
@@ -187,6 +190,20 @@ class D1FeedbackStore:
             if user_id is not None:
                 values.append(user_id)
         where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        if page_limit is not None:
+            # 운영센터 받은함 페이지네이션: 그 구간만 읽는다(커서 없음).
+            rows = await self._rows('SELECT ' + _LIST_COLUMNS + ' FROM product_feedback f '
+                                    'LEFT JOIN users u ON u.id=f.user_id '
+                                    'LEFT JOIN product_news n ON n.number=f.news_number' + where
+                                    + ' ORDER BY f.created_at DESC,f.id DESC LIMIT ? OFFSET ?',
+                                    *values, page_limit, offset)
+            try:
+                records = [FeedbackRecord.from_row(row) for row in rows]
+            except Exception:
+                raise FeedbackUnavailable() from None
+            replies = await self._replies_for([record.id for record in records])
+            records = [replace(record, replies=tuple(replies.get(record.id, ()))) for record in records]
+            return records, None
         rows = await self._rows('SELECT ' + _LIST_COLUMNS + ' FROM product_feedback f '
                                 'LEFT JOIN users u ON u.id=f.user_id '
                                 'LEFT JOIN product_news n ON n.number=f.news_number' + where
@@ -199,6 +216,18 @@ class D1FeedbackStore:
         replies = await self._replies_for([record.id for record in records])
         records = [replace(record, replies=tuple(replies.get(record.id, ()))) for record in records]
         return records, records[-1].id if len(rows) > PAGE_SIZE else None
+
+    async def count_entries(self, *, user_id=None, status='all'):
+        predicates, values = [], []
+        if user_id is not None:
+            predicates.append('user_id=?')
+            values.append(user_id)
+        if status != 'all':
+            predicates.append('status=?')
+            values.append(status)
+        where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        rows = await self._rows('SELECT count(*) AS n FROM product_feedback' + where, *values)
+        return int(rows[0]['n'])
 
     async def unread_count(self, user_id):
         rows = await self._rows("SELECT count(*) AS n FROM product_feedback WHERE user_id=? "

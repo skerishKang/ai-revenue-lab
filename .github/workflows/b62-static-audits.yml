@@ -32,6 +32,8 @@ on:
       - '.github/scripts/b62_static_origin_audit.py'
       - '.github/scripts/b62_browser_persistence_audit.py'
       - '.github/workflows/b62-static-audits.yml'
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:

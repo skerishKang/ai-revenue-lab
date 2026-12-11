@@ -19,7 +19,7 @@ from _r5_function_source import definition_source
 
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.frame_council_memory_source import (
-    app_factory_source, app_js, chat_app_context_js, claw_form_module_js,
+    app_factory_source, app_js, chat_app_context_js,
     claw_run_module_js, council_app_js, glass_gutter_css, glass_portrait_css,
     index_html, memory_module_js, run_history_module_js, strict_deps_js,
     util_app_js, util_menu_css, util_menu_js,
@@ -115,7 +115,6 @@ REGISTRY_CALLS = (
     'app.provide("memory",',
     'app.provide("runHistory",',
     "app.syncApprovedMemoryVisibility();",
-    "app.renderMemoryProposalReview(",
 )
 
 # #7216 R5 A5a: 이 두 호출은 실행 본문과 함께 chat-claw-run-module.js로 옮겨졌고
@@ -179,11 +178,10 @@ def test_listeners_and_window_contract_register_from_module_wire_not_app() -> No
 def test_registry_replaces_one_line_forwarders_and_modules_fit_budget() -> None:
     for name in MEMORY_NAMES + RUN_HISTORY_NAMES:
         assert f"function {name}(" not in APP, name
-    # R5 A5b: the preview-success call site moved into chat-claw-form-module.js
-    # (deps.app.renderMemoryProposalReview) and stays exactly one call.
-    form_module = claw_form_module_js()
+    # #9663 stage 4: the form module's preview-success call site is gone with
+    # the manual form; renderMemoryProposalReview keeps its module contract.
     for call in REGISTRY_CALLS:
-        assert call in APP + form_module or call.replace("app.", "deps.", 1) in definition_source("openSavedConversation"), call
+        assert call in APP or call.replace("app.", "deps.", 1) in definition_source("openSavedConversation"), call
     run_module = claw_run_module_js()
     for call in RUN_MODULE_REGISTRY_CALLS:
         assert call in run_module, call

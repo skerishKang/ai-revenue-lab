@@ -25,9 +25,5 @@ def run_module_js() -> str:
     return claw_static.sheet("chat-claw-run-module.js")
 
 
-def form_module_js() -> str:
-    return claw_static.sheet("chat-claw-form-module.js")
-
-
 def static_dir() -> str:
     return str(_STATIC)

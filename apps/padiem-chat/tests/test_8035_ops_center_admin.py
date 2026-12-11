@@ -11,8 +11,8 @@ Three contracts here:
 """
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.pc_command_ops_route_source import (
-    admin_css, admin_html, admin_ops_js, index_html, pc_command_ready_js,
-    pc_pairing_card_css, read,
+    admin_css, admin_html, admin_ops_inbox_js, admin_ops_js, index_html,
+    pc_command_ready_js, pc_pairing_card_css, read,
 )
 
 import asyncio
@@ -63,10 +63,13 @@ def test_admin_page_carries_the_ops_center_frame():
 
 def test_ops_module_never_fetches_outside_the_open_gate():
     source = admin_ops_js()
-    # Every fetch goes through call()/loadInbox, and loadInbox runs only from
-    # paths guarded by the gate observer (wire() runs once the gate opened).
+    inbox_source = admin_ops_inbox_js()
+    # Every fetch goes through call()/the inbox module, and the inbox module
+    # runs only from paths guarded by the gate observer (wire() runs once
+    # the gate opened).
     assert "fetch(" in source
-    assert "api/admin/feedback" in source
+    assert "api/admin/feedback" in inbox_source
+    assert "PadiemOpsInbox" in source
     # No fetch can fire at module evaluation time: the IIFE registers an
     # observer and never calls loadInbox unconditionally.
     top_level_calls = re.findall(r"^  (?:void )?loadInbox\(", source, re.M)
@@ -288,7 +291,7 @@ def test_new_status_label_spells_out_unprocessed_and_tabs_never_scroll():
     assert source.count("새 의견(미처리)") >= 2  # 상태 이름 + 상태 필터 칩
     assert '["new", "새"]' not in source
     assert 'new: "새",' not in source
-    assert "아직 아무도 손대지 않은 의견만 봅니다." in source
+    assert "아직 아무도 손대지 않은 의견만 봅니다." in admin_ops_inbox_js()
     # 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다 (replaceState, scrollIntoView 없음).
     assert 'history.replaceState(null, "", hash)' in source
     # 탭 배선 구간(wireOps) 안에서는 해시 대입·스크롤 이동이 없어야 한다.
@@ -400,6 +403,251 @@ def test_tab_clicks_keep_scroll_and_first_entry_shows_the_inbox():
                 assert page.evaluate("window.scrollY") == after
                 assert page.evaluate("location.hash") == "#ops-inbox"
                 context.close()
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+# ---- 5. 받은함 드롭다운·페이지네이션·해시 유지 (대표 결정 2026-12-11) -----------
+
+def _paged_chat_item(index):
+    return {**ADMIN_ITEM, "id": f"fb_{index:032x}",
+            "body": f"페이지 시험 Chat 의견 {index}입니다.",
+            "status": "new" if index % 2 else "reviewing",
+            "is_ai_tester": False, "sender_display": "",
+            "created_at": f"2026-12-01T00:{59 - index:02d}:00.000Z",
+            "updated_at": "2026-12-01T00:00:00.000Z"}
+
+
+def _paged_site_item(index):
+    item = _site_item(index)
+    item["id"] = f"sf_{index:032x}"
+    item["site"] = "council" if index % 2 else "lovetree"
+    item["created_at"] = f"2026-12-01T00:{58 - index:02d}:30.000Z"
+    return item
+
+
+def _page_of(items, params, site_key=False):
+    rows = list(items)
+    if params.get("status", "all") != "all":
+        rows = [row for row in rows if row["status"] == params["status"]]
+    if site_key and params.get("site", "all") != "all":
+        rows = [row for row in rows if row["site"] == params["site"]]
+    total = len(rows)
+    if params.get("cursor"):
+        at = [row["id"] for row in rows].index(params["cursor"])
+        rows = rows[at + 1:]
+    if "limit" in params:
+        start = int(params.get("offset", "0"))
+        return {"ok": True, "feedback": rows[start:start + int(params["limit"])],
+                "total": total, "next_cursor": None}
+    page = rows[:100]
+    more = rows[100:]
+    return {"ok": True, "feedback": page, "total": total,
+            "next_cursor": page[-1]["id"] if more and page else None}
+
+
+def _paged_stub(page, calls):
+    from urllib.parse import parse_qs
+    chat_items = [_paged_chat_item(i) for i in range(25)]
+    site_items = [_paged_site_item(i) for i in range(25)]
+
+    def handle(route):
+        url = route.request.url
+        calls.append(url)
+        path, _, query = url.partition("?")
+        params = {k: v[0] for k, v in parse_qs(query).items()}
+
+        def send(body):
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(body))
+
+        if path.endswith("/api/admin/session"):
+            send(ADMIN_SESSION)
+        elif path.endswith("/api/admin/feedback"):
+            send(_page_of(chat_items, params))
+        elif path.endswith("/api/admin/site-feedback"):
+            send({**_page_of(site_items, params, site_key=True),
+                  "sites": ["council", "lovetree"]})
+        elif path.endswith("/api/admin/members"):
+            send({"ok": True, "members": [_member_item(i) for i in range(3)],
+                  "next_cursor": None})
+        elif path.endswith("/api/admin/ops-alerts"):
+            send({"ok": True, "channels": [], "configured": [], "pending": 0,
+                  "pending_by_site": {}})
+        elif path.endswith("/api/admin/ops-audit"):
+            send({"ok": True, "audit": []})
+        elif path.endswith("/api/admin/round-scores"):
+            send({"ok": True, "scores": [], "journals": [], "metrics": {},
+                  "feedback_journal": {}, "journal": []})
+        elif path.endswith("/api/admin/news"):
+            send({"ok": True, "news": []})
+        else:
+            send({"ok": True, "channels": [], "devices": [], "items": [],
+                  "history": [], "feedback": [], "members": [], "news": []})
+
+    page.route("**/api/admin/**", handle)
+    page.route("**/admin-config.js", lambda route: route.fulfill(
+        status=200, content_type="application/javascript",
+        body='window.PADIEM_ADMIN_CONFIG={b66AdminOrigin:""};'))
+
+
+def _api_count(calls, needle):
+    return sum(1 for url in calls if needle in url)
+
+
+def _wait_more(page, calls, needle, before):
+    for _ in range(75):
+        if _api_count(calls, needle) > before:
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError(f"no new request for {needle}")
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_inbox_dropdowns_filter_pager_and_hash_persist():
+    server = _AdminServer()
+    calls: list[str] = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            _paged_stub(page, calls)
+            page.goto(server.base + "#ops", wait_until="domcontentloaded",
+                      timeout=30000)
+            page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
+            page.wait_for_function(
+                "() => document.querySelectorAll('#opsInboxList .ops-row').length === 30",
+                timeout=15000)
+            # 칩 줄과 패널별 다시 읽기 단추는 없고, 드롭다운 두 개가 있다.
+            assert page.locator("#opsInboxPane .ops-filter").count() == 0
+            for button_id in ("opsReload", "opsMembersReload", "opsScoresReload",
+                              "opsJournalReload", "opsNewsReload", "opsAlertReload",
+                              "opsAuditReload"):
+                assert page.locator("#" + button_id).count() == 0, button_id
+            assert page.locator("#opsStatusFilter").is_visible()
+            assert page.locator("#opsSourceFilter").is_visible()
+            source_values = page.evaluate("""() => [...document.querySelectorAll(
+                '#opsSourceFilter option')].map((el) => el.value)""")
+            assert "council" in source_values and "lovetree" in source_values
+            # 상태 드롭다운이 목록을 거른다.
+            page.locator("#opsStatusFilter").select_option("new")
+            page.wait_for_function("""() => [...document.querySelectorAll(
+                '#opsInboxList .ops-row')].every((el) => el.dataset.status === 'new')""",
+                timeout=15000)
+            assert "status=new" in page.evaluate("location.hash")
+            # 출처 드롭다운: council만, Chat 조회는 하지 않는다.
+            before = len(calls)
+            page.locator("#opsSourceFilter").select_option("council")
+            page.wait_for_function("""() => {
+                const rows = [...document.querySelectorAll('#opsInboxList .ops-row')];
+                return rows.length > 0 && rows.every(
+                  (el) => el.textContent.includes('council'));}""", timeout=15000)
+            later = calls[before:]
+            assert any("site=council" in url for url in later), later
+            assert not any("/api/admin/feedback?" in url for url in later), later
+            # 필터를 되돌리고 페이지 크기를 10으로: 10행, 2쪽 이동, 새로고침 유지.
+            page.locator("#opsSourceFilter").select_option("all")
+            page.locator("#opsStatusFilter").select_option("all")
+            page.locator("#opsPageSize").select_option("10")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#opsInboxList .ops-row').length === 10",
+                timeout=15000)
+            first_id = page.locator("#opsInboxList .ops-row").first.get_attribute(
+                "data-feedback-id")
+            page.locator("#opsPageNumbers .ops-reload", has_text="2").click()
+            page.wait_for_function("""(args) => document.querySelector('#opsInboxList .ops-row')
+                ?.dataset.feedbackId !== args[0]""",
+                                   arg=[first_id], timeout=15000)
+            page_id = page.locator("#opsInboxList .ops-row").first.get_attribute(
+                "data-feedback-id")
+            assert "page=2" in page.evaluate("location.hash")
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
+            page.wait_for_function(
+                "() => document.querySelectorAll('#opsInboxList .ops-row').length === 10",
+                timeout=15000)
+            assert page.locator("#opsPageSize").input_value() == "10"
+            assert page.locator("#opsInboxList .ops-row").first.get_attribute(
+                "data-feedback-id") == page_id
+            assert page.evaluate("window.scrollY") >= 0
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_inbox_filters_stack_below_tabs_at_390_without_overflow():
+    server = _AdminServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            _paged_stub(page, [])
+            page.goto(server.base + "#ops", wait_until="domcontentloaded",
+                      timeout=30000)
+            page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
+            page.wait_for_timeout(400)
+            overflow = page.evaluate(
+                "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert overflow <= 0, overflow
+            boxes = page.evaluate("""() => {
+              const tabs = document.querySelector('.ops-tabs').getBoundingClientRect();
+              const filters = document.getElementById('opsInboxFilters').getBoundingClientRect();
+              return {tabsBottom: tabs.bottom, filtersTop: filters.top,
+                      filtersRight: filters.right, width: innerWidth};}""")
+            assert boxes["filtersTop"] >= boxes["tabsBottom"] - 1, boxes
+            assert boxes["filtersRight"] <= boxes["width"], boxes
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
+def test_refresh_icon_reloads_only_the_current_tab():
+    server = _AdminServer()
+    calls: list[str] = []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            _paged_stub(page, calls)
+            page.goto(server.base + "#ops", wait_until="domcontentloaded",
+                      timeout=30000)
+            page.wait_for_selector("#opsInboxList .ops-row", timeout=15000)
+            before = _api_count(calls, "/api/admin/feedback")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/feedback", before)
+            # 회원 탭: 새로고침 아이콘이 회원 목록만 다시 읽는다.
+            page.locator("#opsTabMembers").click()
+            page.wait_for_selector("#opsMembersList .ops-member-row", timeout=15000)
+            before = _api_count(calls, "/api/admin/members")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/members", before)
+            # 점수 입력 탭.
+            page.locator("#opsTabScores").click()
+            page.wait_for_timeout(600)
+            before = _api_count(calls, "/api/admin/round-scores")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/round-scores", before)
+            # 새 소식 관리 탭.
+            page.locator("#opsTabNews").click()
+            page.wait_for_timeout(600)
+            before = _api_count(calls, "/api/admin/news")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/news", before)
+            # 알림 채널 페이지와 감사 기록 페이지.
+            page.evaluate("() => { location.hash = '#alerts'; }")
+            page.wait_for_selector("#alertsPanel:not([hidden])", timeout=15000)
+            before = _api_count(calls, "/api/admin/ops-alerts")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/ops-alerts", before)
+            page.evaluate("() => { location.hash = '#audit'; }")
+            page.wait_for_selector("#auditPanel:not([hidden])", timeout=15000)
+            page.wait_for_timeout(600)
+            before = _api_count(calls, "/api/admin/ops-audit")
+            page.locator("#refreshBtn").click()
+            _wait_more(page, calls, "/api/admin/ops-audit", before)
             browser.close()
     finally:
         server.shutdown()

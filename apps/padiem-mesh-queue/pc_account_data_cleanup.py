@@ -39,7 +39,8 @@ class QueuePcAccountDataStore(D1PcPairingStore):
         return link
 
     async def redeem_code(self, *, code, mesh_node_id=None, label=None, now: datetime,
-                          verified=False, drives=None, install_token=None, device_key_registration=None):
+                          verified=False, drives=None, install_token=None, device_kind=None,
+                          device_key_registration=None):
         if device_key_registration is not None:
             if self.device_keys is None:
                 return {"outcome": "unknown"}
@@ -48,7 +49,7 @@ class QueuePcAccountDataStore(D1PcPairingStore):
             )
         return await super().redeem_code(
             code=code, mesh_node_id=mesh_node_id, label=label, now=now, verified=verified,
-            drives=drives, install_token=install_token,
+            drives=drives, install_token=install_token, device_kind=device_kind,
         )
 
     async def delete_account_pc_data(self, *, user_id: str) -> bool:

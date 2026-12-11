@@ -1390,17 +1390,26 @@ async def pc_pairing_install_exe(request: Request) -> Response:
 
 
 async def _register_device_key(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
-    if set(body) != {"code", "install_token", WRAP_PUBLIC_FIELD} or not hex_32_bytes(
+    _BASE = {"code", "install_token", WRAP_PUBLIC_FIELD}
+    if set(body) not in (_BASE, _BASE | {"device_kind"}) or not hex_32_bytes(
         body[WRAP_PUBLIC_FIELD],
     ):
         return _error(400, "pc_pairing_body_invalid")
     code, token = body["code"], body["install_token"]
     if not isinstance(code, str) or not isinstance(token, str):
         return _error(400, "pc_pairing_body_invalid")
+    # #9758: an optional kind word. Only "phone" renames the link; any other
+    # string keeps it a PC, exactly as a claim without the field does.
+    kind_word = body.get("device_kind")
+    if kind_word is not None and not isinstance(kind_word, str):
+        return _error(400, "pc_pairing_body_invalid")
+    registration = {"wrap_public": body[WRAP_PUBLIC_FIELD],
+                    "source_sha256": source_digest(request)}
+    if kind_word is not None:
+        registration["device_kind"] = "phone" if kind_word == "phone" else "pc"
     result, refused = await _await_store(
         store.redeem_code, code=code, install_token=token, now=_now(),
-        device_key_registration={"wrap_public": body[WRAP_PUBLIC_FIELD],
-                                 "source_sha256": source_digest(request)},
+        device_key_registration=registration,
     )
     if refused is not None:
         return refused
@@ -1448,7 +1457,7 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
     # binding in the store; a claim without it keeps working for an install
     # whose token still stands, including codes minted before tokens existed.
     required = {"code", "mesh_node_id"}
-    allowed = required | {"label", "drives", "install_token", "shares"}
+    allowed = required | {"label", "drives", "install_token", "shares", "device_kind"}
     if body is None or not required <= set(body) or not set(body) <= allowed:
         return _error(400, "pc_pairing_body_invalid")
     code = body.get("code")
@@ -1460,6 +1469,11 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
         return _error(400, "pc_pairing_body_invalid")
     install_token = body.get("install_token")
     if install_token is not None and not isinstance(install_token, str):
+        return _error(400, "pc_pairing_body_invalid")
+    # #9758: the optional device kind. Only "phone" renames the link; any
+    # other string (or no field at all) keeps the PC kind it has today.
+    device_kind = body.get("device_kind")
+    if device_kind is not None and not isinstance(device_kind, str):
         return _error(400, "pc_pairing_body_invalid")
     reported = body.get("drives")
     drives: list[str] = []
@@ -1509,6 +1523,7 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
     link, refused = await _await_store(
         store.redeem_code, code=code, mesh_node_id=mesh_node_id, label=label,
         now=now, verified=False, drives=None, install_token=install_token,
+        device_kind=device_kind,
     )
     if refused is not None:
         await _record_claim_failure(
@@ -1559,6 +1574,7 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
             "link_id": link["link_id"],
             "mesh_node_id": link["mesh_node_id"],
             "state": link["state"],
+            "device_kind": "phone" if link.get("device_kind") == "phone" else "pc",
             "roots": [{"label": root["label"]} for root in granted],
         },
         # A link whose drive query failed is said out loud. Silently empty would

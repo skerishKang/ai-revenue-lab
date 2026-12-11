@@ -95,6 +95,7 @@
           if (code === "content_too_long" || code === "body_too_large" || status === 413) return deps.clawT("claw-error-too-large");
           if (code === "invalid_channel" || code === "invalid_action" || code === "unsupported_media_type" || code === "invalid_sender_hint") return deps.clawT("claw-error-invalid");
           if (code === "rate_limited" || status === 429) return deps.clawT("claw-error-rate-limited");
+          if (code === "canonical_b54_session_unavailable") return deps.clawT("claw-error-execute-forbidden");
           if (code === "workspace_scope_unavailable" || code === "live_identity_unavailable") return deps.clawT("claw-error-auth-unavailable");
           if (code === "auth_required" || status === 401) return deps.clawT("claw-error-auth-needed");
           if (code === "workspace_storage_unavailable" || code === "artifact_storage_failed" || code === "artifact_generation_failed") return deps.clawT("claw-error-storage");
@@ -427,6 +428,20 @@
             deps.setClawButtonsBusy(false);
           }
         }
+
+        // #9663 stage 4: the result-card document button wiring moved here
+        // from the removed manual form module. app.js calls this at the old
+        // wire position (the deps getter throws before its const exists, so
+        // create() must not touch it). One listener, dataset read at click
+        // time, so a cleared artifact can never replay stale ids.
+        function wireClawResultDocx() {
+          if (deps.clawResultDocx) deps.clawResultDocx.addEventListener("click", () => {
+            const docId = deps.clawResultDocx.dataset.documentId;
+            const fname = deps.clawResultDocx.dataset.filename;
+            if (docId && !deps.clawResultDocx.disabled) void downloadClawArtifact(docId, fname);
+          });
+        }
+
       return {
         setClawDocumentAction,
         clearClawArtifact,
@@ -442,6 +457,7 @@
         renderClawRequestEcho,
         clawClaimDispatchKey,
         releaseClawDispatchKey,
+        wireClawResultDocx,
         runClawExecution,
       };
     },

@@ -27,6 +27,8 @@ on:
       - 'packages/padiem-auth-verify/**'
       - 'deploy/host-com2/chat/**'
       - 'deploy/host-com2/p01/**'
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
