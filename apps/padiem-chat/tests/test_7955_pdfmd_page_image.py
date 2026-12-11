@@ -456,10 +456,9 @@ def _open_compare(page, url):
         body=_BAND_HTML))
     page.goto(url, wait_until="domcontentloaded")
     page.wait_for_selector(".pdfmd-history-fold summary", state="visible", timeout=8000)
-    # #8726(7eeea1aae): 지난 기록은 펼쳐진 채로 시작한다. 접힌 채로 시작하는
-    # 경우에만 펼치고, 열린 상태에서 요약 줄을 누르면 오히려 접힌다.
-    if not page.locator(".pdfmd-history-fold").evaluate("fold => fold.open"):
-        page.locator(".pdfmd-history-fold summary").click()
+    # #8726(7eeea1aae): 지난 기록은 펼쳐진 채로 시작한다. 접힌 채 시작하도록
+    # 퇴행하면 이 단언이 실패해야 한다.
+    assert page.locator(".pdfmd-history-fold").evaluate("fold => fold.open") is True
     page.locator(".pdfmd-history-item").first.click()
     page.wait_for_selector(".pdfmd-item", state="visible", timeout=8000)
     page.locator(".pdfmd-item-actions button", has_text="비교").first.click()
