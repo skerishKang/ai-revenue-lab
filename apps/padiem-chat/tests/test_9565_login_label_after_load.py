@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler
 
 import pytest
@@ -27,6 +28,12 @@ GUEST = {
     "history_ready": False, "project_files_ready": False, "shared_login_enabled": True,
     "shared_session_present": False, "session_state": "guest",
 }
+
+#: The fixture server records each /api/auth/status answer it serves. The page's
+#: performance resource list is not used as the signal: the first screen loads
+#: far more resources than that list retains, so the status entry can be evicted
+#: before it is ever observed, which used to time the second test out.
+STATUS_HITS: list[float] = []
 
 
 class _Handler(SimpleHTTPRequestHandler):
@@ -40,6 +47,8 @@ class _Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/") or path == "/health":
             body = GUEST if path == "/api/auth/status" else {"ok": True, "list": [], "items": []}
+            if path == "/api/auth/status":
+                STATUS_HITS.append(time.monotonic())
             raw = json.dumps(body).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -53,6 +62,7 @@ class _Handler(SimpleHTTPRequestHandler):
 def _label_after_release(held_script: str, wait_for_answer_first: bool) -> str:
     """Open the English first screen with one script held back, release it, return the sign-in label."""
     playwright = pytest.importorskip("playwright.sync_api")
+    STATUS_HITS.clear()
     httpd = shipped.bind_local_server(_Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     held: list = []
@@ -67,10 +77,14 @@ def _label_after_release(held_script: str, wait_for_answer_first: bool) -> str:
                 page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/?theme=light&lang=en",
                           wait_until="commit", timeout=30000)
                 if wait_for_answer_first:
-                    # The status is answered while the script that shows it has not even run.
-                    page.wait_for_function("() => performance.getEntriesByName('/api/auth/status', 'resource').length > 0 "
-                                           "|| performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/auth/status'))",
-                                           timeout=15000)
+                    # The status is answered while the script that shows it has not even run:
+                    # the fixture server itself saw the read. (The page resource list evicts
+                    # this entry long before the run finishes, so it cannot be the signal.)
+                    deadline = time.monotonic() + 15
+                    while not STATUS_HITS and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    assert STATUS_HITS, (
+                        "the head status read was not answered while app.js was held")
                     page.wait_for_timeout(800)
                 else:
                     page.wait_for_function(
