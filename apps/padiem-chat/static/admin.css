@@ -43,16 +43,16 @@
 .ops-panel{margin-top:16px;background:var(--ops-panel-bg);border-color:var(--ops-line);color:var(--ops-text)}
 .ops-panel .section-head h2{color:var(--ops-text)}
 .ops-panel .caption-note{color:var(--ops-muted);text-align:left}
-.ops-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px;border-bottom:1px solid var(--ops-line);padding-bottom:10px}
+.ops-tabs-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 12px;border-bottom:1px solid var(--ops-line);padding-bottom:10px}
+.ops-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.ops-inbox-filters{display:flex;gap:8px;align-items:center;margin-left:auto}
+.ops-inbox-filters[hidden]{display:none}
+.ops-filter-select{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:7px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
 .ops-tab{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-muted);border-radius:100px;padding:7px 14px;font-size:11px;font-weight:700;cursor:pointer}
 .ops-tab:hover:not(:disabled){border-color:var(--focus-ring);color:var(--ops-text)}
 .ops-tab.selected{background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-color:var(--ops-line);box-shadow:inset 0 0 0 1px var(--ops-line)}
 .ops-tab:disabled{opacity:.55;cursor:not-allowed}
 .ops-inbox-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px}
-.ops-filters{display:flex;flex-wrap:wrap;gap:6px}
-.ops-filter{appearance:none;border:1px solid transparent;background:transparent;color:var(--ops-muted);border-radius:100px;padding:5px 11px;font-size:10px;font-weight:750;cursor:pointer}
-.ops-filter:hover{color:var(--ops-text)}
-.ops-filter.selected{background:var(--ops-field,var(--ops-panel-bg));border-color:var(--ops-line);color:var(--ops-text)}
 .ops-reload{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:7px 12px;font-size:11px;font-weight:700;cursor:pointer}
 .ops-status{margin:10px 0 0;font-size:11px;color:var(--ops-muted)}
 .ops-inbox-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
@@ -71,12 +71,21 @@
 .ops-reply-input{flex:1 1 220px;min-height:52px;appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:9px 10px;font:inherit;font-size:11px;line-height:1.5;resize:vertical}
 .ops-reply-send,.ops-ai-toggle{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:8px 12px;font-size:10px;font-weight:750;cursor:pointer}
 .ops-reply-send:hover:not(:disabled),.ops-ai-toggle:hover:not(:disabled){border-color:var(--focus-ring)}
-.ops-more{display:block;margin:12px auto 0;appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:100px;padding:8px 16px;font-size:11px;font-weight:700;cursor:pointer}
+.ops-pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px}
+.ops-pager[hidden]{display:none}
+.ops-page-numbers{display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center}
+.ops-page-btn{appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer}
+.ops-page-btn.selected{box-shadow:inset 0 0 0 1px var(--ops-text)}
+.ops-page-btn:disabled{opacity:.5;cursor:default}
+.ops-page-gap{color:var(--ops-muted);font-size:11px;padding:0 2px}
+.ops-page-size{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:11px;color:var(--ops-muted);white-space:nowrap}
 
 @media (max-width:640px){
   .ops-status-select{margin-left:0}
   .ops-reply-form{flex-direction:column}
   .ops-reply-send,.ops-ai-toggle{width:100%}
+  .ops-inbox-filters{flex-basis:100%;margin-left:0}
+  .ops-inbox-filters .ops-filter-select{flex:1;min-width:0}
 }
 
 /* Scoped per-theme tokens for the ops panel (#4428; values mirror

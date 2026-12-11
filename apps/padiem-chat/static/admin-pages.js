@@ -29,8 +29,10 @@
   let current = "overview";
 
   function pageFor(hash) {
-    return Object.prototype.hasOwnProperty.call(HASHES, hash)
-      ? HASHES[hash] : "overview";
+    // 받은함 해시는 필터·페이지 파라미터를 실을 수 있다(#ops-inbox?status=…).
+    const base = String(hash).split("?")[0];
+    return Object.prototype.hasOwnProperty.call(HASHES, base)
+      ? HASHES[base] : "overview";
   }
 
   function apply() {

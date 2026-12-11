@@ -108,7 +108,6 @@
   }
 
   function wire() {
-    $("opsAlertReload").addEventListener("click", () => { void load(); });
     $("opsAlertDispatch").addEventListener("click", () => { void dispatch(); });
   }
 

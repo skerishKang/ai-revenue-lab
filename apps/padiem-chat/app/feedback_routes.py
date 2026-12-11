@@ -208,18 +208,38 @@ async def feedback_reply(request):
         return _error('feedback_unavailable', 503)
 
 
+def _page_window(query, cursor):
+    """받은함 페이지네이션 입력 검사: limit·offset는 한 쌍으로만, 커서와 함께 쓰지 않는다."""
+    raw_limit, raw_offset = query.get('limit'), query.get('offset')
+    if (raw_limit is None) != (raw_offset is None) or (cursor and raw_limit is not None):
+        return None
+    if raw_limit is None:
+        return (None, 0)
+    if not (raw_limit.isdigit() and raw_offset.isdigit()):
+        return None
+    limit, offset = int(raw_limit), int(raw_offset)
+    if not (1 <= limit <= 100 and 0 <= offset <= 100000):
+        return None
+    return (limit, offset)
+
+
 async def admin_feedback(request):
     # Reuse the existing guard verbatim; no new role, identity claim or fallback.
     denied = await _central_admin(request)
     if denied is not None:
         return denied
     status, cursor = request.query_params.get('status', 'all'), request.query_params.get('cursor')
-    if (set(request.query_params) - {'status', 'cursor'} or status not in STATUSES | {'all'}
+    window = _page_window(request.query_params, cursor)
+    if (set(request.query_params) - {'status', 'cursor', 'limit', 'offset'}
+            or status not in STATUSES | {'all'} or window is None
             or (cursor and not FEEDBACK_ID.fullmatch(cursor))):
         return _error('feedback_invalid_request', 400)
+    page_limit, offset = window
     try:
         store = _store(request)
-        rows, next_cursor = await store.list_entries(status=status, cursor=cursor)
+        rows, next_cursor = await store.list_entries(
+            status=status, cursor=cursor, page_limit=page_limit, offset=offset)
+        total = await store.count_entries(status=status)
         intros = {}
         ai_rows = [row for row in rows if getattr(row, 'is_ai_tester', False)]
         if ai_rows:
@@ -243,7 +263,7 @@ async def admin_feedback(request):
         # 내보낸다. 의견 본문은 디자인에 필요하므로 그대로 둔다.
         return _response(view_only_masked(
             request,
-            {'ok': True, 'feedback': items,
+            {'ok': True, 'feedback': items, 'total': total,
              'next_cursor': next_cursor, 'limits': _limits(request)}))
     except Exception:
         return _error('feedback_unavailable', 503)

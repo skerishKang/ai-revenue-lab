@@ -39,7 +39,7 @@
   const SCORES_HASH = "#ops-scores";
   const NEWS_HASH = "#ops-news";
   const state = {
-    filter: "all", source: "all", cursors: { chat: null, site: null },
+    filter: "all", source: "all", pageSize: 30, page: 1, total: null,
     inboxItems: [], busy: false,
     membersQuery: "", membersCursor: null, membersBusy: false,
     memberDetailId: "", membersLoaded: false, opsWired: false,
@@ -92,6 +92,9 @@
       tab.setAttribute("aria-selected", on ? "true" : "false");
       pane.hidden = !on;
     }
+    /* 받은함 거르기 드롭다운은 받은함 탭일 때만 보인다. */
+    const filters = $("opsInboxFilters");
+    if (filters) filters.hidden = name !== "inbox";
     /* #9494: 회원 탭은 열 때 처음 한 번만 읽는다(운영센터 진입만으로는 0건). */
     if (name === "members" && !state.membersLoaded) void loadMembers(true);
     /* #8035 ③: 점수·일지 탭은 자기 모듈이 배선·읽기를 맡는다(#7216). */
@@ -106,18 +109,25 @@
   function applyHash() {
     /* #9494: 탭 해시는 운영센터 페이지가 열린 뒤에만 반영한다. */
     if (!state.opsWired || $("adminContent").hidden) return;
+    const base = location.hash.split("?")[0];
     const known = [INBOX_HASH, MEMBERS_HASH, JOURNAL_HASH, SCORES_HASH, NEWS_HASH];
-    if (known.includes(location.hash)) {
+    if (known.includes(base)) {
       const panel = $("opsCenterPanel");
       if (panel) panel.scrollIntoView({ block: "start" });
     }
-    if (location.hash === MEMBERS_HASH) {
+    if (base === INBOX_HASH) {
+      selectTab("inbox");
+      if (parseInboxHash()) {
+        syncFilterSelects();
+        void loadInbox(true);
+      }
+    } else if (base === MEMBERS_HASH) {
       selectTab("members");
-    } else if (location.hash === JOURNAL_HASH) {
+    } else if (base === JOURNAL_HASH) {
       selectTab("journal");
-    } else if (location.hash === SCORES_HASH) {
+    } else if (base === SCORES_HASH) {
       selectTab("scores");
-    } else if (location.hash === NEWS_HASH) {
+    } else if (base === NEWS_HASH) {
       selectTab("news");
     }
   }
@@ -475,54 +485,100 @@
     }
   }
 
+  function inboxParams(kind) {
+    const params = new URLSearchParams({ status: state.filter });
+    if (kind === "site" && state.source !== "all") params.set("site", state.source);
+    return params;
+  }
+
+  /* 출처가 하나면 그 페이지 구간만 서버에서 받는다. 전체(두 출처 합침)는
+     합친 순서가 서버 구간과 어긋나지 않게 이 페이지 끝까지만 커서로 모아
+     온 뒤 클라이언트에서 자른다(total은 서버 전체 건수). */
+  async function fetchExactPage(kind) {
+    const params = inboxParams(kind);
+    params.set("limit", String(state.pageSize));
+    params.set("offset", String((state.page - 1) * state.pageSize));
+    const url = (kind === "site" ? SITE_ENDPOINT : "/api/admin/feedback")
+      + "?" + params.toString();
+    const { status: code, body } = await call(url);
+    if (code !== 200 || body?.ok !== true) {
+      return { error: body?.error?.code || code };
+    }
+    return { items: body.feedback || [], total: body.total, sites: body.sites };
+  }
+
+  async function fetchPrefix(kind, need) {
+    const items = [];
+    let total = null;
+    let sites = null;
+    let cursor = null;
+    while (items.length < need) {
+      const params = inboxParams(kind);
+      if (cursor) params.set("cursor", cursor);
+      const url = (kind === "site" ? SITE_ENDPOINT : "/api/admin/feedback")
+        + "?" + params.toString();
+      const { status: code, body } = await call(url);
+      if (code !== 200 || body?.ok !== true) {
+        return { error: body?.error?.code || code };
+      }
+      if (total === null && typeof body.total === "number") total = body.total;
+      if (Array.isArray(body.sites)) sites = body.sites;
+      items.push(...(body.feedback || []));
+      cursor = body.next_cursor || null;
+      if (!cursor) break;
+    }
+    return { items, total, sites };
+  }
+
   async function loadInbox(reset) {
     if (state.busy) return;
     state.busy = true;
     setStatus("opsStatus", "불러오는 중…");
     try {
       const kinds = inboxSources();
-      const results = [];
-      for (const kind of kinds) {
-        const params = new URLSearchParams({ status: state.filter });
-        if (kind === "site" && state.source !== "all") params.set("site", state.source);
-        if (!reset && state.cursors[kind]) params.set("cursor", state.cursors[kind]);
-        const url = (kind === "site" ? SITE_ENDPOINT : "/api/admin/feedback")
-          + "?" + params.toString();
-        const fetched = await call(url);
-        results.push({ kind, ...fetched });
-      }
-      const failed = results.find((entry) => entry.status !== 200 || entry.body?.ok !== true);
-      const list = $("opsInboxList");
-      if (failed) {
-        // Fail closed: the guard codes pass through, no data is rendered.
-        list.replaceChildren();
-        state.inboxItems = [];
-        state.cursors = { chat: null, site: null };
-        $("opsMore").hidden = true;
-        setStatus("opsStatus", "받은함을 열 수 없습니다(" +
-          (failed.body?.error?.code || failed.status) + ").");
-        return;
-      }
-      if (reset) {
-        state.inboxItems = [];
-        state.expanded.clear();
-      }
-      for (const entry of results) {
-        for (const item of entry.body.feedback || []) {
-          if (!state.inboxItems.some((old) => old.id === item.id)) {
-            state.inboxItems.push(item);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const merged = [];
+        let total = 0;
+        let totalKnown = true;
+        let failure = null;
+        for (const kind of kinds) {
+          const fetched = kinds.length === 1
+            ? await fetchExactPage(kind)
+            : await fetchPrefix(kind, state.page * state.pageSize);
+          if (fetched.error) { failure = fetched.error; break; }
+          if (typeof fetched.total === "number") total += fetched.total;
+          else totalKnown = false;
+          if (kind === "site" && Array.isArray(fetched.sites)) {
+            syncSourceFilters(fetched.sites);
           }
+          merged.push(...fetched.items);
         }
-        state.cursors[entry.kind] = entry.body.next_cursor || null;
-        if (entry.kind === "site" && Array.isArray(entry.body.sites)) {
-          syncSourceFilters(entry.body.sites);
+        if (failure) {
+          // Fail closed: the guard codes pass through, no data is rendered.
+          $("opsInboxList").replaceChildren();
+          state.inboxItems = [];
+          state.total = null;
+          paintPager();
+          setStatus("opsStatus", "받은함을 열 수 없습니다(" + failure + ").");
+          return;
         }
+        state.total = totalKnown ? total : null;
+        const pages = pageCount();
+        if (state.total !== null && total > 0 && state.page > pages) {
+          state.page = pages;
+          syncInboxHash();
+          continue;
+        }
+        merged.sort((a, b) =>
+          String(b.created_at || "").localeCompare(String(a.created_at || ""))
+          || String(b.id || "").localeCompare(String(a.id || "")));
+        const start = kinds.length === 1 ? 0 : (state.page - 1) * state.pageSize;
+        state.inboxItems = merged.slice(start, start + state.pageSize);
+        break;
       }
-      state.inboxItems.sort((a, b) =>
-        String(b.created_at || "").localeCompare(String(a.created_at || ""))
-        || String(b.id || "").localeCompare(String(a.id || "")));
+      if (reset) state.expanded.clear();
       paintInboxList();
-      $("opsMore").hidden = !state.cursors.chat && !state.cursors.site;
+      paintPager();
       setStatus("opsStatus", "");
     } catch (_) {
       setStatus("opsStatus", "받은함을 불러오는 중 연결이 끊겼습니다.");
@@ -532,74 +588,178 @@
   }
 
   function syncSourceFilters(sites) {
-    const host = $("opsSourceFilters");
-    if (!host) return;
+    const select = $("opsSourceFilter");
+    if (!select) return;
     for (const site of sites) {
-      if (host.querySelector(`[data-source="${CSS.escape(site)}"]`)) continue;
-      const button = sourceButton(site, siteName(site));
-      button.dataset.source = site;
+      if (select.querySelector(`option[value="${CSS.escape(site)}"]`)) continue;
+      const option = document.createElement("option");
+      option.value = site;
+      option.textContent = siteName(site);
+      select.append(option);
+    }
+    if (state.source !== "all") select.value = state.source;
+  }
+
+  const PAGE_SIZES = Object.freeze([10, 30, 50, 100]);
+
+  function pageCount() {
+    if (state.total === null) return 1;
+    return Math.max(1, Math.ceil(state.total / state.pageSize));
+  }
+
+  function pageWindow(current, pages) {
+    if (pages <= 9) return Array.from({ length: pages }, (_, i) => i + 1);
+    const keep = new Set([1, pages, current - 1, current, current + 1]);
+    const list = [...keep].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    const out = [];
+    let prev = 0;
+    for (const n of list) {
+      if (prev && n - prev > 1) out.push("…");
+      out.push(n);
+      prev = n;
+    }
+    return out;
+  }
+
+  function paintPager() {
+    const pager = $("opsPager");
+    if (!pager) return;
+    if (state.total === null) { pager.hidden = true; return; }
+    const pages = pageCount();
+    pager.hidden = false;
+    $("opsPagePrev").disabled = state.page <= 1;
+    $("opsPageNext").disabled = state.page >= pages;
+    const host = $("opsPageNumbers");
+    host.replaceChildren();
+    for (const entry of pageWindow(state.page, pages)) {
+      if (entry === "…") {
+        host.append(node("span", "…", "ops-page-gap"));
+        continue;
+      }
+      const button = node("button", String(entry), "ops-page-btn" +
+        (entry === state.page ? " selected" : ""));
+      button.type = "button";
+      button.setAttribute("aria-label", entry + "쪽");
+      if (entry === state.page) button.setAttribute("aria-current", "page");
+      button.addEventListener("click", () => gotoPage(entry));
       host.append(button);
     }
   }
 
-  function sourceButton(value, label) {
-    const button = node("button", label, "ops-filter" +
-      (value === state.source ? " selected" : ""));
-    button.type = "button";
-    button.dataset.source = value;
-    button.setAttribute("aria-pressed", value === state.source ? "true" : "false");
-    button.addEventListener("click", () => {
-      if (state.source === value) return;
-      state.source = value;
-      state.cursors = { chat: null, site: null };
-      const host = $("opsSourceFilters");
-      for (const other of host.querySelectorAll(".ops-filter")) {
-        const on = other.dataset.source === value;
-        other.classList.toggle("selected", on);
-        other.setAttribute("aria-pressed", on ? "true" : "false");
-      }
-      void loadInbox(true);
-    });
-    return button;
+  function gotoPage(page) {
+    const next = Math.min(Math.max(1, page), pageCount());
+    if (next === state.page) return;
+    state.page = next;
+    syncInboxHash();
+    void loadInbox(true);
   }
 
-  function resetInboxCursors() {
-    state.cursors = { chat: null, site: null };
+  /* 받은함 선택(상태·출처·크기·쪽)은 주소에 남긴다: 새로고침에도 유지된다. */
+  function inboxHash() {
+    const params = new URLSearchParams();
+    if (state.filter !== "all") params.set("status", state.filter);
+    if (state.source !== "all") params.set("source", state.source);
+    if (state.pageSize !== 30) params.set("size", String(state.pageSize));
+    if (state.page !== 1) params.set("page", String(state.page));
+    const query = params.toString();
+    return query ? INBOX_HASH + "?" + query : INBOX_HASH;
+  }
+
+  function syncInboxHash() {
+    if (!state.opsWired || $("adminContent").hidden) return;
+    const hash = inboxHash();
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+  }
+
+  function parseInboxHash() {
+    const hash = location.hash;
+    if (!hash.startsWith(INBOX_HASH)) return false;
+    const at = hash.indexOf("?");
+    const params = new URLSearchParams(at >= 0 ? hash.slice(at + 1) : "");
+    let changed = false;
+    const status = params.get("status");
+    if (status && FILTERS.some(([value]) => value === status) && status !== state.filter) {
+      state.filter = status;
+      changed = true;
+    }
+    const source = params.get("source");
+    if (source && /^(all|[a-z][a-z0-9-]{0,31})$/.test(source) && source !== state.source) {
+      state.source = source;
+      changed = true;
+    }
+    const size = Number(params.get("size"));
+    if (PAGE_SIZES.includes(size) && size !== state.pageSize) {
+      state.pageSize = size;
+      changed = true;
+    }
+    const page = Number(params.get("page"));
+    if (Number.isInteger(page) && page >= 1 && page <= 100000 && page !== state.page) {
+      state.page = page;
+      changed = true;
+    }
+    return changed;
+  }
+
+  function syncFilterSelects() {
+    const statusSelect = $("opsStatusFilter");
+    if (statusSelect) statusSelect.value = state.filter;
+    const sourceSelect = $("opsSourceFilter");
+    if (sourceSelect) sourceSelect.value = state.source;
+    const sizeSelect = $("opsPageSize");
+    if (sizeSelect) sizeSelect.value = String(state.pageSize);
+  }
+
+  function buildFilterSelects() {
+    const statusSelect = $("opsStatusFilter");
+    statusSelect.replaceChildren();
+    for (const [value, label] of FILTERS) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      statusSelect.append(option);
+    }
+    statusSelect.value = state.filter;
+    statusSelect.title = "아직 아무도 손대지 않은 의견만 봅니다.";
+    statusSelect.addEventListener("change", () => {
+      if (state.filter === statusSelect.value) return;
+      state.filter = statusSelect.value;
+      state.page = 1;
+      syncInboxHash();
+      void loadInbox(true);
+    });
+    const sourceSelect = $("opsSourceFilter");
+    sourceSelect.replaceChildren();
+    for (const [value, label] of SOURCES) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      sourceSelect.append(option);
+    }
+    sourceSelect.value = state.source;
+    sourceSelect.addEventListener("change", () => {
+      if (state.source === sourceSelect.value) return;
+      state.source = sourceSelect.value;
+      state.page = 1;
+      syncInboxHash();
+      void loadInbox(true);
+    });
+    const sizeSelect = $("opsPageSize");
+    sizeSelect.value = String(state.pageSize);
+    sizeSelect.addEventListener("change", () => {
+      const next = Number(sizeSelect.value);
+      if (!PAGE_SIZES.includes(next) || next === state.pageSize) return;
+      state.pageSize = next;
+      state.page = 1;
+      syncInboxHash();
+      void loadInbox(true);
+    });
   }
 
   function wireInbox() {
-    const filters = $("opsFilters");
-    filters.replaceChildren();
-    const sources = $("opsSourceFilters");
-    if (sources) {
-      sources.replaceChildren();
-      for (const [value, label] of SOURCES) sources.append(sourceButton(value, label));
-    }
-    for (const [value, label] of FILTERS) {
-      const button = node("button", label, "ops-filter" +
-        (value === state.filter ? " selected" : ""));
-      button.type = "button";
-      button.dataset.filter = value;
-      button.setAttribute("aria-pressed", value === state.filter ? "true" : "false");
-      if (value === "new") button.title = "아직 아무도 손대지 않은 의견만 봅니다.";
-      button.addEventListener("click", () => {
-        if (state.filter === value) return;
-        state.filter = value;
-        resetInboxCursors();
-        for (const other of filters.querySelectorAll(".ops-filter")) {
-          const on = other.dataset.filter === value;
-          other.classList.toggle("selected", on);
-          other.setAttribute("aria-pressed", on ? "true" : "false");
-        }
-        void loadInbox(true);
-      });
-      filters.append(button);
-    }
-    $("opsReload").addEventListener("click", () => {
-      resetInboxCursors();
-      void loadInbox(true);
-    });
-    $("opsMore").addEventListener("click", () => { void loadInbox(false); });
+    parseInboxHash();
+    buildFilterSelects();
+    $("opsPagePrev").addEventListener("click", () => gotoPage(state.page - 1));
+    $("opsPageNext").addEventListener("click", () => gotoPage(state.page + 1));
     void loadInbox(true);
   }
 
@@ -722,11 +882,6 @@
     const search = $("opsMemberSearch");
     search.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
-      state.membersQuery = search.value.trim();
-      state.membersCursor = null;
-      void loadMembers(true);
-    });
-    $("opsMembersReload").addEventListener("click", () => {
       state.membersQuery = search.value.trim();
       state.membersCursor = null;
       void loadMembers(true);
@@ -940,7 +1095,7 @@
       if (!tab) continue;
       tab.addEventListener("click", () => {
         selectTab(key);
-        setHashNoScroll(hash);
+        setHashNoScroll(key === "inbox" ? inboxHash() : hash);
       });
     }
   }
@@ -990,5 +1145,24 @@
   if (window.PadiemAdminPages) {
     window.PadiemAdminPages.onShow((page) => openPage(page));
   }
+  /* 머리 새로고침 아이콘 하나로 지금 탭을 다시 읽는다(패널별 단추 대체).
+     게이트가 닫힌 동안(게스트·일반 회원)은 아무것도 읽지 않는다. */
+  $("refreshBtn")?.addEventListener("click", () => {
+    if (content.hidden) return;
+    const page = window.PadiemAdminPages ? window.PadiemAdminPages.current() : "overview";
+    if (page === "ops") {
+      const active = document.querySelector(".ops-tab.selected");
+      const tabId = active ? active.id : "";
+      if (tabId === "opsTabMembers") void loadMembers(true);
+      else if (tabId === "opsTabScores" || tabId === "opsTabJournal") {
+        window.PadiemOpsScores?.reload();
+      } else if (tabId === "opsTabNews") window.PadiemOpsNews?.reload();
+      else void loadInbox(true);
+    } else if (page === "alerts") {
+      window.PadiemOpsAlerts?.reload();
+    } else if (page === "audit") {
+      window.PadiemOpsAudit?.refreshIfOpen();
+    }
+  });
   window.addEventListener("hashchange", applyHash);
 })();
