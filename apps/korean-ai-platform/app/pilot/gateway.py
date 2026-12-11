@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse
 from starlette.requests import Request
 
 from app.pilot.config import pilot_settings
+from app.pilot import continuation
 from app.pilot.errors import (
     InvalidRequest,
     MissingProviderKey,
@@ -185,6 +186,7 @@ _ALLOWED_CHAT_FIELDS = frozenset({
     "user_credential_ref", "user_credential",
 })
 _ALLOWED_B14_FIELDS = frozenset({
+    "continuation",
     "required_capabilities",
     "max_retries", "product_tier", "conversation_options",
 })
@@ -388,6 +390,8 @@ def _validate_b14_options(raw: Any) -> dict:
         )
 
     opts: dict = {}
+    if "continuation" in raw:
+        opts["continuation"] = continuation.validate_partial(raw["continuation"])
 
     tier = raw.get("product_tier")
     if tier is not None:
@@ -1111,7 +1115,7 @@ async def _handle_alpha_chat(
                 upstream_model=current["upstream_model"],
                 provider=current["provider"],
                 platform_provider_id=current.get("platform_provider_id") or decision.platform_provider_id,
-                messages=body["messages"],
+                messages=continuation.messages_for(body, current["model_id"]),
                 temperature=body.get("temperature"),
                 max_tokens=body.get("max_tokens"),
                 **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
@@ -1133,6 +1137,7 @@ async def _handle_alpha_chat(
         started = time.perf_counter()
         try:
             result = await _invoke_upstream_raw(current)
+            continuation.trim_completed(body, result)
         except Exception as exc:
             code = "timeout" if isinstance(exc, TimeoutError) else "provider_error"
             # Use only fixed buckets. Never emit provider exception messages.
@@ -1572,6 +1577,8 @@ async def _handle_alpha_chat(
 
     if actual_response_model:
         response_data["model"] = actual_response_model
+    if "continuation" in b14_opts:
+        biz14["continuation"] = True
     response_data["business14"] = biz14
     for internal_key in [k for k in response_data if k.startswith("_")]:
         del response_data[internal_key]
@@ -1700,13 +1707,14 @@ async def _handle_user_credential_chat(
         reasoning_effort = body.get("reasoning_effort")
         response_data = await call_user_credential_chat_completions(
             credential=credential,
-            messages=body["messages"],
+            messages=continuation.messages_for(body),
             temperature=body.get("temperature"),
             max_tokens=body.get("max_tokens"),
             **({"reasoning_effort": reasoning_effort}
              if reasoning_effort is not None else {}),
             **({"transport": transport} if transport is not None else {}),
         )
+        continuation.trim_completed(body, response_data)
     except PilotError as exc:
         evidence["error_code"] = exc.code
         if ledger is not None:
@@ -1847,6 +1855,8 @@ async def _handle_user_credential_chat(
 
     if actual_response_model:
         response_data["model"] = actual_response_model
+    if "continuation" in body["business14"]:
+        biz14["continuation"] = True
     response_data["business14"] = biz14
     for internal_key in [k for k in response_data if k.startswith("_")]:
         del response_data[internal_key]
@@ -1959,7 +1969,7 @@ async def pilot_chat_completions(
         start_time = time.monotonic()
         response_data = await prv.call_chat_completions(
             api_key=api_key,
-            messages=body["messages"],
+            messages=continuation.messages_for(body),
             temperature=body.get("temperature"),
             max_tokens=body.get("max_tokens"),
             base_url=route.base_url,
@@ -1969,7 +1979,10 @@ async def pilot_chat_completions(
         )
         latency_ms = int((time.monotonic() - start_time) * 1000)
 
+        continuation.trim_completed(body, response_data)
         response_data.setdefault("business14", {})
+        if "continuation" in body["business14"]:
+            response_data["business14"]["continuation"] = True
         response_data["business14"]["mode"] = mode
         response_data["business14"]["provider"] = route.provider_id
         response_data["business14"]["model_route"] = body["model"]
