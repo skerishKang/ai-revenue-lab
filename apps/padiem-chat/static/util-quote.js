@@ -365,7 +365,7 @@
 
     // Elapsed readout ticks every second, so it stays out of the polite
     // status region (role=timer is implicitly aria-live off).
-    const workWait = element("p", "util-work-wait");
+    const workWait = element("p", "util-quote-note");
     workWait.id = "utilQuoteWorkWait";
     workWait.setAttribute("role", "timer");
     workWait.setAttribute("aria-live", "off");

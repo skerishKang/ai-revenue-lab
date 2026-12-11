@@ -23,13 +23,6 @@ textarea.util-quote-request {
   line-height: 1.5;
 }
 
-.util-work-wait {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 @media (max-width: 720px) {
   .util-quote-form .util-field-row {
     grid-template-columns: 1fr;
