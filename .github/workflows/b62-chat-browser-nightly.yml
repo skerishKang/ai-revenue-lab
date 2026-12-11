@@ -61,6 +61,8 @@ jobs:
           echo "UV_PROJECT_ENVIRONMENT=$work/venv" >> "$GITHUB_ENV"
           echo "UV_CACHE_DIR=$work/uv-cache" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$work/browser" >> "$GITHUB_ENV"
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Locked test dependencies and Playwright Chromium
         run: |
           set -euo pipefail

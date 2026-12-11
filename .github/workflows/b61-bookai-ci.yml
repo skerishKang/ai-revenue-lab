@@ -102,6 +102,8 @@ jobs:
       - name: Select Ubuntu archive for Playwright OS dependencies
         run: bash .github/scripts/b62_playwright_apt_mirror_3989.sh
 
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install Chromium system libraries
         run: python -m playwright install-deps chromium
 
