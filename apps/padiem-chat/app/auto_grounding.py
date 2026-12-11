@@ -141,6 +141,7 @@ class AutoGroundingService:
         additional_system_context: str | None,
         explicit_search: bool = False,
         util_scope: str | None = None,
+        official_supplement: bool = True,
     ) -> AutoGroundingPlan:
         decision = self.decide(messages, skill=skill, explicit_search=explicit_search, util_scope=util_scope)
         if not decision.requires_search:
@@ -157,6 +158,7 @@ class AutoGroundingService:
                 decision.query,
                 additional_system_context=additional_system_context,
                 max_total_context_chars=MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS,
+                official_supplement=official_supplement,
             )
         except GroundingRuntimeError as exc:
             error = _translate_core_error(exc)
