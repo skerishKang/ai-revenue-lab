@@ -155,13 +155,31 @@ def proof_headers(
 
 def request_body(*, model: str, max_tokens: int = MAX_TOKENS,
                  product_tier: str = PRODUCT_TIER) -> bytes:
-    """The one bounded completion request."""
+    """The one bounded completion request.
+
+    It carries the same conversation turn shape the real Chat client sends
+    (``conversation_options`` with depth ``normal``), so the serving lane
+    resolves the normal depth to the model's reasoning effort exactly as
+    production traffic does. Without it the primary was called with no
+    reasoning effort at all and could answer empty (#9661).
+    """
     return json.dumps(
         {
             "model": model,
             "messages": [{"role": "user", "content": PROMPT}],
             "max_tokens": max_tokens,
-            "business14": {"product_tier": product_tier, "max_retries": 0},
+            "business14": {
+                "product_tier": product_tier,
+                "max_retries": 0,
+                "conversation_options": {
+                    "grade": product_tier,
+                    "administrator": False,
+                    "text_length": len(PROMPT),
+                    "depth": "normal",
+                    "input_chars": None,
+                    "model_override": False,
+                },
+            },
         },
         separators=(",", ":"),
         ensure_ascii=True,

@@ -901,7 +901,12 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
         # Validate the exact manual ID before synchronous route admission.
         if isinstance(raw, dict) and isinstance(raw.get("model"), str):
             from app.pilot.platform_secrets import ensure_route_secrets
-            await ensure_route_secrets(raw["model"])
+            _raw_b14 = raw.get("business14")
+            _raw_tier = _raw_b14.get("product_tier") if isinstance(_raw_b14, dict) else None
+            await ensure_route_secrets(
+                raw["model"],
+                product_tier=_raw_tier if isinstance(_raw_tier, str) else "free",
+            )
         body, decision = _validate_preview_body(raw)
 
         # Tests may inject MockTransport through app.state. Production has no
