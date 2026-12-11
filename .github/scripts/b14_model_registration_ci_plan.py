@@ -244,8 +244,12 @@ def classify_github(event: dict, event_name: str, repo: str, token: str, head_ro
                 break
         if len(files) > 100:
             return "full"
-    elif event_name == "push":
-        base_sha, head_sha = event.get("before"), event.get("after")
+    elif event_name in ("push", "merge_group"):
+        if event_name == "push":
+            base_sha, head_sha = event.get("before"), event.get("after")
+        else:
+            group = event.get("merge_group") or {}
+            base_sha, head_sha = group.get("base_sha"), group.get("head_sha")
         if not all(re.fullmatch(r"[a-f0-9]{40}", str(v)) and set(v) != {"0"} for v in (base_sha, head_sha)):
             return "full"
         comparison = api_json(f"{api}/compare/{base_sha}...{head_sha}", token)
