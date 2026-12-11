@@ -143,11 +143,15 @@ class PcDeviceKeyStore:
             return {"outcome": "unknown"}
         proof = (_hash(code), _hash(install_token), stamp, stamp)
         pairing = await self.db.prepare(
-            "SELECT c.code_id, c.device_key_observed_link_id " + _FRESH_PAIRING
+            "SELECT c.code_id, c.user_id, c.device_key_observed_link_id " + _FRESH_PAIRING
         ).bind(*proof).first()
         if pairing is None:
             await self._record_failure("registration", source, epoch)
             return {"outcome": "unknown"}
+        if phone_kind:
+            return await self._register_phone(
+                pairing=pairing, wrap_public=wrap_public, source=source,
+                epoch=epoch, stamp=stamp, proof=proof)
         if pairing["device_key_observed_link_id"] is None:
             return {"outcome": "pending"}
         try:
@@ -201,6 +205,83 @@ class PcDeviceKeyStore:
         return {"outcome": "issued", "device_key": sealed,
                 "node": link["mesh_node_id"] if link is not None else None}
 
+    async def _register_phone(self, *, pairing, wrap_public, source, epoch, stamp, proof):
+        """#9758: issue a phone key against a link this call creates pending.
+
+        The caller already proved the fresh pairing (one-time code, install
+        token, unexpired). The node id is derived here from the wrap key the
+        caller presented - never from a client-supplied value - and the link
+        starts pending_verification with no folders granted: the first
+        signed connect promotes it, and the owner approves folders after
+        that. A second registration from the same wrap key reuses the same
+        pending (or active) link and rotates its key instead of minting a
+        second row; a revoked link is never resurrected.
+        """
+        try:
+            fingerprint, sealed = _seal_device_key(wrap_public)
+        except ValueError:
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+        wrap_fingerprint = hashlib.sha256(bytes.fromhex(wrap_public)).hexdigest()
+        node = "phone-" + wrap_fingerprint
+        owner, code_id = pairing["user_id"], pairing["code_id"]
+        existing = await self.db.prepare(
+            "SELECT link_id, state FROM pc_device_links WHERE user_id=? AND mesh_node_id=?"
+        ).bind(owner, node).first()
+        if existing is not None and existing["state"] == "revoked":
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+        statements = []
+        if existing is None:
+            link_id = "pclink_" + secrets.token_hex(16)
+            statements.append(self.db.prepare("""
+                INSERT INTO pc_device_links(
+                    link_id, user_id, mesh_node_id, label, state, roots_json,
+                    pairing_code_id, created_at, updated_at, revoked_at, device_kind)
+                SELECT ?, ?, ?, NULL, 'pending_verification', '[]', ?, ?, ?, NULL, 'phone'
+            """ + _FRESH_PAIRING + """
+                AND c.state='pending' RETURNING link_id
+            """).bind(link_id, owner, node, code_id, stamp, stamp, *proof))
+        else:
+            link_id = existing["link_id"]
+        statements.append(self.db.prepare("""
+            INSERT INTO pc_device_keys(link_id, current_sha256, paired_at)
+            SELECT ?, ?, ?
+            FROM pc_pairing_codes AS c
+            JOIN pc_install_tokens AS t ON t.code_id=c.code_id AND t.user_id=c.user_id
+            WHERE c.code_id=? AND t.token_sha256=? AND c.expires_at>? AND t.expires_at>?
+              AND t.revoked_at IS NULL AND c.state='pending' AND c.device_key_issued_at IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM pc_device_links AS l
+                  WHERE l.link_id=? AND l.user_id=? AND l.mesh_node_id=?
+                    AND l.state IN ('pending_verification', 'active')
+                    AND l.device_kind='phone' AND l.paused_at IS NULL
+                    AND l.device_keys_disabled=0
+              )
+            ON CONFLICT(link_id) DO UPDATE SET
+                previous_sha256=pc_device_keys.current_sha256,
+                previous_until=?,
+                current_sha256=excluded.current_sha256,
+                paired_at=excluded.paired_at
+            WHERE excluded.paired_at >= pc_device_keys.paired_at
+            RETURNING link_id
+        """).bind(link_id, fingerprint, epoch, code_id, proof[1], stamp, stamp,
+                  link_id, owner, node, epoch + ROTATION_GRACE_SECONDS))
+        statements.append(self.db.prepare("""
+            UPDATE pc_pairing_codes SET state='claimed', mesh_node_id=?,
+                claimed_at=COALESCE(claimed_at, ?), device_key_issued_at=?
+            WHERE code_id=? AND state='pending' AND device_key_issued_at IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM pc_device_keys
+                  WHERE link_id=? AND current_sha256=?
+              )
+        """).bind(node, stamp, stamp, code_id, link_id, fingerprint))
+        written = (await self.db.batch(statements))[0]
+        if not written["results"]:
+            await self._record_failure("registration", source, epoch)
+            return {"outcome": "unknown"}
+        return {"outcome": "issued", "device_key": sealed, "node": node}
+
     async def authorize_report(self, *, dispatch_id, seq, body_sha256, device_proof):
         """Consume one signed report nonce within the active link and dispatch scope."""
         if not isinstance(device_proof, dict) or set(device_proof) != {
@@ -253,7 +334,8 @@ class PcDeviceKeyStore:
     async def authorize_connect(self, *, node, body_sha256, device_proof):
         return await self._authorize_door(
             CONNECT_SIGNATURE_DOMAIN, connect_message,
-            node=node, body_sha256=body_sha256, device_proof=device_proof)
+            node=node, body_sha256=body_sha256, device_proof=device_proof,
+            promote_phone=True)
 
     async def authorize_take(self, *, node, body_sha256, device_proof):
         """The jobs door (#9124 step five): the connect door's check under its own domain."""
@@ -261,7 +343,8 @@ class PcDeviceKeyStore:
             JOBS_SIGNATURE_DOMAIN, jobs_message,
             node=node, body_sha256=body_sha256, device_proof=device_proof)
 
-    async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof):
+    async def _authorize_door(self, domain, message, *, node, body_sha256, device_proof,
+                              promote_phone: bool = False) -> dict:
         """Consume one signed door nonce for the link of exactly this PC.
 
         The helper door (#9124) reuses the report door's checks: the same signature
@@ -295,18 +378,33 @@ class PcDeviceKeyStore:
         cleanup = self.db.prepare(
             "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
         ).bind(epoch)
+        # #9758: only the connect door may confirm a pending phone link; the
+        # jobs door keeps the active-only scope it has always had.
+        state_scope = ("(l.state='active' OR (l.state='pending_verification' "
+                       "AND l.device_kind='phone'))" if promote_phone else "l.state='active'")
         consume = self.db.prepare("""
             INSERT INTO pc_device_key_nonces(nonce_sha256, link_id, expires_at)
             SELECT ?, l.link_id, ?
             FROM pc_device_keys AS k
             JOIN pc_device_links AS l ON l.link_id=k.link_id
             WHERE l.mesh_node_id=? AND k.current_sha256=?
-              AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+              AND """ + state_scope + """ AND l.paused_at IS NULL AND l.device_keys_disabled=0
             ON CONFLICT(nonce_sha256) DO NOTHING RETURNING link_id
         """).bind(nonce_sha256, int(sent_at) + REPORT_SKEW_SECONDS, node, fingerprint)
         _, written = await self.db.batch([cleanup, consume])
         if written["results"]:
-            return {"outcome": "verified", "link_id": written["results"][0]["link_id"]}
+            link_id = written["results"][0]["link_id"]
+            if promote_phone:
+                # The first signed connect is the phone's observation: the
+                # device just proved it holds the issued key. Promoting is
+                # idempotent, so a raced second connect changes nothing.
+                await self.db.batch([self.db.prepare("""
+                    UPDATE pc_device_links SET state='active', updated_at=?
+                    WHERE link_id=? AND state='pending_verification'
+                      AND device_kind='phone' AND paused_at IS NULL
+                      AND device_keys_disabled=0
+                """).bind(_stamp(self._now()), link_id)])
+            return {"outcome": "verified", "link_id": link_id}
         reason, device = await self._connect_refusal(fingerprint, node, nonce_sha256)
         return {"outcome": "unknown", "reason": reason, "device_node": device}
 
