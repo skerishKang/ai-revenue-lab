@@ -26,58 +26,158 @@ import io
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from types import SimpleNamespace
+
 from app.chat_pc_drive import ChatPCDriveError, _pc_owner_journal
 from app.control_plane_identity import IdentityBridgeError
 from app.shared_auth_adapter import SharedChatAuth
-from padiem_control_plane import CanonicalSubjectRef, SubjectType
+from padiem_control_plane import (
+    AuthSessionSnapshot, AuthSessionState, CanonicalSubjectRef, SubjectType,
+)
 
 LIFETIME = 3600
 NOT_FOUND = "canonical_auth_session_not_found"
 
 
 class Verifier:
+    def __init__(self, amr=('pwd',)):
+        self._amr = amr
+
     def verify(self, token):
         if token != 'valid':
             raise ValueError('bad signature')
-        return {'accountId': 'sub_synthetic', 'expiresAt': 1100}
+        claims = {'accountId': 'sub_synthetic', 'expiresAt': 1100}
+        if self._amr is not None:
+            claims['amr'] = (list(self._amr) if isinstance(self._amr, (list, tuple))
+                             else self._amr)
+        return claims
 
 
 class RenewalAuthority:
-    """The bridge surface the renewal touches, with per-product answers."""
+    """The bridge surface the renewal touches, with per-product answers.
+
+    The B54 link and session state mirrors the real authority: a B54
+    session can only be established for an ACTIVE B54 link row held here,
+    and the expected-subject link creation below follows the same
+    conflict rules (same pair returns the row, a different pair refuses).
+    """
 
     def __init__(self, *, resolve_codes=(), fail_establish_with=None,
-                 link_missing=False):
+                 link_missing=False, product_user_id='existing-chat-user',
+                 membership_tenant_ids=('tenant_synthetic',),
+                 b54_links=(), provider_mismatch=False):
         # product -> code; a product absent from the dict resolves ok.
         self.resolve_codes = dict(resolve_codes)
         self.fail_establish_with = fail_establish_with
         self.link_missing = link_missing
+        self.product_user_id = product_user_id
+        self.membership_tenant_ids = tuple(membership_tenant_ids)
+        self.b54_links = [dict(row) for row in b54_links]
+        self.provider_mismatch = provider_mismatch
         self.resolve_calls = []
         self.establish_calls = []
+        self.membership_calls = []
+        self.ensure_calls = []
+        self.link_create_calls = []
+        self.sessions = {}
+        self._session_seq = 0
 
     async def resolve_product_user_for_subject(self, *, product_id, canonical_subject_id):
         assert product_id == 'b62'
         if self.link_missing:
             raise IdentityBridgeError(
                 404, 'identity_authority_link_missing', 'unavailable')
-        return 'existing-chat-user'
+        return self.product_user_id
 
     async def resolve_current_auth_session(self, *, product_id, product_user_id):
         self.resolve_calls.append(product_id)
         code = self.resolve_codes.get(product_id)
-        if code is None:
-            return object()
-        raise IdentityBridgeError(401, code, 'unavailable')
+        if code is not None:
+            raise IdentityBridgeError(401, code, 'unavailable')
+        if product_id in self.sessions:
+            return self.sessions[product_id]
+        return object()
+
+    def _active_b54_link(self, product_user_id, subject_id):
+        return any(
+            row['product_user_id'] == product_user_id
+            and row['canonical_subject_id'] == subject_id
+            and row['state'] == 'active'
+            for row in self.b54_links)
 
     async def establish_auth_session(self, *, product_id, subject,
                                      authenticated_at, not_after):
         self.establish_calls.append((product_id, subject.subject_id, not_after))
         if self.fail_establish_with is not None:
             raise IdentityBridgeError(503, self.fail_establish_with, 'unavailable')
-        return object()
+        if product_id == 'b54-padiem-claw' and not self._active_b54_link(
+                self.product_user_id, subject.subject_id):
+            raise IdentityBridgeError(
+                404, 'identity_authority_link_missing', 'unavailable')
+        self._session_seq += 1
+        tenant_id = (self.membership_tenant_ids[0]
+                     if len(self.membership_tenant_ids) == 1 else None)
+        snapshot = AuthSessionSnapshot(
+            session_id=f'sess-synthetic-{self._session_seq}',
+            product_id=product_id, subject=subject,
+            issued_at=authenticated_at, expires_at=not_after,
+            state=AuthSessionState.ACTIVE, revision=1, tenant_id=tenant_id)
+        self.sessions[product_id] = snapshot
+        return snapshot
+
+    async def resolve_active_memberships(self, *, canonical_subject_id):
+        self.membership_calls.append(canonical_subject_id)
+        return tuple(self.membership_tenant_ids)
+
+    async def ensure_personal_tenant_membership(self, *, canonical_subject_id,
+                                                role=None):
+        self.ensure_calls.append((canonical_subject_id, role))
+        if len(self.membership_tenant_ids) > 1:
+            raise IdentityBridgeError(
+                409, 'canonical_tenant_membership_ambiguous', 'unavailable')
+        if not self.membership_tenant_ids:
+            self.membership_tenant_ids = ('tenant_synthetic',)
+        tenant_id = self.membership_tenant_ids[0]
+        return (tenant_id, SimpleNamespace(
+            tenant_id=tenant_id, canonical_subject_id=canonical_subject_id,
+            state='active', role='owner'))
+
+    async def resolve_or_create_product_link_for_subject(
+            self, *, product_id, source_product_id, product_user_id,
+            canonical_subject_id, auth_provider):
+        self.link_create_calls.append(
+            (product_id, source_product_id, product_user_id,
+             canonical_subject_id, auth_provider))
+        assert product_id == 'b54-padiem-claw' and source_product_id == 'b62'
+        for row in self.b54_links:
+            if (row['product_user_id'] == product_user_id
+                    and row['canonical_subject_id'] == canonical_subject_id):
+                if row['state'] != 'active':
+                    raise IdentityBridgeError(
+                        409, 'canonical_product_identity_link_not_active',
+                        'unavailable')
+                return SimpleNamespace(
+                    product_id=product_id, product_user_id=product_user_id,
+                    canonical_subject_id=canonical_subject_id, state='active')
+        for row in self.b54_links:
+            if (row['product_user_id'] == product_user_id
+                    or row['canonical_subject_id'] == canonical_subject_id):
+                raise IdentityBridgeError(
+                    403, 'identity_rebind_forbidden', 'unavailable')
+        if self.provider_mismatch:
+            raise IdentityBridgeError(
+                403, 'identity_provider_mismatch', 'unavailable')
+        self.b54_links.append({
+            'product_user_id': product_user_id,
+            'canonical_subject_id': canonical_subject_id, 'state': 'active'})
+        return SimpleNamespace(
+            product_id=product_id, product_user_id=product_user_id,
+            canonical_subject_id=canonical_subject_id, state='active')
 
 
 def _auth(authority, **kwargs):
-    return SharedChatAuth(verifier=Verifier(), authority=authority,
+    return SharedChatAuth(verifier=kwargs.pop('verifier', Verifier()),
+                          authority=authority,
                           legacy=lambda _: None, clock=lambda: 1000,
                           canonical_session_lifetime_seconds=kwargs.pop(
                               'canonical_session_lifetime_seconds', LIFETIME),
@@ -394,5 +494,257 @@ def test_the_worker_assembly_skips_renewal_without_a_canonical_link():
         # reaches the canonical-session lookups.
         assert authority.resolve_calls == []
         assert authority.establish_calls == []
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+# ---------------------------------------------------------------------------
+# #9820: a shared-login-only user has the B62 product link but no B54 link.
+# The renewal must create that B54 link only from the verified token's
+# account claim and its single reviewed amr value, after the tenant check,
+# and only for the pair the B62 reverse lookup already proved.
+
+def test_b54_link_conflicts_never_create_or_establish():
+    async def scenario():
+        for existing in (
+                {'product_user_id': 'existing-chat-user',
+                 'canonical_subject_id': 'sub_other_synthetic', 'state': 'active'},
+                {'product_user_id': 'usr_other_synthetic',
+                 'canonical_subject_id': 'sub_synthetic', 'state': 'active'}):
+            authority = RenewalAuthority(
+                resolve_codes={'b54-padiem-claw': NOT_FOUND},
+                b54_links=[existing])
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                user = await _auth(authority).user_id(None, 'valid')
+            assert user == 'existing-chat-user'
+            assert len(authority.link_create_calls) == 1
+            assert authority.b54_links == [existing]
+            assert 'b54-padiem-claw' not in authority.sessions
+            assert 'outcome=identity_rebind_forbidden' in buffer.getvalue()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_b54_link_creation_requires_exactly_one_reviewed_amr():
+    async def scenario():
+        for amr in (None, [], ['pwd', 'google'], ['unknown'], 'pwd'):
+            authority = RenewalAuthority(
+                resolve_codes={'b54-padiem-claw': NOT_FOUND})
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                user = await _auth(
+                    authority, verifier=Verifier(amr)).user_id(None, 'valid')
+            assert user == 'existing-chat-user'
+            assert authority.link_create_calls == []
+            assert authority.b54_links == []
+            assert 'b54-padiem-claw' not in authority.sessions
+            assert 'outcome=auth_provider_missing' in buffer.getvalue()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_b54_creation_stops_on_multiple_memberships_before_link_and_session():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b54-padiem-claw': NOT_FOUND},
+            membership_tenant_ids=('tenant_one_synthetic',
+                                   'tenant_two_synthetic'))
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            user = await _auth(authority).user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        assert len(authority.membership_calls) == 1
+        assert authority.ensure_calls == []
+        assert authority.link_create_calls == []
+        assert authority.b54_links == []
+        assert 'b54-padiem-claw' not in authority.sessions
+        assert 'outcome=canonical_tenant_membership_ambiguous' in buffer.getvalue()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_existing_b54_link_keeps_the_same_subject_and_only_establishes():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b54-padiem-claw': NOT_FOUND},
+            b54_links=[{'product_user_id': 'existing-chat-user',
+                        'canonical_subject_id': 'sub_synthetic',
+                        'state': 'active'}])
+        user = await _auth(authority).user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        assert len(authority.b54_links) == 1
+        assert [p for p, _, _ in authority.establish_calls] == ['b54-padiem-claw']
+        session = authority.sessions['b54-padiem-claw']
+        assert session.subject.subject_id == 'sub_synthetic'
+        assert session.tenant_id == 'tenant_synthetic'
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_reissued_b54_session_keeps_the_same_link_pair():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b54-padiem-claw': NOT_FOUND})
+        auth = _auth(authority)
+        await auth.user_id(None, 'valid')
+        assert len(authority.b54_links) == 1
+        authority.resolve_codes = {'b54-padiem-claw': NOT_FOUND}
+        await auth.user_id(None, 'valid')
+        assert authority.b54_links == [{
+            'product_user_id': 'existing-chat-user',
+            'canonical_subject_id': 'sub_synthetic', 'state': 'active'}]
+        assert [p for p, _, _ in authority.establish_calls] == [
+            'b54-padiem-claw', 'b54-padiem-claw']
+        assert authority.sessions['b54-padiem-claw'].tenant_id == 'tenant_synthetic'
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_a_shared_only_new_user_passes_the_claw_preflight():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b54-padiem-claw': NOT_FOUND},
+            product_user_id='usr_syntheticuser', membership_tenant_ids=())
+        auth = await _worker_auth(authority)
+        user = await auth.user_id(None, 'valid')
+        assert user == 'usr_syntheticuser'
+        authority.resolve_codes = {}
+        from padiem_control_plane.b54_identity_bridge import (
+            resolve_current_b54_canonical_session,
+        )
+        from app.claw_general_preflight import _claw_general_authority_context
+
+        now = datetime.fromtimestamp(1000, tz=timezone.utc)
+        try:
+            bridged = await resolve_current_b54_canonical_session(
+                authority, 'usr_syntheticuser', now=now)
+        except Exception:
+            bridged = None
+        error, context = await _claw_general_authority_context(
+            'conv_synthetic', True, bridged, ({}, {}))
+        assert error is None
+        assert context['subject_id'] == 'sub_synthetic'
+        assert context['authorized_workspace_id'] == 'tenant_synthetic'
+        assert authority.b54_links == [{
+            'product_user_id': 'usr_syntheticuser',
+            'canonical_subject_id': 'sub_synthetic', 'state': 'active'}]
+        assert authority.link_create_calls == [(
+            'b54-padiem-claw', 'b62', 'usr_syntheticuser', 'sub_synthetic',
+            'password')]
+        # One more verified request with the session alive adds only the
+        # two per-product session lookups: no membership, link or
+        # establishment calls.
+        counts = (len(authority.membership_calls), len(authority.ensure_calls),
+                  len(authority.link_create_calls),
+                  len(authority.establish_calls), len(authority.resolve_calls))
+        await auth.user_id(None, 'valid')
+        assert authority.resolve_calls[-2:] == ['b62', 'b54-padiem-claw']
+        assert (len(authority.membership_calls), len(authority.ensure_calls),
+                len(authority.link_create_calls),
+                len(authority.establish_calls)) == counts[:4]
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_concurrent_first_requests_leave_one_b54_link():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b54-padiem-claw': NOT_FOUND})
+        users = await asyncio.gather(
+            _auth(authority).user_id(None, 'valid'),
+            _auth(authority).user_id(None, 'valid'))
+        assert users == ['existing-chat-user', 'existing-chat-user']
+        assert authority.b54_links == [{
+            'product_user_id': 'existing-chat-user',
+            'canonical_subject_id': 'sub_synthetic', 'state': 'active'}]
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_identity_client_creates_and_deactivates_the_expected_subject_link():
+    async def scenario():
+        from app.control_plane_identity_worker import (
+            CloudflareControlPlaneIdentityAuthority,
+        )
+
+        class Binding:
+            def __init__(self):
+                self.calls = []
+
+            async def resolve_or_create_product_link_for_subject(self, payload):
+                self.calls.append(('create', dict(payload)))
+                if payload['auth_provider'] == 'password':
+                    return {'ok': False, 'error': {
+                        'code': 'identity_rebind_forbidden',
+                        'message': 'rejected'}}
+                return {'ok': True, 'link': {
+                    'product_id': payload['product_id'],
+                    'product_user_id': payload['product_user_id'],
+                    'canonical_subject_id': payload['canonical_subject_id'],
+                    'state': 'active'}}
+
+            async def deactivate_product_link(self, payload):
+                self.calls.append(('deactivate', dict(payload)))
+                return {'ok': True, 'revoked_sessions': 2, 'link': {
+                    'product_id': payload['product_id'],
+                    'product_user_id': payload['product_user_id'],
+                    'canonical_subject_id': payload['canonical_subject_id'],
+                    'state': 'revoked'}}
+
+        binding = Binding()
+        client = CloudflareControlPlaneIdentityAuthority(binding)
+        link = await client.resolve_or_create_product_link_for_subject(
+            product_id='b54-padiem-claw', source_product_id='b62',
+            product_user_id='usr_synthetic',
+            canonical_subject_id='sub_synthetic', auth_provider='google')
+        assert binding.calls[0] == ('create', {
+            'product_id': 'b54-padiem-claw', 'source_product_id': 'b62',
+            'product_user_id': 'usr_synthetic',
+            'canonical_subject_id': 'sub_synthetic',
+            'auth_provider': 'google'})
+        assert link.product_id == 'b54-padiem-claw'
+        assert link.state == 'active'
+        try:
+            await client.resolve_or_create_product_link_for_subject(
+                product_id='b54-padiem-claw', source_product_id='b62',
+                product_user_id='usr_synthetic',
+                canonical_subject_id='sub_synthetic', auth_provider='password')
+        except IdentityBridgeError as exc:
+            assert exc.code == 'identity_rebind_forbidden'
+        else:
+            raise AssertionError('a conflict code must propagate')
+        link, revoked = await client.deactivate_product_link(
+            product_id='b54-padiem-claw', product_user_id='usr_synthetic',
+            canonical_subject_id='sub_synthetic')
+        assert binding.calls[-1] == ('deactivate', {
+            'product_id': 'b54-padiem-claw',
+            'product_user_id': 'usr_synthetic',
+            'canonical_subject_id': 'sub_synthetic'})
+        assert link.state == 'revoked' and revoked == 2
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_cached_authority_delegates_deactivation():
+    async def scenario():
+        from app.identity_call_cache import CachedIdentityAuthority
+
+        calls = []
+
+        class Inner:
+            async def deactivate_product_link(self, **kwargs):
+                calls.append(kwargs)
+                return ('revoked-link', 3)
+
+        cached = CachedIdentityAuthority(Inner())
+        result = await cached.deactivate_product_link(
+            product_id='b54-padiem-claw', product_user_id='usr_synthetic',
+            canonical_subject_id='sub_synthetic')
+        assert result == ('revoked-link', 3)
+        assert calls == [{
+            'product_id': 'b54-padiem-claw',
+            'product_user_id': 'usr_synthetic',
+            'canonical_subject_id': 'sub_synthetic'}]
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=30))
