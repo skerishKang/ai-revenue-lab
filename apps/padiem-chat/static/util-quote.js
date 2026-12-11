@@ -33,6 +33,7 @@
       approvalFailed: "승인 처리에 실패했습니다. 다시 시도해 주세요.",
       workDoc: "작업 문서 내려받기",
       workFailed: "실제 작업을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+      executeForbidden: "인증된 Claw 실행 권한을 확인할 수 없습니다. 다시 로그인한 뒤 시도해 주세요.",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
       requestLabel: "받은 원문",
@@ -69,6 +70,7 @@
       approvalFailed: "Couldn’t process the decision. Try again.",
       workDoc: "Download work document",
       workFailed: "Couldn’t start the work. Try again shortly.",
+      executeForbidden: "We couldn’t confirm your authenticated Claw execution permission. Please sign in again and try again.",
       regenerate: "Draft again",
       refineChat: "Refine in chat",
       requestLabel: "Request",
@@ -231,6 +233,10 @@
 
   function errorMessage(err) {
     const status = err && err.status;
+    // #9663 stage 4 follow-up: a signed-in caller the server refuses for the
+    // Claw execute lane (403 canonical_b54_session_unavailable) is not a
+    // sign-in problem; show the permission sentence instead of 로그인 안내.
+    if (err && err.code === "canonical_b54_session_unavailable") return t("executeForbidden");
     if (status === 401 || status === 403) return t("authNeeded");
     if (status === 429) return t("rateLimited");
     const code = err && err.code;

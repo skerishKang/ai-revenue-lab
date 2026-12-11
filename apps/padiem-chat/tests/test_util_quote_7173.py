@@ -214,7 +214,18 @@ function jsonResponse(status, payload) {
     json: () => Promise.resolve(payload),
   });
 }
+let pendingResolve = null;
 function executeResponse(spec) {
+  if (spec && Array.isArray(spec.queue)) {
+    const next = spec.queue.length ? spec.queue.shift() : {};
+    return executeResponse(next);
+  }
+  if (spec && spec.pending) {
+    return new Promise((resolve) => { pendingResolve = resolve; });
+  }
+  if (spec && spec.status && spec.status !== 200) {
+    return jsonResponse(spec.status, { ok: false, error: { code: spec.code || "", message: "" } });
+  }
   if (spec && spec.waiting) {
     return jsonResponse(200, { ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } });
   }
@@ -277,6 +288,58 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
     authState = { authenticated: true };
     listeners["padiem:auth-state"]();
     check("auth_event_remounts_form", Boolean(find(host, ".util-form")) && !find(host, ".util-gate"));
+    console.log(JSON.stringify(result));
+    return;
+  }
+
+  if (scenario.workJourney) {
+    const host = El("div"); host.className = "util-tool-body";
+    check("journey_mount", api.mount(host) === true);
+    const form = find(host, ".util-form");
+    const content = find(host, "#utilQuoteField-content");
+    const channel = find(host, "#utilQuoteField-channel");
+    const action = find(host, "#utilQuoteField-action");
+    const sender = find(host, "#utilQuoteField-sender_hint");
+    content.value = "A상사에서 10박스 견적 요청";
+    if (channel) channel.value = "email";
+    if (action) action.value = "order";
+    if (sender) sender.value = "A상사 담당자";
+    form.listeners.submit({ preventDefault() {} });
+    await tick(); await tick();
+    const workBtn = find(host, "[data-util-work-start]");
+    check("journey_work_present", Boolean(workBtn) && workBtn.disabled === false);
+    const execReqs = () => requests.filter(r => String(r.url).indexOf("/manual-intake/execute") >= 0);
+    workBtn.click();
+    await tick(); await tick();
+    check("journey_first_execute_sent", execReqs().length === 1);
+    result.journeyFirstText = text(host);
+    if (scenario.workJourney.pending) {
+      check("journey_working_text", /실제 작업을 시작하는 중/.test(text(host)));
+      check("journey_work_disabled", workBtn.disabled === true);
+      workBtn.click();
+      await tick(); await tick();
+      check("journey_duplicate_blocked", execReqs().length === 1);
+      pendingResolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve({ ok: true, result: { request_id: "run_waiting1", channel: "email", action: "order_draft", title: "승인 대기", result_text: null, status: "waiting_approval", approval_required: true, continuation_ref: "cont_fake1" } }) });
+      pendingResolve = null;
+      await tick(); await tick();
+      check("journey_approval_after_release", Boolean(find(host, "[data-util-work-approve]")));
+      if (scenario.workJourney.authLoss) {
+        authState = { authenticated: false };
+        listeners["padiem:auth-state"]();
+        check("journey_auth_loss_clears_approval", !find(host, "[data-util-work-approve]"));
+        check("journey_auth_loss_shows_gate", Boolean(find(host, ".util-gate")));
+      }
+    } else {
+      check("journey_work_reenabled", workBtn.disabled === false);
+      content.value = "재작성한 초안";
+      workBtn.click();
+      await tick(); await tick();
+      check("journey_retry_sent", execReqs().length === 2);
+      check("journey_retry_uses_current_value", execReqs().length === 2 && execReqs()[1].body.content === "재작성한 초안");
+      const output = find(host, "#utilQuoteOutput");
+      check("journey_retry_result_rendered", Boolean(output) && text(output).indexOf("실행 결과") >= 0);
+    }
+    result.text = text(host);
     console.log(JSON.stringify(result));
     return;
   }
@@ -480,3 +543,36 @@ def test_behaviour_work_start_deny_renders_refusal() -> None:
         "approval_result_rendered", "approval_box_closed_after_terminal",
     ))
     assert "승인이 거절되었습니다" in result["text"]
+
+
+def test_behaviour_work_403_canonical_shows_permission_copy_and_retry_uses_current_value() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [
+                               {"status": 403, "code": "canonical_b54_session_unavailable"}, {}]}})
+    _assert_checks(result, ("journey_mount", "journey_work_present",
+                            "journey_first_execute_sent", "journey_work_reenabled",
+                            "journey_retry_sent", "journey_retry_uses_current_value",
+                            "journey_retry_result_rendered"))
+    first = result.get("journeyFirstText") or ""
+    assert "인증된 Claw 실행 권한을 확인할 수 없습니다" in first, first
+    assert "로그인이 필요합니다" not in first, first
+
+
+def test_behaviour_work_401_shows_login_guidance() -> None:
+    result = _run_harness({"workJourney": {},
+                           "execute": {"queue": [
+                               {"status": 401, "code": "unauthorized"}, {}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_work_reenabled"))
+    first = result.get("journeyFirstText") or ""
+    assert "로그인이 필요합니다" in first, first
+    assert "권한을 확인할 수 없습니다" not in first, first
+
+
+def test_behaviour_work_pending_blocks_duplicate_and_auth_loss_clears() -> None:
+    result = _run_harness({"workJourney": {"pending": True, "authLoss": True},
+                           "execute": {"queue": [{"pending": True}]}})
+    _assert_checks(result, ("journey_first_execute_sent", "journey_working_text",
+                            "journey_work_disabled", "journey_duplicate_blocked",
+                            "journey_approval_after_release",
+                            "journey_auth_loss_clears_approval",
+                            "journey_auth_loss_shows_gate"))
