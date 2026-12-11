@@ -15,7 +15,7 @@ from .history_conversation_page import (
     CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, conversation_public,
     decode_conversation_cursor, encode_conversation_cursor, kind_clause,
 )
-from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, _APPEND_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
+from .history_constants import MAX_HISTORY_TITLE_CHARS, MAX_PROJECTS, _APPEND_EXCHANGE_SQL, _APPEND_PARTIAL_EXCHANGE_SQL, _require_product_scope, strip_pc_scope_marker
 from .history_errors import HistoryError, HistoryForbidden, HistoryPinUnavailable
 from .history_ids import _chat_id, _message_id, _message_reference, _project_id, validate_conversation_id, validate_project_fields
 from .history_pinned import _pinned_column_missing
@@ -153,29 +153,36 @@ class ConversationStore(StoreCore):
         requested = result_cap if limit is None else max(1, int(limit))
         bounded = -1 if requested is None else requested if result_cap is None else min(requested, result_cap)
         scan_limit = -1 if scan_cap is None else scan_cap  # tier-limit-keep: 3 SQLite/D1 LIMIT -1은 상한 없음 표시
-        # #9632 후속: 실패 안내 문구 답변 행은 검색 대상에서 제외한다.
+        # Apply the same exclusion to both the match and its displayed snippet.
         failed_marks = ",".join("?" * len(FAILED_CONTENTS))
-        rows = await self._all_with_pinned(
-            "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at, c.pinned, "
+        failed_copy = f"m.content IN ({failed_marks})"
+        sql = (
+            "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at{pinned}, "
             "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            f" AND instr(lower(m.content), lower(?)) > 0 AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
+            " AND instr(lower(m.content), lower(?)) > 0 {eligible} ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
             "FROM conversations c "
             "WHERE c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS ("
             "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            f"  AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) "
+            "  {eligible} "
             "  ORDER BY m.sequence_number DESC LIMIT ?) scan WHERE instr(lower(scan.content), lower(?)) > 0)) "
-            "ORDER BY c.pinned DESC, c.updated_at DESC LIMIT ?",
-            "SELECT c.id, c.title, c.project_id, c.created_at, c.updated_at, "
-            "(SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            f" AND instr(lower(m.content), lower(?)) > 0 AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
-            "FROM conversations c "
-            "WHERE c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS ("
-            "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
-            f"  AND NOT (m.role='assistant' AND m.content IN ({failed_marks})) "
-            "  ORDER BY m.sequence_number DESC LIMIT ?) scan WHERE instr(lower(scan.content), lower(?)) > 0)) "
-            "ORDER BY c.updated_at DESC LIMIT ?",
-            needle, *FAILED_CONTENTS, user_id, scope, needle, *FAILED_CONTENTS, scan_limit, needle, bounded,
+            "ORDER BY {pinned_order}c.updated_at DESC LIMIT ?"
         )
+
+        async def search(excluded: str) -> list[dict[str, Any]]:
+            eligible = f"AND NOT (m.role='assistant' AND ({excluded}))"
+            return await self._all_with_pinned(
+                sql.format(eligible=eligible, pinned=", c.pinned", pinned_order="c.pinned DESC, "),
+                sql.format(eligible=eligible, pinned="", pinned_order=""),
+                needle, *FAILED_CONTENTS, user_id, scope, needle, *FAILED_CONTENTS, scan_limit, needle, bounded,
+            )
+
+        try:
+            rows = await search(f"m.status IN ('partial', 'failed') OR {failed_copy}")
+        except Exception as exc:
+            if "no such column: m.status" not in str(exc):
+                raise
+            # Before migration 165 the only unfinished rows are legacy failure copies.
+            rows = await search(failed_copy)
         return [{
             "id": str(row.get("id", "")),
             "title": str(row.get("title", "")),
@@ -437,7 +444,11 @@ class ConversationStore(StoreCore):
         )
         return True
 
-    async def append_exchange(self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str, project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None) -> str:
+    async def append_exchange(
+        self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str,
+        project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None,
+        assistant_partial: bool = False,
+    ) -> str:
         scope = _require_product_scope(product_scope)
         message_chars = await self._history_message_limit(user_id, scope)
         user_content = _bounded_text(user_text, "user_text", max_chars=message_chars)
@@ -496,7 +507,7 @@ class ConversationStore(StoreCore):
             # `UNIQUE(conversation_id, sequence_number)` and cannot leave a
             # half-written turn behind.
             await self._run(
-                _APPEND_EXCHANGE_SQL,
+                _APPEND_PARTIAL_EXCHANGE_SQL if assistant_partial else _APPEND_EXCHANGE_SQL,
                 cid,
                 user_msg_id, cid, user_content, now,
                 answer_msg_id, cid, assistant_content, now,

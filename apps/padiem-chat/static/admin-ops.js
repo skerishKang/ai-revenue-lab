@@ -222,6 +222,7 @@
     input.value = item.ops_memo || "";
     input.placeholder = "운영 메모(고객에게 보이지 않습니다)";
     input.setAttribute("aria-label", "운영 메모 입력");
+    input.dataset.adminWrite = "1";
     const save = node("button", "메모 저장", "ops-reply-send");
     save.type = "button";
     save.addEventListener("click", () => { void saveSiteMemo(item.id, input, li); });
@@ -311,6 +312,7 @@
     input.rows = 2;
     input.placeholder = "답글 달기(고객에게 보입니다)";
     input.setAttribute("aria-label", "답글 입력");
+    input.dataset.adminWrite = "1";
     const send = node("button", "답글 달기", "ops-reply-send");
     send.type = "button";
     send.addEventListener("click", () => { void sendReply(item.id, input, li); });

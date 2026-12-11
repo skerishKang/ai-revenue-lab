@@ -23,6 +23,8 @@
   let showTimer = null;
   let hideTimer = null;
   let currentAnchor = null;
+  let anchorRect = null;
+  let placementFrame = null;
   const tooltipId = "padiem-shared-tooltip";
 
   function ensureBubble() {
@@ -59,9 +61,9 @@
     return null;
   }
 
-  function place(anchor) {
+  function place(anchor, rect = anchor.getBoundingClientRect()) {
     const node = ensureBubble();
-    const rect = anchor.getBoundingClientRect();
+    anchorRect = rect;
     node.style.visibility = "hidden";
     node.style.left = "0px";
     node.style.top = "0px";
@@ -117,6 +119,9 @@
     node.dataset.padiemTooltipState = "visible";
     node.setAttribute("aria-hidden", "false");
     anchor.setAttribute("aria-describedby", tooltipId);
+    if (placementFrame === null) {
+      placementFrame = window.requestAnimationFrame(followAnchor);
+    }
   }
 
   function hide() {
@@ -124,6 +129,8 @@
     // (e.g. the pointer entered right before a click dismissed it).
     window.clearTimeout(showTimer);
     window.clearTimeout(hideTimer);
+    window.cancelAnimationFrame(placementFrame);
+    placementFrame = null;
     if (!bubble) return;
     bubble.dataset.padiemTooltipState = "hidden";
     bubble.setAttribute("aria-hidden", "true");
@@ -147,10 +154,27 @@
     hide();
   }
 
-  /* #9807: the chip is fixed at show() time, but its anchor can move
-   * afterwards — a visual-viewport inset change shifts the fixed composer,
-   * and a font swap changes the chip's own size. Re-place a visible chip
-   * on those layout changes instead of leaving it over the buttons. */
+  /* The fixed chip has to follow position-only layout shifts, including a
+   * composer inset applied after the viewport event. While visible, read
+   * the anchor box before paint and only re-place the chip if it moved. */
+  function followAnchor() {
+    if (!currentAnchor?.isConnected) {
+      hide();
+      return;
+    }
+    const rect = currentAnchor.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) {
+      hide();
+      return;
+    }
+    if (rect.x !== anchorRect.x || rect.y !== anchorRect.y
+        || rect.width !== anchorRect.width || rect.height !== anchorRect.height) {
+      place(currentAnchor, rect);
+    }
+    placementFrame = window.requestAnimationFrame(followAnchor);
+  }
+
+  // A font swap or viewport resize can change placement with a fixed anchor.
   function replaceIfVisible() {
     if (!bubble || !currentAnchor || !currentAnchor.isConnected) return;
     if (bubble.dataset.padiemTooltipState !== "visible") return;

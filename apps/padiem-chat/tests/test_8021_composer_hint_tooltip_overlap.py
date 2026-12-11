@@ -54,7 +54,8 @@ MEASURE = """() => {
   const buttons = [...document.querySelectorAll('#composerForm button')]
     .map(rectOf).filter((b) => b && b.painted);
   const chip = rectOf(document.getElementById('padiem-shared-tooltip'));
-  return {hint, buttons, chip, innerWidth: window.innerWidth,
+  return {hint, buttons, chip, send: rectOf(document.getElementById('sendButton')),
+          innerWidth: window.innerWidth,
           innerHeight: window.innerHeight};
 }"""
 
@@ -132,7 +133,7 @@ def test_composer_notice_and_chip_stay_off_the_buttons(static_url, width, height
         assert hint["x"] >= 0 and hint["right"] <= state["innerWidth"], (theme, width, hint)
         # No composer button box under it — the overlap that hid the message.
         covered = [b for b in state["buttons"] if _overlaps(hint, b)]
-        assert covered == [], (theme, width, covered)
+        assert covered == [], (theme, width, "notice", hint, covered)
 
         # The shared chip: keyboard focus on send shows it after ~120ms.
         page.evaluate("document.getElementById('sendButton').focus()")
@@ -145,7 +146,19 @@ def test_composer_notice_and_chip_stay_off_the_buttons(static_url, width, height
         assert chip and chip["painted"], (theme, width, state)
         assert page.evaluate(TOOLTIP_STATE) == "visible", (theme, width)
         covered = [b for b in chip_state["buttons"] if _overlaps(chip, b)]
-        assert covered == [], (theme, width, covered)
+        assert covered == [], (theme, width, "chip", chip, covered)
+
+        if theme == "padiem-glass" and width == 390:
+            # The mobile composer can move after a viewport event has already
+            # been handled, without another resize of the viewport or its anchor.
+            page.evaluate("""async () => {
+              document.documentElement.style.setProperty('--padiem-visual-keyboard-inset', '50px');
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }""")
+            moved = page.evaluate(MEASURE)
+            assert moved["send"]["y"] == chip_state["send"]["y"] - 50, moved
+            covered = [b for b in moved["buttons"] if _overlaps(moved["chip"], b)]
+            assert covered == [], (theme, width, "chip after inset", moved["chip"], covered)
 
         # The first keystroke closes it, immediately.
         page.evaluate(

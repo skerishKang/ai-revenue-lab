@@ -76,7 +76,14 @@ param(
     [string]$LogPath = "",
     # Release anyway when a recent release log has no terminal marker
     # (another release may be in progress). A dry-run only warns.
-    [switch]$Force
+    [switch]$Force,
+    # Deploy every step unconditionally. Without -Full the script compares
+    # the pinned SHA with the previous completed release's SHA and skips the
+    # COM2 deploy unit and the front/pages steps only when the changed paths
+    # prove their inputs untouched (see Get-ReleaseSkipPlan). Any doubt —
+    # an unreadable previous SHA, a failed diff, an ambiguous path — deploys
+    # everything. STEP 5 verification and the post-deploy AI check never skip.
+    [switch]$Full
 )
 
 $ErrorActionPreference = "Stop"
@@ -828,6 +835,96 @@ function Resolve-PostDeployAiNeed([string]$SummaryLine) {
     return 'run-check'
 }
 
+function Get-PreviousReleaseSha([string]$Dir, [string]$CurrentLogPath) {
+    # The previous completed release's pinned SHA, read back from its own
+    # audit log. Only a log that reached "release complete" counts: a failed
+    # or still-running release proves nothing about what is serving now.
+    # Any doubt returns $null and the caller deploys everything.
+    try {
+        $resolved = [System.IO.Path]::GetFullPath($CurrentLogPath)
+    }
+    catch { return $null }
+    $logs = @(Get-ChildItem -Path $Dir -Filter "release_*.log" -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^release_\d+\.log$' -and $_.FullName -ne $resolved } |
+        Sort-Object LastWriteTime -Descending)
+    foreach ($log in $logs) {
+        try {
+            $lines = @(Get-Content -LiteralPath $log.FullName -Encoding UTF8 -ErrorAction Stop)
+        }
+        catch { continue }
+        $text = $lines -join "`n"
+        if ($text -notmatch '(?m)^release complete(?:;|$)') { continue }
+        $shaMatch = [regex]::Match($text, '(?m)^release SHA = ([0-9a-f]{40}) ')
+        if ($shaMatch.Success) { return $shaMatch.Groups[1].Value }
+    }
+    return $null
+}
+
+function Test-Com2ExcludedPath([string]$Path) {
+    # Mirror of deploy_path_exclusion in deploy/host-com2/deploy_from_main.sh:
+    # test, documentation and sample-environment changes never justify a
+    # service restart on COM2. Keep the two lists in step by hand.
+    $base = $Path.Substring($Path.LastIndexOf("/") + 1)
+    if ($Path -match '(^|/)tests?/') { return $true }
+    if ($base -match '^test_.*\.py$' -or $base -match '^.*_test\.py$' -or
+        $base -eq 'conftest.py' -or $base -eq 'pytest.ini' -or $base -like '*.test.mjs' -or
+        $base -eq '.env.example' -or $base -eq '.gitignore' -or $base -eq 'progress.md') {
+        return $true
+    }
+    if ($Path -match '(^|/)docs/') { return $true }
+    if ($base -like '*.md') { return $true }
+    return $false
+}
+
+function Test-FrontInputPath([string]$Path) {
+    # Everything STEP 3 (front Worker) and STEP 4 (pages mirror) actually
+    # ship: the front app tree, the static tree both surfaces serve, the
+    # pages build, and the stamper this script copies into the extraction.
+    # The release script itself counts too: a changed stamper copy rides
+    # along with it, and an ambiguous script change must deploy, not skip.
+    return ($Path -like 'apps/padiem-chat-front/*' -or
+            $Path -like 'apps/padiem-chat/static/*' -or
+            $Path -like 'apps/padiem-chat-pages/*' -or
+            $Path -eq 'deploy/chat-release/stamp_index_html.mjs' -or
+            $Path -eq 'deploy/chat-release/release_chat.ps1')
+}
+
+function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$RepoRoot) {
+    # Changed-path verdicts for STEP 2 (COM2 unit) and STEP 3/4 (front/pages).
+    # STEP 2b keeps its own served-version comparison and STEP 5 never skips.
+    # The COM2 unit itself re-judges by content once launched; this plan only
+    # avoids launching it when every changed path is a COM2-excluded one, and
+    # avoids the front/pages redeploy only when their inputs are untouched.
+    # Any doubt deploys: no previous SHA, a failed diff, or any path the
+    # rules below do not prove irrelevant.
+    $deployAll = @{ Com2 = 'deploy'; Front = 'deploy'; Reason = '' }
+    if (-not $PreviousSha) {
+        $deployAll.Reason = 'no-previous-sha'
+        return $deployAll
+    }
+    $paths = @()
+    try {
+        $raw = & git -C $RepoRoot diff --name-only $PreviousSha $ShaCommit 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            $deployAll.Reason = 'diff-failed'
+            return $deployAll
+        }
+        if ($raw) { $paths = @($raw | ForEach-Object { "$($_)".Trim() } | Where-Object { $_ }) }
+    }
+    catch {
+        $deployAll.Reason = 'diff-failed'
+        return $deployAll
+    }
+    $frontNeeded = @($paths | Where-Object { Test-FrontInputPath $_ }).Count -gt 0
+    $com2Needed = @($paths | Where-Object { -not (Test-Com2ExcludedPath $_) }).Count -gt 0
+    $plan = @{
+        Com2 = $(if ($com2Needed) { 'deploy' } else { 'skip' })
+        Front = $(if ($frontNeeded) { 'deploy' } else { 'skip' })
+        Reason = $(if (-not $com2Needed -and -not $frontNeeded) { 'unchanged-inputs' } else { 'changed-inputs' })
+    }
+    return $plan
+}
+
 function Get-Com2QaCredentials {
     # The AI check authenticates the public origin with the QA pair from
     # COM2's /etc/padiem/qa-smoke.env — the same file the deploy unit sources.
@@ -990,6 +1087,23 @@ if ($LASTEXITCODE -ne 0) {
 Write-Info "release SHA = $shaCommit (on main history)"
 Add-Summary "SHA=$shaCommit"
 
+# Changed-path skip plan (-Full turns it off). The previous SHA comes from
+# the last completed release log; without one everything deploys. STEP 5
+# verification and the post-deploy AI check are never part of the plan.
+$Script:PreviousReleaseSha = $null
+$Script:SkipPlan = @{ Com2 = 'deploy'; Front = 'deploy'; Reason = 'full-forced' }
+if ($Full) {
+    Write-Info "skip plan: full deploy forced (-Full)"
+    Add-Summary "SKIP_PLAN=full prev=forced"
+}
+else {
+    $Script:PreviousReleaseSha = Get-PreviousReleaseSha (Split-Path $Script:ReleaseLogPath -Parent) $Script:ReleaseLogPath
+    $Script:SkipPlan = Get-ReleaseSkipPlan $Script:PreviousReleaseSha $shaCommit $RepoRoot
+    $prevShown = $(if ($Script:PreviousReleaseSha) { $Script:PreviousReleaseSha.Substring(0, 8) } else { 'none' })
+    Write-Info "skip plan: com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"
+    Add-Summary "SKIP_PLAN com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"
+}
+
 if ($DryRun) {
     Write-Info "[DRYRUN] step 1 passed; no deployment will happen below."
 }
@@ -1042,7 +1156,27 @@ else {
     }
 }
 
-if ($DryRun) {
+if (-not $DryRun -and $Script:SkipPlan.Com2 -eq 'skip') {
+    # Every changed path is COM2-excluded (tests/docs/samples): the COM2
+    # unit would end NO_SERVICE_CHANGES without touching a service, so the
+    # launch and its journal poll are skipped. The ai:SKIP summary below
+    # keeps the unconditional post-deploy AI check in force — skipping the
+    # unit never skips the AI verdict.
+    Write-Info "STEP 2/6 SKIP(unchanged: COM2 대상 변경 없음, prev=$($Script:PreviousReleaseSha), reason=$($Script:SkipPlan.Reason))"
+    $summaryLine = "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP ai:SKIP tools_serialization:SKIP file-lane:SKIP"
+    Write-Info "COM2_DEPLOY_SUMMARY=$summaryLine"
+    Add-Summary "COM2_DEPLOY_SUMMARY=$summaryLine"
+    Assert-Com2DeploySummary $summaryLine
+    if ((Resolve-PostDeployAiNeed $summaryLine) -eq 'run-check') {
+        $aiScript = Join-Path $RepoRoot (Join-Path ".github" (Join-Path "scripts" "post_deploy_ai_answer_check.py"))
+        if (-not (Test-Path -LiteralPath $aiScript)) {
+            throw "STEP2_FAIL: the post-deploy AI check script is missing from the release checkout ($aiScript)"
+        }
+        $aiResult = Invoke-PostDeployAiCheck -ScriptPath $aiScript -BaseUrl "https://chat.padiem.net" -CredentialLoader ${function:Get-Com2QaCredentials}
+        Add-Summary "AI_CHECK=$aiResult (COM1 side)"
+    }
+}
+elseif ($DryRun) {
     Write-Info "[DRYRUN] launcher sh uploaded to $remoteShPath would be:"
     foreach ($line in ($remoteSh -split "`n")) { Write-Info "    | $line" }
     Write-Info "[DRYRUN] would run: scp -i $Script:Com2SshKey -o BatchMode=yes <local LF copy> $($Script:Com2SshTarget):$remoteShPath"
@@ -1194,6 +1328,14 @@ if (-not (Test-Path (Join-Path $shaFrontDir "../padiem-chat/static/index.html"))
 # extracted pages build imports it. Kept in a separate file so this script
 # only orchestrates.
 $assetVersion = $shaCommit.Substring(0, 8)
+if (-not $DryRun -and $Script:SkipPlan.Front -eq 'skip' -and $Script:PreviousReleaseSha) {
+    # STEP 3/4 are skipped below, so the surfaces keep serving the previous
+    # release's stamp. Stamp the comparison copy with that same version:
+    # the front inputs are byte-identical between the two SHAs, so the
+    # stamped bytes still match what is live and STEP 5 verifies the real
+    # surfaces instead of a fresh deploy that never happened.
+    $assetVersion = $Script:PreviousReleaseSha.Substring(0, 8)
+}
 $stampStaticDir = Join-Path $tmpRoot "stamped-static"
 Copy-Item $shaStaticDir $stampStaticDir -Recurse
 & node $Script:Stamper $stampStaticDir $assetVersion
@@ -1206,6 +1348,11 @@ $Script:FrontDeployed = $false
 $Script:PrevFrontVersion = $null
 $Script:NewFrontVersion = $null
 try {
+    if (-not $DryRun -and $Script:SkipPlan.Front -eq 'skip') {
+        Write-Info "STEP 3/6 SKIP(unchanged: front·static·pages 입력 무변경, prev=$($Script:PreviousReleaseSha), reason=$($Script:SkipPlan.Reason))"
+        Add-Summary "FRONT_DEPLOY=SKIP(unchanged)"
+    }
+    else {
     & node --test test/worker.test.mjs
     if ($LASTEXITCODE -ne 0) { throw "STEP3_FAIL: node --test test/worker.test.mjs failed" }
 
@@ -1241,6 +1388,7 @@ try {
         Write-Info "front deployed; new Version ID = $(if ($Script:NewFrontVersion) { $Script:NewFrontVersion } else { '(unparsed; see deploy output)' })"
         Add-Summary "FRONT_VERSION_NEW=$($Script:NewFrontVersion)"
     }
+    }
 }
 catch {
     Invoke-FrontRollbackIfNeeded
@@ -1262,7 +1410,11 @@ Pop-Location
 $Script:PagesDeploymentUrl = $null
 try {
     Write-Step "4/6 pages mirror (padiem-chat.pages.dev)"
-    if ($DryRun) {
+    if (-not $DryRun -and $Script:SkipPlan.Front -eq 'skip') {
+        Write-Info "STEP 4/6 SKIP(unchanged: front·static·pages 입력 무변경, prev=$($Script:PreviousReleaseSha), reason=$($Script:SkipPlan.Reason))"
+        Add-Summary "PAGES_DEPLOY=SKIP(unchanged)"
+    }
+    elseif ($DryRun) {
         Write-Info "[DRYRUN] would run (in $shaPagesDir): node build.mjs ; npx wrangler pages deploy dist --project-name $Script:PagesProject --branch main"
         Write-Info "[DRYRUN] then read the immutable deployment host from that output for the STEP 5 snapshot comparison (production alias only when absent)"
     }

@@ -116,7 +116,7 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
     """방금 저장된 마지막 assistant 행에 상태를 찍는다.
 
     상태 칸이 아직 없는 DB(마이그레이션 전)에서는 실패 문구 대조가 계속
-    권위이므로 조용히 지나간다. 부분 답 행도 그 경우 내용으로만 남는다.
+    권위이므로 조용히 지나간다.
     """
     if store is None or not conversation_id:
         return
@@ -160,20 +160,14 @@ async def save_partial_exchange(
         ):
             return conversation_id
     try:
-        if project_id is None:
-            saved_id = await store.append_exchange(
-                uid, conversation_id, user_text, partial_text,
-                product_scope=PRODUCT_SCOPE_CHAT,
-            )
-        else:
-            saved_id = await store.append_exchange(
-                uid, conversation_id, user_text, partial_text,
-                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
-            )
+        # Store the status in the same insert so no reader or concurrent turn
+        # can mistake these bytes for a complete answer.
+        return await store.append_exchange(
+            uid, conversation_id, user_text, partial_text,
+            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, assistant_partial=True,
+        )
     except Exception:
         return None
-    await _mark_last_assistant_status(store, saved_id, "partial")
-    return saved_id
 
 
 class TurnSaveGuard:
@@ -203,12 +197,13 @@ class TurnSaveGuard:
         self._saved = False
 
     async def fail(self, copy: str, partial: str = "") -> str | None:
+        saved = None
         if partial and str(partial).strip():
             saved = await save_partial_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, partial,
                 project_id=self.project_id,
             )
-        else:
+        if saved is None:
             saved = await save_failed_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, copy,
                 project_id=self.project_id,
@@ -271,16 +266,7 @@ class TurnSaveGuard:
         if not self._interrupted or self._saved or self.settled:
             return
         self._saved = True
-        if self._partial and str(self._partial).strip():
-            await save_partial_exchange(
-                self.store, self.uid, self.conversation_id, self.user_text, self._partial,
-                project_id=self.project_id,
-            )
-            return
-        await save_failed_exchange(
-            self.store, self.uid, self.conversation_id, self.user_text, COPY_INTERRUPTED,
-            project_id=self.project_id,
-        )
+        await self.fail(COPY_INTERRUPTED, self._partial)
 
     def background(self) -> BackgroundTask:
         """취소 범위가 끝난 뒤 요청 작업 안에서 끊긴 턴을 저장한다(정해진 턴은 그냥 지나간다)."""

@@ -38,6 +38,8 @@ ERROR_MODEL_STALL = "error_model_stall"
 ERROR_PROVIDER = "error_provider_failure"
 ERROR_HTTP_4XX = "error_http_4xx"
 ERROR_HTTP_5XX = "error_http_5xx"
+#: 등록된 PC 작업이 대기 시간 안에 응답하지 않아 실패한 횟수.
+PC_NO_RESPONSE = "pc_no_response"
 #: 자동 이어가기가 실제로 발동한 횟수(#9659의 이어가기 고리).
 AUTO_CONTINUATION = "auto_continuation"
 #: Claw 작업 실행이 시작된 횟수.
@@ -64,6 +66,7 @@ FEATURES = frozenset({
     ERROR_PROVIDER,
     ERROR_HTTP_4XX,
     ERROR_HTTP_5XX,
+    PC_NO_RESPONSE,
     AUTO_CONTINUATION,
     CLAW_RUN,
     SIGNUP,

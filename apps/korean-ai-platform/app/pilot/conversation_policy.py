@@ -175,9 +175,40 @@ def turn_depth(
     depth = thinking_depth(row, turn.depth)
     if depth is None:
         return WireDepth()
+    return _wire_depth(row, depth)
+
+
+def _wire_depth(row: dict, depth: str) -> WireDepth:
     wire = row["depth_wire"]
     if wire == "effort":
         return WireDepth(effort=_EFFORT[depth])
     if wire == "level":
         return WireDepth(level=_LEVEL[depth])
     return WireDepth(budget=row["depth_budgets"][depth])
+
+
+def tier_default_depth(model_id: str, grade: str | None) -> WireDepth | None:
+    """#9652: the tier default depth for a request that carried no depth.
+
+    Only a model the catalog declares reasoning-capable takes the tier
+    default; an unsupported model keeps today's wire (nothing sent). A
+    model with no row for the grade, or a row that does not support
+    depth, also answers None so the caller's existing fallback stands.
+    No input-length or selection rule runs here: those guard a signed
+    turn, and an unsigned request has neither.
+    """
+    if grade is None:
+        return None
+    from .catalog import get_catalog_by_id
+    from .reasoning_policy import reasoning_effort_for_model
+
+    if reasoning_effort_for_model(model_id) is None:
+        return None
+    model = get_catalog_by_id(model_id)
+    row = (model.conversation_policy or {}).get(grade) if model is not None else None
+    if row is None:
+        return None
+    depth = thinking_depth(row, None)
+    if depth is None:
+        return None
+    return _wire_depth(row, depth)

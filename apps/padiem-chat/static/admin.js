@@ -240,6 +240,7 @@
     box.type = "checkbox";
     box.checked = managed;
     box.setAttribute("aria-label", (pcName || "PC") + " 관리 PC 표시");
+    box.dataset.adminWrite = "1";
     box.addEventListener("change", () => {
       void setManaged(link, box).then(() => {
         const now = managedState.get(link.link_id) === true;

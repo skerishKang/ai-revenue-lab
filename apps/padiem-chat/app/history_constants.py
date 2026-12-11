@@ -161,15 +161,19 @@ KNOWN_PRODUCT_SCOPES = frozenset({PRODUCT_SCOPE_CHAT, PRODUCT_SCOPE_B66})
 # The `next_sequence` CTE is read once for the statement, so the user row takes
 # `n` and the assistant row takes `n + 1` — adjacent, with no gap and no
 # duplicated number. `COALESCE(MAX(...), -1) + 1` keeps a first turn at 0.
-_APPEND_EXCHANGE_SQL = (
+_APPEND_EXCHANGE_TEMPLATE = (
     "WITH next_sequence AS ("
     " SELECT COALESCE(MAX(sequence_number), -1) + 1 AS n"
     " FROM messages WHERE conversation_id = ?"
     ") "
-    "INSERT INTO messages (id, conversation_id, sequence_number, role, content, created_at) "
-    "SELECT ?, ?, n, 'user', ?, ? FROM next_sequence "
+    "INSERT INTO messages (id, conversation_id, sequence_number, role, content, created_at{column}) "
+    "SELECT ?, ?, n, 'user', ?, ?{user_status} FROM next_sequence "
     "UNION ALL "
-    "SELECT ?, ?, n + 1, 'assistant', ?, ? FROM next_sequence"
+    "SELECT ?, ?, n + 1, 'assistant', ?, ?{answer_status} FROM next_sequence"
+)
+_APPEND_EXCHANGE_SQL = _APPEND_EXCHANGE_TEMPLATE.format(column="", user_status="", answer_status="")
+_APPEND_PARTIAL_EXCHANGE_SQL = _APPEND_EXCHANGE_TEMPLATE.format(
+    column=", status", user_status=", 'complete'", answer_status=", 'partial'",
 )
 
 

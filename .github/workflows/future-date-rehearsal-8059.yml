@@ -64,6 +64,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: apps/padiem-chat/uv.lock
 
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install libfaketime
         working-directory: .
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libfaketime

@@ -1,8 +1,12 @@
 """#9797 contract: the nightly Chat browser-test workflow runs every
-Playwright browser test in apps/padiem-chat/tests once a night on main only,
-sharded four ways on GitHub-hosted runners, exactly once (no retries, no
-skipping), and reports onto one reused fixed-title issue.
+Playwright browser test in apps/padiem-chat/tests with four hosted shards.
+Nightly retains its failure verdict and fixed issue; ready PRs observe the
+same tests without blocking the required checks.
 """
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,15 +33,22 @@ class NightlyChatBrowserTriggerTest(unittest.TestCase):
     def test_runs_once_a_night_in_the_kst_small_hours(self):
         self.assertEqual(self.triggers["schedule"], [{"cron": "0 19 * * *"}])
 
-    def test_manual_dispatch_only_no_pr_or_push_trigger(self):
+    def test_manual_baseline_and_ready_pr_triggers_without_push(self):
         self.assertIn("workflow_dispatch", self.triggers)
-        self.assertNotIn("pull_request", self.triggers)
+        baseline = self.triggers["workflow_dispatch"]["inputs"]["baseline_main_sha"]
+        self.assertEqual(baseline["type"], "string")
+        pr = self.triggers["pull_request"]
+        self.assertEqual(pr["branches"], ["main"])
+        self.assertEqual(pr["types"], ["opened", "synchronize", "reopened", "ready_for_review"])
+        self.assertIn("apps/padiem-chat/**", pr["paths"])
         self.assertNotIn("push", self.triggers)
 
     def test_nightly_runs_never_cancel_each_other(self):
         concurrency = self.data["concurrency"]
-        self.assertEqual(concurrency["group"], "b62-chat-browser-nightly")
-        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertIn("'nightly'", concurrency["group"])
+        self.assertIn("github.event.pull_request.number", concurrency["group"])
+        self.assertIn("github.run_id", concurrency["group"])
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
 
 class NightlyChatBrowserShardTest(unittest.TestCase):
@@ -46,8 +57,9 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         self.job = self.data["jobs"]["browser-tests"]
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_main_only_on_github_hosted_runners(self):
+    def test_main_and_ready_prs_on_github_hosted_runners(self):
         self.assertIn("refs/heads/main", self.job["if"])
+        self.assertIn("!github.event.pull_request.draft", self.job["if"])
         self.assertEqual(self.job["runs-on"], "ubuntu-24.04")
         self.assertNotIn("self-hosted", self.text)
 
@@ -60,6 +72,7 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         self.assertIn("playwright==1.55.0", self.text)
         self.assertIn("install-deps chromium", self.text)
         self.assertIn("install --only-shell chromium", self.text)
+        self.assertIn("playwright_apt_disable_microsoft_prod.sh", self.text)
 
     def test_uv_env_is_isolated_before_the_install_step(self):
         steps = self.job["steps"]
@@ -85,9 +98,36 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         for run in pytest_steps:
             self.assertNotIn("|| true", run)
             self.assertNotIn("--reruns", run)
-        self.assertNotIn("continue-on-error", self.job)
+        self.assertEqual(self.job["continue-on-error"], "${{ github.event_name == 'pull_request' }}")
         for step in self.job["steps"]:
             self.assertNotIn("continue-on-error", step, step.get("name"))
+
+    def test_summary_lists_escaped_failures_and_discloses_setup_errors(self):
+        step = next(s for s in self.job["steps"] if s.get("name") == "Summarize browser results")
+        self.assertEqual(step["if"], "always()")
+        self.assertEqual(step["env"]["TEST_OUTCOME"], "${{ steps.pytest.outcome }}")
+        script = step["run"].splitlines()[1:-1]
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, SHARD="0", MODE="observation", TEST_OUTCOME="skipped", RUNNER_TEMP=tmp)
+            def summary():
+                return subprocess.check_output(
+                    [sys.executable, "-c", "\n".join(script)], cwd=ROOT, env=env,
+                    text=True, timeout=10,
+                )
+
+            self.assertIn("Pytest did not complete", summary())
+            log = Path(tmp) / "browser-nightly-shard-0.log"
+            log.write_text(
+                "FAILED tests/test_ui.py::test_click[wide <x>] - private traceback\n"
+                "ERROR tests/test_setup.py - private setup detail\n",
+                encoding="utf-8",
+            )
+            env["TEST_OUTCOME"] = "failure"
+            report = summary()
+            self.assertIn("tests/test_ui.py::test_click[wide &lt;x&gt;]", report)
+            self.assertIn("tests/test_setup.py", report)
+            self.assertIn("Pytest failed", report)
+            self.assertNotIn("private", report)
 
 
 class NightlyChatBrowserReportTest(unittest.TestCase):
@@ -100,6 +140,8 @@ class NightlyChatBrowserReportTest(unittest.TestCase):
         self.assertEqual(self.job["needs"], ["browser-tests"])
         self.assertIn("always()", self.job["if"])
         self.assertIn("refs/heads/main", self.job["if"])
+        self.assertIn("github.event_name != 'pull_request'", self.job["if"])
+        self.assertIn("inputs.baseline_main_sha == ''", self.job["if"])
         self.assertEqual(self.job["permissions"]["issues"], "write")
 
     def test_one_fixed_title_issue_is_reused(self):

@@ -7,6 +7,12 @@
 /* ---- shared token defaults (fallback = light tokens, overridden per theme) ---- */
 :root {
   /* populated per theme; keep declarations here minimal so data-theme wins */
+  /* #9672: rich 시트는 기존 표 토큰만 읽고, 실제 값은 padiem-tokens.css의
+     각 테마 팔레트(--panel·--bg·--text·경계 토큰)가 제공한다. */
+  --rich-table-bg: var(--panel);
+  --rich-table-text: var(--text);
+  --rich-table-edge: var(--rich-response-inner-edge);
+  --rich-table-head-text: var(--text);
 }
 
 /* #7187 R3 2차: --line, --input-border-strong and --focus-ring now live in

@@ -44,6 +44,7 @@ EXPECTED_PATHS = (
     "apps/padiem-chat/static/**",
     ".github/workflows/b62-pr-preview.yml",
     ".github/scripts/b62_pr_preview_glass_qa.py",
+    ".github/scripts/playwright_apt_disable_microsoft_prod.sh",
 )
 
 DEPLOY_DIRECTORY = "apps/padiem-chat/static"
@@ -56,6 +57,7 @@ INCLUDED = (
     "apps/padiem-chat/static/nested/new/deep/file.css",
     ".github/workflows/b62-pr-preview.yml",
     ".github/scripts/b62_pr_preview_glass_qa.py",
+    ".github/scripts/playwright_apt_disable_microsoft_prod.sh",
 )
 
 EXCLUDED = (
