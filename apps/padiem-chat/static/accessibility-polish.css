@@ -64,7 +64,7 @@ html[data-theme="padiem-glass"] .answer-source-copy small {
 html[data-theme="padiem-glass"] .sidebar .mini-badge,
 html[data-theme="padiem-glass"] .sidebar .history-empty,
 html[data-theme="padiem-glass"] .sidebar .account-name {
-  color: rgba(255, 255, 255, .82) !important;
+  color: #ffffff !important;
 }.attachment-remove,
 .attachment-chip button,
 .section-add-button,

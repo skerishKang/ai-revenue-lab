@@ -271,6 +271,7 @@
     button.className = cls;
       const label = localeText(labelKey, labelFallback);
       button.setAttribute("aria-label", label);
+      button.setAttribute("title", label);
       // Owner 2026-10-20: the hint uses the shared PADIEM chip tooltip, so
       // the browser's own dark popup never appears beside it.
       button.setAttribute("data-padiem-tooltip", label);

@@ -241,7 +241,7 @@
   background: var(--starter-toggle-bg);
   color: var(--starter-toggle-text);
   padding: 3px 6px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.2;
   cursor: pointer;
 }
