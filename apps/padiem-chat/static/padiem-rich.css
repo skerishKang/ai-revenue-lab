@@ -38,10 +38,10 @@
   box-shadow: inset 0 1px 0 var(--inset-veil-ghost);
 }
 
-/* #9672: 표 카드는 코드 면과 달리 화면 밝기를 따른다(rich-response.css의 --panel). */
+/* #9672: 표 카드는 코드 면과 달리 화면 밝기를 따른다(테마의 --panel). */
 .rich-table-block {
   border-color: var(--rich-response-block-edge);
-  background: var(--panel);
+  background: var(--rich-table-bg);
 }
 
 .rich-code-header,
@@ -54,12 +54,6 @@
   letter-spacing: .04em;
 }
 
-.rich-table-actions {
-  border-bottom-color: var(--rich-response-inner-edge);
-  background: var(--bg);
-  color: var(--text);
-}
-
 .rich-code-copy,
 .rich-table-download {
   min-height: 28px;
@@ -68,21 +62,19 @@
   background: var(--surface-veil-faint);
 }
 
-.rich-code-copy:hover,
-.rich-table-download:hover {
+.rich-code-copy:hover {
   background: var(--surface-veil-dim);
   color: var(--rich-heading-text);
 }
 
-.rich-table-download {
-  border-color: var(--rich-response-control-edge);
-  background: var(--bg);
-  color: var(--text);
-}
-
+.rich-table-actions,
+.rich-table-block th,
+.rich-table-download,
 .rich-table-download:hover {
+  border-color: var(--rich-response-control-edge);
+  border-bottom-color: var(--rich-table-edge);
   background: var(--bg);
-  color: var(--text);
+  color: var(--rich-table-head-text);
 }
 
 .rich-code-block pre {
@@ -90,19 +82,11 @@
   color: var(--rich-code-text);
 }
 
-.rich-table-block table {
-  background: transparent;
-  color: var(--text);
-}
-
-.rich-table-block th,
+.rich-table-block table,
 .rich-table-block td {
-  border-bottom-color: var(--rich-response-inner-edge);
-}
-
-.rich-table-block th {
-  background: var(--bg);
-  color: var(--text);
+  background: transparent;
+  color: var(--rich-table-text);
+  border-bottom-color: var(--rich-table-edge);
 }
 
 /* Sources / research ------------------------------------------------------- */
