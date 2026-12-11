@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="./admin-ops-scores.css">
   <link rel="stylesheet" href="./admin-ops-alerts.css">
   <link rel="stylesheet" href="./admin-ops-news.css">
+  <!-- #9555 PR-4: 공통 휴대폰 표 규칙(핵심 열·행 카드·시험 칩). -->
+  <link rel="stylesheet" href="./admin-table-mobile.css">
   <!-- #9494: 주제별 페이지 셸(페이지 전환·접힌 받은함·모바일 메뉴). -->
   <link rel="stylesheet" href="./admin-pages.css">
   <!-- #9555 0단계: 보기 전용 관리자 안내와 쓰기 단추 비활성 표시. -->
@@ -37,7 +39,8 @@
   <script src="./admin-ops-audit.js" defer></script>
   <script src="./admin-time.js" defer></script>
 <script src="./admin-ops-inbox.js" defer></script>
-<script src="./admin-ops.js" defer></script>
+  <script src="./admin-ops.js" defer></script>
+  <script src="./admin-table-mobile.js" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -169,8 +172,8 @@
                       <input class="ops-score-input" id="opsJournalDays" type="number" min="1" max="365" step="1" value="30"></label>
                   </div>
                   <div class="ops-metrics" id="opsJournalMetrics"></div>
-                  <table class="ops-journal-table" aria-labelledby="opsJournalHeading">
-                    <thead><tr><th scope="col">고객</th><th scope="col">출처</th><th scope="col">회차 수</th><th scope="col">최근 점수</th><th scope="col">점수 흐름</th><th scope="col">마지막 회차</th></tr></thead>
+                  <table class="ops-journal-table" data-admin-mobile-table aria-labelledby="opsJournalHeading">
+                    <thead><tr><th scope="col">고객</th><th scope="col" class="col-opt">출처</th><th scope="col">회차 수</th><th scope="col">최근 점수</th><th scope="col" class="col-opt">점수 흐름</th><th scope="col" class="col-opt">마지막 회차</th></tr></thead>
                     <tbody id="opsJournalBody"></tbody>
                   </table>
                   <h3 id="opsJournalHeading" class="ops-score-label">고객별 회차 점수</h3>
@@ -210,8 +213,8 @@
                     <span class="header-actions">
                     <button class="ops-reload" id="opsAlertDispatch" type="button">다시 보내기</button></span></div>
                   <p class="ops-alert-config" id="opsAlertConfig"></p>
-                  <table class="ops-alert-table" aria-labelledby="opsAlertHeading">
-                    <thead><tr><th scope="col">채널</th><th scope="col">마지막 성공</th><th scope="col">마지막 실패</th><th scope="col">시도</th><th scope="col">포기</th></tr></thead>
+                  <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsAlertHeading">
+                    <thead><tr><th scope="col">채널</th><th scope="col">마지막 성공</th><th scope="col" class="col-opt">마지막 실패</th><th scope="col">시도</th><th scope="col" class="col-opt">포기</th></tr></thead>
                     <tbody id="opsAlertBody"></tbody>
                   </table>
                   <p class="ops-status" id="opsAlertStatus" hidden></p>
@@ -241,8 +244,8 @@
                     <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
                     <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
                     <button class="ops-reload" id="opsPcRolloutPause" type="button" data-admin-write="1">멈춤</button>
-                    <table class="ops-alert-table" aria-label="배포 단계별 PC 상태">
-                      <thead><tr><th scope="col">묶음</th><th scope="col">PC</th><th scope="col">새 버전</th><th scope="col">실패</th><th scope="col">롤백</th></tr></thead>
+                    <table class="ops-alert-table" data-admin-mobile-table aria-label="배포 단계별 PC 상태">
+                      <thead><tr><th scope="col" class="col-opt">묶음</th><th scope="col">PC</th><th scope="col">새 버전</th><th scope="col">실패</th><th scope="col" class="col-opt">롤백</th></tr></thead>
                       <tbody id="opsPcRolloutBody"></tbody>
                     </table>
                     <p class="ops-status" id="opsPcRolloutStatus" role="status" hidden></p>
@@ -255,8 +258,8 @@
                   </div>
                   <div class="ops-audit-block">
                     <h4>PC별 버전</h4>
-                  <table class="ops-alert-table" aria-labelledby="opsPcVersionsHeading">
-                    <thead><tr><th scope="col">PC</th><th scope="col">도우미 버전 / 빌드</th><th scope="col">Mesh Agent 버전</th><th scope="col">최근 상태 확인 (UTC)</th><th scope="col">업데이터 갱신</th></tr></thead>
+                  <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsPcVersionsHeading">
+                    <thead><tr><th scope="col">PC</th><th scope="col">도우미 버전 / 빌드</th><th scope="col" class="col-opt">Mesh Agent 버전</th><th scope="col">최근 상태 확인 (UTC)</th><th scope="col" class="col-opt">업데이터 갱신</th></tr></thead>
                     <tbody id="opsPcVersionsBody"></tbody>
                   </table>
                   </div>
@@ -270,8 +273,8 @@
               <section class="panel ops-panel" id="auditPanel">
                 <div class="ops-audit-block">
                   <div class="section-head compact"><h3 id="opsAuditHeading">최근 감사 기록</h3></div>
-                  <table class="ops-audit-table" aria-labelledby="opsAuditHeading">
-                    <thead><tr><th scope="col">시각</th><th scope="col">누가</th><th scope="col">무엇</th><th scope="col">대상</th></tr></thead>
+                  <table class="ops-audit-table" data-admin-mobile-table aria-labelledby="opsAuditHeading">
+                    <thead><tr><th scope="col">시각</th><th scope="col">누가</th><th scope="col">무엇</th><th scope="col" class="col-opt">대상</th></tr></thead>
                     <tbody id="opsAuditBody"></tbody>
                   </table>
                   <p class="ops-status" id="opsAuditStatus" hidden></p>
