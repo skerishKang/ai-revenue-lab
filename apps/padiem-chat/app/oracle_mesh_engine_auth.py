@@ -246,6 +246,9 @@ async def _pc_files_directory_target(
         "device_id": node_ref,
         "link_id": link.get("link_id"),
         "label": link.get("label"),
+        # #9758: only a link row that says "phone" is a phone; every other
+        # value (including a missing column on an unmigrated row) is a PC.
+        "device_kind": "phone" if link.get("device_kind") == "phone" else "pc",
         "roots": roots,
     }
 
