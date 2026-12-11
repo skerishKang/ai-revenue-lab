@@ -1651,7 +1651,7 @@ html[data-theme="light"] {
   --assistant-surface-bg: #ffffff;
   --assistant-surface-border: #e3e3e9;
   --input-text: #19191d;
-  --placeholder: #9b9ca5;
+  --placeholder: #6f7079;
   --topbar-bg: rgba(248,248,251,.86);
   --glass: rgba(255,255,255,.72);
   /* #7811 C2 foundation: light가 실제로 쓰는 아이콘·푸터 선. */
@@ -2305,7 +2305,7 @@ html[data-theme="padiem-glass"] {
   --glass-heading-ink: #16212a;
   --glass-secondary-copy-ink: #44515d;
   --glass-card-ink: #18232c;
-  --glass-input-placeholder-ink: rgba(37, 48, 58, .48);
+  --glass-input-placeholder-ink: #53606c;
   --glass-control-ink: #25333e;
   /* #7811 C3(261205): padiem-glass-brand-polish.css에 남은 색 리터럴을 역할
      토큰으로. 값은 치환 전 리터럴 그대로다. 바탕이 styles.css(바이트 고정)나

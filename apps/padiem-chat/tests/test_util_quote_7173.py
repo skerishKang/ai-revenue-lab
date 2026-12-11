@@ -374,7 +374,7 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
       await tick(); await tick();
       check("wait_timer_stopped_after_failure", intervals.size === 0);
       check("wait_cleared_after_failure", Boolean(waitElNow()) && waitElNow().hidden === true && String(waitElNow().textContent || "") === "");
-      check("wait_failure_shows_permission_copy", /권한을 확인할 수 없습니다/.test(text(host)));
+      check("wait_failure_shows_permission_copy", /실행할 권한이 아직 없습니다/.test(text(host)) && !/다시 로그인/.test(text(host)));
       tickIntervals(3);
       check("wait_failure_timer_stays_stopped", intervals.size === 0 && Boolean(waitElNow()) && waitElNow().hidden === true);
       result.text = text(host);
@@ -779,7 +779,8 @@ def test_behaviour_work_403_canonical_shows_permission_copy_and_retry_uses_curre
                             "journey_retry_sent", "journey_retry_uses_current_value",
                             "journey_retry_result_rendered", "journey_success_clears_working"))
     first = result.get("journeyFirstText") or ""
-    assert "인증된 Claw 실행 권한을 확인할 수 없습니다" in first, first
+    assert "이 계정은 PC 작업을 실행할 권한이 아직 없습니다" in first, first
+    assert "다시 로그인" not in first, first
     assert "로그인이 필요합니다" not in first, first
     assert "실제 작업을 시작하는 중" not in first, first
     _assert_journey_authority(result, execute_posts=2)

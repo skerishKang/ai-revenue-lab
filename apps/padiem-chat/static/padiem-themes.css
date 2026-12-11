@@ -279,7 +279,7 @@ html[data-theme="padiem-home"] .composer { background: var(--themes-home-compose
 html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%); }
 /* PADIEM_HOME chat-state — override dark cinematic chat selectors */
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: var(--themes-home-composer-fill); }
-html[data-theme="padiem-home"] .composer textarea::placeholder { color: #7a869a; }
+html[data-theme="padiem-home"] .composer textarea::placeholder { color: var(--muted); }
 
 @media (max-width: 640px) {
   .topbar { flex-wrap: wrap; gap: 8px; min-height: auto; padding-block: 8px; }
