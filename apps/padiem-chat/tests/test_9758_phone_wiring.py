@@ -1,0 +1,193 @@
+"""#9758 stage 2 - the server stages phone file work and refuses the rest.
+
+A link that says it is a phone takes list/read/search/move as structured
+file jobs on the command lane; every other operation is refused by the
+server before anything is staged. A move rides the existing write gates
+(signed Engine call, scope claim, upstream approval) and an explicit
+unconfirmed marker refuses it. The kind itself is an optional claim word:
+absent or unknown values keep today's PC behavior byte for byte.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from _support.pc_device_pairing import (
+    NODE,
+    OWNER,
+    PC_PAIRING_CLAIM_PATH,
+    PC_PAIRING_PATH,
+    app_with,
+    client,
+    run,
+    store,
+)
+from _support.pc_read_dispatch import (
+    LIST_CALL,
+    NODE as DISPATCH_NODE,
+    READ_CALL,
+    ROOT,
+    RUN,
+    _base_payload,
+    _dispatch,
+    _owner_link,
+    _state,
+)
+
+MOVE_CALL = RUN + ":move_file:" + "e" * 24
+SEARCH_CALL = RUN + ":search_files:" + "f" * 24
+WRITE_CALL = RUN + ":write_file:" + "1" * 24
+
+
+def _phone_state(monkeypatch, *, kind: str | None = "phone"):
+    link = _owner_link(DISPATCH_NODE)
+    if kind is not None:
+        link["device_kind"] = kind
+    return _state(monkeypatch, links=[link])
+
+
+def _staged_gateway(state, body):
+    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
+    return row, json.loads(row["command_text"])
+
+
+# -- pairing kind: optional, backward compatible ------------------------------
+
+def test_claim_with_phone_kind_stores_phone_and_unknown_stays_pc():
+    async def journey():
+        app = app_with(store())
+        async with client(app) as session:
+            issued = await session.post(PC_PAIRING_PATH, json={})
+            code = issued.json()["pairing"]["code"]
+            claimed = await session.post(
+                PC_PAIRING_CLAIM_PATH,
+                json={"code": code, "mesh_node_id": NODE, "device_kind": "phone"},
+            )
+            assert claimed.status_code == 202, claimed.text
+            listed = await session.get(PC_PAIRING_PATH)
+            return claimed.json(), listed.json()
+
+    body, listed = run(journey())
+    assert body["link"]["device_kind"] == "phone"
+    links = listed.get("links") or []
+    assert any(link.get("device_kind") == "phone" for link in links)
+
+
+def test_claim_without_kind_and_with_unknown_kind_stay_pc():
+    async def journey():
+        pairing = store()
+        first = await pairing.issue_code(user_id=OWNER, issued_at=_now_value())
+        await pairing.redeem_code(
+            code=first["code"], mesh_node_id=NODE, label=None, now=_now_value(),
+            device_kind="tablet",
+        )
+        links = await pairing.list_links(user_id=OWNER)
+        return links
+
+    links = run(journey())
+    assert links[0]["device_kind"] == "pc"
+
+
+def test_claim_with_wrong_kind_type_is_refused():
+    async def journey():
+        app = app_with(store())
+        async with client(app) as session:
+            issued = await session.post(PC_PAIRING_PATH, json={})
+            code = issued.json()["pairing"]["code"]
+            claimed = await session.post(
+                PC_PAIRING_CLAIM_PATH,
+                json={"code": code, "mesh_node_id": NODE, "device_kind": 7},
+            )
+            return claimed.status_code, claimed.json()
+
+    status, body = run(journey())
+    assert status == 400
+    assert body["error"]["code"] == "pc_pairing_body_invalid"
+
+
+def _now_value():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)
+
+
+# -- dispatch: phone staging ----------------------------------------------------
+
+def test_phone_list_reads_and_search_stage_file_jobs(monkeypatch):
+    state = _phone_state(monkeypatch)
+
+    status, body = _dispatch(state, _base_payload())
+    assert status == 200, body
+    row, gateway = _staged_gateway(state, body)
+    assert row["kind"] == "command"
+    assert gateway == {"op": "claw.pc.list_files", "path": ROOT, "depth": 1, "offset": 0}
+    assert row["job_operation"]["phone_file"] is True
+    assert row["job_operation"]["op"] == "list"
+    assert row["read_only"] is True
+
+    status, body = _dispatch(state, _base_payload(
+        op="read", path="notes.txt", tool_call_ref=READ_CALL,
+    ))
+    assert status == 200, body
+    row, gateway = _staged_gateway(state, body)
+    assert gateway == {"op": "claw.pc.read_file", "path": ROOT + "/notes.txt"}
+
+    status, body = _dispatch(state, _base_payload(
+        op="search", path=".", query="notes", search_mode="name", tool_call_ref=SEARCH_CALL,
+    ))
+    assert status == 200, body
+    row, gateway = _staged_gateway(state, body)
+    assert gateway["op"] == "claw.pc.search_files"
+    assert gateway["name_contains"] == "notes"
+
+
+def test_phone_move_stages_confirmed_after_existing_gates(monkeypatch):
+    state = _phone_state(monkeypatch)
+    status, body = _dispatch(state, _base_payload(
+        op="move", path="notes.txt", destination="moved.txt", tool_call_ref=MOVE_CALL,
+    ))
+    assert status == 200, body
+    row, gateway = _staged_gateway(state, body)
+    assert gateway == {
+        "op": "claw.pc.move_file", "path": ROOT + "/notes.txt",
+        "destination": ROOT + "/moved.txt", "confirmed": True,
+    }
+    assert row["read_only"] is False
+
+
+def test_phone_move_with_explicit_unconfirmed_marker_is_refused(monkeypatch):
+    state = _phone_state(monkeypatch)
+    before = dict(state.history_store.rows)
+    status, body = _dispatch(state, _base_payload(
+        op="move", path="notes.txt", destination="moved.txt",
+        tool_call_ref=MOVE_CALL, confirmed=False,
+    ))
+    assert status == 403, body
+    assert body["error"]["code"] == "pc_phone_move_unconfirmed"
+    assert state.history_store.rows == before
+
+
+@pytest.mark.parametrize("overrides", [
+    {"op": "write", "path": "notes.txt", "content": "x", "tool_call_ref": WRITE_CALL},
+    {"op": "search", "path": ".", "query": "notes", "search_mode": "content",
+     "tool_call_ref": SEARCH_CALL},
+    {"op": "read_chunk", "path": "notes.txt", "offset": 0, "length": 10,
+     "tool_call_ref": READ_CALL},
+])
+def test_phone_unsupported_operations_are_refused_by_the_server(monkeypatch, overrides):
+    state = _phone_state(monkeypatch)
+    status, body = _dispatch(state, _base_payload(**overrides))
+    assert status == 422, body
+    assert body["error"]["code"] == "pc_phone_unsupported"
+    assert body["error"]["message"] == "휴대폰은 이 작업을 지원하지 않습니다."
+    assert state.history_store.rows == {}
+
+
+def test_pc_link_without_kind_keeps_the_shell_lane(monkeypatch):
+    state = _phone_state(monkeypatch, kind=None)
+    status, body = _dispatch(state, _base_payload())
+    assert status == 200, body
+    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
+    assert "Get-ChildItem -LiteralPath" in row["command_text"]
+    assert not (row.get("job_operation") or {}).get("phone_file")
