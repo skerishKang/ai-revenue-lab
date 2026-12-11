@@ -48,7 +48,7 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
 
     def test_main_only_on_github_hosted_runners(self):
         self.assertIn("refs/heads/main", self.job["if"])
-        self.assertEqual(self.job["runs-on"], "ubuntu-latest")
+        self.assertEqual(self.job["runs-on"], "ubuntu-24.04")
         self.assertNotIn("self-hosted", self.text)
 
     def test_four_shards_fail_fast_off(self):
