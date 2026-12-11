@@ -12,9 +12,9 @@
 from __future__ import annotations
 
 import os
-import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -30,6 +30,9 @@ pytestmark = pytest.mark.skipif(sync_playwright is None, reason="playwright is n
 
 CHAT_DIR = Path(__file__).resolve().parents[1]
 
+sys.path.insert(0, str(CHAT_DIR))
+from _registry_switch_default import copy_fixture_registry  # noqa: E402
+
 
 def _free_port() -> int:
     with socket.socket() as sock:
@@ -41,11 +44,9 @@ def _free_port() -> int:
 def chat_server(tmp_path_factory):
     port = _free_port()
     work = tmp_path_factory.mktemp("polish1211")
-    registry = work / "registry.json"
-    shutil.copy(CHAT_DIR / "tests" / "fixtures" / "models_private_fixture.json", registry)
-    registry.chmod(0o600)
+    registry = copy_fixture_registry(work / "registry.json")
     env = {**os.environ, "PADIEM_CHAT_RUNTIME_MODE": "mock", "PADIEM_CHAT_LIVE_ENABLED": "false",
-           "PADIEM_MODELS_REGISTRY": str(work / "registry.json")}
+           "PADIEM_MODELS_REGISTRY": str(registry)}
     proc = subprocess.Popen(
         ["uv", "run", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=str(CHAT_DIR), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
