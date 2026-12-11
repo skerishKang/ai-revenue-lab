@@ -191,3 +191,36 @@ def test_pc_link_without_kind_keeps_the_shell_lane(monkeypatch):
     row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
     assert "Get-ChildItem -LiteralPath" in row["command_text"]
     assert not (row.get("job_operation") or {}).get("phone_file")
+
+
+def test_register_route_rejects_a_client_supplied_node():
+    async def journey():
+        app = app_with(store())
+        app.state.pc_device_keys_enabled = True
+        async with client(app) as session:
+            rejected = await session.post(
+                PC_PAIRING_CLAIM_PATH,
+                json={
+                    "code": "any-code", "install_token": "any-token",
+                    "device_key_wrap_public": "ab" * 32,
+                    "device_kind": "phone", "mesh_node_id": NODE,
+                },
+            )
+            return rejected.status_code, rejected.json()
+
+    status, body = run(journey())
+    assert status == 400
+    assert body["error"]["code"] == "pc_pairing_body_invalid"
+
+
+def test_phone_link_without_approved_roots_stages_nothing(monkeypatch):
+    link = _owner_link(DISPATCH_NODE)
+    link["device_kind"] = "phone"
+    link["roots"] = []
+    state = _state(monkeypatch, links=[link])
+    # Link-only authority (the legacy map lane off): an unapproved link is
+    # not quietly replaced by the deployment map.
+    state.oracle_mesh_legacy_map_lane = False
+    status, body = _dispatch(state, _base_payload(device_id=DISPATCH_NODE))
+    assert status != 200, body
+    assert state.history_store.rows == {}
