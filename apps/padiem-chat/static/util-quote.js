@@ -26,6 +26,8 @@
       download: "내려받기",
       workStart: "작업 시작",
       working: "실제 작업을 시작하는 중…",
+      workingElapsed: "{seconds}초 경과",
+      longWait: "PC에서 작업 중입니다. 오래 걸리면 실행 이력에서 결과를 확인할 수 있습니다.",
       approvalText: "승인이 필요합니다. 승인하면 실제 작업이 이어집니다.",
       approve: "승인",
       deny: "거부",
@@ -63,6 +65,8 @@
       download: "Download",
       workStart: "Start work",
       working: "Starting the work…",
+      workingElapsed: "{seconds}s elapsed",
+      longWait: "The work is running on your PC. If it takes a while, you can check the result in run history.",
       approvalText: "Approval is needed. Approving continues the work.",
       approve: "Approve",
       deny: "Deny",
@@ -107,6 +111,13 @@
 
   const MAX_REQUEST_CHARS = 12000; // tier-limit-keep: 3 P01 executable task receiving contract
   const MAX_SENDER_CHARS = 120; // tier-limit-keep: 5 회원 발신자 힌트 기본값
+  // #9663 follow-up: screen-only elapsed readout while work runs (no polling).
+  const WORK_WAIT_TICK_MS = 1000; // tier-limit-keep: 2 중복 방지 — 경과 문구를 다시 쓰는 표시 간격
+  const WORK_LONG_WAIT_SECONDS = 20; // tier-limit-keep: 3 받는 쪽 한계 — 화면 대기 구간이 바뀌는 표시 상한
+  let activeWorkWaitStop = null;
+  function stopActiveWorkWait() {
+    if (typeof activeWorkWaitStop === "function") activeWorkWaitStop();
+  }
 
   const QUOTE_CHAT_COPY = Object.freeze({
     ko: Object.freeze({
@@ -352,6 +363,14 @@
     status.setAttribute("aria-live", "polite");
     status.hidden = true;
 
+    // Elapsed readout ticks every second, so it stays out of the polite
+    // status region (role=timer is implicitly aria-live off).
+    const workWait = element("p", "util-quote-note");
+    workWait.id = "utilQuoteWorkWait";
+    workWait.setAttribute("role", "timer");
+    workWait.setAttribute("aria-live", "off");
+    workWait.hidden = true;
+
     const resultPane = element("div", "util-pane-result");
     resultPane.setAttribute("data-util-pane", "result");
 
@@ -412,6 +431,36 @@
     let busy = false;
     let workBusy = false;
     let lastPreview = null;
+    let workWaitTimer = null;
+    let workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
+    let workWaitLongShown = false;
+
+    function stopWorkWait() {
+      if (workWaitTimer !== null) {
+        clearInterval(workWaitTimer);
+        workWaitTimer = null;
+      }
+      if (activeWorkWaitStop === stopWorkWait) activeWorkWaitStop = null;
+      workWait.hidden = true;
+      workWait.textContent = "";
+    }
+
+    function startWorkWait() {
+      stopWorkWait();
+      activeWorkWaitStop = stopWorkWait;
+      workWaitSeconds = 0; // tier-limit-keep: 3 표시 상태 기본값
+      workWaitLongShown = false;
+      if (typeof setInterval !== "function") return;
+      workWaitTimer = setInterval(() => {
+        workWaitSeconds += 1;
+        workWait.hidden = false;
+        workWait.textContent = t("workingElapsed").replace("{seconds}", String(workWaitSeconds));
+        if (workWaitSeconds >= WORK_LONG_WAIT_SECONDS && !workWaitLongShown) {
+          workWaitLongShown = true;
+          setStatus(t("working") + " " + t("longWait"), "busy");
+        }
+      }, WORK_WAIT_TICK_MS);
+    }
 
     function readValues() {
       return {
@@ -672,6 +721,7 @@
       approvalBox.replaceChildren();
       approvalBox.hidden = true;
       setStatus(t("working"), "busy");
+      startWorkWait();
       try {
         const workResult = await requestWork(readValues());
         applyWorkResult(workResult);
@@ -679,6 +729,7 @@
       } catch (err) {
         setStatus(errorMessage(err), "error");
       } finally {
+        stopWorkWait();
         workBusy = false;
         if (!approvalBox.querySelector("[data-util-work-approve]")) {
           restoreResultControls();
@@ -722,12 +773,14 @@
         inputPane.appendChild(form);
         inputPane.appendChild(chatIntake.root);
         inputPane.appendChild(status);
+        inputPane.appendChild(workWait);
         setMode(startMode, false);
       }
     }
     if (!chatIntake) {
       inputPane.appendChild(form);
       inputPane.appendChild(status);
+      inputPane.appendChild(workWait);
     }
 
     wrap.appendChild(inputPane);
@@ -782,6 +835,7 @@
 
   function mount(host) {
     if (!host || typeof host.appendChild !== "function") return false;
+    stopActiveWorkWait();
     host.setAttribute("data-util-mounted", "form");
     const session = authSession();
     if (session && session.authenticated !== true) {
@@ -801,15 +855,25 @@
   }
 
   function remount() {
+    stopActiveWorkWait();
     if (!current || !current.host) return;
     const host = current.host;
-    if (host.isConnected === false) return;
+    if (host.isConnected === false) {
+      stopActiveWorkWait();
+      return;
+    }
     if (typeof host.replaceChildren !== "function") return;
     host.replaceChildren();
     mount(host);
   }
 
   window.addEventListener("padiem:auth-state", remount);
+  window.addEventListener("padiem:util-route", (event) => {
+    const detail = event && event.detail;
+    if (detail && detail.screen === "tool" && detail.id === "quote") return;
+    stopActiveWorkWait();
+  });
+  window.addEventListener("pagehide", stopActiveWorkWait);
 
   window.PadiemUtilQuote = Object.freeze({ mount: mount });
 })();
