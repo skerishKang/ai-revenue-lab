@@ -508,6 +508,223 @@ class CloudflareCanonicalIdentityAuthorityStore:
             state=link_state,
         )
 
+    def resolve_or_create_product_link_for_subject(
+        self,
+        *,
+        product_id: str,
+        source_product_id: str,
+        product_user_id: str,
+        canonical_subject_id: str,
+        auth_provider: str,
+        now: datetime,
+    ) -> ProductIdentityLink:
+        """Bind an already-registered subject to one more product (#9820).
+
+        The caller names only the expected pair: the product user and the
+        canonical subject an ACTIVE source-product link already binds.
+        This store re-checks that pair inside the transaction, requires
+        the subject's one registered provider to match ``auth_provider``,
+        and creates the target link only when no conflicting target row
+        exists. It never mints a subject, never rebinds a pair, and never
+        reactivates a revoked target link. An existing ACTIVE target row
+        for the same pair is returned unchanged.
+        """
+        product = self._require_product(product_id)
+        source = self._require_link_product(source_product_id)
+        if source == product:
+            raise ControlPlaneContractError(
+                "identity_authority_product_mismatch",
+                "source and target products must differ",
+            )
+        user_ref = _product_user_id(product_user_id)
+        subject_ref = self._require_subject_id(canonical_subject_id)
+        provider = _provider(auth_provider)
+        observed_at = _utc(now, "now")
+        active = IdentityLinkState.ACTIVE.value
+
+        def _link(state_value: str) -> ProductIdentityLink:
+            try:
+                state = IdentityLinkState(state_value)
+            except ValueError as exc:
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical product identity state is invalid",
+                ) from exc
+            return ProductIdentityLink(
+                product_id=product, product_user_id=user_ref,
+                canonical_subject_id=subject_ref, state=state,
+            )
+
+        def operation() -> ProductIdentityLink:
+            subject_rows = _rows(
+                self._sql.exec(
+                    "SELECT provider FROM canonical_identity_subject "
+                    "WHERE canonical_subject_id=?",
+                    subject_ref,
+                )
+            )
+            if len(subject_rows) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical subject registration is ambiguous",
+                )
+            if not subject_rows:
+                raise ControlPlaneContractError(
+                    "canonical_subject_not_found",
+                    "expected canonical subject is not registered",
+                )
+            registered_provider = str(subject_rows[0]["provider"])
+            source_by_subject = _rows(
+                self._sql.exec(
+                    "SELECT product_user_id, state FROM canonical_product_identity_link "
+                    "WHERE product_id=? AND canonical_subject_id=?",
+                    source, subject_ref,
+                )
+            )
+            if len(source_by_subject) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical product identity link is ambiguous",
+                )
+            if not source_by_subject:
+                raise ControlPlaneContractError(
+                    "canonical_product_identity_link_not_found",
+                    "source product link was not found",
+                )
+            if str(source_by_subject[0]["state"]) != active:
+                raise ControlPlaneContractError(
+                    "canonical_product_identity_link_not_active",
+                    "source product link is not active",
+                )
+            if str(source_by_subject[0]["product_user_id"]) != user_ref:
+                raise ControlPlaneContractError(
+                    "identity_rebind_forbidden",
+                    "source product link belongs to a different product user",
+                )
+            target_by_user = _rows(
+                self._sql.exec(
+                    "SELECT canonical_subject_id, state FROM canonical_product_identity_link "
+                    "WHERE product_id=? AND product_user_id=?",
+                    product, user_ref,
+                )
+            )
+            if len(target_by_user) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical product identity link is ambiguous",
+                )
+            if target_by_user:
+                if str(target_by_user[0]["canonical_subject_id"]) != subject_ref:
+                    raise ControlPlaneContractError(
+                        "identity_rebind_forbidden",
+                        "product user is already linked to another canonical subject",
+                    )
+                if str(target_by_user[0]["state"]) != active:
+                    raise ControlPlaneContractError(
+                        "canonical_product_identity_link_not_active",
+                        "product link is not active",
+                    )
+                return _link(active)
+            target_by_subject = _rows(
+                self._sql.exec(
+                    "SELECT product_user_id FROM canonical_product_identity_link "
+                    "WHERE product_id=? AND canonical_subject_id=?",
+                    product, subject_ref,
+                )
+            )
+            if target_by_subject:
+                raise ControlPlaneContractError(
+                    "identity_rebind_forbidden",
+                    "canonical subject is already linked to another product user",
+                )
+            if registered_provider != provider:
+                raise ControlPlaneContractError(
+                    "identity_provider_mismatch",
+                    "authenticated provider does not match the registered provider",
+                )
+            self._sql.exec(
+                "INSERT INTO canonical_product_identity_link "
+                "(product_id, product_user_id, canonical_subject_id, state, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                product, user_ref, subject_ref, active, _iso(observed_at),
+            )
+            return _link(active)
+
+        return self._storage.transactionSync(operation)
+
+    def deactivate_product_link(
+        self,
+        *,
+        product_id: str,
+        product_user_id: str,
+        canonical_subject_id: str,
+        now: datetime,
+    ) -> tuple[ProductIdentityLink, int]:
+        """Revoke one product link and that product's sessions (#9820).
+
+        The rollback counterpart of expected-subject creation: only the
+        named product's row changes state, only that product's sessions
+        for the subject are revoked, and no other product's link or
+        session is touched. Repeating the call is idempotent. The row is
+        kept (state ``revoked``), never deleted, so a later creation
+        attempt fails closed instead of silently reactivating it.
+        """
+        product = self._require_product(product_id)
+        user_ref = _product_user_id(product_user_id)
+        subject_ref = self._require_subject_id(canonical_subject_id)
+        observed_at = _utc(now, "now")
+        revoked_state = IdentityLinkState.REVOKED.value
+
+        def operation() -> tuple[ProductIdentityLink, int]:
+            rows = _rows(
+                self._sql.exec(
+                    "SELECT canonical_subject_id, state FROM canonical_product_identity_link "
+                    "WHERE product_id=? AND product_user_id=?",
+                    product, user_ref,
+                )
+            )
+            if len(rows) > 1:  # tier-limit-keep: 2 개수 검사, 등급 한도 아님
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical product identity link is ambiguous",
+                )
+            if not rows:
+                raise ControlPlaneContractError(
+                    "canonical_product_identity_link_not_found",
+                    "product link was not found",
+                )
+            if str(rows[0]["canonical_subject_id"]) != subject_ref:
+                raise ControlPlaneContractError(
+                    "identity_rebind_forbidden",
+                    "product link belongs to a different canonical subject",
+                )
+            try:
+                state = IdentityLinkState(str(rows[0]["state"]))
+            except ValueError as exc:
+                raise ControlPlaneContractError(
+                    "identity_authority_storage_error",
+                    "canonical product identity state is invalid",
+                ) from exc
+            link = ProductIdentityLink(
+                product_id=product, product_user_id=user_ref,
+                canonical_subject_id=subject_ref,
+                state=IdentityLinkState.REVOKED,
+            )
+            if state is IdentityLinkState.REVOKED:
+                return link, 0
+            self._sql.exec(
+                "UPDATE canonical_product_identity_link SET state=? "
+                "WHERE product_id=? AND product_user_id=? AND canonical_subject_id=?",
+                revoked_state, product, user_ref, subject_ref,
+            )
+            revoked = self._revoke_subject_sessions(
+                subject_id=subject_ref, now=observed_at,
+                product_id=product, reason_code="link_deactivated",
+            )
+            return link, revoked
+
+        return self._storage.transactionSync(operation)
+
     def resolve_or_create_identity_subject(
         self,
         *,
@@ -1714,7 +1931,8 @@ class CloudflareCanonicalIdentityAuthorityStore:
         return len(audit_rows) == 1
 
     def _revoke_subject_sessions(
-        self, *, subject_id: str, now: datetime, product_id: str | None = None
+        self, *, subject_id: str, now: datetime, product_id: str | None = None,
+        reason_code: str = "account_deletion",
     ) -> int:
         query = (
             "SELECT session_id, product_id, subject_type, subject_id, issued_at, "
@@ -1731,7 +1949,7 @@ class CloudflareCanonicalIdentityAuthorityStore:
             snapshot = self._session_from_row(row)
             if snapshot.state is not AuthSessionState.ACTIVE:
                 continue
-            self._revoke_snapshot(snapshot, now=now, reason_code="account_deletion")
+            self._revoke_snapshot(snapshot, now=now, reason_code=reason_code)
             revoked += 1
         return revoked
 

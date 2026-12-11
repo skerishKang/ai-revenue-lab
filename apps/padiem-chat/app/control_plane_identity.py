@@ -88,6 +88,20 @@ class TrustedControlPlaneIdentityAuthority(Protocol):
         provider_subject: str,
     ) -> ProductIdentityLink: ...
 
+    def resolve_or_create_product_link_for_subject(
+        self,
+        *,
+        product_id: str,
+        source_product_id: str,
+        product_user_id: str,
+        canonical_subject_id: str,
+        auth_provider: str,
+    ) -> ProductIdentityLink: ...
+
+    def deactivate_product_link(
+        self, *, product_id: str, product_user_id: str, canonical_subject_id: str,
+    ) -> tuple[ProductIdentityLink, int]: ...
+
     def establish_auth_session(
         self,
         *,
