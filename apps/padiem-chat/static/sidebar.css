@@ -6,9 +6,6 @@
  * click timeouts). The column now scrolls and the list sections keep their
  * natural height, so every row control stays inside the scrollport and reachable.
  * styles.css stays byte-frozen; the sidebar stack rules live here. */
-.recent-section {
-  flex: 0 0 auto;
-}
 .sidebar-bottom,
 .sidebar-bottom-tools {
   display: grid;
@@ -138,23 +135,54 @@ html[data-theme="padiem-glass"] .brand-row {
 .brand-row .sidebar-collapse-button {
   margin-left: auto;
 }
-/* #9612 머리 복원: 새 채팅 칸은 통합 칸이 아니라 원래의 독립 칸으로 둔다.
- * #4472 직후 값(행 안에 새 채팅 + 검색 아이콘, 간격 8px)을 되돌린다.
- * 검색 단추의 가용성은 기존 대화 검색 모듈이 소유한다. */
-.sidebar .sidebar-actions-row {
+/* #9612 후속 머리 복원: 새 채팅과 검색 단추는 한 개의 통합 칸을 쓴다
+ * (#9667 직전 값). 검색 단추의 가용성은 기존 대화 검색 모듈이 소유한다. */
+.sidebar .sidebar-actions-row.sidebar-unified-row {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: 0;
+  min-height: 44px;
   min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--editorial-chip-edge);
+  overflow: hidden;
 }
-.sidebar .sidebar-actions-row > .new-chat {
-  flex: 1 1 auto;
+.sidebar .sidebar-actions-row.sidebar-unified-row > .new-chat {
+  flex: 1 1 0;
   min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
 }
-.sidebar .sidebar-actions-row > .sidebar-search-item {
-  flex: 0 1 auto;
-  min-width: 0;
-  justify-content: center;
+.sidebar .sidebar-actions-row.sidebar-unified-row > .sidebar-search-item {
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  display: grid;
+  place-items: center;
+}
+.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item):not(:disabled):hover,
+.sidebar .sidebar-actions-row.sidebar-unified-row > :is(.new-chat, .sidebar-search-item).is-active {
+  background: var(--control-wash-strong);
 }
 .sidebar .sidebar-actions-row > .sidebar-search-item > .side-icon {
   display: block;
@@ -677,7 +705,7 @@ html body .app-shell .sidebar .sidebar-bottom {
     flex: 0 1 auto;
     min-height: 90px;
     /* Long project lists scroll inside the budget shared with history. */
-    max-height: min(32dvh, 290px);
+    max-height: min(26dvh, 240px);
     overflow-y: auto;
     overflow-x: hidden;
   }
@@ -761,6 +789,7 @@ html body .app-shell .sidebar #historySection:not([hidden]) {
 html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row {
   position: relative;
   margin-right: calc(10px + var(--history-scrollbar-w, 0px));
+  margin-bottom: 0;
   padding-top: 8px;
 }
 html body .app-shell .sidebar #historySection:not([hidden]) > .section-heading-row::before {

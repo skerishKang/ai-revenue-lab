@@ -151,18 +151,16 @@ a:focus-visible {
   letter-spacing: .02em;
 }
 
-/* #9612: 로고 P 마크 색을 원래 값으로 되돌린다. 원래 foundation 블록은
-   마크와 아바타가 함께 읽었고, 테마 덮개가 둘을 테마별로 다시 칠했다.
-   아바타 바탕·색은 다섯 테마 덮개가 이미 다시 칠하므로 별도 규칙이 없다. */
+/* #9612 후속: 로고 P 마크는 다섯 테마 공통 브랜드 색으로 되돌린다
+   (#9667 직전 값, #9566의 공용 accent 블록). 아바타는 각 테마 덮개가
+   자기 바탕·색으로 다시 칠하므로 화면이 그대로다. */
 .brand-mark,
 .assistant-avatar {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--foundation-mark-edge);
-  color: var(--chat-avatar-ink, var(--foundation-strong-text));
-  background:
-    linear-gradient(145deg, var(--foundation-hairline), var(--foundation-subtle-wash)),
-    var(--foundation-mark-base);
+  color: var(--accent-contrast);
+  background: var(--accent);
   box-shadow:
     inset 0 1px 0 var(--foundation-hairline),
     0 10px 24px var(--foundation-mark-shadow);
