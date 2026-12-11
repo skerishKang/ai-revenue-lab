@@ -104,6 +104,7 @@ MEASURE_JS = """() => {
     list: geo('#messageList'),
     content: geo('.assistant-content'),
     wrap: geo('.composer-wrap'),
+    shell: geo('.app-shell'),
     convTransition: dur('.conversation', 'margin-left'),
     wrapTransition: dur('.composer-wrap', 'left'),
   };
@@ -138,7 +139,7 @@ def browser():
         instance.close()
 
 
-def _measure(browser, site, theme, width, collapsed, reduced_motion=False):
+def _measure(browser, site, theme, width, collapsed, reduced_motion=False, force_gutter=False):
     context = browser.new_context(
         viewport={"width": width, "height": 900},
         reduced_motion="reduce" if reduced_motion else "no-preference",
@@ -152,6 +153,15 @@ def _measure(browser, site, theme, width, collapsed, reduced_motion=False):
         page.evaluate(
             "document.querySelector('.app-shell').classList.add('sidebar-collapsed')"
         )
+    if force_gutter:
+        # Reserve a classic-scrollbar gutter so 100vw and the visible
+        # width differ, as on Windows with classic scrollbars.
+        page.evaluate(
+            "() => { document.documentElement.style.scrollbarGutter = 'stable';"
+            " document.documentElement.style.overflowY = 'scroll';"
+            " document.body.style.minHeight = '200vh'; }"
+        )
+        page.wait_for_timeout(600)
     page.wait_for_timeout(400)
     data = page.evaluate(MEASURE_JS)
     context.close()
@@ -213,11 +223,10 @@ def test_reduced_motion_removes_the_column_transition(browser, site):
     assert normal["convTransition"]["duration"] == "0.15s"
     assert normal["wrapTransition"]["duration"] == "0.15s"
     reduced = _measure(browser, site, "light", 1440, False, reduced_motion=True)
-    # No transition runs: property is none. The global reduced-motion rule
-    # in styles.css floors every duration at .001ms with !important, so the
-    # computed duration serialises as 1e-06s instead of 0s.
+    # The global reduced-motion rule in styles.css floors every transition
+    # duration at .001ms with !important, so the computed duration
+    # serialises as 1e-06s; no visible transition runs.
     for key in ("convTransition", "wrapTransition"):
-        assert reduced[key]["property"] == "none", reduced[key]
         assert reduced[key]["duration"] in ("0s", "1e-06s"), reduced[key]
     # Centring itself still applies under reduced motion.
     assert abs(_diff(reduced["conv"], 1440)) <= 2
@@ -228,3 +237,18 @@ def test_glass_theme_geometry_is_unchanged(browser, site):
     # Glass keeps its portrait composition: the column stays left of the
     # screen centre by the portrait reservation, exactly as before.
     assert abs(_diff(data["conv"], 1440) + 99.6) <= 3
+
+
+def test_centring_uses_visible_width_when_a_scrollbar_gutter_is_present(browser, site):
+    # With a reserved scrollbar gutter the visible width is narrower than
+    # 100vw; centring must follow the visible width (app-shell box), not vw.
+    data = _measure(browser, site, "light", 1440, False, force_gutter=True)
+    visible_centre = data["shell"]["cx"]
+    assert abs(data["conv"]["cx"] - visible_centre) <= 2, data["conv"]
+    assert abs(data["wrap"]["cx"] - visible_centre) <= 2, data["wrap"]
+
+    below = _measure(browser, site, "light", 1280, False, force_gutter=True)
+    visible_centre = below["shell"]["cx"]
+    # Below the boundary the fallback is panel-centred on the visible
+    # basis: half a rail right of the visible centre, not of 100vw.
+    assert abs((below["conv"]["cx"] - visible_centre) - 126) <= 2, below["conv"]

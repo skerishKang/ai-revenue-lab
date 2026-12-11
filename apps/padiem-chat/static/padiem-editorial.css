@@ -3,10 +3,16 @@
 :root {
   --workspace-rail: 252px;
   --workspace-width: 1000px;
+  /* #9770: smallest viewport width that centres the chat column on the
+     screen without sliding under the expanded rail (860px column +
+     2 * 252px rail). Consumed by the chat conversation rule below and
+     by the chat composer rule in padiem-rich.css. */
+  --padiem-screen-center-column-min-width: 1364px;
 }
 
 .app-shell {
   grid-template-columns: var(--workspace-rail) minmax(0, 1fr);
+  transition: grid-template-columns .15s ease;
 }
 
 .sidebar {
@@ -163,8 +169,8 @@
 }
 
 .composer-wrap {
-  left: calc(var(--workspace-rail) + (100vw - var(--workspace-rail)) / 2);
-  width: min(860px, calc(100vw - var(--workspace-rail) - 56px));
+  left: calc(var(--workspace-rail) + (100% - var(--workspace-rail)) / 2);
+  width: min(860px, calc(100% - var(--workspace-rail) - 56px));
 }
 
 .composer {
@@ -183,6 +189,16 @@
   --chat-avatar-shadow: var(--editorial-chat-avatar-shadow);
   --chat-message-stripe: var(--editorial-chat-message-stripe);
   width: min(920px, calc(100% - 64px));
+  /* #9770: at/above the named boundary width, shift left by half the rail
+     so the column centres on the (scrollbar-excluded) visible width
+     instead of the panel. Below the boundary the shift term is 0 and the
+     auto-centred placement from styles.css is unchanged. The *1000 factor
+     inside max() makes the term a step at the boundary (+1px so the
+     boundary width itself shifts). The gate reads 100vw only as a
+     threshold; the shift magnitude is the rail half, so the centred
+     position follows the visible width at any scrollbar width. */
+  translate: calc(-1 * min(var(--workspace-rail, 252px) / 2, max(0px, (100vw - var(--padiem-screen-center-column-min-width) + 1px) * 1000))) 0;
+  transition: translate .15s ease;
   padding-top: clamp(34px, 5.2vh, 58px);
   padding-bottom: 248px;
 }

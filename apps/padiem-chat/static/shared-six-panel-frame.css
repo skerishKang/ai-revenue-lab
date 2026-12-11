@@ -83,6 +83,11 @@ html[data-theme="padiem-glass"] body .app-shell {
   ) {
     box-sizing: border-box;
     width: var(--padiem-six-panel-width);
+    /* #9770: the shared chat rule in padiem-editorial.css shifts the
+       column by half the rail at wide viewports; the glass portrait
+       composition keeps its own placement, so the shift is off here. */
+    translate: none;
+    transition: all 0s ease 0s;
     min-width: 0;
     --padiem-six-panel-margin: 16px 0 16px var(--padiem-six-panel-left);
     margin: var(--padiem-six-panel-margin);
@@ -131,6 +136,9 @@ html[data-theme="padiem-glass"] body .app-shell {
     left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
     width: calc(var(--padiem-six-panel-width) - (2 * var(--padiem-six-panel-input-inset)));
     transform: none;
+    /* #9770: the shared chat composer rule in padiem-rich.css shifts by
+       half the rail at wide viewports; glass keeps its frame placement. */
+    translate: none;
   }
   /* #5661: past 1920px the frame lane recenters (the margin in the 1921px block
      above), so the composer must recenter with it or the body and the input
