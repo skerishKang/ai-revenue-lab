@@ -163,6 +163,17 @@ def _validate_tool_request(raw: dict[str, Any]) -> BrowserToolRequest | None:
     raise BrowserRequestError("지원하지 않는 도구입니다.", reason="tool_unsupported")
 
 
+def declared_a2ui_cards(raw: Any) -> bool:
+    """Return the screen's card-capability declaration (#9655 stage 2).
+
+    The screen sends ``a2ui_cards: true`` only while its address carries
+    ``?a2ui=on`` (the same switch that lets it draw a2ui cards). Anything
+    else absent is not a declaration: the turn keeps its context unchanged.
+    Call only after ``_validate_payload_async`` accepted the payload.
+    """
+    return isinstance(raw, dict) and raw.get("a2ui_cards") is True
+
+
 def declared_util_scope(raw: Any) -> str | None:
     """Return the utility scope of a request that declared one.
 
@@ -224,7 +235,7 @@ def _validate_payload_parts(
     # can grow a mode-shaped promise again.
     # The tail order below is a load-bearing literal: test_5015 pins
     # `"pc_run_id", "web_search"}` as the end of this set.
-    unsupported = set(raw) - {"messages", "tier", "skill", "tool", "tool_input", "attachments", "conversation_id", "project_id", "timezone", "calendar_turn_id", "custom", "device_id", "util", "product", "surface", "conversation_options", "account_skill", "pc_run_id", "web_search"}
+    unsupported = set(raw) - {"messages", "tier", "skill", "tool", "tool_input", "attachments", "conversation_id", "project_id", "timezone", "calendar_turn_id", "custom", "device_id", "util", "product", "surface", "conversation_options", "account_skill", "a2ui_cards", "pc_run_id", "web_search"}
     if unsupported:
         raise BrowserRequestError("지원하지 않는 요청 항목이 있습니다.", reason=_unsupported_key_reason(unsupported))
     if "product" in raw:
@@ -241,6 +252,10 @@ def _validate_payload_parts(
         util_scope = raw["util"]
         if not isinstance(util_scope, str) or util_scope not in _UTIL_SCOPES:
             raise BrowserRequestError("유틸 업무 식별자가 올바르지 않습니다.", reason="util_scope_invalid")
+    # #9655 stage 2: the card-capability declaration is exactly JSON true or
+    # absent. Any other value is a malformed declaration, never a truthy hint.
+    if "a2ui_cards" in raw and raw["a2ui_cards"] is not True:
+        raise BrowserRequestError("카드 표시 형식이 올바르지 않습니다.", reason="a2ui_cards_invalid")
     if "pc_run_id" in raw:
         try:
             validate_chat_pc_run_id(raw.get("pc_run_id"))

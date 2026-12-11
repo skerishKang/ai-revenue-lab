@@ -4,7 +4,8 @@
  * description with a closed allowlist of components and nothing else:
  *   - every string reaches the page through textContent, never as markup;
  *   - class names come from fixed tables, never from model text;
- *   - no network, no storage, no link, no image, no script, no style attribute;
+ *   - no network, no storage, no image, no script, no style attribute, and
+ *     no link except the one mailto escape below;
  *   - any component, function or message type outside the allowlist is not
  *     drawn and is reported in the result instead.
  * Product-neutral: no Chat globals are read. The host passes copyText and
@@ -13,6 +14,11 @@
  * formatString (absolute ${/path} only) and copyText({target}). copyText
  * copies only the text that the target component actually drew, like every
  * other copy button in Chat: a card can never copy a hidden string.
+ * The one link escape (#9655 stage 2, CTO decision): a button labelled
+ * exactly "메일로 보내기" may carry openMail({to, subject, body}) whose
+ * values are data-model paths only; the renderer itself builds the mailto
+ * URL (URL-encoded) and draws it as an anchor. No model-supplied URL is
+ * ever used, and every other scheme stays refused.
  */
 (function (root, factory) {
   "use strict";
@@ -39,6 +45,8 @@
   const BUTTON_VARIANTS = new Set(["default", "primary", "borderless"]);
   const TEXT_VARIANTS = new Set(["body", "caption"]);
   const DEFAULT_LABELS = Object.freeze({ copied: "복사됨", copyFailed: "복사 실패" });
+  const MAIL_BUTTON_LABEL = "메일로 보내기";
+  const MAIL_ARG_KEYS = new Set(["to", "subject", "body"]);
 
   const own = (target, key) => Object.prototype.hasOwnProperty.call(target, key);
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -226,6 +234,55 @@
     return true;
   }
 
+  // The mailto escape: the URL is built here, never taken from the model.
+  // Every supplied field must be a data-model path ({"@path": "/mail/to"});
+  // a literal, a URL-shaped extra key or any other scheme is refused.
+  function mailField(value, ctx) {
+    if (!isObject(value) || !own(value, "@path")) return null;
+    return resolve(value, ctx.surface, ctx.errors);
+  }
+
+  // The mail "to" field doubles as the card's recipient label, so the model
+  // often puts a name ("거래처 담당자") there. Only values shaped like one or
+  // more comma-separated addresses (local@domain, no spaces, angle brackets
+  // or scheme punctuation) may fill the mailto address slot; anything else
+  // leaves the slot empty (mailto:?subject=…) and the user fills the
+  // recipient in their mail app. The card still shows the name as written.
+  function mailAddressSlot(value) {
+    if (typeof value !== "string") return "";
+    const encoded = [];
+    for (const part of value.split(",")) {
+      const addr = part.trim();
+      if (!addr || /[\s<>:\/?#\[\]\\]/.test(addr)) return "";
+      const at = addr.split("@");
+      if (at.length !== 2) return "";
+      const local = at[0];
+      const domain = at[1];
+      if (!local || !domain || !domain.includes(".")
+        || local.startsWith(".") || local.endsWith(".")
+        || domain.startsWith(".") || domain.endsWith(".")) return "";
+      encoded.push(encodeURIComponent(addr));
+    }
+    return encoded.join(",");
+  }
+
+  function mailHref(def, ctx) {
+    const args = def.action.functionCall.args;
+    if (!isObject(args)) return null;
+    const keys = Object.keys(args);
+    if (!own(args, "to") || keys.some((key) => !MAIL_ARG_KEYS.has(key))) return null;
+    const fields = {};
+    for (const key of keys) {
+      fields[key] = mailField(args[key], ctx);
+      if (fields[key] === null) return null;
+    }
+    if (!fields.to) return null;
+    const query = [];
+    if (fields.subject) query.push("subject=" + encodeURIComponent(fields.subject));
+    if (fields.body) query.push("body=" + encodeURIComponent(fields.body));
+    return "mailto:" + mailAddressSlot(fields.to) + (query.length ? "?" + query.join("&") : "");
+  }
+
   const BUILDERS = Object.freeze({
     Text(def, ctx) {
       const text = resolve(def.text, ctx.surface, ctx.errors);
@@ -259,10 +316,28 @@
         return null;
       }
       const variant = BUTTON_VARIANTS.has(def.variant) ? def.variant : "default";
+      const call = isObject(def.action.functionCall) ? def.action.functionCall : null;
+      // The mailto escape is label-bound: only the exact "메일로 보내기"
+      // button may become a link, and the href is built from data paths.
+      if (call && call["@call"] === "openMail") {
+        const href = label.textContent === MAIL_BUTTON_LABEL ? mailHref(def, ctx) : null;
+        if (!href) {
+          ctx.errors.push(fail("INVALID_MAIL_ACTION", def.id));
+          const refused = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
+          refused.type = "button";
+          refused.disabled = true;
+          refused.textContent = label.textContent;
+          return refused;
+        }
+        const node = element(ctx, "a", "a2ui-button a2ui-button--" + variant);
+        node.setAttribute("href", href);
+        node.textContent = label.textContent;
+        return node;
+      }
       const node = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
       node.type = "button";
       node.textContent = label.textContent;
-      const bound = isObject(def.action.functionCall) ? copyAction(def, node, ctx) : eventAction(def, node, ctx);
+      const bound = call ? copyAction(def, node, ctx) : eventAction(def, node, ctx);
       if (!bound) node.disabled = true;
       return node;
     },

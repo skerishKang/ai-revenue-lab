@@ -3,15 +3,18 @@
 화면 쪽만 확인한다. 고정 예시 JSON(fixtures/a2ui_mail_card.json)이 칸으로 그려지는지,
 허용 목록 밖 구성요소는 그리지 않는지, HTML·스크립트가 글자로만 보이는지,
 기본 꺼짐 플래그(?a2ui=on) 없이는 지금 화면이 그대로인지를 본다.
-모델이 이 형식을 내보내게 하는 일은 이 시험의 범위 밖이다.
+2단계에서는 같은 화면에서, 표시(?a2ui=on)가 요청에 실리는지와
+'메일로 보내기' 단추만 mailto 링크가 되는지도 본다(모델은 부르지 않는다).
 """
 from __future__ import annotations
 
 import base64
+import copy
 import http.server
 import json
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -68,6 +71,37 @@ def surface(components: list[dict], data: dict | None = None, **extra) -> list[d
     body = {"surfaceId": "s1", "catalogId": CATALOG, "components": components, "dataModel": data or {}}
     body.update(extra)
     return [{"version": "1.0", "createSurface": body}]
+
+
+def mail_sample(overrides: dict | None = None):
+    """The stage-1 fixture plus the stage-2 mail button (same mail data)."""
+    payload = copy.deepcopy(sample())
+    mail = payload[0]["createSurface"]["dataModel"]["mail"]
+    if overrides:
+        mail.update(overrides)
+    components = payload[0]["createSurface"]["components"]
+    actions = next(item for item in components if item["id"] == "actions")
+    actions["children"].append("mail_button")
+    components += [
+        {"id": "mail_label", "component": "Text", "text": "메일로 보내기"},
+        {"id": "mail_button", "component": "Button", "child": "mail_label", "variant": "primary",
+         "action": {"functionCall": {"@call": "openMail", "args": {
+             "to": {"@path": "/mail/to"},
+             "subject": {"@path": "/mail/subject"},
+             "body": {"@path": "/mail/body"}}}}},
+    ]
+    return payload
+
+
+def expected_mailto(to: str, subject: str = "", body: str = "") -> str:
+    # Mirrors JS encodeURIComponent for the characters these fixtures use.
+    safe = "-_.!~*'()"
+    query = []
+    if subject:
+        query.append("subject=" + quote(subject, safe=safe))
+    if body:
+        query.append("body=" + quote(body, safe=safe))
+    return "mailto:" + quote(to, safe=safe) + (("?" + "&".join(query)) if query else "")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -315,6 +349,141 @@ def test_event_buttons_are_disabled_without_a_host_and_report_the_resolved_actio
     assert action["context"] == {"to": "받는이", "fixed": "고정값"}
 
 
+# ---- 렌더러: 메일 단추 mailto (2단계, CTO 결정 1) -------------------------------
+
+
+@requires_browser
+def test_mail_button_builds_the_mailto_from_the_data_model(browser, base):
+    mail = {"to": "김민수+팀장@example.com", "subject": "회의 & 일정? 변경",
+            "body": "안녕하세요.\n다음 주 & 확인 부탁드립니다?"}
+    page = _open(browser, base)
+    result = _draw(page, mail_sample(mail))
+    assert result["ok"] is True and result["errors"] == []
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    assert anchor.inner_text() == "메일로 보내기"
+    assert anchor.get_attribute("href") == expected_mailto(mail["to"], mail["subject"], mail["body"])
+    # 복사 단추는 여전히 버튼이고, 메일 링크는 복사 대상 글자에 들어가지 않는다.
+    assert page.locator("#host button").count() == 1
+    page.locator("#host button").click()
+    page.wait_for_function("window.__copied.length === 1")
+    assert page.evaluate("window.__copied[0]") == (
+        f"받는 사람: {mail['to']}\n제목: {mail['subject']}\n\n{mail['body']}")
+    assert page.errors == []
+
+
+@requires_browser
+def test_mail_button_leaves_the_address_slot_empty_for_a_name_recipient(browser, base):
+    # 받는 사람이 이름이면 mailto 주소 칸은 비우고, 화면 표시는 이름을 그대로 둔다.
+    mail = {"to": "거래처 담당자", "subject": "연말 감사 인사", "body": "안녕하세요."}
+    page = _open(browser, base)
+    result = _draw(page, mail_sample(mail))
+    assert result["ok"] is True and result["errors"] == []
+    assert mail["to"] in result["text"]
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    href = anchor.get_attribute("href")
+    assert href.startswith("mailto:?subject=")
+    assert href == expected_mailto("", mail["subject"], mail["body"])
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("to,expected_slot", [
+    ("team@example.com", quote("team@example.com", safe="-_.!~*'()")),
+    ("a@example.com, b@example.org",
+     quote("a@example.com", safe="-_.!~*'()") + "," + quote("b@example.org", safe="-_.!~*'()")),
+], ids=["single_address", "multiple_addresses"])
+def test_mail_button_fills_the_address_slot_for_real_addresses(browser, base, to, expected_slot):
+    page = _open(browser, base)
+    result = _draw(page, _mail_button_messages(data={"to": to, "subject": "제목", "body": "본문"}))
+    assert result["ok"] is True and result["errors"] == []
+    href = page.locator("#host a").get_attribute("href")
+    assert href.startswith("mailto:" + expected_slot + "?subject=")
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("to", [
+    "거래처 담당자 <boss@example.com>",
+    "mailto:boss@example.com",
+    "boss @example.com",
+], ids=["angle_and_space", "scheme_mixed", "space_inside"])
+def test_mail_button_leaves_the_address_slot_empty_for_unshaped_recipients(browser, base, to):
+    page = _open(browser, base)
+    result = _draw(page, _mail_button_messages(data={"to": to, "subject": "제목", "body": "본문"}))
+    assert result["ok"] is True and result["errors"] == []
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    assert anchor.inner_text() == "메일로 보내기"
+    href = anchor.get_attribute("href")
+    assert href.startswith("mailto:?subject=")
+    assert href == expected_mailto("", "제목", "본문")
+    assert page.errors == []
+
+
+def _mail_button_messages(label="메일로 보내기", call=None, data=None):
+    components = [
+        {"id": "root", "component": "Column", "children": ["go"]},
+        {"id": "label", "component": "Text", "text": label},
+        {"id": "go", "component": "Button", "child": "label",
+         "action": {"functionCall": call or {"@call": "openMail", "args": {
+             "to": {"@path": "/mail/to"}, "subject": {"@path": "/mail/subject"},
+             "body": {"@path": "/mail/body"}}}}},
+    ]
+    mail = {"to": "a@example.com", "subject": "제목", "body": "본문"}
+    if data is not None:
+        mail = data
+    return surface(components, {"mail": mail})
+
+
+@requires_browser
+@pytest.mark.parametrize("messages,expect_mail_error", [
+    (_mail_button_messages(label="메일 보내기"), True),
+    (_mail_button_messages(call={"@call": "openMail", "args": {
+        "to": {"@path": "/mail/to"}, "url": "javascript:alert(1)"}}), True),
+    (_mail_button_messages(call={"@call": "openMail", "args": {
+        "to": "a@example.com"}}), True),
+    (_mail_button_messages(data={"subject": "제목", "body": "본문"}), True),
+    (_mail_button_messages(call={"@call": "openUrl", "args": {
+        "url": "javascript:alert(1)"}}), False),
+], ids=["wrong_label", "extra_url_key", "literal_args", "missing_recipient", "open_url_scheme"])
+def test_only_the_exact_mail_button_may_become_a_link(browser, base, messages, expect_mail_error):
+    page = _open(browser, base)
+    result = _draw(page, messages)
+    assert page.locator("#host a").count() == 0
+    assert page.locator("#host button").is_disabled()
+    assert ("INVALID_MAIL_ACTION" in result["errors"]) is expect_mail_error
+    assert page.errors == []
+
+
+@requires_browser
+def test_an_invalid_mail_button_draws_nothing_in_strict_mode(browser, base):
+    page = _open(browser, base)
+    result = _draw(page, _mail_button_messages(label="메일 보내기"), strict=True)
+    assert result["ok"] is False and result["text"] == ""
+    assert "INVALID_MAIL_ACTION" in result["errors"]
+
+
+@requires_browser
+def test_the_guide_template_renders_and_its_mail_button_links(browser, base):
+    from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
+
+    block = MAIL_CARD_GUIDE.split("```a2ui\n", 1)[1].rsplit("\n```", 1)[0]
+    message = json.loads(block)
+    mail = {"to": "홍길동@example.com", "subject": "답장 & 확인", "body": "안녕하세요?\n확인 부탁드립니다."}
+    message["createSurface"]["dataModel"]["mail"] = mail
+    page = _open(browser, base)
+    result = _draw(page, [message])
+    assert result["ok"] is True and result["errors"] == []
+    for value in (mail["to"], mail["subject"], mail["body"]):
+        assert value in result["text"]
+    anchor = page.locator("#host a")
+    assert anchor.count() == 1
+    assert anchor.get_attribute("href") == expected_mailto(mail["to"], mail["subject"], mail["body"])
+    assert page.errors == []
+
+
 @requires_browser
 def test_parse_reads_array_object_and_json_lines_and_rejects_the_rest(browser, base):
     page = _open(browser, base)
@@ -360,7 +529,7 @@ def _fence(payload) -> str:
     return f"메일 초안입니다.\n\n```a2ui\n{body}\n```\n\n고칠 곳이 있으면 말씀해 주세요."
 
 
-def _chat(browser, base, answer, flag, width=1440, height=950, theme=None):
+def _chat(browser, base, answer, flag, width=1440, height=950, theme=None, sent=None):
     context = browser.new_context(viewport={"width": width, "height": height})
     context.set_default_timeout(WAIT_MS)
 
@@ -368,6 +537,8 @@ def _chat(browser, base, answer, flag, width=1440, height=950, theme=None):
         url = handler.request.url
         path = url.split("?")[0]
         if path.endswith("/api/chat/stream"):
+            if sent is not None:
+                sent.append(json.loads(handler.request.post_data or "{}"))
             handler.fulfill(status=200, content_type="text/event-stream", body=_stream(answer))
         elif path.endswith("/api/auth/status"):
             handler.fulfill(status=200, content_type="application/json", body=json.dumps(SIGNED_IN))
@@ -422,6 +593,32 @@ def test_with_the_flag_the_answer_shows_the_mail_card_and_copies_it(browser, bas
     # 저장·내보내기가 읽는 원문은 그대로다: 카드는 보이는 화면만 바꾼다.
     source = page.evaluate("document.querySelector('template.rich-response-source').content.textContent")
     assert '"createSurface"' in source
+    assert page.errors == []
+
+
+@requires_browser
+def test_with_the_flag_the_screen_declares_cards_and_the_mail_button_links(browser, base):
+    sent: list[dict] = []
+    page = _chat(browser, base, _fence(mail_sample()), flag=True, sent=sent)
+    assert sent and sent[-1].get("a2ui_cards") is True
+    card = page.locator(".assistant-content .rich-response .a2ui-surface")
+    assert card.count() == 1
+    mail = sample()[0]["createSurface"]["dataModel"]["mail"]
+    anchor = card.locator("a.a2ui-button")
+    assert anchor.count() == 1
+    assert anchor.inner_text() == "메일로 보내기"
+    # 픽스처의 받는 사람은 이름이라 주소 칸은 비고 제목·본문만 링크에 실린다.
+    assert anchor.get_attribute("href") == expected_mailto("", mail["subject"], mail["body"])
+    assert page.errors == []
+
+
+@requires_browser
+def test_without_the_flag_the_screen_declares_no_cards(browser, base):
+    sent: list[dict] = []
+    page = _chat(browser, base, _fence(mail_sample()), flag=False, sent=sent)
+    assert sent
+    assert all("a2ui_cards" not in body for body in sent)
+    assert page.locator(".a2ui-surface").count() == 0
     assert page.errors == []
 
 

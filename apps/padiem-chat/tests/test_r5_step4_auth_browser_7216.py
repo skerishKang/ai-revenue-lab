@@ -137,7 +137,7 @@ const state = {
   syncDeleteButton: () => {},
   uiT: (key) => key,
   setNote: () => {}, setNavActive: () => {}, closeSettings: () => {},
-  clearProjectsUI: () => {}, loadProjects: () => {}, loadRecentConversations: () => {},
+  clearProjectsUI: () => {}, loadProjects: () => {}, loadRecentConversations: () => {}, historyListLoaded: () => false,
   scheduleSharedRefresh: () => {}, syncApprovedMemoryVisibility: () => {},
   syncClawRunHistoryVisibility: () => {}, resetConversation: () => {},
   resetConversationView: () => {}, openSavedConversation: () => {}, openClawRunTarget: () => {},

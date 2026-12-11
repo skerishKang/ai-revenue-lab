@@ -175,6 +175,7 @@ const live = {
   clearProjectsUI: () => { live.clearedProjects = (live.clearedProjects || 0) + 1; },
   loadProjects: () => { live.loadedProjects = true; },
   loadRecentConversations: () => { live.loadedHistory = true; },
+  historyListLoaded: () => false,
   scheduleSharedRefresh: () => { live.scheduled = (live.scheduled || 0) + 1; },
   syncApprovedMemoryVisibility: () => {},
   syncClawRunHistoryVisibility: () => {},

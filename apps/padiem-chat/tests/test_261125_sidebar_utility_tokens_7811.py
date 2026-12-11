@@ -119,9 +119,12 @@ def test_signed_in_rule_selects_roles_without_overriding_the_avatar_paint():
     assert not rule.declarations.keys() & {"background", "background-color", "color"}
 
 
-def test_avatar_signed_in_ink_reuses_the_dark_and_cinematic_user_avatar_accent():
+def test_avatar_signed_in_ink_reuses_the_dark_and_cinematic_bright_accent():
+    # #9797: the signed-in face is a translucent accent wash over the dark
+    # sidebar, so the mid --accent ink (#2f6f99) measured 2.89-3.40:1 there;
+    # the bright --accent-strong ink is the token meant for text on dark.
     for theme in ("dark", "cinematic"):
-        assert theme_declarations(theme)["--sidebar-avatar-signed-in-ink"] == "var(--accent)"
+        assert theme_declarations(theme)["--sidebar-avatar-signed-in-ink"] == "var(--accent-strong)"
     for theme in ("light", "padiem-home"):
         assert "--sidebar-avatar-signed-in-ink" not in theme_declarations(theme)
         assert "--sidebar-avatar-signed-in-fill" not in theme_declarations(theme)

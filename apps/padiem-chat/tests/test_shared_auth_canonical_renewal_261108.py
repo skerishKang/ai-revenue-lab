@@ -45,15 +45,20 @@ class Verifier:
 class RenewalAuthority:
     """The bridge surface the renewal touches, with per-product answers."""
 
-    def __init__(self, *, resolve_codes=(), fail_establish_with=None):
+    def __init__(self, *, resolve_codes=(), fail_establish_with=None,
+                 link_missing=False):
         # product -> code; a product absent from the dict resolves ok.
         self.resolve_codes = dict(resolve_codes)
         self.fail_establish_with = fail_establish_with
+        self.link_missing = link_missing
         self.resolve_calls = []
         self.establish_calls = []
 
     async def resolve_product_user_for_subject(self, *, product_id, canonical_subject_id):
         assert product_id == 'b62'
+        if self.link_missing:
+            raise IdentityBridgeError(
+                404, 'identity_authority_link_missing', 'unavailable')
         return 'existing-chat-user'
 
     async def resolve_current_auth_session(self, *, product_id, product_user_id):
@@ -284,3 +289,110 @@ def test_the_renewal_containment_holds_even_when_its_own_window_overflows(tmp_pa
         user = asyncio.run(auth.user_id(_cache_request(cache), 'valid'))
     assert user == 'usr_cache-user'
     assert 'canonical_session_renewal product=none outcome=OverflowError' in buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Worker assembly: the production Worker caller must hand the adapter the
+# same renewal lifetime the operational host hands it
+# (settings.session_max_age_seconds). Before this wiring the Worker-built
+# adapter always ran with no lifetime, so its renewal never fired there.
+
+def _worker_env():
+    import json
+
+    from app.shared_auth_compare_flow import _b64
+
+    return {
+        'PADIEM_CHAT_SHARED_LOGIN_ENABLED': 'true',
+        'PADIEM_CHAT_SHARED_AUTH_CLIENT_PRIVATE_JWK': json.dumps(
+            {'kty': 'EC', 'crv': 'P-256', 'x': 'x', 'y': 'y', 'd': 'd'}),
+        'PADIEM_CHAT_SHARED_AUTH_COMPARE_STATE_KEY': _b64(b'x' * 32),
+        'PADIEM_CHAT_SHARED_AUTH_CLIENT_KID': 'synthetic-kid',
+    }
+
+
+async def _worker_auth(authority):
+    # Assemble exactly as worker.py does, then swap only the verifier and
+    # clock seams for the synthetic ones: the lifetime under test was fixed
+    # at assembly time, before the swap.
+    from app.shared_login_flow import create_worker_shared_login_flow
+
+    flow = await create_worker_shared_login_flow(
+        _worker_env(), authority,
+        canonical_session_lifetime_seconds=LIFETIME)
+    assert flow is not None
+    flow.auth._verifier = Verifier()
+    flow.auth._clock = lambda: 1000
+    return flow.auth
+
+
+def test_the_worker_assembly_passes_the_renewal_lifetime_to_the_adapter():
+    async def scenario():
+        auth = await _worker_auth(RenewalAuthority())
+        assert auth._canonical_lifetime == LIFETIME
+        worker_source = (REPO / 'worker.py').read_text(encoding='utf-8')
+        assert ('canonical_session_lifetime_seconds='
+                'settings.session_max_age_seconds') in worker_source
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_the_worker_assembly_renews_expired_sessions_on_the_next_request():
+    async def scenario():
+        authority = RenewalAuthority()
+        auth = await _worker_auth(authority)
+        user = await auth.user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        # A live session costs two renewal lookups per verified request
+        # (one per product) and no establishment.
+        assert authority.resolve_calls == ['b62', 'b54-padiem-claw']
+        assert authority.establish_calls == []
+        # The canonical sessions expire: the next verified request renews
+        # both, with the server-clock window the assembly was given.
+        authority.resolve_codes = {
+            'b62': NOT_FOUND, 'b54-padiem-claw': NOT_FOUND}
+        user = await auth.user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        assert authority.resolve_calls == [
+            'b62', 'b54-padiem-claw', 'b62', 'b54-padiem-claw']
+        assert [p for p, _, _ in authority.establish_calls] == [
+            'b62', 'b54-padiem-claw']
+        started = datetime.fromtimestamp(1000, tz=timezone.utc)
+        for _, _, not_after in authority.establish_calls:
+            assert not_after == started + timedelta(seconds=LIFETIME)
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_the_worker_renewal_failure_never_fails_the_verified_request():
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b62': NOT_FOUND, 'b54-padiem-claw': NOT_FOUND},
+            fail_establish_with='identity_authority_link_missing')
+        auth = await _worker_auth(authority)
+        user = await auth.user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        # The renewal was attempted for both products, not skipped, and
+        # its failure stayed behind the verified request.
+        assert authority.resolve_calls == ['b62', 'b54-padiem-claw']
+        assert len(authority.establish_calls) == 2
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_the_worker_assembly_skips_renewal_without_a_canonical_link():
+    async def scenario():
+        authority = RenewalAuthority(link_missing=True)
+        auth = await _worker_auth(authority)
+        try:
+            await auth.user_id(None, 'valid')
+        except SharedAuthUnavailable:
+            pass
+        else:
+            raise AssertionError('a missing canonical link must not verify')
+        # No link, no renewal: the adapter never creates one and never
+        # reaches the canonical-session lookups.
+        assert authority.resolve_calls == []
+        assert authority.establish_calls == []
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
