@@ -18,11 +18,7 @@
   z-index: 2;
   flex-direction: column;
   gap: 14px;
-  box-sizing: border-box;
-  /* #9566: 자체 960px 폭 규칙을 지우고 공통 틀 폭 토큰을 읽는다. */
-  width: var(--padiem-six-panel-width, min(var(--workspace-width, 1000px), calc(100% - 64px)));
-  margin: 0 auto;
-  padding: 28px clamp(18px, 4vw, 44px) 40px;
+  /* #9566 PR5: 폭·여백·안쪽 상자는 공통 틀 .tool-view가 공급한다. */
 }
 
 /* At <=920px the library view is not inside the six-panel frame, so it has no
@@ -57,32 +53,8 @@
 
 /* ── Header ──────────────────────────────────────────────────────────── */
 
-.library-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.library-kicker {
-  margin: 0 0 4px;
-  font-size: 12px;
-  letter-spacing: 0.14em;
-  color: var(--muted);
-}
-
-.library-view h2 {
-  margin: 0;
-  font-size: 24px;
-  line-height: 1.25;
-}
-
-.library-subtitle {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--standalone-tagline-text);
-}
+/* #9566 PR5: 머리글·머리표·제목·설명은 공통 틀 .tool-head / .tool-kicker /
+   .tool-title / .tool-desc가 공급한다. */
 
 /* The sidebar handles leaving the library, so the header carries no second
    control; the element stays in the DOM for the contract test. */
@@ -92,51 +64,7 @@
 
 /* ── Tabs ────────────────────────────────────────────────────────────── */
 
-.library-tabs {
-  display: flex;
-  gap: 7px;
-  padding: 4px 0 9px;
-  border-bottom: 1px solid var(--line);
-}
-
-.library-tab {
-  min-width: 49px;
-  min-height: 44px;
-  padding: 8px 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 1;
-}
-
-.library-tab[aria-selected="true"] {
-  border-color: var(--library-tab-active-edge);
-  background: var(--pc-pairing-pending-bg);
-  color: var(--accent-strong);
-  font-weight: 700;
-}
-
-html[data-theme="padiem-glass"] body .app-shell[data-state="library"] .library-tabs {
-  border-bottom-color: #d0dce5;
-}
-
-html[data-theme="padiem-glass"] body .app-shell[data-state="library"] .library-tab {
-  color: #586b7b;
-}
-
-html[data-theme="padiem-glass"] body .app-shell[data-state="library"] .library-tab[aria-selected="true"] {
-  border-color: #bfd5e4;
-  background: #e3edf5;
-  color: #315c7a;
-}
+/* #9566 PR5: 탭 줄과 탭은 공통 틀 .tool-tabs / .tool-tab이 공급한다. */
 
 /* ── Status note ─────────────────────────────────────────────────────── */
 
@@ -206,22 +134,16 @@ html[data-theme="padiem-glass"] .library-item {
   overflow-wrap: anywhere;
 }
 
+/* #9566 PR5: 항목 단추는 공통 틀 .tool-secondary(44px)가 공급한다.
+   좁은 화면에서 행 전체 너비를 쓰는 규칙만 아래에 남긴다. */
 .library-item-action {
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--b66-quote-hairline);
-  border-radius: 12px;
-  background: var(--control-wash-soft);
-  color: inherit;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
+  flex: none;
 }
 
-.library-item-action:hover {
-  background: var(--control-wash-hover);
+/* #9566 PR5: 설명 글자색은 기존 전용 토큰을 유지한다(공통 틀 설명의
+   var(--muted)는 홈 테마 바탕에서 대비가 떨어진다). */
+.library-view .library-subtitle {
+  color: var(--standalone-tagline-text);
 }
 
 /* ── Sidebar entry ───────────────────────────────────────────────────── */
@@ -247,23 +169,7 @@ html[data-theme="padiem-glass"] #filesNavButton[aria-current="page"] {
 /* ── Mobile ──────────────────────────────────────────────────────────── */
 
 @media (max-width: 720px) {
-  .library-view {
-    padding: 20px 16px 32px;
-  }
-
-  .library-view h2 {
-    font-size: 21px;
-  }
-
-  .library-tabs {
-    overflow-x: auto;
-  }
-
-  .library-tab {
-    flex: 0 0 auto;
-    padding-inline: 10px;
-  }
-
+  /* #9566 PR5: 좁은 화면 여백·제목 크기·탭 가로 스크롤은 공통 틀이 공급한다. */
   .library-item {
     align-items: flex-start;
     flex-direction: column;
@@ -271,19 +177,6 @@ html[data-theme="padiem-glass"] #filesNavButton[aria-current="page"] {
 
   .library-item-action {
     width: 100%;
-  }
-}
-
-@media (max-width: 360px) {
-  .library-view {
-    padding: 16px 12px 24px;
-  }
-  .library-tabs {
-    gap: 4px;
-  }
-  .library-tab {
-    min-width: 44px;
-    padding-inline: 8px;
   }
 }
 

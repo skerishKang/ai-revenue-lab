@@ -36,7 +36,6 @@ from _support.automation_view_source import (  # noqa: E402
     combined_module_text,
     css_has_selector,
     css_has_value,
-    css_value,
     index_attrs,
     index_ids,
     locale_key_count,
@@ -254,16 +253,20 @@ def test_no_execution_surface_changed() -> None:
 
 
 def test_the_page_adds_no_new_visual_language() -> None:
-    primary = '.app-shell[data-state="automation"] #clawAutomation .claw-inbox-primary'
-    # The new controls use the tokens the other destinations already use.
-    # #5505: the primary action now uses the shared primary treatment (the
-    # Calendar and Meeting actions), because the translucent accent fill it
-    # had before left the label at 3.31:1 on the Glass card.
-    assert css_value(primary, "background") == "var(--accent)"
-    assert css_value(primary, "color") == "var(--accent-contrast)"
-    # #7187 R3 2차: fallback-less token references (the token sheet defines both).
+    # #9566 PR4: the primary action now wears the common frame treatment
+    # (.tool-primary in tool-frame.css), the same solid accent fill the
+    # calendar primary uses since PR3.
+    from css_rules import declaration, find_rules_with_selector, rules_for_sheet
+
+    frame_rules = rules_for_sheet("tool-frame.css")
+    primary_rules = find_rules_with_selector(frame_rules, ".tool-primary")
+    assert len(primary_rules) == 1
+    assert declaration(primary_rules[0], "background") == "var(--accent)"
+    assert declaration(primary_rules[0], "color") == "var(--accent-contrast)"
+    assert declaration(primary_rules[0], "--focus-outline") == (
+        "var(--tool-primary-focus-outline)")
+    # The sheet stays inside the existing token set.
     assert css_has_value("var(--line)")
-    assert css_has_value("var(--focus-ring)")
     # The page stays inside the existing standalone-view frame.
     assert css_has_selector('.app-shell[data-state="automation"] #clawAutomation')
 
