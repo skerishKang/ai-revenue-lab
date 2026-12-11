@@ -1752,7 +1752,7 @@ html[data-theme="dark"] {
      강조 글자는 밝은 톤 #79bce7(어두운 판 위 8.5:1). 기존 #9bcdf0 채움 위
      어두운 글자는 보내기 단추의 통일된 남색과 어긋나서 함께 맞췄다. */
   --accent: #2f6f99;
-  --sidebar-avatar-signed-in-ink: var(--accent);
+  --sidebar-avatar-signed-in-ink: var(--accent-strong);
   --accent-contrast: #ffffff;
   --accent-soft: rgba(121, 188, 231, .16);
   --accent-strong: #79bce7;
@@ -1873,7 +1873,7 @@ html[data-theme="cinematic"] {
   --tool-primary-focus-outline: #88c9ff;
   /* #9566: 다크 블록과 같은 근거의 값 조정(채움 공용 남색·강조 글자 밝은 톤). */
   --accent: #2f6f99;
-  --sidebar-avatar-signed-in-ink: var(--accent);
+  --sidebar-avatar-signed-in-ink: var(--accent-strong);
   --accent-contrast: #ffffff;
   --accent-soft: rgba(121, 188, 231, .16);
   --accent-strong: #79bce7;

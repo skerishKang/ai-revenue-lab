@@ -81,16 +81,21 @@
   const TOOL_REQUEST_PREFIX = "\uc678\ubd80 AI \ub3c4\uad6c \uc694\uccad:";
   // The one conversation a connector keeps per token and day (#21) carries this title.
   const CONNECTOR_CONVERSATION_PREFIX = "\uc678\ubd80 AI PC \uc791\uc5c5";
-  // 2026-12-02: the recent list is one page at a time and starts folded.
+  // 2026-12-02: the recent list is one page at a time. #9612 made expanded the
+  // default (#9667); a remembered fold is honored by sidebar-sections.
   const HISTORY_PAGE_SIZE = 20;
   const historyButtons = new Map();
   const listState = { loaded: false, stale: false, cursor: null, loadingMore: false,
     moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
+  let firstPageFlight = null;
 
   function isToolRequestTitle(title) {
     return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
   }
   // The folded list is not read: it loads when the person opens it.
+  function historyListLoaded() {
+    return listState.loaded === true && !listState.stale;
+  }
   function historyCollapsed() {
     const section = deps.historySection;
     return Boolean(section && section.classList && section.classList.contains("is-collapsed"));
@@ -375,6 +380,12 @@
       deps.historyEmpty.hidden = true;
       return;
     }
+    // #9797: at boot two triggers can ask for the first page at once (the
+    // sidebar-sections expand announcement and the auth-ready read). While
+    // the first read is in flight, later callers join it instead of asking
+    // the server again. Once a page has loaded, refresh reads fetch fresh.
+    if (firstPageFlight) return firstPageFlight;
+    const flight = (async () => {
     const epoch = deps.authViewEpoch;
     const sequence = ++historyReadSequence;
     deps.clawConversationLabelsRead = null;
@@ -437,6 +448,14 @@
       listState.loaded = false;
       renderHistoryLoadFailed();
     }
+    })();
+    if (!listState.loaded) {
+      firstPageFlight = flight;
+      flight.finally(() => {
+        if (firstPageFlight === flight) firstPageFlight = null;
+      });
+    }
+    return flight;
   }
   // Which saved conversations are Claw threads decides which screen one opens on.
   // The list asks about the rows it has just drawn (never before drawing them), one
@@ -674,8 +693,8 @@
         });
         window.addEventListener("resize", placeOpenHistoryMenus);
         deps.historyList.addEventListener("scroll", placeOpenHistoryMenus, { passive: true });
-        // The list starts folded and is read when it is opened (2026-12-02). A list
-        // that was never read, or that changed while folded, is read now.
+        // A folded list is read when it is opened. A list that was never
+        // read, or that changed while folded, is read now.
         document.addEventListener("padiem:sidebar-section", (event) => {
           const detail = event && event.detail;
           if (!detail || detail.kind !== "history" || detail.expanded !== true) return;
@@ -690,6 +709,7 @@
         renderHistoryLoadFailed,
         fetchRecentConversations,
         loadRecentConversations,
+        historyListLoaded,
         ensureClawConversationLabels,
         clearHistoryActionStatus,
         showHistoryActionStatus,

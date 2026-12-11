@@ -305,7 +305,13 @@
         if (typeof document !== "undefined" && document.readyState === "loading") {
           await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
         }
-        sidebarReads.push(deps.loadProjects(), deps.loadRecentConversations());
+        sidebarReads.push(deps.loadProjects());
+        // #9797: a re-check of the same session must not ask for the first
+        // history page again once it is loaded; the expand announcement and
+        // post-action refreshes still load it when needed.
+        if (typeof deps.historyListLoaded !== "function" || !deps.historyListLoaded()) {
+          sidebarReads.push(deps.loadRecentConversations());
+        }
       }
       deps.syncApprovedMemoryVisibility();
       deps.syncClawRunHistoryVisibility();
