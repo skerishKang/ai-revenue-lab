@@ -211,7 +211,7 @@
                 <div class="ops-alert-block">
                   <div class="section-head compact"><h3 id="opsAlertHeading">알림 상태</h3>
                     <span class="header-actions">
-                    <button class="ops-reload" id="opsAlertDispatch" type="button">다시 보내기</button></span></div>
+                    <button class="ops-reload" id="opsAlertDispatch" type="button" data-admin-write="1">다시 보내기</button></span></div>
                   <p class="ops-alert-config" id="opsAlertConfig"></p>
                   <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsAlertHeading">
                     <thead><tr><th scope="col">채널</th><th scope="col">마지막 성공</th><th scope="col" class="col-opt">마지막 실패</th><th scope="col">시도</th><th scope="col" class="col-opt">포기</th></tr></thead>
@@ -239,7 +239,7 @@
                     <p id="opsPcRolloutSummary" class="caption-note"></p>
                     <p class="caption-note">내부 PC는 관리 PC 목록을 사용합니다. 새 버전을 올리기 전에 현재 안정 버전을 기준으로 등록하세요. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
                     <label for="opsPcRolloutPercent">일부 배포 비율 (%)</label>
-                    <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3">
+                    <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3" data-admin-write="1">
                     <button class="ops-reload" id="opsPcRolloutInitialize" type="button" data-admin-write="1">기준 버전 등록</button>
                     <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
                     <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
