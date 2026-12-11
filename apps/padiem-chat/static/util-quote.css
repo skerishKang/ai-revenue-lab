@@ -2,8 +2,8 @@
  * #7173 PR4 · 견적서 초안 sheet (util-quote.css).
  *
  * Tokens only, no new colours. The base form/result/gate surfaces come from
- * util-tools.css; this sheet adds the two-column field row, the request box
- * height and the secondary Claw action on the result.
+ * util-tools.css; this sheet adds the two-column field row and the
+ * request box height. (#9663 stage 4: the secondary Claw action is gone.)
  */
 
 .util-quote-form .util-field-row {
@@ -23,27 +23,8 @@ textarea.util-quote-request {
   line-height: 1.5;
 }
 
-.util-quote-claw {
-  border-color: var(--input-border-strong);
-}
-
-.util-quote-claw:hover:not(:disabled) {
-  border-color: var(--primary-focus);
-}
-
-.util-quote-claw:focus-visible {
-  outline: 3px solid var(--primary-focus);
-  outline-offset: 2px;
-}
-
 @media (max-width: 720px) {
   .util-quote-form .util-field-row {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .util-quote-claw {
-    transition: none;
   }
 }

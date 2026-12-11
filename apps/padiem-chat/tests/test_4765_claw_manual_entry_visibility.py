@@ -1,7 +1,7 @@
-"""#9658 minimal B: no manual-entry button on the Claw start screen.
+"""#9658 minimal B + #9663 stage 4: no manual entry anywhere on Claw.
 
-The document form itself stays; it opens only through the utility quote
-tool's "continue in Claw" path (padiem:claw-manual-open).
+The document form itself is removed with its utility handoff path
+(padiem:claw-manual-open); quotation work starts in the Util quote tool.
 """
 # #8060: shipped reads live in _support; the CSS and markup checks stay.
 from _support import manual_entry_visibility_source as sheets
@@ -18,8 +18,8 @@ def test_manual_entry_button_is_gone_from_the_start_screen():
     assert 'id="clawDocumentStartButton"' not in HTML
 
 
-def test_manual_form_still_exists_and_opens_via_the_utility_event():
-    assert HTML.count('id="clawManualForm"') == 1
-    assert 'window.addEventListener("padiem:claw-manual-open", () => openClawManual())' in NAV
-    assert 'clawWorkspace.dataset.view = "manual"' in NAV
+def test_manual_form_and_utility_handoff_are_removed():
+    assert HTML.count('id="clawManualForm"') == 0
+    assert 'padiem:claw-manual-open' not in NAV
+    assert 'clawWorkspace.dataset.view = "manual"' not in NAV
     assert 'navModuleInstance.wireNavEntryListeners();' in JS

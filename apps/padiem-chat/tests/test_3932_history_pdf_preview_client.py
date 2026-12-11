@@ -4,7 +4,7 @@ No live provider, auth credentials, or PDF generator: 200/404 are synthetic.
 """
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.file_preview_source import app_js, claw_form_module_js, claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, projects_css, run_history_module_js
+from _support.file_preview_source import app_js, claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, projects_css, run_history_module_js
 from pathlib import Path
 import subprocess
 

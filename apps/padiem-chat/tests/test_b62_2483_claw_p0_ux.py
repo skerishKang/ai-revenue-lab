@@ -13,12 +13,9 @@ import re
 from _support import claw_p0_ux_source as sheets
 
 APP = sheets.app()
-# R5 A5b: the preview transport and its bounded error copy moved to the form module.
-FORM = sheets.form()
 INDEX = sheets.index()
 LOCALE = sheets.locale()
 WORKSPACE_CSS = sheets.workspace_css()
-INTAKE_CSS = sheets.intake_css()
 
 
 APPROVED_MEMORY_KEYS = (
@@ -53,23 +50,10 @@ APPROVED_MEMORY_KEYS = (
 
 
 def test_claw_uses_shared_theme_tokens_for_all_typography() -> None:
-    for source in (WORKSPACE_CSS, INTAKE_CSS):
-        assert "--ink" not in source
-        assert "--text-muted" not in source
+    assert "--ink" not in WORKSPACE_CSS
+    assert "--text-muted" not in WORKSPACE_CSS
     assert "var(--text" in WORKSPACE_CSS
     assert "var(--muted" in WORKSPACE_CSS
-    assert "var(--text" in INTAKE_CSS
-    assert "var(--muted" in INTAKE_CSS
-
-
-def test_preview_transport_failures_are_retryable_errors() -> None:
-    assert "renderFallback" not in APP + FORM
-    assert "renderPreviewError" in FORM
-    assert FORM.count("renderPreviewError();") == 3
-    assert 'setClawStatus(deps.clawT("claw-error-preview"), "error", "claw-error-preview")' in FORM
-    assert 'setClawAreaState("error")' in FORM
-    assert FORM.count('setClawStatus(deps.clawT("claw-status-preview-success"), "success", "claw-status-preview-success")') == 1
-    assert 'setClawAreaState("success")' in FORM
 
 
 def test_preview_failure_does_not_echo_input_as_ai_result() -> None:

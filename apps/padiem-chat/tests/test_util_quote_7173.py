@@ -87,14 +87,17 @@ def test_markdown_is_rendered_and_the_copy_is_plain() -> None:
         assert sink not in QUOTE_JS, sink
 
 
-def test_the_screen_has_one_primary_button_and_the_secondary_claw_action() -> None:
+def test_the_screen_has_one_primary_button_and_no_claw_secondary() -> None:
     assert 'element("button", "util-generate tool-primary"' in QUOTE_JS
     assert QUOTE_JS.count('element("button", "util-generate tool-primary"') == 1
     assert 'element("button", "util-result-button", t("copy"))' in QUOTE_JS
     assert 'element("button", "util-result-button util-result-generate", t("regenerate"))' in QUOTE_JS
-    assert 'element("button", "util-result-button util-quote-claw", t("clawExecute"))' in QUOTE_JS
-    assert 'document.getElementById("clawNavButton")' in QUOTE_JS
-    assert 'document.getElementById("clawQuoteCard")' in QUOTE_JS
+    # #9663 stage 4: the secondary "continue in Claw" action is removed; the
+    # work-start action on this screen is the only execution entry.
+    assert "util-quote-claw" not in QUOTE_JS
+    assert "clawExecute" not in QUOTE_JS
+    assert 'document.getElementById("clawNavButton")' not in QUOTE_JS
+    assert 'document.getElementById("clawQuoteCard")' not in QUOTE_JS
     assert 'setStatus(t("required"), "error")' in QUOTE_JS
 
 
@@ -109,12 +112,11 @@ def test_the_sheet_uses_tokens_and_responsive_guards() -> None:
     rules = parse_rules(QUOTE_CSS)
     row = [r for r in rules if ".util-quote-form .util-field-row" in r.selectors]
     assert row and declaration(row[0], "grid-template-columns") == "1fr 1fr"
-    claw = find_rules_with_selector(rules, ".util-quote-claw")
-    assert claw and declaration(claw[0], "border-color") == "var(--input-border-strong)"
+    # #9663 stage 4: the secondary Claw action styles are gone with the button.
+    assert find_rules_with_selector(rules, ".util-quote-claw") == []
     assert "var(--line," not in QUOTE_CSS
     assert "var(--focus-ring," not in QUOTE_CSS
     assert "@media (max-width: 720px)" in QUOTE_CSS
-    assert "@media (prefers-reduced-motion: reduce)" in QUOTE_CSS
 
 
 # ── behaviour: the real util-quote.js in a Node DOM shim ───────────────────
@@ -358,9 +360,7 @@ function tick() { return new Promise((resolve) => setImmediate(resolve)); }
   await tick();
   check("regenerate_requests_again", requests.length === 2);
 
-  find(host, "[data-util-claw]").click();
-  check("claw_secondary_navigates", calls.indexOf("claw-nav") >= 0 && calls.indexOf("claw-card") >= 0);
-  check("claw_secondary_dispatches_manual_open", dispatched.indexOf("padiem:claw-manual-open") >= 0);
+  check("claw_secondary_absent", find(host, "[data-util-claw]") === null);
 
   const workBtn = find(host, "[data-util-work-start]");
   check("work_button_present", Boolean(workBtn));
@@ -435,7 +435,7 @@ def test_behaviour_quote_preview_copy_regenerate_and_claw_secondary() -> None:
         "copy_plain_no_markers", "copy_keeps_bullets", "copy_feedback",
         "download_button_present", "download_enabled_with_result", "download_one_file",
         "download_filename_by_action", "download_plain_no_markers", "download_keeps_bullets",
-        "regenerate_requests_again", "claw_secondary_navigates",
+        "regenerate_requests_again", "claw_secondary_absent",
         "work_button_present", "work_enabled_with_result", "work_posts_execute",
         "work_payload_from_form", "work_payload_no_tier_or_conversation",
         "work_result_rendered", "work_artifact_button_present", "work_artifact_fetched",

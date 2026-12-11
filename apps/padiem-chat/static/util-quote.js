@@ -35,7 +35,6 @@
       workFailed: "실제 작업을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.",
       regenerate: "다시 만들기",
       refineChat: "대화로 다듬기",
-      clawExecute: "클로에서 이어서 작업하기",
       requestLabel: "받은 원문",
       requestPlaceholder: "받은 메시지를 그대로 붙여넣어 주세요. 견적서·발주서·답장 초안을 만듭니다.",
       channelLabel: "채널",
@@ -72,7 +71,6 @@
       workFailed: "Couldn’t start the work. Try again shortly.",
       regenerate: "Draft again",
       refineChat: "Refine in chat",
-      clawExecute: "Run in Claw",
       requestLabel: "Request",
       requestPlaceholder: "Paste the request or message as received. This drafts a quotation, purchase order or reply.",
       channelLabel: "Channel",
@@ -275,16 +273,6 @@
     return data.preview;
   }
 
-  function openClawQuote() {
-    const nav = document.getElementById("clawNavButton");
-    if (nav && typeof nav.click === "function") nav.click();
-    // #9658: the document form opens only through this utility path now;
-    // the nav module owns it (start-screen entry button removed).
-    window.dispatchEvent(new CustomEvent("padiem:claw-manual-open"));
-    const card = document.getElementById("clawQuoteCard");
-    if (card && typeof card.click === "function") card.click();
-  }
-
   function buildScreen(initialMode) {
     const chatApi = window.PadiemUtilChatMode;
     const hasChatMode = Boolean(
@@ -389,10 +377,6 @@
     againBtn.type = "button";
     againBtn.disabled = true;
     againBtn.setAttribute("data-util-regenerate", "");
-    const clawBtn = element("button", "util-result-button util-quote-claw", t("clawExecute"));
-    clawBtn.type = "button";
-    clawBtn.disabled = true;
-    clawBtn.setAttribute("data-util-claw", "");
     resultActions.appendChild(copyBtn);
     resultActions.appendChild(downloadBtn);
     resultActions.appendChild(workBtn);
@@ -405,7 +389,6 @@
       refineBtn.setAttribute("data-util-refine-chat", "");
       resultActions.appendChild(refineBtn);
     }
-    resultActions.appendChild(clawBtn);
     const approvalBox = element("div", "util-work-approval");
     approvalBox.hidden = true;
     result.appendChild(resultTitle);
@@ -477,7 +460,6 @@
       workBtn.disabled = true;
       againBtn.disabled = true;
       if (refineBtn) refineBtn.disabled = true;
-      clawBtn.disabled = true;
       setStatus(t("previewing"), "busy");
       result.hidden = false;
       const previousPreview = lastPreview;
@@ -510,7 +492,6 @@
         workBtn.disabled = !hasPreview;
         againBtn.disabled = !hasPreview;
         if (refineBtn) refineBtn.disabled = !hasPreview;
-        clawBtn.disabled = !hasPreview;
       }
     }
 
@@ -521,7 +502,6 @@
       downloadBtn.disabled = disabled;
       workBtn.disabled = disabled;
       againBtn.disabled = disabled;
-      clawBtn.disabled = disabled;
       if (refineBtn) refineBtn.disabled = disabled;
     }
 
@@ -532,7 +512,6 @@
       downloadBtn.disabled = !hasPreview;
       workBtn.disabled = !hasPreview;
       againBtn.disabled = !hasPreview;
-      clawBtn.disabled = !hasPreview;
       if (refineBtn) refineBtn.disabled = !hasPreview;
     }
 
@@ -756,7 +735,6 @@
     if (refineBtn) {
       refineBtn.addEventListener("click", () => { setMode("chat", true); });
     }
-    clawBtn.addEventListener("click", () => { openClawQuote(); });
     copyBtn.addEventListener("click", () => {
       const text = plainAnswer(lastPreview && lastPreview.result_text).trim();
       if (!text) return;

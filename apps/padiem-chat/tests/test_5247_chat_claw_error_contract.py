@@ -46,8 +46,9 @@ INVALID_ACTION_MESSAGE = "지원되지 않는 작업입니다."
 REFLECTED_CHANNEL = "<script>alert('x')</script>"
 REFLECTED_ACTION = "<img src=x onerror=alert(1)>"
 
+# #9663 stage 4: the manual-intake preview route is removed; previews go
+# through /api/util/quote/preview (covered by test_claw_chat_preview).
 MANUAL_INTAKE_PATHS = (
-    "/api/claw/manual-intake/preview",
     "/api/claw/manual-intake/execute",
 )
 FREE_TIER_PATHS = ("/api/chat", "/api/chat/stream")
@@ -235,17 +236,3 @@ def test_claw_routes_carries_no_reflecting_error_message() -> None:
     assert reflected == []
 
 
-def test_manual_intake_normal_request_still_succeeds(mock_client: TestClient) -> None:
-    resp = mock_client.post(
-        "/api/claw/manual-intake/preview",
-        json={
-            "content": "가상 테스트: A업체가 샘플 20개 견적서를 요청함.",
-            "channel": "kakao",
-            "action": "quote",
-        },
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["ok"] is True
-    assert data["preview"]["channel"] == "kakao"
-    assert data["preview"]["action"] == "quote_draft"

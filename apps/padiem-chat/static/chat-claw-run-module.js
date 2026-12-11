@@ -427,6 +427,20 @@
             deps.setClawButtonsBusy(false);
           }
         }
+
+        // #9663 stage 4: the result-card document button wiring moved here
+        // from the removed manual form module. app.js calls this at the old
+        // wire position (the deps getter throws before its const exists, so
+        // create() must not touch it). One listener, dataset read at click
+        // time, so a cleared artifact can never replay stale ids.
+        function wireClawResultDocx() {
+          if (deps.clawResultDocx) deps.clawResultDocx.addEventListener("click", () => {
+            const docId = deps.clawResultDocx.dataset.documentId;
+            const fname = deps.clawResultDocx.dataset.filename;
+            if (docId && !deps.clawResultDocx.disabled) void downloadClawArtifact(docId, fname);
+          });
+        }
+
       return {
         setClawDocumentAction,
         clearClawArtifact,
@@ -442,6 +456,7 @@
         renderClawRequestEcho,
         clawClaimDispatchKey,
         releaseClawDispatchKey,
+        wireClawResultDocx,
         runClawExecution,
       };
     },

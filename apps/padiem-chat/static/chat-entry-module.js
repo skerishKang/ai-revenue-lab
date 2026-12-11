@@ -79,7 +79,9 @@
     }
   }
   function clawGeneralRequestActive() {
-    return deps.shell.dataset.state === "claw" && !(deps.clawManualForm && !deps.clawManualForm.hidden);
+    // #9663 stage 4: the manual document form is gone, so the general Claw
+    // lane is active whenever the Claw screen is.
+    return deps.shell.dataset.state === "claw";
   }
   function storedRegenerateRequest(article) {
     const stored = deps.lastCompletedAnswerRequest;
