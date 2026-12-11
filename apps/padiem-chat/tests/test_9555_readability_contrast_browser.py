@@ -9,6 +9,7 @@ title이 aria-label과 같은 문구여야 한다.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -16,6 +17,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -134,9 +136,10 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
-def live_base():
-    port = _free_port()
+SERVER_TAIL_LINES = 40
+
+
+def _server_command(port):
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO_ROOT / "packages" / "padiem-ai-core")
     env["PADIEM_CHAT_RUNTIME_MODE"] = "mock"
@@ -149,30 +152,78 @@ def live_base():
         if candidate.exists():
             server_python = str(candidate)
             break
-    proc = subprocess.Popen(
-        [server_python, "-m", "uvicorn", "app.main:app",
-         "--host", "127.0.0.1", "--port", str(port)],
-        cwd=str(APP_DIR), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    base = f"http://127.0.0.1:{port}"
+    argv = [server_python, "-m", "uvicorn", "app.main:app",
+            "--host", "127.0.0.1", "--port", str(port)]
+    return argv, env
+
+
+def _server_failure(reason, output_path, exit_code=None):
+    """Failure text with the server's own last lines, so the cause is visible."""
     try:
+        with open(output_path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    tail = "\n".join(lines[-SERVER_TAIL_LINES:]) or "(no server output)"
+    code = "" if exit_code is None else f" (exit code {exit_code})"
+    return (f"{reason}{code}\n"
+            f"--- last {SERVER_TAIL_LINES} lines of server output ---\n{tail}")
+
+
+@contextlib.contextmanager
+def _live_server(argv, env, port):
+    """Run a server process, yield its base URL, and stop it on exit.
+
+    Output goes to a temp file. On failure the message carries the last
+    lines of that output and the exit code if the process died early.
+    Nothing is printed on success, and the temp file is always removed.
+    """
+    fd, output_path = tempfile.mkstemp(prefix="live-server-", suffix=".log")
+    output = os.fdopen(fd, "w", encoding="utf-8", errors="replace")
+    proc = None
+    try:
+        proc = subprocess.Popen(argv, cwd=str(APP_DIR), env=env,
+                                stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=subprocess.STDOUT)
+        base = f"http://127.0.0.1:{port}"
         deadline = time.time() + 60
-        while time.time() < deadline:
+        while True:
+            if proc.poll() is not None:
+                raise RuntimeError(_server_failure(
+                    "mock server exited before it was ready", output_path,
+                    proc.returncode))
             try:
                 with urllib.request.urlopen(base + "/health", timeout=3) as resp:
                     if resp.status == 200:
                         break
             except Exception:
-                time.sleep(0.5)
-        else:
-            raise RuntimeError("mock server did not come up")
+                pass
+            if time.time() >= deadline:
+                raise RuntimeError(_server_failure(
+                    "mock server did not come up", output_path))
+            time.sleep(0.5)
         yield base
     finally:
-        proc.terminate()
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+        output.close()
         try:
-            proc.wait(timeout=10)
-        except Exception:
-            proc.kill()
+            os.remove(output_path)
+        except OSError:
+            pass
+
+
+@pytest.fixture(scope="module")
+def live_base():
+    port = _free_port()
+    argv, env = _server_command(port)
+    with _live_server(argv, env, port) as base:
+        yield base
 
 
 def _open_thread(page, base, theme):
@@ -253,3 +304,14 @@ def test_small_text_clears_aa_and_icon_buttons_carry_titles(live_base):
     bad_titles = [row for row in title_rows
                   if row[3] is None or not row[3]["aria"] or row[3]["title"] != row[3]["aria"]]
     assert not bad_titles, bad_titles
+
+
+def test_dead_server_failure_shows_error_line_and_exit_code():
+    argv = [sys.executable, "-c",
+            "import sys; print('boom: fixture config missing', file=sys.stderr); sys.exit(3)"]
+    with pytest.raises(RuntimeError) as info:
+        with _live_server(argv, dict(os.environ), _free_port()):
+            pass
+    message = str(info.value)
+    assert "boom: fixture config missing" in message, message
+    assert "exit code 3" in message, message
