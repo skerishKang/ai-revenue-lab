@@ -11,8 +11,8 @@ Three contracts here:
 """
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.pc_command_ops_route_source import (
-    admin_css, admin_html, admin_ops_js, index_html, pc_command_ready_js,
-    pc_pairing_card_css, read,
+    admin_css, admin_html, admin_ops_inbox_js, admin_ops_js, index_html,
+    pc_command_ready_js, pc_pairing_card_css, read,
 )
 
 import asyncio
@@ -63,10 +63,13 @@ def test_admin_page_carries_the_ops_center_frame():
 
 def test_ops_module_never_fetches_outside_the_open_gate():
     source = admin_ops_js()
-    # Every fetch goes through call()/loadInbox, and loadInbox runs only from
-    # paths guarded by the gate observer (wire() runs once the gate opened).
+    inbox_source = admin_ops_inbox_js()
+    # Every fetch goes through call()/the inbox module, and the inbox module
+    # runs only from paths guarded by the gate observer (wire() runs once
+    # the gate opened).
     assert "fetch(" in source
-    assert "api/admin/feedback" in source
+    assert "api/admin/feedback" in inbox_source
+    assert "PadiemOpsInbox" in source
     # No fetch can fire at module evaluation time: the IIFE registers an
     # observer and never calls loadInbox unconditionally.
     top_level_calls = re.findall(r"^  (?:void )?loadInbox\(", source, re.M)
@@ -288,7 +291,7 @@ def test_new_status_label_spells_out_unprocessed_and_tabs_never_scroll():
     assert source.count("새 의견(미처리)") >= 2  # 상태 이름 + 상태 필터 칩
     assert '["new", "새"]' not in source
     assert 'new: "새",' not in source
-    assert "아직 아무도 손대지 않은 의견만 봅니다." in source
+    assert "아직 아무도 손대지 않은 의견만 봅니다." in admin_ops_inbox_js()
     # 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다 (replaceState, scrollIntoView 없음).
     assert 'history.replaceState(null, "", hash)' in source
     # 탭 배선 구간(wireOps) 안에서는 해시 대입·스크롤 이동이 없어야 한다.
@@ -552,7 +555,7 @@ def test_inbox_dropdowns_filter_pager_and_hash_persist():
                 timeout=15000)
             first_id = page.locator("#opsInboxList .ops-row").first.get_attribute(
                 "data-feedback-id")
-            page.locator("#opsPager .ops-page-btn", has_text="2").click()
+            page.locator("#opsPageNumbers .ops-reload", has_text="2").click()
             page.wait_for_function("""(args) => document.querySelector('#opsInboxList .ops-row')
                 ?.dataset.feedbackId !== args[0]""",
                                    arg=[first_id], timeout=15000)

@@ -410,7 +410,7 @@ def _page_window(query, cursor):
     if not (raw_limit.isdigit() and raw_offset.isdigit()):
         return None
     limit, offset = int(raw_limit), int(raw_offset)
-    if not (1 <= limit <= 100 and 0 <= offset <= 100000):
+    if not (1 <= limit <= 100 and 0 <= offset <= 100000):  # tier-limit-keep: 4 받은함 페이지 구간 물리 보호 상한
         return None
     return (limit, offset)
 

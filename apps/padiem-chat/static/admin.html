@@ -36,6 +36,7 @@
   <!-- #9494: 감사 기록 페이지 모듈(운영센터에서 분리). -->
   <script src="./admin-ops-audit.js" defer></script>
   <script src="./admin-time.js" defer></script>
+<script src="./admin-ops-inbox.js" defer></script>
 <script src="./admin-ops.js" defer></script>
 </head>
 <body>
@@ -112,10 +113,10 @@
                   <p class="ops-status" id="opsStatus" hidden></p>
                   <ul class="ops-inbox-list" id="opsInboxList"></ul>
                   <div class="ops-pager" id="opsPager" hidden>
-                    <button class="ops-page-btn" id="opsPagePrev" type="button">이전</button>
-                    <span class="ops-page-numbers" id="opsPageNumbers"></span>
-                    <button class="ops-page-btn" id="opsPageNext" type="button">다음</button>
-                    <label class="ops-page-size">페이지당
+                    <button class="ops-reload" id="opsPagePrev" type="button">이전</button>
+                    <span id="opsPageNumbers"></span>
+                    <button class="ops-reload" id="opsPageNext" type="button">다음</button>
+                    <label>페이지당
                       <select class="ops-filter-select" id="opsPageSize" aria-label="페이지당 개수">
                         <option value="10">10개</option>
                         <option value="30" selected>30개</option>
