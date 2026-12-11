@@ -2171,7 +2171,7 @@ html[data-theme="padiem-glass"] {
   /* 저장한 답변 창 대비 수리(261124): 밝은 판 위 잉크. 판을 따르는 기존
      테마 토큰만 재사용한다(새 숫자 없음). */
   --outputs-kicker-text: var(--panel-text-soft);
-  --outputs-control-text: var(--panel-text-soft);
+  --outputs-control-text: var(--panel-text-max);
   --outputs-control-hover-text: var(--panel-text-max);
   --outputs-input-text: var(--panel-text-max);
   --outputs-content-text: var(--panel-text-max);
