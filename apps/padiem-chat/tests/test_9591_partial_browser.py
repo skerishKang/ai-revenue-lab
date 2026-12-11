@@ -21,11 +21,16 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
 import uvicorn
 from padiem_ai_core.b14_execution import B14RouteMetadata
 from padiem_ai_core.b14_streaming import B14StreamEvent
-from playwright.sync_api import sync_playwright
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    sync_playwright = None
+
+pytestmark = pytest.mark.skipif(sync_playwright is None, reason="Playwright not installed")
 
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
@@ -132,15 +137,17 @@ def _route(route):
 
 
 class Session:
-    def __init__(self, live):
+    def __init__(self, live, theme, width):
         self.live = live
+        self.theme = theme
+        self.width = width
         self.errors = []
         self._playwright = sync_playwright().start()
         self.browser = self._playwright.chromium.launch()
         self._new_page()
 
     def _new_page(self):
-        self.context = self.browser.new_context(viewport={"width": 1440, "height": 950})
+        self.context = self.browser.new_context(viewport={"width": self.width, "height": 844})
         self.context.add_init_script(
             "try { window.localStorage.setItem('padiem.chat.sidebar.historyExpanded', '1'); } catch (e) {}"
         )
@@ -149,18 +156,21 @@ class Session:
         self.page.on("pageerror", lambda err: self.errors.append(str(err)))
 
     def open_and_send(self, text=USER_TEXT):
-        self.page.goto(self.live.base + "/")
+        self.page.goto(f"{self.live.base}/?theme={self.theme}")
         self.page.wait_for_selector("#messageInput")
         self.page.wait_for_timeout(1200)
         self.page.evaluate("async () => { await window.PadiemTierSelection?.ready?.(); }")
         self.page.locator("#messageInput").fill(text)
         self.page.locator("#sendButton").click()
 
-    def reopen_first_conversation(self):
-        self._new_page()
-        self.page.goto(self.live.base + "/")
+    def reopen_first_conversation(self, *, reload=False):
+        if reload:
+            self.page.reload()
+        else:
+            self._new_page()
+            self.page.goto(f"{self.live.base}/?theme={self.theme}")
         self.page.wait_for_selector("#messageInput")
-        self.page.wait_for_selector("#historyList .recent-item.history-item", timeout=15000)
+        self.page.wait_for_selector("#historyList .recent-item.history-item", state="attached", timeout=15000)
         self.page.evaluate("""() => {
           document.getElementById("historyList")
             .querySelector(".recent-item.history-item")?.click();
@@ -191,8 +201,8 @@ class Session:
 
 
 @pytest.fixture
-def session(live):
-    opened = Session(live)
+def session(live, request):
+    opened = Session(live, *getattr(request, "param", ("light", 1440)))
     try:
         yield opened
     finally:
@@ -215,25 +225,31 @@ def _wait_rows(live, count=2, timeout=15.0, last_status=None):
     return rows
 
 
+@pytest.mark.parametrize("session", [
+    ("light", 390), ("light", 1440), ("padiem-glass", 390), ("padiem-glass", 1440),
+], indirect=True)
 def test_reopened_partial_shows_received_text_and_retry_replaces_it(live, session):
-    live.provider.plan = [PARTIAL_TEXT, HOLD]
+    live.provider.plan = ["표의 ", "첫 줄입니다", HOLD]
     session.open_and_send()
     session.wait_for_text(PARTIAL_TEXT)
     session.wait_reached(1)
 
-    session.context.close()
+    session.page.locator("#cancelStreamButton").click(timeout=15000)
 
     rows = _wait_rows(live, last_status="partial")
     assert rows == [("user", USER_TEXT, "complete"), ("assistant", PARTIAL_TEXT, "partial")]
 
     live.provider.plan = [FULL_TEXT]
-    session.reopen_first_conversation()
+    session.reopen_first_conversation(reload=True)
+    expect(session.page.locator("html")).to_have_attribute("data-theme", session.theme)
     session.wait_for_text(PARTIAL_TEXT)
-    assert PARTIAL_NOTICE in session.text()
-    session.page.locator(".assistant-message .retry-button").first.click()
+    article = session.page.locator(".assistant-message")
+    expect(article.get_by_role("status", name="", exact=True).filter(has_text=PARTIAL_NOTICE)).to_be_visible()
+    article.get_by_role("button", name="다시 시도", exact=True).click(timeout=5000)
 
     session.wait_for_text(FULL_TEXT)
     session.wait_completed()
+    expect(session.page.get_by_text(PARTIAL_TEXT, exact=True)).to_have_count(0)
     rows = _wait_rows(live)
     assert rows == [("user", USER_TEXT, "complete"), ("assistant", FULL_TEXT, "complete")]
 
