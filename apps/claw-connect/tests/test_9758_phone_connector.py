@@ -128,9 +128,12 @@ def phone(tmp_path) -> _Phone:
 def test_list_and_read_shapes(phone):
     listed = phone.run({"op": "claw.pc.list_files", "path": str(phone.download), "depth": 0})
     names = [e["name"] for e in listed["entries"]]
-    assert names == ["a.txt", "sub"]
-    assert listed["entries"][0]["type"] == "file"
-    assert listed["entries"][0]["size"] == len("hello phone")
+    # #9758 stage 2: folders first, then name - the PC page order.
+    assert names == ["sub", "a.txt"]
+    assert listed["entries"][1]["type"] == "file"
+    assert listed["entries"][1]["size"] == len("hello phone")
+    assert listed["items"][0]["PSIsContainer"] is True
+    assert listed["total"] == 2 and listed["has_more"] is False
     assert phone.run({"op": "claw.pc.read_file", "path": str(phone.download / "a.txt")})["content"] == "hello phone"
 
 
@@ -254,3 +257,61 @@ def test_build_phone_request_and_execute_frames(phone):
     assert frames[-1]["status"] == "error"
     assert base64.b64decode(frames[-1]["stderr_b64"]).decode() == "phone_move_confirmation_required"
     assert (phone.download / "a.txt").exists()
+
+
+def test_stage2_command_lane_job_with_phone_marker_runs(phone):
+    gateway = {"op": "claw.pc.list_files", "path": str(phone.download), "depth": 1, "offset": 0}
+    job = {
+        "kind": "command",
+        "command_text": json.dumps(gateway),
+        "operation": {"op": "list", "path": ".", "phone_file": True},
+    }
+    assert build_phone_request(job) == gateway
+    # A command-lane job without the marker stays a shell job: refused here.
+    assert build_phone_request({
+        "kind": "command", "command_text": "Get-ChildItem",
+        "operation": {"op": "shell", "detached": False},
+    }) is None
+    # The marker with a shell operation inside the text is refused too.
+    assert build_phone_request({
+        "kind": "command", "command_text": json.dumps({"op": "shell"}),
+        "operation": {"op": "list", "phone_file": True},
+    }) is None
+
+
+def test_stage2_read_frame_carries_file_text_and_search_envelope(phone):
+    frames = []
+
+    class Sink:
+        def send(self, frame):
+            frames.append(frame)
+
+    make_phone_execute(phone.executor)(
+        {"op": "claw.pc.read_file", "path": str(phone.download / "a.txt")}, Sink())
+    assert base64.b64decode(frames[1]["data_b64"]).decode("utf-8") == "hello phone"
+
+    searched = phone.run({"op": SEARCH_OP, "path": str(phone.download), "name_contains": "txt"})
+    assert searched["ok"] is True
+    assert searched["mode"] == "name"
+    assert searched["count"] == len(searched["entries"]) == 2
+    assert all("size_bytes" in entry and "modified_utc" in entry for entry in searched["entries"])
+
+
+def test_claim_body_carries_device_kind_only_when_named():
+    from claw_connect.helper_device_registration import claim_device_key
+    from claw_connect.helper_door_client import DoorAnswer
+
+    bodies = []
+
+    def fake_post(path, headers, body):
+        bodies.append(json.loads(body))
+        return DoorAnswer(status=409, headers={}, body=b"{}")
+
+    outcome, _retry = claim_device_key(
+        code="code-1", install_token="token-1", post=fake_post, device_kind="phone")
+    assert outcome == "pending"
+    assert bodies[-1]["device_kind"] == "phone"
+
+    outcome, _retry = claim_device_key(code="code-1", install_token="token-1", post=fake_post)
+    assert outcome == "pending"
+    assert "device_kind" not in bodies[-1]

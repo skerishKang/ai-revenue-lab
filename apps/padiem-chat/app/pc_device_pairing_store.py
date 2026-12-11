@@ -123,7 +123,7 @@ class PcPairingStore(Protocol):
     async def redeem_code(
         self, *, code: str, mesh_node_id: str, label: str | None, now: datetime,
         verified: bool = False, drives: list[str] | None = None,
-        install_token: str | None = None,
+        install_token: str | None = None, device_kind: str | None = None,
     ) -> dict[str, Any]: ...
 
     async def revoke_install_token(
@@ -240,6 +240,11 @@ def _stamp(value: Any) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise PcPairingError("trusted aware receipt time required")
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _device_kind(value: Any) -> str:
+    """#9758: the link kind a claim may name. Anything but ``phone`` is a PC."""
+    return "phone" if value == "phone" else "pc"
 
 
 def _label(value: Any) -> str | None:
@@ -637,6 +642,7 @@ def _public_link(row: dict[str, Any]) -> dict[str, Any]:
         "link_id": row["link_id"],
         "mesh_node_id": row["mesh_node_id"],
         "label": row.get("label"),
+        "device_kind": _device_kind(row.get("device_kind")),
         # A paused link still exists and keeps its folder grants, so the listing
         # names the state the owner is actually looking at. The execution reads
         # (`links_for_owner`, `device_scope`, `link_for`) drop the row instead.
@@ -1191,7 +1197,7 @@ class D1PcPairingStore:
     async def redeem_code(
         self, *, code: str, mesh_node_id: str, label: str | None, now: datetime,
         verified: bool = False, drives: list[str] | None = None,
-        install_token: str | None = None,
+        install_token: str | None = None, device_kind: str | None = None,
     ) -> dict[str, Any]:
         """Consume one code and create or refresh the (user, node) link.
 
@@ -1261,7 +1267,7 @@ class D1PcPairingStore:
             raise PcPairingError("pairing code used")
         link = await self._claim_link(
             owner=owner, node=node, label=label, code_id=row["code_id"],
-            moment=moment, verified=verified,
+            moment=moment, verified=verified, device_kind=device_kind,
             # The claim's label is the PC's own name for itself when it has
             # one; `machine_key` refuses anything that is not shaped like one
             # Windows computer name, so an alias never decides sameness.
@@ -1295,7 +1301,7 @@ class D1PcPairingStore:
 
     async def _claim_link(
         self, *, owner: str, node: str, label: Any, code_id: str, moment: str,
-        verified: bool, machine: Any = None,
+        verified: bool, machine: Any = None, device_kind: str | None = None,
     ) -> dict[str, Any]:
         """Create or refresh the (owner, node) link for one consumed code.
 
@@ -1312,6 +1318,9 @@ class D1PcPairingStore:
             "SELECT * FROM pc_device_links WHERE user_id=? AND mesh_node_id=?", owner, node,
         )
         state = _STATE_ACTIVE if verified is True else _STATE_PENDING_VERIFICATION
+        # #9758: a claim that names no kind keeps the stored one; a phone
+        # claim against a PC row (or the reverse) re-names the same link.
+        kind = _device_kind(device_kind) if device_kind is not None else None
         promoted = False
         if isinstance(existing, dict) and existing.get("link_id"):
             if existing.get("state") == _STATE_REVOKED:
@@ -1320,9 +1329,10 @@ class D1PcPairingStore:
                 # supersede stamps clear with the rest: this row is live again.
                 await self._run(
                     "UPDATE pc_device_links SET state=?, label=?, roots_json='[]', "
+                    "device_kind=COALESCE(?, device_kind), "
                     "pairing_code_id=?, updated_at=?, revoked_at=NULL, "
                     "superseded_at=NULL, superseded_by=NULL WHERE link_id=?",
-                    state, _label(label), code_id, moment, existing["link_id"],
+                    state, _label(label), kind, code_id, moment, existing["link_id"],
                 )
             elif existing.get("state") == _STATE_PENDING_VERIFICATION and verified is True:
                 # A second code that only confirms the same pair promotes it; a
@@ -1331,9 +1341,10 @@ class D1PcPairingStore:
                 # racing on the same pending link produce exactly one promotion.
                 promoted_rows = await self._all(
                     "UPDATE pc_device_links SET state=?, label=COALESCE(?, label), "
+                    "device_kind=COALESCE(?, device_kind), "
                     "updated_at=?, superseded_at=NULL, superseded_by=NULL "
                     "WHERE link_id=? AND state=? RETURNING link_id",
-                    _STATE_ACTIVE, _label(label), moment, existing["link_id"],
+                    _STATE_ACTIVE, _label(label), kind, moment, existing["link_id"],
                     _STATE_PENDING_VERIFICATION,
                 )
                 promoted = bool(promoted_rows)
@@ -1343,9 +1354,10 @@ class D1PcPairingStore:
             await self._run(
                 "INSERT INTO pc_device_links "
                 "(link_id, user_id, mesh_node_id, label, state, roots_json, "
-                " pairing_code_id, created_at, updated_at, revoked_at) "
-                "VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, NULL)",
+                " pairing_code_id, created_at, updated_at, revoked_at, device_kind) "
+                "VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, NULL, ?)",
                 link_id, owner, node, _label(label), state, code_id, moment, moment,
+                kind or "pc",
             )
             stored = await self._read_link(owner, link_id)
         if stored is None:
@@ -1710,7 +1722,7 @@ class D1PcPairingStore:
         """
         owner = _user_id(user_id)
         rows = await self._all(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, "
+            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
             "created_at, updated_at, paused_at FROM pc_device_links WHERE user_id=? "
             "AND state='active' AND paused_at IS NULL ORDER BY created_at DESC LIMIT 100",
             owner,
@@ -1970,7 +1982,7 @@ class D1PcPairingStore:
 
     async def _read_link(self, user_id: str, link_id: str) -> dict[str, Any] | None:
         row = await self._first(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, "
+            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
             "pairing_code_id, created_at, updated_at, revoked_at, paused_at, "
             "superseded_at, superseded_by "
             "FROM pc_device_links WHERE user_id=? AND link_id=?",
@@ -1984,7 +1996,7 @@ class D1PcPairingStore:
     async def list_links(self, *, user_id: str) -> list[dict[str, Any]]:
         owner = _user_id(user_id)
         rows = await self._all(
-            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, "
+            "SELECT link_id, user_id, mesh_node_id, label, state, roots_json, device_kind, "
             "created_at, updated_at, paused_at, superseded_at "
             "FROM pc_device_links WHERE user_id=? "
             "AND (state!='revoked' OR superseded_at IS NOT NULL) "
