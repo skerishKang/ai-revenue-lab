@@ -122,8 +122,13 @@ class PcDeviceKeyStore:
 
     async def register(self, *, code, install_token, registration):
         """Redeem a fresh observed pairing once and return only a sealed signing key."""
-        if not isinstance(registration, dict) or set(registration) != {"wrap_public", "source_sha256"}:
+        if not isinstance(registration, dict) or set(registration) not in (
+                {"wrap_public", "source_sha256"},
+                {"wrap_public", "source_sha256", "device_kind"}):
             return {"outcome": "unknown"}
+        # #9758: only the phone word renames the link; every other value
+        # keeps the PC kind the link already carries.
+        phone_kind = registration.get("device_kind") == "phone"
         wrap_public = registration["wrap_public"]
         source = registration["source_sha256"]
         if not hex_32_bytes(source):
@@ -179,7 +184,13 @@ class PcDeviceKeyStore:
                   WHERE link_id=pc_pairing_codes.device_key_observed_link_id AND current_sha256=?
               )
         """).bind(stamp, pairing["code_id"], fingerprint)
-        written, _ = await self.db.batch([insert, consumed])
+        statements = [insert, consumed]
+        if phone_kind:
+            statements.append(self.db.prepare("""
+                UPDATE pc_device_links SET device_kind='phone'
+                WHERE link_id=? AND state='active'
+            """).bind(pairing["device_key_observed_link_id"]))
+        written, _ = await self.db.batch(statements)
         if not written["results"]:
             return {"outcome": "unknown"}
         # #9124 (owner decision): the issuance names the PC the key belongs to, exactly as the
