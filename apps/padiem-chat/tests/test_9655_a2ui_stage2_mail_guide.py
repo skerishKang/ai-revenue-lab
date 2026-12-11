@@ -1,9 +1,9 @@
 """#9655 stage 2: the card-capability declaration adds the mail-card guide once.
 
-The screen sends ``a2ui_cards: true`` only while ``?a2ui=on`` lets it draw
-cards. Without the declaration the composed system context is byte-identical
-to before; with it, the shared mail-card guide joins exactly once and
-nothing else changes. No model is called: the B14 side is an in-memory
+The screen sends ``a2ui_cards: true`` by default (``?a2ui=off`` and the
+server env switch turn it off). Without the declaration the composed system
+context is byte-identical to before; with it, the shared mail-card guide
+joins exactly once and nothing else changes. No model is called: the B14 side is an in-memory
 transport that records the request, and every assertion reads the system
 message it received (the #9672 harness, with the dispatch clock pinned so
 the character-for-character comparison is meaningful).
@@ -140,6 +140,28 @@ async def test_a_mail_draft_turn_with_the_flag_carries_the_guide_once() -> None:
 
     assert all(system.count(MAIL_CARD_GUIDE) <= 1 for system in systems)
     assert any(system.count(MAIL_CARD_GUIDE) == 1 for system in systems)
+
+
+def test_declared_cards_follow_the_server_env_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PADIEM_CHAT_A2UI_CARDS_ENABLED", raising=False)
+    assert declared_a2ui_cards({"a2ui_cards": True}) is True
+    monkeypatch.setenv("PADIEM_CHAT_A2UI_CARDS_ENABLED", "false")
+    assert declared_a2ui_cards({"a2ui_cards": True}) is False
+
+
+@pytest.mark.asyncio
+async def test_the_server_env_switch_off_drops_the_guide_even_when_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PADIEM_CHAT_A2UI_CARDS_ENABLED", "false")
+    systems = await _chat_turn_systems(MAIL_DRAFT, a2ui_cards=True)
+
+    assert systems
+    assert all(MAIL_CARD_GUIDE not in system for system in systems)
+
+
+def test_the_guide_forbids_a_card_block_for_non_mail_questions() -> None:
+    assert "그 밖의 질문에는 a2ui 블록을 쓰지 마세요" in MAIL_CARD_GUIDE
 
 
 def test_the_preinstruction_render_alone_never_contains_the_guide() -> None:

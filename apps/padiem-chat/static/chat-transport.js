@@ -358,15 +358,15 @@
       : wire;
   }
 
-  // #9655 stage 2: while the address carries ?a2ui=on (the same switch that
-  // lets this screen draw a2ui cards), declare card capability on the
-  // request so the server may add the mail-card guide to its context.
-  // Off: the payload object travels untouched, exactly as before.
+  // #9655 stage 2: cards are on by default (the same switch that lets this
+  // screen draw a2ui cards); ?a2ui=off declares nothing. While on, declare
+  // card capability on the request so the server may add the mail-card
+  // guide to its context. Off: the payload travels untouched, as before.
   function cardCapabilityEnabled() {
     try {
-      return new URLSearchParams(window.location.search).get("a2ui") === "on";
+      return new URLSearchParams(window.location.search).get("a2ui") !== "off";
     } catch (_) {
-      return false;
+      return true;
     }
   }
 

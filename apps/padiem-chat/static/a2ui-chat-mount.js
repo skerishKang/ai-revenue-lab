@@ -1,7 +1,7 @@
 /* A2UI pilot mount (#9655). Draws a fenced a2ui block of a finished Chat
-   answer as a card, only when the page address carries a2ui=on. No flag, no
-   renderer, invalid JSON or any reported problem: the original code block
-   stays exactly as rich-response.js drew it. Nothing is stored or sent. */
+   answer as a card by default; ?a2ui=off turns it off. No renderer, invalid
+   JSON or any reported problem: the original code block stays exactly as
+   rich-response.js drew it. Nothing is stored or sent. */
 (() => {
   "use strict";
 
@@ -10,9 +10,9 @@
 
   function enabled() {
     try {
-      return new URLSearchParams(window.location.search).get("a2ui") === "on";
+      return new URLSearchParams(window.location.search).get("a2ui") !== "off";
     } catch (_) {
-      return false;
+      return true;
     }
   }
 

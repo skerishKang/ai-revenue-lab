@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 
 from dataclasses import dataclass
@@ -163,15 +164,24 @@ def _validate_tool_request(raw: dict[str, Any]) -> BrowserToolRequest | None:
     raise BrowserRequestError("지원하지 않는 도구입니다.", reason="tool_unsupported")
 
 
+# #9655 default-on kill switch: the server env value below turns the guide
+# off for every screen at once, with no code deploy (unset keeps cards on).
+_A2UI_CARDS_ENV = "PADIEM_CHAT_A2UI_CARDS_ENABLED"
+_A2UI_CARDS_OFF_VALUES = frozenset({"false", "0", "off", "no"})
+
+
 def declared_a2ui_cards(raw: Any) -> bool:
     """Return the screen's card-capability declaration (#9655 stage 2).
 
-    The screen sends ``a2ui_cards: true`` only while its address carries
-    ``?a2ui=on`` (the same switch that lets it draw a2ui cards). Anything
-    else absent is not a declaration: the turn keeps its context unchanged.
+    The screen sends ``a2ui_cards: true`` by default (the same default that
+    lets it draw a2ui cards; ``?a2ui=off`` declares nothing). Anything else
+    absent is not a declaration: the turn keeps its context unchanged. The
+    server env switch above can still refuse every declaration at once.
     Call only after ``_validate_payload_async`` accepted the payload.
     """
-    return isinstance(raw, dict) and raw.get("a2ui_cards") is True
+    if not (isinstance(raw, dict) and raw.get("a2ui_cards") is True):
+        return False
+    return os.environ.get(_A2UI_CARDS_ENV, "").strip().lower() not in _A2UI_CARDS_OFF_VALUES
 
 
 def declared_util_scope(raw: Any) -> str | None:

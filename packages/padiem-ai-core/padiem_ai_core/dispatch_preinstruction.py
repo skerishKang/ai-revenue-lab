@@ -54,7 +54,8 @@ _COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 
 
 # #9655 stage 2: the mail-card guidance a Chat lane appends to its composed
-# system context only when the screen declared card capability (?a2ui=on).
+# system context only when the screen declared card capability (on by
+# default; ?a2ui=off or the server env switch turns it off).
 # A lane that never declares it keeps the rendered preinstruction and the
 # rest of its context byte-identical; the template below is the exact shape
 # the stage-1 renderer draws, mail button included.
