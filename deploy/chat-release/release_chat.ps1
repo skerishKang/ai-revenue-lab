@@ -6,10 +6,11 @@
 #
 # Steps:
 #   1. fresh `git fetch origin` (COM1's origin/main goes stale between releases),
-#      then -Sha (or the repo's main ref) resolves and equals main. The COM1
-#      work folder may sit on any branch: everything below releases the pinned
-#      SHA out of git objects, never out of the work folder. The pinned SHA is
-#      then compared against COM2's fetched origin/main before any deploy step.
+#      then -Sha (or the repo's main ref) resolves and is part of main history.
+#      The COM1 work folder may sit on any branch: everything below releases
+#      the pinned SHA out of git objects, never out of the work folder. The
+#      pinned SHA is then verified against COM2's fetched origin/main by
+#      ancestry before any deploy step (main moving ahead is fine).
 #   2. COM2 (the dep17.sh shape): ssh uploads a small generated sh, which
 #      fetches origin inside the OPS checkout, verifies the SHA exists there,
 #      then systemd-run --unit=<ts> --collect --quiet -p
@@ -64,7 +65,7 @@
 [CmdletBinding()]
 param(
     # The commit to release. Empty defaults to the repo's main ref
-    # (origin/main, else main, else HEAD); step 1 enforces the equality.
+    # (origin/main, else main, else HEAD); step 1 enforces main-history membership.
     [string]$Sha = "",
     # Print the plan and run read-only pre-checks only. Never deploys.
     [switch]$DryRun,
@@ -452,7 +453,7 @@ function Stop-ReleaseShaNotMain([string]$Given, [string]$ShaCommit, [string]$Mai
     # terminal marker the concurrency guard looks for.
     Write-Host "RELEASE_ABORT=sha_not_main sha=$ShaCommit main=$MainCommit"
     $name = if ($Given) { $Given } else { "the default ref" }
-    Write-Host "STEP1_FAIL: $name ($ShaCommit) is not main ($MainCommit). Merge or pass the merged main."
+    Write-Host "STEP1_FAIL: $name ($ShaCommit) is not part of main history ($MainCommit). Merge it first, or pass a main commit."
     try { Stop-Transcript | Out-Null } catch { }
     exit 2
 }
@@ -473,6 +474,14 @@ function Get-Com2OriginMain {
         throw "COM2 origin/main read failed (exit $LASTEXITCODE)"
     }
     return ((($out -join "`n") -replace "`r","") -replace '\s','').Trim()
+}
+
+function Test-Com2ShaOnMain([string]$ShaCommit) {
+    # Ancestor probe on COM2 (its origin/main was just fetched): true when the
+    # pinned SHA is part of that history, false for a diverged or unknown SHA.
+    # Same quote-free ssh shape as Get-Com2OriginMain; the exit code is git's.
+    & ssh -i $Script:Com2SshKey -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 $Script:Com2SshTarget "wsl git -C $Script:Com2OpsCheckout merge-base --is-ancestor $ShaCommit origin/main" 2>$null
+    return $LASTEXITCODE -eq 0
 }
 
 function Get-BytesSha256Hex([byte[]]$Bytes) {
@@ -938,9 +947,11 @@ $env:CLOUDFLARE_ACCOUNT_ID = $Script:CloudflareAccountId
 # refused with SHA_NOT_ORIGIN_MAIN deep inside the systemd unit, and the
 # release paid its whole 60x15s poll window before failing. Freshness is now
 # enforced here, before any unit exists: (a) refresh COM1's own origin/main so
-# the pin is taken from fresh refs; (b) compare the pinned SHA against the
-# COM2-side origin/main (which the launcher would fetch anyway) and abort in
-# seconds with an actionable message if COM2 has already moved past us.
+# the pin is taken from fresh refs; (b) verify the pinned SHA is part of the
+# COM2-side origin/main history (which the launcher would fetch anyway) and
+# abort in seconds with an actionable message if the pin is off-main entirely.
+# Main moving ahead of the pin is fine: the ancestor relation, not equality, is
+# what keeps a stale or diverged pin out.
 function Fetch-OriginFresh {
     $fetched = Invoke-GithubRead "git_fetch" { & git -C $RepoRoot fetch -q origin } -MaxRetries $(if ($DryRun) { 0 } else { -1 })
     if ($fetched.Code -ne 0) {
@@ -972,10 +983,11 @@ function Resolve-CommitRef([string]$Ref) {
 }
 $mainCommit = Resolve-CommitRef "origin/main"
 $shaCommit = Resolve-CommitRef $Sha
-if ($shaCommit -ne $mainCommit) {
+& git -C $RepoRoot merge-base --is-ancestor $shaCommit $mainCommit 2>$null
+if ($LASTEXITCODE -ne 0) {
     Stop-ReleaseShaNotMain $Sha $shaCommit $mainCommit
 }
-Write-Info "release SHA = $shaCommit (== main)"
+Write-Info "release SHA = $shaCommit (on main history)"
 Add-Summary "SHA=$shaCommit"
 
 if ($DryRun) {
@@ -1019,14 +1031,14 @@ $remoteSh = $remoteSh -replace "`r`n", "`n"
 $remoteShPath = "padiem-release-$unitName.sh"
 
 if ($DryRun) {
-    Write-Info "[DRYRUN] would fetch origin on COM2 and compare COM2-side origin/main with the pinned SHA before launching the unit (aborts if COM2 origin/main has advanced past the pin)"
+    Write-Info "[DRYRUN] would fetch origin on COM2 and verify the pinned SHA is part of COM2-side origin/main history before launching the unit (aborts only if the pin is not on main at all)"
     Write-Info "[DRYRUN] after the COM2 summary, the post-deploy AI check runs unconditionally — an ai:SKIP unit (same-SHA rerun, -Force or not) cannot end the release without a fresh AI verdict"
 }
 else {
     $com2Main = Get-Com2OriginMain
     Write-Info "COM2 origin/main = $com2Main"
-    if ($com2Main -ne $shaCommit) {
-        throw "STEP2_FAIL: COM2 origin/main ($com2Main) != pinned release SHA ($shaCommit); the pin is stale or COM2 moved ahead. Rerun release_chat.ps1 to re-fetch and re-pin, or pass -Sha $com2Main"
+    if (-not (Test-Com2ShaOnMain $shaCommit)) {
+        throw "STEP2_FAIL: pinned release SHA ($shaCommit) is not part of COM2 origin/main ($com2Main) history; the pin is off-main or unknown. Rerun release_chat.ps1 to re-fetch and re-pin, or pass -Sha $com2Main"
     }
 }
 

@@ -234,19 +234,102 @@ class WorkflowExecution(unittest.TestCase):
     def setUp(self):
         self.release = release.Release(REPO, "npx", REPO, TARGET_SHA)
 
-    def test_both_dispatches_pin_main_and_send_only_exact_inputs(self):
+    def test_both_dispatches_pin_release_branch_and_send_only_exact_inputs(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
         for stage, workflow, mode, confirmation in (
             (release.VOICE_STAGE, "padiem-voice-mode1-production-release.yml", "activate",
              "ACTIVATE_PADIEM_MODE1_PRIVATE_STT_FROM_EXACT_MAIN"),
             (release.EDGE_STAGE, "b62-production-code-deploy-gate.yml", "deploy_production_code",
              "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN"),
         ):
+            refs_posts, dispatch_calls = [], []
+
+            def fake_github(path, payload=None, root="actions", method=None):
+                if path == "refs":
+                    refs_posts.append(payload)
+                    return json.dumps({"object": {"sha": TARGET_SHA}})
+                if path.endswith("/dispatches"):
+                    dispatch_calls.append(payload)
+                    return '{"workflow_run_id": 123}'
+                raise AssertionError(path)
+
+            rel = release.Release(REPO, "npx", REPO, TARGET_SHA)
             with self.subTest(mode=mode), patch.object(release, "run", return_value=f"{TARGET_SHA}\trefs/heads/main\n"), \
-                    patch.object(self.release, "github", return_value='{"workflow_run_id": 123}') as github:
-                self.assertEqual(self.release.dispatch(stage), 123)
-                github.assert_called_once_with(f"workflows/{workflow}/dispatches", payload={
-                    "ref": "main", "inputs": {"mode": mode, "target_sha": TARGET_SHA, "confirmation": confirmation},
-                })
+                    patch.object(rel, "github", side_effect=fake_github):
+                self.assertEqual(rel.dispatch(stage), 123)
+                self.assertEqual(refs_posts, [{"ref": f"refs/heads/{pin}", "sha": TARGET_SHA}])
+                self.assertEqual(dispatch_calls, [{
+                    "ref": pin, "inputs": {"mode": mode, "target_sha": TARGET_SHA, "confirmation": confirmation},
+                }])
+
+    def test_dispatch_still_pins_when_main_moved_ahead_of_the_target(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        seen = []
+
+        def fake_github(path, payload=None, root="actions", method=None):
+            seen.append((path, payload))
+            if path.startswith("compare/"):
+                return json.dumps({"merge_base_commit": {"sha": TARGET_SHA}})
+            if path == "refs":
+                return json.dumps({"object": {"sha": TARGET_SHA}})
+            if path.endswith("/dispatches"):
+                return '{"workflow_run_id": 123}'
+            raise AssertionError(path)
+
+        ahead = "c" * 40
+        with patch.object(release, "run", return_value=f"{ahead}\trefs/heads/main\n"), \
+                patch.object(self.release, "github", side_effect=fake_github):
+            self.assertEqual(self.release.dispatch(release.EDGE_STAGE), 123)
+        dispatch_payload = [payload for path, payload in seen if path.endswith("/dispatches")]
+        self.assertEqual(dispatch_payload[0]["ref"], pin)
+
+    def test_a_target_off_main_history_is_refused_before_any_dispatch(self):
+        seen = []
+
+        def fake_github(path, payload=None, root="actions", method=None):
+            seen.append(path)
+            if path.startswith("compare/"):
+                return json.dumps({"merge_base_commit": {"sha": "d" * 40}})
+            raise AssertionError(path)
+
+        ahead = "c" * 40
+        with patch.object(release, "run", return_value=f"{ahead}\trefs/heads/main\n"), \
+                patch.object(self.release, "github", side_effect=fake_github):
+            with self.assertRaisesRegex(release.ReleaseError, "not part of main history"):
+                self.release.dispatch(release.EDGE_STAGE)
+        self.assertEqual(seen, [f"compare/{ahead}...{TARGET_SHA}"])
+
+    def test_pin_branch_is_deleted_after_success_and_after_failure(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        for failing in (False, True):
+            with self.subTest(failing=failing):
+                rel = release.Release(REPO, "npx", REPO, TARGET_SHA)
+                rel._pin_branch = pin
+                deletes = []
+
+                def fake_github(path, payload=None, root="actions", method=None):
+                    deletes.append((path, root, method))
+                    return ""
+
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), \
+                        patch.object(rel, "plan", side_effect=lambda worker:
+                                     release.Plan(worker, VERSION, PREVIOUS_SHA, "version-tag",
+                                                  worker == release.EDGE)), \
+                        patch.object(rel, "active_version", return_value=VERSION), \
+                        patch.object(rel, "dispatch", return_value=123), \
+                        patch.object(rel, "wait",
+                                     side_effect=release.ReleaseError("workflow proof failed") if failing else None), \
+                        patch.object(rel, "verify"), \
+                        patch.object(rel, "github", side_effect=fake_github):
+                    if failing:
+                        with self.assertRaisesRegex(release.ReleaseError, "workflow proof failed"):
+                            rel.execute(apply=True)
+                    else:
+                        rel.execute(apply=True)
+                self.assertEqual(deletes, [(f"refs/heads/{pin}", "git", "DELETE")])
+                self.assertIn(f"WORKER_PIN_DELETED={pin}", output.getvalue())
+                self.assertIsNone(rel._pin_branch)
 
     def test_dry_run_outputs_only_the_changed_stage_and_never_dispatches(self):
         output = io.StringIO()
@@ -289,7 +372,9 @@ class WorkflowExecution(unittest.TestCase):
                 self.assertNotIn("WORKER_SMOKE_REQUIRED=", output.getvalue())
 
     def test_wait_requires_the_returned_run_and_successful_production_job(self):
-        result = {"head_sha": TARGET_SHA, "head_branch": "main", "event": "workflow_dispatch",
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        self.release._pin_branch = pin
+        result = {"head_sha": TARGET_SHA, "head_branch": pin, "event": "workflow_dispatch",
                   "path": f".github/workflows/{release.VOICE_STAGE.workflow}", "status": "completed",
                   "conclusion": "success", "run_attempt": 1}
         with patch.object(self.release, "github", return_value=json.dumps(result)) as github, \
@@ -299,6 +384,10 @@ class WorkflowExecution(unittest.TestCase):
             github.assert_called_once_with("runs/123")
             job.assert_called_once_with(release.VOICE_STAGE, 123, 1)
         with patch.object(self.release, "github", return_value=json.dumps({**result, "head_sha": PREVIOUS_SHA})):
+            with self.assertRaisesRegex(release.ReleaseError, "SHA mismatch"):
+                self.release.wait(release.VOICE_STAGE, 123)
+        # A run dispatched from any other branch is not this release's run.
+        with patch.object(self.release, "github", return_value=json.dumps({**result, "head_branch": "main"})):
             with self.assertRaisesRegex(release.ReleaseError, "SHA mismatch"):
                 self.release.wait(release.VOICE_STAGE, 123)
 

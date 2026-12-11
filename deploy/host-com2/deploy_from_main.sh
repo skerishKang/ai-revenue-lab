@@ -14,7 +14,7 @@
 # zero files the service user cannot read, or the run stops before that point.
 #
 # The production checkout is an operator setting, never a shared folder. The
-# script refuses a SHA that is not origin/main, a checkout that is the staging
+# script refuses a SHA that is not part of origin/main history, a checkout that is the staging
 # checkout, a dirty tracked tree, a Chat database it cannot read, and a new
   # but an --apply run backs the Chat database up and applies it first.
 #
@@ -2042,7 +2042,9 @@ run_deploy() {
   origin=$("$git_bin" -C "$ops_checkout" rev-parse origin/main) || fail GIT_FETCH_FAILED
   resolved=$("$git_bin" -C "$ops_checkout" rev-parse --verify --quiet "$sha^{commit}") \
     || fail SHA_UNKNOWN
-  [[ $resolved == "$origin" ]] || fail SHA_NOT_ORIGIN_MAIN
+  [[ $resolved == "$origin" ]] \
+    || "$git_bin" -C "$ops_checkout" merge-base --is-ancestor "$resolved" "$origin" \
+    || fail SHA_NOT_ORIGIN_MAIN
   old=$("$git_bin" -C "$ops_checkout" rev-parse HEAD) || fail GIT_FAILED
 
   say "MODE=$(if ((stage_only)); then echo STAGE_ONLY; elif ((apply)); then echo APPLY; else echo DRY_RUN; fi)"
