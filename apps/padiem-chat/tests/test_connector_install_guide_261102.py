@@ -18,6 +18,7 @@ import http.server
 import re
 import threading
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -220,8 +221,9 @@ def test_the_usage_guide_link_opens_the_install_guide(browser_page, static_origi
     assert box["height"] >= TARGET_FLOOR - 0.6, box
     link.click()
     # #9058(ca03484c3): legal-theme.js가 같은 출처 링크에 ?theme=을 붙인다.
-    # 이동 자체가 계약이므로 경로만 맞으면 된다(쿼리는 테마 전파).
-    page.wait_for_url(lambda url: url.split("?", 1)[0].endswith("/install.html"))
+    # 쿼리는 허용하되 출처·경로는 정확히 이 서버의 /install.html이어야 한다.
+    page.wait_for_url(lambda url: url.split("?", 1)[0] == static_origin + "/install.html")
+    assert parse_qs(urlsplit(page.url).query) == {"theme": ["padiem-glass"]}
     assert page.locator("h1").inner_text().strip() == "컴퓨터 연결 프로그램 설치 안내"
 
 
