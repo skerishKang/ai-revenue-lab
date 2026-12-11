@@ -271,6 +271,25 @@ def audit(page, label: str, is_mobile: bool) -> None:
             note(f"{label}: contrast {r['ratio']}:1 is only just above {floor}:1 for {r['name']}")
 
 
+def wait_for_visual_state(page, selector: str) -> None:
+    page.locator(selector).first.wait_for(state="visible", timeout=15000)
+    page.wait_for_function(
+        """() => {
+            // Flush style/layout so newly triggered transitions and font loads are visible.
+            document.documentElement.getBoundingClientRect();
+            return document.fonts.status === 'loaded' && !document.getAnimations().some(
+                animation => (animation.pending || animation.playState === 'running') &&
+                    Number.isFinite(animation.effect?.getComputedTiming().endTime));
+        }""", timeout=15000)
+
+
+def open_visual_surface(page) -> None:
+    # A navigation commit does not guarantee the conversation tag was parsed
+    # or that the demo's DOMContentLoaded handler rendered its first child.
+    page.goto(URL, wait_until="domcontentloaded")
+    wait_for_visual_state(page, "#conversation > *")
+
+
 def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--no-proxy-server"])
@@ -280,10 +299,7 @@ def main() -> int:
             print(f"\n[{name}] {w}x{h}")
             ctx = browser.new_context(viewport={"width": w, "height": h})
             page = ctx.new_page()
-            page.goto(URL, wait_until="commit")
-            page.wait_for_function(
-                "() => document.getElementById('conversation').children.length > 0", timeout=15000)
-            page.wait_for_timeout(400)
+            open_visual_surface(page)
             audit(page, name, w <= 920)
             ctx.close()
 
@@ -291,11 +307,9 @@ def main() -> int:
         print("\n[fail-closed tone]")
         ctx = browser.new_context(viewport={"width": 1440, "height": 1000})
         page = ctx.new_page()
-        page.goto(URL, wait_until="commit")
-        page.wait_for_function(
-            "() => document.getElementById('conversation').children.length > 0", timeout=15000)
+        open_visual_surface(page)
         page.click('#stateChips .claw-chip[data-value="fail-closed"]')
-        page.wait_for_timeout(400)
+        wait_for_visual_state(page, "#conversation .ev-empty")
 
         tone = page.evaluate(
             """() => {
