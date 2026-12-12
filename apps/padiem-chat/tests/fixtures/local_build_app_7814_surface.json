@@ -136,6 +136,12 @@
    ]
   ],
   [
+   "/api/ops/member-tier",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/ops/pc/self-heal",
    [
     "POST"

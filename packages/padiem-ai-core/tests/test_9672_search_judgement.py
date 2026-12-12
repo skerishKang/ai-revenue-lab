@@ -31,6 +31,7 @@ def _must_search(prompt: str):
         "저녁 메뉴 추천해줘",
         "이번 주 운동 계획 세워줘",
         "지금 기분이 안 좋아",
+        "다음 달 개인 운영 계획 세워줘",
         "예약어가 뭐야",
         "I know how to cook",
     ],
@@ -167,6 +168,9 @@ def test_a_bare_freshness_statement_still_may_continue_without_evidence() -> Non
     "prompt",
     [
         "올해 거래처 연말 감사 인사 메일 좀 써줘",
+        "거래처 연말 감사 메일 초안",
+        "사내 송년회 개회 인사말 짧게 써줘",
+        "거절 이유를 메일로 정중하게 다듬어줘",
         "직원들한테 보낼 공지 짧게 써줘",
         "카톡 인사 문자 하나 써 줘",
         "거래처 담당자님께 보낼 연말 감사 인사 메일 좀 써줘. 올해 거래 고맙다는 내용으로 써줘",
@@ -191,6 +195,53 @@ def test_a_writing_object_with_a_writing_verb_is_not_searched(prompt: str) -> No
 )
 def test_a_writing_pair_with_a_fact_word_still_searches(prompt: str) -> None:
     _must_search(prompt)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "오늘 환율로 견적 메일 써줘",
+        "환율로 견적 메일 써줘",
+        "현직 대통령 직책을 넣은 소개 메일 써줘",
+    ],
+)
+def test_writing_that_consumes_a_current_fact_still_searches(prompt: str) -> None:
+    # A drafting verb is not an information-request marker. The rate or office
+    # holder used as source material keeps the web-evidence path.
+    _must_search(prompt)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "소득세 법령에 맞춰 안내 메일 써줘",
+        "소득세 법령 설명을 바탕으로 이 문장을 다듬어줘",
+    ],
+)
+def test_public_law_used_in_writing_keeps_search_verification(prompt: str) -> None:
+    # Public-law verification was and remains SHOULD_SEARCH; drafting cannot
+    # bypass it. NEWS/rate/office-holder cases above keep their stronger class.
+    decision = decide_search(prompt)
+    assert decision.disposition is SearchDisposition.SHOULD_SEARCH, (prompt, decision)
+    assert decision.requires_search is True
+    assert decision.evidence_required is True
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "우리 회사 휴가 규정에 대한 안내 메일 써줘",
+        "자료에 붙은 출처 표시를 지우고 문장을 다듬어줘",
+    ],
+)
+def test_private_policy_and_supplied_text_do_not_become_web_queries(prompt: str) -> None:
+    _no_search(prompt)
+
+
+def test_source_bound_task_cannot_hide_a_public_law_lookup() -> None:
+    decision = decide_search("소득세 법령을 요약해줘", task_id="summarize")
+    assert decision.disposition is SearchDisposition.SHOULD_SEARCH
+    assert decision.reason == "external_fact_verification"
 
 
 def test_a_year_end_tax_change_still_searches_without_evidence_required() -> None:
