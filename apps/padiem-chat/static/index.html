@@ -812,13 +812,13 @@
            element stays in the DOM for contract compatibility but is never
            opened as a popup. Connection logic, endpoints and auth are reused
            unchanged; no permission or login state is reset by the move. -->
-      <section class="standalone-view connectors-view" id="connectorsView" aria-labelledby="connectorsViewTitle" hidden>
-        <header class="standalone-view-header">
-          <div>
+      <section class="standalone-view connectors-view tool-view" id="connectorsView" aria-labelledby="connectorsViewTitle" hidden>
+        <header class="standalone-view-header tool-head">
+          <div class="tool-head-text">
             <!-- Connector unification: the same header component every other
                  standalone page uses (kicker + Korean title + one-line line). -->
-            <p class="standalone-view-kicker" data-locale-key="connectors-kicker">Padiem Connectors</p>
-            <h2 class="standalone-view-title" id="connectorsViewTitle" data-locale-key="connectors-title">연결</h2>
+            <p class="tool-kicker" data-locale-key="connectors-kicker">Padiem Connectors</p>
+            <h2 class="tool-title" id="connectorsViewTitle" data-locale-key="connectors-title">연결</h2>
           </div>
         </header>
         <p class="standalone-view-tagline" data-locale-key="connectors-note">연결된 서비스와 기기를 관리합니다.</p>
@@ -826,7 +826,7 @@
              connector; opening a tile moves that connector's existing card
              here. No second connection authority is introduced. -->
         <div class="connector-detail" id="connectorDetail" hidden>
-          <button class="connector-back" id="connectorDetailBack" type="button">← 뒤로</button>
+          <button class="connector-back tool-secondary" id="connectorDetailBack" type="button">← 뒤로</button>
           <div class="connector-detail-head">
             <span class="connector-detail-mark" id="connectorDetailMark" aria-hidden="true"></span>
             <div class="connector-detail-copy">
@@ -835,7 +835,7 @@
             </div>
           </div>
           <div class="connector-detail-actions" id="connectorDetailActions" hidden>
-            <button class="connector-detail-connect" id="connectorDetailConnect" type="button">+ 이 PC 연결하기</button>
+            <button class="connector-detail-connect tool-primary" id="connectorDetailConnect" type="button">+ 이 PC 연결하기</button>
           </div>
           <div class="connector-detail-body" id="connectorDetailBody"></div>
         </div>
