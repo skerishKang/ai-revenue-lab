@@ -80,5 +80,6 @@ def completed_helper_job(executor):
     )
     outcome = OracleMeshExecutionOutcome(
         termination=termination, exit_code=exit_code, body=combine_process_streams(stdout, stderr),
+        stream_stdout=stdout, stream_stderr=stderr,
     )
     return dispatch, outcome

@@ -3,7 +3,9 @@
 The PC captures stdout and stderr as bytes. The bytes that travel on the
 result wire (one UTF-8 text, its digest and its byte count) are still the unit
 the store, the cursor and the hash use; this module only changes how the text
-is chosen and how PowerShell's tagged stderr is unwrapped.
+is chosen and how PowerShell's tagged stderr is unwrapped. #9124-10 adds the
+two raw streams beside that text: each stream's bytes, digest and size travel
+unchanged and apart, so the store can keep them exactly as captured.
 
 Covers a CP949 line, a UTF-16LE line, both in one output, clean UTF-8, a UTF-8
 BOM, one and several CLIXML documents, a broken document, a document over the
@@ -188,6 +190,98 @@ class RawBytePreservationTests(unittest.TestCase):
         sent = payload["content_utf8"].encode("utf-8")
         self.assertEqual(payload["content_sha256"], hashlib.sha256(sent).hexdigest())
         self.assertEqual(payload["content_bytes"], len(sent))
+
+
+class StreamPreservation9124Tests(unittest.TestCase):
+    """#9124-10 a~e: raw stream bytes ride the wire unchanged, apart."""
+
+    def _streams(self, payload):
+        return (
+            base64.b64decode(payload["stdout_b64"], validate=True),
+            base64.b64decode(payload["stderr_b64"], validate=True),
+        )
+
+    def test_a_cp949_stdout_is_preserved_byte_for_byte(self):
+        stdout = "한글 파일.txt\r\n".encode("cp949")
+        payload = submitted(frame(stdout, b""))
+        self.assertEqual(payload["content_utf8"], "한글 파일.txt\r\n")
+        self.assertEqual(self._streams(payload), (stdout, b""))
+        self.assertEqual(payload["stdout_sha256"], hashlib.sha256(stdout).hexdigest())
+        self.assertEqual(payload["stdout_bytes"], len(stdout))
+        self.assertEqual(payload["stderr_bytes"], 0)
+
+    def test_b_utf16le_with_and_without_bom_is_preserved_and_read(self):
+        for body in (
+            "우분투\r\n".encode("utf-16-le"),
+            b"\xff\xfe" + "우분투\r\n".encode("utf-16-le"),
+        ):
+            with self.subTest(body=body[:4]):
+                payload = submitted(frame(body, b""))
+                self.assertEqual(payload["content_utf8"], "우분투\r\n")
+                self.assertEqual(payload["output_encoding"], "utf-16-le")
+                self.assertEqual(self._streams(payload), (body, b""))
+
+    def test_b_utf16le_tail_without_lf_or_bom_is_read(self):
+        body = "우분투".encode("utf-16-le")
+        payload = submitted(frame(body, b""))
+        self.assertEqual(payload["content_utf8"], "우분투")
+        self.assertEqual(payload["output_encoding"], "utf-16-le")
+        self.assertNotIn("output_encoding_lossy", payload)
+        self.assertEqual(self._streams(payload), (body, b""))
+
+    def test_c_mixed_cp949_and_utf16le_tail_keep_each_line(self):
+        stdout = "디렉터리\r\n".encode("cp949") + "배포판".encode("utf-16-le")
+        payload = submitted(frame(stdout, b""))
+        self.assertEqual(payload["content_utf8"], "디렉터리\r\n배포판")
+        self.assertEqual(payload["output_encoding"], "mixed")
+        self.assertEqual(self._streams(payload), (stdout, b""))
+
+    def test_d_clixml_stderr_is_rendered_for_display_and_kept_raw(self):
+        stdout = "정상\r\n".encode("cp949")
+        stderr = clixml(escaped("한글 오류") + "\r\n")
+        payload = submitted(frame(stdout, stderr))
+        self.assertIn("한글 오류", payload["content_utf8"])
+        self.assertNotIn("#< CLIXML", payload["content_utf8"])
+        self.assertEqual(self._streams(payload), (stdout, stderr))
+
+    def test_d_plain_clixml_body_is_rendered_for_display(self):
+        body = clixml(escaped("한글 오류") + "\r\n")
+        payload = submitted(body, command_text="wsl -l -q")
+        self.assertEqual(payload["content_utf8"], "한글 오류\n")
+        self.assertNotIn("stdout_b64", payload)
+
+    def test_e_alternating_streams_stay_apart_and_whole(self):
+        stdout = "출력1\r\n출력2\r\n".encode("cp949")
+        stderr = "오류1\r\n오류2\r\n".encode("cp949")
+        payload = submitted(frame(stdout, stderr))
+        self.assertEqual(self._streams(payload), (stdout, stderr))
+        self.assertEqual(payload["content_utf8"], "출력1\r\n출력2\r\n오류1\r\n오류2\r\n")
+
+    def test_outcome_streams_ride_when_the_lane_supplies_them(self):
+        stdout = "한글\r\n".encode("cp949")
+        stderr = b"boom\r\n"
+        outcome = SimpleNamespace(
+            termination="exited", exit_code=1, body=stdout + stderr,
+            stream_stdout=stdout, stream_stderr=stderr,
+        )
+        payload = result_payload(dispatch("user helper material"), outcome)
+        self.assertEqual(self._streams(payload), (stdout, stderr))
+        self.assertEqual(payload["content_utf8"], "한글\r\nboom\r\n")
+
+    def test_oversize_stream_omits_b64_but_keeps_size_and_digest(self):
+        # #9124-10 follow-up: over the shared 6 MB wire envelope the executor
+        # stops carrying the bytes; size and digest still ride the wire.
+        from kagent.local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
+
+        stdout = b"x" * (MAX_READ_ENVELOPE_BYTES + 1)
+        payload = submitted(frame(stdout, b"err"))
+        self.assertNotIn("stdout_b64", payload)
+        self.assertEqual(payload["stdout_bytes"], len(stdout))
+        self.assertEqual(
+            payload["stdout_sha256"], hashlib.sha256(stdout).hexdigest())
+        self.assertEqual(
+            base64.b64decode(payload["stderr_b64"], validate=True), b"err")
+        self.assertEqual(payload["content_bytes"], len(stdout) + len(b"err"))
 
 
 if __name__ == "__main__":

@@ -37,6 +37,50 @@ LOVETREE_MAX_OUTPUT_TOKENS = 1500  # tier-limit-keep: 3 bounded assistant JSON s
 LOVETREE_JSON_MAX_OUTPUT_TOKENS = 8192  # tier-limit-keep: 3 bounded JSON-lane output sized for the largest tidy proposal set, not a member grade
 
 
+LOVETREE_WEB_PROVIDER_ENV = "PADIEM_LOVETREE_WEB_PROVIDER"
+LOVETREE_WEB_TIMEOUT_ENV = "PADIEM_LOVETREE_WEB_TIMEOUT_SECONDS"
+LOVETREE_DAUM_KEY_ENV = "PADIEM_LOVETREE_DAUM_REST_API_KEY"
+# Key env names shared with the Chat worker configuration (values stay per-worker).
+LOVETREE_FIRECRAWL_KEY_ENV = "FIRECRAWL_API_KEY"
+LOVETREE_TINYFISH_KEY_ENV = "TINYFISH_API_KEY"
+
+
+def lovetree_web_search():
+    """Build the find lane's web search callable from B14 environment values.
+
+    Returns None when the provider is off or its configuration is incomplete,
+    so the find lane fails closed as find_unavailable without provider spend.
+    """
+    provider_name = os.environ.get(LOVETREE_WEB_PROVIDER_ENV, "").strip().lower()
+    if not provider_name or provider_name == "off":
+        return None
+    try:
+        raw_timeout = os.environ.get(LOVETREE_WEB_TIMEOUT_ENV, "30")
+        timeout = float(raw_timeout)
+    except (TypeError, ValueError):
+        return None
+    from padiem_ai_core.web_runtime import WebRuntimeConfig, create_web_provider
+
+    try:
+        config = WebRuntimeConfig(
+            provider=provider_name,
+            firecrawl_api_key=os.environ.get(LOVETREE_FIRECRAWL_KEY_ENV) or None,
+            daum_rest_api_key=os.environ.get(LOVETREE_DAUM_KEY_ENV) or None,
+            tinyfish_api_key=os.environ.get(LOVETREE_TINYFISH_KEY_ENV) or None,
+            web_timeout_seconds=timeout,
+        )
+        provider = create_web_provider(config)
+    except (TypeError, ValueError):
+        return None
+    if type(provider).__name__ == "OffWebProvider":
+        return None
+
+    async def search(query: str, limit: int):
+        return await provider.search(query, limit=limit)
+
+    return search
+
+
 def daily_limit_setting() -> int:
     raw = os.environ.get(LOVETREE_DAILY_LIMIT_ENV)
     if raw is None or not str(raw).strip():
@@ -110,6 +154,9 @@ def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
         return isinstance(parsed.get("blurb_proposals"), list)
     if mode == "import_sort":
         return isinstance(parsed.get("trees"), list)
+    if mode == "find":
+        # The two find steps answer with queries or with results.
+        return isinstance(parsed.get("queries"), list) or isinstance(parsed.get("results"), list)
     return False
 
 

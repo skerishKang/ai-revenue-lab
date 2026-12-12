@@ -22,6 +22,7 @@ explicit code; nothing is ever claimed about an unverified PC.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import uuid
@@ -1733,9 +1734,21 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
     return notice if isinstance(notice, str) and notice else None
 
 
+def _accepts_store_kwarg(method: Any, name: str) -> bool:
+    """#9672: 저장소 메서드가 그 인자를 받을 때만 출처를 실어 준다."""
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
 async def _append_lane_answer(
     request: Request, store: HistoryStore, *, uid: str, run_id: str,
-    content: str, raise_errors: bool = False,
+    content: str, raise_errors: bool = False, sources: object = None,
 ) -> bool:
     """Append the lane's final answer beside the verified output message.
 
@@ -1777,11 +1790,17 @@ async def _append_lane_answer(
             sealed = await store.seal_run_terminal(
                 user_id=uid, run_id=run_id, message_id=run_id + "_final",
                 summary=summary, content=content, status="completed",
+                **({"sources": sources}
+                   if sources and _accepts_store_kwarg(store.seal_run_terminal, "sources")
+                   else {}),
             )
             return bool(sealed)
         appended = await store.append_local_task_result(
             user_id=uid, run_id=run_id, message_id=message_id,
             summary=summary, content=content, status="completed",
+            **({"sources": sources}
+               if sources and _accepts_store_kwarg(store.append_local_task_result, "sources")
+               else {}),
         )
         return bool(appended)
     except Exception:

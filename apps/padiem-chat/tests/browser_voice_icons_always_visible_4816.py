@@ -26,6 +26,20 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 
+# Chromium refuses navigations to these ports outright (net::ERR_UNSAFE_PORT).
+_UNSAFE_BROWSER_PORTS = frozenset({
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77,
+    79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 119, 123, 135, 137,
+    139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+    540, 548, 554, 556, 563, 587, 601, 636, 664, 665, 666, 668, 669, 670, 671,
+    672, 673, 674, 675, 676, 677, 678, 679, 680, 685, 686, 687, 688, 689, 690,
+    691, 692, 693, 694, 695, 696, 697, 698, 699, 700, 701, 702, 703, 704, 705,
+    706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716, 717, 718, 719, 720,
+    721, 844, 853, 873, 993, 995, 1011, 1080, 1214, 1220, 1234, 1493, 1720,
+    1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667,
+    6668, 6669, 6697, 10080,
+})
+
 SIGNED_IN = {
     "ready": True, "authenticated": True, "history_ready": True,
     "user": {"name": "Padiem", "email": "owner", "tier": "plus"},
@@ -89,7 +103,17 @@ def static_url():
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{server.server_address[1]}"
+    # Ephemeral ports can land on Chromium's unsafe-port blocklist (e.g.
+    # 6697), where every navigation is refused before the page exists.
+    # Rebind once on a fresh port in that case; the page itself is never
+    # the failure being tested.
+    port = server.server_address[1]
+    if port in _UNSAFE_BROWSER_PORTS:
+        server.shutdown()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{port}"
     server.shutdown()
     server.server_close()
 
@@ -124,7 +148,29 @@ def _open(browser, static_url, width, height, *, signed_in=True, voice_ready=Tru
     page = ctx.new_page()
     _stub(page, signed_in=signed_in, voice_ready=voice_ready)
     page.goto(static_url + "/", wait_until="domcontentloaded", timeout=30_000)
-    page.wait_for_timeout(800)
+    # The waveform's ready state is decided by the app itself after the
+    # health + auth + voice-identity reads settle (voice-ui-menu.js
+    # voiceReason()): a fixed sleep races those requests on a loaded
+    # runner and samples the icon while it is still 'unavailable'.
+    # Wait for the state this suite actually asserts instead — when the
+    # stubbed voice is ready, the settled state is ready/active; when it
+    # is not, the settled unavailable state is itself the assertion
+    # target, so wait only for the controls to be mounted.
+    if voice_ready:
+        page.wait_for_function(
+            """() => {
+              const wave = document.getElementById('voiceWaveformButton');
+              const st = wave ? wave.getAttribute('data-voice-state') : '';
+              return st === 'ready' || st === 'active';
+            }""",
+            timeout=10_000,
+        )
+    else:
+        page.wait_for_function(
+            """() => !!document.getElementById('voiceWaveformButton')
+                   && !!document.getElementById('voiceMicButton')""",
+            timeout=10_000,
+        )
     if clad:
         page.evaluate("() => document.getElementById('clawNavButton').click()")
         page.wait_for_timeout(600)

@@ -146,7 +146,7 @@ def test_stalled_turn_after_delta_is_saved_as_partial_with_conversation_id():
     detail = asyncio.run(_detail(app, conversation_id))
     assert detail["messages"] == [
         {"role": "user", "content": USER_TEXT},
-        {"role": "assistant", "content": "부분 답변", "status": "partial", "partial": True},
+        {"role": "assistant", "content": "부분 답변", "status": "partial", "partial": True, "continuable": True},
     ]
 
 

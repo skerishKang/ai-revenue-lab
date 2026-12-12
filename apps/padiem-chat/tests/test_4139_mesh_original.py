@@ -326,3 +326,33 @@ def test_com2_large_command_round_trip_through_local_disk(tmp_path):
     payload, _ = asyncio.run(store.read_oracle_mesh_original(
         user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONVERSATION, message_id=MID))
     assert payload == body
+
+
+def test_result_streams_round_trip_apart_byte_for_byte(tmp_path):
+    # #9124-10: raw stdout/stderr are stored unchanged, each apart, and a
+    # foreign account reads neither.
+    store, bucket = fixture(tmp_path)
+    dispatch_id = _stage(store)
+    stdout = "한글 파일.txt\r\n".encode("cp949")
+    stderr = "우분투 오류\r\n".encode("utf-16-le")
+    for stream, raw in (("stdout", stdout), ("stderr", stderr)):
+        key = asyncio.run(store.store_oracle_mesh_stream_bytes(
+            user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONVERSATION,
+            message_id=MID, stream=stream, raw=raw,
+            expected_sha256=hashlib.sha256(raw).hexdigest(), expected_bytes=len(raw)))
+        assert key.startswith("claw-model-context/v1/%s/msg_ltr_" % CONVERSATION)
+    assert len(bucket.objects) == 2
+    for stream, raw in (("stdout", stdout), ("stderr", stderr)):
+        found = asyncio.run(store.read_oracle_mesh_stream_bytes(
+            user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONVERSATION,
+            message_id=MID, stream=stream))
+        assert found == raw
+        assert asyncio.run(store.read_oracle_mesh_stream_bytes(
+            user_id=FOREIGN, dispatch_id=dispatch_id, conversation_id=CONVERSATION,
+            message_id=MID, stream=stream)) is None
+    with pytest.raises(HistoryError):
+        asyncio.run(store.store_oracle_mesh_stream_bytes(
+            user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONVERSATION,
+            message_id=MID, stream="stdout", raw=stdout,
+            expected_sha256=hashlib.sha256(b"other").hexdigest(),
+            expected_bytes=len(stdout)))

@@ -41,14 +41,16 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
         return OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=raw if isinstance(raw,(bytes,bytearray)) else text.encode("utf-8","replace"))
     status = obj.get("status")
     if status in ("cancelled", "ok"):
-        body = combine_process_streams(
-            _helper_stream_bytes(obj.get("stdout_b64")), _helper_stream_bytes(obj.get("stderr_b64")),
-        )
+        raw_stdout = _helper_stream_bytes(obj.get("stdout_b64"))
+        raw_stderr = _helper_stream_bytes(obj.get("stderr_b64"))
+        body = combine_process_streams(raw_stdout, raw_stderr)
         if status == "cancelled":
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body)
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body,
+                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
         code = obj.get("exit_code")
         if isinstance(code, bool) or not isinstance(code, int): code = 0
-        return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body)
+        return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body,
+                                          stream_stdout=raw_stdout, stream_stderr=raw_stderr)
     err = obj.get("error_code") if isinstance(obj.get("error_code"), str) else "user_helper_refused"
     detail = obj.get("detail") if isinstance(obj.get("detail"), str) else ""
     if not detail:
