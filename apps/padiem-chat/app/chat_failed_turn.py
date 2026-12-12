@@ -113,6 +113,28 @@ def _row_is_unfinished(message: dict) -> bool:
     )
 
 
+async def _refresh_last_partial(store, conversation_id, partial_text: str) -> None:
+    """#9591 2단계: 마지막 부분 답 행의 본문을 늘어난 일부 답으로 바꾼다.
+
+    상태 칸이 없는 DB에서는 본문만 바꾸고, 실패 문구 대조가 계속 권위이다(#9849).
+    """
+    if store is None or not conversation_id:
+        return
+    try:
+        row = await store._first(
+            "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
+            "ORDER BY sequence_number DESC LIMIT 1",
+            conversation_id,
+        )
+        if row:
+            await store._run(
+                "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+                partial_text, str(row.get("id", "")), conversation_id,
+            )
+    except Exception:
+        pass
+
+
 async def _mark_last_assistant_status(store, conversation_id, status: str) -> None:
     """방금 저장된 마지막 assistant 행에 상태를 찍는다.
 
@@ -134,6 +156,26 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
             )
     except Exception:
         pass
+
+
+def continuation_capable(store) -> bool:
+    """#9591 2단계: 이어서 받기를 줄 수 있는지 저장소 능력으로 본다.
+
+    능력 확인은 #9849와 같은 방식으로 한다. 부분 답 저장을 받는 저장소만
+    이어 쓰기 완성본으로 같은 턴을 교체할 수 있다.
+    """
+    append = getattr(store, "append_exchange", None) if store is not None else None
+    return append is not None and _accepts_assistant_partial(append)
+
+
+def continuation_tail(text: object) -> str:
+    """#9591 2단계: 이어 쓰기 요청에 실을 일부 답의 끝(4,096자 이내)."""
+    from padiem_ai_core.b14_execution import MAX_CONTINUATION_CHARS
+
+    value = str(text or "")
+    if len(value) > MAX_CONTINUATION_CHARS:
+        return value[-MAX_CONTINUATION_CHARS:]
+    return value
 
 
 def _accepts_assistant_partial(append) -> bool:
@@ -177,6 +219,9 @@ async def save_partial_exchange(
             and previous.get("role") == "user"
             and str(previous.get("content", "")).strip() == str(user_text).strip()
         ):
+            # #9591 2단계: 이어 받기가 다시 끊기면 늘어난 일부 답으로 갱신한다.
+            if str(last.get("content", "")) != str(partial_text):
+                await _refresh_last_partial(store, conversation_id, partial_text)
             return conversation_id
     try:
         if _accepts_assistant_partial(store.append_exchange):
@@ -396,7 +441,7 @@ async def save_success_exchange(
     )
 
 
-def annotate_failed_messages(conversation: dict) -> dict:
+def annotate_failed_messages(conversation: dict, *, continuable: bool = False) -> dict:
     """대화 상세의 실패 문구 답변에 failed/error_code 표시를 붙인다."""
     messages = conversation.get("messages")
     if not isinstance(messages, list):
@@ -406,6 +451,8 @@ def annotate_failed_messages(conversation: dict) -> dict:
             continue
         if message.get("status") == "partial":
             message["partial"] = True
+            if continuable:
+                message["continuable"] = True
             continue
         category = _CATEGORIES.get(message.get("content"))
         if category is not None or message.get("status") == "failed":

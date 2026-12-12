@@ -899,12 +899,55 @@
       }
     }
   }
+  // #9591 2단계: 끊긴 마지막 턴을 이어 받아 이미 보이는 일부 답 뒤에 붙인다.
+  // 서버가 완성본을 저장하든 늘어난 일부 답을 남기든, 화면의 글은 스트림이
+  // 받은 그대로가 된다. 취소를 누르면 활성 컨트롤러가 함께 멈춘다.
+  async function requestContinuationAnswer(article, paragraph, conversationId) {
+    if (deps.inFlight) return false;
+    deps.inFlight = true;
+    const controller = new AbortController();
+    deps.activeRequestController = controller;
+    window.PadiemChatLifecycle?.set?.(article, deps.MESSAGE_LIFECYCLE.STREAMING);
+    let textNode = paragraph.firstChild && paragraph.firstChild.nodeType === 3
+      ? paragraph.firstChild : null;
+    let completed = false;
+    try {
+      const response = await deps.chatTransport.requestContinuation(
+        { conversation_id: conversationId, tier: deps.selectedProductTier?.() },
+        controller.signal,
+      );
+      await deps.chatTransport.readSseEvents(response, async (frame) => {
+        if (frame.event === "delta") {
+          let data;
+          try { data = JSON.parse(frame.data); } catch (_) { return false; }
+          if (data && typeof data.delta === "string" && data.delta) {
+            if (textNode) textNode.appendData(data.delta);
+            else paragraph.textContent += data.delta;
+          }
+          return false;
+        }
+        if (frame.event === "done") completed = true;
+        return false;
+      });
+      return completed === true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (deps.activeRequestController === controller) {
+        deps.activeRequestController = null;
+        deps.inFlight = false;
+        deps.updateComposer?.();
+      }
+      window.PadiemChatLifecycle?.set?.(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+    }
+  }
       return {
         requestCompletedAnswer,
         applyStreamDone,
         requestStreamingAnswer,
         cancelActiveStream,
         requestAnswer,
+        requestContinuationAnswer,
       };
     },
   };
