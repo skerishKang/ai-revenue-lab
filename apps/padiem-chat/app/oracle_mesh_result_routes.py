@@ -101,6 +101,8 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     desktop_blob = bundle["desktop_blob"]
     desktop_op = bundle["desktop_op"]
     desktop_arg = bundle["desktop_arg"]
+    stream_stdout = bundle.get("stream_stdout")
+    stream_stderr = bundle.get("stream_stderr")
     result_digest = bundle["result_digest"]
     result_size = bundle["result_size"]
     durable = claim == "preview"
@@ -170,6 +172,35 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 history_store, dispatch, outcome=outcome, message_id=base_message_id,
                 status=status, appended=False, claim=claim, audit=audit,
             )
+    if stream_stdout is not None or stream_stderr is not None:
+        # #9124-10: keep each verified raw stream exactly as the PC captured
+        # it, stderr apart from stdout, beside the display text original.
+        # Empty streams were never captured with bytes; they read back empty.
+        try:
+            for stream_name, stream_raw in (
+                ("stdout", stream_stdout), ("stderr", stream_stderr),
+            ):
+                if stream_raw:
+                    await history_store.store_oracle_mesh_stream_bytes(
+                        user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"],
+                        conversation_id=conversation_id, message_id=base_message_id,
+                        stream=stream_name, raw=stream_raw,
+                        expected_sha256=hashlib.sha256(stream_raw).hexdigest(),
+                        expected_bytes=len(stream_raw),
+                    )
+        except HistoryForbidden:
+            return _error(403, "oracle_mesh_conversation_forbidden")
+        except Exception:
+            if durable:
+                await park_result(history_store, wire["dispatch_id"])
+            else:
+                try:
+                    await history_store.mark_oracle_mesh_store_failed(
+                        dispatch_id=wire["dispatch_id"],
+                    )
+                except Exception:
+                    pass
+            return _error(503, "oracle_mesh_original_unavailable")
     from .chat_pc_session import project_history_result
     session_messages = project_history_result(run_row, dispatch, command_output)
     if read_stored_output is not None and not durable:

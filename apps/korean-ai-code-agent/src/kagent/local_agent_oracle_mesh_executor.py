@@ -461,6 +461,11 @@ class OracleMeshExecutionOutcome:
     #: itself (desktop notes and screenshot descriptions). Always text-safe.
     note: str = ""
     helper_receipt: tuple[str, str] | None = field(default=None, repr=False)
+    #: #9124-10: the raw stdout/stderr bytes exactly as the PC captured them,
+    #: kept beside the combined display body so the result wire can carry each
+    #: stream unchanged. None on lanes that never had separate streams.
+    stream_stdout: bytes | None = field(default=None, repr=False)
+    stream_stderr: bytes | None = field(default=None, repr=False)
 
 
 def _require_text(value: Any, name: str) -> str:

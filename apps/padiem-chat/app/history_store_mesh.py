@@ -21,7 +21,7 @@ from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS
 from .history_rows import _changed_rows, _tagged
 from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
-from .history_store_core import StoreCore
+from .history_store_mesh_streams import MeshStreamStore
 from .history_store_mesh_attempts import (
     finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
 )
@@ -29,7 +29,7 @@ from .history_store_mesh_file_receipts import validate_file_receipt, retained_fi
 from .history_store_mesh_job_meta import JobMetaStore
 
 
-class MeshDispatchStore(StoreCore):
+class MeshDispatchStore(MeshStreamStore):
     """메시 디스패치 생성·청구·취소 (P구역 첫 묶음)."""
 
     async def create_oracle_mesh_dispatch(

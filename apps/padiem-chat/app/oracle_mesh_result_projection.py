@@ -15,7 +15,7 @@ from .oracle_mesh_contract import (
     _DESKTOP_SCREENSHOT_MEDIA_TYPE, _DESKTOP_SHELL_LABEL,
     _EMPTY_RESULT_SHA256, _MAX_COMMAND_MESSAGE_CHARS,
     _MAX_COMMAND_MESSAGE_PARTS, _MAX_FILE_TEXT_BYTES,
-    _RESULT_BLOB_KEYS, _SAFE_REF_CHARS,
+    _RESULT_BLOB_KEYS, _RESULT_STREAM_KEYS, _SAFE_REF_CHARS,
 )
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
 from .oracle_mesh_http import (
@@ -81,6 +81,34 @@ def _verified_desktop_blob(
     if not blob.startswith(_DESKTOP_SCREENSHOT_MAGIC):
         return None
     return blob
+
+
+def _verified_result_streams(wire: dict[str, Any]):
+    """Revalidate the raw stdout/stderr pair of #9124-10, or None when absent.
+
+    Returns ``(stdout, stderr)`` bytes exactly as the PC captured them, and
+    ``False`` for a half-present or digest/size-mismatched pair: a stream set
+    that does not verify whole is untrusted, never partially stored.
+    """
+    if not any(key in wire for key in _RESULT_STREAM_KEYS):
+        return None
+    streams = []
+    for name in ("stdout", "stderr"):
+        encoded = wire.get(name + "_b64")
+        digest = wire.get(name + "_sha256")
+        size = wire.get(name + "_bytes")
+        if not isinstance(encoded, str) or not isinstance(digest, str) or not digest:
+            return False
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            return False
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            return False
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+            return False
+        streams.append(raw)
+    return streams[0], streams[1]
 
 
 _DESKTOP_OP_LABELS = {
@@ -676,6 +704,9 @@ async def _oracle_mesh_read_result_outcome(
     desktop_blob: bytes | None = None
     desktop_op: str | None = None
     desktop_arg: str | None = None
+    #: #9124-10: verified raw streams, stored unchanged beside the text.
+    stream_stdout: bytes | None = None
+    stream_stderr: bytes | None = None
     result_digest = wire["content_sha256"] if wire["content_bytes"] else _EMPTY_RESULT_SHA256
     result_size = wire["content_bytes"]
     if dispatch.get("kind") != "desktop" and (
@@ -701,9 +732,11 @@ async def _oracle_mesh_read_result_outcome(
         verified_output = _verified_result_text(
             dispatch, wire, max_bytes=_MAX_FILE_TEXT_BYTES,
         )
+        verified_streams = _verified_result_streams(wire)
         command_text = dispatch.get("command_text")
         if (
             verified_output is None
+            or verified_streams is False
             or not isinstance(command_text, str) or not command_text
         ):
             outcome = "failed"
@@ -716,6 +749,8 @@ async def _oracle_mesh_read_result_outcome(
         else:
             content = _command_result_content(dispatch, wire, verified_output)
             command_output = verified_output
+            if verified_streams is not None:
+                stream_stdout, stream_stderr = verified_streams
             if _pc_share_unavailable_output(verified_output):
                 # #8037: the share bound closed this command. The row finishes
                 # (the console answered a closed verdict), the turn is a named
@@ -898,6 +933,8 @@ async def _oracle_mesh_read_result_outcome(
         "desktop_blob": desktop_blob,
         "desktop_op": desktop_op,
         "desktop_arg": desktop_arg,
+        "stream_stdout": stream_stdout,
+        "stream_stderr": stream_stderr,
         "result_digest": result_digest,
         "result_size": result_size,
     }
