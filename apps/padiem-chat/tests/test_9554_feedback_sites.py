@@ -1,8 +1,8 @@
-"""#9554: council/cgi/narabid slugs on the public feedback window.
+"""#9554: council slug on the public feedback window.
 
-Council submits for real (its origin is registered); cgi/narabid are in the
-server allowlist so their ops chips exist, but submissions stay fail-closed
-until each site's origin is registered at widget-install time.
+Council submits for real (its origin is registered). cgi/narabid are not
+registered here: their slugs are refused and no ops chips exist for them,
+because each site uses its own ops center.
 """
 import asyncio
 import json
@@ -65,9 +65,10 @@ def council_body(**changes):
 
 
 def test_new_slugs_are_registered_and_council_origin_is_open():
-    assert {'council', 'cgi', 'narabid'} <= SITE_KEYS
+    assert 'council' in SITE_KEYS
     assert SITE_ORIGINS['council'] == (COUNCIL_ORIGIN,)
-    # External sites fail closed until their origin is registered at install time.
+    # cgi/narabid는 받지 않는다: slug가 허용 목록에 없고 origin도 없다.
+    assert 'cgi' not in SITE_KEYS and 'narabid' not in SITE_KEYS
     assert 'cgi' not in SITE_ORIGINS and 'narabid' not in SITE_ORIGINS
 
 
@@ -87,7 +88,8 @@ def test_council_public_submit_and_ops_chips(monkeypatch):
 
             admin = payload(await admin_site_feedback(
                 request(store, method='GET', user=ADMIN)))
-            assert {'council', 'cgi', 'narabid'} <= set(admin['sites'])
+            assert 'council' in admin['sites']
+            assert 'cgi' not in admin['sites'] and 'narabid' not in admin['sites']
             only_council = payload(await admin_site_feedback(
                 request(store, method='GET', user=ADMIN, query='site=council')))
             assert [row['id'] for row in only_council['feedback']] == [item['id']]
@@ -110,6 +112,7 @@ def test_unknown_slug_and_unregistered_origin_are_refused(monkeypatch):
                                 lambda: '2026-12-11T00:00:00Z')
             unknown = await site_feedback(request(store, body=council_body(site='nope')))
             assert unknown.status_code == 400
+            # 등록 해제된 slug는 어떤 origin에서 와도 거절된다.
             cgi = await site_feedback(request(
                 store, body=council_body(site='cgi'),
                 origin='https://cgi.example.invalid'))
