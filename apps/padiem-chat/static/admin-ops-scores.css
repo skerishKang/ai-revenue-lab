@@ -24,6 +24,4 @@
 .ops-metric-value{font-size:15px;font-weight:800;color:var(--ops-text)}
 .ops-journal-table{width:100%;border-collapse:collapse;font-size:11px;color:var(--ops-text)}
 .ops-journal-table th{text-align:left;font-size:10px;color:var(--ops-muted);border-bottom:1px solid var(--ops-line);padding:6px 8px;white-space:nowrap}
-.ops-journal-table td{border-bottom:1px solid var(--ops-line);padding:6px 8px;overflow-wrap:anywhere}
-.ops-journal-table td:first-child{white-space:nowrap}
-.ops-panel .table-wrap{overflow-x:auto}
+.ops-journal-table td{border-bottom:1px solid var(--ops-line);padding:6px 8px;overflow-wrap:anywhere;white-space:nowrap}
