@@ -154,6 +154,7 @@
 
 /* Conversation composer --------------------------------------------------- */
 .app-shell[data-state="chat"] .composer-wrap {
+  width: var(--chat-wrap-width, min(860px, calc(100% - var(--workspace-rail) - 64px)));
   padding-top: 32px;
   background: var(--rich-composer-fade);
   translate: var(--chat-center-shift) 0;
@@ -168,6 +169,16 @@
 
 .app-shell[data-state="chat"] .composer textarea {
   min-height: 50px;
+}
+
+/* 전체로 보기: 카드가 넓어져도 산문 줄은 지금 폭을 지키고, 표·코드·카드·출처는
+   본문 열 폭을 그대로 쓴다(상한 규칙이 없는 블록이라 자동으로 넓어진다). */
+.app-shell[data-state="chat"].chat-wide-view .assistant-content > p,
+.app-shell[data-state="chat"].chat-wide-view .rich-response-paragraph,
+.app-shell[data-state="chat"].chat-wide-view .rich-response-heading,
+.app-shell[data-state="chat"].chat-wide-view .rich-response-list,
+.app-shell[data-state="chat"].chat-wide-view .rich-response-quote {
+  max-width: 770px;
 }
 
 .app-shell[data-state="chat"] .composer-note {
@@ -204,7 +215,8 @@
     --workspace-rail: 264px;
   }
 
-  .app-shell {
+  .app-shell,
+  .empty-state {
     display: block;
   }
 
@@ -220,10 +232,6 @@
   .conversation {
     width: min(760px, calc(100% - 30px));
     padding-top: 40px;
-  }
-
-  .empty-state {
-    display: block;
   }
 
   .empty-state h1 {
@@ -243,7 +251,7 @@
 
   .composer-wrap {
     left: 50%;
-    width: calc(100vw - 28px);
+    width: min(760px, calc(100vw - 30px));
   }
 
   .app-shell[data-state="chat"] .conversation {
@@ -343,6 +351,6 @@
   }
 
   .app-shell[data-state="chat"] .composer-wrap {
-    width: calc(100vw - 20px);
+    width: calc(100vw - 24px);
   }
 }

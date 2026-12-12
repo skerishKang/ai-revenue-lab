@@ -1,0 +1,279 @@
+"""전체로 보기(chat-wide-view) — 카드와 입력창 정렬 + 넓은 보기 상태.
+
+대표 결정(2026-12-13): 입력창은 대화 카드와 같은 가로 위치·폭을 쓰고,
+전체로 보기에서는 사이드바 오른쪽 전부를 대화 카드가 쓴다. 글 줄은 지금
+폭을 지키고 표·코드·카드·출처는 카드 폭까지 넓어진다. 유리 테마의 사진
+면은 전체로 보기에서 감춘다. 390px에서는 단추를 숨긴다.
+
+브라우저 시험은 Playwright가 있는 환경에서만 돈다(test_9770과 같은 방식).
+"""
+from __future__ import annotations
+
+import json
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+try:
+    from playwright.sync_api import sync_playwright  # noqa: E402
+except ImportError:  # UI lanes without a browser still collect these tests.
+    sync_playwright = None
+
+pytestmark = pytest.mark.skipif(
+    sync_playwright is None,
+    reason="playwright is not installed in this lane",
+)
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+THEMES = ["padiem-home", "light", "dark", "cinematic", "padiem-glass"]
+RAIL = 252
+
+GUEST_STATUS = {
+    "ready": True, "authenticated": False, "user": None,
+    "session_state": "guest", "shared_login_enabled": False,
+    "shared_session_present": False, "status_reachable": True,
+    "history_ready": False, "project_files_ready": False,
+    "model_requires_session": False,
+}
+
+FETCH_STUB = """
+(() => {
+  const realFetch = window.fetch ? window.fetch.bind(window) : null;
+  const answer = (body, status) => Promise.resolve(new Response(JSON.stringify(body), {
+    status, statusText: 'OK', headers: { 'content-type': 'application/json' },
+  }));
+  const offline = () => Promise.resolve(new Response('{"ok":false}', {
+    status: 404, statusText: 'Not Found', headers: { 'content-type': 'application/json' },
+  }));
+  window.fetch = (input, init) => {
+    const url = String(typeof input === 'string' ? input : (input && input.url) || '');
+    if (!url.includes('/api/')) return realFetch ? realFetch(input, init) : offline();
+    if (url.includes('/api/auth/status')) return answer(__AUTH__, 200);
+    return offline();
+  };
+})();
+""".replace("__AUTH__", json.dumps(GUEST_STATUS))
+
+FILL_JS = """() => {
+  const shell = document.querySelector('.app-shell');
+  shell.dataset.state = 'chat';
+  const empty = document.getElementById('emptyState');
+  if (empty) empty.style.display = 'none';
+  const list = document.getElementById('messageList');
+  if (!list) return { list: false };
+  list.hidden = false;
+  const user = document.getElementById('userMessageTemplate').content.firstElementChild.cloneNode(true);
+  const bubble = user.querySelector('.message-bubble');
+  if (bubble) bubble.textContent = '안녕하세요, 오늘 일정을 요약해 주세요.';
+  list.appendChild(user);
+  const assistant = document.getElementById('assistantMessageTemplate').content.firstElementChild.cloneNode(true);
+  const content = assistant.querySelector('.assistant-content');
+  if (content) {
+    content.textContent = '네, 오늘 일정은 세 가지입니다.';
+    const prose = document.createElement('p');
+    prose.className = 'rich-response-paragraph';
+    prose.textContent = '넓은 보기에서도 이 줄은 지금 폭을 지킵니다. 아주 긴 문장으로 줄바꿈이 실제로 일어나는지 확인합니다.';
+    content.appendChild(prose);
+    const code = document.createElement('div');
+    code.className = 'rich-code-block';
+    code.innerHTML = '<pre>print("wide")</pre>';
+    content.appendChild(code);
+    const table = document.createElement('div');
+    table.className = 'rich-table-block';
+    table.innerHTML = '<table><tr><td>표</td></tr></table>';
+    content.appendChild(table);
+  }
+  list.appendChild(assistant);
+  return { ready: true };
+}"""
+
+MEASURE_JS = """() => {
+  const geo = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x, w: r.width, right: r.right };
+  };
+  const panel = document.querySelector('.main-panel');
+  const before = panel ? getComputedStyle(panel, '::before') : null;
+  const toggle = document.getElementById('chatWideToggle');
+  return {
+    vw: window.innerWidth,
+    wide: document.querySelector('.app-shell').classList.contains('chat-wide-view'),
+    conv: geo('.conversation'),
+    wrap: geo('.composer-wrap'),
+    content: geo('.assistant-content'),
+    prose: geo('.rich-response-paragraph'),
+    proseCapInline: (() => {
+      const el = document.querySelector('.rich-response-paragraph');
+      return el ? getComputedStyle(el).maxInlineSize : null;
+    })(),
+    proseCapWidth: (() => {
+      const el = document.querySelector('.rich-response-paragraph');
+      return el ? getComputedStyle(el).maxWidth : null;
+    })(),
+    code: geo('.rich-code-block'),
+    table: geo('.rich-table-block'),
+    portraitDisplay: before ? before.display : null,
+    toggleDisplay: toggle ? getComputedStyle(toggle).display : null,
+    togglePressed: toggle ? toggle.getAttribute('aria-pressed') : null,
+    toggleLabel: toggle ? toggle.getAttribute('aria-label') : null,
+    stored: (() => { try { return window.localStorage.getItem('padiem-chat-wide-view'); } catch (_) { return null; } })(),
+  };
+}"""
+
+
+class _StaticHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(STATIC), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture(scope="module")
+def site():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StaticHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/index.html"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as playwright:
+        instance = playwright.chromium.launch(headless=True)
+        yield instance
+        instance.close()
+
+
+def _open(browser, site, theme, width, collapsed=False, stored_wide=False):
+    context = browser.new_context(viewport={"width": width, "height": 900})
+    if stored_wide:
+        context.add_init_script(
+            "try { window.localStorage.setItem('padiem-chat-wide-view', '1'); } catch (_) {}"
+        )
+    page = context.new_page()
+    page.add_init_script(FETCH_STUB)
+    page.goto(f"{site}?theme={theme}", wait_until="load", timeout=30000)
+    page.wait_for_selector(".app-shell", timeout=15000)
+    assert page.evaluate(FILL_JS) == {"ready": True}
+    if collapsed:
+        page.evaluate("document.querySelector('.app-shell').classList.add('sidebar-collapsed')")
+    page.wait_for_timeout(400)
+    return context, page
+
+
+def _aligned(data):
+    return (
+        abs(data["wrap"]["x"] - data["conv"]["x"]) <= 2
+        and abs(data["wrap"]["w"] - data["conv"]["w"]) <= 2
+    )
+
+
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("width", [1440, 1280, 1024])
+@pytest.mark.parametrize("collapsed", [False, True], ids=["expanded", "collapsed"])
+def test_composer_aligns_with_the_card(browser, site, theme, width, collapsed):
+    context, page = _open(browser, site, theme, width, collapsed)
+    data = page.evaluate(MEASURE_JS)
+    context.close()
+    assert _aligned(data), (theme, width, collapsed, data["conv"], data["wrap"])
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_composer_aligns_with_the_card_at_390(browser, site, theme):
+    context, page = _open(browser, site, theme, 390)
+    data = page.evaluate(MEASURE_JS)
+    context.close()
+    assert _aligned(data), (theme, data["conv"], data["wrap"])
+
+
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("width", [1440, 1024])
+@pytest.mark.parametrize("collapsed", [False, True], ids=["expanded", "collapsed"])
+def test_wide_view_widens_card_and_composer_together(browser, site, theme, width, collapsed):
+    context, page = _open(browser, site, theme, width, collapsed)
+    before = page.evaluate(MEASURE_JS)
+    page.click("#chatWideToggle")
+    page.wait_for_timeout(600)
+    data = page.evaluate(MEASURE_JS)
+    context.close()
+    rail = 0 if collapsed else RAIL
+    expected = (width - rail - 48) if theme == "padiem-glass" else (width - rail - 64)
+    assert data["wide"] is True
+    assert abs(data["conv"]["w"] - expected) <= 2, (theme, width, collapsed, data["conv"], expected)
+    assert _aligned(data), (theme, width, collapsed, data["conv"], data["wrap"])
+    assert data["conv"]["x"] >= rail, (theme, width, collapsed, data["conv"])
+    assert data["conv"]["right"] <= width - 16, (theme, width, collapsed, data["conv"])
+    if theme == "padiem-glass":
+        assert data["portraitDisplay"] == "none", data["portraitDisplay"]
+        assert before["portraitDisplay"] != "none", before["portraitDisplay"]
+        # 유리 산문 상한(76ch)은 넓은 보기 전과 같고, 줄은 본문 열 안에 머문다.
+        assert data["proseCapInline"] == before["proseCapInline"], (before["proseCapInline"], data["proseCapInline"])
+        assert data["proseCapWidth"] == before["proseCapWidth"], (before["proseCapWidth"], data["proseCapWidth"])
+        assert data["prose"]["w"] <= data["content"]["w"] + 2, data
+    else:
+        assert before["portraitDisplay"] != "none"
+    if width == 1440:
+        assert data["conv"]["w"] > before["conv"]["w"], (before["conv"], data["conv"])
+        # 넓어진 블록은 산문 폭보다 넓고 본문 열 폭과 같다.
+        assert abs(data["code"]["w"] - data["content"]["w"]) <= 2, data
+        assert abs(data["table"]["w"] - data["content"]["w"]) <= 2, data
+        if theme != "padiem-glass":
+            assert abs(data["prose"]["w"] - 770) <= 2, data["prose"]
+            assert data["code"]["w"] > data["prose"]["w"] + 50, data
+
+
+def test_wide_state_persists_and_toggles_by_keyboard(browser, site):
+    context, page = _open(browser, site, "light", 1440)
+    page.click("#chatWideToggle")
+    page.wait_for_timeout(300)
+    data = page.evaluate(MEASURE_JS)
+    assert data["wide"] is True and data["togglePressed"] == "true"
+    assert data["toggleLabel"] == "원래 크기로", data["toggleLabel"]
+    assert data["stored"] == "1"
+
+    page.reload(wait_until="load", timeout=30000)
+    page.wait_for_selector(".app-shell", timeout=15000)
+    assert page.evaluate(FILL_JS) == {"ready": True}
+    page.wait_for_timeout(400)
+    data = page.evaluate(MEASURE_JS)
+    assert data["wide"] is True, data
+    assert _aligned(data), data
+
+    page.focus("#chatWideToggle")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    data = page.evaluate(MEASURE_JS)
+    context.close()
+    assert data["wide"] is False
+    assert data["togglePressed"] == "false"
+    assert data["toggleLabel"] == "전체로 보기", data["toggleLabel"]
+    assert data["stored"] == "0"
+
+
+@pytest.mark.parametrize("theme", ["light", "padiem-glass"])
+def test_390_hides_the_toggle_and_never_applies_wide(browser, site, theme):
+    context, page = _open(browser, site, theme, 390, stored_wide=True)
+    data = page.evaluate(MEASURE_JS)
+    context.close()
+    assert data["toggleDisplay"] == "none", data["toggleDisplay"]
+    assert data["wide"] is False
+
+
+def test_toggle_only_shows_in_the_chat_state(browser, site):
+    context, page = _open(browser, site, "light", 1440)
+    shown = page.evaluate(MEASURE_JS)["toggleDisplay"]
+    page.evaluate("document.querySelector('.app-shell').dataset.state = 'home'")
+    page.wait_for_timeout(200)
+    hidden = page.evaluate(MEASURE_JS)["toggleDisplay"]
+    context.close()
+    assert shown != "none"
+    assert hidden == "none"

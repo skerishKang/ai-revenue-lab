@@ -270,20 +270,21 @@ def _read_computed(url, width, height):
 EXPECTED = {
     (1440, 950): {
         "conversation": {"width": "621.594px", "margin-left": "57.6px", "margin-right": "0px"},
-        "composerWrap": {"left": "323.6px", "width": "593.594px", "transform": "none"},
+        # 대표 결정(12-13): 입력창은 대화 카드와 같은 가로 위치·폭을 쓴다.
+        "composerWrap": {"left": "309.6px", "width": "621.594px", "transform": "none"},
         "composerNote": {"color": "rgba(255, 255, 255, 0.3)"},
         "art": {"right": "0px", "width": "516.797px", "background-size": "auto 836px",
                 "opacity": "0.7", "transition-property": "none", "transition-duration": "0s"},
     },
     (1100, 900): {
         "conversation": {"width": "448px", "margin-left": "24px", "margin-right": "0px"},
-        "composerWrap": {"left": "290px", "width": "420px", "transform": "none"},
+        "composerWrap": {"left": "276px", "width": "448px", "transform": "none"},
         "art": {"right": "0px", "width": "408px", "background-size": "auto 702px",
                 "opacity": "0.7", "transition-property": "none", "transition-duration": "0s"},
     },
     (390, 844): {
         "conversation": {"width": "366px", "margin-left": "12px", "margin-right": "12px"},
-        "composerWrap": {"left": "195px", "width": "362px"},
+        "composerWrap": {"left": "195px", "width": "366px"},
         "composerNote": {"color": "rgba(255, 255, 255, 0.3)"},
         "art": {"right": "-132.6px", "opacity": "0.16",
                 "transition-property": "none", "transition-duration": "0s"},
