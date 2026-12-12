@@ -825,17 +825,19 @@ results.resetView = {
   inputFocused: live.input.focused,
 };
 
-// 21. resetConversation on the Claw screen switches product without a reset.
+// 21. resetConversation on the Claw screen switches product and resets the view.
 live.conversationProduct = "claw";
 live.shell.dataset.state = "claw";
 live.switchTo = null;
+live.stateReset = false;
 const epochBefore = live.conversationEpoch;
 api.resetConversation(true);
 results.resetFromClaw = {
   switched: live.switchTo,
   product: live.conversationProduct,
   state: live.shell.dataset.state,
-  epochUnchanged: live.conversationEpoch === epochBefore,
+  epochChanged: live.conversationEpoch !== epochBefore,
+  stateReset: live.stateReset,
 };
 // 21b. The ordinary path resets the view.
 api.resetConversation(true);
@@ -1128,11 +1130,11 @@ def test_reset_conversation_view_clears_the_shared_surface(observed: dict) -> No
     assert reset["inputFocused"] >= 1
 
 
-def test_reset_conversation_switches_claw_to_chat_without_resetting(observed: dict) -> None:
+def test_reset_conversation_from_claw_switches_and_resets(observed: dict) -> None:
     from_claw = observed["resetFromClaw"]
     assert from_claw == {"switched": "chat", "product": "chat", "state": "chat",
-                         "epochUnchanged": True}
-    assert observed["resetOrdinary"] == {"epoch": 43}
+                         "epochChanged": True, "stateReset": True}
+    assert observed["resetOrdinary"] == {"epoch": 44}
 
 
 def test_attachment_chips_render_locale_keys_and_wire_removal(observed: dict) -> None:
