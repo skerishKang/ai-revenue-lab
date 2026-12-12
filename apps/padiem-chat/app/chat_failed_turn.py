@@ -14,6 +14,7 @@ import logging
 
 from starlette.background import BackgroundTask
 
+from .harness_tool_rules import strip_turn_status_footer
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
 from .history_text import _bounded_text, _now_iso
@@ -166,6 +167,24 @@ def continuation_capable(store) -> bool:
     """
     append = getattr(store, "append_exchange", None) if store is not None else None
     return append is not None and _accepts_assistant_partial(append)
+
+
+def continuation_turn(messages: object) -> tuple[str, str] | None:
+    """이어 받기 가능한 마지막 질문과 부분 답을 돌려준다."""
+    if not isinstance(messages, list) or len(messages) < 2:
+        return None
+    previous, last = messages[-2:]
+    if (
+        not isinstance(last, dict) or not isinstance(previous, dict)
+        or last.get("role") != "assistant" or last.get("status") != "partial"
+        or previous.get("role") != "user"
+    ):
+        return None
+    question = str(previous.get("content") or "")
+    partial_text = strip_turn_status_footer(str(last.get("content") or ""))
+    if not question.strip() or not partial_text.strip():
+        return None
+    return question, partial_text
 
 
 def continuation_tail(text: object) -> str:
@@ -446,12 +465,13 @@ def annotate_failed_messages(conversation: dict, *, continuable: bool = False) -
     messages = conversation.get("messages")
     if not isinstance(messages, list):
         return conversation
-    for message in messages:
+    eligible = continuable and continuation_turn(messages) is not None
+    for index, message in enumerate(messages):
         if not isinstance(message, dict) or message.get("role") != "assistant":
             continue
         if message.get("status") == "partial":
             message["partial"] = True
-            if continuable:
+            if eligible and index == len(messages) - 1:
                 message["continuable"] = True
             continue
         category = _CATEGORIES.get(message.get("content"))

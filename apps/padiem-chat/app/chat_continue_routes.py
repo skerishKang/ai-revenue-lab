@@ -22,6 +22,7 @@ from .chat_failed_turn import (
     TurnSaveGuard,
     continuation_capable,
     continuation_tail,
+    continuation_turn,
 )
 from .chat_routes import (
     _api_chat_stream_response,
@@ -88,19 +89,10 @@ async def api_chat_continue(request: Request):
     if conversation is None:
         return _conversation_not_found()
     messages = conversation.get("messages") or []
-    if len(messages) < 2:
+    turn = continuation_turn(messages)
+    if turn is None:
         return _continuation_unavailable()
-    last, previous = messages[-1], messages[-2]
-    if (
-        not isinstance(last, dict) or not isinstance(previous, dict)
-        or last.get("role") != "assistant" or last.get("status") != "partial"
-        or previous.get("role") != "user"
-    ):
-        return _continuation_unavailable()
-    question = str(previous.get("content") or "")
-    partial_text = strip_turn_status_footer(str(last.get("content") or ""))
-    if not question.strip() or not partial_text.strip():
-        return _continuation_unavailable()
+    question, partial_text = turn
     stored_project = conversation.get("project_id")
     project_id = stored_project if isinstance(stored_project, str) and stored_project else None
 

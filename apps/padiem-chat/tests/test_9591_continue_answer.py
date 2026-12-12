@@ -197,8 +197,13 @@ async def test_continue_unavailable_when_store_cannot_mark_partial():
         transport=httpx.ASGITransport(app=app), base_url="http://test",
     ) as http:
         response = await http.post("/api/chat/continue", json={"conversation_id": cid})
+        detail = await http.get(f"/api/conversations/{cid}")
 
     assert response.status_code == 409
+    assert detail.status_code == 200
+    assert detail.json()["conversation"]["messages"][-1] == {
+        "role": "assistant", "content": PARTIAL, "status": "partial", "partial": True,
+    }
     assert client.calls == []
     assert _rows(db) == [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
 
@@ -217,6 +222,19 @@ def test_continuable_flag_follows_store_capability():
         {"role": "assistant", "content": PARTIAL, "status": "partial"},
     ]})
     assert "continuable" not in plain["messages"][1]
+
+
+@pytest.mark.parametrize("messages", [
+    [{"role": "user", "content": Q1}, {"role": "assistant", "content": PARTIAL, "status": "partial"},
+     {"role": "user", "content": "다음 질문"}],
+    [{"role": "assistant", "content": "이전 답"}, {"role": "assistant", "content": PARTIAL, "status": "partial"}],
+    [{"role": "user", "content": " "}, {"role": "assistant", "content": PARTIAL, "status": "partial"}],
+    [{"role": "user", "content": Q1}, {"role": "assistant", "content": " ", "status": "partial"}],
+])
+def test_continuable_requires_last_partial_after_nonempty_question(messages):
+    annotated = annotate_failed_messages({"messages": messages}, continuable=True)
+    partials = [m for m in annotated["messages"] if m.get("status") == "partial"]
+    assert partials and all(m["partial"] is True and "continuable" not in m for m in partials)
 
 
 def test_routing_continuation_bounds():
