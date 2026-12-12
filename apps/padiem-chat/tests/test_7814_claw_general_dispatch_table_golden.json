@@ -332,7 +332,8 @@
             "answer": "P01 결과",
             "authorized_workspace_id": null,
             "first_turn_grant": "grant_fixture",
-            "staged_conversation_id": null
+            "staged_conversation_id": null,
+            "sources": []
           }
         ]
       ]
@@ -417,7 +418,8 @@
             "answer": "P01 결과",
             "authorized_workspace_id": null,
             "first_turn_grant": "grant_fixture",
-            "staged_conversation_id": null
+            "staged_conversation_id": null,
+            "sources": []
           }
         ]
       ]
@@ -507,7 +509,8 @@
             "answer": "P01 결과",
             "authorized_workspace_id": null,
             "first_turn_grant": "grant_fixture",
-            "staged_conversation_id": "conv_staged_fixture"
+            "staged_conversation_id": "conv_staged_fixture",
+            "sources": []
           }
         ]
       ]

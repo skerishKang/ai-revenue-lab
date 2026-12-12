@@ -11,10 +11,10 @@ import hashlib
 import json
 from typing import Any
 
-MAX_ASSISTANT_SOURCES = 10
-MAX_ASSISTANT_SOURCE_URL_CHARS = 2048
-MAX_ASSISTANT_SOURCE_TITLE_CHARS = 200
-MAX_ASSISTANT_SOURCE_RETRIEVED_CHARS = 64
+MAX_ASSISTANT_SOURCES = 10  # tier-limit-keep: 3 저장 출처 표시 개수(받는 쪽 한계)
+MAX_ASSISTANT_SOURCE_URL_CHARS = 2048  # tier-limit-keep: 3 저장 출처 주소 길이(받는 쪽 한계)
+MAX_ASSISTANT_SOURCE_TITLE_CHARS = 200  # tier-limit-keep: 3 저장 출처 제목 길이(받는 쪽 한계)
+MAX_ASSISTANT_SOURCE_RETRIEVED_CHARS = 64  # tier-limit-keep: 3 저장 출처 시각 길이(받는 쪽 한계)
 
 
 def normalize_assistant_sources(raw: object) -> list[dict[str, str]] | None:
@@ -66,4 +66,4 @@ def sources_column_missing(exc: BaseException) -> bool:
 
 def conversation_log_ref(conversation_id: object) -> str:
     """로그용 대화 참조: 원본 id 대신 짧은 해시만 남긴다."""
-    return hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:12]  # tier-limit-keep: 1 로그 참조 해시 앞부분(원본 대화 id 비공개)
