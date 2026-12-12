@@ -117,3 +117,6 @@ def register_ops_alert_routes(routes: list) -> None:
               methods=['POST']),
         Route('/api/ops/notify-event', ops_notify_event, methods=['POST']),
     ])
+    # #2592: 러브트리 전용 등급 읽기. 운영 알림과 같은 등록 자리에 붙인다.
+    from .member_tier_read_routes import register_member_tier_read_routes
+    register_member_tier_read_routes(routes)

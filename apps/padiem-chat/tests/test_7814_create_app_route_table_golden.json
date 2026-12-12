@@ -172,6 +172,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/ops/member-tier",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "member_tier_read"
+ },
+ {
+  "type": "Route",
   "path": "/api/ops/pc/self-heal",
   "methods": [
    "POST"
