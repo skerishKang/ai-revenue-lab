@@ -644,16 +644,17 @@
     // orchestration attempt and the direct-stream fallback carry it alike.
     // The declared copy is the wire payload only: the pause handler keeps
     // the caller's original object, passed along as the requestPayload.
-    const declaredPayload = withCardCapability(payload);
-    const wire = withDeviceSelection(declaredPayload);
+    const requestPayload = payload;
+    payload = withCardCapability(payload);
+    const wire = withDeviceSelection(payload);
     // The server-owned opt-in defaults off; the legacy custom path stays exact.
-    const byokViaB14 = declaredPayload && declaredPayload.custom && window.PadiemCustomSelection?.viaEngine?.() === true;
-    const orchestrationPayload = byokViaB14 ? wire : declaredPayload;
-    const orchestrated = declaredPayload && declaredPayload.custom && !byokViaB14
+    const byokViaB14 = payload && payload.custom && window.PadiemCustomSelection?.viaEngine?.() === true;
+    const orchestrationPayload = byokViaB14 ? wire : payload;
+    const orchestrated = payload && payload.custom && !byokViaB14
       ? null
       : orchestrationStreamingEnabled()
-        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14, payload)
-        : await tryOrchestration(orchestrationPayload, signal, byokViaB14, payload);
+        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14, requestPayload)
+        : await tryOrchestration(orchestrationPayload, signal, byokViaB14, requestPayload);
     if (orchestrated) return orchestrated;
 
     const response = await fetch("/api/chat/stream", {
@@ -672,7 +673,7 @@
       }
       throw error;
     }
-    orchestrationRequests.set(response, payload);
+    orchestrationRequests.set(response, requestPayload);
     return response;
   }
 
