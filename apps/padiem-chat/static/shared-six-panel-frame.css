@@ -125,11 +125,14 @@ html[data-theme="padiem-glass"] body .app-shell {
   }
   /* Keep the composer physically inside the frame at both first prompt and
      subsequent turns; let Claw's own model selector set its internal height. */
-  html[data-theme="padiem-glass"] body .app-shell:is(
+  html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed):is(
     [data-state="home"], [data-state="chat"], [data-state="claw"]
   ) .composer-wrap {
-    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left));
-    width: var(--padiem-six-panel-width);
+    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
+    width: calc(var(--padiem-six-panel-width) - (2 * var(--padiem-six-panel-input-inset)));
+    /* 대표 결정(12-13): 입력창은 카드 가장자리에 붙는다. 안쪽 여백 변수는
+       프레임 토큰 하나가 권한이고, 입력창만 이 자리에서 0으로 둔다. */
+    --padiem-six-panel-input-inset: 0px;
     transform: none;
   }
   /* #5661: past 1920px the frame lane recenters (the margin in the 1921px block
@@ -143,6 +146,7 @@ html[data-theme="padiem-glass"] body .app-shell {
       left: calc(
         (100vw - var(--workspace-rail, 252px) - clamp(360px, 32vw, 560px) - var(--padiem-six-panel-width)) / 2
         + var(--workspace-rail, 252px)
+        + var(--padiem-six-panel-input-inset)
       );
     }
   }
@@ -160,6 +164,13 @@ html[data-theme="padiem-glass"] body .app-shell {
   html[data-theme="padiem-glass"] body .app-shell[data-state="chat"].chat-wide-view {
     --padiem-six-panel-left: 24px;
     --padiem-six-panel-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
+  }
+  /* 접힌 유리 입력창도 카드 왼쪽 가장자리에 붙는다(폭은 위 접힘 규칙). */
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed .composer-wrap {
+    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left));
+    width: calc(var(--padiem-six-panel-width) - (2 * var(--padiem-six-panel-input-inset)));
+    --padiem-six-panel-input-inset: 0px;
+    transform: none;
   }
 }
 /* Reserve the scrollbar track before the async project/history rows arrive.
@@ -227,7 +238,8 @@ html[data-theme="padiem-glass"] body .sidebar .history-delete:is(:hover, :focus-
     min-height: 0;
     display: block;
   }
-  html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] #composerForm > .composer-actions {
+  html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] #composerForm > .composer-actions,
+  html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > .composer-actions {
     margin-top: 0;
   }
 }
@@ -483,9 +495,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .mode-present
     box-sizing: border-box;
     display: block;
     min-height: 0;
-  }
-  html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > .composer-actions {
-    margin-top: 0;
   }
   html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > #messageInput {
     flex: initial;

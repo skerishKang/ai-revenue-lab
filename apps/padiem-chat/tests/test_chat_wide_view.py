@@ -202,6 +202,10 @@ def test_wide_view_widens_card_and_composer_together(browser, site, theme, width
     context, page = _open(browser, site, theme, width, collapsed)
     before = page.evaluate(MEASURE_JS)
     page.click("#chatWideToggle")
+    page.wait_for_function(
+        "document.querySelector('.app-shell').classList.contains('chat-wide-view')",
+        timeout=10000,
+    )
     page.wait_for_timeout(600)
     data = page.evaluate(MEASURE_JS)
     context.close()

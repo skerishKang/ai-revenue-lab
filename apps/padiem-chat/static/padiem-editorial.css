@@ -365,9 +365,9 @@
    the answer body as the "the answer is not written yet" marker that the
    sources and export flows read, but an empty marker draws nothing, so the
    user does not see the same waiting state twice. */
-.app-shell:is([data-state="chat"],[data-state="claw"]) .typing:empty,
 /* 전체로 보기 단추는 대화 화면에서만 보인다. */
-.app-shell:not([data-state="chat"]) .chat-wide-toggle {
+.app-shell:not([data-state="chat"]) .chat-wide-toggle,
+.app-shell:is([data-state="chat"],[data-state="claw"]) .typing:empty {
   display: none;
 }
 .app-shell:is([data-state="chat"],[data-state="claw"]) .typing {
