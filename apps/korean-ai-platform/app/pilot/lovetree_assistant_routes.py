@@ -24,6 +24,7 @@ from .lovetree_assistant_runtime import (
     D1LovetreeStore,
     FormalFreeLovetreeClient,
     daily_limit_setting,
+    lovetree_web_search,
 )
 
 LOVETREE_ASSISTANT_PATH = "/v1/tasks/lovetree_assistant"
@@ -118,6 +119,7 @@ def _service(request: Request) -> LovetreeAssistantService:
                 rank_source=model_client,
                 json_complete=json_client.complete,
                 json_rank_source=json_client,
+                find_search=lovetree_web_search(),
             ),
             ledger,
             daily_limit=daily_limit_setting(),
@@ -134,9 +136,16 @@ async def lovetree_assistant(request: Request):
     presented = request.headers.get(LOVETREE_APP_KEY_HEADER, "")
     if app_id != "lovetree" or not hmac.compare_digest(presented, secret):
         return _error("lovetree_app_unauthorized", "앱 인증이 필요합니다.", 401)
+    parsed_body: Any = None
     try:
-        body = validate_lovetree_input(await _read_json(request))
+        parsed_body = await _read_json(request)
+        body = validate_lovetree_input(parsed_body)
     except LovetreeRequestError as exc:
+        if isinstance(parsed_body, dict) and parsed_body.get("mode") == "find":
+            return JSONResponse(
+                {"ok": False, "error": "find_invalid_request"},
+                status_code=400, headers=_JSON_HEADERS,
+            )
         if exc.field is not None:
             return JSONResponse(
                 {"error": {
