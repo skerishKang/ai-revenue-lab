@@ -80,7 +80,7 @@ TAGLINE_INK = "--standalone-tagline-text"
 HEADER_THEME = "padiem-home"
 TAGLINE_SELECTOR = ".standalone-view-tagline"
 KICKER_SELECTOR = (
-    '.app-shell:is([data-state="meeting"],[data-state="connectors"],'
+    '.app-shell:is([data-state="meeting"],'
     '[data-state="calendar"],[data-state="util"],[data-state="settings"]) '
     ":is(.standalone-view-kicker,.library-kicker)"
 )
@@ -288,12 +288,13 @@ PROJECT_FILES_TARGETS = (
     (".project-files-note", TEXT_AA),
 )
 CONNECTORS_HEADER_TARGETS = (
-    ("#connectorsView .standalone-view-kicker", TEXT_AA),
     ("#connectorsView .standalone-view-tagline", TEXT_AA),
 )
-#: 같은 kicker 규칙을 쓰는 다른 독립 화면(내비 단추 id, kicker).
+#: 공통 틀 kicker를 쓰는 독립 화면(nav button id, kicker).
+#: 커넥터는 기존 검사와 같은 다섯 테마, 다른 화면은 고친 홈 테마에서 잰다.
 OTHER_HEADER_PAGES = (
     ("automationNavButton", "#automationView .tool-kicker"),
+    ("connectorsNavButton", "#connectorsView .tool-kicker"),
     ("calendarNavButton", "#calendarView .tool-kicker"),
     ("filesNavButton", "#libraryView .tool-kicker"),
 )
@@ -410,22 +411,24 @@ def test_painted_contrast_matrix(site):
                     limits = dict(CONNECTORS_HEADER_TARGETS)
                     _observe(observations, theme, width, _painted_contrast(page, tuple(limits)), limits)
 
-                    # 2) 같은 kicker 규칙을 쓰는 다른 독립 화면 — 고친 테마에서만.
-                    if theme == HEADER_THEME:
-                        for nav, kicker in OTHER_HEADER_PAGES:
-                            page.evaluate("(id) => document.getElementById(id).click()", nav)
-                            page.wait_for_timeout(900)
-                            # #9566 PR3·PR4·PR5: the frame hides tool kickers
-                            # on narrow screens; painted contrast applies
-                            # where shown.
-                            if kicker.endswith(".tool-kicker") and width <= 920:
-                                hidden = page.evaluate(
-                                    "(sel) => getComputedStyle(document.querySelector(sel))"
-                                    ".display === 'none'", kicker)
-                                assert hidden, "frame hides the narrow kicker"
-                                continue
-                            _observe(observations, theme, width,
-                                     _painted_contrast(page, (kicker,)), {kicker: TEXT_AA})
+                    # 2) 공통 틀 kicker. 커넥터는 기존처럼 다섯 테마에서,
+                    # 다른 화면은 고친 홈 테마에서 같은 TEXT_AA로 잰다.
+                    for nav, kicker in OTHER_HEADER_PAGES:
+                        if nav != "connectorsNavButton" and theme != HEADER_THEME:
+                            continue
+                        page.evaluate("(id) => document.getElementById(id).click()", nav)
+                        page.wait_for_timeout(900)
+                        # #9566 PR3·PR4·PR5·PR6: the frame hides tool kickers
+                        # on narrow screens; painted contrast applies
+                        # where shown.
+                        if kicker.endswith(".tool-kicker") and width <= 920:
+                            hidden = page.evaluate(
+                                "(sel) => getComputedStyle(document.querySelector(sel))"
+                                ".display === 'none'", kicker)
+                            assert hidden, "frame hides the narrow kicker"
+                            continue
+                        _observe(observations, theme, width,
+                                 _painted_contrast(page, (kicker,)), {kicker: TEXT_AA})
 
                     # 3) 프로젝트 창(새 프로젝트 상태), 그다음 저장 실패 문구.
                     assert page.evaluate(OPEN_PROJECT_DIALOG) is True
