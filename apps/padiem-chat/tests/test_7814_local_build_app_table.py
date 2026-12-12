@@ -79,7 +79,7 @@ def _app_surface(app: object) -> dict:
 def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
-    assert len(golden["routes"]) == 362  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #2592 등급 읽기 route
+    assert len(golden["routes"]) == 363  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route
     assert len(golden["state"]) == 152
 
 
@@ -250,7 +250,7 @@ def _binding_kinds(app: object) -> dict:
 
 def test_bindings_golden_is_the_pre_refactor_table():
     golden = bindings_golden()
-    assert len(golden["routes"]) == 362  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #2592 등급 읽기 route
+    assert len(golden["routes"]) == 363  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route
     assert set(golden["bindings"]) == {"base", *BINDING_TOGGLES}
     assert set(golden["states"]) == {"base", *BINDING_TOGGLES}
     # The voice lane is the only pair that changes the app.state NAME list.

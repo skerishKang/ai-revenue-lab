@@ -724,6 +724,13 @@
     ]
    ],
    [
+    "/api/admin/metrics",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/api/admin/session",
     [
      "GET",
@@ -3448,6 +3455,13 @@
     "/api/admin/model-admin/provider-register",
     [
      "POST"
+    ]
+   ],
+   [
+    "/api/admin/metrics",
+    [
+     "GET",
+     "HEAD"
     ]
    ],
    [

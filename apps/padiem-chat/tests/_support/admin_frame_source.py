@@ -18,6 +18,10 @@ def credential_slots_html() -> str:
     return (STATIC / "credential-slots.html").read_text(encoding="utf-8")
 
 
+def admin_metrics_html() -> str:
+    return (STATIC / "admin-metrics.html").read_text(encoding="utf-8")
+
+
 def admin_frame_css() -> str:
     return (STATIC / "admin-frame.css").read_text(encoding="utf-8")
 

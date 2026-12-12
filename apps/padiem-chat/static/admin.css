@@ -85,4 +85,4 @@
 html[data-theme="dark"] .ops-panel{--ops-panel-bg:#1a232d;--ops-text:#edf4fa;--ops-muted:#b4c2d0;--ops-line:#405365;--ops-field:#222d38}
 html[data-theme="cinematic"] .ops-panel{--ops-panel-bg:rgba(10,14,22,.72);--ops-text:#f7f8fa;--ops-muted:rgba(255,255,255,.68);--ops-line:rgba(255,255,255,.14);--ops-field:rgba(22,30,40,.6)}
 html[data-theme="padiem-home"] .ops-panel{--ops-panel-bg:rgba(255,255,255,.72);--ops-text:#1a2230;--ops-muted:#5a6578;--ops-line:rgba(26,34,48,.12);--ops-field:rgba(255,255,255,.8)}
-html[data-theme="padiem-glass"] .ops-panel{--ops-panel-bg:rgba(235,239,242,.46);--ops-text:#17202a;--ops-muted:#53606c;--ops-line:rgba(255,255,255,.38);--ops-field:rgba(244,248,250,.5)}
+html[data-theme="padiem-glass"] .ops-panel{--ops-panel-bg:rgba(235,239,242,.46);--ops-text:#17202a;--ops-muted:#46525f;--ops-line:rgba(255,255,255,.38);--ops-field:rgba(244,248,250,.5)}

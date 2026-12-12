@@ -1,7 +1,7 @@
 """#9555 PR1 — 관리자 공통 틀 계약.
 
-1. 세 화면(admin·admin-models·credential-slots)이 같은 왼쪽 메뉴를 쓴다.
-   모델 관리로 가도 메뉴가 바뀌지 않는다.
+1. 네 화면(admin·admin-models·credential-slots·admin-metrics)이 같은 왼쪽
+   메뉴를 쓴다. 모델 관리로 가도 메뉴가 바뀌지 않는다.
 2. 회색 머리띠(.header)와 제목 오른쪽 서비스 홈 단추가 없고, 새로고침은
    44×44 아이콘이다.
 3. 각 페이지 제목(data-frame-title)이 그 페이지 이름이다.
@@ -18,12 +18,13 @@ from _support.admin_frame_source import (
     admin_frame_css,
     admin_html,
     admin_js,
+    admin_metrics_html,
     admin_models_html,
     admin_pages_js,
     credential_slots_html,
 )
 
-NAV_LABELS = ("개요", "운영센터", "알림 채널", "PC", "감사 기록", "모델 관리", "키 슬롯 상태")
+NAV_LABELS = ("개요", "운영센터", "알림 채널", "PC", "감사 기록", "모델 관리", "키 슬롯 상태", "지표")
 
 
 def _nav_labels(html: str) -> tuple[str, ...]:
@@ -31,9 +32,10 @@ def _nav_labels(html: str) -> tuple[str, ...]:
     return tuple(re.findall(r"<span>([^<]+)</span>", nav))
 
 
-def test_all_three_admin_pages_share_one_left_menu():
+def test_all_admin_pages_share_one_left_menu():
     for label, html in (("hub", admin_html()), ("models", admin_models_html()),
-                        ("slots", credential_slots_html())):
+                        ("slots", credential_slots_html()),
+                        ("metrics", admin_metrics_html())):
         assert _nav_labels(html) == NAV_LABELS, label
         assert 'class="nav-group-title">관리자 화면<' in html, label
         assert 'class="nav-group-title">모델·키<' in html, label
@@ -119,7 +121,7 @@ PRODUCT_PAGES = {
 }
 PRODUCT_NAV_HREFS = (
     "/admin#overview", "/admin#ops", "/admin#alerts", "/admin#pc", "/admin#audit",
-    "/admin-models", "/credential-slots.html",
+    "/admin-models", "/credential-slots.html", "/admin-metrics.html",
 )
 
 
