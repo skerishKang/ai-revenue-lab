@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .central_model_control_routes import _central_admin
+from .d1_rows import rows_from_result
 from .feature_usage import kst_day
 
 _NO_STORE = {
@@ -65,10 +66,10 @@ def _parse_days(request: Request) -> int | None:
 
 
 def _rows(result: Any) -> list[dict[str, Any]]:
-    rows = getattr(result, "results", None)
-    if rows is None:
-        return []
-    return [dict(row) for row in rows]
+    # 운영 호스트의 로컬 SQLite 컴포저는 run() 결과를 딕트로 돌려주고
+    # 클라우드 D1은 객체로 돌려준다. 두 모양을 모두 공용 정규화로 읽어야
+    # 호스트에서 쿼리 결과가 빈 목록으로 떨어지지 않는다.
+    return [dict(row) for row in rows_from_result(result)]
 
 
 def _as_int(value: Any) -> int:
@@ -107,6 +108,13 @@ async def admin_metrics(request: Request) -> JSONResponse:
         "SELECT date(created_at, '+9 hours') AS d, COUNT(*) AS c FROM users "
         "WHERE created_at IS NOT NULL GROUP BY d"
     ).bind().run())
+    # 누적 가입자는 화면 구간이 아니라 회원 표 전체에서 센다. 구간 밖 가입
+    # 날짜의 행이 빠지거나 가입 시각이 없는 행이 있어도 마지막 날의 누적은
+    # 실제 회원 수와 맞아야 한다.
+    member_total_row = await db.prepare(
+        "SELECT COUNT(*) AS n FROM users"
+    ).bind().first()
+    member_total = _as_int(member_total_row.get("n")) if member_total_row else 0
     feature_rows = _rows(await db.prepare(
         "SELECT day, feature, count FROM feature_usage_daily WHERE day >= ?"
     ).bind(start_day).run())
@@ -134,8 +142,11 @@ async def admin_metrics(request: Request) -> JSONResponse:
     def _available(name: str, day: str, first: str | None) -> bool:
         return first is not None and day >= first
 
-    # 가입은 카운터 시작보다 앞선 날도 실제 가입 수를 센다.
+    # 가입은 카운터 시작보다 앞선 날도 실제 가입 수를 센다. 마지막 날의
+    # 누적은 회원 표 전체 수와 같아야 하므로 구간 밖 행으로 맞춰 둔다.
+    known_signups = sum(signup_by_day.values())
     total = sum(c for d, c in signup_by_day.items() if d < start_day)
+    total += max(0, member_total - known_signups)
     entries: list[dict[str, Any]] = []
     for day in days:
         new_signups = signup_by_day.get(day, 0)
