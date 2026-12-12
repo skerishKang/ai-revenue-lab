@@ -2,8 +2,9 @@
 
 화면 쪽만 확인한다. 고정 예시 JSON(fixtures/a2ui_mail_card.json)이 칸으로 그려지는지,
 허용 목록 밖 구성요소는 그리지 않는지, HTML·스크립트가 글자로만 보이는지,
-기본 꺼짐 플래그(?a2ui=on) 없이는 지금 화면이 그대로인지를 본다.
-2단계에서는 같은 화면에서, 표시(?a2ui=on)가 요청에 실리는지와
+기본 켬이라 주소에 a2ui 항목이 없어도 카드가 그려지고 ?a2ui=off면 지금 화면이
+그대로인지를 본다.
+2단계에서는 같은 화면에서, 표시(기본 켬, ?a2ui=on도 같은 값)가 요청에 실리는지와
 '메일로 보내기' 단추만 mailto 링크가 되는지도 본다(모델은 부르지 않는다).
 """
 from __future__ import annotations
@@ -118,6 +119,16 @@ def base():
         threading.Thread(target=web.serve_forever, daemon=True).start()
         yield f"http://127.0.0.1:{web.server_address[1]}"
         web.shutdown()
+
+
+# 여는(_open·_chat) 쪽은 시험이 끝나면 문맥을 닫지 않는다. 모듈 공용 브라우저에
+# 문맥이 쌓이면 뒤 시험의 요소 캡처가 몇 초씩 늦어지고 제한을 넘길 수 있어,
+# 시험마다 문맥을 닫아 새 상태로 시작하게 한다.
+@pytest.fixture(autouse=True)
+def _close_contexts_after_each_test(browser):
+    yield
+    for context in list(browser.contexts):
+        context.close()
 
 
 @pytest.fixture(scope="module")
@@ -529,7 +540,7 @@ def _fence(payload) -> str:
     return f"메일 초안입니다.\n\n```a2ui\n{body}\n```\n\n고칠 곳이 있으면 말씀해 주세요."
 
 
-def _chat(browser, base, answer, flag, width=1440, height=950, theme=None, sent=None):
+def _chat(browser, base, answer, flag=None, width=1440, height=950, theme=None, sent=None, question="메일 초안을 써 줘"):
     context = browser.new_context(viewport={"width": width, "height": height})
     context.set_default_timeout(WAIT_MS)
 
@@ -557,11 +568,13 @@ def _chat(browser, base, answer, flag, width=1440, height=950, theme=None, sent=
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
-    query = [item for item in ("a2ui=on" if flag else "", f"theme={theme}" if theme else "") if item]
+    # flag: True → ?a2ui=on, False → ?a2ui=off, None → 주소에 a2ui 항목 없음(기본값).
+    a2ui_item = "a2ui=on" if flag is True else "a2ui=off" if flag is False else ""
+    query = [item for item in (a2ui_item, f"theme={theme}" if theme else "") if item]
     page.goto(f"{base}/" + (f"?{'&'.join(query)}" if query else ""))
     page.wait_for_selector("#messageInput")
     page.wait_for_timeout(1200)
-    page.locator("#messageInput").fill("메일 초안을 써 줘")
+    page.locator("#messageInput").fill(question)
     page.locator("#sendButton").click()
     page.wait_for_selector('.assistant-message[data-rich-response="true"]')
     page.errors = errors
@@ -569,7 +582,7 @@ def _chat(browser, base, answer, flag, width=1440, height=950, theme=None, sent=
 
 
 @requires_browser
-def test_without_the_flag_the_answer_keeps_its_code_block(browser, base):
+def test_with_a2ui_off_the_answer_keeps_its_code_block(browser, base):
     page = _chat(browser, base, _fence(sample()), flag=False)
     assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
     assert page.locator(".a2ui-surface").count() == 0
@@ -613,7 +626,7 @@ def test_with_the_flag_the_screen_declares_cards_and_the_mail_button_links(brows
 
 
 @requires_browser
-def test_without_the_flag_the_screen_declares_no_cards(browser, base):
+def test_with_a2ui_off_the_screen_declares_no_cards(browser, base):
     sent: list[dict] = []
     page = _chat(browser, base, _fence(mail_sample()), flag=False, sent=sent)
     assert sent
@@ -631,6 +644,67 @@ def test_without_the_flag_the_screen_declares_no_cards(browser, base):
 ], ids=["broken_json", "only_unsupported", "partly_unsupported"])
 def test_with_the_flag_a_card_that_cannot_be_drawn_whole_keeps_the_code_block(browser, base, payload):
     page = _chat(browser, base, _fence(payload), flag=True)
+    assert page.locator(".a2ui-surface").count() == 0
+    assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
+    assert page.errors == []
+
+
+# ---- 기본 켬(#9655 기본값 변경): 주소에 a2ui 항목이 없어도 카드가 그려진다 --------
+
+
+@requires_browser
+@pytest.mark.parametrize("width", [1440, 390])
+def test_without_any_a2ui_param_the_screen_declares_cards_and_draws_the_card(browser, base, width):
+    sent: list[dict] = []
+    page = _chat(browser, base, _fence(mail_sample()), flag=None, width=width, sent=sent)
+    assert sent and sent[-1].get("a2ui_cards") is True
+    card = page.locator(".assistant-content .rich-response .a2ui-surface")
+    assert card.count() == 1
+    assert page.locator('.assistant-content code[data-language="a2ui"]').count() == 0
+    mail = sample()[0]["createSurface"]["dataModel"]["mail"]
+    anchor = card.locator("a.a2ui-button")
+    assert anchor.count() == 1
+    assert anchor.inner_text() == "메일로 보내기"
+    assert anchor.get_attribute("href") == expected_mailto("", mail["subject"], mail["body"])
+    box = card.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= width
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_without_any_a2ui_param_the_card_is_drawn_in_each_theme(browser, base, theme):
+    page = _chat(browser, base, _fence(mail_sample()), flag=None, theme=theme)
+    card = page.locator(".assistant-content .rich-response .a2ui-surface")
+    assert card.count() == 1
+    mail = sample()[0]["createSurface"]["dataModel"]["mail"]
+    for value in (mail["to"], mail["subject"]):
+        assert value in card.inner_text()
+    assert page.errors == []
+
+
+@requires_browser
+def test_without_any_a2ui_param_a_non_mail_answer_stays_plain(browser, base):
+    # 선언은 능력 표시일 뿐이다. 메일이 아닌 질문의 답에는 a2ui 블록이 없으므로
+    # (안내문도 그렇게 지시한다) 화면은 평소 글 그대로다.
+    sent: list[dict] = []
+    answer = "중력은 질량이 있는 물체끼리 서로 끌어당기는 힘입니다."
+    page = _chat(browser, base, answer, flag=None, sent=sent, question="중력의 원리를 쉽게 설명해 줘")
+    assert sent and sent[-1].get("a2ui_cards") is True
+    assert page.locator(".a2ui-surface").count() == 0
+    assert page.locator('.assistant-content code[data-language="a2ui"]').count() == 0
+    assert answer in page.locator(".assistant-content .rich-response").inner_text()
+    assert page.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("payload", [
+    "{ 이건 JSON이 아니다",
+    surface([{"id": "root", "component": "Image", "url": "x"}]),
+], ids=["broken_json", "only_unsupported"])
+def test_without_any_a2ui_param_a_broken_card_keeps_the_plain_code_block(browser, base, payload):
+    page = _chat(browser, base, _fence(payload), flag=None)
     assert page.locator(".a2ui-surface").count() == 0
     assert page.locator('.assistant-content .rich-code-block code[data-language="a2ui"]').count() == 1
     assert page.errors == []
@@ -684,10 +758,24 @@ def _ratio(page, scratch, selector):
     return _contrast(ink, floor)
 
 
+# _chat은 풍부한 응답 표식이 붙으면 돌아오지만, 메시지 등장 애니메이션은 그 뒤에도
+# 잠깐 계속된다. 캡처의 안정 대기가 그 움직임을 기다리게 두는 대신, 카드가 그려지고
+# 폰트가 실리고 해당 메시지 안의 애니메이션이 멈춘 뒤에 재는 것이 실제 화면 준비
+# 신호에 맞는다. 범위는 해당 메시지로만 한정한다(화면 다른 곳의 무한 애니메이션은
+# 측정과 무관하다).
+READY = """() => {
+  const article = document.querySelector('.assistant-message[data-rich-response="true"]');
+  if (!article || !article.querySelector('.assistant-content .rich-response .a2ui-surface')) return false;
+  if (document.fonts.status !== 'loaded') return false;
+  return article.getAnimations({ subtree: true }).every((item) => item.playState !== 'running');
+}"""
+
+
 @requires_browser
 @pytest.mark.parametrize("theme", ["padiem-glass", "light", "dark", "cinematic", "padiem-home"])
 def test_labels_values_and_button_text_are_readable_in_every_theme(browser, base, theme):
     page = _chat(browser, base, _fence(sample()), flag=True, theme=theme)
+    page.wait_for_function(READY)
     scratch = page.context.new_page()
     ratios = {
         "caption": _ratio(page, scratch, ".a2ui-text--caption"),

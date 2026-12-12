@@ -358,15 +358,15 @@
       : wire;
   }
 
-  // #9655 stage 2: while the address carries ?a2ui=on (the same switch that
-  // lets this screen draw a2ui cards), declare card capability on the
-  // request so the server may add the mail-card guide to its context.
-  // Off: the payload object travels untouched, exactly as before.
+  // #9655 stage 2: cards are on by default (the same switch that lets this
+  // screen draw a2ui cards); ?a2ui=off declares nothing. While on, declare
+  // card capability on the request so the server may add the mail-card
+  // guide to its context. Off: the payload travels untouched, as before.
   function cardCapabilityEnabled() {
     try {
-      return new URLSearchParams(window.location.search).get("a2ui") === "on";
+      return new URLSearchParams(window.location.search).get("a2ui") !== "off";
     } catch (_) {
-      return false;
+      return true;
     }
   }
 
@@ -438,7 +438,7 @@
     }
   }
 
-  async function postOrchestration(path, payload, signal) {
+  async function postOrchestration(path, payload, signal, requestPayload) {
     const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
@@ -448,7 +448,7 @@
     // 401·503은 로그인이나 가용성이 바뀌었다는 신호다. 캐시를 버리고 다음 턴에 다시 묻는다.
     if (response.status === 401 || response.status === 503) invalidateOrchestrationReady();
     if (response.ok && isStreamResponse(response)) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload === undefined ? payload : requestPayload);
       return response;
     }
     const data = await response.json().catch(() => null);
@@ -558,7 +558,7 @@
     }
   }
 
-  async function tryOrchestration(payload, signal, required = false) {
+  async function tryOrchestration(payload, signal, required = false, requestPayload = payload) {
     if (!required && sessionDefinitelyNotOrchestratable()) return null;
     if (!await orchestrationReady(signal)) {
       if (required) throw errorFor({error: {code: "orchestration_unavailable", message: "AI 작업 연결을 현재 사용할 수 없습니다."}});
@@ -566,7 +566,7 @@
     }
     let data;
     try {
-      data = await postOrchestration("/api/orchestration", payload, signal);
+      data = await postOrchestration("/api/orchestration", payload, signal, requestPayload);
     } catch (error) {
       if (error && error.code === "orchestration_not_applicable") return null;
       throw error;
@@ -575,7 +575,7 @@
       return data;
     }
     if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, payload);
+      notifyOrchestrationPause(data.orchestration, requestPayload);
       const paused = new Error("approval paused");
       paused.name = "AbortError";
       throw paused;
@@ -642,6 +642,9 @@
   async function requestStreaming(payload, signal) {
     // #9655 stage 2: declare card capability before both lanes split, so the
     // orchestration attempt and the direct-stream fallback carry it alike.
+    // The declared copy is the wire payload only: the pause handler keeps
+    // the caller's original object, passed along as the requestPayload.
+    const requestPayload = payload;
     payload = withCardCapability(payload);
     const wire = withDeviceSelection(payload);
     // The server-owned opt-in defaults off; the legacy custom path stays exact.
@@ -650,8 +653,8 @@
     const orchestrated = payload && payload.custom && !byokViaB14
       ? null
       : orchestrationStreamingEnabled()
-        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14)
-        : await tryOrchestration(orchestrationPayload, signal, byokViaB14);
+        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14, requestPayload)
+        : await tryOrchestration(orchestrationPayload, signal, byokViaB14, requestPayload);
     if (orchestrated) return orchestrated;
 
     const response = await fetch("/api/chat/stream", {
@@ -670,7 +673,7 @@
       }
       throw error;
     }
-    orchestrationRequests.set(response, wire);
+    orchestrationRequests.set(response, requestPayload);
     return response;
   }
 
@@ -713,12 +716,12 @@
     }
   }
 
-  async function requestOrchestrationStream(payload, signal, required = false) {
+  async function requestOrchestrationStream(payload, signal, required = false, requestPayload = payload) {
     // #6799: the streaming lane owes the guest the same skip tryOrchestration
     // already has - a signed-out session can never be orchestration-ready, so
     // the probe would be one paid round trip before the refusal.
     if (!required && sessionDefinitelyNotOrchestratable()) return null;
-    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, required);
+    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, required, requestPayload);
     if (!await orchestrationReady(signal)) {
       if (required) throw errorFor({ error: { code: "orchestration_unavailable" } });
       return null;
@@ -740,11 +743,11 @@
     // 플래그가 꺼져 있으면 서버는 지금과 같은 JSON을 준다: 호출자는 기존 경로를 쓴다.
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
     if (response.ok && (contentType.includes("application/x-ndjson") || contentType.includes("application/ndjson"))) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload);
       return response;
     }
     if (response.ok && contentType.startsWith("text/event-stream")) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload);
       return response;
     }
     const data = await response.json().catch(() => null);
@@ -753,7 +756,7 @@
       throw errorFor(data, streamErrorMessage(data), response.status);
     }
     if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, payload);
+      notifyOrchestrationPause(data.orchestration, requestPayload);
       const paused = new Error("approval paused");
       paused.name = "AbortError";
       throw paused;
