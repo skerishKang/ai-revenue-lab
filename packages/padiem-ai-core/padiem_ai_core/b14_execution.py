@@ -372,7 +372,7 @@ class B14ExecutionConfig:
 # #9591: the B14 gateway's per-attempt answer-tail bound. The gateway
 # rejects a longer tail; this client-side contract mirrors that bound so an
 # over-long tail fails here instead of at the gateway.
-MAX_CONTINUATION_CHARS = 4096
+MAX_CONTINUATION_CHARS = 4096  # tier-limit-keep: 3 받는 쪽 한계 — 게이트웨이가 받는 이어 쓰기 꼬리 상한(회원 등급 한도 아님)
 
 
 @dataclass(frozen=True, slots=True)

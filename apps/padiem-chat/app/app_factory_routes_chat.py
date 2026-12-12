@@ -22,7 +22,8 @@ from .mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
 
 from .mcp_oauth import mcp_oauth_routes
 
-from .chat_routes import api_chat, api_chat_continue, api_chat_stream
+from .chat_routes import api_chat, api_chat_stream
+from .chat_continue_routes import register_chat_continue_routes
 from .conversation_model_options import PATH as CONVERSATION_OPTIONS_PATH, conversation_options_endpoint
 
 from .byok_routes import (
@@ -76,8 +77,6 @@ def register_chat_routes(routes: list) -> None:
             methods=["GET"],
         ),
         Route("/api/chat/stream", api_chat_stream, methods=["POST"]),
-        # #9591 2단계: 끊긴 마지막 턴 이어서 받기.
-        Route("/api/chat/continue", api_chat_continue, methods=["POST"]),
         Route("/api/chat", api_chat, methods=["POST"]),
         Route(CONVERSATION_OPTIONS_PATH, conversation_options_endpoint, methods=["GET", "PUT"]),
         Route("/api/byok/detect", byok_detect, methods=["POST"]),
@@ -116,3 +115,5 @@ def register_chat_routes(routes: list) -> None:
         Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST", "GET", "DELETE", "OPTIONS"]),
         *mcp_oauth_routes(),
     ])
+    # #9591 2단계: 끊긴 마지막 턴 이어서 받기(분리 모듈).
+    register_chat_continue_routes(routes)

@@ -30,6 +30,7 @@ except ImportError:
 
 pytestmark = pytest.mark.skipif(sync_playwright is None, reason="Playwright not installed")
 
+from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
 from app.config import Settings
@@ -90,7 +91,7 @@ class ScriptedProvider:
 
 @pytest.fixture
 def live(monkeypatch):
-    for module in (chat_routes_module, conversation_routes_module):
+    for module in (chat_routes_module, chat_continue_routes_module, conversation_routes_module):
         monkeypatch.setattr(module, "auth_ready", lambda request: True)
         monkeypatch.setattr(module, "current_user_id", lambda request: USER_ID)
     db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)

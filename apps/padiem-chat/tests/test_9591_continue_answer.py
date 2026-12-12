@@ -16,6 +16,7 @@ import pytest
 from padiem_ai_core.b14_execution import B14RouteMetadata, B14RoutingOptions
 from padiem_ai_core.b14_streaming import B14StreamEvent
 
+from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
 from app.chat_failed_turn import annotate_failed_messages, save_partial_exchange
@@ -36,6 +37,8 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 def _signed_in(monkeypatch):
     monkeypatch.setattr(chat_routes_module, "auth_ready", lambda request: True)
     monkeypatch.setattr(chat_routes_module, "current_user_id", lambda request: USER_ID)
+    monkeypatch.setattr(chat_continue_routes_module, "auth_ready", lambda request: True)
+    monkeypatch.setattr(chat_continue_routes_module, "current_user_id", lambda request: USER_ID)
     monkeypatch.setattr(conversation_routes_module, "auth_ready", lambda request: True)
     monkeypatch.setattr(conversation_routes_module, "current_user_id", lambda request: USER_ID)
 

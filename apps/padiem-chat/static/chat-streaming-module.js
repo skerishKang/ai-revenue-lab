@@ -670,7 +670,13 @@
     deps.activeRequestController.abort();
     if (!runId) deps.setNote(deps.uiT("answer-cancelled-note"), "error");
   }
-  async function requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, explicitRetry = false) {
+  async function requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, explicitRetry = false, continuationRequest = null) {
+    // #9591 2단계: 이어 받기는 새 턴이 아니라 이미 보이는 부분 답에 붙인다.
+    // 공개 표면(노출 5함수)은 그대로 두고 내부에서만 갈라진다.
+    if (continuationRequest) {
+      return requestContinuationAnswer(
+        continuationRequest.article, continuationRequest.paragraph, continuationRequest.conversationId);
+    }
     if (deps.inFlight) return false;
     deps.inFlight = true;
     deps.activeRequestCancelReason = null;
@@ -947,7 +953,6 @@
         requestStreamingAnswer,
         cancelActiveStream,
         requestAnswer,
-        requestContinuationAnswer,
       };
     },
   };
