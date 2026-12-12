@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -61,3 +62,8 @@ def parse_stored_sources(value: object) -> list[dict[str, Any]] | None:
 def sources_column_missing(exc: BaseException) -> bool:
     message = str(exc)
     return "no such column" in message and "sources" in message
+
+
+def conversation_log_ref(conversation_id: object) -> str:
+    """로그용 대화 참조: 원본 id 대신 짧은 해시만 남긴다."""
+    return hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:12]

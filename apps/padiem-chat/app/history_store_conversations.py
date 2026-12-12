@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from .chat_failed_turn import FAILED_CONTENTS
@@ -22,11 +23,13 @@ from .history_pinned import _pinned_column_missing
 from .history_project_cursor import decode_project_cursor, encode_project_cursor
 from .history_rows import _changed_rows, _project_from_row
 from .history_search import _normalize_search_query, _search_snippet
-from .history_sources import dump_assistant_sources, parse_stored_sources
+from .history_sources import conversation_log_ref, dump_assistant_sources, parse_stored_sources, sources_column_missing
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
 from .workspace_storage import _safe_identifier
+
+_LOG = logging.getLogger(__name__)
 
 
 class ConversationStore(StoreCore):
@@ -521,7 +524,8 @@ class ConversationStore(StoreCore):
             persisted = True
             # #9824 후속: 출처는 표시용이므로 턴이 이미 들어간 뒤에 따로
             # 찍는다. 칸이 없는 DB(마이그레이션 전)에서는 조용히 빠뜨리고,
-            # 턴 저장 자체는 실패로 만들지 않는다.
+            # 그 밖의 오류도 턴 저장 자체는 실패로 만들지 않되 경고 한 줄을
+            # 남긴다(오류 종류와 대화 해시만 — 출처 주소·본문은 넣지 않는다).
             sources_json = dump_assistant_sources(assistant_sources)
             if sources_json is not None:
                 try:
@@ -529,8 +533,12 @@ class ConversationStore(StoreCore):
                         "UPDATE messages SET sources=? WHERE id=? AND conversation_id=?",
                         sources_json, answer_msg_id, cid,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if not sources_column_missing(exc):
+                        _LOG.warning(
+                            "assistant sources save skipped error_type=%s conversation=%s",
+                            type(exc).__name__, conversation_log_ref(cid),
+                        )
             await self._run("UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?", now, cid, user_id)
             if project_id is not None:
                 await self._run("UPDATE projects SET updated_at=? WHERE id=? AND user_id=?", now, project_id, user_id)

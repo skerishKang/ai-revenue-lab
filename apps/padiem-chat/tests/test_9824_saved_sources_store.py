@@ -11,11 +11,13 @@
 """
 from __future__ import annotations
 
+import logging
 import sqlite3
 
 import pytest
 
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
+from app.history_sources import conversation_log_ref
 from _support.b66_conversation_isolation import (
     D1Sqlite,
     MIGRATIONS,
@@ -93,15 +95,53 @@ async def test_turn_without_sources_keeps_old_shape():
 
 
 @pytest.mark.asyncio
-async def test_unmigrated_database_still_saves_turn_without_sources():
+async def test_unmigrated_database_still_saves_turn_without_sources(caplog):
     db = database(False)
     s = store(db)
-    cid = await s.append_exchange(
-        OWNER, None, "인구 알려줘", "서울 [1] 부산 [2]", product_scope=PRODUCT_SCOPE_CHAT,
-        assistant_sources=SOURCES,
-    )
+    with caplog.at_level(logging.WARNING, logger="app.history_store_conversations"):
+        cid = await s.append_exchange(
+            OWNER, None, "인구 알려줘", "서울 [1] 부산 [2]", product_scope=PRODUCT_SCOPE_CHAT,
+            assistant_sources=SOURCES,
+        )
     detail = await s.get_conversation(OWNER, cid, product_scope=PRODUCT_SCOPE_CHAT)
     assert detail is not None
     assert detail["messages"][1]["content"] == "서울 [1] 부산 [2]"
     assert all("sources" not in message for message in detail["messages"])
+    # 칸 없음 오류는 조용히 넘긴다: 출처 저장 경고가 없어야 한다.
+    assert not [r for r in caplog.records if "assistant sources save skipped" in r.getMessage()]
+    db.close()
+
+
+@pytest.mark.asyncio
+async def test_sources_update_other_error_warns_once_but_turn_is_saved(caplog):
+    db = database(True)
+    s = store(db)
+    real_run = s._run
+
+    async def failing_run(sql, *values):
+        if sql.startswith("UPDATE messages SET sources="):
+            raise RuntimeError("boom https://example.com/a 서울 본문")
+        return await real_run(sql, *values)
+
+    s._run = failing_run  # type: ignore[method-assign]
+    with caplog.at_level(logging.WARNING, logger="app.history_store_conversations"):
+        cid = await s.append_exchange(
+            OWNER, None, "인구 알려줘", "서울 [1] 부산 [2]", product_scope=PRODUCT_SCOPE_CHAT,
+            assistant_sources=SOURCES,
+        )
+    detail = await s.get_conversation(OWNER, cid, product_scope=PRODUCT_SCOPE_CHAT)
+    assert detail is not None
+    assert detail["messages"][1]["content"] == "서울 [1] 부산 [2]"
+    assert "sources" not in detail["messages"][1]
+    warnings = [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "assistant sources save skipped" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "RuntimeError" in message
+    assert conversation_log_ref(cid) in message
+    assert cid not in message
+    assert "example.com" not in message
+    assert "서울" not in message
     db.close()
