@@ -157,8 +157,6 @@
   /* The fixed chip has to follow position-only layout shifts, including a
    * composer inset applied after the viewport event. While visible, read
    * the anchor box before paint and only re-place the chip if it moved. */
-  let lastBlockedBubbleKey = null;
-
   function followAnchor() {
     if (!currentAnchor?.isConnected) {
       hide();
@@ -172,21 +170,6 @@
     if (rect.x !== anchorRect.x || rect.y !== anchorRect.y
         || rect.width !== anchorRect.width || rect.height !== anchorRect.height) {
       place(currentAnchor, rect);
-    } else if (bubble) {
-      // #9807: sibling buttons can move under a shown chip (the composer
-      // wraps to a second row) while the anchor itself stays put. Re-place
-      // once per blocked position instead of sitting over the buttons.
-      const bubbleRect = bubble.getBoundingClientRect();
-      if (bubbleRect.width > 0 && bubbleRect.height > 0
-          && buttonUnder(currentAnchor, bubbleRect.left, bubbleRect.top, bubbleRect)) {
-        const bubbleKey = `${bubbleRect.x},${bubbleRect.y}`;
-        if (bubbleKey !== lastBlockedBubbleKey) {
-          lastBlockedBubbleKey = bubbleKey;
-          place(currentAnchor, rect);
-        }
-      } else {
-        lastBlockedBubbleKey = null;
-      }
     }
     placementFrame = window.requestAnimationFrame(followAnchor);
   }
@@ -208,29 +191,6 @@
     window.addEventListener("resize", replaceIfVisible);
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", replaceIfVisible);
-    }
-    // #9807: the keyboard inset moves the composer through a root style
-    // variable, with no resize of the viewport or its anchor. Re-place on
-    // that mutation directly instead of waiting for the next frame, so a
-    // shown chip never stays over the button row the composer moved into.
-    if (typeof MutationObserver === "function") {
-      new MutationObserver(replaceIfVisible).observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style"],
-      });
-      // #9807: the hint appearing can wrap the composer buttons onto a
-      // second row under a shown chip while the anchor stays put, and
-      // headless frames may not run to notice. Re-place on the mutation
-      // itself, but only when the chip actually ended up over a button.
-      new MutationObserver(() => {
-        if (!bubble || bubble.dataset.padiemTooltipState !== "visible") return;
-        if (!currentAnchor?.isConnected) return;
-        const bubbleRect = bubble.getBoundingClientRect();
-        if (bubbleRect.width > 0 && bubbleRect.height > 0
-            && buttonUnder(currentAnchor, bubbleRect.left, bubbleRect.top, bubbleRect)) {
-          place(currentAnchor);
-        }
-      }).observe(document.body, {subtree: true, attributes: true, childList: true});
     }
     if (document.fonts && document.fonts.addEventListener) {
       document.fonts.addEventListener("loadingdone", replaceIfVisible);
