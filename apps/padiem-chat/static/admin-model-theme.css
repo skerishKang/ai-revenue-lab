@@ -44,6 +44,10 @@ html[data-theme] {
   --credential-slots-chip-text: var(--muted);
   --credential-slots-chip-title-text: var(--text);
   --credential-slots-error-code-text: var(--danger);
+  --ops-panel-bg: var(--panel);
+  --ops-text: var(--text);
+  --ops-muted: var(--muted);
+  --ops-line: var(--line);
 }
 
 html[data-theme] .ext-form input::placeholder,
@@ -59,4 +63,5 @@ html[data-theme="padiem-glass"] {
   --credential-slots-dim-text: var(--text);
   --credential-slots-slot-name-caption-text: var(--text);
   --credential-slots-chip-text: var(--text);
+  --ops-muted: var(--text);
 }

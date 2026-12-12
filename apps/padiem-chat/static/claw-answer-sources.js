@@ -110,6 +110,11 @@
     const heading = document.createElement("summary");
     heading.className = "answer-sources-title answer-sources-toggle";
     heading.textContent = `${localeLabel("sources", "출처")} ${visibleItems.length}`;
+    // #9649: 펼침 상태를 단추에 그대로 표시한다.
+    heading.setAttribute("aria-expanded", "false");
+    section.addEventListener?.("toggle", () => {
+      heading.setAttribute("aria-expanded", String(section.open));
+    });
 
     const list = document.createElement("ol");
     list.className = "answer-sources-list";

@@ -16,11 +16,13 @@
   <link rel="stylesheet" href="./credential-slots.css">
   <link rel="stylesheet" href="./admin-model-ext.css">
   <link rel="stylesheet" href="./admin-model-theme.css">
+  <link rel="stylesheet" href="./admin-table-mobile.css">
   <link rel="stylesheet" href="./conversation-model-options.css">
   <!-- #9555 0단계: 보기 전용 관리자 안내와 쓰기 단추 비활성 표시. -->
   <link rel="stylesheet" href="./admin-view-only.css">
   <link rel="stylesheet" href="./admin-frame.css">
   <script src="./admin-view-only.js" defer></script>
+  <script src="./admin-table-mobile.js" defer></script>
   <script src="./admin-models.js" defer></script>
   <script src="./admin-model-ext.js" defer></script>
   <script src="./admin-conversation-options.js" defer></script>
@@ -63,8 +65,8 @@
           <div class="section-head"><h2 id="reauthHeading">다시 로그인</h2><span class="tiny-status">키 저장 전 확인</span></div>
           <p class="route-note" id="reauthNote">키를 저장하려면 최근 5분 안에 로그인한 기록이 필요합니다. 비밀번호로 로그인하거나 Google 계정으로 다시 로그인한 뒤 저장을 눌러 주세요.</p>
           <div class="ext-form">
-            <label for="reauthIdentifier">이메일 또는 아이디<input id="reauthIdentifier" autocomplete="username" spellcheck="false"></label>
-            <label for="reauthPassword">비밀번호<input id="reauthPassword" type="password" autocomplete="current-password"></label>
+            <label for="reauthIdentifier">이메일 또는 아이디<input id="reauthIdentifier" autocomplete="username" spellcheck="false" data-admin-write="1"></label>
+            <label for="reauthPassword">비밀번호<input id="reauthPassword" type="password" autocomplete="current-password" data-admin-write="1"></label>
           </div>
           <div class="ext-actions">
             <button type="button" class="btn primary" id="reauthSubmitBtn">비밀번호로 로그인</button>
@@ -77,12 +79,12 @@
         <section class="panel ext-page" id="extPageProviders" data-ext-page="providers" hidden aria-labelledby="providersHeading">
           <div class="section-head"><h2 id="providersHeading">프로바이더</h2><span class="tiny-status" id="providerStatus">확인 중</span></div>
           <div class="ext-form">
-            <label for="providerNameInput">표시 이름<input id="providerNameInput" autocomplete="off"></label>
-            <label for="providerIdInput">프로바이더 ID<input id="providerIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider"></label>
-            <label for="providerOriginInput">기본 주소<input id="providerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="프로바이더가 제공한 HTTPS 주소"></label>
-            <label for="providerFormatSelect">호환 방식<select id="providerFormatSelect"><option value="chat_completions">Chat Completions</option></select></label>
-            <label for="providerSlotSelect">키 슬롯<select id="providerSlotSelect"></select></label>
-            <label class="ext-check" for="providerEnabledInput"><input type="checkbox" id="providerEnabledInput" checked>사용</label>
+            <label for="providerNameInput">표시 이름<input id="providerNameInput" autocomplete="off" data-admin-write="1"></label>
+            <label for="providerIdInput">프로바이더 ID<input id="providerIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider" data-admin-write="1"></label>
+            <label for="providerOriginInput">기본 주소<input id="providerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="프로바이더가 제공한 HTTPS 주소" data-admin-write="1"></label>
+            <label for="providerFormatSelect">호환 방식<select id="providerFormatSelect" data-admin-write="1"><option value="chat_completions">Chat Completions</option></select></label>
+            <label for="providerSlotSelect">키 슬롯<select id="providerSlotSelect" data-admin-write="1"></select></label>
+            <label class="ext-check" for="providerEnabledInput"><input type="checkbox" id="providerEnabledInput" checked data-admin-write="1">사용</label>
           </div>
           <div class="ext-actions">
             <button type="button" class="btn primary" id="providerApplyBtn" data-admin-write="1">프로바이더 저장</button>
@@ -90,18 +92,18 @@
             <button type="button" class="btn" id="providerModelBtn" data-view-only-keep="1">모델 등록으로 이동</button>
           </div>
           <div class="preview" id="providerResult" aria-live="polite" hidden></div>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>프로바이더</th><th>주소</th><th>키 슬롯</th><th>상태</th><th>관리</th></tr></thead><tbody id="providerBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <div class="ext-scroll"><table class="slot-table ext-table" data-admin-mobile-table><thead><tr><th>프로바이더</th><th class="col-opt">주소</th><th class="col-opt">키 슬롯</th><th>상태</th><th>관리</th></tr></thead><tbody id="providerBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <details class="advanced">
             <summary>새 키와 함께 등록</summary>
             <p class="route-note">키로 한 번 시험하고 통과하면 저장합니다. 저장에는 기존 재로그인 확인이 적용됩니다.</p>
             <div class="ext-form">
-              <label for="registerScopeSelect">등록 범위<select id="registerScopeSelect"><option value="">선택하세요</option><option value="company">회사 공용 (B14 키 슬롯)</option><option value="personal">내 개인 키 (내 AI 키)</option></select></label>
-              <label for="registerProviderNameInput">프로바이더 표시 이름<input id="registerProviderNameInput" autocomplete="off"></label>
-              <label for="registerProviderIdInput">프로바이더 ID<input id="registerProviderIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider"></label>
-              <label for="registerOriginInput">기본 주소<input id="registerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="프로바이더가 제공한 HTTPS 주소"></label>
-              <label for="registerFormatSelect">호환 방식<select id="registerFormatSelect"><option value="chat_completions">Chat Completions</option></select></label>
-              <label for="registerKeyInput">API 키<input id="registerKeyInput" type="password" autocomplete="new-password" spellcheck="false"></label>
-              <label for="registerTestModelInput">시험 모델 (선택)<input id="registerTestModelInput" autocomplete="off" spellcheck="false" placeholder="비우면 모델 목록 확인"></label>
+              <label for="registerScopeSelect">등록 범위<select id="registerScopeSelect" data-admin-write="1"><option value="">선택하세요</option><option value="company">회사 공용 (B14 키 슬롯)</option><option value="personal">내 개인 키 (내 AI 키)</option></select></label>
+              <label for="registerProviderNameInput">프로바이더 표시 이름<input id="registerProviderNameInput" autocomplete="off" data-admin-write="1"></label>
+              <label for="registerProviderIdInput">프로바이더 ID<input id="registerProviderIdInput" autocomplete="off" spellcheck="false" placeholder="예: fixture-provider" data-admin-write="1"></label>
+              <label for="registerOriginInput">기본 주소<input id="registerOriginInput" type="url" autocomplete="off" spellcheck="false" placeholder="프로바이더가 제공한 HTTPS 주소" data-admin-write="1"></label>
+              <label for="registerFormatSelect">호환 방식<select id="registerFormatSelect" data-admin-write="1"><option value="chat_completions">Chat Completions</option></select></label>
+              <label for="registerKeyInput">API 키<input id="registerKeyInput" type="password" autocomplete="new-password" spellcheck="false" data-admin-write="1"></label>
+              <label for="registerTestModelInput">시험 모델 (선택)<input id="registerTestModelInput" autocomplete="off" spellcheck="false" placeholder="비우면 모델 목록 확인" data-admin-write="1"></label>
             </div>
             <div class="ext-actions"><button type="button" class="btn primary" id="registerBtn" data-admin-write="1">시험 후 등록</button></div>
             <div class="preview" id="registerResult" aria-live="polite" hidden></div>
@@ -115,7 +117,7 @@
         <section class="panel ext-page" id="extPageSlots" data-ext-page="slots" hidden aria-labelledby="slotsHeading">
           <div class="section-head"><h2 id="slotsHeading">키 슬롯</h2><span class="tiny-status" id="slotsStatus">확인 중</span></div>
           <p class="route-note">새 키를 입력하고 저장하면 설정 여부가 갱신됩니다. 기존 재로그인 확인이 적용됩니다.</p>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>슬롯</th><th>키 상태</th><th>연결된 프로바이더</th><th>새 값</th><th>저장</th></tr></thead><tbody id="slotWriteBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <div class="ext-scroll"><table class="slot-table ext-table" data-admin-mobile-table><thead><tr><th>슬롯</th><th>키 상태</th><th class="col-opt">연결된 프로바이더</th><th>새 값</th><th>저장</th></tr></thead><tbody id="slotWriteBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <div class="preview" id="slotResult" aria-live="polite" hidden></div>
         </section>
 
@@ -123,22 +125,22 @@
           <div class="section-head"><h2 id="modelsHeading">모델 등록</h2><span class="tiny-status" id="modelsStatus">확인 중</span></div>
           <p class="route-note">프로바이더와 모델 ID를 지정하고 짧은 시험 호출을 한 번 실행하세요.</p>
           <div class="ext-form" id="modelRegistrationFields">
-            <label for="modelProviderSelect">프로바이더<select id="modelProviderSelect"></select></label>
-            <label for="modelUpstreamInput">모델 ID<input id="modelUpstreamInput" autocomplete="off" spellcheck="false" placeholder="fixture-model"></label>
-            <label for="modelDisplayNameInput">표시 이름<input id="modelDisplayNameInput" autocomplete="off"></label>
-            <label>공급자 명시 입력 한도 (토큰)<input id="modelContextWindow" type="number" min="1" step="1" placeholder="확인된 경우 입력"></label>
-            <label class="ext-check" for="modelEnabledInput"><input type="checkbox" id="modelEnabledInput" checked>사용</label>
+            <label for="modelProviderSelect">프로바이더<select id="modelProviderSelect" data-admin-write="1"></select></label>
+            <label for="modelUpstreamInput">모델 ID<input id="modelUpstreamInput" autocomplete="off" spellcheck="false" placeholder="fixture-model" data-admin-write="1"></label>
+            <label for="modelDisplayNameInput">표시 이름<input id="modelDisplayNameInput" autocomplete="off" data-admin-write="1"></label>
+            <label>공급자 명시 입력 한도 (토큰)<input id="modelContextWindow" type="number" min="1" step="1" placeholder="확인된 경우 입력" data-admin-write="1"></label>
+            <label class="ext-check" for="modelEnabledInput"><input type="checkbox" id="modelEnabledInput" checked data-admin-write="1">사용</label>
             <fieldset class="ext-grades">
               <legend>보일 등급</legend>
               <div class="ext-inline">
-                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="free">Free</label>
-                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="plus">Plus</label>
-                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="pro">Pro</label>
-                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="max">Max</label>
-                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="admin">관리자</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="free" data-admin-write="1">Free</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="plus" data-admin-write="1">Plus</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="pro" data-admin-write="1">Pro</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="max" data-admin-write="1">Max</label>
+                <label class="ext-check"><input type="checkbox" name="modelVisibleTier" value="admin" data-admin-write="1">관리자</label>
               </div>
             </fieldset>
-            <label class="ext-check" for="modelDefaultInput"><input type="checkbox" id="modelDefaultInput" aria-describedby="modelDefaultNote">기본 후보로 표시</label>
+            <label class="ext-check" for="modelDefaultInput"><input type="checkbox" id="modelDefaultInput" aria-describedby="modelDefaultNote" data-admin-write="1">기본 후보로 표시</label>
           </div>
           <p class="route-note" id="modelDefaultNote">실제 기본 모델은 등급별 실행 경로에서 설정합니다.</p>
           <div class="ext-actions">
@@ -148,44 +150,44 @@
           </div>
           <div class="preview" id="modelResult" aria-live="polite" hidden></div>
           <h3 class="ext-subhead">등록된 모델</h3>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델</th><th>프로바이더</th><th>등급</th><th>상태</th><th>관리</th></tr></thead><tbody id="modelAdminBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <div class="ext-scroll"><table class="slot-table ext-table" data-admin-mobile-table><thead><tr><th>모델</th><th class="col-opt">프로바이더</th><th class="col-opt">등급</th><th>상태</th><th>관리</th></tr></thead><tbody id="modelAdminBody"><tr><td colspan="5" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
           <h3 class="ext-subhead">퇴역한 모델</h3>
-          <div class="ext-scroll"><table class="slot-table ext-table"><thead><tr><th>모델 ID</th><th>관리</th></tr></thead><tbody id="retiredBody"><tr><td colspan="2" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
+          <div class="ext-scroll"><table class="slot-table ext-table" data-admin-mobile-table><thead><tr><th>모델 ID</th><th>관리</th></tr></thead><tbody id="retiredBody"><tr><td colspan="2" class="placeholder">불러오는 중입니다.</td></tr></tbody></table></div>
         </section>
 
         <section class="panel ext-page" id="extPageConversationPolicy" data-ext-page="conversation" hidden aria-labelledby="conversationPolicyTitle">
           <div class="section-head"><h2 id="conversationPolicyTitle">등급별 대화 옵션</h2></div>
           <div class="ext-form">
             <label>등급<select id="conversationPolicyGrade"><option value="free">Free</option><option value="plus">Plus</option><option value="pro">Pro</option><option value="max">Max</option><option value="admin">관리자</option></select></label>
-            <label class="ext-check"><input type="checkbox" id="conversationPolicySelectModel">이 등급에 모델 선택 허용</label>
+            <label class="ext-check"><input type="checkbox" id="conversationPolicySelectModel" data-admin-write="1">이 등급에 모델 선택 허용</label>
           </div>
           <div class="ext-actions"><button type="button" class="btn" id="conversationPolicySaveGrade" disabled data-admin-write="1">등급 옵션 저장</button></div>
           <p class="route-note">등급 기본 모델은 모델·정책 탭의 등급별 실행 경로에서 지정합니다.</p>
           <form id="conversationPolicyForm">
-            <div class="ext-form"><label>모델<select id="conversationPolicyModel"><option value="">등록된 모델 선택</option></select></label></div>
+            <div class="ext-form"><label>모델<select id="conversationPolicyModel" data-admin-write="1"><option value="">등록된 모델 선택</option></select></label></div>
             <div id="conversationPolicyDetails" hidden>
-              <div class="ext-form"><label class="ext-check"><input type="checkbox" id="conversationPolicySupported">생각 깊이 지원</label></div>
+              <div class="ext-form"><label class="ext-check"><input type="checkbox" id="conversationPolicySupported" data-admin-write="1">생각 깊이 지원</label></div>
               <div id="conversationPolicyDepthFields" hidden>
                 <div class="ext-form">
-                  <label>호환 방식<select id="conversationPolicyWire"></select></label>
-                  <label>생각 깊이 기본값<select id="conversationPolicyDepthDefault"></select></label>
+                  <label>호환 방식<select id="conversationPolicyWire" data-admin-write="1"></select></label>
+                  <label>생각 깊이 기본값<select id="conversationPolicyDepthDefault" data-admin-write="1"></select></label>
                   <fieldset class="ext-grades">
                     <legend>사용자가 고를 수 있는 깊이</legend>
                     <div class="ext-inline">
-                      <label class="ext-check"><input type="checkbox" data-policy-depth value="off">끔</label>
-                      <label class="ext-check"><input type="checkbox" data-policy-depth value="normal">보통</label>
-                      <label class="ext-check"><input type="checkbox" data-policy-depth value="deep">깊게</label>
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="off" data-admin-write="1">끔</label>
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="normal" data-admin-write="1">보통</label>
+                      <label class="ext-check"><input type="checkbox" data-policy-depth value="deep" data-admin-write="1">깊게</label>
                     </div>
                   </fieldset>
                 </div>
                 <div class="ext-form">
-                  <label hidden>보통 생각 토큰<input type="number" data-budget-for="normal" min="1" step="1"></label>
-                  <label hidden>깊게 생각 토큰<input type="number" data-budget-for="deep" min="1" step="1"></label>
+                  <label hidden>보통 생각 토큰<input type="number" data-budget-for="normal" min="1" step="1" data-admin-write="1"></label>
+                  <label hidden>깊게 생각 토큰<input type="number" data-budget-for="deep" min="1" step="1" data-admin-write="1"></label>
                 </div>
               </div>
               <div class="ext-form" id="conversationPolicyLengthFields">
-                <label>입력 길이 기본값 (자)<input type="number" id="conversationPolicyInputDefault" min="1" step="1"></label>
-                <label>사용자 허용 최대 (자)<input type="number" id="conversationPolicyInputMax" min="1" step="1"></label>
+                <label>입력 길이 기본값 (자)<input type="number" id="conversationPolicyInputDefault" min="1" step="1" data-admin-write="1"></label>
+                <label>사용자 허용 최대 (자)<input type="number" id="conversationPolicyInputMax" min="1" step="1" data-admin-write="1"></label>
               </div>
               <p class="route-note" id="conversationPolicyLimitNote"></p>
               <div class="ext-actions"><button type="submit" class="btn primary" id="conversationPolicySave" disabled data-admin-write="1">모델 옵션 저장</button></div>
@@ -234,9 +236,9 @@
                 <div class="setting-item action-setting">
                   <span class="setting-label" id="actionLabel">변경 제안</span>
                   <div class="segmented" role="group" aria-labelledby="actionLabel">
-                    <label><input type="radio" name="action" value="allow" checked><span>허용</span></label>
-                    <label><input type="radio" name="action" value="block"><span>차단</span></label>
-                    <label><input type="radio" name="action" value="inherit"><span>상속</span></label>
+                    <label><input type="radio" name="action" value="allow" checked data-admin-write="1"><span>허용</span></label>
+                    <label><input type="radio" name="action" value="block" data-admin-write="1"><span>차단</span></label>
+                    <label><input type="radio" name="action" value="inherit" data-admin-write="1"><span>상속</span></label>
                   </div>
                 </div>
               </div>
@@ -247,7 +249,7 @@
             <details id="policyHistory" class="advanced" hidden><summary>변경 이력 · 롤백</summary>
               <div id="policyAudit" aria-live="polite"></div>
               <label for="rollbackRevision">되돌릴 리비전</label>
-              <input type="number" id="rollbackRevision" min="0" step="1" value="0">
+              <input type="number" id="rollbackRevision" min="0" step="1" value="0" data-admin-write="1">
               <button type="button" id="rollbackPreviewBtn" class="btn" data-admin-write="1">롤백 미리보기</button>
             </details>
             <p class="caption-note" id="writeNote">미리보기 단계에서는 설정이 바뀌지 않습니다. <button type="button" class="inline-help" id="previewInfoBtn">왜 그런가요?</button></p>
@@ -263,9 +265,9 @@
               <option value="FREE">Free</option><option value="PLUS">Plus</option>
               <option value="PRO">Pro</option><option value="MAX">Max</option>
             </select></div>
-            <div class="setting-item"><label for="routePrimary">기본 모델</label><select id="routePrimary" aria-label="기본 모델"></select></div>
-            <div class="setting-item"><label for="routeFallback">자동 폴백</label><select id="routeFallback" aria-label="자동 폴백 모델"><option value="">없음</option></select></div>
-            <label class="route-toggle"><input type="checkbox" id="routeEnabled" checked> 경로 사용</label>
+            <div class="setting-item"><label for="routePrimary">기본 모델</label><select id="routePrimary" aria-label="기본 모델" data-admin-write="1"></select></div>
+            <div class="setting-item"><label for="routeFallback">자동 폴백</label><select id="routeFallback" aria-label="자동 폴백 모델" data-admin-write="1"><option value="">없음</option></select></div>
+            <label class="route-toggle"><input type="checkbox" id="routeEnabled" checked data-admin-write="1"> 경로 사용</label>
           </div>
           <div class="route-actions">
             <button type="button" id="routePreviewBtn" class="btn" data-admin-write="1">변경안 미리보기</button>

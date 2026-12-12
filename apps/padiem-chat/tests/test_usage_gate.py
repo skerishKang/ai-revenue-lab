@@ -245,6 +245,137 @@ async def test_health_reports_truthful_abuse_gate_readiness_without_secret_value
     assert QUOTA_SALT not in str(live)
 
 
+TESTER_UID = "usr_" + "a" * 32
+ADMIN_UID = "usr_" + "b" * 32
+REGULAR_UID = "usr_" + "c" * 32
+DAY_BUCKET = "2026-08-26T00:00:00Z"
+
+
+async def _exempt_check(uid):
+    return uid in {TESTER_UID, ADMIN_UID}
+
+
+@pytest.mark.asyncio
+async def test_ai_tester_and_admin_pass_beyond_daily_100_and_still_record():
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(user_burst_limit=1000, user_daily_limit=100),
+        store, clock=lambda: FIXED_NOW, exempt_check=_exempt_check,
+    )
+
+    for uid in (TESTER_UID, ADMIN_UID):
+        for _ in range(101):
+            decision = await gate.authorize(raw_ip=None, user_id=uid)
+            assert decision.allowed is True
+
+    assert store.counts[("user", TESTER_UID, "day", DAY_BUCKET)] == 101
+    assert store.counts[("user", ADMIN_UID, "day", DAY_BUCKET)] == 101
+    assert store.counts[("global", "global", "global_day", DAY_BUCKET)] == 202
+
+
+@pytest.mark.asyncio
+async def test_regular_user_still_blocked_at_daily_100():
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(user_burst_limit=1000, user_daily_limit=100),
+        store, clock=lambda: FIXED_NOW, exempt_check=_exempt_check,
+    )
+
+    for _ in range(100):
+        assert (await gate.authorize(raw_ip=None, user_id=REGULAR_UID)).allowed is True
+    denied = await gate.authorize(raw_ip=None, user_id=REGULAR_UID)
+
+    assert denied.allowed is False
+    assert denied.code == "quota_exhausted"
+    assert denied.status_code == 429
+    assert store.counts[("user", REGULAR_UID, "day", DAY_BUCKET)] == 100
+
+
+@pytest.mark.asyncio
+async def test_exempt_conversion_passes_beyond_grade_limit_and_records():
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(conversion_daily_limits={"free": 1}),
+        store, clock=lambda: FIXED_NOW, exempt_check=_exempt_check,
+    )
+
+    for _ in range(2):
+        decision = await gate.authorize_conversion(user_id=TESTER_UID, grade="free")
+        assert decision.allowed is True
+    assert store.counts[("user", TESTER_UID, "conversion_day", DAY_BUCKET)] == 2
+
+    regular_store = InMemoryUsageCounterStore()
+    regular_gate = UsageGate(
+        _live_settings(conversion_daily_limits={"free": 1}),
+        regular_store, clock=lambda: FIXED_NOW, exempt_check=_exempt_check,
+    )
+    assert (await regular_gate.authorize_conversion(user_id=REGULAR_UID, grade="free")).allowed is True
+    denied = await regular_gate.authorize_conversion(user_id=REGULAR_UID, grade="free")
+    assert denied.allowed is False
+    assert denied.code == "conversion_quota_exhausted"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_wrapper_forwards_unlimited():
+    from app.dispatch_quota import DispatchAwareUsageCounterStore
+    from app.usage_gate import UsageDecision
+
+    seen = {}
+
+    class FakeStore:
+        async def consume(self, **kwargs):
+            seen.update(kwargs)
+            return UsageDecision(allowed=True, subject_type="user", bucket_type="day", count=1)
+
+    wrapper = DispatchAwareUsageCounterStore(FakeStore())
+    decision = await wrapper.consume(
+        subject_type="user", subject_key=TESTER_UID,
+        minute_bucket="m", day_bucket=DAY_BUCKET,
+        burst_limit=8, daily_limit=100, global_daily_limit=1000,
+        updated_at="2026-08-26T01:02:03Z", unlimited=True,
+    )
+
+    assert decision.allowed is True
+    assert seen["unlimited"] is True
+
+
+@pytest.mark.asyncio
+async def test_exemption_resolver_reads_ai_tester_flag_and_admin_role():
+    from app.usage_exemption import make_usage_exempt_check
+
+    class FakeStatement:
+        def __init__(self, row):
+            self._row = row
+
+        def bind(self, *params):
+            return self
+
+        async def first(self):
+            return self._row
+
+    class FakeDb:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def prepare(self, sql):
+            return FakeStatement(self._rows.get(sql))
+
+    class FakeAuthority:
+        async def is_b66_platform_admin(self, user_id):
+            return user_id == ADMIN_UID
+
+    tester_row = {"ai_tester": 1}
+    regular_row = {"ai_tester": 0}
+    check = make_usage_exempt_check(
+        FakeDb({"SELECT ai_tester FROM users WHERE id=?": tester_row}), FakeAuthority())
+    assert await check(TESTER_UID) is True
+
+    check = make_usage_exempt_check(
+        FakeDb({"SELECT ai_tester FROM users WHERE id=?": regular_row}), FakeAuthority())
+    assert await check(ADMIN_UID) is True
+    assert await check(REGULAR_UID) is False
+
+
 def test_quota_migration_contains_accounting_metadata_only():
     root = Path(__file__).resolve().parents[1]
     sql = (root / "migrations/005_live_usage_quota.sql").read_text(encoding="utf-8").lower()

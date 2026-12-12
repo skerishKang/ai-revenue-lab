@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 
 from starlette.background import BackgroundTask
@@ -116,7 +117,7 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
     """방금 저장된 마지막 assistant 행에 상태를 찍는다.
 
     상태 칸이 아직 없는 DB(마이그레이션 전)에서는 실패 문구 대조가 계속
-    권위이므로 조용히 지나간다. 부분 답 행도 그 경우 내용으로만 남는다.
+    권위이므로 조용히 지나간다.
     """
     if store is None or not conversation_id:
         return
@@ -133,6 +134,24 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
             )
     except Exception:
         pass
+
+
+def _accepts_assistant_partial(append) -> bool:
+    """저장소의 append_exchange가 assistant_partial 인자를 받는지 본다.
+
+    받지 못하는 저장소에 그 인자를 넘기면 TypeError가 저장 실패로 삼켜져
+    부분 답이 실패 문구로 바뀌므로(#9834 회귀), 호출 전에 능력을 확인한다.
+    """
+    try:
+        parameters = inspect.signature(append).parameters
+    except (TypeError, ValueError):
+        return False
+    if "assistant_partial" in parameters:
+        return True
+    for parameter in parameters.values():
+        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+    return False
 
 
 async def save_partial_exchange(
@@ -160,16 +179,19 @@ async def save_partial_exchange(
         ):
             return conversation_id
     try:
-        if project_id is None:
-            saved_id = await store.append_exchange(
+        if _accepts_assistant_partial(store.append_exchange):
+            # Store the status in the same insert so no reader or concurrent turn
+            # can mistake these bytes for a complete answer.
+            return await store.append_exchange(
                 uid, conversation_id, user_text, partial_text,
-                product_scope=PRODUCT_SCOPE_CHAT,
+                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, assistant_partial=True,
             )
-        else:
-            saved_id = await store.append_exchange(
-                uid, conversation_id, user_text, partial_text,
-                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
-            )
+        # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다. 상태를 찍지 못하면
+        # _mark_last_assistant_status가 조용히 지나가며 내용 대조가 남는다.
+        saved_id = await store.append_exchange(
+            uid, conversation_id, user_text, partial_text,
+            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+        )
     except Exception:
         return None
     await _mark_last_assistant_status(store, saved_id, "partial")
@@ -203,12 +225,13 @@ class TurnSaveGuard:
         self._saved = False
 
     async def fail(self, copy: str, partial: str = "") -> str | None:
+        saved = None
         if partial and str(partial).strip():
             saved = await save_partial_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, partial,
                 project_id=self.project_id,
             )
-        else:
+        if saved is None:
             saved = await save_failed_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, copy,
                 project_id=self.project_id,
@@ -271,16 +294,7 @@ class TurnSaveGuard:
         if not self._interrupted or self._saved or self.settled:
             return
         self._saved = True
-        if self._partial and str(self._partial).strip():
-            await save_partial_exchange(
-                self.store, self.uid, self.conversation_id, self.user_text, self._partial,
-                project_id=self.project_id,
-            )
-            return
-        await save_failed_exchange(
-            self.store, self.uid, self.conversation_id, self.user_text, COPY_INTERRUPTED,
-            project_id=self.project_id,
-        )
+        await self.fail(COPY_INTERRUPTED, self._partial)
 
     def background(self) -> BackgroundTask:
         """취소 범위가 끝난 뒤 요청 작업 안에서 끊긴 턴을 저장한다(정해진 턴은 그냥 지나간다)."""

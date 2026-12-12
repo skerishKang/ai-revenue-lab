@@ -19,8 +19,8 @@
 .ext-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .ext-actions .btn{margin-top:0;width:auto;padding:11px 16px}
 .ext-actions .btn.primary{width:auto}
-.ext-inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:170px}
-.ext-inline input{height:44px;font-size:15px;padding:0 9px}
+.ext-inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:0}
+.ext-inline input{height:44px;font-size:15px;padding:0 9px;min-width:0}
 .ext-inline .btn{margin-top:0;width:auto;padding:8px 11px;font-size:11px}
 .ext-table td{vertical-align:middle}
 .ext-scroll{overflow-x:auto;border:var(--admin-model-ext-scroll-edge);border-radius:12px;margin-top:12px}

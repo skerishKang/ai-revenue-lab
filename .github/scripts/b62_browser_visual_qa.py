@@ -408,10 +408,21 @@ async def _capture_glass_preview(page: Page, *, variant: str) -> dict[str, Any]:
 
     attachment_button = page.locator("#attachmentButton")
     attachment_rest_background = await attachment_button.evaluate("el => getComputedStyle(el).backgroundColor")
+    hover_started = await page.evaluate("performance.now()")
     await attachment_button.hover()
-    # The product uses a short 180ms hover transition. Sample the settled
-    # interaction state rather than a compositor/interpolation midpoint.
-    await page.wait_for_timeout(220)
+    # The product uses a short 180ms hover transition. A fixed 220ms host
+    # wait can still sample the interpolation midpoint on a loaded runner
+    # (observed rgb(24, 34, 43) on the way from rgb(37, 51, 62) to the
+    # settled rgb(23, 33, 42)). Wait for the settled color inside the page
+    # instead; the exact-color assertion below is unchanged.
+    await wait_state_settled(
+        page,
+        started_ms=hover_started,
+        done_expr="() => getComputedStyle(document.querySelector('#attachmentButton')).color === 'rgb(23, 33, 42)'",
+        read_expr="() => getComputedStyle(document.querySelector('#attachmentButton')).color",
+        evidence_log=TIMING_EVIDENCE,
+        label=f"glass-{variant}-file-hover",
+    )
     attachment_hover_color = await attachment_button.evaluate("el => getComputedStyle(el).color")
     attachment_hover_background = await attachment_button.evaluate("el => getComputedStyle(el).backgroundColor")
     attachment_hover_border = await attachment_button.evaluate("el => getComputedStyle(el).borderTopWidth")

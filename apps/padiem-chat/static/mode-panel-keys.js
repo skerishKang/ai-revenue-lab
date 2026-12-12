@@ -3,7 +3,7 @@
   "use strict";
   function open(panel, pill, customOption) {
     if (!panel || !pill) return;
-    window.PadiemConversationOptions?.syncBanner?.();
+    window.PadiemConversationOptions?.preparePanel?.();
     // #9601/#9637: members keep the #9569 hidden list (account-fixed grade).
     // Administrators pick from the grade dropdown (#9637); the cards show
     // only as a fallback when that dropdown is absent.

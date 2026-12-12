@@ -14,15 +14,19 @@ import asyncio
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from padiem_ai_core.b14_execution import B14RouteMetadata
 from padiem_ai_core.b14_streaming import B14StreamEvent
 
 from app import chat_routes as chat_routes_module
 from app import conversation_routes as conversation_routes_module
+from app import history_reference
 from app.chat_failed_turn import (
     COPY_INTERRUPTED,
+    TurnSaveGuard,
     annotate_failed_messages,
     save_partial_exchange,
     save_success_exchange,
@@ -252,6 +256,39 @@ def test_error_after_delta_saves_partial_with_status():
     assert _rows(db) == [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
 
 
+def test_partial_save_with_legacy_store_signature():
+    """assistant_partial을 모르는 저장소에서도 부분 답이 실패 문구로 바뀌지 않는다."""
+
+    class LegacyStore:
+        def __init__(self):
+            self.calls = []
+            self.updates = []
+
+        async def append_exchange(self, user_id, conversation_id, user_text, assistant_text, project_id=None, *, product_scope):
+            self.calls.append(assistant_text)
+            return conversation_id or "cid-legacy"
+
+        async def _first(self, sql, cid):
+            return {"id": "msg-legacy"}
+
+        async def _run(self, sql, *params):
+            self.updates.append(params)
+
+    async def scenario():
+        direct = LegacyStore()
+        saved = await save_partial_exchange(direct, USER_ID, None, Q1, PARTIAL)
+        interrupted = LegacyStore()
+        guard = TurnSaveGuard(interrupted, USER_ID, None, Q1)
+        await guard.interrupt(asyncio.CancelledError(), partial=PARTIAL)
+        return saved, direct, interrupted
+
+    saved, direct, interrupted = asyncio.run(scenario())
+    assert saved == "cid-legacy"
+    assert direct.calls == [PARTIAL]
+    assert direct.updates and direct.updates[0][0] == "partial"
+    assert interrupted.calls == [PARTIAL]
+
+
 def test_finish_saves_complete_with_status():
     store, db = _store()
     app = _app(_Finish(), store)
@@ -320,3 +357,88 @@ def test_partial_save_dedupes_same_turn():
     detail = asyncio.run(scenario())
     assert len(detail["messages"]) == 2
     assert detail["messages"][1]["content"] == PARTIAL
+
+
+def test_partial_status_is_present_when_the_answer_is_inserted():
+    store, db = _store()
+    db.executescript("""
+        CREATE TABLE inserted_answer_status (status TEXT NOT NULL);
+        CREATE TRIGGER observe_answer_insert AFTER INSERT ON messages
+        WHEN NEW.role = 'assistant' BEGIN
+            INSERT INTO inserted_answer_status VALUES (NEW.status);
+        END;
+    """)
+    app = _app(_DeltaThenStall(["앞부분 ", "표의 첫 줄"]), store)
+    asyncio.run(_run_stream(app, leave_after="표의 첫 줄".encode()))
+    assert _rows(db) == [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
+    assert db.execute("SELECT status FROM inserted_answer_status").fetchone()[0] == "partial"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("next_question", [Q1, Q2], ids=["retry", "follow-up"])
+async def test_interrupted_stream_then_next_request_uses_saved_context(next_question):
+    store, db = _store()
+    app = _app(_DeltaThenStall([PARTIAL]), store)
+    await _run_stream(app, leave_after=b"event: delta")
+    cid = db.execute("SELECT id FROM conversations").fetchone()[0]
+    assert _rows(db) == [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
+
+    observed = []
+
+    class Finish(_Finish):
+        async def stream_text_auto(self, messages, **kwargs):
+            observed.extend(messages)
+            async for event in super().stream_text_auto(messages, **kwargs):
+                yield event
+
+    app.state.b14_client = Finish()
+    async with asyncio.timeout(15), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        response = await client.post("/api/chat/stream", json={
+            "conversation_id": cid,
+            "messages": [
+                {"role": "user", "content": Q1},
+                {"role": "assistant", "content": PARTIAL},
+                {"role": "user", "content": next_question},
+            ],
+        })
+    assert response.status_code == 200
+    assert "event: done" in response.text
+    assert observed[-1] == {"role": "user", "content": next_question}
+    assert {"role": "user", "content": Q1} in observed
+    assert all(PARTIAL not in row["content"] for row in observed)
+    previous = [] if next_question == Q1 else [("user", Q1, "complete"), ("assistant", PARTIAL, "partial")]
+    assert _rows(db) == [*previous, ("user", next_question, "complete"), ("assistant", "완성 답", "complete")]
+
+
+@pytest.mark.asyncio
+async def test_partial_answer_is_neither_a_search_hit_nor_a_search_snippet():
+    store, db = _store()
+    app = _app(_DeltaThenStall([PARTIAL]), store)
+    await _run_stream(app, leave_after=b"event: delta")
+    cid = db.execute("SELECT id FROM conversations").fetchone()[0]
+    async with asyncio.timeout(15):
+        assert await store.search_conversations(USER_ID, PARTIAL, product_scope=PRODUCT_SCOPE_CHAT) == []
+        db.execute("UPDATE conversations SET title=? WHERE id=?", (PARTIAL, cid))
+        hits = await store.search_conversations(USER_ID, PARTIAL, product_scope=PRODUCT_SCOPE_CHAT)
+    assert [hit["id"] for hit in hits] == [cid]
+    assert hits[0]["snippet"] == ""
+
+
+@pytest.mark.asyncio
+async def test_history_reference_keeps_the_question_but_omits_the_partial_answer(monkeypatch):
+    store, db = _store()
+    app = _app(_DeltaThenStall([PARTIAL]), store)
+    await _run_stream(app, leave_after=b"event: delta")
+    cid = db.execute("SELECT id FROM conversations").fetchone()[0]
+    monkeypatch.setattr(history_reference, "auth_ready", lambda request: True)
+    monkeypatch.setattr(history_reference, "current_user_id", lambda request: USER_ID)
+    request = SimpleNamespace(app=app)
+    async with asyncio.timeout(15):
+        error, _, reference = await history_reference.maybe_history_reference(
+            request, {"history_reference": cid}, None, "",
+        )
+    assert error is None
+    assert Q1 in reference
+    assert PARTIAL not in reference

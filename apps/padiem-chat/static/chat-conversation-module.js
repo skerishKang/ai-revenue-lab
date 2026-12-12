@@ -608,7 +608,7 @@
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
       return article;
     }
-    // #9591 1단계: 도중 끊긴 부분 답은 받은 내용 그대로 보여 주고 다시 받기(재생성)를 붙인다.
+    // #9673: 다시 시도는 받은 일부를 이어 쓰지 않고 같은 질문의 답을 새로 만든다.
     if (stored && stored.partial === true) {
       const content = article.querySelector(".assistant-content");
       const paragraph = document.createElement("p");
@@ -626,7 +626,7 @@
       if (retry && Array.isArray(retry.messages)) {
         content.appendChild(buildRetryBox(
           text, article, retry.messages, null, null, retry.context || {}, false,
-          deps.uiT("retry-receive"), null, true,
+          undefined, null, true,
         ));
       }
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);

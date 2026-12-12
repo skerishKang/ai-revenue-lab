@@ -123,6 +123,7 @@ class DispatchAwareUsageCounterStore:
         daily_limit: int,
         global_daily_limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         _clear_reservation()
         decision = await self.store.consume(
@@ -134,6 +135,7 @@ class DispatchAwareUsageCounterStore:
             daily_limit=daily_limit,
             global_daily_limit=global_daily_limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         if decision.allowed:
             _active_reservation.set(
@@ -148,6 +150,9 @@ class DispatchAwareUsageCounterStore:
                 )
             )
         return decision
+
+    async def consume_conversion(self, **kwargs):
+        return await self.store.consume_conversion(**kwargs)
 
 
 class DispatchAwareB14Client(B14Client):
