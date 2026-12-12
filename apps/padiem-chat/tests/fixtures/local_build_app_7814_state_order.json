@@ -1673,6 +1673,12 @@
     ]
    ],
    [
+    "/api/chat/continue",
+    [
+     "POST"
+    ]
+   ],
+   [
     "/api/b66/runtime-config",
     [
      "GET",
@@ -4403,6 +4409,12 @@
     "/oauth/revoke",
     [
      "OPTIONS",
+     "POST"
+    ]
+   ],
+   [
+    "/api/chat/continue",
+    [
      "POST"
     ]
    ],
