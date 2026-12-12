@@ -376,9 +376,15 @@ class StoreCore:
                 raise
         return _rows_from_result(result)
 
-    async def _stamp_assistant_sources(self, sources: object, message_id: Any, conversation_id: str) -> None:
+    async def _stamp_assistant_sources(self, sources: object, message_id: Any, conversation_id: str, status: str | None = None) -> None:
         """#9672: 들어간 메시지에 출처를 따로 찍는다. 칸이 없는 DB에서는 조용히
-        빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고 한 줄만 남긴다."""
+        빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고 한 줄만 남긴다.
+        #9673: 상태(partial/failed)도 같은 자리에서 찍는다."""
+        if status in ("partial", "failed") and isinstance(message_id, str) and message_id:
+            try:
+                await self._run("UPDATE messages SET status=? WHERE id=? AND conversation_id=?", status, message_id, conversation_id)
+            except Exception:
+                pass
         sources_json = dump_assistant_sources(sources)
         if sources_json is None or not isinstance(message_id, str) or not message_id:
             return
