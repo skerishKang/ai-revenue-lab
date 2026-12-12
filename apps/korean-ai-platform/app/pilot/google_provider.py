@@ -556,6 +556,7 @@ async def stream_google_tool_calls(*, model_id, upstream_model, spec, messages, 
                         plat._raise_upstream_error(
                             response.status_code, GOOGLE_PROVIDER_ID,
                             error.decode("utf-8", "replace"), model_id=model_id,
+                            headers=response.headers,
                         )
                     except PilotError as exc:
                         exc.upstream_status = response.status_code

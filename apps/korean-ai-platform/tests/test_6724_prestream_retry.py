@@ -165,7 +165,11 @@ def test_a_pre_answer_502_is_retried_once_on_the_same_route(
     assert len(calls) == 2
     # Same route, same model: the retry is not a substitution.
     assert {call["model_id"] for call in calls} == {MODEL_ID}
-    assert sleeps == [PRESTREAM_RETRY_DELAY_SECONDS]
+    assert len(sleeps) == 1
+    # #9865: the fixed pause now carries 0–50% jitter.
+    assert PRESTREAM_RETRY_DELAY_SECONDS <= sleeps[0] <= (
+        PRESTREAM_RETRY_DELAY_SECONDS * 1.5
+    )
     assert PRESTREAM_RETRY_LIMIT == 1
 
 
@@ -347,7 +351,11 @@ def test_a_completed_pre_answer_502_is_retried_once_by_default(monkeypatch, slee
     assert evidence[0]["error_code"] == "upstream_server_error"
     assert evidence[0]["retry_index"] == 0
     assert evidence[1]["outcome"] == "success" and evidence[1]["retry_index"] == 1
-    assert sleeps == [PRESTREAM_RETRY_DELAY_SECONDS]
+    assert len(sleeps) == 1
+    # #9865: the fixed pause now carries 0–50% jitter.
+    assert PRESTREAM_RETRY_DELAY_SECONDS <= sleeps[0] <= (
+        PRESTREAM_RETRY_DELAY_SECONDS * 1.5
+    )
 
 
 def test_two_completed_pre_answer_502s_surface_one_error(monkeypatch, sleeps):

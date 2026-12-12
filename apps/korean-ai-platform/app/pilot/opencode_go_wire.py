@@ -564,7 +564,7 @@ async def _raise_go_vendor_error(
         wire=wire, headers=headers, started_at=started_at,
     )
     try:
-        _raise_upstream_error(response.status_code, "opencode-go")
+        _raise_upstream_error(response.status_code, "opencode-go", headers=response.headers)
     except PilotError as exc:
         # PilotError.to_dict and both HTTP gateways serialize only their
         # original public fields. This attribute is server-log-only.
