@@ -1012,7 +1012,16 @@ def install_platform_state(
     # #3190: owner-gated Project Drive case-folder routes. A missing client fails
     # closed with 503; there is no global/network fallback.
     app.state.drive_case_folder_engine_client = drive_case_folder_engine_client
-    app.state.usage_gate = UsageGate(resolved, usage_store)
+    # #9652 follow-up: AI testers and administrators record usage without
+    # ever being blocked by it; the resolver reads the same authorities
+    # the request already trusts.
+    from .usage_exemption import make_usage_exempt_check
+
+    app.state.usage_gate = UsageGate(
+        resolved, usage_store,
+        exempt_check=make_usage_exempt_check(
+            d1_binding, app.state.platform_admin_authority),
+    )
 
 def install_auth_client_state(
     app,
