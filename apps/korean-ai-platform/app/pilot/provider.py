@@ -188,7 +188,7 @@ async def call_chat_completions(
                     if response.status_code in (401, 403):
                         raise UpstreamAuthFailed()
                     if response.status_code == 429:
-                        raise UpstreamRateLimited()
+                        raise UpstreamRateLimited(headers=response.headers)
                     if 300 <= response.status_code < 400:
                         raise MalformedUpstreamResponse()
                     raise UpstreamServerError()

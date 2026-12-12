@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class PilotError(Exception):
     """Base pilot error with a stable error code."""
@@ -10,6 +12,9 @@ class PilotError(Exception):
         self.code = code
         self.message = message
         self.status_code = status_code
+        # #9865: headers of the failed upstream response, for the retry
+        # policy's Retry-After read. Server-side only; never serialized.
+        self.retry_after_headers: Any = None
         super().__init__(message)
 
     def to_dict(self) -> dict[str, str]:
@@ -101,12 +106,14 @@ class UpstreamAuthFailed(PilotError):
 
 
 class UpstreamRateLimited(PilotError):
-    def __init__(self) -> None:
+    def __init__(self, headers: Any = None) -> None:
         super().__init__(
             code="upstream_rate_limited",
             message="Provider rate limit에 도달했습니다. 잠시 후 다시 시도하십시오.",
             status_code=429,
         )
+        # #9865: failed-response headers for the retry policy; server-side only.
+        self.retry_after_headers = headers
 
 
 class KiloFreeRateLimited(PilotError):
