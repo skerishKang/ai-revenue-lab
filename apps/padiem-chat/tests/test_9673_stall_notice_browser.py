@@ -319,5 +319,5 @@ def test_leaving_mid_answer_saves_the_received_part_as_partial(live, session):
     with urllib.request.urlopen(f"{live.base}/api/conversations/{conversation_id}", timeout=10) as reply:
         detail = json.load(reply)["conversation"]
     assert detail["messages"][-1] == {
-        "role": "assistant", "content": "부분", "status": "partial", "partial": True,
+        "role": "assistant", "content": "부분", "status": "partial", "partial": True, "continuable": True,
     }

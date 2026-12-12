@@ -1359,6 +1359,12 @@
    ]
   ],
   [
+   "/api/chat/continue",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/b66/runtime-config",
    [
     "GET",

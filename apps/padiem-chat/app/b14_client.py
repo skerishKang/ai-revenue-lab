@@ -489,6 +489,7 @@ def _agent_profile(
     model_parameters: Mapping[str, Any] | None = None,
     product_tier: str | None = None,
     tier_stream_fallback: bool = False,
+    continuation: str | None = None,
 ) -> AgentProfile:
     """Convert B62-owned TaskMode/model policy into the locked Core contract.
 
@@ -535,6 +536,9 @@ def _agent_profile(
                 if model_parameters
                 else {}
             ),
+            # #9591: only an explicit continuation tail enters the policy, so
+            # an ordinary turn keeps its exact pre-continuation layout.
+            **({"continuation": continuation} if continuation is not None else {}),
         },
     )
 
@@ -553,6 +557,7 @@ def _execution_request(
     tier_stream_fallback: bool = False,
     tools: tuple[ToolDefinition, ...] = (),
     tool_choice: Mapping[str, Any] | str | None = None,
+    continuation: str | None = None,
 ) -> ExecutionRequest:
     # #4379/#6842: Chat imposes no turn or character total. The thread travels as
     # the browser sent it; the model's own registered context window, applied
@@ -574,6 +579,7 @@ def _execution_request(
             model_parameters=model_parameters,
             product_tier=product_tier,
             tier_stream_fallback=tier_stream_fallback,
+            continuation=continuation,
         ),
         messages=_messages_for_b14(messages),
         additional_system_context=context,
@@ -894,6 +900,7 @@ class B14Client:
         tools: tuple[ToolDefinition, ...] = (),
         tool_choice: Mapping[str, Any] | str | None = None,
         product: str | None = None,
+        continuation: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         """Compatibility entrypoint for B62's simple default UX.
 
@@ -950,6 +957,7 @@ class B14Client:
             tier_stream_fallback=True,
             tools=tools,
             tool_choice=tool_choice,
+            continuation=continuation,
         )
         inner_stream = self._stream_core(
             request, **({"product": product} if product is not None else {})

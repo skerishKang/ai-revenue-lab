@@ -218,5 +218,6 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
         return _history_unavailable()
     if conversation is None:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
-    from .chat_failed_turn import annotate_failed_messages
-    return JSONResponse({"conversation": annotate_failed_messages(conversation)})
+    from .chat_failed_turn import annotate_failed_messages, continuation_capable
+    return JSONResponse({"conversation": annotate_failed_messages(
+        conversation, continuable=continuation_capable(store))})
