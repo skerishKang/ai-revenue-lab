@@ -148,7 +148,9 @@
       verified: "키가 확인됐어요. 쓸 모델을 골라 주세요.",
       save: "저장",
       saving: "저장 중…",
-      providerRequired: "공급사를 먼저 골라 주세요.",
+      providerRequired: "공급사를 골라 주세요.",
+      detectFound: "키를 보고 공급사를 찾았어요. 이제 키를 확인해 주세요.",
+      detectFailed: "키를 보고 공급사를 찾지 못했어요. 공급사를 직접 골라 주세요.",
       verifyRequired: "키를 먼저 확인해 주세요.",
       verifyKeyWrong: "키가 틀렸거나 권한이 없어요. 키를 다시 확인해 주세요.",
       verifyNetwork: "공급자에 연결하지 못했어요. 잠시 뒤 다시 확인해 주세요.",
@@ -212,7 +214,9 @@
       verified: "Key verified. Choose the model to use.",
       save: "Save",
       saving: "Saving…",
-      providerRequired: "Choose a provider first.",
+      providerRequired: "Choose a provider.",
+      detectFound: "We found the provider from the key. Now verify the key.",
+      detectFailed: "We could not find the provider from the key. Choose the provider yourself.",
       verifyRequired: "Verify your key first.",
       verifyKeyWrong: "The key looks wrong or has no permission. Check the key and try again.",
       verifyNetwork: "Could not reach the provider. Try again in a moment.",
@@ -782,6 +786,8 @@
     save: "byok-save",
     saving: "byok-saving",
     providerRequired: "byok-provider-required",
+    detectFound: "byok-detect-found",
+    detectFailed: "byok-detect-failed",
     verifyRequired: "byok-verify-required",
     verifyKeyWrong: "byok-verify-key-wrong",
     verifyNetwork: "byok-verify-network",
@@ -890,6 +896,7 @@
   function clearCustomState() {
     autoSequence += 1;
     autoDetection = null;
+    customProviderChosen = false;
     if (autoKeyInput) autoKeyInput.value = "";
     if (autoRegisterButton) autoRegisterButton.disabled = true;
     customProviders = [];
@@ -1181,6 +1188,7 @@
     if (!providerId) {
       customProviderChosen = false;
       customProviderId = null;
+      autoDetection = null;
       customVerified = null;
       customModelValue = "";
       customModelOptions = [];
@@ -1198,6 +1206,7 @@
     customProviderChosen = true;
     customProviderId = providerId;
     customVerified = null;
+    autoDetection = null;
     const provider = customProvider();
     customModelValue = "";
     customModelOptions = provider && Array.isArray(provider.models)
@@ -1396,6 +1405,7 @@
         // starts empty and only the user's own choice fills it.
         customProviderId = null;
         customProviderChosen = false;
+        autoDetection = null;
         customVerified = null;
         customModelValue = "";
         customModelOptions = [];
@@ -1431,23 +1441,81 @@
     }
   }
 
-  // #9346 2단계: one screen, in order — choose a provider, paste the key,
-  // press 키 확인 once (the existing verify call, no save), choose the model
-  // right here, then 저장. Changing the provider, the key, or the endpoint
-  // clears the verified candidate, so 저장 cannot reuse a stale check.
+  // CTO correction (#9346 단계2): detect fills only the provider field. Its
+  // list is a hint, never the verified candidate; verify still runs once.
+  async function detectProviderFromKey(key) {
+    const copy = customCopy();
+    const ticket = ++autoSequence;
+    try {
+      const response = await nativeFetch("/api/byok/detect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        cache: "no-store",
+        credentials: "same-origin",
+        body: JSON.stringify({ key }),
+      });
+      const data = await response.json().catch(() => null);
+      if (ticket !== autoSequence) return false;
+      const found = Boolean(response.ok && data && data.verified === true
+        && typeof data.provider === "string" && data.provider
+        && Array.isArray(data.models) && data.models.length
+        && customProviders.some((row) => row.provider === data.provider));
+      if (!found) {
+        customProviderChosen = false;
+        customProviderId = null;
+        autoDetection = null;
+        customVerified = null;
+        setCustomMessage(copy.detectFailed, "error");
+        if (customProviderSelect) customProviderSelect.focus();
+        return false;
+      }
+      autoDetection = {
+        provider: data.provider,
+        models: data.models.filter((row) => typeof row === "string" && Boolean(row) && !row.includes(key)),
+      };
+      customProviderChosen = true;
+      customProviderId = data.provider;
+      customVerified = null;
+      customModelValue = "";
+      if (customModelInput) customModelInput.value = "";
+      setCustomMessage(copy.detectFound, "ok");
+      if (customVerifyButton) customVerifyButton.focus();
+      return true;
+    } catch (_) {
+      if (ticket !== autoSequence) return false;
+      customProviderChosen = false;
+      customProviderId = null;
+      autoDetection = null;
+      customVerified = null;
+      setCustomMessage(copy.detectFailed, "error");
+      if (customProviderSelect) customProviderSelect.focus();
+      return false;
+    }
+  }
+
+  // #9346 2단계: one screen, in order — paste the key (detect fills the
+  // provider when none was chosen), press 키 확인 once (the existing verify
+  // call, no save), choose the model right here, then 저장. Changing the
+  // provider, the key, or the endpoint clears the verified candidate, so
+  // 저장 cannot reuse a stale check.
   async function verifyCustomKey() {
     if (customMutation || !auth.authenticated || !autoKeyInput) return;
     const copy = customCopy();
+    let key = autoKeyInput.value.trim();
+    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
+      setCustomMessage(copy.keyLength, "error");
+      autoKeyInput.focus();
+      return;
+    }
+    if (!customProviderChosen) {
+      const filled = await detectProviderFromKey(key);
+      if (!filled) return;
+      key = autoKeyInput.value.trim();
+    }
     const provider = customProviderChosen ? customProvider() : null;
     if (!provider) {
       setCustomMessage(copy.providerRequired, "error");
       if (customProviderSelect) customProviderSelect.focus();
-      return;
-    }
-    const key = autoKeyInput.value.trim();
-    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
-      setCustomMessage(copy.keyLength, "error");
-      autoKeyInput.focus();
       return;
     }
     const endpoint = customEndpointInput
@@ -1572,6 +1640,8 @@
           && stored.endpoint_is_default === false && stored.endpoint
           ? stored.endpoint : "";
       }
+      autoDetection = null;
+      customVerified = null;
       // #5824: success is the one-line status plus 삭제 — no extra message.
     } catch (_) {
       setCustomMessage(copy.saveFailed, "error");

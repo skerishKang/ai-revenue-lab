@@ -26,7 +26,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect  # noqa: E402
 
-from test_5121_byok_ui_browser import (  # noqa: E402
+from _support.byok_browser_harness import (  # noqa: E402
     FAKE_KEY,
     MANUAL_MODELS,
     MANUAL_PROVIDER,
@@ -50,6 +50,8 @@ BYOK_LOCALE_KEYS = (
     "byok-save",
     "byok-saving",
     "byok-provider-required",
+    "byok-detect-found",
+    "byok-detect-failed",
     "byok-verify-required",
     "byok-verify-key-wrong",
     "byok-verify-network",
@@ -78,9 +80,11 @@ def test_module_has_no_second_key_form_and_no_autodetect_button() -> None:
     assert "modeAutoByokResult" not in source
     assert "autoDetectButton" not in source
     assert "autoCard" not in source
-    # #9346 2단계: the auto-detect endpoints are no longer called from this UI.
-    assert '"/api/byok/detect"' not in source
+    # CTO 정정: detect is called only to fill the provider field; the old
+    # auto-register endpoint stays out of this UI and detect never saves.
+    assert '"/api/byok/detect"' in source
     assert '"/api/byok/register"' not in source
+    assert "detectProviderFromKey" in source
     assert "modeAutoByokVerify" in source
     # The advanced section owns no key field of its own: the single key input
     # lives above the <details>, with provider/model on the main screen.
