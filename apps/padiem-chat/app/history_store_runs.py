@@ -228,19 +228,18 @@ class RunStore(StoreCore):
         )
         return await self.get_claw_run(user_id, run_id)
 
-    async def finish_chat_stream_turn(
-        self, *, user_id: str, run_id: str, answer: str,
-    ) -> str | None:
+    async def finish_chat_stream_turn(self, *, user_id: str, run_id: str, answer: str, sources: object = None) -> str | None:
         """Append one answer to the already stored user turn, without duplication."""
         turn = await self._chat_stream_turn(user_id, run_id)
         if turn is None:
             raise HistoryForbidden("Chat stream turn is not pending")
         cid = turn["conversation_id"]
+        message_id: str | None = None
         run = await self.get_claw_run(user_id, run_id)
         if run is not None:
             # Reuse the existing PC completion invariants and verified summary.
             from .chat_pc_drive import _append_lane_answer
-            if not await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer):
+            if not await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer, sources=sources):
                 return cid
         else:
             message_chars = await self._history_message_limit(user_id)
@@ -258,6 +257,7 @@ class RunStore(StoreCore):
                 raise
         await self._run("UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
                         _now_iso(), cid, user_id)
+        await self._stamp_assistant_sources(sources, message_id, cid)  # #9672: 출처는 메시지가 들어간 뒤에 따로 찍는다(칸 없는 DB·오류에도 턴은 계속).
         return cid
 
     async def record_chat_pc_drive_run(

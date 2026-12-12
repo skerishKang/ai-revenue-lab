@@ -5,6 +5,7 @@ from __future__ import annotations
 from .file_lane import file_resolver
 
 import asyncio
+import inspect
 import json
 import logging
 import math
@@ -223,14 +224,22 @@ async def _save_terminal_history(
     user_text: str,
     answer: str | None,
     action: str = "general",
+    sources: Any = None,
 ) -> str | None:
     if not answer:
         return conversation_id
     store: HistoryStore | None = request.app.state.history_store
     if store is None:
         return conversation_id
+    # #9672: 근거가 붙은 답은 화면에 보인 출처를 저장에도 실어, 다시 열어도
+    # 같은 출처 목록이 남는다(#9860과 같은 정규화·능력 확인). 출처가 없으면
+    # 종전 저장 모양 그대로다.
+    from .chat_failed_turn import append_exchange_with_sources
     try:
-        saved = await store.append_exchange(user_id, conversation_id, user_text, answer, product_scope=PRODUCT_SCOPE_CHAT)
+        saved = await append_exchange_with_sources(
+            store, user_id, conversation_id, user_text, answer,
+            sources=sources, product_scope=PRODUCT_SCOPE_CHAT,
+        )
     except HistoryForbidden:
         return None
     except Exception:
@@ -244,6 +253,26 @@ async def _save_terminal_history(
         request, user_text=user_text, answer=answer, conversation_id=saved, action=action,
     )
     return saved
+
+
+def _finish_sources_kwargs(finish: Any, sources: Any) -> dict[str, Any]:
+    """#9672: finish_chat_stream_turn이 출처 인자를 받을 때만 실어 준다.
+
+    받지 못하는 저장소 대역에 넘기면 TypeError가 저장 실패로 삼켜지므로
+    (append_exchange_with_sources와 같은 이유), 호출 전에 능력을 확인한다.
+    """
+    if not sources:
+        return {}
+    try:
+        parameters = inspect.signature(finish).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "sources" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    ):
+        return {"sources": sources}
+    return {}
 
 
 def public_grounding_evidence(items: Any) -> list[dict[str, Any]]:
@@ -598,6 +627,7 @@ async def _answer_orchestration_direct(
         user_text=result.user_text,
         answer=result.answer,
         action="web_search" if grounded_evidence else "general",
+        sources=grounded_evidence,
     )
     timing.mark("save")
     payload: dict[str, Any] = {
@@ -837,7 +867,10 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
         async def complete_stream(result):
             fields = {"conversation_id": saved_id}
             try:
-                await finish(user_id=uid, run_id=pc_run_id, answer=result.answer)
+                await finish(
+                    user_id=uid, run_id=pc_run_id, answer=result.answer,
+                    **_finish_sources_kwargs(finish, grounded_evidence),
+                )
                 if pc_context["pc_tools"] is None:
                     from .claw_general_run_history import project_completed_chat_turn
                     await project_completed_chat_turn(
@@ -879,6 +912,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 request, user_id=uid, conversation_id=result.conversation_id,
                 user_text=result.user_text, answer=result.answer,
                 action="web_search" if grounded_evidence else "general",
+                sources=grounded_evidence,
             )
             fields = {
                 "conversation_id": saved or result.conversation_id,
@@ -1397,6 +1431,7 @@ async def _model_first_json(
         conversation_id=conversation_id,
         user_text=user_text,
         answer=answer,
+        sources=grounded_evidence,
     )
     timing.mark("save")
     return JSONResponse(
@@ -1673,6 +1708,7 @@ async def _model_first_ndjson(
             conversation_id=conversation_id,
             user_text=user_text,
             answer=answer,
+            sources=grounded_evidence,
         )
         timing.mark("save")
         yield line(
@@ -1803,7 +1839,10 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
         finish = getattr(getattr(request.app.state, "history_store", None), "finish_chat_stream_turn", None)
         if isinstance(result.answer, str) and result.answer and callable(finish):
             try:
-                saved_id = await finish(user_id=uid, run_id=stream_run_id, answer=result.answer)
+                saved_id = await finish(
+                    user_id=uid, run_id=stream_run_id, answer=result.answer,
+                    **_finish_sources_kwargs(finish, grounded_evidence),
+                )
             except Exception:
                 pass
     else:
@@ -1814,6 +1853,7 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
             user_text=result.user_text,
             answer=result.answer,
             action="connector" if is_connector_continuation else "general",
+            sources=grounded_evidence,
         )
     payload: dict[str, Any] = {
         "orchestration": dict(result.orchestration),
