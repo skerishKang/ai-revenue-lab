@@ -653,6 +653,11 @@
     }
     paragraph.textContent = text;
     content.appendChild(paragraph);
+    // #9824 후속: 저장된 출처가 있으면 실시간 답과 같은 목록으로 다시 보인다.
+    if (stored && Array.isArray(stored.sources) && stored.sources.length
+      && window.PadiemSearchSources && typeof window.PadiemSearchSources.render === "function") {
+      window.PadiemSearchSources.render(article, stored.sources);
+    }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
   }
   function renderWebGroundingNotice(content, notice, metadata) {

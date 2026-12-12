@@ -22,6 +22,7 @@ from .history_pinned import _pinned_column_missing
 from .history_project_cursor import decode_project_cursor, encode_project_cursor
 from .history_rows import _changed_rows, _project_from_row
 from .history_search import _normalize_search_query, _search_snippet
+from .history_sources import dump_assistant_sources, parse_stored_sources
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
@@ -261,6 +262,11 @@ class ConversationStore(StoreCore):
             status = str(row.get("status") or "complete")
             if status != "complete":
                 entry["status"] = status
+            # #9824 후속: 출처 칸이 있는 행만 실어 보내고, 칸이 없는
+            # DB·예전 행은 종전 모양을 유지한다.
+            stored_sources = parse_stored_sources(row.get("sources"))
+            if stored_sources:
+                entry["sources"] = stored_sources
             detail_messages.append(entry)
         return {
             "id": str(conv.get("id", "")), "title": str(conv.get("title", "")),
@@ -447,7 +453,7 @@ class ConversationStore(StoreCore):
     async def append_exchange(
         self, user_id: str, conversation_id: str | None, user_text: str, assistant_text: str,
         project_id: str | None = None, *, product_scope: str, assistant_message_id: str | None = None,
-        assistant_partial: bool = False,
+        assistant_partial: bool = False, assistant_sources: object = None,
     ) -> str:
         scope = _require_product_scope(product_scope)
         message_chars = await self._history_message_limit(user_id, scope)
@@ -513,6 +519,18 @@ class ConversationStore(StoreCore):
                 answer_msg_id, cid, assistant_content, now,
             )
             persisted = True
+            # #9824 후속: 출처는 표시용이므로 턴이 이미 들어간 뒤에 따로
+            # 찍는다. 칸이 없는 DB(마이그레이션 전)에서는 조용히 빠뜨리고,
+            # 턴 저장 자체는 실패로 만들지 않는다.
+            sources_json = dump_assistant_sources(assistant_sources)
+            if sources_json is not None:
+                try:
+                    await self._run(
+                        "UPDATE messages SET sources=? WHERE id=? AND conversation_id=?",
+                        sources_json, answer_msg_id, cid,
+                    )
+                except Exception:
+                    pass
             await self._run("UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?", now, cid, user_id)
             if project_id is not None:
                 await self._run("UPDATE projects SET updated_at=? WHERE id=? AND user_id=?", now, project_id, user_id)

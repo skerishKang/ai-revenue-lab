@@ -96,9 +96,23 @@ def _accepts_assistant_message_id(append: Any) -> bool:
     )
 
 
+def _accepts_sources(append: Any, name: str = "assistant_sources") -> bool:
+    """Whether a store append accepts the sources argument (#9824 후속)."""
+    try:
+        parameters = inspect.signature(append).parameters
+    except (TypeError, ValueError):
+        return False
+    if name in parameters:
+        return True
+    return any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
 async def _save_claw_exchange(
     request: Request, *, conversation_id: str | None, user_text: str,
-    answer: str, assistant_message_id: str | None = None,
+    answer: str, assistant_message_id: str | None = None, sources: object = None,
 ) -> str | None:
     """Exact completed exchange only; unavailable history does not replay P01."""
     if (not isinstance(answer, str) or not answer.strip()
@@ -128,14 +142,15 @@ async def _save_claw_exchange(
         # #5015: the run-scoped answer id is passed only to a store that
         # supports it, so a store without that correlation keeps its existing
         # contract instead of losing the whole exchange.
+        extra: dict[str, Any] = {}
         if assistant_message_id is not None and _accepts_assistant_message_id(append):
-            saved = append(
-                uid, conversation_id, user_text, answer, project_id,
-                product_scope=PRODUCT_SCOPE_CHAT,
-                assistant_message_id=assistant_message_id,
-            )
-        else:
-            saved = append(uid, conversation_id, user_text, answer, project_id, product_scope=PRODUCT_SCOPE_CHAT)
+            extra["assistant_message_id"] = assistant_message_id
+        if sources and _accepts_sources(append):
+            extra["assistant_sources"] = sources
+        saved = append(
+            uid, conversation_id, user_text, answer, project_id,
+            product_scope=PRODUCT_SCOPE_CHAT, **extra,
+        )
         if inspect.isawaitable(saved):
             saved = await saved
         if not isinstance(saved, str):
@@ -147,7 +162,7 @@ async def _save_claw_exchange(
 
 async def _append_staged_claw_answer(
     request: Request, *, run_id: str, conversation_id: str, answer: str,
-    message_id: str | None = None,
+    message_id: str | None = None, sources: object = None,
 ) -> bool:
     """Append only the verified answer to an already-staged owner run.
 
@@ -172,10 +187,13 @@ async def _append_staged_claw_answer(
             conversation_id=conversation_id, command_id=run_id,
             revision_ref="general_answer",
         )
+        staged_kwargs: dict[str, Any] = {}
+        if sources and _accepts_sources(append, "sources"):
+            staged_kwargs["sources"] = sources
         appended = append(
             user_id=uid, run_id=run_id,
             message_id=resolved_id,
-            summary=answer, content=answer, status="completed",
+            summary=answer, content=answer, status="completed", **staged_kwargs,
         )
         if inspect.isawaitable(appended):
             appended = await appended
@@ -212,7 +230,7 @@ async def _record_completed_claw_result(
     request: Request, *, run_id: str, conversation_id: str | None,
     user_text: str, answer: str, authorized_workspace_id: str | None,
     first_turn_grant: B54VerifiedCodingContextV1 | None = None,
-    staged_conversation_id: str | None = None,
+    staged_conversation_id: str | None = None, sources: object = None,
 ) -> str | None:
     """Persist only a verified completed Claw result; never replay Engine.
 
@@ -237,13 +255,13 @@ async def _record_completed_claw_result(
         saved_conversation_id = staged_conversation_id
         staged_answer_saved = await _append_staged_claw_answer(
             request, run_id=run_id, conversation_id=staged_conversation_id,
-            answer=answer, message_id=answer_message_id,
+            answer=answer, message_id=answer_message_id, sources=sources,
         )
     else:
         saved_conversation_id = await _save_claw_exchange(
             request, conversation_id=conversation_id,
             user_text=user_text, answer=answer,
-            assistant_message_id=answer_message_id,
+            assistant_message_id=answer_message_id, sources=sources,
         )
     # #3933 S1: link the reserved first-turn grant to its verified outcome.
     # Best-effort provenance only: a grant-store failure must never conceal
