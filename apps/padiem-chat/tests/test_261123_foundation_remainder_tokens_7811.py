@@ -31,6 +31,7 @@ ROOT_TOKENS = {
     "--foundation-sidebar-base": "rgba(6, 7, 9, .86)",
     "--foundation-sidebar-shadow": "rgba(0, 0, 0, .16)",
     "--foundation-strong-text": "#fff",
+    "--foundation-mark-base": "#2f6f99",
     "--foundation-mark-edge": "rgba(255, 255, 255, .18)",
     "--foundation-mark-shadow": "rgba(0, 0, 0, .22)",
     "--foundation-control-edge": "rgba(255, 255, 255, .17)",
@@ -59,7 +60,8 @@ def test_root_tokens_hold_the_pre_change_literals() -> None:
     roots = [r for r in TOKEN_RULES if r.selectors == [":root"] and r.media is None]
     assert len(roots) == 1
     # #9566: --foundation-mark-base는 유일 소비자(마크 배경 그라데이션)가
-    # 공용 accent 배경으로 바뀌면서 사라졌다 — 목록에서도 뺀다.
+    # 공용 accent 배경으로 바뀌면서 사라졌다가, #9612 후속에서 로고 전용
+    # 바탕 토큰으로 되살렸다(값은 관리자 브랜드 색 #2f6f99 고정).
     for name, literal in ROOT_TOKENS.items():
         assert _norm(declaration(roots[0], name)) == _norm(literal), name
 
