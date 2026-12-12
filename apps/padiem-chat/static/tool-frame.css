@@ -256,6 +256,7 @@ html body .tool-primary:focus-visible,
   gap: 8px;
   padding: 14px 24px 22px;
   border-top: 1px solid var(--line);
+  flex: none;
 }
 
 /* 좁은 화면(390): 머리글은 한 줄로 줄이고, 창은 전체 높이 시트가 된다. */
