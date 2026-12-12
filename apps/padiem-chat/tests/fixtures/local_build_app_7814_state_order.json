@@ -450,6 +450,12 @@
     ]
    ],
    [
+    "/api/ops/member-tier",
+    [
+     "POST"
+    ]
+   ],
+   [
     "/api/ops/pc/self-heal",
     [
      "POST"
@@ -3166,6 +3172,12 @@
    ],
    [
     "/api/ops/notify-event",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/ops/member-tier",
     [
      "POST"
     ]
