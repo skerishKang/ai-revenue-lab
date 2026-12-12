@@ -192,6 +192,16 @@
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", replaceIfVisible);
     }
+    // #9807: the keyboard inset moves the composer through a root style
+    // variable, with no resize of the viewport or its anchor. Re-place on
+    // that mutation directly instead of waiting for the next frame, so a
+    // shown chip never stays over the button row the composer moved into.
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(replaceIfVisible).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["style"],
+      });
+    }
     if (document.fonts && document.fonts.addEventListener) {
       document.fonts.addEventListener("loadingdone", replaceIfVisible);
     }
