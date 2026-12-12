@@ -552,12 +552,11 @@
   }
   function resetConversation(preserveProject = true) {
     if (deps.conversationProduct === deps.PRODUCT_CLAW && deps.shell.dataset.state === "claw") {
+      // Moving to Chat must still start a new conversation: the view reset
+      // clears the shared id/messages, or the next turn appends to the old one.
       deps.switchConversationProduct(deps.PRODUCT_CHAT);
+      deps.resetConversationView(preserveProject);
       deps.shell.dataset.state = "chat";
-      deps.setNavActive();
-      window.PadiemChatMemoryReview?.sync?.();
-      deps.closeSidebar();
-      deps.input.focus();
       return;
     }
     deps.resetConversationView(preserveProject);
