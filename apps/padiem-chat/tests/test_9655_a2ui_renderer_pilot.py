@@ -121,6 +121,16 @@ def base():
         web.shutdown()
 
 
+# 여는(_open·_chat) 쪽은 시험이 끝나면 문맥을 닫지 않는다. 모듈 공용 브라우저에
+# 문맥이 쌓이면 뒤 시험의 요소 캡처가 몇 초씩 늦어지고 제한을 넘길 수 있어,
+# 시험마다 문맥을 닫아 새 상태로 시작하게 한다.
+@pytest.fixture(autouse=True)
+def _close_contexts_after_each_test(browser):
+    yield
+    for context in list(browser.contexts):
+        context.close()
+
+
 @pytest.fixture(scope="module")
 def browser():
     if sync_playwright is None:
@@ -748,10 +758,24 @@ def _ratio(page, scratch, selector):
     return _contrast(ink, floor)
 
 
+# _chat은 풍부한 응답 표식이 붙으면 돌아오지만, 메시지 등장 애니메이션은 그 뒤에도
+# 잠깐 계속된다. 캡처의 안정 대기가 그 움직임을 기다리게 두는 대신, 카드가 그려지고
+# 폰트가 실리고 해당 메시지 안의 애니메이션이 멈춘 뒤에 재는 것이 실제 화면 준비
+# 신호에 맞는다. 범위는 해당 메시지로만 한정한다(화면 다른 곳의 무한 애니메이션은
+# 측정과 무관하다).
+READY = """() => {
+  const article = document.querySelector('.assistant-message[data-rich-response="true"]');
+  if (!article || !article.querySelector('.assistant-content .rich-response .a2ui-surface')) return false;
+  if (document.fonts.status !== 'loaded') return false;
+  return article.getAnimations({ subtree: true }).every((item) => item.playState !== 'running');
+}"""
+
+
 @requires_browser
 @pytest.mark.parametrize("theme", ["padiem-glass", "light", "dark", "cinematic", "padiem-home"])
 def test_labels_values_and_button_text_are_readable_in_every_theme(browser, base, theme):
     page = _chat(browser, base, _fence(sample()), flag=True, theme=theme)
+    page.wait_for_function(READY)
     scratch = page.context.new_page()
     ratios = {
         "caption": _ratio(page, scratch, ".a2ui-text--caption"),
