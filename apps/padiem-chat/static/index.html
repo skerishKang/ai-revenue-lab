@@ -246,31 +246,31 @@
     <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
     <main class="main-panel">
       <div id="pcHelperUpdateBanner" class="pc-helper-update-banner" role="status" aria-live="polite" hidden></div>
-      <dialog class="feedback-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
-        <div class="feedback-panel">
-          <header class="feedback-header">
-            <h2 id="feedbackTitle" data-locale-key="feedback-entry">의견 보내기</h2>
-            <button class="feedback-button" id="feedbackClose" type="button" data-locale-aria-label="feedback-close" aria-label="의견 창 닫기">×</button>
+      <dialog class="feedback-dialog tool-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
+          <header class="tool-dialog-head feedback-header">
+            <h2 class="tool-dialog-title" id="feedbackTitle" data-locale-key="feedback-entry">의견 보내기</h2>
+            <div class="feedback-tools">
+              <button class="feedback-button feedback-refresh-button" id="feedbackOwnRefresh" type="button" data-locale-aria-label="feedback-refresh" aria-label="새로 보기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg></button>
+              <button class="feedback-button" id="feedbackClose" type="button" data-locale-aria-label="feedback-close" aria-label="의견 창 닫기">×</button>
+            </div>
           </header>
-          <nav class="feedback-tabs" role="tablist" data-locale-aria-label="feedback-sections" aria-label="의견 메뉴">
-            <button class="feedback-button" id="feedbackComposeTab" type="button" role="tab" aria-selected="true" aria-controls="feedbackComposePanel" data-locale-key="feedback-compose">의견 쓰기</button>
-            <button class="feedback-button" id="feedbackOwnTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackOwnPanel" data-locale-key="feedback-own">내 의견</button>
-            <button class="feedback-button" id="feedbackAdminTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackAdminPanel" data-locale-key="feedback-inbox" hidden>받은 의견</button>
-            <button class="feedback-button" id="feedbackUsageTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackUsagePanel" data-locale-key="usage-tab" hidden>사용 일지</button>
+          <nav class="feedback-tabs tool-tabs" role="tablist" data-locale-aria-label="feedback-sections" aria-label="의견 메뉴">
+            <button class="tool-tab" id="feedbackComposeTab" type="button" role="tab" aria-selected="true" aria-controls="feedbackComposePanel" data-locale-key="feedback-compose">의견 쓰기</button>
+            <button class="tool-tab" id="feedbackOwnTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackOwnPanel" data-locale-key="feedback-own">내 의견</button>
+            <button class="tool-tab" id="feedbackAdminTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackAdminPanel" data-locale-key="feedback-inbox" hidden>받은 의견</button>
+            <button class="tool-tab" id="feedbackUsageTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackUsagePanel" data-locale-key="usage-tab" hidden>사용 일지</button>
           </nav>
+          <div class="tool-dialog-body feedback-body">
           <section id="feedbackComposePanel" aria-labelledby="feedbackComposeTab">
             <p class="feedback-help" data-locale-key="feedback-help">불편했던 점이나 바라는 기능을 알려 주세요.</p>
             <button class="feedback-button" id="feedbackLogin" type="button" data-locale-key="feedback-login">로그인 후 의견을 보낼 수 있습니다.</button>
             <form id="feedbackForm">
-              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea></label>
-              <p class="feedback-count" id="feedbackCount" aria-live="polite"></p>
-              <label class="feedback-consent" for="feedbackConsent"><input id="feedbackConsent" type="checkbox" /><span data-locale-key="feedback-consent">현재 화면 정보도 함께 보내기 (선택): 화면 URL, 화면 크기, 앱 버전만 포함하며 대화 내용과 계정 정보는 포함하지 않습니다.</span></label>
+              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea><span class="feedback-count" id="feedbackCount" aria-live="polite"></span></label>
+              <label class="feedback-consent" for="feedbackConsent"><input id="feedbackConsent" type="checkbox" /><span><span data-locale-key="feedback-consent">현재 화면 정보도 함께 보내기 (선택)</span><span class="feedback-consent-help" data-locale-key="feedback-consent-help">화면 주소·크기·앱 버전만 포함합니다. 대화 내용과 계정 정보는 포함하지 않습니다.</span></span></label>
               <p class="feedback-help" id="feedbackLimit"></p>
-              <button class="feedback-button" id="feedbackSubmit" type="submit" data-locale-key="feedback-send">의견 보내기</button>
             </form>
           </section>
           <section id="feedbackOwnPanel" aria-labelledby="feedbackOwnTab" hidden>
-            <button class="feedback-button" id="feedbackOwnRefresh" type="button" data-locale-key="feedback-refresh">새로 보기</button>
             <ul class="feedback-list" id="feedbackOwnList"></ul>
             <button class="feedback-button" id="feedbackOwnMore" type="button" data-locale-key="feedback-more" hidden>더 보기</button>
           </section>
@@ -288,8 +288,11 @@
             <p class="usage-empty" data-locale-key="usage-empty" hidden>사용 기록이 아직 없습니다. AI 명예회원이 첫 질문을 보내면 여기에 표시됩니다.</p>
             <ol class="usage-list" hidden></ol>
           </section>
+          </div>
           <p class="feedback-status-line" id="feedbackStatus" role="status" aria-live="polite"></p>
-        </div>
+          <div class="tool-dialog-foot feedback-foot" id="feedbackFoot">
+            <button class="feedback-button feedback-button-primary tool-primary" id="feedbackSubmit" type="submit" form="feedbackForm" data-locale-key="feedback-send">의견 보내기</button>
+          </div>
       </dialog>
       <dialog class="news-dialog" id="newsDialog" aria-labelledby="newsTitle">
         <div class="news-panel">

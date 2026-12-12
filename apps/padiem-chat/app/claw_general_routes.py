@@ -434,7 +434,7 @@ async def _claw_general_terminal(
         user_text=user_text, answer=outcome.answer,
         authorized_workspace_id=authorized_workspace_id,
         first_turn_grant=first_turn_context,
-        staged_conversation_id=staged_conversation_id,
+        staged_conversation_id=staged_conversation_id, sources=search_sources,
     )
     _claw_stage(CLAW_STAGE_PERSIST, persist_started)
     # #6460 step 3: the owner's stop control uses the run id the live SSE
@@ -636,7 +636,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 user_text=user_text, answer=answer,
                 authorized_workspace_id=authorized_workspace_id,
                 first_turn_grant=first_turn_context,
-                staged_conversation_id=staged_conversation_id,
+                staged_conversation_id=staged_conversation_id, sources=search_sources,
             )
 
         async def after_live_terminal_without_answer(terminal_class: str) -> None:

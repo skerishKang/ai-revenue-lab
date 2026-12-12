@@ -17,6 +17,7 @@ from starlette.background import BackgroundTask
 from .harness_tool_rules import strip_turn_status_footer
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
+from .history_sources import dump_assistant_sources
 from .history_text import _bounded_text, _now_iso
 
 _LOG = logging.getLogger(__name__)
@@ -197,6 +198,31 @@ def continuation_tail(text: object) -> str:
     return value
 
 
+def _accepts_assistant_sources(append) -> bool:
+    """저장소의 append_exchange가 assistant_sources 인자를 받는지 본다.
+
+    받지 못하는 저장소에 넘기면 TypeError가 저장 실패로 삼켜지므로
+    (_accepts_assistant_partial와 같은 이유), 호출 전에 능력을 확인한다.
+    """
+    try:
+        parameters = inspect.signature(append).parameters
+    except (TypeError, ValueError):
+        return False
+    if "assistant_sources" in parameters:
+        return True
+    return any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
+async def append_exchange_with_sources(store, *args, sources=None, **kwargs):
+    """출처를 받을 수 있는 저장소에만 실어 append_exchange를 호출한다."""
+    if sources and _accepts_assistant_sources(store.append_exchange):
+        kwargs["assistant_sources"] = sources
+    return await store.append_exchange(*args, **kwargs)
+
+
 def _accepts_assistant_partial(append) -> bool:
     """저장소의 append_exchange가 assistant_partial 인자를 받는지 본다.
 
@@ -303,12 +329,12 @@ class TurnSaveGuard:
         self.settled = True
         return saved
 
-    async def success(self, answer: str) -> str | None:
+    async def success(self, answer: str, assistant_sources=None) -> str | None:
         """성공 답을 저장한다. 저장 도중 취소되면 턴은 아직 정해지지 않은 것으로 둔다."""
         try:
             saved = await save_success_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, answer,
-                project_id=self.project_id,
+                project_id=self.project_id, assistant_sources=assistant_sources,
             )
         except asyncio.CancelledError:
             raise
@@ -366,7 +392,7 @@ class TurnSaveGuard:
 
 
 async def _replace_failed_last(
-    store, uid, conversation_id, user_text, answer, *, project_id=None,
+    store, uid, conversation_id, user_text, answer, *, project_id=None, assistant_sources=None,
 ) -> bool:
     """#9632 후속: 마지막 교환이 실패 문구면 그 답변 자리를 성공 답변으로 바꾼다.
 
@@ -416,15 +442,22 @@ async def _replace_failed_last(
     )
     try:
         await store._run(
-            "UPDATE messages SET content=?, status='complete' WHERE id=? AND conversation_id=?",
-            assistant_content, answer_id, cid,
+            "UPDATE messages SET content=?, status='complete', sources=? WHERE id=? AND conversation_id=?",
+            assistant_content, dump_assistant_sources(assistant_sources), answer_id, cid,
         )
     except Exception:
-        # 상태 칸이 없는 DB에서는 내용만 바꾼다(레거시 문구 판정이 계속 권위).
-        await store._run(
-            "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
-            assistant_content, answer_id, cid,
-        )
+        try:
+            # 출처 칸이 없는 DB에서는 상태까지만 바꾼다.
+            await store._run(
+                "UPDATE messages SET content=?, status='complete' WHERE id=? AND conversation_id=?",
+                assistant_content, answer_id, cid,
+            )
+        except Exception:
+            # 상태 칸이 없는 DB에서는 내용만 바꾼다(레거시 문구 판정이 계속 권위).
+            await store._run(
+                "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+                assistant_content, answer_id, cid,
+            )
     await store._run(
         "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
         _now_iso(), cid, uid,
@@ -433,7 +466,7 @@ async def _replace_failed_last(
 
 
 async def save_success_exchange(
-    store, uid, conversation_id, user_text, answer, *, project_id=None,
+    store, uid, conversation_id, user_text, answer, *, project_id=None, assistant_sources=None,
 ) -> str | None:
     """성공 답변을 저장한다. 바로 앞 실패 턴이 있으면 그 자리를 바꾼다.
 
@@ -444,19 +477,20 @@ async def save_success_exchange(
         try:
             replaced = await _replace_failed_last(
                 store, uid, conversation_id, user_text, answer, project_id=project_id,
+                assistant_sources=assistant_sources,
             )
         except Exception:
             replaced = False
         if replaced:
             return conversation_id
     if project_id is None:
-        return await store.append_exchange(
-            uid, conversation_id, user_text, answer,
-            product_scope=PRODUCT_SCOPE_CHAT,
+        return await append_exchange_with_sources(
+            store, uid, conversation_id, user_text, answer,
+            sources=assistant_sources, product_scope=PRODUCT_SCOPE_CHAT,
         )
-    return await store.append_exchange(
-        uid, conversation_id, user_text, answer,
-        project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+    return await append_exchange_with_sources(
+        store, uid, conversation_id, user_text, answer,
+        sources=assistant_sources, project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
     )
 
 

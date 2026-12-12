@@ -172,6 +172,7 @@
     const heading = element("div", "feedback-item-heading");
     const title = element("span", "feedback-item-title");
     title.append(element("span", "feedback-date", date(item.created_at)), element("span", "feedback-summary", firstLine(item.body)));
+    if (!admin) title.append(element("span", "feedback-reply-count", copy("replies", { count: item.replies.length })));
     const badge = element("span", "feedback-status feedback-status-" + item.status, copy("status-" + item.status));
     heading.append(title, badge);
     if (admin && item.is_ai_tester) heading.append(element("span", "feedback-ai-badge", copy("ai-badge")));
@@ -230,9 +231,11 @@
         row.append(read);
       }
     }
-    const idNode = element("code", "feedback-id", item.id);
-    idNode.title = item.id;
-    row.append(idNode);
+    if (admin) {
+      const idNode = element("code", "feedback-id", item.id);
+      idNode.title = item.id;
+      row.append(idNode);
+    }
     return row;
   }
   function paintSiteRow(item) {
@@ -314,6 +317,8 @@
     const adminView = state.admin || state.siteAdmin;
     nodes.login.hidden = signedIn;
     nodes.submit.disabled = !signedIn || state.busy || state.ownLoading;
+    nodes.submit.setAttribute("aria-disabled", String(!nodes.body.value.trim()));
+    if (nodes.foot) nodes.foot.hidden = state.view !== "compose";
     nodes.body.disabled = nodes.consent.disabled = !signedIn || state.busy;
     nodes.adminTab.hidden = !adminView;
     nodes.usageTab.hidden = !state.admin;
@@ -544,9 +549,10 @@
       ownRefresh: "feedbackOwnRefresh", adminRefresh: "feedbackAdminRefresh", filter: "feedbackFilter", notice: "feedbackNotice", noticeText: "feedbackNoticeText" };
     nodes = Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, document.getElementById(id)]));
     if (Object.values(nodes).some((node) => !node)) return;
+    nodes.foot = document.getElementById("feedbackFoot");
     nodes.entry.addEventListener("click", () => show());
     nodes.form.addEventListener("submit", submit);
-    nodes.body.addEventListener("input", () => { nodes.count.textContent = copy("count", { count: Array.from(nodes.body.value).length, limit: state.bodyLimit }); });
+    nodes.body.addEventListener("input", () => { nodes.count.textContent = copy("count", { count: Array.from(nodes.body.value).length, limit: state.bodyLimit }); nodes.submit.setAttribute("aria-disabled", String(!nodes.body.value.trim())); });
     nodes.dialog.addEventListener("close", closed);
     document.getElementById("feedbackClose").addEventListener("click", close);
     nodes.login.addEventListener("click", () => { close(); document.getElementById("loginButton")?.click(); });

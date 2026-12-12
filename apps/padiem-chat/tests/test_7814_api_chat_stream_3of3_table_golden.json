@@ -177,7 +177,17 @@
         "user_text": "search fake",
         "answer": "fake streamed answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_sources": [
+            {
+              "id": "src-3of3",
+              "title": "검색 근거 제목",
+              "url": "https://example.test/source-3of3",
+              "snippet": "검색 근거 요약",
+              "retrieved_at": "2026-11-17T00:00:00Z",
+              "source_type": "web"
+            }
+          ]
         }
       },
       {
