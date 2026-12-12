@@ -30,7 +30,7 @@ from .byok_credentials import CustomProviderSelectionError
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
-from .chat_failed_turn import TurnSaveGuard, failure_copy_for
+from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failure_copy_for
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1287,7 +1287,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
                                         # 성공 답변으로 바꾼다(질문 중복 방지).
-                                        saved_id = await guard.success(answer)
+                                        saved_id = await guard.success(answer, done_payload.get("evidence"))
                                     except HistoryForbidden:
                                         yield _public_sse(
                                             "error",
@@ -1829,10 +1829,10 @@ async def api_chat(request: Request) -> JSONResponse:
         if latest_user:
             try:
                 if effective_project_id is None:
-                    saved_id = await store.append_exchange(uid, conversation_id, latest_user, result["answer"], product_scope=PRODUCT_SCOPE_CHAT)
+                    saved_id = await append_exchange_with_sources(store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), product_scope=PRODUCT_SCOPE_CHAT)
                 else:
-                    saved_id = await store.append_exchange(
-                        uid, conversation_id, latest_user, result["answer"], project_id=effective_project_id,
+                    saved_id = await append_exchange_with_sources(
+                        store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), project_id=effective_project_id,
                         product_scope=PRODUCT_SCOPE_CHAT,
                     )
             except HistoryForbidden:
