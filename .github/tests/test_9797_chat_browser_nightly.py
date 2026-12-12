@@ -57,11 +57,27 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         self.job = self.data["jobs"]["browser-tests"]
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_main_and_ready_prs_on_github_hosted_runners(self):
+    def test_main_and_ready_prs_pick_the_runner_first(self):
+        # CGI-first assignment: the pick job decides hosted vs CGI labels;
+        # fork PRs stay hosted (the picker gates on the head repo), and a
+        # failed pick falls back to ubuntu-24.04 instead of skipping.
         self.assertIn("refs/heads/main", self.job["if"])
         self.assertIn("!github.event.pull_request.draft", self.job["if"])
-        self.assertEqual(self.job["runs-on"], "ubuntu-24.04")
-        self.assertNotIn("self-hosted", self.text)
+        self.assertEqual(
+            self.job["runs-on"],
+            "${{ fromJSON(needs.browser-tests-runner.outputs.labels || '[\"ubuntu-24.04\"]') }}",
+        )
+        self.assertIn("browser-tests-runner", self.job["needs"])
+
+    def test_self_hosted_skips_apt_and_checks_libraries(self):
+        # Self-hosted runners get no apt rights: the deps step verifies the
+        # required libraries instead of installing, and fails closed when
+        # one is missing. Hosted runners keep installing via apt.
+        text = self.text
+        self.assertIn("grep -q 'self-hosted'", text)
+        self.assertIn("LIB_CHECK=PASS", text)
+        self.assertIn("MISSING_LIB=", text)
+        self.assertIn("playwright install-deps chromium", text)
 
     def test_four_shards_fail_fast_off(self):
         matrix = self.job["strategy"]["matrix"]
