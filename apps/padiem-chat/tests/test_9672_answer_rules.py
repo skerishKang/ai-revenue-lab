@@ -122,6 +122,19 @@ async def test_plain_turn_carries_every_style_rule_inside_the_response_policy() 
 
 
 @pytest.mark.asyncio
+async def test_mail_draft_uses_the_same_style_rules_without_grounding() -> None:
+    system, provider = await _assembled_system([
+        {"role": "user", "content": "거래처 담당자 님께 볼 연말 감사 인사 메일 초안 써줘"},
+    ])
+
+    assert provider.search_calls == []
+    assert ANSWER_STYLE_RULES[1] in system  # #9650: no stray English in Korean answers.
+    assert ANSWER_STYLE_RULES[3] in system  # #9651: concise, natural, non-repetitive mail.
+    assert "웹 근거 사용 규칙" not in system
+    assert GROUNDING_SOURCE_LIST_RULE not in system
+
+
+@pytest.mark.asyncio
 async def test_each_rule_names_the_behaviour_it_is_for() -> None:
     system, _ = await _assembled_system(STABLE)
 

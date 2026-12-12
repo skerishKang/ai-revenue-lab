@@ -333,6 +333,17 @@ _WRITING_FACT_WORDS = (
     "얼마",
 )
 
+# Public law used as the authority for new draft text still needs verification.
+# Intentionally narrower than _EXTERNAL_FACT_NOUNS: a request to draft a notice
+# about the user's own policy or to remove a supplied source marker must not
+# export that private material as a web query.
+_PUBLIC_LEGAL_FACTS = (
+    "법률",
+    "법규",
+    "법령",
+    "시행령",
+)
+
 _STABLE_CONCEPT_CUES = (
     "무슨 뜻",
     "뜻이 뭐",
@@ -519,6 +530,23 @@ def _asks_current_external_fact(normalized: str) -> bool:
     ) and _contains_any(compact, _INFORMATION_REQUEST):
         return True
     return _asks_event_result(compact)
+
+
+def _writing_uses_external_fact(normalized: str) -> bool:
+    """Whether new or transformed text needs a current fact as source material.
+
+    A drafting verb can consume a fact without asking the model to "tell" it
+    separately: "오늘 환율로 견적 메일 써줘" needs the rate just as much as
+    "오늘 환율 알려줘". Public law is included for the same reason. Generic
+    private-policy wording and supplied source-text transformations are not.
+    """
+    compact = _compact(normalized)
+    return (
+        _asks_current_external_fact(compact)
+        or _contains_any(compact, _VOLATILE_FACTS)
+        or _contains_any(compact, _CURRENT_OFFICE)
+        or _contains_any(compact, _PUBLIC_LEGAL_FACTS)
+    )
 
 
 def _asks_event_result(normalized: str) -> bool:
@@ -748,6 +776,7 @@ _DRAFTING_CUES = _Cues(_DRAFTING_CUES, "stem")
 _WRITING_OBJECTS = _Cues(_WRITING_OBJECTS, "noun")
 _WRITING_VERBS = _Cues(_WRITING_VERBS, "stem")
 _WRITING_FACT_WORDS = _Cues(_WRITING_FACT_WORDS, "stem")
+_PUBLIC_LEGAL_FACTS = _Cues(_PUBLIC_LEGAL_FACTS, "noun")
 _STABLE_CONCEPT_CUES = _Cues(_STABLE_CONCEPT_CUES, "stem")
 _EXTERNAL_FACT_NOUNS = _Cues(_EXTERNAL_FACT_NOUNS, "noun")
 _EXTERNAL_FACT_PHRASES = _Cues(_EXTERNAL_FACT_PHRASES, "stem")
@@ -850,7 +879,7 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
     # a date word that only dates the draft ("오늘 공지 문구 써줘") cannot
     # force a retrieval. An explicit search request already returned above;
     # a request that also asks for a current fact keeps searching below.
-    if _has_drafting_cue(normalized) and not _asks_current_external_fact(normalized):
+    if _has_drafting_cue(normalized) and not _writing_uses_external_fact(normalized):
         return SearchDecision(
             SearchDisposition.NO_SEARCH, "writing_request_no_search", query,
             evidence_required=False,
@@ -870,9 +899,7 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
     # searching, so the transformation never swallows a latest-info request.
     if (
         _has_transformation_cue(normalized)
-        and not _asks_current_external_fact(normalized)
-        and not _contains_any(normalized, _VOLATILE_FACTS)
-        and not _contains_any(normalized, _CURRENT_OFFICE)
+        and not _writing_uses_external_fact(normalized)
     ):
         return SearchDecision(
             SearchDisposition.NO_SEARCH, "writing_request_no_search", query,
@@ -943,13 +970,19 @@ def decide_search(text: str, *, task_id: str | None = None) -> SearchDecision:
             SearchDisposition.MUST_SEARCH, "current_office_holder", query
         )
 
-    if resolved_task in _SOURCE_BOUND_TASKS:
+    if (
+        resolved_task in _SOURCE_BOUND_TASKS
+        and not _writing_uses_external_fact(normalized)
+    ):
         return SearchDecision(
             SearchDisposition.NO_SEARCH, "source_bound_transformation", query,
             evidence_required=False,
         )
 
-    if _contains_any(normalized, _TRANSFORMATION_CUES):
+    if (
+        _contains_any(normalized, _TRANSFORMATION_CUES)
+        and not _writing_uses_external_fact(normalized)
+    ):
         return SearchDecision(
             SearchDisposition.NO_SEARCH, "user_text_transformation", query,
             evidence_required=False,
