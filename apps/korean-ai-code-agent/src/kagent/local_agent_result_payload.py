@@ -12,6 +12,7 @@ import re
 
 from padiem_ai_core.pc_shell_selection import PC_SHELL_NAMES, SHELL_POWERSHELL
 
+from .local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
 from .local_agent_shell_streams import (
     combine_process_streams, read_system_shell_streams, render_powershell_stderr,
 )
@@ -218,8 +219,13 @@ def result_payload(dispatch, outcome) -> dict | None:
         # #9124-10: each stream exactly as the PC captured it, stderr apart
         # from stdout. The server verifies and stores these bytes unchanged;
         # content_utf8 above stays the display text it already was.
+        # Follow-up: a stream over the shared wire envelope (the same 6 MB
+        # the server stores originals under) is not carried as bytes at all:
+        # only its size and digest ride the wire, and the server records it
+        # as too large for the bonus store. The display text is unaffected.
         for name, raw in (("stdout", streams[0]), ("stderr", streams[1])):
-            payload[name + "_b64"] = base64.b64encode(raw).decode("ascii")
             payload[name + "_sha256"] = hashlib.sha256(raw).hexdigest()
             payload[name + "_bytes"] = len(raw)
+            if len(raw) <= MAX_READ_ENVELOPE_BYTES:
+                payload[name + "_b64"] = base64.b64encode(raw).decode("ascii")
     return payload

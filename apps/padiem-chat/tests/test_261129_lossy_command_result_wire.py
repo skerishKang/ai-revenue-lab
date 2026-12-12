@@ -70,20 +70,36 @@ class LossyCommandResultWireTests(unittest.TestCase):
         stdout = "한글\r\n".encode("cp949")
         stderr = b"#< CLIXML\r\n<Objs/>"
         wire = self._stream_wire(stdout, stderr)
-        self.assertEqual(projection._verified_result_streams(wire), (stdout, stderr))
+        self.assertEqual(projection._verified_result_streams(wire), (stdout, stderr, None))
 
     def test_absent_streams_verify_as_absent(self):
-        self.assertIsNone(projection._verified_result_streams({"termination": "exited"}))
+        self.assertEqual(
+            projection._verified_result_streams({"termination": "exited"}),
+            (None, None, None),
+        )
 
-    def test_tampered_or_half_present_streams_are_refused_whole(self):
+    def test_tampered_or_half_present_streams_are_dropped_not_refused(self):
         stdout = "한글\r\n".encode("cp949")
         wire = self._stream_wire(stdout, b"err\r\n")
         tampered = {**wire, "stderr_sha256": hashlib.sha256(b"other").hexdigest()}
-        self.assertIs(projection._verified_result_streams(tampered), False)
+        self.assertEqual(
+            projection._verified_result_streams(tampered), (stdout, None, "digest_mismatch"))
         half = {key: value for key, value in wire.items() if not key.startswith("stderr")}
-        self.assertIs(projection._verified_result_streams(half), False)
+        self.assertEqual(
+            projection._verified_result_streams(half), (stdout, None, "half_present"))
         wrong_size = {**wire, "stdout_bytes": len(stdout) + 1}
-        self.assertIs(projection._verified_result_streams(wrong_size), False)
+        self.assertEqual(
+            projection._verified_result_streams(wrong_size), (None, b"err\r\n", "size_mismatch"))
+
+    def test_b64_less_pair_is_too_large_and_dropped(self):
+        wire = {
+            "stdout_sha256": hashlib.sha256(b"x" * 10).hexdigest(),
+            "stdout_bytes": 6_000_001,
+            "stderr_sha256": hashlib.sha256(b"y" * 10).hexdigest(),
+            "stderr_bytes": 6_000_002,
+        }
+        self.assertEqual(
+            projection._verified_result_streams(wire), (None, None, "too_large"))
 
 
 if __name__ == "__main__":

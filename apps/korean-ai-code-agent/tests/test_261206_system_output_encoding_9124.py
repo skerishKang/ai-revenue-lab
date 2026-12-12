@@ -268,6 +268,21 @@ class StreamPreservation9124Tests(unittest.TestCase):
         self.assertEqual(self._streams(payload), (stdout, stderr))
         self.assertEqual(payload["content_utf8"], "한글\r\nboom\r\n")
 
+    def test_oversize_stream_omits_b64_but_keeps_size_and_digest(self):
+        # #9124-10 follow-up: over the shared 6 MB wire envelope the executor
+        # stops carrying the bytes; size and digest still ride the wire.
+        from kagent.local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
+
+        stdout = b"x" * (MAX_READ_ENVELOPE_BYTES + 1)
+        payload = submitted(frame(stdout, b"err"))
+        self.assertNotIn("stdout_b64", payload)
+        self.assertEqual(payload["stdout_bytes"], len(stdout))
+        self.assertEqual(
+            payload["stdout_sha256"], hashlib.sha256(stdout).hexdigest())
+        self.assertEqual(
+            base64.b64decode(payload["stderr_b64"], validate=True), b"err")
+        self.assertEqual(payload["content_bytes"], len(stdout) + len(b"err"))
+
 
 if __name__ == "__main__":
     unittest.main()

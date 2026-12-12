@@ -66,6 +66,47 @@ async def _store_oracle_mesh_read_original(
     )
 
 
+async def _store_result_streams(
+    history_store, *, dispatch, conversation_id, message_id,
+    stream_stdout, stream_stderr, streams_dropped, result_log, result_dispatch_id,
+):
+    """#9124-10: keep the verified raw streams beside the display original.
+
+    The streams are a bonus and must never fail or delay the result itself:
+    a store failure of any kind (size, storage or otherwise) leaves one
+    bounded warning (error type and dispatch hash, never content) and the
+    receipt proceeds. Only a foreign dispatch (HistoryForbidden) refuses,
+    as before. Dropped streams are likewise only recorded here.
+    """
+    if streams_dropped:
+        result_log.warning(
+            "pc_result stage=streams_dropped reason=%s dispatch_id=%s",
+            streams_dropped, result_dispatch_id,
+        )
+    try:
+        for stream_name, stream_raw in (("stdout", stream_stdout), ("stderr", stream_stderr)):
+            if not stream_raw:
+                continue
+            try:
+                await history_store.store_oracle_mesh_stream_bytes(
+                    user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"],
+                    conversation_id=conversation_id, message_id=message_id,
+                    stream=stream_name, raw=stream_raw,
+                    expected_sha256=hashlib.sha256(stream_raw).hexdigest(),
+                    expected_bytes=len(stream_raw),
+                )
+            except HistoryForbidden:
+                raise
+            except Exception as exc:
+                result_log.warning(
+                    "pc_result stage=stream_store_failed error=%s dispatch_id=%s",
+                    type(exc).__name__, result_dispatch_id,
+                )
+    except HistoryForbidden:
+        return _error(403, "oracle_mesh_conversation_forbidden")
+    return None
+
+
 async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     """Verify an executor result and acknowledge durable delivery once."""
     ensure_result_log_host_visible()
@@ -103,6 +144,7 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     desktop_arg = bundle["desktop_arg"]
     stream_stdout = bundle.get("stream_stdout")
     stream_stderr = bundle.get("stream_stderr")
+    streams_dropped = bundle.get("streams_dropped")
     result_digest = bundle["result_digest"]
     result_size = bundle["result_size"]
     durable = claim == "preview"
@@ -172,35 +214,14 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
                 history_store, dispatch, outcome=outcome, message_id=base_message_id,
                 status=status, appended=False, claim=claim, audit=audit,
             )
-    if stream_stdout is not None or stream_stderr is not None:
-        # #9124-10: keep each verified raw stream exactly as the PC captured
-        # it, stderr apart from stdout, beside the display text original.
-        # Empty streams were never captured with bytes; they read back empty.
-        try:
-            for stream_name, stream_raw in (
-                ("stdout", stream_stdout), ("stderr", stream_stderr),
-            ):
-                if stream_raw:
-                    await history_store.store_oracle_mesh_stream_bytes(
-                        user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"],
-                        conversation_id=conversation_id, message_id=base_message_id,
-                        stream=stream_name, raw=stream_raw,
-                        expected_sha256=hashlib.sha256(stream_raw).hexdigest(),
-                        expected_bytes=len(stream_raw),
-                    )
-        except HistoryForbidden:
-            return _error(403, "oracle_mesh_conversation_forbidden")
-        except Exception:
-            if durable:
-                await park_result(history_store, wire["dispatch_id"])
-            else:
-                try:
-                    await history_store.mark_oracle_mesh_store_failed(
-                        dispatch_id=wire["dispatch_id"],
-                    )
-                except Exception:
-                    pass
-            return _error(503, "oracle_mesh_original_unavailable")
+    stream_error = await _store_result_streams(
+        history_store, dispatch=dispatch, conversation_id=conversation_id,
+        message_id=base_message_id, stream_stdout=stream_stdout,
+        stream_stderr=stream_stderr, streams_dropped=streams_dropped,
+        result_log=result_log, result_dispatch_id=result_dispatch_id,
+    )
+    if stream_error is not None:
+        return stream_error
     from .chat_pc_session import project_history_result
     session_messages = project_history_result(run_row, dispatch, command_output)
     if read_stored_output is not None and not durable:
