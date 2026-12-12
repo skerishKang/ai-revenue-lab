@@ -240,7 +240,7 @@ def test_feedback_frame_computed(browser, base, theme, width, height):
         assert filled["ownTab"]["rect"]["height"] >= 44, filled
         assert filled["composeTab"]["selected"] == "true", filled
         assert filled["composeTab"]["color"] == filled["strongVar"], filled
-        assert filled["composeTab"]["weight"] == "700", filled
+        assert filled["composeTab"]["background"] == "rgba(0, 0, 0, 0)", filled
         assert filled["ownTab"]["selected"] == "false", filled
         assert filled["ownTab"]["color"] != filled["strongVar"], filled
         assert filled["refreshInHead"] and not filled["refreshInOwnPanel"], filled

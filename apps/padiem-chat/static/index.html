@@ -249,8 +249,8 @@
       <dialog class="feedback-dialog tool-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
           <header class="tool-dialog-head feedback-header">
             <h2 class="tool-dialog-title" id="feedbackTitle" data-locale-key="feedback-entry">의견 보내기</h2>
-            <div class="feedback-head-actions">
-              <button class="feedback-button feedback-refresh-button" id="feedbackOwnRefresh" type="button" data-locale-aria-label="feedback-refresh" aria-label="새로 보기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg></button>
+            <div class="feedback-tools">
+              <button class="feedback-button feedback-refresh-button" id="feedbackOwnRefresh" type="button" data-locale-aria-label="feedback-refresh" aria-label="새로 보기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg></button>
               <button class="feedback-button" id="feedbackClose" type="button" data-locale-aria-label="feedback-close" aria-label="의견 창 닫기">×</button>
             </div>
           </header>
@@ -265,7 +265,7 @@
             <p class="feedback-help" data-locale-key="feedback-help">불편했던 점이나 바라는 기능을 알려 주세요.</p>
             <button class="feedback-button" id="feedbackLogin" type="button" data-locale-key="feedback-login">로그인 후 의견을 보낼 수 있습니다.</button>
             <form id="feedbackForm">
-              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><span class="feedback-textarea-wrap"><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea><span class="feedback-count" id="feedbackCount" aria-live="polite"></span></span></label>
+              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea><span class="feedback-count" id="feedbackCount" aria-live="polite"></span></label>
               <label class="feedback-consent" for="feedbackConsent"><input id="feedbackConsent" type="checkbox" /><span><span data-locale-key="feedback-consent">현재 화면 정보도 함께 보내기 (선택)</span><span class="feedback-consent-help" data-locale-key="feedback-consent-help">화면 주소·크기·앱 버전만 포함합니다. 대화 내용과 계정 정보는 포함하지 않습니다.</span></span></label>
               <p class="feedback-help" id="feedbackLimit"></p>
             </form>
