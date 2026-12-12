@@ -109,6 +109,8 @@ READ_JS = r"""(assumedBg) => {
   return {
     hasToolView: view.classList.contains("tool-view"),
     hasToolHead: view.querySelector(".tool-head") !== null,
+    headHeight: view.querySelector(".tool-head").getBoundingClientRect().height,
+    titleHeight: title.getBoundingClientRect().height,
     titleSize: titleStyle.fontSize,
     titleWeight: titleStyle.fontWeight,
     titleColor: titleStyle.color,
@@ -213,6 +215,7 @@ def test_connectors_frame_computed(browser, base, theme, width, height):
         tiles = page.evaluate(READ_JS, ASSUMED_BG[theme])
         assert tiles["hasToolView"], "connectors view carries tool-view"
         assert tiles["hasToolHead"], "connectors header carries tool-head"
+        assert tiles["headHeight"] + 1 >= tiles["titleHeight"], tiles
         assert tiles["titleSize"] == ("21px" if width <= 920 else "26px"), tiles
         assert tiles["titleWeight"] == "750", tiles
         if width <= 920:

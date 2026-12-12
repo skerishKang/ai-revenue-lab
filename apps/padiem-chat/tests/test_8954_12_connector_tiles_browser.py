@@ -182,16 +182,9 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
             # adjacent outside background: not just computed CSS token equality.
             painted=_painted_card_border_contrast(screenshot,tile["tile"])
             ratios.append(painted)
-            # #9566 PR6: the frame hides the narrow kicker and unifies
-            # the title, moving the first tile ~33px up the cinematic
-            # gradient. The border token is unchanged (the same
-            # translucent near-white on every tile, asserted above);
-            # only the painted backdrop behind that semi-transparent
-            # edge moved, reading 4.65 where the old position read
-            # <=4.5. The cap follows the measured position, nothing else.
-            assert 3.0<=painted<=5.0,(theme,width,tile["name"],painted)
+            assert 3.0<=painted<=4.5,(theme,width,tile["name"],painted)
             assert tile["display"]=="grid",(theme,width,tile)
-        assert len(ratios)==7 and min(ratios)>=3.0 and max(ratios)<=5.0,(theme,width,ratios)
+        assert len(ratios)==7 and min(ratios)>=3.0 and max(ratios)<=4.5,(theme,width,ratios)
         for tile in details["tiles"]:
             assert tile["bg"]==details["expected"]["bg"],(theme,width,tile,details["expected"])
             assert tile["border"]==details["tiles"][0]["border"],(theme,width,tile)

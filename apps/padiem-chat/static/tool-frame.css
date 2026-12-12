@@ -19,6 +19,7 @@
 /* 머리글(F2): 머리표·제목·설명 한 줄·주요 단추 자리. 높이는 88px로 고정한다. */
 .tool-head {
   display: flex;
+  flex: none;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;

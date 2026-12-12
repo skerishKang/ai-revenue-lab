@@ -286,7 +286,6 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 }
 .app-shell[data-state="connectors"] .connectors-view .standalone-view-body {
   gap: 4px;
-  min-height: 0;
 }
 .app-shell[data-state="connectors"] #connectorsViewBody .connector-live-status {
   min-height: 0;
