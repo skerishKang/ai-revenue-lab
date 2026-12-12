@@ -7,6 +7,7 @@ bounds. Only rank numbers and operational outcomes are logged.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -31,10 +32,32 @@ from .lovetree_assistant import (
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 
+# Request-local attempts snapshot for the routes layer's Server-Timing
+# header. The client instance is shared across requests, so the mutable
+# last_attempts attribute alone would race between concurrent calls.
+_ATTEMPTS_VAR: contextvars.ContextVar[list[dict[str, Any]] | None] = (
+    contextvars.ContextVar("lovetree_rank_attempts", default=None)
+)
+
+
+def current_rank_attempts() -> list[dict[str, Any]]:
+    """Attempts snapshot of the rank walk in this async context, if any."""
+    snapshot = _ATTEMPTS_VAR.get()
+    if not isinstance(snapshot, list):
+        return []
+    return [dict(row) for row in snapshot if isinstance(row, dict)]
+
 LOVETREE_CLIENT_KEY_ENV = SCOUT_CLIENT_KEY_ENV
 LOVETREE_DAILY_LIMIT_ENV = "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT"
 LOVETREE_MAX_OUTPUT_TOKENS = 1500  # tier-limit-keep: 3 bounded assistant JSON sized so the reply is not cut off even when a fieldless reply reasons by default, not a member grade
 LOVETREE_JSON_MAX_OUTPUT_TOKENS = 8192  # tier-limit-keep: 3 bounded JSON-lane output sized for the largest tidy proposal set, not a member grade
+# A payment-required (402) rank will keep failing until its balance or key is
+# fixed by an operator, so later requests skip it for a while instead of
+# paying one doomed round trip per request.
+LOVETREE_PAYMENT_SKIP_SECONDS = 300.0  # tier-limit-keep: 3 payment-required rank cooldown before retry
+# The ask contract promises 3-6 sentence texts; a completion carrying only
+# the JSON envelope (about 7 tokens in operations) cannot hold one.
+LOVETREE_MIN_ANSWER_CHARS = 10  # tier-limit-keep: 3 envelope-only answer floor
 
 
 LOVETREE_WEB_PROVIDER_ENV = "PADIEM_LOVETREE_WEB_PROVIDER"
@@ -139,6 +162,35 @@ def _assistant_shape_ok(parsed: Any) -> bool:
     )
 
 
+def _question_length(user: str) -> int | None:
+    """Length of the ask question inside the rendered user payload, if any."""
+    try:
+        payload = json.loads(user)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    question = payload.get("question")
+    if not isinstance(question, str):
+        return None
+    return len(question.strip())
+
+
+def _answer_too_short(parsed: Any, user: str) -> bool:
+    """Envelope-only answers fail over, unless the question itself is tiny.
+
+    A one-word question may legitimately receive a one-word answer, so the
+    floor only applies when the question carries real length.
+    """
+    if not isinstance(parsed, dict):
+        return False
+    text = parsed.get("text")
+    if not isinstance(text, str) or len(text.strip()) >= LOVETREE_MIN_ANSWER_CHARS:
+        return False
+    question_length = _question_length(user)
+    return question_length is not None and question_length >= LOVETREE_MIN_ANSWER_CHARS
+
+
 def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
     """Rank-level acceptance for the JSON lanes, keyed by the rendered mode."""
     if not isinstance(parsed, dict):
@@ -168,13 +220,20 @@ class FormalFreeLovetreeClient:
                  attempt_seconds: float | None = None,
                  budget_seconds: float | None = None,
                  lane: str = "capture",
-                 max_output_tokens: int = LOVETREE_MAX_OUTPUT_TOKENS):
+                 max_output_tokens: int = LOVETREE_MAX_OUTPUT_TOKENS,
+                 payment_skip_seconds: float | None = None):
         self.caller = caller
         self.transport = transport
         self.lane = lane
         self.max_output_tokens = max_output_tokens
         self.last_rank: int | None = None
         self.last_attempts: list[dict[str, Any]] = []
+        self.payment_skip_seconds = (
+            payment_skip_seconds
+            if payment_skip_seconds is not None else LOVETREE_PAYMENT_SKIP_SECONDS
+        )
+        # Per-isolate memory only: rank identities never leave the process.
+        self._payment_skip_until: dict[str, float] = {}
         self.first_byte_seconds = (
             first_byte_seconds if first_byte_seconds is not None else LOVETREE_FIRST_BYTE_SECONDS
         )
@@ -201,6 +260,7 @@ class FormalFreeLovetreeClient:
             # Only whole request-local snapshots leave this method. Concurrent
             # calls never append into one another's attempt list.
             self.last_attempts = [dict(row) for row in attempts]
+            _ATTEMPTS_VAR.set(self.last_attempts)
 
     async def _complete_within(self, system: str, user: str, walk_deadline: float,
                                attempts: list[dict[str, Any]]) -> str:
@@ -236,6 +296,26 @@ class FormalFreeLovetreeClient:
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
+            model_key = str(current.get("model_id") or "")
+            skip_until = self._payment_skip_until.get(model_key)
+            if skip_until is not None:
+                if time.perf_counter() < skip_until:
+                    skipped_elapsed = 0
+                    attempts.append({
+                        "rank": rank,
+                        "outcome": "skipped_payment",
+                        "first_token_ms": None,
+                        "elapsed_ms": skipped_elapsed,
+                    })
+                    logger.warning(
+                        "lovetree_assistant_attempt rank=%d outcome=skipped_payment "
+                        "first_token_ms=none elapsed_ms=0 error_type=none "
+                        "error_code=none http_status=402 finish_reason=none "
+                        "completion_tokens=none",
+                        rank,
+                    )
+                    continue
+                del self._payment_skip_until[model_key]
             attempt_started = time.perf_counter()
             first_token: int | None = None
             outcome = "error"
@@ -265,8 +345,17 @@ class FormalFreeLovetreeClient:
                         else:
                             shape_ok = _assistant_shape_ok(parsed)
                         if shape_ok:
-                            outcome = "success"
-                            text = candidate
+                            if (
+                                self.lane != "json"
+                                and finish_reason == "stop"
+                                and _answer_too_short(parsed, user)
+                            ):
+                                # A finished-but-trivial reply is an envelope,
+                                # not an answer; the next rank may do better.
+                                outcome = "too_short"
+                            else:
+                                outcome = "success"
+                                text = candidate
                         else:
                             outcome = "bad_json"
             except _RankTimeout as exc:
@@ -296,6 +385,10 @@ class FormalFreeLovetreeClient:
             if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool):
                 attempt["completion_tokens"] = completion_tokens
             attempts.append(attempt)
+            if http_status == 402:
+                self._payment_skip_until[model_key] = (
+                    time.perf_counter() + self.payment_skip_seconds
+                )
             logger.warning(
                 "lovetree_assistant_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d "
                 "error_type=%s error_code=%s http_status=%s finish_reason=%s completion_tokens=%s",
