@@ -80,7 +80,7 @@ TAGLINE_INK = "--standalone-tagline-text"
 HEADER_THEME = "padiem-home"
 TAGLINE_SELECTOR = ".standalone-view-tagline"
 KICKER_SELECTOR = (
-    '.app-shell:is([data-state="meeting"],[data-state="connectors"],'
+    '.app-shell:is([data-state="meeting"],'
     '[data-state="calendar"],[data-state="util"],[data-state="settings"]) '
     ":is(.standalone-view-kicker,.library-kicker)"
 )
@@ -288,12 +288,12 @@ PROJECT_FILES_TARGETS = (
     (".project-files-note", TEXT_AA),
 )
 CONNECTORS_HEADER_TARGETS = (
-    ("#connectorsView .standalone-view-kicker", TEXT_AA),
     ("#connectorsView .standalone-view-tagline", TEXT_AA),
 )
 #: 같은 kicker 규칙을 쓰는 다른 독립 화면(내비 단추 id, kicker).
 OTHER_HEADER_PAGES = (
     ("automationNavButton", "#automationView .tool-kicker"),
+    ("connectorsNavButton", "#connectorsView .tool-kicker"),
     ("calendarNavButton", "#calendarView .tool-kicker"),
     ("filesNavButton", "#libraryView .tool-kicker"),
 )

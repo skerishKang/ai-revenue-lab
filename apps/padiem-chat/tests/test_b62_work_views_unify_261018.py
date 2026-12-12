@@ -27,7 +27,8 @@ def test_work_view_titles_share_one_expression():
     # was the last page missing from this list).
     # #9566 PR4·PR5: automation and library titles moved to the common
     # frame (.tool-title), so they leave this shared-expression group.
-    assert ".app-shell:is([data-state=\"meeting\"],[data-state=\"connectors\"],[data-state=\"util\"],[data-state=\"settings\"]) .standalone-view-title {" in FRAME
+    # #9566 PR6: connectors title moved to the common frame (.tool-title).
+    assert ".app-shell:is([data-state=\"meeting\"],[data-state=\"util\"],[data-state=\"settings\"]) .standalone-view-title {" in FRAME
     # #9566 PR3: calendar title moved to the common frame (.tool-title).
     assert ".tool-title {" in _read("tool-frame.css")
     assert "font-size: clamp(26px, 4vw, 34px);" in FRAME

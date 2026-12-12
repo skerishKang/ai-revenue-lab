@@ -286,6 +286,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 }
 .app-shell[data-state="connectors"] .connectors-view .standalone-view-body {
   gap: 4px;
+  min-height: 0;
 }
 .app-shell[data-state="connectors"] #connectorsViewBody .connector-live-status {
   min-height: 0;
@@ -384,14 +385,14 @@ html[data-theme="padiem-glass"] body .app-shell:is(
  * Chat/Claw title renders at, and the kicker one 4px gap, so the eyebrow and the
  * Korean title land on the same offsets in every view. A per-view title override
  * re-splits that row, so none is kept. */
-.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="util"],[data-state="settings"]) .standalone-view-title {
+.app-shell:is([data-state="meeting"],[data-state="util"],[data-state="settings"]) .standalone-view-title {
   font-size: clamp(26px, 4vw, 34px);
   font-weight: 770;
   letter-spacing: -.045em;
   line-height: 1.25;
   color: var(--text);
 }
-.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="calendar"],[data-state="util"],[data-state="settings"])
+.app-shell:is([data-state="meeting"],[data-state="calendar"],[data-state="util"],[data-state="settings"])
 :is(.standalone-view-kicker,.library-kicker) {
   margin-bottom: 4px;
   font-size: 12px;
@@ -441,7 +442,7 @@ html[data-theme="padiem-glass"] body .app-shell:is(
 
 /* Phase 2 follow-up (#4488): one header/spacing/state contract for the same
  * five views. CSS only; no index.html, locale, JS, DB or server changes. */
-.app-shell:is([data-state="meeting"],[data-state="connectors"],[data-state="settings"])
+.app-shell:is([data-state="meeting"],[data-state="settings"])
 .standalone-view-header {
   align-items: center;
   min-height: 44px;

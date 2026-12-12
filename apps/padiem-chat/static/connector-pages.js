@@ -161,7 +161,7 @@
     link = document.createElement("button");
     link.type = "button";
     link.id = "connectorDetailRetry";
-    link.className = "connector-detail-retry";
+    link.className = "connector-detail-retry tool-secondary";
     link.textContent = "다시 확인";
     link.addEventListener("click", () => {
       const original = card.querySelector("#clawComputerDeviceStatusButton");
