@@ -404,6 +404,13 @@
    ]
   ],
   [
+   "/api/admin/metrics",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/admin/session",
    [
     "GET",

@@ -25,8 +25,8 @@ _NO_STORE = {
     "X-Content-Type-Options": "nosniff",
 }
 
-_DEFAULT_DAYS = 14
-_MAX_DAYS = 365
+_DEFAULT_DAYS = 14  # tier-limit-keep: 3 지표 조회 기본 구간(일), 등급 한도 아님
+_MAX_DAYS = 365  # tier-limit-keep: 3 지표 조회 최대 구간(일), 등급 한도 아님
 _DAYS_PATTERN = re.compile(r"\d{1,3}\Z")
 
 _ERROR_FEATURES = (
@@ -213,7 +213,7 @@ async def admin_metrics(request: Request) -> JSONResponse:
         {"code": code, "count": total_for}
         for code, total_for in sorted(
             error_totals.items(), key=lambda item: (-item[1], item[0])
-        )[:5]
+        )[:5]  # tier-limit-keep: 3 상위 오류 코드 5개만 반환
     ]
 
     available_from: dict[str, Any] = {
