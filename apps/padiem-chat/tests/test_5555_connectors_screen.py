@@ -61,7 +61,7 @@ def test_the_page_name_is_the_korean_connection_word_in_korean():
     assert '"connectors-title": "커넥터"' not in LOCALE
     view = HTML[HTML.index('id="connectorsView"'):HTML.index('id="connectorsViewBody"')]
     assert 'data-locale-key="connectors-title">연결<' in view
-    assert 'class="standalone-view-kicker" data-locale-key="connectors-kicker"' in view
+    assert 'class="tool-kicker" data-locale-key="connectors-kicker"' in view
 
 
 def test_no_korean_connector_word_is_left_in_a_display_string():

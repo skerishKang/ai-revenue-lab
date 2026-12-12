@@ -376,6 +376,170 @@ async def test_exemption_resolver_reads_ai_tester_flag_and_admin_role():
     assert await check(REGULAR_UID) is False
 
 
+PLUS_UID = "usr_" + "d" * 32
+PRO_UID = "usr_" + "e" * 32
+PAID_MAX_UID = "usr_" + "f" * 32
+PENDING_MAX_UID = "usr_" + "1" * 32
+FREE_UID = "usr_" + "2" * 32
+
+
+def _paid_tier_check(rows):
+    from app.usage_exemption import make_usage_exempt_check
+
+    class FakeStatement:
+        def __init__(self, row):
+            self._row = row
+
+        def bind(self, *params):
+            return self
+
+        async def first(self):
+            return self._row
+
+    class FakeDb:
+        def __init__(self, rows_by_sql):
+            self._rows = rows_by_sql
+
+        def prepare(self, sql):
+            return FakeStatement(self._rows.get(sql))
+
+    class FakeAuthority:
+        async def is_b66_platform_admin(self, user_id):
+            return False
+
+    class FakeMemberStore:
+        def __init__(self, access_rows):
+            self._rows = access_rows
+
+        async def runtime_access(self, user_id):
+            return self._rows.get(user_id)
+
+    return make_usage_exempt_check(
+        FakeDb({"SELECT ai_tester FROM users WHERE id=?": {"ai_tester": 0}}),
+        FakeAuthority(),
+        member_store=FakeMemberStore(rows),
+    )
+
+
+@pytest.mark.asyncio
+async def test_exemption_resolver_exempts_only_approved_paid_tiers():
+    from app.usage_exemption import make_usage_exempt_check
+
+    check = _paid_tier_check({
+        PLUS_UID: {"status": "approved", "tier": "plus"},
+        PRO_UID: {"status": "approved", "tier": "pro"},
+        PAID_MAX_UID: {"status": "approved", "tier": "max"},
+        PENDING_MAX_UID: {"status": "pending", "tier": "max"},
+        FREE_UID: {"status": "approved", "tier": "free"},
+    })
+    assert await check(PLUS_UID) is True
+    assert await check(PRO_UID) is True
+    assert await check(PAID_MAX_UID) is True
+    assert await check(PENDING_MAX_UID) is False
+    assert await check(FREE_UID) is False
+    assert await check(REGULAR_UID) is False
+
+    class BrokenMemberStore:
+        async def runtime_access(self, user_id):
+            raise RuntimeError("unavailable")
+
+    broken = make_usage_exempt_check(None, None, member_store=BrokenMemberStore())
+    assert await broken(PAID_MAX_UID) is False
+
+
+@pytest.mark.asyncio
+async def test_approved_paid_member_passes_beyond_daily_100_and_still_records():
+    check = _paid_tier_check({
+        PLUS_UID: {"status": "approved", "tier": "plus"},
+        PRO_UID: {"status": "approved", "tier": "pro"},
+        PAID_MAX_UID: {"status": "approved", "tier": "max"},
+        PENDING_MAX_UID: {"status": "pending", "tier": "max"},
+        FREE_UID: {"status": "approved", "tier": "free"},
+    })
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(user_burst_limit=1000, user_daily_limit=100),
+        store, clock=lambda: FIXED_NOW, exempt_check=check,
+    )
+
+    for uid in (PLUS_UID, PRO_UID, PAID_MAX_UID):
+        for _ in range(101):
+            decision = await gate.authorize(raw_ip=None, user_id=uid)
+            assert decision.allowed is True
+
+    assert store.counts[("user", PLUS_UID, "day", DAY_BUCKET)] == 101
+    assert store.counts[("user", PRO_UID, "day", DAY_BUCKET)] == 101
+    assert store.counts[("user", PAID_MAX_UID, "day", DAY_BUCKET)] == 101
+    assert store.counts[("global", "global", "global_day", DAY_BUCKET)] == 303
+
+    for uid in (PENDING_MAX_UID, FREE_UID):
+        for _ in range(100):
+            assert (await gate.authorize(raw_ip=None, user_id=uid)).allowed is True
+        denied = await gate.authorize(raw_ip=None, user_id=uid)
+        assert denied.allowed is False
+        assert denied.code == "quota_exhausted"
+        assert store.counts[("user", uid, "day", DAY_BUCKET)] == 100
+
+
+@pytest.mark.asyncio
+async def test_approved_paid_member_passes_minute_and_global_limits_and_still_records():
+    check = _paid_tier_check({
+        PAID_MAX_UID: {"status": "approved", "tier": "max"},
+        FREE_UID: {"status": "approved", "tier": "free"},
+    })
+    minute_bucket = "2026-08-26T01:02:00Z"
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(user_burst_limit=2, user_daily_limit=100, global_daily_limit=3),
+        store, clock=lambda: FIXED_NOW, exempt_check=check,
+    )
+
+    for _ in range(4):
+        assert (await gate.authorize(raw_ip=None, user_id=PAID_MAX_UID)).allowed is True
+    assert store.counts[("user", PAID_MAX_UID, "minute", minute_bucket)] == 4
+    assert store.counts[("user", PAID_MAX_UID, "day", DAY_BUCKET)] == 4
+    assert store.counts[("global", "global", "global_day", DAY_BUCKET)] == 4
+
+    free_store = InMemoryUsageCounterStore()
+    free_gate = UsageGate(
+        _live_settings(user_burst_limit=2, user_daily_limit=100, global_daily_limit=3),
+        free_store, clock=lambda: FIXED_NOW, exempt_check=check,
+    )
+    assert (await free_gate.authorize(raw_ip=None, user_id=FREE_UID)).allowed is True
+    assert (await free_gate.authorize(raw_ip=None, user_id=FREE_UID)).allowed is True
+    denied = await free_gate.authorize(raw_ip=None, user_id=FREE_UID)
+    assert denied.allowed is False
+    assert denied.code == "rate_limited"
+
+
+@pytest.mark.asyncio
+async def test_approved_paid_member_passes_conversion_limit_and_pending_max_is_blocked():
+    check = _paid_tier_check({
+        PAID_MAX_UID: {"status": "approved", "tier": "max"},
+        PENDING_MAX_UID: {"status": "pending", "tier": "max"},
+    })
+    store = InMemoryUsageCounterStore()
+    gate = UsageGate(
+        _live_settings(conversion_daily_limits={"free": 1, "max": 1}),
+        store, clock=lambda: FIXED_NOW, exempt_check=check,
+    )
+
+    for _ in range(2):
+        assert (await gate.authorize_conversion(user_id=PAID_MAX_UID, grade="max")).allowed is True
+    assert store.counts[("user", PAID_MAX_UID, "conversion_day", DAY_BUCKET)] == 2
+
+    pending_store = InMemoryUsageCounterStore()
+    pending_gate = UsageGate(
+        _live_settings(conversion_daily_limits={"free": 1, "max": 1}),
+        pending_store, clock=lambda: FIXED_NOW, exempt_check=check,
+    )
+    assert (await pending_gate.authorize_conversion(user_id=PENDING_MAX_UID, grade="max")).allowed is True
+    denied = await pending_gate.authorize_conversion(user_id=PENDING_MAX_UID, grade="max")
+    assert denied.allowed is False
+    assert denied.code == "conversion_quota_exhausted"
+    assert pending_store.counts[("user", PENDING_MAX_UID, "conversion_day", DAY_BUCKET)] == 1
+
+
 def test_quota_migration_contains_accounting_metadata_only():
     root = Path(__file__).resolve().parents[1]
     sql = (root / "migrations/005_live_usage_quota.sql").read_text(encoding="utf-8").lower()
