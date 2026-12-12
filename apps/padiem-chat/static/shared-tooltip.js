@@ -157,6 +157,8 @@
   /* The fixed chip has to follow position-only layout shifts, including a
    * composer inset applied after the viewport event. While visible, read
    * the anchor box before paint and only re-place the chip if it moved. */
+  let lastBlockedBubbleKey = null;
+
   function followAnchor() {
     if (!currentAnchor?.isConnected) {
       hide();
@@ -170,6 +172,21 @@
     if (rect.x !== anchorRect.x || rect.y !== anchorRect.y
         || rect.width !== anchorRect.width || rect.height !== anchorRect.height) {
       place(currentAnchor, rect);
+    } else if (bubble) {
+      // #9807: sibling buttons can move under a shown chip (the composer
+      // wraps to a second row) while the anchor itself stays put. Re-place
+      // once per blocked position instead of sitting over the buttons.
+      const bubbleRect = bubble.getBoundingClientRect();
+      if (bubbleRect.width > 0 && bubbleRect.height > 0
+          && buttonUnder(currentAnchor, bubbleRect.left, bubbleRect.top, bubbleRect)) {
+        const bubbleKey = `${bubbleRect.x},${bubbleRect.y}`;
+        if (bubbleKey !== lastBlockedBubbleKey) {
+          lastBlockedBubbleKey = bubbleKey;
+          place(currentAnchor, rect);
+        }
+      } else {
+        lastBlockedBubbleKey = null;
+      }
     }
     placementFrame = window.requestAnimationFrame(followAnchor);
   }
