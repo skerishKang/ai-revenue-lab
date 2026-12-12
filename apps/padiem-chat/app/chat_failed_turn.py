@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 
 from starlette.background import BackgroundTask
@@ -135,6 +136,24 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
         pass
 
 
+def _accepts_assistant_partial(append) -> bool:
+    """저장소의 append_exchange가 assistant_partial 인자를 받는지 본다.
+
+    받지 못하는 저장소에 그 인자를 넘기면 TypeError가 저장 실패로 삼켜져
+    부분 답이 실패 문구로 바뀌므로(#9834 회귀), 호출 전에 능력을 확인한다.
+    """
+    try:
+        parameters = inspect.signature(append).parameters
+    except (TypeError, ValueError):
+        return False
+    if "assistant_partial" in parameters:
+        return True
+    for parameter in parameters.values():
+        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+    return False
+
+
 async def save_partial_exchange(
     store, uid, conversation_id, user_text, partial_text, *, project_id=None,
 ) -> str | None:
@@ -160,14 +179,23 @@ async def save_partial_exchange(
         ):
             return conversation_id
     try:
-        # Store the status in the same insert so no reader or concurrent turn
-        # can mistake these bytes for a complete answer.
-        return await store.append_exchange(
+        if _accepts_assistant_partial(store.append_exchange):
+            # Store the status in the same insert so no reader or concurrent turn
+            # can mistake these bytes for a complete answer.
+            return await store.append_exchange(
+                uid, conversation_id, user_text, partial_text,
+                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, assistant_partial=True,
+            )
+        # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다. 상태를 찍지 못하면
+        # _mark_last_assistant_status가 조용히 지나가며 내용 대조가 남는다.
+        saved_id = await store.append_exchange(
             uid, conversation_id, user_text, partial_text,
-            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, assistant_partial=True,
+            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
         )
     except Exception:
         return None
+    await _mark_last_assistant_status(store, saved_id, "partial")
+    return saved_id
 
 
 class TurnSaveGuard:

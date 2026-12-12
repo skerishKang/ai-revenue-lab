@@ -538,6 +538,9 @@ jobs:
   # longest check of every Chat PR). The same files now run in four fixed
   # shards at once; every test file lands in exactly one shard and the
   # aggregate below still reads one result for the whole matrix.
+  # 전체 시험 샤드는 호스트 실행기에 둔다: 샤드 안의 상당수 시험이 Windows
+  # PowerShell 환경을 전제로 해 자체 실행기(WSL)에서는 깨진다. CGI 우선
+  # 배정은 브라우저 관찰 샤드(b62-chat-browser-nightly.yml)에만 적용한다.
   b62-chat-pytest:
     name: B62 Chat full pytest (app change) ${{ matrix.shard }}/4
     needs: registry-ci-plan
