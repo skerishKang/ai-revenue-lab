@@ -9,7 +9,7 @@ Node vm에서 그대로 실행하고, 소스 문자열 대신 **호출 결과**�
   등급 선택이 `padiem:tierchange`와 `PadiemTierSelection`으로 공유되는 것.
 - BYOK 흐름: 서버가 알려 준 공급자만 선택 칸에 렌더되는 것, 능력 플래그
   (모델 목록·연결 시험·주소 칸)가 화면 통제를 그대로 따르는 것,
-  키 등록이 /api/byok/detect → /api/byok/register 한 번으로 검증·등록하는 것,
+  키 등록이 공급자 선택 → 키 확인(verify) → 모델 선택 → 저장(PUT)으로 가는 것,
   연결 시험·모델 목록이 서버 응답으로만 성공을 말하는 것,
   모델 없이 Custom을 고르면 거절하고 모델 칸으로 포커스하는 것,
   삭제가 확인창 뒤 DELETE(본문 없음)로 가는 것.
@@ -307,6 +307,7 @@ function customParts() {
     modelInput: find("#modeCustomModelInput"),
     endpointInput: find("#modeCustomEndpoint"),
     keyInput: find("#modeAutoByokKey"),
+    verifyButton: find("#modeAutoByokVerify"),
     registerButton: find("#modeAutoByokRegister"),
     testButton: find(".mode-custom-test"),
     listButton: find(".mode-custom-model-load"),
@@ -508,6 +509,7 @@ const scenarios = {
       endpointInput: p6.endpointInput.id,
       testButtonClass: String(p6.testButton.className),
       keyInputId: p6.keyInput.id,
+      verifyButtonId: p6.verifyButton && p6.verifyButton.id,
       registerButtonId: p6.registerButton.id,
     };
     out.endpointPlaceholder = p6.endpointInput.placeholder;
@@ -531,9 +533,13 @@ const scenarios = {
     return out;
   },
 
-  // 키 등록: 한 번의 등록 클릭이 detect → register로 이어지고 키는 지워진다.
+  // 키 등록 #9346 2단계: 공급자 고르기 → 키 붙여넣기 → 키 확인(verify 1회,
+  // 저장 없음) → 같은 화면에서 모델 고르기 → 저장(PUT). 키는 저장 뒤 지워진다.
   async register_flow() {
-    bootRoutes({ credential: { ok: true, providers: [], credentials: [],
+    const providerRow = { provider: "prov-x", display_name: "X", models: ["mx1", "mx2"],
+      manual_model: false, supports_model_listing: false,
+      supports_connection_test: false, supports_custom_endpoint: true };
+    bootRoutes({ credential: { ok: true, providers: [providerRow], credentials: [],
       byok_engine_enabled: false } });
     bootModule();
     await settle(); flushTimers();
@@ -542,63 +548,115 @@ const scenarios = {
     const out = {};
     out.keyInputType = p.keyInput.type;
     out.advancedOpenByDefault = p.advanced.open;
-    // 짧은 키 → 서버 호출 없이 거절.
-    p.keyInput.value = "short";
-    p.registerButton.dispatchEvent({ type: "click" });
+    out.verifyButtonId = p.verifyButton && p.verifyButton.id;
+    const putsNow = () => fetchCalls.filter((c) => c.method === "PUT")
+      .map((c) => ({ url: c.url, body: c.body ? JSON.parse(c.body) : null }));
+    const verifiesNow = () => fetchCalls.filter((c) =>
+      c.url.startsWith("/api/chat/custom/credential/verify"))
+      .map((c) => ({ url: c.url, method: c.method, body: c.body ? JSON.parse(c.body) : null }));
+    // 공급자 없이 키 확인 → 서버 호출 없이 거절.
+    const beforeNoProvider = fetchCalls.length;
+    p.keyInput.value = "k".repeat(20);
+    p.verifyButton.dispatchEvent({ type: "click" });
+    await settle();
+    out.noProviderMessage = customParts().message.textContent;
+    out.noProviderFetchDelta = fetchCalls.length - beforeNoProvider;
+    // 공급자 고르기 → 짧은 키 → 서버 호출 없이 거절, 저장 단추는 비활성.
+    p.providerSelect.value = "prov-x";
+    p.providerSelect.dispatchEvent({ type: "change" });
+    await settle();
+    const pProv = customParts();
+    out.saveDisabledBeforeVerify = pProv.registerButton.disabled;
+    out.modelSelectHiddenBeforeVerify = pProv.modelSelect.hidden;
+    const beforeShort = fetchCalls.length;
+    pProv.keyInput.value = "short";
+    pProv.verifyButton.dispatchEvent({ type: "click" });
     await settle();
     out.shortKeyMessage = customParts().message.textContent;
-    out.fetchCountAfterShortKey = fetchCalls.length;
-    // 정상 키 → detect → register → 키 지움 + 상태 새로 읽음.
-    route("/api/byok/detect", 200, { verified: true, provider: "prov-x", models: ["mx1"] });
-    route("/api/byok/register", 200, { ok: true, selection: { provider: "prov-x", model: "mx1" },
-      models: ["mx1"] });
+    out.fetchCountAfterShortKey = fetchCalls.length - beforeShort;
+    // 확인 실패 → 쉬운 문구로 매핑, 저장 없음, 고급은 열리지 않는다.
+    route("/api/chat/custom/credential/verify", 502, { ok: false,
+      error: { code: "custom_provider_auth_failed", message: "서버가 거절했습니다" } });
+    const pFail = customParts();
+    pFail.keyInput.value = "k".repeat(20);
+    pFail.verifyButton.dispatchEvent({ type: "click" });
+    await settle(); flushTimers();
+    const pFail2 = customParts();
+    out.verifyFailMessage = pFail2.message.textContent;
+    out.verifyFailState = pFail2.message.dataset.state;
+    out.advancedOpenAfterVerifyFail = pFail2.advanced.open;
+    out.verifyFailCallCount = verifiesNow().length;
+    out.putCountAfterVerifyFail = putsNow().length;
+    out.keyKeptAfterVerifyFail = pFail2.keyInput.value === "k".repeat(20);
+    // 성공 사이클 A(주소 포함): verify 1회 → 모델 선택 → PUT(주소 실림).
+    const baselineA = fetchCalls.length;
+    route("/api/chat/custom/credential/verify", 200, { ok: true, verified: true,
+      provider: "prov-x", models: ["mx1", "mx2"], models_count: 2,
+      key_masked: "kkkk…kkkk" });
+    const pA = customParts();
+    pA.endpointInput.value = "https://relay.example/v1";
+    pA.endpointInput.dispatchEvent({ type: "input" });
+    await settle();
+    const pA2 = customParts();
+    pA2.keyInput.value = "k".repeat(20);
+    pA2.verifyButton.dispatchEvent({ type: "click" });
+    await settle(); flushTimers();
+    const pA3 = customParts();
+    out.verifiedMessage = pA3.message.textContent;
+    out.verifiedState = pA3.message.dataset.state;
+    out.modelSelectHiddenAfterVerify = pA3.modelSelect.hidden;
+    out.modelOptionValuesAfterVerify = walk(pA3.modelSelect)
+      .filter((n) => n.tagName === "OPTION").map((n) => n.value);
+    out.saveDisabledAfterVerify = pA3.registerButton.disabled;
+    out.keyKeptAfterVerify = pA3.keyInput.value === "k".repeat(20);
+    // 모델 없이 저장 → 거절, PUT 없음.
+    pA3.registerButton.dispatchEvent({ type: "click" });
+    await settle();
+    out.noModelMessage = customParts().message.textContent;
+    out.putCountAfterNoModel = putsNow().length;
+    pA3.modelSelect.value = "mx2";
+    pA3.modelSelect.dispatchEvent({ type: "change" });
+    route("/api/chat/custom/credential?provider=", 200, { ok: true, deleted: true });
     route("/api/chat/custom/credential", 200, { ok: true, byok_engine_enabled: true,
-      providers: [{ provider: "prov-x", display_name: "X", models: ["mx1"], manual_model: false,
-        supports_model_listing: false, supports_connection_test: false,
-        supports_custom_endpoint: false }],
+      providers: [providerRow],
+      credentials: [{ provider: "prov-x", key_last4: "9876", endpoint: "",
+        endpoint_is_default: true }],
+      credential: { provider: "prov-x", key_last4: "9876" } });
+    pA3.registerButton.dispatchEvent({ type: "click" });
+    await settle(); flushTimers();
+    out.registerCalls = fetchCalls.slice(baselineA)
+      .filter((c) => c.method === "POST" || c.method === "PUT")
+      .map((c) => ({ url: c.url, method: c.method, body: c.body ? JSON.parse(c.body) : null }));
+    out.saveKeyPuts = putsNow().slice();
+    out.keyClearedAfterRegister = customParts().keyInput.value === "";
+    // 삭제 → 상태 비움(새 라우트: 목록이 빈 자격증명을 돌려준다).
+    route("/api/chat/custom/credential", 200, { ok: true, byok_engine_enabled: true,
+      providers: [providerRow], credentials: [] });
+    customParts().deleteButton.dispatchEvent({ type: "click" });
+    await settle(); flushTimers();
+    route("/api/chat/custom/credential", 200, { ok: true, byok_engine_enabled: true,
+      providers: [providerRow],
       credentials: [{ provider: "prov-x", key_last4: "9876", endpoint: "",
         endpoint_is_default: true }] });
-    p.keyInput.value = "k".repeat(20);
-    p.registerButton.dispatchEvent({ type: "click" });
+    // 성공 사이클 B(주소 없음): provider는 고른 상태가 남고, 새로 확인한다.
+    const pB = customParts();
+    pB.keyInput.value = "k".repeat(20);
+    pB.verifyButton.dispatchEvent({ type: "click" });
     await settle(); flushTimers();
-    const p2 = customParts();
-    out.registerCalls = fetchCalls.filter((c) => c.url.startsWith("/api/byok/"))
-      .map((c) => ({ url: c.url, method: c.method, body: c.body ? JSON.parse(c.body) : null }));
-    out.keyClearedAfterRegister = p2.keyInput.value === "";
-    out.registeredStatus = p2.status.textContent;
-    out.messageAfterRegister = p2.message.textContent;
-    out.providerValueAfterRegister = p2.providerSelect.value;
-    // 자동 인식 실패 → 고급 칸만 펼치고 등록 호출은 없다.
-    route("/api/byok/detect", 200, { verified: false, reason: "\ubabb \uc54c\uc544\ubd04" });
-    p2.keyInput.value = "k".repeat(20);
-    p2.registerButton.dispatchEvent({ type: "click" });
+    const pB2 = customParts();
+    pB2.modelSelect.value = "mx1";
+    pB2.modelSelect.dispatchEvent({ type: "change" });
+    pB2.registerButton.dispatchEvent({ type: "click" });
     await settle(); flushTimers();
-    const p3 = customParts();
-    out.detectFailMessage = p3.message.textContent;
-    out.advancedOpenAfterDetectFail = p3.advanced.open;
-    out.detectCallCount = fetchCalls.filter((c) => c.url.startsWith("/api/byok/detect")).length
-      - 1; // 성공 등록 1회를 제외한 증분
-    // 직접 저장: 고른 공급자 + 모델 + 키 → PUT(주소는 적었을 때만 실린다).
-    // prov-x는 서버가 모델 목록을 준(registry) 공급자라 모델은 선택 칸에서 온다.
-    p3.providerSelect.value = "prov-x";
-    p3.providerSelect.dispatchEvent({ type: "change" });
-    await settle();
-    const p4 = customParts();
-    p4.modelSelect.value = "mx1";
-    p4.modelSelect.dispatchEvent({ type: "change" });
-    p4.keyInput.value = "k".repeat(20);
-    p4.registerButton.dispatchEvent({ type: "click" });
-    await settle(); flushTimers();
-    const puts = fetchCalls.filter((c) => c.method === "PUT")
-      .map((c) => ({ url: c.url, body: c.body ? JSON.parse(c.body) : null }));
-    out.saveKeyPuts = puts;
-    p4.endpointInput.value = "https://relay.example/v1";
-    p4.endpointInput.dispatchEvent({ type: "input" });
-    p4.keyInput.value = "k".repeat(20);
-    p4.registerButton.dispatchEvent({ type: "click" });
-    await settle(); flushTimers();
-    out.saveKeyPutsWithEndpoint = fetchCalls.filter((c) => c.method === "PUT")
-      .slice(puts.length).map((c) => ({ url: c.url, body: c.body ? JSON.parse(c.body) : null }));
+    const pB3 = customParts();
+    out.saveKeyPutsWithEndpoint = putsNow().slice(0, 1);
+    out.saveKeyPutsWithoutEndpoint = putsNow().slice(1);
+    out.verifyCalls = verifiesNow();
+    out.keyClearedAfterSecondRegister = pB3.keyInput.value === "";
+    out.registeredStatus = pB3.status.textContent;
+    out.messageAfterRegister = pB3.message.textContent;
+    out.providerValueAfterRegister = pB3.providerSelect.value;
+    out.selectionAfterSave = windowObj.PadiemCustomSelection.get();
     return out;
   },
 

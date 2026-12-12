@@ -143,12 +143,20 @@
       keyLabel: "API 키",
       keyPlaceholder: "API 키를 입력하세요 (16자 이상)",
       keyHint: "키 원문은 저장 후 다시 표시되지 않으며, Padiem 서버에 암호화되어 보관됩니다.",
-      register: "등록",
-      registering: "등록 중…",
+      verify: "키 확인",
+      verifying: "확인 중…",
+      verified: "키가 확인됐어요. 쓸 모델을 골라 주세요.",
+      save: "저장",
+      saving: "저장 중…",
+      providerRequired: "공급사를 먼저 골라 주세요.",
+      verifyRequired: "키를 먼저 확인해 주세요.",
+      verifyKeyWrong: "키가 틀렸거나 권한이 없어요. 키를 다시 확인해 주세요.",
+      verifyNetwork: "공급자에 연결하지 못했어요. 잠시 뒤 다시 확인해 주세요.",
+      verifyRateLimited: "요청이 너무 많았어요. 잠시 뒤 다시 확인해 주세요.",
+      verifyUnsupported: "이 공급사는 저장 전 키 확인을 지원하지 않아요.",
       registered: "등록됨 · 사용 가능",
       selectPlaceholder: "선택하세요",
       advancedSummary: "고급 · 직접 설정하기",
-      detectFailed: "키를 자동으로 알아내지 못했어요. '직접 설정하기'에서 골라 주세요.",
       remove: "삭제",
       deleteBusy: "삭제 중…",
       deleted: "API 키를 삭제했습니다.",
@@ -199,12 +207,20 @@
       keyLabel: "API key",
       keyPlaceholder: "Enter your API key (16+ characters)",
       keyHint: "The raw key is shown once and never again; it is stored encrypted on the Padiem server.",
-      register: "Register",
-      registering: "Registering…",
+      verify: "Verify key",
+      verifying: "Checking…",
+      verified: "Key verified. Choose the model to use.",
+      save: "Save",
+      saving: "Saving…",
+      providerRequired: "Choose a provider first.",
+      verifyRequired: "Verify your key first.",
+      verifyKeyWrong: "The key looks wrong or has no permission. Check the key and try again.",
+      verifyNetwork: "Could not reach the provider. Try again in a moment.",
+      verifyRateLimited: "Too many tries. Try again in a moment.",
+      verifyUnsupported: "This provider does not support checking a key before saving.",
       registered: "Registered · ready to use",
       selectPlaceholder: "Select",
       advancedSummary: "Advanced · set it up manually",
-      detectFailed: "We couldn't recognize the key automatically. Choose it under 'Advanced'.",
       remove: "Delete",
       deleteBusy: "Deleting…",
       deleted: "API key deleted.",
@@ -244,7 +260,7 @@
   });
 
   let autoKeyInput = null;
-  let autoRegisterButton = null, customAdvanced = null;
+  let autoRegisterButton = null, customVerifyButton = null, customAdvanced = null;
   let autoDetection = null, autoSequence = 0;
   let customSelection = null;
   let customViaEngine = false;
@@ -265,6 +281,10 @@
   let customModelValue = "";
   let customModelOptions = [];
   let customModelState = "idle";
+  // #9346 2단계: memory-only verified candidate (provider + its model list).
+  // The raw key is never stored here; it stays only in the password input
+  // until the save call, then that input is cleared.
+  let customVerified = null;
   let customModelSeq = 0;
   let customTestState = "idle";
   let customOption = null;
@@ -756,12 +776,20 @@
   // #5824: the screen wording ships in locale.js (ko+en). The frozen table
   // stays as the offline fallback; locale.js keys win when present.
   const CUSTOM_LOCALE_KEYS = Object.freeze({
-    register: "byok-register",
-    registering: "byok-registering",
+    verify: "byok-verify",
+    verifying: "byok-verifying",
+    verified: "byok-verified",
+    save: "byok-save",
+    saving: "byok-saving",
+    providerRequired: "byok-provider-required",
+    verifyRequired: "byok-verify-required",
+    verifyKeyWrong: "byok-verify-key-wrong",
+    verifyNetwork: "byok-verify-network",
+    verifyRateLimited: "byok-verify-rate-limited",
+    verifyUnsupported: "byok-verify-unsupported",
     registered: "byok-registered",
     selectPlaceholder: "byok-select-placeholder",
     advancedSummary: "byok-advanced-summary",
-    detectFailed: "byok-detect-failed",
   });
 
   function customCopy() {
@@ -832,6 +860,27 @@
       : "";
   }
 
+  function errorCode(data) {
+    return data && data.error && typeof data.error.code === "string" ? data.error.code : "";
+  }
+
+  // #9346 2단계: verify/save failures in plain words, in the same message line.
+  // Server messages are sanitized upstream (no key, no upstream body); known
+  // codes map to the short categories first.
+  function credentialFailureMessage(data, status, copy) {
+    const code = errorCode(data);
+    if (code === "custom_key_invalid") return copy.keyLength;
+    if (code === "custom_key_verification_unsupported") return copy.verifyUnsupported;
+    if (code === "custom_provider_auth_failed" || status === 403) return copy.verifyKeyWrong;
+    if (code === "custom_provider_rate_limited" || code === "byok_probe_rate_limited"
+      || status === 429) return copy.verifyRateLimited;
+    if (code === "custom_provider_unavailable" || code === "custom_connection_test_failed"
+      || code === "malformed_custom_provider_response" || code === "custom_provider_rejected") {
+      return copy.verifyNetwork;
+    }
+    return errorMessage(data) || copy.verifyNetwork;
+  }
+
   function setCustomMessage(message, state = "info") {
     customMessageText = text(message, 240);
     customMessageState = state;
@@ -853,6 +902,7 @@
     customProviderSignature = "";
     customModelValue = "";
     customModelOptions = [];
+    customVerified = null;
     customModelState = "idle";
     customModelSeq += 1;
     customTestState = "idle";
@@ -885,15 +935,19 @@
       ? shown : "";
   }
 
-  function syncModelOptions(provider) {
+  function syncModelOptions(provider, modelVisible) {
     const registry = Boolean(provider && !provider.manual_model);
+    const verifiedForProvider = provider && customVerified
+      && customVerified.provider === provider.provider ? customVerified.models : null;
     if (customModelLabelEl) {
       customModelLabelEl.htmlFor = registry ? "modeCustomModelSelect" : "modeCustomModelInput";
+      customModelLabelEl.hidden = !modelVisible;
     }
     if (customModelSelect) {
-      customModelSelect.hidden = !registry;
-      const listed = registry && Array.isArray(provider.models) ? provider.models : [];
-      const signature = listed.join("|");
+      customModelSelect.hidden = !registry || !modelVisible;
+      const listed = verifiedForProvider && verifiedForProvider.length ? verifiedForProvider
+        : registry && Array.isArray(provider.models) ? provider.models : [];
+      const signature = listed.join("|") + (verifiedForProvider ? "|v" : "");
       if (customModelSelect.dataset.signature !== signature) {
         customModelSelect.dataset.signature = signature;
         customModelSelect.textContent = "";
@@ -909,18 +963,20 @@
           customModelSelect.appendChild(option);
         });
       }
-      if (registry) {
+      if (registry && modelVisible) {
         if (!listed.includes(customModelValue)) customModelValue = "";
         customModelSelect.value = customModelValue;
       }
     }
-    if (customModelInput) customModelInput.hidden = registry;
+    if (customModelInput) customModelInput.hidden = registry || !modelVisible;
     if (customModelDatalist) {
-      const signature = customModelOptions.join("|");
+      const listed = verifiedForProvider && verifiedForProvider.length
+        ? verifiedForProvider : customModelOptions;
+      const signature = listed.join("|");
       if (customModelDatalist.dataset.signature !== signature) {
         customModelDatalist.dataset.signature = signature;
         customModelDatalist.textContent = "";
-        customModelOptions.forEach((model) => {
+        listed.forEach((model) => {
           const option = document.createElement("option");
           option.value = model;
           customModelDatalist.appendChild(option);
@@ -944,26 +1000,39 @@
     const state = customUsageState();
     const selectable = (state === "ready" || state === "key") && customLoadState !== "unavailable";
     const credential = customCredential();
-    // #5824: advanced fields follow an explicit user choice only.
-    const provider = customProviderChosen ? customProvider() : null;
+    // #9346 2단계: the provider/model controls are on the main screen. The
+    // shown provider is the member's own explicit choice, or the provider of
+    // the saved credential (existing BYOK screen practice).
+    const credentialProvider = credential
+      ? customProviders.find((row) => row.provider === credential.provider) || null : null;
+    const provider = customProviderChosen ? customProvider() : credentialProvider;
     const busy = customMutation !== null;
     // #5824: registered state = one status line + 삭제; the key input and
     const hasKey = Boolean(credential);
+    const verifiedCurrent = Boolean(provider && customVerified
+      && customVerified.provider === provider.provider);
+    const modelVisible = hasKey || verifiedCurrent;
     if (autoKeyInput) {
       autoKeyInput.disabled = busy || !auth.authenticated;
       autoKeyInput.hidden = hasKey;
     }
     if (customKeyLabelEl) customKeyLabelEl.hidden = hasKey;
     if (customKeyHintEl) customKeyHintEl.hidden = hasKey;
-    // #5824: 등록은 자동 확인을 포함하므로 미리 검증된 결과를 요구하지 않는다.
+    // #9346 2단계: 확인 enables the model choice; 저장 stays disabled until
+    // the candidate key passed that one verify call for this provider.
+    if (customVerifyButton) {
+      customVerifyButton.textContent = busy && customMutation === "verify" ? copy.verifying : copy.verify;
+      customVerifyButton.disabled = busy || !auth.authenticated;
+      customVerifyButton.hidden = hasKey;
+    }
     if (autoRegisterButton) {
-      autoRegisterButton.textContent = copy.register;
-      autoRegisterButton.disabled = busy || !auth.authenticated;
+      autoRegisterButton.textContent = busy && customMutation === "save" ? copy.saving : copy.save;
+      autoRegisterButton.disabled = busy || !auth.authenticated || !verifiedCurrent;
       autoRegisterButton.hidden = hasKey;
     }
 
     syncProviderOptions();
-    syncModelOptions(provider);
+    syncModelOptions(provider, modelVisible);
     const model = customModelId();
 
     customOption.disabled = !selectable;
@@ -1009,14 +1078,14 @@
       || state === "unavailable" || state === "expired";
     if (customProviderSelect) customProviderSelect.disabled = controlsDisabled || !customProviders.length;
     if (customModelSelect) {
-      customModelSelect.disabled = controlsDisabled || !provider || !provider.models.length;
+      customModelSelect.disabled = controlsDisabled || !provider || !modelVisible;
     }
     if (customModelInput) {
-      customModelInput.disabled = controlsDisabled || !provider;
+      customModelInput.disabled = controlsDisabled || !provider || !modelVisible;
       customModelInput.placeholder = copy.modelPlaceholder;
     }
     if (customModelListButton) {
-      customModelListButton.hidden = !provider || !provider.supports_model_listing;
+      customModelListButton.hidden = !modelVisible || !provider || !provider.supports_model_listing;
       customModelListButton.disabled = controlsDisabled || !credential
         || customModelState === "loading";
       customModelListButton.textContent = customModelState === "loading" ? copy.loadingModels : copy.loadModels;
@@ -1048,8 +1117,10 @@
     }
     if (customFocusPending && !controlsDisabled && modePanel && (!modePanel.hidden || document.getElementById("settingsDialog")?.open)) {
       customFocusPending = false;
-      const target = customAdvanced && !customAdvanced.open ? autoKeyInput
-        : customModelInput && !customModelInput.hidden && !model ? customModelInput : autoKeyInput;
+      const target = !provider && customProviderSelect ? customProviderSelect
+        : customModelInput && !customModelInput.hidden && !model ? customModelInput
+        : customModelSelect && !customModelSelect.hidden && !model ? customModelSelect
+        : autoKeyInput;
       window.setTimeout(() => {
         try { target.focus(); } catch (_) { /* focus is an enhancement */ }
       }, 0);
@@ -1079,9 +1150,9 @@
     if (!provider) return false;
     const model = customModelId();
     if (!model) {
-      // A typed-but-unknown model id is never accepted as a success.
+      // A typed-but-unknown model id is never accepted as a success. The
+      // model control is on the main screen now, so no section to unfold.
       setCustomMessage(customCopy().modelRequired, "error");
-      if (customAdvanced) customAdvanced.open = true;
       focusCustomModel();
       return false;
     }
@@ -1110,6 +1181,7 @@
     if (!providerId) {
       customProviderChosen = false;
       customProviderId = null;
+      customVerified = null;
       customModelValue = "";
       customModelOptions = [];
       customModelState = "idle";
@@ -1125,6 +1197,7 @@
     if (!customProviders.some((row) => row.provider === providerId)) return;
     customProviderChosen = true;
     customProviderId = providerId;
+    customVerified = null;
     const provider = customProvider();
     customModelValue = "";
     customModelOptions = provider && Array.isArray(provider.models)
@@ -1323,6 +1396,7 @@
         // starts empty and only the user's own choice fills it.
         customProviderId = null;
         customProviderChosen = false;
+        customVerified = null;
         customModelValue = "";
         customModelOptions = [];
         customModelState = "idle";
@@ -1357,91 +1431,69 @@
     }
   }
 
-  // #5824: one 등록 action includes the check. A key pasted into the single
-  // input is detected by the server (#5887) and registered in the same click
-  // (#5889). A provider+model the user chose in the advanced section takes
-  // the reviewed manual credential path instead (the top key is sent there
-  // too — the advanced section no longer owns a second key input).
-  async function registerFromKey() {
+  // #9346 2단계: one screen, in order — choose a provider, paste the key,
+  // press 키 확인 once (the existing verify call, no save), choose the model
+  // right here, then 저장. Changing the provider, the key, or the endpoint
+  // clears the verified candidate, so 저장 cannot reuse a stale check.
+  async function verifyCustomKey() {
     if (customMutation || !auth.authenticated || !autoKeyInput) return;
     const copy = customCopy();
+    const provider = customProviderChosen ? customProvider() : null;
+    if (!provider) {
+      setCustomMessage(copy.providerRequired, "error");
+      if (customProviderSelect) customProviderSelect.focus();
+      return;
+    }
     const key = autoKeyInput.value.trim();
     if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
       setCustomMessage(copy.keyLength, "error");
       autoKeyInput.focus();
       return;
     }
-    const provider = customProviderChosen ? customProvider() : null;
-    const model = provider ? customModelId() : "";
-    if (provider && model) {
-      await saveCustomKey(key);
-      return;
-    }
-    if (provider && !model) {
-      // An explicit provider choice always travels with an explicit model;
-      // silently re-detecting would discard the user's own pick.
-      setCustomMessage(copy.modelRequired, "error");
-      focusCustomModel();
-      return;
-    }
-    await detectAndRegister(key);
-  }
-
-  async function detectAndRegister(key) {
-    const copy = customCopy();
+    const endpoint = customEndpointInput
+      ? String(customEndpointInput.value || "").trim() : "";
+    const payload = { provider: provider.provider, api_key: key };
+    if (endpoint) payload.endpoint = endpoint;
     const ticket = ++autoSequence;
-    customMutation = "auto-register";
-    setCustomMessage(copy.registering, "info");
+    customMutation = "verify";
+    setCustomMessage(copy.verifying, "info");
     syncCustomSection();
     try {
-      const detectPayload = { key };
-      const detected = await nativeFetch("/api/byok/detect", {
-        method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        credentials: "same-origin", cache: "no-store", body: JSON.stringify(detectPayload),
-      });
-      const probe = await detected.json().catch(() => null);
-      if (ticket !== autoSequence) return;
-      const verified = Boolean(detected.ok && probe && probe.verified === true
-        && typeof probe.provider === "string" && probe.provider
-        && Array.isArray(probe.models) && probe.models.length);
-      if (!verified) {
-        // The provider could not be recognised: only now the advanced section
-        // opens so the user can choose it by hand.
-        setCustomMessage((probe && probe.reason) || copy.detectFailed, "error");
-        if (customAdvanced) customAdvanced.open = true;
-        return;
-      }
-      const registerPayload = { key, provider: probe.provider, model: probe.models[0] };
-      const response = await nativeFetch("/api/byok/register", {
-        method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        credentials: "same-origin", cache: "no-store", body: JSON.stringify(registerPayload),
+      const response = await nativeFetch("/api/chat/custom/credential/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        cache: "no-store",
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
       });
       const data = await response.json().catch(() => null);
       if (ticket !== autoSequence) return;
-      if (!response.ok || !data || data.ok !== true || !data.selection) {
-        setCustomMessage((data && data.reason) || errorMessage(data) || copy.detectFailed, "error");
-        if (customAdvanced) customAdvanced.open = true;
+      if (!response.ok || !data || data.ok !== true) {
+        if (response.status === 401) {
+          customMutation = null;
+          clearCustomState();
+          setCustomMessage(copy.authExpired, "error");
+          void refreshAuth({ force: true });
+          return;
+        }
+        customVerified = null;
+        setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
         return;
       }
-      autoKeyInput.value = "";
-      // The registered selection is kept internally for the lane; the form
-      // never re-renders the detected provider or model names.
-      customProviderId = data.selection.provider;
-      customModelValue = data.selection.model;
-      customModelOptions = Array.isArray(data.models) ? data.models : [];
-      customSelection = { provider: customProviderId, model: customModelValue };
+      const listed = Array.isArray(data.models) ? data.models : [];
+      const models = [...new Set(listed.filter((row) => typeof row === "string"
+        && Boolean(row) && !row.includes(key)))];
+      const fallback = Array.isArray(provider.models) ? provider.models.slice() : [];
+      customVerified = { provider: provider.provider, models: models.length ? models : fallback };
+      customModelValue = "";
+      if (customModelInput) customModelInput.value = "";
       customMutation = null;
-      // #5824: the refreshed status line is the only success feedback.
-      customMessageText = "";
-      customMessageState = "info";
-      await refreshCustomStatus();
-      if (ticket !== autoSequence) return;
-      syncModeCopy();
-      // #5824: success is the one-line status plus 삭제 — no extra message.
+      setCustomMessage(copy.verified, "ok");
+      focusCustomModel();
     } catch (_) {
       if (ticket === autoSequence) {
-        setCustomMessage(copy.detectFailed, "error");
-        if (customAdvanced) customAdvanced.open = true;
+        customVerified = null;
+        setCustomMessage(copy.verifyNetwork, "error");
       }
     } finally {
       if (ticket === autoSequence) { customMutation = null; syncCustomSection(); }
@@ -1450,12 +1502,29 @@
 
   async function saveCustomKey(key) {
     if (customMutation) return;
-    const provider = customProvider();
-    if (!provider || !auth.authenticated) return;
     const copy = customCopy();
+    const provider = customProviderChosen ? customProvider() : null;
+    if (!provider) {
+      setCustomMessage(copy.providerRequired, "error");
+      if (customProviderSelect) customProviderSelect.focus();
+      return;
+    }
+    if (!auth.authenticated) return;
+    if (!customVerified || customVerified.provider !== provider.provider) {
+      setCustomMessage(copy.verifyRequired, "error");
+      if (customVerifyButton) customVerifyButton.focus();
+      else if (autoKeyInput) autoKeyInput.focus();
+      return;
+    }
     if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
       setCustomMessage(copy.keyLength, "error");
       if (autoKeyInput) autoKeyInput.focus();
+      return;
+    }
+    const model = customModelId();
+    if (!model) {
+      setCustomMessage(copy.modelRequired, "error");
+      focusCustomModel();
       return;
     }
     const endpoint = customEndpointInput
@@ -1483,11 +1552,18 @@
           void refreshAuth({ force: true });
           return;
         }
-        setCustomMessage(errorMessage(data) || copy.saveFailed, "error");
+        setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
         return;
       }
       // Never keep or re-render the raw key after the write succeeds.
       if (autoKeyInput) autoKeyInput.value = "";
+      customVerified = null;
+      customSelection = {
+        provider: provider.provider,
+        model,
+        reasoning_effort: customReasoningSelect && customReasoningSelect.value !== "default"
+          ? customReasoningSelect.value : null,
+      };
       customMutation = null;
       await refreshCustomStatus();
       const stored = customCredential();
@@ -1538,6 +1614,7 @@
         return;
       }
       if (autoKeyInput) autoKeyInput.value = "";
+      customVerified = null;
       if (customEndpointInput) customEndpointInput.value = "";
       customTestState = "idle";
       customMutation = null;
@@ -1678,6 +1755,10 @@
     customEndpointHintEl.className = "mode-custom-hint";
     customEndpointHintEl.id = "modeCustomEndpointHint";
     customEndpointHintEl.textContent = copy.endpointHint;
+    customEndpointInput.addEventListener("input", () => {
+      customVerified = null;
+      syncCustomSection();
+    });
 
     // #5824: the advanced section owns no key field; the single top input is
     // sent with the manual choice too.
@@ -1712,8 +1793,9 @@
     customRetryButton.textContent = copy.retry;
     customRetryButton.addEventListener("click", () => void refreshCustomStatus());
 
-    // #5824: one guide line, one key input, one 등록 button — the check runs
-    // inside the registration; no second key form, no result card.
+    // #9346 2단계: provider first, then one key input, then 확인, then the
+    // model choice, then 저장 — all on this one screen. The advanced section
+    // keeps only endpoint and reasoning effort.
     const autoLabel = document.createElement("label");
     autoLabel.htmlFor = "modeAutoByokKey";
     autoLabel.className = "mode-custom-key-label";
@@ -1729,33 +1811,37 @@
     autoKeyInput.setAttribute("spellcheck", "false");
     autoKeyInput.setAttribute("aria-describedby", "modeCustomKeyHint");
     const invalidate = () => {
-      autoSequence += 1; autoDetection = null;
+      autoSequence += 1; autoDetection = null; customVerified = null;
+      syncCustomSection();
     };
     autoKeyInput.addEventListener("input", invalidate);
     autoKeyInput.addEventListener("keydown", event => {
-      if (event.key === "Enter") { event.preventDefault(); void registerFromKey(); }
+      if (event.key === "Enter") { event.preventDefault(); void verifyCustomKey(); }
     });
     const autoActions = document.createElement("div");
     autoActions.className = "mode-custom-actions";
+    customVerifyButton = document.createElement("button");
+    customVerifyButton.type = "button"; customVerifyButton.textContent = copy.verify;
+    customVerifyButton.className = "mode-custom-action";
+    customVerifyButton.id = "modeAutoByokVerify";
+    customVerifyButton.addEventListener("click", () => void verifyCustomKey());
+    autoActions.append(customVerifyButton);
+    const saveActions = document.createElement("div");
+    saveActions.className = "mode-custom-actions";
     autoRegisterButton = document.createElement("button");
-    autoRegisterButton.type = "button"; autoRegisterButton.textContent = copy.register;
+    autoRegisterButton.type = "button"; autoRegisterButton.textContent = copy.save;
     autoRegisterButton.className = "mode-custom-action";
     autoRegisterButton.id = "modeAutoByokRegister";
-    autoRegisterButton.addEventListener("click", () => void registerFromKey());
-    autoActions.append(autoRegisterButton);
+    autoRegisterButton.addEventListener("click", () => {
+      if (autoKeyInput) void saveCustomKey(autoKeyInput.value.trim());
+    });
+    saveActions.append(autoRegisterButton);
     customAdvanced = document.createElement("details");
     customAdvanced.id = "modeCustomAdvanced";
     const advancedTitle = document.createElement("summary");
     advancedTitle.textContent = copy.advancedSummary;
     customAdvanced.append(advancedTitle);
     customAdvanced.append(
-      customProviderLabelEl,
-      customProviderSelect,
-      customModelLabelEl,
-      customModelSelect,
-      customModelInput,
-      customModelDatalist,
-      customModelListButton,
       customEndpointLabelEl,
       customEndpointInput,
       customEndpointHintEl,
@@ -1763,8 +1849,12 @@
       customReasoningSelect,
       customReasoningHintEl,
     );
-    form.append(status, autoLabel, autoKeyInput, hint, autoActions, actions,
-      customAdvanced, customMessageEl, customRetryButton);
+    form.append(status,
+      customProviderLabelEl, customProviderSelect,
+      autoLabel, autoKeyInput, hint, autoActions,
+      customModelLabelEl, customModelSelect, customModelInput,
+      customModelDatalist, customModelListButton, saveActions,
+      actions, customAdvanced, customMessageEl, customRetryButton);
 
     customGuestNote = document.createElement("p");
     customGuestNote.className = "mode-custom-guest-note";

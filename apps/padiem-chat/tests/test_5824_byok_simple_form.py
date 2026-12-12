@@ -1,16 +1,16 @@
-"""#5824 — '내 API 키' 등록 화면 단순화 계약.
+"""#5824 + #9346 2단계 — '내 API 키' 한 화면 흐름 계약.
 
-복잡해진 등록 화면을 단순 형태로 되돌린다:
+한 화면에서 순서대로 끝낸다:
 
-- 처음 열면 안내 한 줄 + 키 입력 한 칸 + '등록' 버튼만 보인다. 오류 문구도
-  '미검증' 표시도, 접히지 않은 고급 영역도 없다;
-- '자동 확인' 버튼은 없다. 등록이 자동 확인을 포함하며, 실패했을 때에만
-  고급 영역이 열린다(다른 경로로는 열리지 않는다);
-- 등록에 성공하면 '등록됨 · 사용 가능' 한 줄과 '삭제' 버튼만 남는다. 키 원문은
-  다시 렌더링되지 않는다;
-- 공급사·모델 칸은 빈 칸 + 일반 설명으로 시작한다. 공급사 선택의 기본값은
-  '선택하세요'(빈 값)이고 어떤 공급사·모델 이름도 기본값이 아니다;
-- 화면 문자열 어디에도 공급사 ID·모델 ID가 나타나지 않는다.
+- 처음 열면 공급사 선택 + 키 입력 한 칸 + '키 확인'·'저장' 버튼이 보인다.
+  모델 칸은 확인 성공 뒤에 같은 화면에 열리고, 고급 영역은 접힌 채로
+  주소·추론 강도만 담는다;
+- '키 확인'은 검증 API를 한 번 부르고 저장하지 않는다. 실패하면 쉬운
+  문구(키 틀림·권한 없음·네트워크·요청 많음)가 같은 자리에 뜬다;
+- 저장은 확인 뒤에 고른 모델과 함께 이뤄지고, 성공하면 '등록됨 · 사용 가능'
+  한 줄과 '삭제'만 남는다. 키 원문은 저장 뒤 입력칸에서 지워진다;
+- 공급사·모델 칸은 빈 칸 + 일반 설명으로 시작한다. 어떤 공급사·모델
+  이름도 기본값이 아니다;
 
 헤드리스 화면 확인: 1440×900과 390×844에서 가로 넘침 0, 콘솔 오류 0.
 
@@ -44,12 +44,20 @@ from test_5121_byok_ui_browser import (  # noqa: E402
 from _support import byok_simple_form_source as sheets
 
 BYOK_LOCALE_KEYS = (
-    "byok-register",
-    "byok-registering",
+    "byok-verify",
+    "byok-verifying",
+    "byok-verified",
+    "byok-save",
+    "byok-saving",
+    "byok-provider-required",
+    "byok-verify-required",
+    "byok-verify-key-wrong",
+    "byok-verify-network",
+    "byok-verify-rate-limited",
+    "byok-verify-unsupported",
     "byok-registered",
     "byok-select-placeholder",
     "byok-advanced-summary",
-    "byok-detect-failed",
 )
 
 
@@ -70,10 +78,16 @@ def test_module_has_no_second_key_form_and_no_autodetect_button() -> None:
     assert "modeAutoByokResult" not in source
     assert "autoDetectButton" not in source
     assert "autoCard" not in source
+    # #9346 2단계: the auto-detect endpoints are no longer called from this UI.
+    assert '"/api/byok/detect"' not in source
+    assert '"/api/byok/register"' not in source
+    assert "modeAutoByokVerify" in source
     # The advanced section owns no key field of its own: the single key input
-    # and the single 등록 button live above the <details>.
+    # lives above the <details>, with provider/model on the main screen.
     advanced_children = source.split("customAdvanced.append(", 1)[1].split(");", 1)[0]
-    for forbidden in ("autoKeyInput", "autoRegisterButton", "customKeyHintEl"):
+    for forbidden in ("autoKeyInput", "autoRegisterButton", "customVerifyButton",
+                      "customProviderSelect", "customModelSelect", "customModelInput",
+                      "customKeyHintEl"):
         assert forbidden not in advanced_children, forbidden
 
 
@@ -107,15 +121,21 @@ def test_headless_first_open_no_overflow_no_console_errors(browser, static_serve
         _open_picker(page)
         _open_custom(page)
 
-        # First open: one key input, one 등록 button, no status/error line,
-        # advanced collapsed, no supplier/model name anywhere on the screen.
+        # First open: provider select, one key input, 키 확인+저장 buttons,
+        # model control hidden until verified, advanced collapsed, and no
+        # provider/model id anywhere on the screen.
         credential = page.locator(".mode-custom-credential")
         inputs = credential.locator("input:visible")
         assert inputs.count() == 1
         assert inputs.first.get_attribute("id") == "modeAutoByokKey"
+        expect(page.locator("#modeCustomProvider")).to_be_visible()
+        expect(page.locator("#modeCustomModelSelect")).to_be_hidden()
+        expect(page.locator("#modeCustomModelInput")).to_be_hidden()
         buttons = credential.locator("button:visible")
-        assert buttons.count() == 1
-        assert buttons.first.inner_text().strip() == "등록"
+        assert buttons.count() == 2
+        assert page.locator("#modeAutoByokVerify").inner_text().strip() == "키 확인"
+        assert page.locator("#modeAutoByokRegister").inner_text().strip() == "저장"
+        expect(page.locator("#modeAutoByokRegister")).to_be_disabled()
         expect(page.locator(".mode-custom-status")).to_be_hidden()
         expect(page.locator(".mode-custom-message")).to_be_hidden()
         assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
@@ -158,7 +178,7 @@ def test_headless_first_open_no_overflow_no_console_errors(browser, static_serve
         context.close()
 
 
-def test_advanced_opens_only_when_detection_fails(browser, static_server) -> None:
+def test_verify_failure_shows_plain_message_and_saves_nothing(browser, static_server) -> None:
     page, state, context = _open_harness(
         browser, static_server, viewport={"width": 1440, "height": 900}
     )
@@ -166,43 +186,31 @@ def test_advanced_opens_only_when_detection_fails(browser, static_server) -> Non
         _open_picker(page)
         _open_custom(page)
 
-        # Success path: the advanced section never opens by itself.
+        # Failure path: the provider rejects the key — one plain message in
+        # place, no save, no PUT, advanced stays collapsed, key kept for retry.
+        state["verify_fail"] = (502, {
+            "ok": False,
+            "error": {"code": "custom_provider_auth_failed",
+                      "message": "공급사가 API 키를 거부했습니다."},
+        })
+        page.locator("#modeCustomProvider").select_option(MANUAL_PROVIDER)
         page.locator("#modeAutoByokKey").fill(FAKE_KEY)
-        page.locator("#modeAutoByokRegister").click()
-        expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
-        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
-        assert state["byok_counts"] == {"detect": 1, "register": 1}
-        # Screen still carries no supplier/model id after the registration.
-        screen_text = page.locator("body").inner_text()
-        assert PROVIDER not in screen_text
-        assert MODEL not in screen_text
-        expect(page.locator(".mode-custom-message")).to_be_hidden()
-
-        # Failure path: the provider could not be recognised — only now the
-        # advanced section opens, with a red guide line and no registration.
-        page.locator(".mode-custom-delete").click()
-        expect(page.locator(".mode-custom-message")).to_have_text("API 키를 삭제했습니다.")
-        expect(page.locator("#modeAutoByokKey")).to_be_visible()
-        state["byok_detect_result"] = {
-            "ok": True,
-            "verified": False,
-            "reason": "키 형식을 확인했지만 공급사를 찾지 못했습니다.",
-        }
-        state["byok_counts"] = {"detect": 0, "register": 0}
-        page.locator("#modeAutoByokKey").fill(FAKE_KEY)
-        page.locator("#modeAutoByokRegister").click()
-        expect(page.locator(".mode-custom-message")).to_contain_text(
-            "공급사를 찾지 못했습니다"
-        )
+        page.locator("#modeAutoByokVerify").click()
+        expect(page.locator(".mode-custom-message")).to_have_text(
+            "키가 틀렸거나 권한이 없어요. 키를 다시 확인해 주세요.")
         expect(page.locator(".mode-custom-message")).to_have_attribute(
             "data-state", "error"
         )
-        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is True
-        assert state["byok_counts"] == {"detect": 1, "register": 0}
-        # The key stays in the field so the user can retry after choosing the
-        # provider by hand; the provider select still starts from 선택하세요.
+        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
+        assert state["verify_bodies"] == [{"provider": MANUAL_PROVIDER, "api_key": FAKE_KEY}]
+        assert state["put_bodies"] == []
+        assert state["byok_counts"] == {"detect": 0, "register": 0}
+        # The key stays in the field so the member can fix and retry; the
+        # model control is still hidden (nothing verified yet).
         assert page.locator("#modeAutoByokKey").input_value() == FAKE_KEY
-        assert page.locator("#modeCustomProvider").input_value() == ""
+        assert page.locator("#modeCustomProvider").input_value() == MANUAL_PROVIDER
+        expect(page.locator("#modeCustomModelInput")).to_be_hidden()
+        expect(page.locator("#modeAutoByokRegister")).to_be_disabled()
         screen_text = page.locator("body").inner_text()
         assert PROVIDER not in screen_text
         assert MODEL not in screen_text
@@ -218,11 +226,16 @@ def test_success_state_is_one_status_line_plus_delete(browser, static_server) ->
     try:
         _open_picker(page)
         _open_custom(page)
+        page.locator("#modeCustomProvider").select_option(PROVIDER)
         page.locator("#modeAutoByokKey").fill(FAKE_KEY)
+        page.locator("#modeAutoByokVerify").click()
+        expect(page.locator(".mode-custom-message")).to_have_text(
+            "키가 확인됐어요. 쓸 모델을 골라 주세요.")
+        page.locator("#modeCustomModelSelect").select_option(MODEL)
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
-        # One status line, one delete button, no key input, no register
-        # button, no second message repeating the status.
+        # One status line, one delete button, no key input, no verify/save
+        # buttons, no second message repeating the status.
         credential = page.locator(".mode-custom-credential")
         expect(credential.locator("#modeAutoByokKey")).to_be_hidden()
         expect(credential.locator("#modeAutoByokRegister")).to_be_hidden()

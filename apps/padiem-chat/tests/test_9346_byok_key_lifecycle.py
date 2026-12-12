@@ -162,6 +162,9 @@ async def test_verify_success_probes_once_and_does_not_store(migrations):
     payload = response.json()
     assert payload["verified"] is True
     assert payload["models_count"] == 2
+    # #9346 2단계: the one probe's model list rides back so the member can
+    # choose a model before saving (no second upstream call, no store).
+    assert payload["models"] == ["gpt-test-a", "gpt-test-b"]
     assert payload["key_masked"] == f"{RAW_KEY[:4]}…{RAW_KEY[-4:]}"
     assert RAW_KEY not in response.text
     assert len(recorder.requests) == 1, "verification must make exactly one upstream request"
@@ -200,6 +203,32 @@ async def test_verify_failure_message_and_audit_never_carry_key(migrations, capl
     assert RAW_KEY not in caplog.text
     assert [(r["action"], r["result"]) for r in audit_rows(d1)] == [("verify", "failure")]
     assert_raw_key_absent(d1, RAW_KEY)
+
+
+@pytest.mark.asyncio
+async def test_verify_models_drop_key_bearing_and_invalid_ids(migrations):
+    """#9346 2단계: 검증 응답 모델 목록은 키를 품은 id와 형식 위반 id를 버린다."""
+    def poisoned(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [
+            {"id": f"{RAW_KEY}-leak"}, {"id": "not a model!!"}, {"id": "gpt-test-a"},
+            {"id": "gpt-test-a"},
+        ]})
+
+    recorder = support.ProviderRecorder(poisoned)
+    app, d1, store, recorder = build(recorder)
+    response = await support.request(
+        app,
+        "POST",
+        "/api/chat/custom/credential/verify",
+        uid=OWNER,
+        json_body={"provider": PROVIDER, "api_key": RAW_KEY},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["models"] == ["gpt-test-a"]
+    assert payload["models_count"] == 1
+    assert RAW_KEY not in response.text
+    assert await store.api_key(OWNER, PROVIDER) is None
 
 
 @pytest.mark.asyncio

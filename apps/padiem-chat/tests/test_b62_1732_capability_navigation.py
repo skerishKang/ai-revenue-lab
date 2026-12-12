@@ -148,14 +148,17 @@ def test_auth_status_controls_account_session_visibility_while_health_controls_c
 
 def test_capability_projection_only_mutates_the_custom_credential_surface() -> None:
     cap = source_view("product-capabilities.js")
-    # #5824 permits only the two owner-authenticated BYOK verification POSTs.
-    auto = function_view("product-capabilities.js", "detectAndRegister")
-    assert auto["method_counts"] == {"POST": 2}
-    assert '"/api/byok/detect"' in auto["fetch_first_args"]
-    assert '"/api/byok/register"' in auto["fetch_first_args"]
-    assert ("credentials", "same-origin") in auto["property_pairs"]
-    assert auto["call_counts"].get("JSON.stringify") == 2
-    assert cap["method_counts"]["POST"] == auto["method_counts"]["POST"]
+    # #9346 2단계: the only POST is the owner-authenticated BYOK verify; the
+    # save is the existing credential PUT. No auto-detect POSTs remain.
+    verify = function_view("product-capabilities.js", "verifyCustomKey")
+    assert verify["method_counts"] == {"POST": 1}
+    assert '"/api/chat/custom/credential/verify"' in verify["fetch_first_args"]
+    assert ("credentials", "same-origin") in verify["property_pairs"]
+    assert verify["call_counts"].get("JSON.stringify") == 1
+    assert cap["method_counts"]["POST"] == 1
+    save = function_view("product-capabilities.js", "saveCustomKey")
+    assert save["method_counts"] == {"PUT": 1}
+    assert '"/api/chat/custom/credential"' in save["fetch_first_args"]
     assert cap["method_counts"].get("PATCH", 0) == 0
     # #5121: exactly one DELETE, scoped to the custom credential route, no body.
     delete = function_view("product-capabilities.js", "deleteCustomKey")

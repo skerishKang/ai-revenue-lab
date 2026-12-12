@@ -151,10 +151,11 @@ def test_connection_test_is_real_and_only_shown_for_server_supported_providers()
     assert flow["testFailState"] == "error"
     # 능력 플래그가 없는 공급자(prov-b)에게는 시험 단추가 아예 숨는다.
     assert flow["provB"]["testHidden"] is True
-    # #5824: registration performs the check itself — one click runs
-    # detect → register, observed as the actual request sequence.
+    # #9346 2단계: one screen in order — verify (POST, no save) then save (PUT),
+    # observed as the actual request sequence of the first success cycle.
     register = run_capabilities_scenario("register_flow")
-    assert [c["url"] for c in register["registerCalls"]] == ["/api/byok/detect", "/api/byok/register"]
+    assert [c["url"] for c in register["registerCalls"]] == [
+        "/api/chat/custom/credential/verify", "/api/chat/custom/credential"]
     # 구조 계약(부재 금지): 자동 확인 단추·PATCH·업데이트 내역 문구는
     # 소스에 다시 생기면 안 된다. 실행으로는 "없어야 할 것"을 증명할 수 없다.
     assert '"자동 확인"' not in _capabilities()
@@ -189,7 +190,9 @@ def test_manual_model_requires_an_explicit_model_before_custom_selection() -> No
     assert gate["modelGateMessage"] == "모델 ID를 먼저 선택하거나 입력해 주세요."
     assert gate["modelGateMessageState"] == "error"
     assert gate["modelInputFocused"] >= 1
-    assert gate["advancedOpenAfterGate"] is True
+    # #9346 2단계: the model control is on the main screen, so a missing model
+    # no longer unfolds the advanced section.
+    assert gate["advancedOpenAfterGate"] is False
     assert gate["selectionStillNull"] is None
     assert gate["streamNotCalled"] is True
     # 기본 추론은 필드를 보내지 않고, 고른 추론은 그 값으로 실린다.
@@ -239,12 +242,13 @@ def test_customer_key_is_write_only_and_only_last_four_are_rendered() -> None:
     register = run_capabilities_scenario("register_flow")
     assert register["saveKeyPuts"] == [{
         "url": "/api/chat/custom/credential",
-        "body": {"provider": "prov-x", "api_key": "k" * 20},
-    }]
-    assert register["saveKeyPutsWithEndpoint"] == [{
-        "url": "/api/chat/custom/credential",
         "body": {"provider": "prov-x", "api_key": "k" * 20,
                  "endpoint": "https://relay.example/v1"},
+    }]
+    assert register["saveKeyPutsWithEndpoint"] == register["saveKeyPuts"]
+    assert register["saveKeyPutsWithoutEndpoint"] == [{
+        "url": "/api/chat/custom/credential",
+        "body": {"provider": "prov-x", "api_key": "k" * 20},
     }]
     flow = run_capabilities_scenario("custom_flow")
     assert flow["deleteCall"] == [{
@@ -273,6 +277,7 @@ def test_custom_endpoint_and_provider_model_controls_follow_server_capabilities(
         "endpointInput": "modeCustomEndpoint",
         "testButtonClass": "mode-custom-action mode-custom-test",
         "keyInputId": "modeAutoByokKey",
+        "verifyButtonId": "modeAutoByokVerify",
         "registerButtonId": "modeAutoByokRegister",
     }
     # #5824: the address field never suggests a provider address by default.
@@ -510,25 +515,51 @@ def test_custom_error_code_reaches_the_existing_error_ui() -> None:
     assert [call["url"] for call in failure["calls"]] == ["/api/chat/stream"]
 
 
-def test_byok_single_register_flow_includes_the_check_and_never_renders_key():
-    """#5824: one key input + one 등록 button; the click performs the check —
-    observed as the real click flow (detect → register, key cleared, advanced
-    section opens only when detection fails)."""
+def test_byok_one_screen_flow_verifies_chooses_model_then_saves():
+    """#9346 2단계: provider → key → 키 확인(verify 1회, 저장 없음) → 같은 화면에서
+    모델 고르기 → 저장(PUT), 키는 저장 뒤 지워진다 — 실제 클릭 흐름으로 관찰한다."""
     register = run_capabilities_scenario("register_flow")
     assert register["keyInputType"] == "password"
     assert register["advancedOpenByDefault"] is False  # 접힘 기본
-    assert [c["url"] for c in register["registerCalls"]] == ["/api/byok/detect", "/api/byok/register"]
+    assert register["verifyButtonId"] == "modeAutoByokVerify"
+    # 공급자 없이 확인/짧은 키는 서버 호출 없이 거절된다.
+    assert register["noProviderMessage"] == "공급사를 먼저 골라 주세요."
+    assert register["noProviderFetchDelta"] == 0
+    assert register["saveDisabledBeforeVerify"] is True
+    assert register["modelSelectHiddenBeforeVerify"] is True
+    assert register["fetchCountAfterShortKey"] == 0
+    # 확인 실패: 쉬운 문구로 매핑되고 저장·고급 펼침이 없다.
+    assert register["verifyFailMessage"] == "키가 틀렸거나 권한이 없어요. 키를 다시 확인해 주세요."
+    assert register["verifyFailState"] == "error"
+    assert register["advancedOpenAfterVerifyFail"] is False
+    assert register["verifyFailCallCount"] == 1
+    assert register["putCountAfterVerifyFail"] == 0
+    assert register["keyKeptAfterVerifyFail"] is True
+    # 확인 성공: 모델 칸이 같은 화면에 열리고, 저장 없이 키는 입력칸에 남는다.
+    assert register["verifiedMessage"] == "키가 확인됐어요. 쓸 모델을 골라 주세요."
+    assert register["verifiedState"] == "ok"
+    assert register["modelSelectHiddenAfterVerify"] is False
+    assert register["modelOptionValuesAfterVerify"] == ["", "mx1", "mx2"]
+    assert register["saveDisabledAfterVerify"] is False
+    assert register["keyKeptAfterVerify"] is True
+    assert register["noModelMessage"] == "모델 ID를 먼저 선택하거나 입력해 주세요."
+    assert register["putCountAfterNoModel"] == 0
+    assert [c["url"] for c in register["registerCalls"]] == [
+        "/api/chat/custom/credential/verify", "/api/chat/custom/credential"]
     assert register["keyClearedAfterRegister"] is True
-    assert register["detectFailMessage"] == "못 알아봄"
-    assert register["advancedOpenAfterDetectFail"] is True  # 자동 인식 실패 때만 펼침
-    assert register["detectCallCount"] == 1  # 실패 뒤 추가 등록 시도 없음
-    # 구조 계약(부재 금지): 자동 확인 단축·결과 카드·키 보관은 다시 생기면 안 된다.
+    assert register["keyClearedAfterSecondRegister"] is True
+    assert register["selectionAfterSave"] == {
+        "provider": "prov-x", "model": "mx1", "reasoning_effort": None}
+    # 구조 계약(부재 금지): 옛 자동 인식 경로·결과 카드·키 보관은 다시 생기면 안 된다.
+    caps = _capabilities()
+    assert '"/api/byok/detect"' not in caps
+    assert '"/api/byok/register"' not in caps
     section = _custom_section()
     assert 'autoKeyInput.addEventListener("input", invalidate)' in section
     assert '"자동 확인"' not in section
     assert 'autoDetectButton' not in section
     assert 'autoCard' not in section
-    flow = _capabilities().split('async function detectAndRegister', 1)[1].split('async function saveCustomKey', 1)[0]
+    flow = caps.split('async function verifyCustomKey', 1)[1].split('async function saveCustomKey', 1)[0]
     assert 'innerHTML' not in flow
     assert 'localStorage' not in flow and 'sessionStorage' not in flow
 
