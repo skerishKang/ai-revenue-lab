@@ -24,6 +24,8 @@ from .oracle_mesh_http import (
 from .oracle_mesh_log import _RESULT_LOG
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
 from .pc_share_timeout import PC_SHARE_UNAVAILABLE_CODE, PC_SHARE_UNAVAILABLE_MESSAGE_KO
+from .pc_tool_missing_diagnosis import diagnose as _diagnose_missing_tool
+from .pc_tool_missing_diagnosis import guidance as _missing_tool_guidance
 
 
 def _verified_desktop_note(wire: dict[str, Any]) -> str | None:
@@ -382,6 +384,13 @@ def _command_result_content(
     the markers, not the output, are the message edges.
     """
     lines = _command_header(dispatch, wire)
+    diagnosis = _diagnose_missing_tool(output)
+    if diagnosis is not None:
+        # #9124-14: name the closed reason beside the untouched output, so
+        # the screen and the model can tell "tool absent" from any failure.
+        code, tool = diagnosis
+        lines.append(f"진단: {code} ({tool})")
+        lines.append("안내: " + _missing_tool_guidance(tool))
     lines.append("--- 출력 시작 ---")
     lines.append(output)
     lines.append("--- 출력 끝 ---")
