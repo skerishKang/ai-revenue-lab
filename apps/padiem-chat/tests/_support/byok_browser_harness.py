@@ -77,6 +77,7 @@ HARNESS = """<!doctype html>
     </div>
   </main>
   <script src="./product-capabilities.js"></script>
+<script src="./byok-one-screen.js"></script>
 </body>
 </html>
 """

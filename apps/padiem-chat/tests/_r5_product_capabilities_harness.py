@@ -28,7 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
-MODULE = STATIC / "product-capabilities.js"
+MODULES = [STATIC / "product-capabilities.js", STATIC / "byok-one-screen.js"]
+MODULE = MODULES[0]
 
 _NODE = r"""
 const fs = require("fs");
@@ -273,8 +274,10 @@ function bootModule() {
   ctx.globalThis = ctx;
   ctx.self = ctx;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx,
-                  { filename: "product-capabilities.js" });
+  const files = JSON.parse(process.argv[4]);
+  for (const file of files) {
+    vm.runInContext(fs.readFileSync(file, "utf8"), ctx, { filename: file });
+  }
   return ctx;
 }
 
@@ -800,7 +803,8 @@ def _harness_file() -> Path:
 def run_capabilities_scenario(name: str) -> dict:
     """시나리오 하나를 실제 모듈 실행으로 관찰해 돌려준다."""
     proc = subprocess.run(
-        [_node(), str(_harness_file()), str(MODULE), name],
+        [_node(), str(_harness_file()), str(MODULES[0]), name,
+         json.dumps([str(path) for path in MODULES])],
         capture_output=True, text=True, timeout=120,
     )
     if proc.returncode != 0:

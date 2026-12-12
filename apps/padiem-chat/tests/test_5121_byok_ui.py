@@ -31,7 +31,8 @@ STATIC = ROOT / "static"
 
 
 def _capabilities() -> str:
-    return claw_static.sheet("product-capabilities.js")
+    return "\n".join([claw_static.sheet("product-capabilities.js"),
+                      claw_static.sheet("byok-one-screen.js")])
 
 
 def _app() -> str:

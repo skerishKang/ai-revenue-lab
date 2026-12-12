@@ -811,6 +811,24 @@
     return overlaid;
   }
 
+  // #9346 2단계: the one-screen flow ships as its own module so this file
+  // stays under its cap. The module touches shared state only via the host
+  // below; these three calls are its whole surface from here.
+  function byokOneScreen() {
+    return window.PadiemByokOneScreen || null;
+  }
+  function detectProviderFromKey(key) {
+    const api = byokOneScreen();
+    return api ? api.detect(key) : Promise.resolve(false);
+  }
+  function verifyCustomKey() {
+    const api = byokOneScreen();
+    return api ? api.verify() : Promise.resolve();
+  }
+  function saveCustomKey(key) {
+    const api = byokOneScreen();
+    return api ? api.save(key) : Promise.resolve();
+  }
   function customProvider() {
     if (!customProviders.length) return null;
     return customProviders.find((row) => row.provider === customProviderId) || customProviders[0];
@@ -868,23 +886,6 @@
 
   function errorCode(data) {
     return data && data.error && typeof data.error.code === "string" ? data.error.code : "";
-  }
-
-  // #9346 2단계: verify/save failures in plain words, in the same message line.
-  // Server messages are sanitized upstream (no key, no upstream body); known
-  // codes map to the short categories first.
-  function credentialFailureMessage(data, status, copy) {
-    const code = errorCode(data);
-    if (code === "custom_key_invalid") return copy.keyLength;
-    if (code === "custom_key_verification_unsupported") return copy.verifyUnsupported;
-    if (code === "custom_provider_auth_failed" || status === 403) return copy.verifyKeyWrong;
-    if (code === "custom_provider_rate_limited" || code === "byok_probe_rate_limited"
-      || status === 429) return copy.verifyRateLimited;
-    if (code === "custom_provider_unavailable" || code === "custom_connection_test_failed"
-      || code === "malformed_custom_provider_response" || code === "custom_provider_rejected") {
-      return copy.verifyNetwork;
-    }
-    return errorMessage(data) || copy.verifyNetwork;
   }
 
   function setCustomMessage(message, state = "info") {
@@ -1438,216 +1439,6 @@
       customLoadError = customCopy().checkFailed;
       customSelection = null;
       syncModeCopy();
-    }
-  }
-
-  // CTO correction (#9346 단계2): detect fills only the provider field. Its
-  // list is a hint, never the verified candidate; verify still runs once.
-  async function detectProviderFromKey(key) {
-    const copy = customCopy();
-    const ticket = ++autoSequence;
-    try {
-      const response = await nativeFetch("/api/byok/detect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        cache: "no-store",
-        credentials: "same-origin",
-        body: JSON.stringify({ key }),
-      });
-      const data = await response.json().catch(() => null);
-      if (ticket !== autoSequence) return false;
-      const found = Boolean(response.ok && data && data.verified === true
-        && typeof data.provider === "string" && data.provider
-        && Array.isArray(data.models) && data.models.length
-        && customProviders.some((row) => row.provider === data.provider));
-      if (!found) {
-        customProviderChosen = false;
-        customProviderId = null;
-        autoDetection = null;
-        customVerified = null;
-        setCustomMessage(copy.detectFailed, "error");
-        if (customProviderSelect) customProviderSelect.focus();
-        return false;
-      }
-      autoDetection = {
-        provider: data.provider,
-        models: data.models.filter((row) => typeof row === "string" && Boolean(row) && !row.includes(key)),
-      };
-      customProviderChosen = true;
-      customProviderId = data.provider;
-      customVerified = null;
-      customModelValue = "";
-      if (customModelInput) customModelInput.value = "";
-      setCustomMessage(copy.detectFound, "ok");
-      if (customVerifyButton) customVerifyButton.focus();
-      return true;
-    } catch (_) {
-      if (ticket !== autoSequence) return false;
-      customProviderChosen = false;
-      customProviderId = null;
-      autoDetection = null;
-      customVerified = null;
-      setCustomMessage(copy.detectFailed, "error");
-      if (customProviderSelect) customProviderSelect.focus();
-      return false;
-    }
-  }
-
-  // #9346 2단계: one screen, in order — paste the key (detect fills the
-  // provider when none was chosen), press 키 확인 once (the existing verify
-  // call, no save), choose the model right here, then 저장. Changing the
-  // provider, the key, or the endpoint clears the verified candidate, so
-  // 저장 cannot reuse a stale check.
-  async function verifyCustomKey() {
-    if (customMutation || !auth.authenticated || !autoKeyInput) return;
-    const copy = customCopy();
-    let key = autoKeyInput.value.trim();
-    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
-      setCustomMessage(copy.keyLength, "error");
-      autoKeyInput.focus();
-      return;
-    }
-    if (!customProviderChosen) {
-      const filled = await detectProviderFromKey(key);
-      if (!filled) return;
-      key = autoKeyInput.value.trim();
-    }
-    const provider = customProviderChosen ? customProvider() : null;
-    if (!provider) {
-      setCustomMessage(copy.providerRequired, "error");
-      if (customProviderSelect) customProviderSelect.focus();
-      return;
-    }
-    const endpoint = customEndpointInput
-      ? String(customEndpointInput.value || "").trim() : "";
-    const payload = { provider: provider.provider, api_key: key };
-    if (endpoint) payload.endpoint = endpoint;
-    const ticket = ++autoSequence;
-    customMutation = "verify";
-    setCustomMessage(copy.verifying, "info");
-    syncCustomSection();
-    try {
-      const response = await nativeFetch("/api/chat/custom/credential/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        cache: "no-store",
-        credentials: "same-origin",
-        body: JSON.stringify(payload),
-      });
-      const data = await response.json().catch(() => null);
-      if (ticket !== autoSequence) return;
-      if (!response.ok || !data || data.ok !== true) {
-        if (response.status === 401) {
-          customMutation = null;
-          clearCustomState();
-          setCustomMessage(copy.authExpired, "error");
-          void refreshAuth({ force: true });
-          return;
-        }
-        customVerified = null;
-        setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
-        return;
-      }
-      const listed = Array.isArray(data.models) ? data.models : [];
-      const models = [...new Set(listed.filter((row) => typeof row === "string"
-        && Boolean(row) && !row.includes(key)))];
-      const fallback = Array.isArray(provider.models) ? provider.models.slice() : [];
-      customVerified = { provider: provider.provider, models: models.length ? models : fallback };
-      customModelValue = "";
-      if (customModelInput) customModelInput.value = "";
-      customMutation = null;
-      setCustomMessage(copy.verified, "ok");
-      focusCustomModel();
-    } catch (_) {
-      if (ticket === autoSequence) {
-        customVerified = null;
-        setCustomMessage(copy.verifyNetwork, "error");
-      }
-    } finally {
-      if (ticket === autoSequence) { customMutation = null; syncCustomSection(); }
-    }
-  }
-
-  async function saveCustomKey(key) {
-    if (customMutation) return;
-    const copy = customCopy();
-    const provider = customProviderChosen ? customProvider() : null;
-    if (!provider) {
-      setCustomMessage(copy.providerRequired, "error");
-      if (customProviderSelect) customProviderSelect.focus();
-      return;
-    }
-    if (!auth.authenticated) return;
-    if (!customVerified || customVerified.provider !== provider.provider) {
-      setCustomMessage(copy.verifyRequired, "error");
-      if (customVerifyButton) customVerifyButton.focus();
-      else if (autoKeyInput) autoKeyInput.focus();
-      return;
-    }
-    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
-      setCustomMessage(copy.keyLength, "error");
-      if (autoKeyInput) autoKeyInput.focus();
-      return;
-    }
-    const model = customModelId();
-    if (!model) {
-      setCustomMessage(copy.modelRequired, "error");
-      focusCustomModel();
-      return;
-    }
-    const endpoint = customEndpointInput
-      ? String(customEndpointInput.value || "").trim() : "";
-    const payload = { provider: provider.provider, api_key: key };
-    if (endpoint) payload.endpoint = endpoint;
-    customMutation = "save";
-    customMessageText = "";
-    customMessageState = "info";
-    syncCustomSection();
-    try {
-      const response = await nativeFetch("/api/chat/custom/credential", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        cache: "no-store",
-        credentials: "same-origin",
-        body: JSON.stringify(payload),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok || !data || data.ok !== true) {
-        if (response.status === 401) {
-          customMutation = null;
-          clearCustomState();
-          setCustomMessage(copy.authExpired, "error");
-          void refreshAuth({ force: true });
-          return;
-        }
-        setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
-        return;
-      }
-      // Never keep or re-render the raw key after the write succeeds.
-      if (autoKeyInput) autoKeyInput.value = "";
-      customVerified = null;
-      customSelection = {
-        provider: provider.provider,
-        model,
-        reasoning_effort: customReasoningSelect && customReasoningSelect.value !== "default"
-          ? customReasoningSelect.value : null,
-      };
-      customMutation = null;
-      await refreshCustomStatus();
-      const stored = customCredential();
-      if (customEndpointInput) {
-        customEndpointInput.value = stored
-          && stored.endpoint_is_default === false && stored.endpoint
-          ? stored.endpoint : "";
-      }
-      autoDetection = null;
-      customVerified = null;
-      // #5824: success is the one-line status plus 삭제 — no extra message.
-    } catch (_) {
-      setCustomMessage(copy.saveFailed, "error");
-    } finally {
-      customMutation = null;
-      syncCustomSection();
     }
   }
 
@@ -2471,6 +2262,50 @@
     open: openCustomCredentials,
     refresh: refreshCustomStatus, hasCredential: () => Boolean(customCredential()),
   });
+
+  window.PadiemByokOneScreenHost = Object.freeze({
+    text,
+    nativeFetch,
+    customCopy,
+    customProvider,
+    customCredential,
+    customModelId,
+    setCustomMessage,
+    clearCustomState,
+    focusCustomModel,
+    refreshCustomStatus,
+    refreshAuth,
+    syncCustomSection,
+    get auth() { return auth; },
+    get providers() { return customProviders; },
+    get providerChosen() { return customProviderChosen; },
+    set providerChosen(value) { customProviderChosen = Boolean(value); },
+    get providerId() { return customProviderId; },
+    set providerId(value) { customProviderId = value; },
+    get detection() { return autoDetection; },
+    set detection(value) { autoDetection = value; },
+    get sequence() { return autoSequence; },
+    set sequence(value) { autoSequence = value; },
+    get verified() { return customVerified; },
+    set verified(value) { customVerified = value; },
+    get mutation() { return customMutation; },
+    set mutation(value) { customMutation = value; },
+    get modelValue() { return customModelValue; },
+    set modelValue(value) { customModelValue = value; },
+    get selection() { return customSelection; },
+    set selection(value) { customSelection = value; },
+    get keyInput() { return autoKeyInput; },
+    get providerSelect() { return customProviderSelect; },
+    get verifyButton() { return customVerifyButton; },
+    get modelInput() { return customModelInput; },
+    get endpointInput() { return customEndpointInput; },
+    get reasoningSelect() { return customReasoningSelect; },
+    get messageText() { return customMessageText; },
+    set messageText(value) { customMessageText = value; },
+    get messageState() { return customMessageState; },
+    set messageState(value) { customMessageState = value; },
+  });
+
 
   installModePresentation();
   syncAll();
