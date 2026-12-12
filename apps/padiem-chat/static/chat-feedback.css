@@ -1,24 +1,33 @@
-.feedback-dialog { box-sizing: border-box; width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); color: var(--text); font-size: 14px; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+/* #9566 PR7: 창 틀은 공통 틀(.tool-dialog)이 공급한다(작은 창 620px). 높이는 두 탭이 같게 고정하고 내용은 몸통에서 스크롤한다. */
+.feedback-dialog { height: min(720px, calc(100dvh - 32px)); font-size: 14px; }
 .feedback-dialog:not([open]) { display: none; }
-.feedback-dialog::backdrop { background: rgb(0 0 0 / .5); }
-.feedback-panel { padding: 24px; display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.feedback-head-actions { display: flex; gap: 8px; flex: none; }
+.feedback-refresh-button svg { width: 18px; height: 18px; display: block; }
+/* 몸통·판·양식은 세로 플렉스로 둔다(예전 .feedback-panel 배치). 공백 텍스트 줄 상자가 끼지 않는다. */
+.feedback-body { display: flex; flex-direction: column; }
+#feedbackComposePanel:not([hidden]), #feedbackOwnPanel:not([hidden]), #feedbackAdminPanel:not([hidden]), #feedbackUsagePanel:not([hidden]) { display: flex; flex-direction: column; }
+.feedback-body form { display: flex; flex-direction: column; }
 .feedback-header, .feedback-tabs, .feedback-tools, .feedback-item-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.feedback-header, .feedback-tabs, .feedback-foot { flex: none; }
 .feedback-header { justify-content: space-between; }
 .feedback-header h2 { margin: 0; font-size: 20px; }
-.feedback-tabs { margin: 20px 0; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.feedback-tabs { margin: 16px 0 0; padding: 0 24px; }
 .feedback-button, .feedback-dialog select, .feedback-notice button { min-height: 44px; min-width: 44px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; background: var(--card-bg); color: inherit; font: inherit; cursor: pointer; }
 .feedback-button-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 700; }
-.feedback-button[aria-pressed="true"], .feedback-button[aria-selected="true"] { border-color: var(--accent-strong); background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; }
+.feedback-button[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; }
+.feedback-tabs [aria-selected="true"] { color: var(--accent-strong); font-weight: 700; }
 .feedback-button:disabled, .feedback-dialog select:disabled { opacity: .55; cursor: default; }
 .feedback-dialog :focus-visible, .feedback-notice :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 .feedback-field { display: grid; gap: 8px; }
-.feedback-field textarea { box-sizing: border-box; width: 100%; min-height: 160px; padding: 12px; border: 1px solid var(--input-border-strong); border-radius: 12px; resize: vertical; background: var(--panel); color: inherit; font: inherit; }
+.feedback-field textarea { box-sizing: border-box; width: 100%; min-height: 160px; padding: 12px 12px 30px; border: 1px solid var(--input-border-strong); border-radius: 12px; resize: vertical; background: var(--panel); color: inherit; font: inherit; }
 .feedback-consent { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 12px 0; line-height: 1.5; }
 .feedback-consent input { width: 20px; height: 20px; flex: 0 0 auto; margin-top: 1px; }
+.feedback-consent-help { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 .feedback-help, .feedback-date, .feedback-status, .feedback-count { font-size: 14px; line-height: 1.5; }
 .feedback-help, .feedback-date, .feedback-count { color: var(--muted); }
-.feedback-count { text-align: right; margin: 8px 0; }
-.feedback-status-line { min-height: 1.5em; margin: 16px 0 0; overflow-wrap: anywhere; }
+.feedback-textarea-wrap { position: relative; display: block; }
+.feedback-count { position: absolute; right: 10px; bottom: 8px; margin: 0; pointer-events: none; }
+.feedback-status-line { min-height: 1.5em; margin: 0; padding: 10px 24px 0; overflow-wrap: anywhere; flex: none; }
 #feedbackOwnPanel, #feedbackAdminPanel, #feedbackComposePanel { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--input-border-strong) transparent; }
 #feedbackOwnPanel::-webkit-scrollbar, #feedbackAdminPanel::-webkit-scrollbar, #feedbackComposePanel::-webkit-scrollbar { width: 8px; }
 #feedbackOwnPanel::-webkit-scrollbar-thumb, #feedbackAdminPanel::-webkit-scrollbar-thumb, #feedbackComposePanel::-webkit-scrollbar-thumb { background: var(--input-border-strong); border-radius: 8px; }
@@ -39,6 +48,7 @@
 .feedback-screen summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .feedback-status-editor { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-right: 8px; }
 .feedback-ai-badge, .feedback-reply-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius-pill); font-size: 12px; font-weight: 700; }
+.feedback-reply-count { font-size: 12px; font-weight: 700; color: var(--muted); flex: none; }
 .feedback-thread { margin: 12px 0 0; border-top: 1px solid var(--line); padding-top: 10px; }
 .feedback-thread summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
 .feedback-reply { display: grid; gap: 4px; margin: 8px 0; padding: 10px 12px; border-radius: 12px; line-height: 1.5; }
@@ -58,11 +68,11 @@
 html[data-theme="padiem-glass"] .feedback-dialog { background: linear-gradient(155deg, rgba(250, 252, 253, .96), rgba(232, 238, 242, .93)); color: #17212a; border-color: var(--line-veil-haze); box-shadow: 0 32px 96px rgba(17, 25, 33, .26), inset 0 1px 0 rgba(255, 255, 255, .86); backdrop-filter: blur(30px) saturate(108%); -webkit-backdrop-filter: blur(30px) saturate(108%); }
 html[data-theme="padiem-glass"] .feedback-dialog .feedback-item { background: var(--card-bg); }
 html[data-theme="padiem-glass"] .feedback-dialog .feedback-button, html[data-theme="padiem-glass"] .feedback-dialog .feedback-reply-input { background: var(--card-bg); color: #17212a; }
-html[data-theme="padiem-glass"] .feedback-dialog .feedback-button-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+html[data-theme="padiem-glass"] .feedback-dialog .feedback-button-primary, html[data-theme="padiem-glass"] .feedback-dialog .tool-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+html[data-theme="padiem-glass"] .feedback-dialog .tool-primary[aria-disabled="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-strong); }
 html[data-theme="padiem-glass"] .feedback-dialog::after { background: linear-gradient(to bottom, transparent, rgba(240, 244, 247, .96)); }
+/* 좁은 화면 시트는 공통 틀(.tool-dialog)이 공급한다(920px 이하 전체 높이). */
 @media (max-width: 600px) {
-  .feedback-dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: var(--radius-md); }
-  .feedback-panel { padding: 18px; }
   .feedback-tabs { gap: 8px; }
   .feedback-dialog::after { left: 18px; right: 18px; }
 }
