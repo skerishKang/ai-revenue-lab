@@ -218,6 +218,19 @@
         attributes: true,
         attributeFilter: ["style"],
       });
+      // #9807: the hint appearing can wrap the composer buttons onto a
+      // second row under a shown chip while the anchor stays put, and
+      // headless frames may not run to notice. Re-place on the mutation
+      // itself, but only when the chip actually ended up over a button.
+      new MutationObserver(() => {
+        if (!bubble || bubble.dataset.padiemTooltipState !== "visible") return;
+        if (!currentAnchor?.isConnected) return;
+        const bubbleRect = bubble.getBoundingClientRect();
+        if (bubbleRect.width > 0 && bubbleRect.height > 0
+            && buttonUnder(currentAnchor, bubbleRect.left, bubbleRect.top, bubbleRect)) {
+          place(currentAnchor);
+        }
+      }).observe(document.body, {subtree: true, attributes: true, childList: true});
     }
     if (document.fonts && document.fonts.addEventListener) {
       document.fonts.addEventListener("loadingdone", replaceIfVisible);
