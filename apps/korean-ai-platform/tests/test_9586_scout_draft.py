@@ -186,10 +186,16 @@ async def test_concurrent_same_cache_key_shares_one_background_calculation():
 
     service = ScoutDraftService(
         ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
-        deadline_seconds=0.05,
+        deadline_seconds=3600.0,
     )
     tasks = [asyncio.create_task(service.draft(REQUEST)) for _ in range(5)]
     await asyncio.wait_for(started.wait(), timeout=1)
+    # Release only once every caller has joined the one shared calculation:
+    # the join (cache miss, then _inflight hit under the lock) is what this
+    # contract is about, so no caller's response deadline may cut it short.
+    # The deadline branch itself is covered by the slow-reply test above.
+    for _ in range(5):
+        await asyncio.sleep(0)
     release.set()
     results = await asyncio.gather(*tasks)
     assert calls == 1
@@ -209,7 +215,7 @@ async def test_background_cap_rejects_immediately_then_recovers_after_completion
 
     service = ScoutDraftService(
         ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
-        deadline_seconds=0.05, max_background_jobs=2,
+        deadline_seconds=3600.0, max_background_jobs=2,
     )
     first = req(video={**REQUEST["video"], "id": "video-001"})
     second = req(video={**REQUEST["video"], "id": "video-002"})
@@ -253,7 +259,7 @@ async def test_disabling_key_sharing_is_caught(monkeypatch):
 
     service = ScoutDraftService(
         ScoutModel(held_complete), InMemoryScoutCache(), InMemoryScoutLedger(),
-        deadline_seconds=0.05,
+        deadline_seconds=3600.0,
     )
     # 변이: 진행 중 표를 읽지 못하게 해 같은 열쇠도 매번 새 계산을 시작시킨다.
     class _NoShare(dict):
