@@ -174,8 +174,7 @@
   "type": "Route",
   "path": "/api/ops/member-tier",
   "methods": [
-   "GET",
-   "HEAD"
+   "POST"
   ],
   "endpoint": "member_tier_read"
  },

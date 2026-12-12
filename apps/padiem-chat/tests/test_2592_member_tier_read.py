@@ -83,22 +83,26 @@ def tier_key(monkeypatch):
     return FIXTURE_KEY
 
 
-async def submit(state, *, account_id=ACCOUNT_ID, key=FIXTURE_KEY, headers=(), query=None):
-    raw_query = urlencode({"account_id": account_id}) if query is None else query
+async def submit(state, *, account_id=ACCOUNT_ID, key=FIXTURE_KEY, headers=(),
+                 query="", raw_body=None, content_type="application/json"):
+    data = raw_body if raw_body is not None else json.dumps(
+        {"account_id": account_id}).encode()
     request_headers = []
+    if content_type is not None:
+        request_headers.append((b"content-type", content_type.encode()))
     if key is not None:
         request_headers.append((KEY_HEADER.lower().encode(), key.encode()))
     request_headers.extend(headers)
 
     async def receive():
-        return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.request", "body": data, "more_body": False}
 
     request = Request(
         {
             "type": "http",
-            "method": "GET",
+            "method": "POST",
             "path": "/api/ops/member-tier",
-            "query_string": raw_query.encode(),
+            "query_string": query.encode(),
             "headers": request_headers,
             "app": SimpleNamespace(state=state),
         },
@@ -269,14 +273,37 @@ def test_invalid_account_id_is_400(tier_key):
     asyncio.run(scenario())
 
 
-def test_extra_or_duplicate_query_is_400(tier_key):
+def test_query_string_is_refused_400(tier_key):
+    """계정 id는 주소(접근 로그)에 남지 않도록 본문으로만 받는다."""
     async def scenario():
         state = _state()
-        extra = urlencode({"account_id": ACCOUNT_ID, "email": SENTINEL_EMAIL})
-        assert (await submit(state, query=extra)).status_code == 400
-        duplicate = f"account_id={ACCOUNT_ID}&account_id={OTHER_ACCOUNT_ID}"
-        assert (await submit(state, query=duplicate)).status_code == 400
-        assert (await submit(state, query="")).status_code == 400
+        in_query = urlencode({"account_id": ACCOUNT_ID})
+        assert (await submit(state, query=in_query)).status_code == 400
+        assert (await submit(state, query="anything=1")).status_code == 400
+
+    asyncio.run(scenario())
+
+
+def test_body_must_carry_account_id_only_400(tier_key):
+    async def scenario():
+        state = _state()
+        extra = json.dumps(
+            {"account_id": ACCOUNT_ID, "email": SENTINEL_EMAIL}).encode()
+        response = await submit(state, raw_body=extra)
+        assert response.status_code == 400
+        assert SENTINEL_EMAIL.encode() not in response.body
+        assert (await submit(state, raw_body=b"{}")).status_code == 400
+        assert (await submit(state, raw_body=b'{"account_id": 5}')).status_code == 400
+        assert (await submit(
+            state,
+            raw_body=json.dumps([ACCOUNT_ID]).encode())).status_code == 400
+        duplicate = ('{"account_id": "%s", "account_id": "%s"}'
+                     % (ACCOUNT_ID, OTHER_ACCOUNT_ID)).encode()
+        assert (await submit(state, raw_body=duplicate)).status_code == 400
+        assert (await submit(
+            state, content_type="text/plain")).status_code == 400
+        assert (await submit(
+            state, raw_body=b"x" * 4097)).status_code == 400
 
     asyncio.run(scenario())
 
@@ -321,26 +348,43 @@ def test_app_route_reads_tier_end_to_end(tier_key, monkeypatch):
         {USER_ID: _record("approved", "MAX")}
     )
     client = TestClient(app, raise_server_exceptions=False)
+    # 서버 간 호출은 브라우저 Origin이 없다. 시험 전송 계층의 자동 Origin을 끈다.
+    no_origin = {"x-test-no-origin": "1"}
 
-    ok = client.get(
+    ok = client.post(
         "/api/ops/member-tier",
-        params={"account_id": ACCOUNT_ID},
-        headers={KEY_HEADER: FIXTURE_KEY},
+        json={"account_id": ACCOUNT_ID},
+        headers={KEY_HEADER: FIXTURE_KEY, **no_origin},
     )
     assert ok.status_code == 200
     assert ok.json()["tier"] == "max"
     assert SENTINEL_EMAIL not in ok.text
     assert SENTINEL_NAME not in ok.text
 
+    # 계정 id를 쿼리에 실은 요청은 받지 않는다(접근 로그에 원문이 남기 때문이다).
+    assert client.post(
+        "/api/ops/member-tier",
+        params={"account_id": ACCOUNT_ID},
+        json={"account_id": ACCOUNT_ID},
+        headers={KEY_HEADER: FIXTURE_KEY, **no_origin},
+    ).status_code == 400
+    # GET은 이 경로의 메서드가 아니다(앱은 404로 답한다).
     assert client.get(
-        "/api/ops/member-tier", params={"account_id": ACCOUNT_ID}
+        "/api/ops/member-tier",
+        params={"account_id": ACCOUNT_ID},
+        headers={KEY_HEADER: FIXTURE_KEY, **no_origin},
+    ).status_code == 404
+
+    assert client.post(
+        "/api/ops/member-tier", json={"account_id": ACCOUNT_ID},
+        headers=no_origin,
     ).status_code == 401
 
     monkeypatch.delenv(KEY_ENV)
-    off = client.get(
+    off = client.post(
         "/api/ops/member-tier",
-        params={"account_id": ACCOUNT_ID},
-        headers={KEY_HEADER: FIXTURE_KEY},
+        json={"account_id": ACCOUNT_ID},
+        headers={KEY_HEADER: FIXTURE_KEY, **no_origin},
     )
     assert off.status_code == 503
     assert off.json()["error"]["code"] == "tier_read_not_configured"

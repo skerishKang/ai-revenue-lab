@@ -452,8 +452,7 @@
    [
     "/api/ops/member-tier",
     [
-     "GET",
-     "HEAD"
+     "POST"
     ]
    ],
    [
@@ -3180,8 +3179,7 @@
    [
     "/api/ops/member-tier",
     [
-     "GET",
-     "HEAD"
+     "POST"
     ]
    ],
    [

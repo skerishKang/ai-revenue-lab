@@ -4,17 +4,23 @@
 ``POST /api/ops/notify-event``)과 같은 사이트별 서비스 키 방식이지만,
 키는 등급 읽기 전용으로 따로 둔다. 브라우저 자격증명으로는 읽지 않고,
 응답에는 등급과 이유 코드만 싣는다(이메일·이름·다른 개인정보 없음).
+
+계정 id는 주소가 아니라 본문 JSON으로만 받는다. 주소로 받으면 서버
+접근 로그에 계정 id 원문이 남는다.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import inspect
+import json
 import logging
 import os
 import re
 
 from starlette.responses import JSONResponse
+
+from .bounded_request_body import read_bounded_request_body
 
 _log = logging.getLogger(__name__)
 _log.setLevel(logging.INFO)
@@ -124,8 +130,29 @@ def _tier_from_record(record):
     return "free", "invalid_member_record"
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
+
+
+async def _read_account_id(request):
+    """본문 JSON에서 계정 id 하나만 읽는다. 중복 키·다른 키는 거절한다."""
+    raw = await read_bounded_request_body(request, max_bytes=4096)  # tier-limit-keep: 3 받는 쪽 한계 — 계정 id 본문만 받는 요청의 크기 상한(회원 등급 한도 아님)
+    data = json.loads(raw, object_pairs_hook=_unique_object)
+    if not isinstance(data, dict) or set(data) != {"account_id"}:
+        raise ValueError("invalid tier read request")
+    account_id = data["account_id"]
+    if type(account_id) is not str or ACCOUNT_ID.fullmatch(account_id) is None:
+        raise ValueError("invalid tier read request")
+    return account_id
+
+
 async def member_tier_read(request):
-    """GET /api/ops/member-tier?account_id=sub_... — 등급만 돌려준다."""
+    """POST /api/ops/member-tier — 본문의 계정 id로 등급만 돌려준다."""
     if not os.environ.get(KEY_ENV):
         return _error("tier_read_not_configured", 503)
     keys = request.headers.getlist(KEY_HEADER)
@@ -134,12 +161,14 @@ async def member_tier_read(request):
         return _error("tier_read_unauthorized", 401)
     if not _authorized(keys[0]):
         return _error("tier_read_unauthorized", 401)
-    params = request.query_params
-    account_ids = params.getlist("account_id")
-    if set(params) != {"account_id"} or len(account_ids) != 1:
+    if request.query_params:
         return _error("tier_read_invalid_request", 400)
-    account_id = account_ids[0]
-    if ACCOUNT_ID.fullmatch(account_id) is None:
+    try:
+        if (request.headers.get("content-type", "").split(";")[0].strip().lower()
+                != "application/json"):
+            raise ValueError("invalid tier read request")
+        account_id = await _read_account_id(request)
+    except (ValueError, UnicodeError, RecursionError):
         return _error("tier_read_invalid_request", 400)
 
     user_id, wired = await _resolve_chat_user_id(request, account_id)
@@ -171,5 +200,5 @@ async def member_tier_read(request):
 def register_member_tier_read_routes(routes: list) -> None:
     from starlette.routing import Route
     routes.append(
-        Route('/api/ops/member-tier', member_tier_read, methods=['GET']),
+        Route('/api/ops/member-tier', member_tier_read, methods=['POST']),
     )
