@@ -21,6 +21,7 @@ from app.grounding import GroundedChatService
 from app.main import create_app
 import app.model_policy as model_policy_module
 from app.model_policy import DEFAULT_B14_MODEL_ID
+from app.task_modes import get_task_mode
 from padiem_ai_core.dispatch_preinstruction import render_product_identity_instruction
 
 
@@ -196,6 +197,36 @@ async def test_stable_concept_does_not_over_search() -> None:
     assert "PADIEM Chat의 PADIEM Free 모드" in seen[0]["messages"][0]["content"]
     assert seen[0]["messages"][1:] == STABLE
     assert "max_tokens" not in seen[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prompt", "expected_search"),
+    [
+        ("거래처 담당자 님께 볼 연말 감사 인사 메일 초안 써줘", False),
+        ("오늘 환율로 견적 메일 써줘", True),
+    ],
+)
+async def test_writing_grounding_controls_the_provider_and_evidence_boundary(
+    prompt: str, expected_search: bool,
+) -> None:
+    provider = RecordingProvider()
+    service = AutoGroundingService(provider)
+
+    plan = await service.prepare(
+        [{"role": "user", "content": prompt}], skill=get_task_mode(),
+        additional_system_context=None, official_supplement=False,
+    )
+
+    assert plan.searched is expected_search
+    assert plan.error is None
+    assert provider.search_calls == ([(prompt, 5)] if expected_search else [])
+    # Only a prepared search can later attach evidence / a web_search envelope.
+    if expected_search:
+        assert plan.prepared is not None and plan.prepared.evidence
+    else:
+        assert plan.decision.reason == "writing_request_no_search"
+        assert plan.prepared is None
 
 
 @pytest.mark.asyncio
