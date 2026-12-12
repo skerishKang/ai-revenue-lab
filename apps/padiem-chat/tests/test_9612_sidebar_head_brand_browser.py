@@ -1,9 +1,9 @@
 """#9612 후속 — 사이드바 머리(로고·제목·접기·새 채팅) 계산값 고정 계약.
 
-기준값은 #9766 머지 직후 커밋(36409e357)에서 측정한 계산값이다.
+로고 기준값은 #9572 머지 직전 부모 커밋(922fd6d9f)에서 측정한 계산값이다
+(테마별 로고 모양). 새 채팅 칸·통합 칸·간격은 #9612가 정한 현재 값을 쓴다.
 다섯 테마 × 1440·390에서 항목별 정확한 값을 단언하고, 강조색 토큰
-(--accent)을 런타임에 바꿔도 로고 바탕색이 흔들리지 않는지도 단언한다
-(로고 바탕은 로고 전용 토큰 --foundation-mark-base를 쓴다).
+(--accent)을 런타임에 바꿔도 로고 바탕이 흔들리지 않는지도 단언한다.
 """
 from __future__ import annotations
 
@@ -34,8 +34,36 @@ PROJS = {"ok": True, "projects": [
     {"id": f"p{i}", "name": f"프로젝트 예시 {i+1}"} for i in range(5)
 ]}
 
-MARK_BG = "rgb(47, 111, 153)"
-MARK_SHADOW = "rgba(255, 255, 255, 0.11) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.22) 0px 10px 24px 0px"
+# 테마별 로고 P 마크: (바탕색, 바탕 이미지, 글자색, 테두리색, 테두리 너비, 그림자)
+MARK = {
+    "padiem-home": (
+        "rgba(255, 255, 255, 0.72)", "none", "rgb(26, 34, 48)",
+        "rgba(26, 34, 48, 0.12)", "1px", "rgba(26, 34, 48, 0.08) 0px 6px 18px 0px"),
+    "light": (
+        "rgba(0, 0, 0, 0)", "linear-gradient(135deg, rgb(119, 104, 238), rgb(79, 64, 206))",
+        "rgb(255, 255, 255)", "rgb(255, 255, 255)", "0px",
+        "rgba(85, 70, 214, 0.18) 0px 6px 18px 0px"),
+    "dark": (
+        "rgb(26, 27, 31)", "none", "rgb(255, 255, 255)",
+        "rgba(255, 255, 255, 0.12)", "1px", "none"),
+    "cinematic": (
+        "rgba(8, 12, 20, 0.78)",
+        "linear-gradient(145deg, rgba(210, 235, 255, 0.14), rgba(255, 255, 255, 0.04)), none",
+        "rgb(255, 255, 255)", "rgba(136, 201, 255, 0.18)", "1px",
+        "rgba(0, 0, 0, 0.34) 0px 10px 26px 0px, rgba(108, 190, 255, 0.16) 0px 0px 18px 0px"),
+    "padiem-glass": (
+        "rgba(239, 244, 247, 0.2)", "none", "rgb(255, 255, 255)",
+        "rgba(255, 255, 255, 0.3)", "1px",
+        "rgba(17, 25, 33, 0.12) 0px 10px 26px 0px, rgba(255, 255, 255, 0.18) 0px 1px 0px 0px inset"),
+}
+# 로고 ::after 빛: (표시, 바탕색, 투명도)
+MARK_AFTER = {
+    "padiem-home": ("block", "rgba(90, 160, 230, 0.28)", "0.18"),
+    "light": ("none", "rgba(136, 201, 255, 0.68)", "0.18"),
+    "dark": ("none", "rgba(136, 201, 255, 0.68)", "0.18"),
+    "cinematic": ("block", "rgba(136, 201, 255, 0.68)", "0.18"),
+    "padiem-glass": ("block", "rgba(136, 201, 255, 0.68)", "0.18"),
+}
 NEWCHAT_SHADOW = "rgb(47, 111, 153) 3px 0px 0px 0px inset"
 INK = {
     "padiem-home": "rgb(26, 34, 48)",
@@ -81,6 +109,8 @@ MEASURE_JS = """() => {
     markBox: box(mark),
     mark: cs(mark, ['backgroundColor', 'backgroundImage', 'color', 'borderTopColor',
                     'borderTopWidth', 'borderRadius', 'boxShadow', 'fontSize', 'fontWeight']),
+    markAfter: (() => { if (!mark) return null; const s = getComputedStyle(mark, '::after');
+      return {display: s.display, backgroundColor: s.backgroundColor, opacity: s.opacity}; })(),
     title: cs(title, ['fontSize', 'fontWeight', 'color', 'letterSpacing']),
     collapseBox: box(collapse),
     collapse: cs(collapse, ['backgroundColor', 'backgroundImage', 'color', 'borderTopColor',
@@ -113,15 +143,18 @@ def _expected(theme, width):
     size = "40px" if wide else "44px"
     c_bg, c_color, c_edge = COLLAPSE_PAINT[theme]
     weight, title_color, spacing = TITLE[theme]
+    m_bg, m_image, m_color, m_edge_color, m_edge_w, m_shadow = MARK[theme]
+    a_display, a_bg, a_opacity = MARK_AFTER[theme]
     return {
-        "markBaseToken": "#2f6f99",
+        "markBaseToken": "rgba(10, 11, 13, .72)",
         "markBox": {"w": 32, "h": 32},
         "mark": {
-            "backgroundColor": MARK_BG, "backgroundImage": "none",
-            "color": "rgb(255, 255, 255)", "borderTopColor": "rgba(255, 255, 255, 0.18)",
-            "borderTopWidth": "1px", "borderRadius": "10px", "boxShadow": MARK_SHADOW,
+            "backgroundColor": m_bg, "backgroundImage": m_image,
+            "color": m_color, "borderTopColor": m_edge_color,
+            "borderTopWidth": m_edge_w, "borderRadius": "10px", "boxShadow": m_shadow,
             "fontSize": "15px", "fontWeight": "800",
         },
+        "markAfter": {"display": a_display, "backgroundColor": a_bg, "opacity": a_opacity},
         "title": {"fontSize": "17px", "fontWeight": weight, "color": title_color,
                   "letterSpacing": spacing},
         "collapseBox": {"w": 40 if wide else 0, "h": 40 if wide else 0},
@@ -204,7 +237,7 @@ def _open(browser, port, theme, width, height):
 @pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
-def test_sidebar_head_values_match_9766_baseline(served, theme, width, height):
+def test_sidebar_head_values_match_9572parent_baseline(served, theme, width, height):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
@@ -229,7 +262,9 @@ def test_logo_bg_ignores_accent_token_change(served, theme, width, height):
             try:
                 result = page.evaluate("""() => {
                   const mark = document.querySelector('.brand-mark');
-                  const before = getComputedStyle(mark).backgroundColor;
+                  const paint = () => { const s = getComputedStyle(mark);
+                    return {backgroundColor: s.backgroundColor, backgroundImage: s.backgroundImage}; };
+                  const before = paint();
                   document.documentElement.style.setProperty('--accent', 'rgb(255, 0, 255)');
                   const probe = document.createElement('span');
                   probe.style.color = 'var(--accent)';
@@ -237,13 +272,14 @@ def test_logo_bg_ignores_accent_token_change(served, theme, width, height):
                   document.body.appendChild(probe);
                   const accentNow = getComputedStyle(probe).color;
                   probe.remove();
-                  const after = getComputedStyle(mark).backgroundColor;
+                  const after = paint();
                   return {before, after, accentNow};
                 }""")
             finally:
                 ctx.close()
         finally:
             browser.close()
+    expected_paint = {"backgroundColor": MARK[theme][0], "backgroundImage": MARK[theme][1]}
     assert result["accentNow"] == "rgb(255, 0, 255)", (theme, width, result)
-    assert result["before"] == MARK_BG, (theme, width, result)
-    assert result["after"] == MARK_BG, (theme, width, result)
+    assert result["before"] == expected_paint, (theme, width, result)
+    assert result["after"] == expected_paint, (theme, width, result)

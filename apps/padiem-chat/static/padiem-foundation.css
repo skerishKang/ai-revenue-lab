@@ -163,19 +163,19 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-/* #9612 후속: 로고 P 마크는 다섯 테마 공통 브랜드 색으로 되돌린다
-   (#9667 직전 값, #9566의 공용 accent 블록). 바탕은 강조색(--accent)을
-   따라가지 않도록 로고 전용 토큰(--foundation-mark-base, 관리자 화면
-   브랜드 색과 같은 #2f6f99)을 쓴다 — 강조색 토큰이 바뀌어도 로고 색이
-   흔들리지 않는다. 아바타는 각 테마 덮개가 자기 바탕·색으로 다시
-   칠하므로 화면이 그대로다. */
+/* #9572 직전 복원: 마크와 아바타가 함께 읽는 공용 블록이다. 바탕은
+   그라데이션 위에 로고 전용 토큰(--foundation-mark-base)을 얹고
+   강조색(--accent)은 읽지 않는다. 테마별 마크·아바타 모양은 각 테마
+   덮개 규칙(padiem-themes.css·padiem-glass.css)이 다시 칠한다. */
 .brand-mark,
 .assistant-avatar {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--foundation-mark-edge);
-  color: var(--accent-contrast);
-  background: var(--foundation-mark-base);
+  color: var(--chat-avatar-ink, var(--foundation-strong-text));
+  background:
+    linear-gradient(145deg, var(--foundation-hairline), var(--foundation-subtle-wash)),
+    var(--foundation-mark-base);
   box-shadow:
     inset 0 1px 0 var(--foundation-hairline),
     0 10px 24px var(--foundation-mark-shadow);

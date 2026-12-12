@@ -494,10 +494,10 @@
   --foundation-sidebar-base: rgba(6, 7, 9, .86);
   --foundation-sidebar-shadow: rgba(0, 0, 0, .16);
   --foundation-strong-text: #fff;
-  /* #9612 후속: 로고 P 마크 바탕 전용 값(#9572에서 공용 accent로 바뀌며
-     사라진 이름을 되살린다). 강조색(--accent)이 바뀌어도 로고는 이 값을
-     그대로 쓰며, 값은 관리자 화면 브랜드 색(#2f6f99)과 같다. */
-  --foundation-mark-base: #2f6f99;
+  /* #9572 직전 복원: 로고·아바타 공용 바탕 토큰. 테마 블록에서는 덮지
+     않고 테마별 마크 모양은 테마 덮개 규칙이 맡는다. 강조색(--accent)을
+     읽지 않으므로 강조색이 바뀌어도 로고 바탕이 흔들리지 않는다. */
+  --foundation-mark-base: rgba(10, 11, 13, .72);
   --foundation-mark-edge: rgba(255, 255, 255, .18);
   --foundation-mark-shadow: rgba(0, 0, 0, .22);
   --foundation-control-edge: rgba(255, 255, 255, .17);
