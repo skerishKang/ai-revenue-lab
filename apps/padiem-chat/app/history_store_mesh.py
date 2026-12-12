@@ -21,7 +21,8 @@ from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS
 from .history_rows import _changed_rows, _tagged
 from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
-from .history_store_mesh_streams import MeshStreamStore
+from .history_store_core import StoreCore
+from .history_store_mesh_streams import read_mesh_stream, store_mesh_stream
 from .history_store_mesh_attempts import (
     finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
 )
@@ -29,7 +30,7 @@ from .history_store_mesh_file_receipts import validate_file_receipt, retained_fi
 from .history_store_mesh_job_meta import JobMetaStore
 
 
-class MeshDispatchStore(MeshStreamStore):
+class MeshDispatchStore(StoreCore):
     """메시 디스패치 생성·청구·취소 (P구역 첫 묶음)."""
 
     async def create_oracle_mesh_dispatch(
@@ -874,17 +875,15 @@ class MeshDispatchStore(MeshStreamStore):
         bucket = self.full_context_bucket
         if bucket is None or not callable(getattr(bucket, "put", None)):
             raise HistoryError("private full model-context storage is unavailable")
-        import inspect as _inspect
         key = self._context_key(conversation_id, message_id)
         result = bucket.put(key, data, httpMetadata={"contentType": "text/plain; charset=utf-8"})
-        if _inspect.isawaitable(result):
+        if inspect.isawaitable(result):
             await result
         return key
 
     async def store_oracle_mesh_original_bytes(
-        self, *, user_id: str, dispatch_id: str, conversation_id: str,
-        message_id: str, raw: bytes, media_type: str,
-        expected_sha256: str, expected_bytes: int, verified: Any = None,
+        self, *, user_id: str, dispatch_id: str, conversation_id: str, message_id: str,
+        raw: bytes, media_type: str, expected_sha256: str, expected_bytes: int, verified: Any = None,
     ) -> str:
         """#4139 — keep one desktop screenshot in the private R2 original store.
 
@@ -966,6 +965,11 @@ class MeshDispatchStore(MeshStreamStore):
         if len(payload) != pinned_bytes or hashlib.sha256(payload).hexdigest() != pinned_sha:
             raise HistoryError("mesh original does not match the pinned result")
         return payload, pinned_sha
+
+    async def store_oracle_mesh_stream_bytes(self, **fields):
+        return await store_mesh_stream(self, **fields)
+    async def read_oracle_mesh_stream_bytes(self, **fields):
+        return await read_mesh_stream(self, **fields)
 
     async def get_oracle_mesh_dispatch_for_owner(
         self, *, user_id: str, dispatch_id: str
