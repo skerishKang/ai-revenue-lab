@@ -497,7 +497,7 @@ class QueueHistoryStore(D1HistoryStore):
         if row is None or row.get("background") is not True:
             return row
         details = await self.db.prepare(
-            "SELECT device_id, node_ref, root_ref, "
+            "SELECT device_id, node_ref, root_ref, claimed_until, "
             "CASE WHEN nonce_sha256 IS NULL THEN 0 ELSE 1 END AS claimed "
             "FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?"
         ).bind(dispatch_id, user_id).first()
