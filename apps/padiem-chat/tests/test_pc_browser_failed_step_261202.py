@@ -201,6 +201,13 @@ def test_console_command_always_answers_with_a_reason(tmp_path, python, import_e
     shell = _shell()
     if shell is None:
         pytest.skip("PowerShell is not installed on this runner")
+    # #105: the command verifies and runs the installed helper bundle when one
+    # is present. Tests must never execute installed programs, so this
+    # fallback-only integration case runs where no bundle is installed (CI).
+    if os.name == "nt":
+        bundle = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Padiem" / "pc-helper-manifest.json"
+        if bundle.is_file():
+            pytest.skip("installed helper bundle present; refusing to execute installed binaries")
     if python != "none":
         _fake_python(tmp_path, '{"ok": "false", "code": "browser_unavailable"}' if python == "answers" else None)
     folders = [str(tmp_path)]
