@@ -38,6 +38,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
@@ -56,6 +57,7 @@ REPORT_SIGNATURE_DOMAIN = "padiem-pc-device-report:v1"
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
 SEQ_HEADER = "X-Padiem-Report-Seq"
 REPORT_PROOF_HEADER = "X-Padiem-Report-Proof"
+CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
@@ -67,6 +69,8 @@ _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "command_text",
                          "operation", "read_only", "expires_at"})
+_JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
+_CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")
 
 
 def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
@@ -96,11 +100,13 @@ def _epoch(text: Any) -> int | None:
 class JobsDoor:
     """The two signed requests of the direct path: take a job, report a piece of one."""
 
-    def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post) -> None:
+    def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
+                 cancel_host: str | None = None) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
         self._report_post = report_post
+        self._cancel_host = cancel_host
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -114,6 +120,9 @@ class JobsDoor:
         digest = hashlib.sha256(body).hexdigest()
         headers = self._headers(lambda sent_at, nonce: jobs_message(sent_at, nonce, digest))
         headers[PROOF_HEADER] = headers.pop("proof")
+        # A newer helper accepts a per-dispatch cancel capability. Older queue
+        # versions omit it, in which case this run behaves exactly as before.
+        headers[CANCEL_OPT_IN_HEADER] = "1"
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -133,9 +142,28 @@ class JobsDoor:
         job = payload.get("job")
         if job is None:
             return "empty", None, None
-        if type(job) is not dict or set(job) != _JOB_FIELDS:
+        if type(job) is not dict or set(job) not in (_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS):
             return "refused", None, None
         return "job", job, None
+
+    def cancel(self, job: dict) -> bool:
+        """Read the per-job stop flag; any malformed or failed read keeps the job running."""
+        try:
+            dispatch, token = job["dispatch_id"], job["cancel_token"]
+            url = urlsplit(job["cancel_poll_url"])
+            if (not isinstance(dispatch, str) or not _DISPATCH.fullmatch(dispatch)
+                    or not isinstance(token, str) or not _CANCEL_TOKEN.fullmatch(token)
+                    or url.scheme != "https" or not url.hostname or url.username or url.password
+                    or url.port not in (None, 443) or url.query or url.fragment  # tier-limit-keep: 3 pinned HTTPS port
+                    or not url.path.startswith("/")
+                    or (self._cancel_host is not None and url.hostname != self._cancel_host)):
+                return False
+            body = json.dumps({"dispatch_id": dispatch, "token": token}, separators=(",", ":")).encode()
+            answer = self._report_post(url.path, {"Content-Type": "application/json"}, body)
+            payload = _json(answer.body) if isinstance(answer, DoorAnswer) and answer.status == 200 else None  # tier-limit-keep: 3 HTTP success
+            return type(payload) is dict and payload.get("ok") is True and payload.get("cancelled") is True
+        except Exception:
+            return False
 
     def report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None]:
         """One signed report: (outcome, next_seq, retry_after)."""
@@ -206,6 +234,7 @@ class JobRun:
         self._jobs = jobs
         self._execute = execute
         self._request = request
+        self._cancel_job = job if _JOB_CANCEL_FIELDS <= set(job) else None
         self._wait = wait
         self._clock = clock
         now = clock()
@@ -261,7 +290,7 @@ class JobRun:
             if data:
                 self._output(status, data)
         elif status in ("ok", "cancelled"):
-            self._finish(status, frame.get("exit_code"))
+            self._finish(status, frame.get("exit_code") if status == "ok" else None)
         elif status == "error":
             reason = base64.b64decode(frame.get("stderr_b64") or "")
             if reason:
@@ -282,10 +311,35 @@ class JobRun:
 
     def _run_child(self) -> None:
         try:
-            self._execute(self._request, self)
+            if self._cancel_job is not None and self._is_cancelled():
+                self._finish("cancelled", None)
+                return
+            done = threading.Event()
+            watcher = None
+            if self._cancel_job is not None:
+                watcher = threading.Thread(target=self._watch_cancel, args=(done,), daemon=True)
+                watcher.start()
+            try:
+                self._execute(self._request, self)
+            finally:
+                done.set()
+                if watcher is not None:
+                    watcher.join()
         except Exception:
             self.send({"status": "error", "exit_code": None})
         self._finish("error", None)
+
+    def _is_cancelled(self) -> bool:
+        try:
+            return self._jobs.cancel(self._cancel_job) is True
+        except Exception:
+            return False
+
+    def _watch_cancel(self, done: threading.Event) -> None:
+        while not done.wait(self.every):
+            if self._is_cancelled():
+                self.stop.set()
+                return
 
     def _next_body(self) -> bytes | None:
         with self._ready:
@@ -545,7 +599,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     door = HelperDoorClient(key=key, post=door_post)
-    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host))
+    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host),
+                    cancel_host=settings.report_host)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),
