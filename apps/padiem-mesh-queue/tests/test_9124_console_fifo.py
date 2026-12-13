@@ -120,6 +120,17 @@ def test_a_later_command_never_jumps_a_waiting_command(queue):
     assert _oldest(store) == second
 
 
+def test_executor_user_mode_commands_cannot_jump_by_id(queue):
+    db, store = queue
+    first = _stage(db, 14, seconds_ago=60, operation=SHELL)
+    second = _stage(db, 15, seconds_ago=30, operation=SHELL)
+    db.execute("UPDATE oracle_mesh_dispatch SET user_mode=1 WHERE dispatch_id IN (?,?)", (first, second))
+    assert not _run(store.claim_oracle_mesh_dispatch(dispatch_id=second, nonce_sha256="nonce-later"))
+    _claim(store, first)
+    _finish(db, first)
+    _claim(store, second)
+
+
 def test_a_light_read_beside_a_long_quiet_command_does_not_wait(queue):
     db, store = queue
     first = _stage(db, 21, seconds_ago=90, operation=SHELL)

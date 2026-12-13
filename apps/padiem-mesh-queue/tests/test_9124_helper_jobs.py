@@ -221,6 +221,60 @@ def test_the_oldest_assigned_job_goes_first_and_the_pc_console_line_is_kept(make
     _run(run())
 
 
+def test_helper_user_mode_commands_cannot_jump_by_id(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        first, second = stage(gate, age=30), stage(gate, age=10)
+        await assign(gate, first)
+        await assign(gate, second)
+        link = row(gate, first)[4]
+        history = gate.queue.state.history_store
+        assert await history.claim_for_helper_link(
+            dispatch_id=second, nonce_sha256="later", link_id=link) is None
+        assert await history.claim_for_helper_link(
+            dispatch_id=first, nonce_sha256="first", link_id=link) is not None
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (first,))
+        assert await history.claim_for_helper_link(
+            dispatch_id=second, nonce_sha256="later", link_id=link) is not None
+        await gate.client.aclose()
+
+    _run(run())
+
+
+def test_unassigned_user_mode_commands_join_executor_fifo(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        first, second = stage(gate, age=30), stage(gate, age=10)
+        assert not await executor_claim(gate, second)
+        assert await executor_claim(gate, first)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (first,))
+        assert await executor_claim(gate, second)
+        await gate.client.aclose()
+
+    _run(run())
+
+
+def test_waiting_commands_on_different_sides_do_not_block_each_other(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        helper_first = stage(gate, age=40)
+        executor_second = stage(gate, age=30)
+        await assign(gate, helper_first)
+        assert await executor_claim(gate, executor_second)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (executor_second,))
+        executor_first = stage(gate, age=20)
+        helper_second = stage(gate, age=10)
+        await assign(gate, helper_second)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (helper_first,))
+        link = row(gate, helper_second)[4]
+        assert await gate.queue.state.history_store.claim_for_helper_link(
+            dispatch_id=helper_second, nonce_sha256="helper", link_id=link) is not None
+        assert claim_of(gate, executor_first)[1] is None
+        await gate.client.aclose()
+
+    _run(run())
+
+
 # -- who may take what ------------------------------------------------------------
 def test_a_key_takes_only_its_own_pcs_jobs_and_never_names_another_pc(make_gate):
     async def run():

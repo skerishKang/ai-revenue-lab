@@ -358,6 +358,13 @@ def test_a_pc_whose_helper_is_not_there_keeps_its_commands_on_the_executor(make_
         loop.now += timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS + 1)
         second = await loop.stage(run="run_" + "5" * 32)  # asked, but more than a lease ago
         assert loop.helper_row(second) is None
+        assert not await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=second, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        assert await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=first, nonce_sha256=hashlib.sha256(b"executor-first").hexdigest())
+        assert not await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=second, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        loop.queue_db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (first,))
         assert await loop.authority.claim_oracle_mesh_dispatch(
             dispatch_id=second, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
         await loop.client.aclose()
