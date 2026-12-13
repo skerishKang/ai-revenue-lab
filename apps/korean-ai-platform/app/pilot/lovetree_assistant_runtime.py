@@ -282,6 +282,48 @@ def _json_empty_envelope(parsed: Any, user: str, candidate: str) -> bool:
             and isinstance(moments, list) and bool(moments))
 
 
+def _request_telemetry(system: str, user: str) -> dict[str, Any]:
+    """Keep only sizes and known list counts; do not retain message contents."""
+    result: dict[str, Any] = {
+        "request_chars": len(system) + len(user),
+        "request_bytes": len(system.encode("utf-8")) + len(user.encode("utf-8")),
+    }
+    try:
+        payload = json.loads(user)
+    except (TypeError, ValueError):
+        return result
+    if isinstance(payload, dict) and payload.get("mode") in ("tree_tidy", "tree_review"):
+        mode = payload["mode"]
+        context = payload.get("tidy" if mode == "tree_tidy" else "review")
+        if isinstance(context, dict):
+            for source, target in (("moments", "items"), ("branches", "branches")):
+                if isinstance(context.get(source), list):
+                    result[target] = len(context[source])
+    return result
+
+
+def _attempt_suffix(telemetry: dict[str, Any], kind: str, first: bool) -> str:
+    suffix = (f"timeout_kind={kind} first_content={'yes' if first else 'no'} "
+              f"request_chars={telemetry['request_chars']} request_bytes={telemetry['request_bytes']}")
+    for key in ("items", "branches"):
+        if key in telemetry:
+            suffix += f" {key}={telemetry[key]}"
+    return suffix
+
+
+def _log_budget_attempt(active: dict[str, Any], telemetry: dict[str, Any]) -> None:
+    if not active:
+        return
+    elapsed = int((time.perf_counter() - active["started"]) * 1000)
+    logger.warning(
+        "lovetree_assistant_attempt rank=%d outcome=timeout first_token_ms=None elapsed_ms=%d "
+        "error_type=none error_code=none http_status=none finish_reason=none "
+        "completion_tokens=none mode=%s %s", active["rank"], elapsed, active["mode"],
+        _attempt_suffix(telemetry, "budget", active["first_content"]),
+    )
+    active.clear()
+
+
 class FormalFreeLovetreeClient:
     """Walk the registry free roster once, in order, without model identities."""
 
@@ -312,16 +354,19 @@ class FormalFreeLovetreeClient:
 
     async def complete(self, *, system: str, user: str) -> str:
         attempts: list[dict[str, Any]] = []
+        telemetry: dict[str, Any] = {}
+        active: dict[str, Any] = {}
         self.last_rank = None
         self.last_attempts = []
         deadline = time.perf_counter() + self.budget_seconds
-        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts))
+        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts, telemetry, active))
         try:
             # Unlike wait_for, asyncio.wait returns at the hard boundary even if
             # third-party preparation/cleanup mishandles cancellation. cleanup
             # itself is also bounded below, so normal completion is prompt.
             done, _ = await asyncio.wait({work}, timeout=self.budget_seconds)
             if work not in done:
+                _log_budget_attempt(active, telemetry)
                 work.cancel()
                 work.add_done_callback(_consume_task_outcome)
                 raise LovetreeModelUnavailable()
@@ -333,7 +378,9 @@ class FormalFreeLovetreeClient:
             _ATTEMPTS_VAR.set(self.last_attempts)
 
     async def _complete_within(self, system: str, user: str, walk_deadline: float,
-                               attempts: list[dict[str, Any]]) -> str:
+                               attempts: list[dict[str, Any]], telemetry: dict[str, Any],
+                               active: dict[str, Any]) -> str:
+        telemetry.update(_request_telemetry(system, user))
         if self.caller is not None:
             call = self.caller
         else:
@@ -395,12 +442,14 @@ class FormalFreeLovetreeClient:
                         "lovetree_assistant_attempt rank=%d outcome=skipped_payment "
                         "first_token_ms=none elapsed_ms=0 error_type=none "
                         "error_code=none http_status=402 finish_reason=none "
-                        "completion_tokens=none mode=%s",
-                        rank, mode_label,
+                        "completion_tokens=none mode=%s %s",
+                        rank, mode_label, _attempt_suffix(telemetry, "none", False),
                     )
                     continue
                 del self._payment_skip_until[model_key]
             attempt_started = time.perf_counter()
+            active.update(rank=rank, mode=mode_label, started=attempt_started, first_content=False)
+            timeout_kind = "none"
             first_token: int | None = None
             outcome = "error"
             text = ""
@@ -411,7 +460,7 @@ class FormalFreeLovetreeClient:
             http_status: int | None = None
             try:
                 text, first_token, meta = await self._stream_rank(
-                    call, current, primary, messages, attempt_started, walk_deadline,
+                    call, current, primary, messages, attempt_started, walk_deadline, active,
                 )
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
@@ -453,6 +502,7 @@ class FormalFreeLovetreeClient:
                             outcome = "bad_json"
             except _RankTimeout as exc:
                 outcome = "timeout"
+                timeout_kind = exc.kind
                 error_type = type(exc).__name__
             except _NoDoneMarker as exc:
                 outcome = "empty"
@@ -485,7 +535,7 @@ class FormalFreeLovetreeClient:
             logger.warning(
                 "lovetree_assistant_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d "
                 "error_type=%s error_code=%s http_status=%s finish_reason=%s completion_tokens=%s "
-                "mode=%s",
+                "mode=%s %s",
                 rank, outcome, first_token, elapsed_value,
                 error_type or "none", error_code or "none",
                 http_status if http_status is not None else "none",
@@ -493,8 +543,9 @@ class FormalFreeLovetreeClient:
                 completion_tokens
                 if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)
                 else "none",
-                mode_label,
+                mode_label, _attempt_suffix(telemetry, timeout_kind, active["first_content"]),
             )
+            active.clear()
             if outcome == "success":
                 self.last_rank = rank
                 return RankedAssistantText(text, rank=rank, attempts=attempts)
@@ -508,7 +559,7 @@ class FormalFreeLovetreeClient:
         raise LovetreeModelUnavailable()
 
     async def _stream_rank(self, call, current, primary, messages,
-                           attempt_started: float, walk_deadline: float):
+                           attempt_started: float, walk_deadline: float, active: dict[str, Any]):
         """Collect one rank's streamed text with a first-token bound.
 
         Returns ``(text, first_token_ms, meta)`` where meta carries the
@@ -541,15 +592,17 @@ class FormalFreeLovetreeClient:
                 deadline = min(attempt_deadline, walk_deadline)
                 if first_token_at is None:
                     deadline = min(deadline, attempt_started + self.first_byte_seconds)
+                timeout_kind = ("budget" if deadline == walk_deadline else
+                                "attempt_total" if deadline == attempt_deadline else "first_content")
                 wait = deadline - now
                 if wait <= 0:
-                    raise _RankTimeout()
+                    raise _RankTimeout(timeout_kind)
                 try:
                     event = await asyncio.wait_for(iterator.__anext__(), timeout=wait)
                 except StopAsyncIteration:
                     break
                 except (asyncio.TimeoutError, TimeoutError):
-                    raise _RankTimeout() from None
+                    raise _RankTimeout(timeout_kind) from None
                 event_finish = getattr(event, "finish_reason", None)
                 if isinstance(event_finish, str) and event_finish:
                     finish_reason = event_finish
@@ -561,6 +614,7 @@ class FormalFreeLovetreeClient:
                 if isinstance(delta, str) and delta:
                     if first_token_at is None:
                         first_token_at = int((time.perf_counter() - attempt_started) * 1000)
+                        active["first_content"] = True
                     parts.append(delta)
                 if getattr(event, "done", False):
                     saw_done = True
@@ -583,7 +637,7 @@ class FormalFreeLovetreeClient:
             # A done marker with no content is an empty provider answer.
             if saw_done:
                 raise _NoDoneMarker()
-            raise _RankTimeout()
+            raise _RankTimeout("none")
         if not saw_done:
             raise _NoDoneMarker()
         return "".join(parts).strip(), first_token_at, {
@@ -599,7 +653,8 @@ def _consume_task_outcome(task: asyncio.Task) -> None:
 
 
 class _RankTimeout(RuntimeError):
-    pass
+    def __init__(self, kind: str):
+        self.kind = kind
 
 
 class _NoDoneMarker(RuntimeError):
