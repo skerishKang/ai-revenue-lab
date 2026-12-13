@@ -123,6 +123,29 @@
   cursor: not-allowed;
 }
 
+.a2ui-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.a2ui-table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 0;
+}
+
+.a2ui-table-cell {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--a2ui-edge);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.a2ui-table-head .a2ui-table-cell {
+  font-weight: 700;
+}
+
 @media (max-width: 640px) {
   .a2ui-card { padding: 12px; }
   .a2ui-text--caption { flex-basis: 100%; }
