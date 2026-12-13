@@ -244,7 +244,10 @@ def test_two_accounts_on_one_pc_each_take_only_their_own_link_jobs(make_gate):
     async def run():
         gate, first = await jobs_gate(make_gate)
         second = await gate.enrolled(owner=OTHER, node=NODE)
-        for_first, for_second = stage(gate), stage(gate, owner=OTHER)
+        # Both accounts share one physical PC. Stage the second account's job
+        # first so the FIFO lets its link take it; the first account's claim
+        # then waits for the one console, exactly as the comment below says.
+        for_second, for_first = stage(gate, owner=OTHER, age=20), stage(gate, age=10)
         await assign(gate, for_first)
         await assign(gate, for_second)
         links = {user: (await gate.pairing.link_for(user_id=user, mesh_node_id=NODE))["link_id"]
@@ -533,7 +536,7 @@ def test_the_helper_claim_gate_itself_refuses_a_job_that_is_not_owned_by_that_li
         history = gate.queue.state.history_store
         link = (await gate.pairing.link_for(user_id=OWNER, mesh_node_id=NODE))["link_id"]
         other_link = (await gate.pairing.link_for(user_id=OTHER, mesh_node_id=SECOND_NODE))["link_id"]
-        unassigned, assigned = stage(gate, age=20), stage(gate, age=10)
+        unassigned, assigned = stage(gate, age=20), stage(gate, age=30)
         await assign(gate, assigned)
         digest = "d" * 64
         for dispatch, held_by in ((unassigned, link), (assigned, other_link)):

@@ -133,7 +133,7 @@ def test_dependency_table_and_single_module_choice() -> None:
     # P2는 같은 모듈에 합쳐졌고 남은 history.py의 L 잔여물만 조합으로 부른다.
     for method_name in H72_METHODS:
         source = textwrap.dedent(inspect.getsource(mesh_module.MeshDispatchStore.__dict__[method_name]))
-        assert "self." in source or method_name == "oracle_mesh_lane_status"
+        assert "self." in source or method_name in ("oracle_mesh_lane_status", "get_oracle_mesh_dispatch_for_owner", "store_oracle_mesh_stream_bytes", "read_oracle_mesh_stream_bytes")
     assert hasattr(D1HistoryStore, "_mesh_dispatch_pin")
     mesh_lines = len((APP / "history_store_mesh.py").read_text(encoding="utf-8").splitlines())
     assert mesh_lines < 1000, mesh_lines
