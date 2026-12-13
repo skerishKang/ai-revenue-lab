@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from app.claw_general_routes import _claw_general_sse
 from app.feature_usage import ERROR_HTTP_5XX
+from _support.claw_general_modules import bound_patch
 from _support.claw_general_routing import _client, _make_adapter, _make_outcome, _payload
 
 
@@ -65,7 +66,7 @@ def test_bounded_invalid_history_fails_closed_without_poisoning_answer():
 def test_engine_failure_is_retryable_json_and_emits_no_false_execution_history():
     outcome = _make_outcome(status="failed", answer=None)
     outcome.p01_event_history = _history()
-    with patch("app.claw_general_routes.record_for_request", new=AsyncMock()) as record:
+    with bound_patch("record_for_request", new=AsyncMock()) as record:
         with _client(_make_adapter(outcome=outcome)) as client:
             response = client.post("/api/claw/general", json=_payload())
     assert response.status_code == 200

@@ -521,7 +521,7 @@
           // Retryability modifies only the closed Engine failure category.
           const clawFailure = clawGeneralRequest && data && data.error
               && data.error.code === "engine_execution_failed" && data.error.retryable === true
-            ? Object.freeze({ message: deps.uiT("claw-error-generic"), hint: deps.uiT("try-again"), retryable: true })
+            ? deps.clawGeneralFailure.retryableEngineFailure()
             : clawGeneralRequest ? deps.clawGeneralFailure(data && data.error ? data.error.code : "") : null;
           const message = clawGeneralRequest
             ? clawFailure.message
@@ -626,7 +626,7 @@
       if (paragraph) {
         if (clawGeneralRequest) {
           const clawFailure = error && error.code === "engine_execution_failed" && error.retryable === true
-            ? Object.freeze({ message: deps.uiT("claw-error-generic"), hint: deps.uiT("try-again"), retryable: true })
+            ? deps.clawGeneralFailure.retryableEngineFailure()
             : deps.clawGeneralFailure(error && error.code);
           deps.renderStreamError(article, clawFailure.message,
             outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure, "", true);
@@ -875,7 +875,7 @@
         }
       }
       const clawFailure = clawGeneralRequest && error && error.code === "engine_execution_failed" && error.retryable === true
-        ? Object.freeze({ message: deps.uiT("claw-error-generic"), hint: deps.uiT("try-again"), retryable: true })
+        ? deps.clawGeneralFailure.retryableEngineFailure()
         : clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
       deps.renderError(
         article,
