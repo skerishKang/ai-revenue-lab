@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .byok_audit import record_credential_event
-from .byok_client import CustomProviderError, request_custom_client
+from .byok_client import CustomProviderError, byok_provider_candidate, request_custom_client
 from .byok_credentials import (
     BYOK_MASK_VISIBLE_CHARS,
     CUSTOM_PROVIDERS,
@@ -26,6 +26,7 @@ from .byok_credentials import (
 )
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 from .byok_probe_limit import ProbeRateLimited, ProbeRateLimiter
+from .platform_admin_authority import platform_authority_for
 
 MAX_CUSTOM_CREDENTIAL_BODY_BYTES = 4096
 HEADERS = {
@@ -81,6 +82,44 @@ async def _audit(request: Request, uid: str, provider: str, action: str, result:
         db = getattr(history, "db", None)
     await record_credential_event(
         db, user_id=uid, provider_id=provider, action=action, result=result
+    )
+
+
+KEY_REGISTRATION_SCOPES = frozenset({"self", "shared", "tier"})
+KEY_REGISTRATION_PRIVILEGED_SCOPES = frozenset({"shared", "tier"})
+
+
+async def _key_scope_denial(request: Request, uid: str, raw: dict, *, provider: str | None, action: str) -> JSONResponse | None:
+    """#9864 PR1: a member may only register their own key (``self``).
+
+    ``shared``/``tier`` require the platform admin authority, checked here
+    on the server even when the browser card only ever offers ``self``.
+    Admin chat registration into the shared ranking lands in PR2, so it is
+    reported unavailable instead of ever falling back to a self save.
+    The refusal runs before any provider probe.
+    """
+    scope = raw.get("scope", "self") if isinstance(raw, dict) else "self"
+    if not isinstance(scope, str) or scope not in KEY_REGISTRATION_SCOPES:
+        return _error("key_registration_scope_invalid", "쓰는 범위를 확인해 주세요.", 422)
+    if scope == "self":
+        return None
+    is_admin = False
+    try:
+        is_admin = await platform_authority_for(request).is_global_model_admin(user_id=uid)
+    except Exception:
+        is_admin = False
+    if provider:
+        await _audit(request, uid, provider, action, "failure")
+    if is_admin is not True:
+        return _error(
+            "key_registration_scope_forbidden",
+            "공용·등급별 키 등록은 관리자만 할 수 있습니다.",
+            403,
+        )
+    return _error(
+        "key_registration_scope_unavailable",
+        "공용·등급별 대화 등록은 아직 준비되지 않았습니다.",
+        422,
     )
 
 
@@ -174,7 +213,12 @@ async def custom_credential_save(request: Request):
     raw = await _read_json_object(request)
     if isinstance(raw, JSONResponse):
         return raw
-    if set(raw) not in ({"provider", "api_key"}, {"provider", "api_key", "endpoint"}):
+    if set(raw) not in (
+        {"provider", "api_key"},
+        {"provider", "api_key", "endpoint"},
+        {"provider", "api_key", "scope"},
+        {"provider", "api_key", "endpoint", "scope"},
+    ):
         return _error(
             "custom_credential_request_invalid",
             "요청 형식이 올바르지 않습니다.",
@@ -188,6 +232,9 @@ async def custom_credential_save(request: Request):
             "지원하지 않는 PADIEM Custom 공급사입니다.",
             422,
         )
+    scope_denial = await _key_scope_denial(request, uid, raw, provider=provider, action="register")
+    if scope_denial is not None:
+        return scope_denial
     try:
         api_key = validate_custom_api_key(raw.get("api_key"))
     except ValueError as exc:
@@ -240,7 +287,7 @@ async def custom_credential_save(request: Request):
             503,
         )
     await _audit(request, uid, provider, "register", "success")
-    return JSONResponse({"ok": True, "credential": credential}, headers=HEADERS)
+    return JSONResponse({"ok": True, "credential": credential, "scope": "self"}, headers=HEADERS)
 
 
 async def custom_credential_delete(request: Request):
@@ -460,7 +507,12 @@ async def custom_credential_verify(request: Request):
     raw = await _read_json_object(request)
     if isinstance(raw, JSONResponse):
         return raw
-    if set(raw) not in ({"provider", "api_key"}, {"provider", "api_key", "endpoint"}):
+    if set(raw) not in (
+        {"provider", "api_key"},
+        {"provider", "api_key", "endpoint"},
+        {"provider", "api_key", "scope"},
+        {"provider", "api_key", "endpoint", "scope"},
+    ):
         return _error(
             "custom_credential_request_invalid", "요청 형식이 올바르지 않습니다.", 422
         )
@@ -470,6 +522,9 @@ async def custom_credential_verify(request: Request):
         return _error(
             "custom_provider_unsupported", "지원하지 않는 PADIEM Custom 공급사입니다.", 422
         )
+    scope_denial = await _key_scope_denial(request, uid, raw, provider=provider, action="verify")
+    if scope_denial is not None:
+        return scope_denial
     try:
         api_key = validate_custom_api_key(raw.get("api_key"))
     except ValueError as exc:
@@ -521,6 +576,7 @@ async def custom_credential_verify(request: Request):
             ),
             "models_count": len(verified_models),
             "models": verified_models,
+            "scope": "self",
         },
         headers=HEADERS,
     )
@@ -541,13 +597,20 @@ async def _detect_request(request, *, register=False):
     raw = await _read_json_object(request)
     if isinstance(raw, JSONResponse):
         return raw
-    allowed = {"key", "base_url", "provider", "model"} if register else {"key", "base_url"}
+    allowed = {"key", "base_url", "provider", "model", "scope"} if register else {"key", "base_url", "scope"}
     if "key" not in raw or set(raw) - allowed:
         return _error("custom_credential_request_invalid", "요청 형식이 올바르지 않습니다.", 422)
     try:
         key = validate_custom_api_key(raw.get("key"))
     except ValueError:
         return _error("custom_key_invalid", "키 형식을 확인하거나 고급 입력을 이용해 주세요.", 422)
+    scope_denial = await _key_scope_denial(
+        request, uid, raw,
+        provider=byok_provider_candidate(key),
+        action="register" if register else "verify",
+    )
+    if scope_denial is not None:
+        return scope_denial
     from .byok_client import detect_byok
     # Registration re-verifies the result instead of trusting a browser's
     # verified flag, endpoint, provider or model. No temporary key store.
@@ -569,7 +632,7 @@ async def _detect_request(request, *, register=False):
         await _audit(request, uid, provider, "register", "failure")
         return _error("custom_credential_save_failed", "키를 저장하지 못했습니다. 고급 입력을 이용해 주세요.", 503)
     await _audit(request, uid, provider, "register", "success")
-    return JSONResponse({"ok": True, "credential": credential,
+    return JSONResponse({"ok": True, "credential": credential, "scope": "self",
         "selection": {"provider": provider, "model": model}, **result}, headers=HEADERS)
 
 

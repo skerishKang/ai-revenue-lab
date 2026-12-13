@@ -27,6 +27,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
+from .chat_key_intake import chat_key_card_turn
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
@@ -180,24 +181,6 @@ async def _stream_with_keepalive(stream, *, interval: float = SSE_KEEPALIVE_SECO
         # no-op.
         if pending is not None and not pending.done():
             pending.cancel()
-
-
-def _stream_json_error(exc: ChatRuntimeError) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"code": exc.code, "message": exc.user_message}},
-        status_code=exc.status_code,
-    )
-
-
-def _empty_stream_json_error() -> JSONResponse:
-    return JSONResponse(
-        {"error": {"code": "empty_upstream_answer", "message": "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요."}},
-        status_code=502,
-    )
-# TTFB note: the stream route no longer returns these JSON errors after the
-# first frame — once headers are on the wire the same code/message pair travels
-# as an in-stream ``error`` frame the browser already renders. The helpers
-# stay for callers that answer JSON before any streaming response exists.
 
 
 async def _no_pc_tools() -> tuple[Any, ...]:
@@ -683,6 +666,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=True, timing=timing)
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:
@@ -1538,6 +1524,9 @@ async def _api_chat_intake(request: Request):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=False)
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:
