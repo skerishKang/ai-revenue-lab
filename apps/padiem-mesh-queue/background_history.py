@@ -15,7 +15,10 @@ from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
+from app.history_constants import (
+    ORACLE_MESH_COMMAND_FIFO_SQL, ORACLE_MESH_FAIR_ORDER_SQL,
+    oracle_mesh_command_fifo_sql, oracle_mesh_command_slot_sql,
+)
 from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
@@ -46,6 +49,15 @@ _HELPER_OWNED_BY_LINK_SQL = (
     "WHERE owned.dispatch_id=candidate.dispatch_id AND owned.link_id=? "
     "AND (owned.state='assigned' OR (owned.state='leased' AND owned.lease_until<=?)))"
 )
+
+# Only unclaimed writes enter the FIFO: helper ownership of such a row is
+# precisely an assigned job. Leased rows have already left the waiting line.
+_HELPER_FIFO_SQL = oracle_mesh_command_fifo_sql(same_side=(
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id "
+    "AND h.state='assigned') = "
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=candidate.dispatch_id "
+    "AND h.state='assigned')"
+))
 
 
 def _operation_json(operation):
@@ -305,6 +317,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
+            f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"{owned[0] + ' ' if owned[0] else ''}"
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
         ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, *owned[1]).first()
@@ -349,7 +362,8 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
+            f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"{' ' + owned_sql if owned_sql else ''}"
         ).bind(
             nonce_sha256, lease,

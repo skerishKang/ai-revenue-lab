@@ -15,7 +15,7 @@ from typing import Any
 
 from .history_constants import (
     ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
-    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+    ORACLE_MESH_COMMAND_FIFO_SQL, ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS
@@ -28,6 +28,7 @@ from .history_store_mesh_attempts import (
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 from .history_store_mesh_job_meta import JobMetaStore
+from .history_store_mesh_owner import oracle_mesh_dispatch_for_owner
 
 
 class MeshDispatchStore(StoreCore):
@@ -340,6 +341,7 @@ class MeshDispatchStore(StoreCore):
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
             "OR active.device_id=candidate.device_id)) "
+            f"AND {ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1",
             "pending", now, int(short_only is True), now, now,
         )
@@ -402,7 +404,8 @@ class MeshDispatchStore(StoreCore):
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
-            "OR active.device_id=candidate.device_id))",
+            "OR active.device_id=candidate.device_id)) "
+            f"AND {ORACLE_MESH_COMMAND_FIFO_SQL}",
             nonce_sha256,
             _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
             now, dispatch_id, "pending", now, now, now,
@@ -967,33 +970,8 @@ class MeshDispatchStore(StoreCore):
         return payload, pinned_sha
 
     async def store_oracle_mesh_stream_bytes(self, **fields):
-        return await store_mesh_stream(self, **fields)
+        return await store_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
     async def read_oracle_mesh_stream_bytes(self, **fields):
-        return await read_mesh_stream(self, **fields)
-
-    async def get_oracle_mesh_dispatch_for_owner(
-        self, *, user_id: str, dispatch_id: str
-    ) -> dict[str, Any] | None:
-        """#4139 — one dispatch row for its owning account, or None.
-
-        The retrieval route re-derives the conversation and the result id
-        from this row; an unknown id or a foreign account both return None
-        so the route answers 404 without disclosing which part failed.
-        """
-        if not isinstance(user_id, str) or not user_id:
-            return None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            return None
-        # #5015: the 049 termination/exit_code columns are required. A database
-        # without them raises here and every caller fails closed (503), so a
-        # missing migration can never read as a successful deploy.
-        row = await self._first(
-            "SELECT dispatch_id, user_id, run_id, kind, command_id, revision_ref, tool_request_ref, "
-            "result_sha256, result_bytes, termination, exit_code, state "
-            "FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?",
-            dispatch_id, user_id,
-        )
-        if row is None:
-            return None
-        return _tagged(row)
-
+        return await read_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
+    async def get_oracle_mesh_dispatch_for_owner(self, **fields):
+        return await oracle_mesh_dispatch_for_owner(self._first, **fields)

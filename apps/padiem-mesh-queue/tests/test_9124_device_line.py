@@ -106,7 +106,12 @@ def test_the_console_holder_is_in_front_even_when_a_waiting_command_is_older(que
     db, store = queue
     waiting = _stage(db, 50, seconds_ago=100, operation=SHELL)
     holder = _stage(db, 51, seconds_ago=10, operation=SHELL)
-    _claim(store, holder)  # claimed by id, as a poll that skipped the older row would
+    # #9124 item 3 made claim by id refuse to jump the older row, so put the
+    # holder's claimed state in directly: the line must still show the holder first.
+    db.execute(
+        "UPDATE oracle_mesh_dispatch SET nonce_sha256=?, claimed_until=? WHERE dispatch_id=?",
+        ("nonce-" + holder, _iso(datetime.now(timezone.utc) + timedelta(seconds=300)), holder),
+    )
     answer = _line(store, waiting)
     assert [(entry["dispatch_id"], entry["state"]) for entry in answer["line"]] == [
         (holder, "running"), (waiting, "queued")]
