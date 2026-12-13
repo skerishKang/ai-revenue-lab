@@ -45,11 +45,15 @@ _BLOCK = 1 << 20
 _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _FILE = re.compile(r"(dsp_[0-9a-f]{32})\.(?:stdout|stderr)")
-#: "Chat has recorded this job's result": the receipt the result route closes last.
+#: "Chat has recorded the current claim's result": the receipt the result route closes last.
+#: A late result retained for an older attempt does not release the current attempt's inbox.
 _RECORDED = (
     "EXISTS (SELECT 1 FROM oracle_mesh_result_attempts AS attempt "
     "WHERE attempt.dispatch_id=%s AND attempt.receipt_kind='result' "
-    "AND attempt.finished_at IS NOT NULL)"
+    "AND attempt.finished_at IS NOT NULL "
+    "AND attempt.nonce_sha256=(SELECT current_dispatch.nonce_sha256 "
+    "FROM oracle_mesh_dispatch AS current_dispatch "
+    "WHERE current_dispatch.dispatch_id=attempt.dispatch_id))"
 )
 _COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
             "final_json", "refused", "attempt", "first_at", "last_at")
