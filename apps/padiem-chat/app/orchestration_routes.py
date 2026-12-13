@@ -288,6 +288,91 @@ def _incomplete_handler(guard: Any):
     return _handler
 
 
+def _guard_for(request, uid, conversation_id, user_text, *, project_id=None, sources=None):
+    """#9673: 턴 저장 가드를 만드는 짧은 진입점."""
+    return _turn_guard(
+        request, user_id=uid, conversation_id=conversation_id,
+        user_text=user_text, project_id=project_id, sources=sources,
+    )
+
+
+async def _guard_fail_code(guard, code, started, partial=""):
+    """#9673: 코드에 맞는 실패 문구로 턴을 남긴다."""
+    from .chat_failed_turn import failure_copy_for
+
+    await guard.fail(failure_copy_for(code, started=started)[1], partial=partial)
+
+
+async def _guard_fail_generic(guard, partial):
+    """#9673: 일반 실패 문구로 받은 글을 남긴다."""
+    from .chat_failed_turn import COPY_GENERIC
+
+    await guard.fail(COPY_GENERIC, partial=partial)
+
+
+def _pc_interrupt_handler(finish, uid, pc_run_id, sources):
+    """#9673: 이미 저장된 사용자 턴에 받은 글을 부분 답으로 남긴다.
+
+    받은 글이 없으면 실패 문구 턴으로 남긴다(chat_routes와 같은 문구).
+    """
+
+    async def _handler(partial_text: str, *, failed: bool = False):
+        from .chat_failed_turn import COPY_INTERRUPTED
+        from .harness_tool_rules import strip_turn_status_footer
+
+        text = strip_turn_status_footer(partial_text or "")
+        status_kwargs: dict[str, Any] = {}
+        try:
+            parameters = inspect.signature(finish).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "assistant_status" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        ):
+            status_kwargs["assistant_status"] = (
+                "partial" if text.strip() else "failed")
+        try:
+            await finish(
+                user_id=uid, run_id=pc_run_id,
+                answer=text if text.strip() else COPY_INTERRUPTED,
+                **_finish_sources_kwargs(finish, sources),
+                **status_kwargs,
+            )
+        except Exception:
+            pass
+
+    return _handler
+
+
+def _completed_stream_handler(request, uid, grounded_evidence, guard, grounding_notice):
+    """#9673: 끝난 스트림의 답을 저장하고 완료 필드를 만든다."""
+
+    async def _handler(result):
+        saved = await _save_terminal_history(
+            request, user_id=uid, conversation_id=result.conversation_id,
+            user_text=result.user_text, answer=result.answer,
+            action="web_search" if grounded_evidence else "general",
+            sources=grounded_evidence,
+        )
+        guard.settled = True
+        fields = {
+            "conversation_id": saved or result.conversation_id,
+            "message_id": saved or result.conversation_id,
+            "usage": None,
+        }
+        fields.update(grounding_notice)
+        if grounded_evidence:
+            fields.update(answer_status="answered_with_evidence",
+                          evidence=grounded_evidence, tool={"id": "web_search", "title": "웹 검색"})
+        fields.update(
+            turn_status_fields(result.answer) or {"turn_status": "complete"}
+        )
+        return fields
+
+    return _handler
+
+
 def _finish_sources_kwargs(finish: Any, sources: Any) -> dict[str, Any]:
     """#9672: finish_chat_stream_turn이 출처 인자를 받을 때만 실어 준다.
 
@@ -931,33 +1016,6 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             if notice is not None:
                 fields["scope_notice"] = notice
             return fields
-        async def interrupt_pc(partial_text: str, *, failed: bool = False):
-            # #9673: 이미 저장된 사용자 턴에 받은 글을 부분 답으로 남긴다.
-            # 받은 글이 없으면 실패 문구 턴으로 남긴다(chat_routes와 같은 문구).
-            from .chat_failed_turn import COPY_INTERRUPTED
-            from .harness_tool_rules import strip_turn_status_footer
-
-            text = strip_turn_status_footer(partial_text or "")
-            status_kwargs: dict[str, Any] = {}
-            try:
-                parameters = inspect.signature(finish).parameters
-            except (TypeError, ValueError):
-                parameters = {}
-            if "assistant_status" in parameters or any(
-                parameter.kind is inspect.Parameter.VAR_KEYWORD
-                for parameter in parameters.values()
-            ):
-                status_kwargs["assistant_status"] = (
-                    "partial" if text.strip() else "failed")
-            try:
-                await finish(
-                    user_id=uid, run_id=pc_run_id,
-                    answer=text if text.strip() else COPY_INTERRUPTED,
-                    **_finish_sources_kwargs(finish, grounded_evidence),
-                    **status_kwargs,
-                )
-            except Exception:
-                pass
         completion_fields = dict(grounding_notice)
         if grounded_evidence:
             completion_fields.update(answer_status="answered_with_evidence",
@@ -966,7 +1024,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             stream, pc_run_id=pc_run_id, on_completed=complete_stream,
             on_scope=scope_notice, done_fields=completion_fields, on_failed=fail_stream,
             pending_fields={"run_id": pc_run_id, "conversation_id": saved_id},
-            on_interrupted=interrupt_pc,
+            on_interrupted=_pc_interrupt_handler(finish, uid, pc_run_id, grounded_evidence),
         )
 
     answer_budget_seconds = _answer_budget_seconds(request, timing)
@@ -982,35 +1040,15 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             **turn_dispatch_kwargs(request),
         )
 
-        guard = _turn_guard(
-            request, user_id=uid, conversation_id=conversation_id,
-            user_text=user_text,
+        guard = _guard_for(
+            request, uid, conversation_id, user_text,
             project_id=(existing or {}).get("project_id")
             if isinstance(existing, dict) else None,
             sources=grounded_evidence,
         )
-
-        async def completed_stream(result):
-            saved = await _save_terminal_history(
-                request, user_id=uid, conversation_id=result.conversation_id,
-                user_text=result.user_text, answer=result.answer,
-                action="web_search" if grounded_evidence else "general",
-                sources=grounded_evidence,
-            )
-            guard.settled = True
-            fields = {
-                "conversation_id": saved or result.conversation_id,
-                "message_id": saved or result.conversation_id,
-                "usage": None,
-            }
-            fields.update(grounding_notice)
-            if grounded_evidence:
-                fields.update(answer_status="answered_with_evidence",
-                              evidence=grounded_evidence, tool={"id": "web_search", "title": "웹 검색"})
-            fields.update(
-                turn_status_fields(result.answer) or {"turn_status": "complete"}
-            )
-            return fields
+        completed_stream = _completed_stream_handler(
+            request, uid, grounded_evidence, guard, grounding_notice,
+        )
 
         return StreamingResponse(
             ndjson_answer(
@@ -1576,12 +1614,7 @@ async def _model_first_ndjson(
     first_token_marked = False
     answer_started_emitted = False
     progress = ProgressFrameBuilder()
-    from .chat_failed_turn import COPY_GENERIC, failure_copy_for
-
-    guard = _turn_guard(
-        request, user_id=uid, conversation_id=conversation_id,
-        user_text=user_text, sources=grounded_evidence,
-    )
+    guard = _guard_for(request, uid, conversation_id, user_text, sources=grounded_evidence)
 
     def _answer_started_frame() -> dict[str, Any] | None:
         nonlocal answer_started_emitted
@@ -1688,7 +1721,7 @@ async def _model_first_ndjson(
             if next_candidate is None:
                 if pending_exc is not None:
                     raise pending_exc
-                await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
+                await _guard_fail_code(guard, "empty_upstream_answer", False)
                 yield line({"type": "error", "code": "model_first_empty"})
                 return
             if thought_emitted:
@@ -1707,7 +1740,7 @@ async def _model_first_ndjson(
         if tool_call is not None:
             timing.set_tool_called(1)
             if tool_call.name not in {tool.name for tool in tools}:
-                await guard.fail(COPY_GENERIC, partial="".join(parts))
+                await _guard_fail_generic(guard, "".join(parts))
                 yield line(
                     {"type": "error", "code": "model_first_tool_not_allowed"}
                 )
@@ -1747,10 +1780,7 @@ async def _model_first_ndjson(
                 yield line(pause_frame)
                 return
             except Exception as exc:
-                await guard.fail(
-                    failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-                    partial="".join(parts),
-                )
+                await _guard_fail_code(guard, _model_first_error_code(exc), bool(parts), "".join(parts))
                 failed = progress.frame("tool_failed", tool_name=tool_call.name)
                 if failed is not None:
                     yield line(failed)
@@ -1759,7 +1789,7 @@ async def _model_first_ndjson(
                 )
                 return
             if outcome is None:
-                await guard.fail(COPY_GENERIC, partial="".join(parts))
+                await _guard_fail_generic(guard, "".join(parts))
                 failed = progress.frame("tool_failed", tool_name=tool_call.name)
                 if failed is not None:
                     yield line(failed)
@@ -1823,7 +1853,7 @@ async def _model_first_ndjson(
         timing.set_tool_called(0)
         answer = "".join(parts).strip()
         if not answer:
-            await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
+            await _guard_fail_code(guard, "empty_upstream_answer", False)
             yield line({"type": "error", "code": "model_first_empty"})
             return
         guard.settled = True
@@ -1853,10 +1883,7 @@ async def _model_first_ndjson(
         await guard.interrupt(exc, "".join(parts))
         raise
     except Exception as exc:
-        await guard.fail(
-            failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
-            partial="".join(parts),
-        )
+        await _guard_fail_code(guard, _model_first_error_code(exc), bool(parts), "".join(parts))
         yield line({"type": "error", "code": _model_first_error_code(exc)})
     finally:
         timing.emit()
