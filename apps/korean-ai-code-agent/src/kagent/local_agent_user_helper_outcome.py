@@ -93,6 +93,10 @@ def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "Orac
             refusal = None
         if isinstance(refusal, dict) and refusal.get("ok") is False and "error_code" in refusal:
             return outcome
+    if not any(marker in text.casefold() for marker in (
+        "parsererror", "terminator", "종결자", "arg(s), received", "commandnotfoundexception",
+    )):
+        return outcome
     hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
     if body.endswith(hint):
         return outcome
