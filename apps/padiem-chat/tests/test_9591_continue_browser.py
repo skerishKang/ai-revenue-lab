@@ -40,9 +40,10 @@ from app.main import create_app
 
 USER_ID = "usr_" + "6" * 32
 USER_TEXT = "표가 들어가는 긴 답 질문입니다"
-PARTIAL_TEXT = "표의 첫 줄입니다"
-CONTINUED_TEXT = " 이어 쓴 글입니다"
+PARTIAL_TEXT = "### 표 제목\n\n표의 첫 줄입니다"
+CONTINUED_TEXT = "\n\n이어 쓴 문단입니다"
 PARTIAL_NOTICE = "답이 중간에 끊겼어요"
+STOPPED_NOTICE = "멈췄어요 · 이어서 받기"
 CONTINUE_LABEL = "이어서 받기"
 SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "user": {"name": "검증 사용자", "email": "verify@example.com"},
@@ -227,12 +228,17 @@ def _wait_rows(live, count=2, timeout=15.0, last_status=None):
     ("light", 390), ("light", 1440), ("padiem-glass", 390), ("padiem-glass", 1440),
 ], indirect=True)
 def test_continue_button_finishes_partial_and_survives_reload(live, session):
-    live.provider.plan = ["표의 ", "첫 줄입니다", HOLD]
+    live.provider.plan = ["### 표 제목\n\n표의 ", "첫 줄입니다", HOLD]
     session.open_and_send()
-    session.wait_for_text(PARTIAL_TEXT)
+    session.wait_for_text("표의 첫 줄입니다")
     session.wait_reached(1)
 
     session.page.locator("#cancelStreamButton").click(timeout=15000)
+    stopped_article = session.page.locator(".assistant-message")
+    expect(stopped_article.locator(".partial-answer-notice")).to_have_text(STOPPED_NOTICE)
+    assert stopped_article.locator(".error-box").count() == 0
+    assert stopped_article.locator(".rich-response-heading").inner_text() == "표 제목"
+    assert "표의 첫 줄입니다" in stopped_article.locator(".rich-response-paragraph").first.inner_text()
 
     rows = _wait_rows(live, last_status="partial")
     assert rows == [("user", USER_TEXT, "complete"), ("assistant", PARTIAL_TEXT, "partial")]
@@ -241,14 +247,20 @@ def test_continue_button_finishes_partial_and_survives_reload(live, session):
     live.provider.continuations.clear()
     session.reopen_first_conversation(reload=True)
     expect(session.page.locator("html")).to_have_attribute("data-theme", session.theme)
-    session.wait_for_text(PARTIAL_TEXT)
+    session.wait_for_text("표의 첫 줄입니다")
     article = session.page.locator(".assistant-message")
+    assert article.locator(".rich-response-heading").inner_text() == "표 제목"
+    assert "표의 첫 줄입니다" in article.locator(".rich-response-paragraph").first.inner_text()
     expect(article.get_by_role("status", name="", exact=True).filter(has_text=PARTIAL_NOTICE)).to_be_visible()
     article.get_by_role("button", name=CONTINUE_LABEL, exact=True).click(timeout=5000)
 
-    session.wait_for_text(PARTIAL_TEXT + CONTINUED_TEXT)
+    session.wait_for_text("이어 쓴 문단입니다")
     expect(article.get_by_role("status", name="", exact=True).filter(has_text=PARTIAL_NOTICE)).to_have_count(0)
     expect(article.get_by_role("button", name=CONTINUE_LABEL, exact=True)).to_have_count(0)
+    assert article.locator(".error-box").count() == 0
+    assert "다시 시도 중…" not in session.text()
+    assert article.locator(".rich-response-paragraph").count() == 2
+    assert "이어 쓴 문단입니다" in article.locator(".rich-response-paragraph").nth(1).inner_text()
     assert live.provider.continuations == [PARTIAL_TEXT]
     rows = _wait_rows(live, last_status="complete")
     assert rows == [
@@ -257,6 +269,36 @@ def test_continue_button_finishes_partial_and_survives_reload(live, session):
     ]
 
     session.reopen_first_conversation(reload=True)
-    session.wait_for_text(PARTIAL_TEXT + CONTINUED_TEXT)
+    session.wait_for_text("이어 쓴 문단입니다")
+    assert session.page.locator(".assistant-message .rich-response-heading").inner_text() == "표 제목"
     assert PARTIAL_NOTICE not in session.text()
     assert live.provider.continuations == [PARTIAL_TEXT]
+
+
+def test_continue_failure_restores_button_and_shows_reason(live, session):
+    live.provider.plan = ["### 표 제목\n\n표의 ", "첫 줄입니다", HOLD]
+    session.open_and_send()
+    session.wait_for_text("표의 첫 줄입니다")
+    session.wait_reached(1)
+    session.page.locator("#cancelStreamButton").click(timeout=15000)
+    rows = _wait_rows(live, last_status="partial")
+    assert rows == [("user", USER_TEXT, "complete"), ("assistant", PARTIAL_TEXT, "partial")]
+
+    live.provider.plan = [CONTINUED_TEXT, RuntimeError("upstream boom")]
+    live.provider.continuations.clear()
+    session.reopen_first_conversation(reload=True)
+    session.wait_for_text("표의 첫 줄입니다")
+    article = session.page.locator(".assistant-message")
+    button = article.get_by_role("button", name=CONTINUE_LABEL, exact=True)
+    button.click(timeout=5000)
+
+    expect(article.locator(".partial-answer-error")).to_be_visible()
+    expect(article.locator(".partial-answer-error")).to_contain_text("요청을 처리하지 못했습니다")
+    expect(button).to_be_enabled()
+    expect(button).to_have_text(CONTINUE_LABEL)
+    assert "다시 시도 중…" not in session.text()
+    rows = _wait_rows(live, count=2, last_status="partial")
+    assert rows == [
+        ("user", USER_TEXT, "complete"),
+        ("assistant", PARTIAL_TEXT + CONTINUED_TEXT, "partial"),
+    ]
