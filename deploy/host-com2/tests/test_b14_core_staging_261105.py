@@ -81,6 +81,13 @@ class B14CoreStagingParity(unittest.TestCase):
         for name in _MODULES_ADDED_BY_6848:
             self.assertIn(name, expected)
 
+    def test_web_runtime_closure_is_staged(self) -> None:
+        # lovetree find lazily imports padiem_ai_core.web_runtime, which needs
+        # contracts (Evidence); both must ride the same derived list.
+        for name in ("web_runtime.py", "contracts.py"):
+            self.assertIn(name, deploy_sh_module_list())
+            self.assertIn(name, installer_core_modules())
+
     def test_shared_redactor_is_staged(self) -> None:
         self.assertIn("sensitive_redaction.py", deploy_sh_module_list())
         self.assertIn("sensitive_redaction.py", installer_core_modules())
