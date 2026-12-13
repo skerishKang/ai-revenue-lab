@@ -9,6 +9,8 @@ be folded across selectors or reordered. The digest was re-pinned once, in
 `.sidebar-bottom .sidebar-account` so the account wrapper stops painting a
 second cell inside the login button cell (rule count and declarations unchanged).
 The C4 digest also includes the title-filter selector absorbed into that same reset.
+#9612 후속: 선택자 직렬화에 로고 마크 복귀분이 포함되도록 기준을 다시 고정한다.
+선언 목록(69규칙·213선언)은 #9572 직전 원본 선언과 같다.
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ GLASS = 'html[data-theme="padiem-glass"]'
 # #9566: 유리 머리표 잉크가 공용 accent-strong을 읽게 되어 복원 직렬화가 바뀌었다.
 # #9612: 로고 마크가 유리 아바타 규칙에 다시 합쳐져(마크+아바타 한 규칙) 직렬화가 바뀌었다.
 # 선언 값은 그대로다 — 선택자 묶음만 바뀐다.
-BASELINE = "483fe76aa165d89abfcd8108c2bda1904c6c812689b436e3d6e10c2d5e287b0d"
+BASELINE = "f01f3a73b33bea5870cd734a381a257b7db2200e2a59136fb316e8b8a27724bd"
 
 NEW_ROLES = {
     "--glass-content-ink": ("#17212a", 8),

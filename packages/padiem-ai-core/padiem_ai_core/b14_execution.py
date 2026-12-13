@@ -369,6 +369,12 @@ class B14ExecutionConfig:
         }
 
 
+# #9591: the B14 gateway's per-attempt answer-tail bound. The gateway
+# rejects a longer tail; this client-side contract mirrors that bound so an
+# over-long tail fails here instead of at the gateway.
+MAX_CONTINUATION_CHARS = 4096  # tier-limit-keep: 3 받는 쪽 한계 — 게이트웨이가 받는 이어 쓰기 꼬리 상한(회원 등급 한도 아님)
+
+
 @dataclass(frozen=True, slots=True)
 class B14RoutingOptions:
     required_capabilities: tuple[str, ...] | None = None
@@ -386,6 +392,10 @@ class B14RoutingOptions:
     max_retries: int | None = None
     product_tier: str | None = None  # server-selected PADIEM grade, never model alias
     conversation_options: ConversationTurnOptions | None = None
+    # #9591: tail of an interrupted answer to continue. The gateway appends
+    # it as the assistant prefill and trims any echoed overlap from its
+    # reply, so the caller appends the reply text to the saved answer.
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
         if self.conversation_options is not None and not isinstance(self.conversation_options, ConversationTurnOptions):
@@ -406,6 +416,15 @@ class B14RoutingOptions:
         ):
             raise ValueError("max_retries must be between 0 and 2")
 
+        if self.continuation is not None and (
+            not isinstance(self.continuation, str)
+            or not self.continuation.strip()
+            or len(self.continuation) > MAX_CONTINUATION_CHARS
+        ):
+            raise ValueError(
+                f"continuation must be nonblank text of at most {MAX_CONTINUATION_CHARS} characters"
+            )
+
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
         if self.required_capabilities is not None:
@@ -416,6 +435,8 @@ class B14RoutingOptions:
             out["product_tier"] = self.product_tier
         if self.conversation_options is not None:
             out["conversation_options"] = self.conversation_options.to_dict()
+        if self.continuation is not None:
+            out["continuation"] = self.continuation
         return out
 
 

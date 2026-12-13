@@ -82,6 +82,7 @@ from app.pilot.prestream_retry import (
     PRESTREAM_RETRY_DELAY_SECONDS,
     PRESTREAM_RETRY_LIMIT,
     is_prestream_retryable,
+    retry_delay_for,
 )
 from app.pilot.user_credential import has_credential
 from app.pilot import router_core as rcore
@@ -1185,14 +1186,20 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     # failure, an upstream 5xx or an error-envelope first frame
                     # may be dispatched once more on this same route. The chain
                     # budget still has to cover the wait.
-                    if (
-                        retry_index < PRESTREAM_RETRY_LIMIT
+                    # #9865: Retry-After when the answer carried one, else the
+                    # fixed pause, both jittered; the retry only happens while
+                    # the remaining budget covers the pause it will take, and
+                    # otherwise falls through to the next candidate at once.
+                    delay = (
+                        retry_delay_for(exc, PRESTREAM_RETRY_DELAY_SECONDS)
+                        if retry_index < PRESTREAM_RETRY_LIMIT
                         and is_prestream_retryable(exc)
-                        # #6724: retry only the attempt with no successor left.
-                        # A candidate that still has an owner-roster candidate
-                        # behind it keeps #4317's one-call-per-candidate walk.
                         and attempt_index == len(attempt_candidates) - 1
-                        and chain_deadline - time.monotonic() > PRESTREAM_RETRY_DELAY_SECONDS
+                        else None
+                    )
+                    if (
+                        delay is not None
+                        and chain_deadline - time.monotonic() > delay
                     ):
                         retry_index += 1
                         logger.warning(
@@ -1200,9 +1207,9 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                             request_id,
                             physical_attempts,
                             exc.code,
-                            PRESTREAM_RETRY_DELAY_SECONDS,
+                            delay,
                         )
-                        await asyncio.sleep(PRESTREAM_RETRY_DELAY_SECONDS)
+                        await asyncio.sleep(delay)
                         continue
                     if (
                         attempt_index + 1 < len(attempt_candidates)

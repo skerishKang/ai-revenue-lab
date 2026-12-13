@@ -9,6 +9,7 @@ from __future__ import annotations
 from app import oracle_mesh_dispatch as mesh_dispatch
 
 import asyncio
+import base64
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -97,6 +98,8 @@ class History:
         self.appended: list[dict] = []
         self.finished: list[tuple[str, str]] = []
         self.originals: dict[str, bytes] = {}
+        self.streams: list[dict] = []
+        self.stream_store_error = None
         self.fail_store = False
         self._seq = 0
 
@@ -200,6 +203,12 @@ class History:
             raise HistoryError("mesh original bytes do not match the pinned result")
         self.originals[dispatch_id] = data
         return "claw-model-context/v1/%s/%s.utf8" % (conversation_id, message_id)
+
+    async def store_oracle_mesh_stream_bytes(self, **fields):
+        if self.stream_store_error is not None:
+            raise self.stream_store_error
+        self.streams.append(fields)
+        return "claw-model-context/v1/stream"
 
     async def read_oracle_mesh_original(self, *, user_id, dispatch_id,
                                         conversation_id, message_id):
@@ -1015,3 +1024,92 @@ def test_large_mcp_shell_input_is_staged_only_for_the_owner_and_redeemed_once(us
     assert content.status_code == 200 and content.headers["cache-control"] == "no-store"
     assert json.loads(content.body) == {"shell": "powershell", "cwd": cwd, "command": long_command}
     assert fetch(wire).status_code == 404 and not state.queue_client.entries
+
+
+def _submit_streams(state, dispatch_row, *, body: bytes, streams: dict):
+    nonce = "n" * 32
+    state.history_store.rows[dispatch_row["dispatch_id"]]["nonce_sha256"] = (
+        hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+    )
+    payload = {
+        "dispatch_id": dispatch_row["dispatch_id"], "nonce": nonce,
+        "termination": "exited", "exit_code": 0,
+        "content_utf8": body.decode("utf-8"),
+        "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body),
+        **streams,
+    }
+    return call(routes.oracle_mesh_read_result, Request(payload, state, secret=SECRET))
+
+
+def _stream_fields(stdout: bytes, stderr: bytes) -> dict:
+    fields = {}
+    for name, raw in (("stdout", stdout), ("stderr", stderr)):
+        fields[name + "_b64"] = base64.b64encode(raw).decode("ascii")
+        fields[name + "_sha256"] = hashlib.sha256(raw).hexdigest()
+        fields[name + "_bytes"] = len(raw)
+    return fields
+
+
+def _dispatched_row(state):
+    _, created, _ = _dispatch(state)
+    return state.history_store.rows[created["dispatch"]["dispatch_id"]]
+
+
+def test_stream_store_failure_still_delivers_the_result(monkeypatch):
+    # #9124-10 follow-up: the raw streams are a bonus. A store that throws
+    # must never fail or park the command result itself.
+    setup_auth(monkeypatch)
+    state = _state()
+    row = _dispatched_row(state)
+    state.history_store.stream_store_error = RuntimeError("store down")
+    status, body, _ = _submit_streams(
+        state, row, body=STDOUT.encode("utf-8"),
+        streams=_stream_fields(STDOUT.encode("cp949"), b"err\r\n"))
+    assert status == 200, body
+    assert len(state.history_store.appended) == 1
+    assert STDOUT in state.history_store.appended[0]["content"]
+    assert state.history_store.streams == []
+
+
+def test_broken_stream_pair_is_dropped_and_the_result_is_delivered(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    row = _dispatched_row(state)
+    fields = _stream_fields(STDOUT.encode("cp949"), b"err\r\n")
+    fields["stderr_sha256"] = hashlib.sha256(b"other").hexdigest()
+    status, body, _ = _submit_streams(
+        state, row, body=STDOUT.encode("utf-8"), streams=fields)
+    assert status == 200, body
+    assert len(state.history_store.appended) == 1
+    assert state.history_store.appended[0]["status"] == "completed"
+    assert [call["stream"] for call in state.history_store.streams] == ["stdout"]
+
+
+def test_oversize_stream_without_b64_is_delivered_and_not_stored(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    row = _dispatched_row(state)
+    fields = {
+        "stdout_sha256": hashlib.sha256(b"x" * 10).hexdigest(),
+        "stdout_bytes": 6_000_001,
+        "stderr_b64": base64.b64encode(b"err\r\n").decode("ascii"),
+        "stderr_sha256": hashlib.sha256(b"err\r\n").hexdigest(),
+        "stderr_bytes": 5,
+    }
+    status, body, _ = _submit_streams(
+        state, row, body=STDOUT.encode("utf-8"), streams=fields)
+    assert status == 200, body
+    assert len(state.history_store.appended) == 1
+    assert [call["stream"] for call in state.history_store.streams] == ["stderr"]
+
+
+def test_foreign_stream_store_is_still_forbidden(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    row = _dispatched_row(state)
+    state.history_store.stream_store_error = HistoryForbidden("not owned")
+    status, body, _ = _submit_streams(
+        state, row, body=STDOUT.encode("utf-8"),
+        streams=_stream_fields(STDOUT.encode("cp949"), b"err\r\n"))
+    assert status == 403, body
+    assert state.history_store.appended == []

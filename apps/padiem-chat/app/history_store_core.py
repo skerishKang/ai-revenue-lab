@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 from typing import Any
 
@@ -20,8 +21,11 @@ from .history_errors import HistoryContextIncomplete, HistoryError
 from .history_ids import validate_conversation_id
 from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_MESSAGE_ID_RE, _oracle_mesh_original_max_bytes
 from .history_rows import _row_to_dict, _rows_from_result
+from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
 from .history_text import _bounded_text, _is_bounded_preview
 from .history_types import VerifiedDispatch, _VERIFIED_FOR
+
+_LOG = logging.getLogger(__name__)
 
 
 #: #9098: the run-scoped ids that the terminal, notice, session, step and answer
@@ -371,3 +375,21 @@ class StoreCore:
             else:
                 raise
         return _rows_from_result(result)
+
+    async def _stamp_assistant_sources(self, sources: object, message_id: Any, conversation_id: str, status: str | None = None) -> None:
+        """#9672: 들어간 메시지에 출처를 따로 찍는다. 칸이 없는 DB에서는 조용히
+        빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고 한 줄만 남긴다.
+        #9673: 상태(partial/failed)도 같은 자리에서 찍는다."""
+        if status in ("partial", "failed") and isinstance(message_id, str) and message_id:
+            try:
+                await self._run("UPDATE messages SET status=? WHERE id=? AND conversation_id=?", status, message_id, conversation_id)
+            except Exception:
+                pass
+        sources_json = dump_assistant_sources(sources)
+        if sources_json is None or not isinstance(message_id, str) or not message_id:
+            return
+        try:
+            await self._run("UPDATE messages SET sources=? WHERE id=? AND conversation_id=?", sources_json, message_id, conversation_id)
+        except Exception as exc:
+            if not sources_column_missing(exc):
+                _LOG.warning("assistant sources save skipped error_type=%s conversation=%s", type(exc).__name__, conversation_log_ref(conversation_id))

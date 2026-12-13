@@ -273,6 +273,8 @@ BASE_FILES = {
     "packages/padiem-ai-core/padiem_ai_core/tier_limits.py": "# tiers\n",
     "packages/padiem-ai-core/padiem_ai_core/pc_tool_limits.py": "# pc tiers\n",
     "packages/padiem-ai-core/padiem_ai_core/sensitive_redaction.py": "# redaction\n",
+    "packages/padiem-ai-core/padiem_ai_core/contracts.py": "# contracts\n",
+    "packages/padiem-ai-core/padiem_ai_core/web_runtime.py": "# web runtime\n",
     "packages/padiem-control-plane/padiem_control_plane/__init__.py": "# control\n",
     "packages/padiem-control-plane/padiem_control_plane/models_registry.py": "# registry\n",
     "apps/korean-ai-code-agent/src/kagent/__init__.py": "# kagent\n",

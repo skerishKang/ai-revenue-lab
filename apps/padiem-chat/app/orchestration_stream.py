@@ -279,6 +279,7 @@ async def ndjson_answer(
     timing: OrchestrationTiming,
     on_completed: Any,
     timeout_seconds: float | None = None,
+    on_incomplete: Any = None,
 ) -> AsyncIterator[bytes]:
     """엔진 NDJSON을 브라우저 NDJSON으로 옮긴다.
 
@@ -292,7 +293,17 @@ async def ndjson_answer(
     first_byte_seen = False
     answer_started = False
     result = None
+    parts: list[str] = []
     progress = ProgressFrameBuilder()
+
+    async def _incomplete(code: str, started: bool) -> None:
+        # #9673: 끝까지 못 받은 턴을 호출부가 저장한다(부분 답 또는 실패 턴).
+        if on_incomplete is None:
+            return
+        try:
+            await on_incomplete("".join(parts), code, started)
+        except Exception:
+            pass
     try:
         yield line({"type": "meta", "stream": True})
         stream = bridge.start_stream(**stream_kwargs)
@@ -320,6 +331,7 @@ async def ndjson_answer(
                             if started is not None:
                                 yield line(started)
                         text_seen = True
+                        parts.append(delta)
                         yield line({"type": "delta", "text": delta})
                     continue
                 progress_frame = progress.from_engine_record(record)
@@ -331,13 +343,16 @@ async def ndjson_answer(
                     result = record["result"]
                     break
         except asyncio.TimeoutError:
+            await _incomplete("upstream_timeout", text_seen)
             yield line({"type": "error", "code": "upstream_timeout"})
             return
         except B62OrchestrationError as exc:
             if exc.code in {"upstream_timeout", "timeout"}:
+                await _incomplete("upstream_timeout", text_seen)
                 yield line({"type": "error", "code": "upstream_timeout"})
                 return
             if text_seen:
+                await _incomplete(exc.code, True)
                 yield line({"type": "error", "code": exc.code})
                 return
             # A non-timeout Engine refusal before the first token keeps the
@@ -347,6 +362,7 @@ async def ndjson_answer(
             _LOG.info("orchestration_stream_fallback stage=start")
         except Exception:
             if text_seen:
+                await _incomplete("invalid_engine_stream", True)
                 yield line({"type": "error", "code": "invalid_engine_stream"})
                 return
             # 스트림을 못 받았다: 아래 완성 응답 경로로 대체한다.
@@ -384,6 +400,7 @@ async def ndjson_answer(
             return
         answer = getattr(result, "answer", None)
         if not isinstance(answer, str) or not answer:
+            await _incomplete("engine_execution_failed", text_seen)
             yield line({"type": "error", "code": "engine_execution_failed"})
             return
         if not text_seen:
@@ -394,17 +411,24 @@ async def ndjson_answer(
                 started = progress.frame("answer_started")
                 if started is not None:
                     yield line(started)
+            parts.append(answer)
             yield line({"type": "delta", "text": answer})
         timing.mark("engine")
         fields = await on_completed(result)
         timing.mark("save")
         yield line({"type": "done", "done": True, **dict(fields or {})})
+    except (asyncio.CancelledError, GeneratorExit):
+        await _incomplete("cancelled", text_seen)
+        raise
     except asyncio.TimeoutError:
+        await _incomplete("upstream_timeout", text_seen)
         yield line({"type": "error", "code": "upstream_timeout"})
     except B62OrchestrationError as exc:
+        await _incomplete(exc.code, text_seen)
         yield line({"type": "error", "code": exc.code})
     except Exception:
         # 원인 문자열·본문은 내보내지 않는다. 코드만 닫힌 어휘로 보낸다.
+        await _incomplete("engine_execution_failed", text_seen)
         yield line({"type": "error", "code": "engine_execution_failed"})
     finally:
         timing.emit()

@@ -639,6 +639,23 @@
     return response;
   }
 
+  // #9591 2단계: 끊긴 마지막 턴의 이어 쓰기 스트림. 서버가 저장된 일부 답의
+  // 끝을 이어 쓰기 자료로 보내므로 본문은 대화 지정뿐이다.
+  async function requestContinuation(payload, signal) {
+    const response = await fetch("/api/chat/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!response.ok || !contentType.startsWith("text/event-stream")) {
+      const data = await response.json().catch(() => null);
+      throw errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);
+    }
+    return response;
+  }
+
   async function requestStreaming(payload, signal) {
     // #9655 stage 2: declare card capability before both lanes split, so the
     // orchestration attempt and the direct-stream fallback carry it alike.
@@ -780,6 +797,7 @@
     requestCompleted,
     requestClawGeneral,
     requestStreaming,
+    requestContinuation,
     orchestrationReady,
     orchestrationStreamingEnabled,
     invalidateOrchestrationReady,
