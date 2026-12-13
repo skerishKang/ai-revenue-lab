@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import os
 import time
 from typing import Any
@@ -28,6 +29,8 @@ from .lovetree_assistant_runtime import (
     daily_limit_setting,
     lovetree_web_search,
 )
+
+logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 
 LOVETREE_ASSISTANT_PATH = "/v1/tasks/lovetree_assistant"
 LOVETREE_APP_ID_HEADER = "x-padiem-app-id"
@@ -207,6 +210,12 @@ async def lovetree_assistant(request: Request):
         parsed_body = await _read_json(request)
         body = validate_lovetree_input(parsed_body)
     except LovetreeRequestError as exc:
+        if isinstance(parsed_body, dict) and parsed_body.get("mode") in {
+                "tree_tidy", "tree_review"}:
+            # Field name and fixed reason code only; submitted values stay out.
+            logger.warning(
+                "lovetree_assistant_request_rejected mode=%s field=%s reason=%s",
+                parsed_body.get("mode"), exc.field or "", exc.reason or "")
         if isinstance(parsed_body, dict) and parsed_body.get("mode") == "find":
             return JSONResponse(
                 {"ok": False, "error": "find_invalid_request"},
