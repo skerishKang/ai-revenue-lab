@@ -48,7 +48,9 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
             return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body,
                                               stream_stdout=raw_stdout, stream_stderr=raw_stderr)
         code = obj.get("exit_code")
-        if isinstance(code, bool) or not isinstance(code, int): code = 0
+        if isinstance(code, bool) or not isinstance(code, int):
+            return OracleMeshExecutionOutcome(termination="no_exit_code", exit_code=None, body=body,
+                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
         return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body,
                                           stream_stdout=raw_stdout, stream_stderr=raw_stderr)
     err = obj.get("error_code") if isinstance(obj.get("error_code"), str) else "user_helper_refused"
