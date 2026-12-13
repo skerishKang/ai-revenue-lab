@@ -87,7 +87,7 @@ def _job(value: Any) -> dict[str, Any] | None:
     return job
 
 
-def _answer(outcome: Any) -> JSONResponse:
+def _answer(outcome: Any, *, cancel_opt_in: bool = False) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -100,6 +100,11 @@ def _answer(outcome: Any) -> JSONResponse:
         return _response({"ok": True, "job": None, "server_time": moment})
     job = _job(outcome.get("job")) if word == "taken" else None
     if job is not None:
+        if cancel_opt_in:
+            original = outcome["job"]
+            url, token = original.get("cancel_poll_url"), original.get("cancel_token")
+            if isinstance(url, str) and url and isinstance(token, str) and token:
+                job.update(cancel_poll_url=url, cancel_token=token)
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
 
@@ -122,9 +127,11 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     node = node_of_body(raw)
     if node is None:
         return _error(404, "not_found")
+    cancel_opt_in = request.headers.get("X-Padiem-Device-Cancel") == "1"
     try:
+        options = {"cancel_opt_in": True} if cancel_opt_in else {}
         outcome = await call("take_pc_helper_job", node=node,
-                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof)
+                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options)
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
-    return _answer(outcome)
+    return _answer(outcome, cancel_opt_in=cancel_opt_in)
