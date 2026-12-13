@@ -372,9 +372,10 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
     # tables), 0010(translate operational tables), 0011(scout reuse
     # cache), 0012(assistant feature column), 0013(assistant feature
     # widening for import_sort), 0014(tier column on the translate
-    # call table), and 0015(assistant feature widening for ask) all
+    # call table), 0015(assistant feature widening for ask), and
+    # 0016(assistant feature widening for find/tree_review) all
     # upgrade the old DB.
-    assert current.apply_migrations() == 13
+    assert current.apply_migrations() == 14
     assert current.apply_migrations() == 0
     columns = {row[1] for row in current.connect().execute("PRAGMA table_info(b14_model_call)")}
     assert {"pc_work_metrics_json", "pc_work_metrics_recorded_at"} <= columns

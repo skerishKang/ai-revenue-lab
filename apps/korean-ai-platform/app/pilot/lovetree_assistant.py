@@ -1365,11 +1365,13 @@ def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, A
     max_tags = tidy["limits"]["max_tags_per_moment"]
     max_chars = tidy["limits"]["tag_max_chars"]
     completed = True
+    dropped = 0
     proposals: list[dict[str, Any]] = []
     accepted: set[str] = set()
     for entry in supplied:
         if not isinstance(entry, dict):
             completed = False
+            dropped += 1
             continue
         if set(entry) - {"moment_id", "tags"}:
             completed = False
@@ -1378,24 +1380,32 @@ def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, A
                 or moment_id in accepted):
             # Unknown or repeated moment authority is discarded, never guessed.
             completed = False
+            dropped += 1
             continue
         supplied_tags = entry.get("tags")
         if not isinstance(supplied_tags, list):
             completed = False
+            dropped += 1
             continue
         cleaned_tags: list[str] = []
         for tag in supplied_tags:
             if (not isinstance(tag, str) or not tag.strip()
                     or len(tag.strip()) > max_chars or tag.strip() in cleaned_tags):
                 completed = False
+                dropped += 1
                 continue
             cleaned_tags.append(tag.strip())
         if len(cleaned_tags) > max_tags:
+            dropped += len(cleaned_tags) - max_tags
             cleaned_tags = cleaned_tags[:max_tags]
             completed = False
         if cleaned_tags:
             proposals.append({"moment_id": moment_id, "tags": cleaned_tags})
             accepted.add(moment_id)
+    if dropped:
+        logger.warning(
+            "lovetree_assistant_filtered mode=tree_tidy reason=filtered dropped=%d",
+            dropped)
     return {
         "status": "ok" if completed else "partial",
         "tag_proposals": proposals,
@@ -1556,7 +1566,8 @@ def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
         completed = False
     if dropped:
         logger.warning(
-            "lovetree_assistant_filtered mode=tree_review dropped=%d", dropped)
+            "lovetree_assistant_filtered mode=tree_review reason=filtered dropped=%d",
+            dropped)
     return {
         "status": "ok" if completed else "partial",
         "findings": findings,
