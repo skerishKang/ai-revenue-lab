@@ -208,9 +208,18 @@ def validate_find_input(value: dict[str, Any], locale: Any, tier: str) -> dict[s
     return result
 
 
-def _unavailable(reason: str) -> dict[str, Any]:
-    # Fixed reason codes only; search queries and provider errors stay out.
-    logger.warning("lovetree_assistant_unavailable mode=find reason=%s", reason)
+def _unavailable(reason: str, *, error_type: str | None = None,
+                 http_status: int | None = None) -> dict[str, Any]:
+    # Fixed reason codes, error type names and HTTP statuses only; search
+    # queries, provider messages and credentials stay out.
+    if error_type is not None:
+        logger.warning(
+            "lovetree_assistant_unavailable mode=find reason=%s "
+            "error_type=%s http_status=%s",
+            reason, error_type,
+            http_status if http_status is not None else "none")
+    else:
+        logger.warning("lovetree_assistant_unavailable mode=find reason=%s", reason)
     return {"status": "unavailable", "results": [], "queries_used": [], "partial": False}
 
 
@@ -379,6 +388,8 @@ async def run_find(
     candidates: dict[str, dict[str, Any]] = {}
     queries_used: list[str] = []
     search_ok = 0
+    search_error_type: str | None = None
+    search_http_status: int | None = None
     for query in queries:
         if remaining() <= 0:
             partial = True
@@ -392,7 +403,12 @@ async def run_find(
         except (asyncio.TimeoutError, TimeoutError):
             partial = True
             break
-        except Exception:
+        except Exception as exc:
+            # Only the safe type name and HTTP status survive for the
+            # search_failed record below; the message never does.
+            from .scout_draft_runtime import _error_fields
+
+            search_error_type, _, _, search_http_status = _error_fields(exc)
             continue
         search_ok += 1
         for item in items or []:
@@ -404,7 +420,9 @@ async def run_find(
         if partial:
             return {"status": "partial", "results": [],
                     "queries_used": queries_used, "partial": True}
-        return _unavailable("search_failed")
+        return _unavailable(
+            "search_failed", error_type=search_error_type,
+            http_status=search_http_status)
     if not candidates:
         return {"status": "ok", "results": [], "queries_used": queries_used,
                 "partial": partial}

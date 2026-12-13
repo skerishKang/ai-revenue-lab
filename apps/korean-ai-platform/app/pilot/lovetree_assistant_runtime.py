@@ -58,6 +58,9 @@ LOVETREE_PAYMENT_SKIP_SECONDS = 300.0  # tier-limit-keep: 3 payment-required ran
 # The ask contract promises 3-6 sentence texts; a completion carrying only
 # the JSON envelope (about 7 tokens in operations) cannot hold one.
 LOVETREE_MIN_ANSWER_CHARS = 10  # tier-limit-keep: 3 envelope-only answer floor
+# Compact empty envelopes are 20 chars (tree_tidy) and 31 chars (tree_review);
+# the smallest answer carrying one real proposal is longer than this bound.
+LOVETREE_JSON_EMPTY_ENVELOPE_CHARS = 40  # tier-limit-keep: 3 empty JSON envelope length bound
 
 
 LOVETREE_WEB_PROVIDER_ENV = "PADIEM_LOVETREE_WEB_PROVIDER"
@@ -230,6 +233,38 @@ def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
     return False
 
 
+def _json_empty_envelope(parsed: Any, user: str, candidate: str) -> bool:
+    """True when a JSON lane returned only its empty envelope for real work.
+
+    The tidy/review analogue of the ask lane's envelope-only short answer:
+    the candidate is nothing but the empty proposal envelope while the
+    rendered request still carries moments to propose on. The next rank
+    may do better; the walk keeps this candidate as its fallback.
+    """
+    if not isinstance(parsed, dict):
+        return False
+    if len(candidate.strip()) > LOVETREE_JSON_EMPTY_ENVELOPE_CHARS:
+        return False
+    try:
+        payload = json.loads(user)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    mode = payload.get("mode")
+    if mode == "tree_tidy":
+        proposals = parsed.get("tag_proposals")
+        body = payload.get("tidy")
+    elif mode == "tree_review":
+        proposals = parsed.get("proposals")
+        body = payload.get("review")
+    else:
+        return False
+    moments = body.get("moments") if isinstance(body, dict) else None
+    return (isinstance(proposals, list) and not proposals
+            and isinstance(moments, list) and bool(moments))
+
+
 class FormalFreeLovetreeClient:
     """Walk the registry free roster once, in order, without model identities."""
 
@@ -322,6 +357,9 @@ class FormalFreeLovetreeClient:
             "capture", "tree_tidy", "tree_review", "intro", "import_sort", "ask", "find",
         }:
             mode_label = payload_mode
+        # First empty-envelope candidate, kept so a walk where every rank
+        # answers empty still returns that answer instead of unavailable.
+        empty_fallback: tuple[int, str] | None = None
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
@@ -382,6 +420,15 @@ class FormalFreeLovetreeClient:
                                 # A finished-but-trivial reply is an envelope,
                                 # not an answer; the next rank may do better.
                                 outcome = "too_short"
+                            elif (
+                                self.lane == "json"
+                                and _json_empty_envelope(parsed, user, candidate)
+                            ):
+                                # Envelope-only JSON answer for a request that
+                                # carries moments; try the next rank first.
+                                outcome = "too_short"
+                                if empty_fallback is None:
+                                    empty_fallback = (rank, candidate)
                             else:
                                 outcome = "success"
                                 text = candidate
@@ -434,6 +481,13 @@ class FormalFreeLovetreeClient:
             if outcome == "success":
                 self.last_rank = rank
                 return RankedAssistantText(text, rank=rank, attempts=attempts)
+        if empty_fallback is not None:
+            # Every rank answered with the empty envelope; return that
+            # answer as before instead of collapsing to unavailable.
+            fallback_rank, fallback_text = empty_fallback
+            self.last_rank = fallback_rank
+            return RankedAssistantText(
+                fallback_text, rank=fallback_rank, attempts=attempts)
         raise LovetreeModelUnavailable()
 
     async def _stream_rank(self, call, current, primary, messages,
