@@ -166,6 +166,10 @@ class JobsDoor:
         code = (payload.get("error") or {}).get("code") if type(payload.get("error")) is dict else None
         if code == "helper_report_out_of_order" and next_seq is not None:
             return "out_of_order", next_seq, None
+        if code == "helper_report_stale_attempt":
+            # #9124-11: the job belongs to a newer attempt now. End this run's
+            # reporting instead of resending old pieces over its output.
+            return "stale_attempt", next_seq, None
         return "stop", None, None
 
 
@@ -215,9 +219,15 @@ class JobRun:
         self._sizes = {"stdout": 0, "stderr": 0}
         self._digests = {"stdout": hashlib.sha256(), "stderr": hashlib.sha256()}
         self._finished = False
+        # #9124-11: name this attempt on every report, so the inbox can tell
+        # a restarted helper's pieces from a resend of this attempt's.
+        attempt = job.get("attempt")
+        self._attempt = attempt if type(attempt) is int and attempt >= 1 else None
 
     # -- the sink the runner writes frames to -----------------------------------------
     def _push(self, report: dict) -> None:
+        if self._attempt is not None:
+            report = {**report, "attempt": self._attempt}
         with self._ready:
             self._queue.append(json.dumps(report, separators=(",", ":")).encode("utf-8"))
             self._ready.notify_all()
@@ -292,7 +302,10 @@ class JobRun:
                 body = self._next_body()
                 if body is None:
                     # Nothing new to say this third of a lease: say it is still running.
-                    body = json.dumps({"kind": "running"}, separators=(",", ":")).encode("utf-8")
+                    report = {"kind": "running"}
+                    if self._attempt is not None:
+                        report["attempt"] = self._attempt
+                    body = json.dumps(report, separators=(",", ":")).encode("utf-8")
                 self._bodies.append(body)
                 seq = len(self._bodies)
                 if json.loads(body)["kind"] == "final":
