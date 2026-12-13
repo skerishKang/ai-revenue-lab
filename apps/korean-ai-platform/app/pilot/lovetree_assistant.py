@@ -1556,12 +1556,19 @@ class LovetreeAssistantModel:
                 self.last_attempts = list(getattr(rank_source, "last_attempts", []))
         candidate = extract_first_json_object(text)
         if candidate is None:
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=no_json_object", mode)
             return unavailable()
         try:
             raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=bad_json", mode)
             return unavailable()
         answer = validator(raw, request)
+        if answer.get("status") == "unavailable":
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=bad_shape", mode)
         # Keep execution evidence on this invocation's result. The model facade
         # is a singleton, so reading its mutable last_rank later would race.
         answer["_rank"] = self.last_rank
@@ -1619,7 +1626,11 @@ class LovetreeAssistantService:
                     )
                 except Exception:
                     # Quota storage failures must fail closed before provider spend.
-                    logger.warning("lovetree_assistant_usage_unavailable")
+                    logger.warning(
+                        "lovetree_assistant_usage_unavailable mode=%s "
+                        "reason=quota_storage_unavailable",
+                        mode,
+                    )
                     answer = unavailable_answer()
                 else:
                     if not allowed:
@@ -1627,12 +1638,35 @@ class LovetreeAssistantService:
                     else:
                         try:
                             answer = await self.model.generate(request)
+                        except LovetreeModelUnavailable:
+                            logger.warning(
+                                "lovetree_assistant_unavailable mode=%s "
+                                "reason=model_unavailable",
+                                mode,
+                            )
+                            answer = unavailable_answer()
                         except Exception:
+                            logger.warning(
+                                "lovetree_assistant_unavailable mode=%s "
+                                "reason=model_error",
+                                mode,
+                            )
                             answer = unavailable_answer()
             else:
                 try:
                     answer = await self.model.generate(request)
+                except LovetreeModelUnavailable:
+                    logger.warning(
+                        "lovetree_assistant_unavailable mode=%s "
+                        "reason=model_unavailable",
+                        mode,
+                    )
+                    answer = unavailable_answer()
                 except Exception:
+                    logger.warning(
+                        "lovetree_assistant_unavailable mode=%s reason=model_error",
+                        mode,
+                    )
                     answer = unavailable_answer()
             status = answer["status"]
             if status in {"ok", "partial"}:

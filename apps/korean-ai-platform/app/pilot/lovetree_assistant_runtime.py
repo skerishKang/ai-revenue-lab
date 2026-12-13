@@ -82,7 +82,19 @@ def lovetree_web_search():
         timeout = float(raw_timeout)
     except (TypeError, ValueError):
         return None
-    from padiem_ai_core.web_runtime import WebRuntimeConfig, create_web_provider
+    try:
+        from padiem_ai_core.web_runtime import WebRuntimeConfig, create_web_provider
+    except Exception as exc:
+        # A staged B14 copy predating web_runtime must only disable the find
+        # lane. _service builds this callable for every mode, so letting the
+        # import escape would fail capture/tidy/intro/ask too. Log the error
+        # type only; never the provider configuration values.
+        logger.warning(
+            "lovetree_web_search_unavailable reason=web_runtime_import_failed "
+            "error_type=%s",
+            type(exc).__name__,
+        )
+        return None
 
     try:
         config = WebRuntimeConfig(
@@ -94,6 +106,9 @@ def lovetree_web_search():
         )
         provider = create_web_provider(config)
     except (TypeError, ValueError):
+        logger.warning(
+            "lovetree_web_search_unavailable reason=web_provider_config_invalid"
+        )
         return None
     if type(provider).__name__ == "OffWebProvider":
         return None
@@ -293,6 +308,17 @@ class FormalFreeLovetreeClient:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
+        # Log label only: the caller mode whitelisted from the rendered
+        # payload, never any payload content.
+        mode_label = self.lane
+        try:
+            payload_mode = json.loads(user).get("mode")
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            payload_mode = None
+        if payload_mode in {
+            "capture", "tree_tidy", "intro", "import_sort", "ask", "find",
+        }:
+            mode_label = payload_mode
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
@@ -311,8 +337,8 @@ class FormalFreeLovetreeClient:
                         "lovetree_assistant_attempt rank=%d outcome=skipped_payment "
                         "first_token_ms=none elapsed_ms=0 error_type=none "
                         "error_code=none http_status=402 finish_reason=none "
-                        "completion_tokens=none",
-                        rank,
+                        "completion_tokens=none mode=%s",
+                        rank, mode_label,
                     )
                     continue
                 del self._payment_skip_until[model_key]
@@ -391,7 +417,8 @@ class FormalFreeLovetreeClient:
                 )
             logger.warning(
                 "lovetree_assistant_attempt rank=%d outcome=%s first_token_ms=%s elapsed_ms=%d "
-                "error_type=%s error_code=%s http_status=%s finish_reason=%s completion_tokens=%s",
+                "error_type=%s error_code=%s http_status=%s finish_reason=%s completion_tokens=%s "
+                "mode=%s",
                 rank, outcome, first_token, elapsed_value,
                 error_type or "none", error_code or "none",
                 http_status if http_status is not None else "none",
@@ -399,6 +426,7 @@ class FormalFreeLovetreeClient:
                 completion_tokens
                 if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)
                 else "none",
+                mode_label,
             )
             if outcome == "success":
                 self.last_rank = rank
