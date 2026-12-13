@@ -688,7 +688,8 @@ def test_lost_session_input_reply_is_recovered_with_one_queue_delivery(receipt_s
     asyncio.run(scenario())
 
 
-def test_large_command_original_is_exported_once_without_loading_its_r2_body(receipt_system, tmp_path, monkeypatch):
+@pytest.mark.parametrize("delay_receipts", [False, True])
+def test_large_command_original_is_exported_once_without_loading_its_r2_body(receipt_system, tmp_path, monkeypatch, delay_receipts):
     from app.oracle_mesh_engine_output import _engine_pc_result_body
     from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
     from padiem_ai_core.pc_output_cursor import iter_verified_output
@@ -715,6 +716,11 @@ def test_large_command_original_is_exported_once_without_loading_its_r2_body(rec
         history = system.chat.state.history_store
         bucket = system.history.full_context_bucket
         queue_store = system.queue.state.history_store
+        pending_receipts = []
+        output_store = system.queue.state.pc_output_store
+        schedule_receipts = output_store._schedule_finish_receipts
+        if delay_receipts:
+            monkeypatch.setattr(output_store, "_schedule_finish_receipts", lambda *args: pending_receipts.append(args))
         store = system.chat.state.mcp_gateway_store
         token = (await store.issue_token(user_id=OWNER, device_id=DEVICE, name="Large output fixture"))["token"]
         async with (
@@ -768,5 +774,10 @@ def test_large_command_original_is_exported_once_without_loading_its_r2_body(rec
                 mode="job_output", limits=ADMIN_LIMITS,
             )
             assert error is None and replay["output_ref"] == ref
+            if delay_receipts:
+                assert pending_receipts
+                for args in pending_receipts:
+                    schedule_receipts(*args)
+                await asyncio.gather(*tuple(output_store._receipt_tasks))
 
     asyncio.run(scenario())
