@@ -192,7 +192,9 @@ def test_metrics_page_themes_widths_and_mobile_card():
                     assert "7일 AI 성공" in summary_text
 
                     last_row = page.locator("#metricsBody tr[data-day]").last
-                    assert _day(0) in last_row.inner_text()
+                    # 보이는 날짜는 MM-DD(#9882), 전체 날짜는 행 값에 남는다.
+                    assert _day(0)[5:] in last_row.inner_text()
+                    assert last_row.evaluate("e => e.dataset.day") == _day(0)
                     first_row_text = page.locator("#metricsBody tr[data-day]").first.inner_text()
                     assert "기록 없음" in first_row_text
 

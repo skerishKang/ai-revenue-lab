@@ -47,13 +47,15 @@
     const cells = [...row.cells];
     if (!heads.length || cells.length !== heads.length) return;
     ensureSheet();
-    titleEl.textContent = cells[0] ? cells[0].textContent.trim() : "";
+    // 행이 전체 날짜를 따로 들고 있으면(예: 지표 표) 카드에도 그 값을 쓴다.
+    const firstText = row.dataset.day || (cells[0] ? cells[0].textContent.trim() : "");
+    titleEl.textContent = firstText;
     const parts = [];
     cells.forEach((cell, index) => {
       const dt = document.createElement("dt");
       dt.textContent = heads[index];
       const dd = document.createElement("dd");
-      dd.textContent = cell.textContent.trim();
+      dd.textContent = index === 0 && row.dataset.day ? row.dataset.day : cell.textContent.trim();
       parts.push(dt, dd);
     });
     listEl.replaceChildren(...parts);
