@@ -101,12 +101,20 @@ def test_record_failure_does_not_mask_answer_or_repeat_irreversible_p01_run():
 
 
 def test_incomplete_or_approval_required_is_never_recorded_as_completed():
-    for status, expected in (("waiting_approval", 409), ("failed", 502)):
+    for status, expected in (("waiting_approval", 409), ("failed", 200)):
         store = OwnerStore()
         adapter = base._make_adapter(outcome=base._make_outcome(status=status, answer=None))
         with owner_client(store, adapter) as client:
             response = client.post(base.GENERAL_ROUTE_PATH, json=base._payload())
         assert response.status_code == expected
+        error = response.json()["error"]
+        if status == "failed":
+            # HTTP 200 here is the retryable application error, not a success.
+            assert response.json()["ok"] is False
+            assert error["code"] == "engine_execution_failed"
+            assert error["retryable"] is True
+        else:
+            assert error["code"] == "claw_general_approval_required"
         adapter.execute.assert_awaited_once()
         assert store.calls == []
 

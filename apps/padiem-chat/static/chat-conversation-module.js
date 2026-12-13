@@ -783,6 +783,13 @@
       hint: deps.uiT("claw-general-check-runs"),
     });
   }
+  function clawRetryableEngineFailure() {
+    return Object.freeze({
+      message: deps.uiT("claw-error-generic"),
+      retryable: true,
+    });
+  }
+  clawGeneralFailure.retryableEngineFailure = clawRetryableEngineFailure;
   function buildRetryBox(message, article, retryMessages, retrySkill, retryAttachment, retryContext, clawGeneralRequest = false, actionLabel = deps.uiT("retry"), clawFailure = null, buttonOnly = false) {
     const box = document.createElement("div");
     box.className = "error-box";

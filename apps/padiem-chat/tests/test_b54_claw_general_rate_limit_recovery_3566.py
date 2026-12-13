@@ -106,7 +106,7 @@ async function run() {
     headers:{get:()=> "application/json"},
     json: async () => ({error:{code,detail,message:"untrusted provider payload"}}),
   });
-  response = parse(502, "engine_execution_failed", "engine_provider_rate_limited");
+  response = parse(200, "engine_execution_failed", "engine_provider_rate_limited");
   try {
     await win.PadiemChatTransport.requestClawGeneral({model_id:"fixture/selected"}, null);
     throw Error("expected rate-limit rejection");

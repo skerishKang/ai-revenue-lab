@@ -134,6 +134,18 @@ def refusal_code_from_body(body: bytes | bytearray) -> str | None:
     return None
 
 
+def _retryable_application_error(body: bytes) -> bool:
+    """Recognize only the explicit application-level retryable error envelope."""
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict) or payload.get("ok") is not False:
+        return False
+    error = payload.get("error")
+    return isinstance(error, dict) and error.get("retryable") is True
+
+
 def classify_outcome(status_code: int) -> str:
     """Collapse a status code into the three outcomes an alert rule needs."""
     if status_code < 400:
@@ -207,6 +219,7 @@ def build_request_event(
     occurred_at: datetime | None = None,
     error_code: str | None = None,
     timings_ms: dict[str, float] | None = None,
+    application_server_error: bool = False,
 ) -> dict[str, object]:
     """Build the single bounded event emitted per request."""
     moment = occurred_at or datetime.now(timezone.utc)
@@ -221,13 +234,13 @@ def build_request_event(
         "product": classify_product(route),
         "status": status,
         "duration_ms": duration_ms,
-        "outcome": classify_outcome(status),
+        "outcome": OUTCOME_SERVER_ERROR if application_server_error else classify_outcome(status),
     }
     if timings_ms is not None:
         event['timings_ms'] = _journal_timings(timings_ms)
     # Only a refused request carries the code, and only when it is the bounded
     # identifier shape. A successful request never gains an empty field.
-    if status >= 400 and isinstance(error_code, str) and _REFUSAL_CODE_RE.fullmatch(error_code):
+    if (status >= 400 or application_server_error) and isinstance(error_code, str) and _REFUSAL_CODE_RE.fullmatch(error_code):
         event["error_code"] = error_code
     return event
 
@@ -481,7 +494,7 @@ class RequestTelemetryMiddleware:
                 chunk = message.get("body")
                 current = status_holder.get("status", 0)
                 if (
-                    isinstance(current, int) and current >= 400
+                    isinstance(current, int) and (current == 200 or current >= 400)
                     and isinstance(chunk, (bytes, bytearray))
                     and refusal_bytes < _REFUSAL_BODY_MAX_BYTES
                 ):
@@ -508,6 +521,13 @@ class RequestTelemetryMiddleware:
                 # GRAFANA_NONBLOCKING_EVENT_EXPORT_261016:
                 # export only bounded HTTP/stage data on AI routes, never static
                 # traffic, queries, headers, request body or raw exceptions.
+                response_body = b"".join(refusal_body) if refusal_body and not refusal_overflow else b""
+                error_code = refusal_code_from_body(response_body) if response_body else None
+                application_server_error = (
+                    status == 200
+                    and error_code == "engine_execution_failed"
+                    and _retryable_application_error(response_body)
+                )
                 http_event = build_request_event(
                     request_id=request_id,
                     request_id_source=request_id_source,
@@ -517,10 +537,8 @@ class RequestTelemetryMiddleware:
                     status=status,
                     duration_ms=elapsed_ms,
                     timings_ms=request_timing.snapshot(),
-                    error_code=(
-                        refusal_code_from_body(b"".join(refusal_body))
-                        if refusal_body and not refusal_overflow else None
-                    ),
+                    error_code=error_code,
+                    application_server_error=application_server_error,
                 )
                 self.emitter(http_event)
                 if self.exporter is not None and (

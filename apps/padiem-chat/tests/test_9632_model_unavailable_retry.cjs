@@ -66,7 +66,9 @@ function makeHarness({ streamImpl, tierInitial = "free" }) {
     recoverStoredPcResult: async () => false,
     renderCancelled: () => {},
     renderError: () => { renderErrorCalls += 1; },
-    clawGeneralFailure: () => null,
+    clawGeneralFailure: Object.assign(() => null, {
+      retryableEngineFailure: () => Object.freeze({ message: null, hint: null, retryable: true }),
+    }),
     lifecycleForError: () => null,
     setNote: (message, kind) => notes.push([message, kind]),
   };

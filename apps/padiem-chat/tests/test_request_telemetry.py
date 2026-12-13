@@ -250,6 +250,41 @@ async def test_middleware_retains_only_error_code_and_passes_body_unchanged():
     assert "private" not in json.dumps(events[-1])
 
 
+async def test_http_200_retryable_engine_error_keeps_server_error_telemetry():
+    body_chunks = [
+        b'{"ok":false,"error":{"code":"engine_execution_failed",',
+        b'"message":"private","detail":"private_detail","retryable":true}}',
+    ]
+    outgoing: list[dict] = []
+    events: list[dict] = []
+
+    async def _app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        for index, chunk in enumerate(body_chunks):
+            await send({"type": "http.response.body", "body": chunk, "more_body": index < len(body_chunks) - 1})
+
+    async def _receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _send(message):
+        outgoing.append(message)
+
+    middleware = RequestTelemetryMiddleware(_app, emitter=events.append)
+    await middleware(
+        {"type": "http", "method": "POST", "path": "/api/claw/general", "headers": [], "query_string": b""},
+        _receive,
+        _send,
+    )
+
+    assert b"".join(message.get("body", b"") for message in outgoing) == b"".join(body_chunks)
+    event = events[-1]
+    assert event["status"] == 200
+    assert event["outcome"] == OUTCOME_SERVER_ERROR
+    assert event["error_code"] == "engine_execution_failed"
+    assert "private" not in json.dumps(event)
+    assert "private_detail" not in json.dumps(event)
+
+
 @pytest.mark.parametrize(
     "status, body",
     [

@@ -52,6 +52,32 @@ test('an API call keeps the JSON contract it parses', async () => {
   assert.equal((await response.json()).error.code, 'upstream_timeout');
 });
 
+test('an application retryable JSON error passes through before any edge error page', async () => {
+  const body = JSON.stringify({
+    ok: false,
+    error: {
+      code: "engine_execution_failed",
+      message: "잠시 뒤 다시 시도해 주세요.",
+      retryable: true,
+    },
+  });
+  const handle = createFront({
+    sign,
+    fetchImpl: async () => new Response(body, {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    }),
+  });
+  const response = await handle(new Request("https://chat.padiem.net/api/claw/general", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "text/event-stream" },
+    body: "{}",
+  }), env);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /application\/json/);
+  assert.equal(await response.text(), body);
+});
+
 test('a request that names no Accept keeps today behaviour exactly', async () => {
   const handle = createFront({ sign, fetchImpl: slow() });
   const response = await handle(new Request('https://chat.padiem.net/api/conversations'),

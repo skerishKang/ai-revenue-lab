@@ -356,7 +356,9 @@ assert.equal(nodesById.clawApprovedDisclosure.open, false, "clawApprovedDisclosu
     renderStreamError: () => {},
     revealErrorState: () => {},
     lifecycleForError: () => "failed",
-    clawGeneralFailure: () => ({ message: "err", hint: "hint" }),
+    clawGeneralFailure: Object.assign(() => ({ message: "err", hint: "hint" }), {
+      retryableEngineFailure: () => Object.freeze({ message: "err", hint: "retry", retryable: true }),
+    }),
     handleCustomRequestFailure: () => {},
     openAuthDialog: () => {},
     projectById: () => null,

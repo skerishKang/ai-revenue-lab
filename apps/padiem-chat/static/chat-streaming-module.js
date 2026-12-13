@@ -518,9 +518,11 @@
             deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
             window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
           }
-          const clawFailure = clawGeneralRequest
-            ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
-            : null;
+          // Retryability modifies only the closed Engine failure category.
+          const clawFailure = clawGeneralRequest && data && data.error
+              && data.error.code === "engine_execution_failed" && data.error.retryable === true
+            ? deps.clawGeneralFailure.retryableEngineFailure()
+            : clawGeneralRequest ? deps.clawGeneralFailure(data && data.error ? data.error.code : "") : null;
           const message = clawGeneralRequest
             ? clawFailure.message
             : deps.chatTransport.streamErrorMessage(data);
@@ -623,7 +625,9 @@
       if (contextSnapshot?.pcRunId && !terminalError) throw error;
       if (paragraph) {
         if (clawGeneralRequest) {
-          const clawFailure = deps.clawGeneralFailure(error && error.code);
+          const clawFailure = error && error.code === "engine_execution_failed" && error.retryable === true
+            ? deps.clawGeneralFailure.retryableEngineFailure()
+            : deps.clawGeneralFailure(error && error.code);
           deps.renderStreamError(article, clawFailure.message,
             outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure, "", true);
         } else {
@@ -870,7 +874,9 @@
           if (recoveryError && recoveryError.name === "AbortError") return false;
         }
       }
-      const clawFailure = clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
+      const clawFailure = clawGeneralRequest && error && error.code === "engine_execution_failed" && error.retryable === true
+        ? deps.clawGeneralFailure.retryableEngineFailure()
+        : clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
       deps.renderError(
         article,
         clawGeneralRequest && error?.clawFailureDetail === "engine_provider_rate_limited"

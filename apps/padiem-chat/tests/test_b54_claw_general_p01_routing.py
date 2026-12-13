@@ -30,6 +30,8 @@ from _support.claw_general_routing import (
     _payload,
     _settings,
 )
+from kagent.p01_adapter import P01AdapterError, P01DispatchClass
+
 from _support.claw_routing_sources import (
     app_factory_source,
     app_js_source,
@@ -192,8 +194,34 @@ def test_claw_general_incomplete_result_fails_closed() -> None:
     adapter = _make_adapter(outcome=_make_outcome(status="failed", answer=None))
     with _client(adapter) as client:
         resp = client.post(GENERAL_ROUTE_PATH, json=_payload())
-    assert resp.status_code == 502
-    assert resp.json()["error"]["code"] == "engine_execution_failed"
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "engine_execution_failed"
+    assert body["error"]["retryable"] is True
+
+
+def test_claw_general_retryable_error_then_manual_retry_answers(caplog) -> None:
+    adapter = _make_adapter()
+    adapter.execute = AsyncMock(side_effect=[
+        P01AdapterError(
+            "p01_execution_failed",
+            "safe failure",
+            dispatch_class=P01DispatchClass.UNKNOWN,
+        ),
+        _make_outcome(),
+    ])
+    with _client(adapter) as client:
+        failed = client.post(GENERAL_ROUTE_PATH, json=_payload())
+        retried = client.post(GENERAL_ROUTE_PATH, json=_payload())
+    assert failed.status_code == 200
+    assert failed.json()["error"]["retryable"] is True
+    assert "code=p01_execution_failed" in caplog.text
+    assert "\"code\"" not in caplog.text
+    assert retried.status_code == 200
+    assert retried.headers["content-type"].startswith("text/event-stream")
+    assert "event: delta" in retried.text
+    assert "event: done" in retried.text
 
 
 # ── source contract: no direct-B14 fallback, boundaries intact ───────────────
@@ -363,9 +391,10 @@ def test_claw_general_error_response_carries_bounded_detail_and_run_ref() -> Non
             json=_payload(),
             headers={"X-Padiem-Claw-Evidence": "one-shot"},
         )
-    assert resp.status_code == 502
+    assert resp.status_code == 200
     body = resp.json()
     assert body["error"]["detail"] == "engine_provider_server_error"
+    assert body["error"]["retryable"] is True
     # The outcome never materialized on this path: only the route-minted run
     # id is available as the correlation ref.
     assert resp.headers["x-padiem-claw-run-id"].startswith("run_")

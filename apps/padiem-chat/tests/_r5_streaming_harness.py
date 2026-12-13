@@ -682,7 +682,9 @@ const live = {
   },
   revealErrorState: () => {},
   lifecycleForError: () => "failed",
-  clawGeneralFailure: (code) => ({ message: `claw:${code}`, hint: "hint" }),
+  clawGeneralFailure: Object.assign((code) => ({ message: `claw:${code}`, hint: "hint" }), {
+    retryableEngineFailure: () => Object.freeze({ message: "claw:retryable", hint: "retry", retryable: true }),
+  }),
   handleCustomRequestFailure: () => {},
   openAuthDialog: () => {},
   projectById: () => null,
