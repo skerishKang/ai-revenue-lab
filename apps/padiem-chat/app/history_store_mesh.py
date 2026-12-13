@@ -970,8 +970,8 @@ class MeshDispatchStore(StoreCore):
         return payload, pinned_sha
 
     async def store_oracle_mesh_stream_bytes(self, **fields):
-        return await store_mesh_stream(self, **fields)
+        return await store_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
     async def read_oracle_mesh_stream_bytes(self, **fields):
-        return await read_mesh_stream(self, **fields)
+        return await read_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
     async def get_oracle_mesh_dispatch_for_owner(self, **fields):
-        return await oracle_mesh_dispatch_for_owner(self, **fields)
+        return await oracle_mesh_dispatch_for_owner(self._first, **fields)
