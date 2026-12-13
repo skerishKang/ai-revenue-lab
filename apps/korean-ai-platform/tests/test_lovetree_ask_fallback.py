@@ -243,7 +243,8 @@ def test_json_response_server_timing_header(monkeypatch):
     assert re.search(r"first-token;dur=\d+", header)
     assert re.search(r"total;dur=\d+", header)
     assert 'rank;desc="1"' in header
-    assert set(res.json()) == {"text", "status", "rank", "elapsed_ms", "proposals"}
+    assert set(res.json()) == {"text", "status", "rank", "elapsed_ms", "proposals", "next_action"}
+    assert res.json()["next_action"] is None
     # 모델·공급자 이름은 머리에 없다.
     assert "free-primary-placeholder" not in header
     assert "fake-provider" not in header
@@ -261,6 +262,7 @@ def test_sse_response_header_and_complete_shape(monkeypatch):
         if frame.startswith("event: complete"):
             complete = json.loads(frame.split("data: ", 1)[1])
     assert complete is not None
-    assert set(complete) == {"status", "rank", "elapsed_ms", "proposals"}
+    assert set(complete) == {"status", "rank", "elapsed_ms", "proposals", "next_action"}
+    assert complete["next_action"] is None
     assert complete["rank"] == 1
     assert "fake-provider" not in json.dumps(complete)
