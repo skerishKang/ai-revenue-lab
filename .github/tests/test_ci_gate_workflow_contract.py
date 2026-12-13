@@ -83,6 +83,8 @@ class WorkflowEvidenceTest(unittest.TestCase):
                 jobs = workflow["jobs"]
                 step = next(s for s in jobs[plan_id]["steps"] if s.get("name") == step_name)
                 text = step["env"]["CI_GATE_CHECKS_JSON"]
+                self.assertNotIn("github.event.pull_request.labels", text)
+                self.assertNotRegex(text, r"(?i)move[-_]only")
                 records = re.findall(r'"check_id"\s*:\s*"([^"]+)"\s*,\s*"selected"\s*:\s*\$\{\{(.*?)\}\}', text)
                 self.assertEqual({name for name, _ in records}, set(jobs) - {plan_id})
                 self.assertEqual(len(records), len(jobs) - 1)
@@ -99,7 +101,10 @@ class WorkflowEvidenceTest(unittest.TestCase):
                         self.assertTrue(actual.startswith("toJSON(") and actual.endswith(")"), job_id)
                         actual = actual[7:-1]
                     else:
-                        expected = expected.replace("needs.plan.outputs.", "steps.classify.outputs.")
+                        label_guard = ("(github.event_name != 'pull_request' || "
+                                       "!contains(github.event.pull_request.labels.*.name, 'move-only')) && ")
+                        self.assertTrue(expected.startswith(label_guard), job_id)
+                        expected = expected[len(label_guard):].replace("needs.plan.outputs.", "steps.classify.outputs.")
                     self.assertEqual(normalize(actual), normalize(expected), job_id)
 
     def test_plan_steps_are_only_additions_and_nonblocking(self):

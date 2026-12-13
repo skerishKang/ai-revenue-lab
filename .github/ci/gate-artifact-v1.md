@@ -32,6 +32,11 @@ job, or one that is still running or lacks a conclusive result, cannot be
 inferred to have succeeded. An unselected check is not evidence of a successful
 execution. The record is workflow-produced evidence, not a signed attestation.
 
+Browser QA plans record path classification only. The observer reads the
+current PR labels for the same head and applies `move-only` to the five QA
+groups before comparing them with the observed jobs. An unavailable label
+lookup or a conflict with the jobs API leaves the evidence incomplete.
+
 Plan record and upload steps are non-blocking. A plan job that never starts,
 a lost or cancelled runner, or an upload failure may leave no plan artifact.
 If no v1 artifacts exist for the run, the legacy job-result observation remains

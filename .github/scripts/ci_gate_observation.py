@@ -11,9 +11,10 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+BROWSER_QA_WORKFLOW = "b62-browser-qa-unified.yml"
 WORKFLOWS = (
     "b62-padiem-chat-ci.yml",
-    "b62-browser-qa-unified.yml",
+    BROWSER_QA_WORKFLOW,
     "padiem-ai-engine-ci.yml",
     "validate-b54-kagent.yml",
 )
@@ -27,7 +28,7 @@ EXPECTED_JOBS = {
         "b62-worker-suite", "b14-multimodal-test", "engine-full-regression",
         "b14-full-regression", "grade-live-smoke",
     }),
-    "b62-browser-qa-unified.yml": frozenset({
+    BROWSER_QA_WORKFLOW: frozenset({
         "qa-shell-visual", "qa-session-conversation", "qa-project-workspace",
         "qa-content-tools", "qa-a11y-contract",
     }),
@@ -55,14 +56,14 @@ JOB_NAMES = {
         "b14-full-regression": ("B14 full regression (nightly/manual baseline)",),
         "grade-live-smoke": tuple(f"Grade live smoke ({tier})" for tier in ("free", "plus", "pro", "max")),
     },
-    "b62-browser-qa-unified.yml": {
+    BROWSER_QA_WORKFLOW: {
         "plan": ("plan",),
         **{name: (f"B62 group: {name}",) for name in (
             "qa-shell-visual", "qa-session-conversation", "qa-project-workspace",
             "qa-content-tools", "qa-a11y-contract")},
     },
 }
-PLAN_JOBS = {"b62-padiem-chat-ci.yml": "registry-ci-plan", "b62-browser-qa-unified.yml": "plan"}
+PLAN_JOBS = {"b62-padiem-chat-ci.yml": "registry-ci-plan", BROWSER_QA_WORKFLOW: "plan"}
 SKIPPED_MATRIX_TEMPLATES = {
     "b62-padiem-chat-ci.yml": {
         "B62 Chat full pytest (app change) ${{ matrix.shard }}/4": "b62-chat-pytest",
@@ -152,22 +153,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def fetch_api_json(path):
+    request = urllib.request.Request("https://api.github.com" + path, headers={
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+        return json.load(response)
+
+
 def fetch_pages(path, key):
     """Fetch all pages, failing closed if the endpoint or response is invalid."""
     items = []
     page = 1
     while True:
         separator = "&" if "?" in path else "?"
-        url = "https://api.github.com" + path + separator + f"per_page=100&page={page}"
-        request = urllib.request.Request(url, headers={
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        })
-        token = os.environ.get("GITHUB_TOKEN")
-        if token:
-            request.add_header("Authorization", "Bearer " + token)
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
-            data = json.load(response)
+        data = fetch_api_json(path + separator + f"per_page=100&page={page}")
         batch = data[key]
         total = data.get("total_count")
         if not isinstance(batch, list) or type(total) is not int or total < 0:
@@ -178,6 +182,21 @@ def fetch_pages(path, key):
                 raise ValueError("incomplete API result")
             return items
         page += 1
+
+
+def pr_has_move_only_label(repository, head_sha, pr_number):
+    pr = fetch_api_json(f"/repos/{repository}/pulls/{pr_number}")
+    if not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] != pr_number:
+        raise ValueError("invalid PR identity")
+    head, labels = pr.get("head"), pr.get("labels")
+    if not isinstance(head, dict) or head.get("sha") != head_sha:
+        raise ValueError("PR head does not match")
+    if not isinstance(labels, list) or any(
+        not isinstance(label, dict) or not isinstance(label.get("name"), str) or not label["name"].strip()
+        for label in labels
+    ):
+        raise ValueError("invalid PR labels")
+    return any(label["name"].casefold() == "move-only" for label in labels)
 
 
 def unique_json_object(pairs):
@@ -367,8 +386,21 @@ def snapshot(repository, head_sha, pr_number):
                         documents = artifact_documents(repository, identity)
                     except Exception:
                         rows.append({"workflow": workflow, "selected": None, "reason": "artifact evidence unavailable"})
+                move_only = False
+                if documents is not None and workflow == BROWSER_QA_WORKFLOW:
+                    try:
+                        move_only = pr_has_move_only_label(repository, head_sha, pr_number)
+                    except Exception:
+                        rows.append({"workflow": workflow, "selected": None, "reason": "PR label evidence unavailable"})
+                        documents = None  # Preserve actual job outcomes, not an unverified plan.
                 if documents is not None:
                     artifact_rows = rows_from_artifacts(documents, identity)
+                    if move_only:
+                        artifact_rows = [
+                            {**row, "selected": False, "reason": "PR label: move-only"}
+                            if row.get("job") in EXPECTED_JOBS[BROWSER_QA_WORKFLOW] else row
+                            for row in artifact_rows
+                        ]
                     rows.extend({"workflow": workflow, **entry} for entry in reconcile_jobs(workflow, jobs, artifact_rows))
                 for job in jobs:
                     if documents is not None and job.get("status") == "completed" and job.get("conclusion") in ("success", "skipped"):

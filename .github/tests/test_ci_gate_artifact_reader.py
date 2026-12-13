@@ -39,6 +39,11 @@ def browser_fixture(selected=True):
 
 
 class ArtifactReaderTest(unittest.TestCase):
+    def setUp(self):
+        label_lookup = patch.object(module, "pr_has_move_only_label", return_value=False)
+        self.addCleanup(label_lookup.stop)
+        self.label_lookup = label_lookup.start()
+
     def test_selected_plan_uses_api_results_without_result_artifacts(self):
         workflow = "b62-browser-qa-unified.yml"
         checks = [{"check_id": job, "selected": True, "reason": "scope"}
@@ -140,6 +145,7 @@ class ArtifactReaderTest(unittest.TestCase):
             with patch.object(module, "WORKFLOWS", (workflow,)), patch.object(module, "fetch_pages", side_effect=lambda path, key: [run] if key == "workflow_runs" else api_jobs), patch.object(module, "artifact_documents", return_value=docs):
                 return module.snapshot("owner/repo", IDENTITY["head_sha"], 12)
         self.assertEqual(module.verdict(snapshot()), "success")
+        self.label_lookup.assert_not_called()
         next(job for job in api_jobs if job["name"] == names["b62-chat-pytest"][2])["conclusion"] = "skipped"
         self.assertEqual(module.evidence_status(snapshot()), "incomplete")
 
@@ -337,6 +343,7 @@ class ArtifactReaderTest(unittest.TestCase):
             return {"workflow_runs": [run], "jobs": jobs, "artifacts": []}[key]
         with patch.object(module, "WORKFLOWS", (workflow,)), patch.object(module, "fetch_pages", side_effect=pages):
             rows = module.snapshot("owner/repo", IDENTITY["head_sha"], 12)
+        self.label_lookup.assert_not_called()
         self.assertEqual(rows, [
             {"workflow": workflow, "job": "workflow result", "selected": True, "status": "completed", "conclusion": "success", "run_id": 123, "attempt": 2},
             {"workflow": workflow, "job": "one", "selected": True, "status": "completed", "conclusion": "success", "reason": "", "run_id": 123, "attempt": 2},
@@ -490,6 +497,74 @@ class ArtifactReaderTest(unittest.TestCase):
         ), patch.object(module, "artifact_documents", return_value=None):
             rows = module.snapshot("owner/repo", IDENTITY["head_sha"], 12)
         self.assertEqual(module.verdict(rows), "incomplete")
+
+
+class BrowserPlanLabelsTest(unittest.TestCase):
+    def observe(self, label_names=(), *, conclusion="success", api_error=None, pr_overrides=None):
+        workflow, documents, jobs = browser_fixture()
+        for job in jobs:
+            if job["name"] != "plan":
+                job["conclusion"] = conclusion
+        run = {"id": 123, "run_attempt": 2, "head_sha": IDENTITY["head_sha"],
+               "pull_requests": [{"number": 12}], "status": "completed", "conclusion": "success"}
+        pr_data = {"number": 12, "head": {"sha": IDENTITY["head_sha"]},
+                   "labels": [{"name": name} for name in label_names], **(pr_overrides or {})}
+        opener = MagicMock()
+
+        def get_pr(request, *, timeout):
+            self.assertEqual(request.full_url, "https://api.github.com/repos/owner/repo/pulls/12")
+            self.assertEqual(request.get_header("Authorization"), "Bearer dummy-credential")
+            if api_error is not None:
+                raise api_error
+            return io.BytesIO(json.dumps(pr_data).encode())
+
+        opener.open.side_effect = get_pr
+        with patch.object(module, "WORKFLOWS", (workflow,)), patch.object(
+            module, "fetch_pages", side_effect=lambda path, key: [run] if key == "workflow_runs" else jobs
+        ), patch.object(module, "artifact_documents", return_value=documents), patch.dict(
+            os.environ, {"GITHUB_TOKEN": "dummy-credential"}
+        ), patch.object(module.urllib.request, "build_opener", return_value=opener):
+            rows = module.snapshot("owner/repo", IDENTITY["head_sha"], 12)
+        return rows, opener.open
+
+    def test_move_only_label_proves_browser_groups_unselected(self):
+        for label in ("move-only", "MOVE-ONLY"):
+            with self.subTest(label=label):
+                rows, lookup = self.observe(("other", label), conclusion="skipped")
+                groups = [row for row in rows if row.get("job") in module.EXPECTED_JOBS["b62-browser-qa-unified.yml"]]
+                self.assertEqual(len(groups), 5)
+                self.assertTrue(all(row["selected"] is False and "move-only" in row["reason"] for row in groups))
+                self.assertEqual(module.evidence_status(rows), "complete")
+                lookup.assert_called_once()
+
+    def test_no_move_only_label_keeps_path_selection(self):
+        for labels in ((), ("other", "not-move-only")):
+            with self.subTest(labels=labels):
+                rows, lookup = self.observe(labels)
+                self.assertEqual(module.verdict(rows), "success")
+                self.assertEqual(sum(row.get("selection_reason") == "scope" for row in rows), 5)
+                lookup.assert_called_once()
+
+    def test_label_api_failure_is_incomplete_without_disclosing_error(self):
+        rows, lookup = self.observe(api_error=OSError("dummy-credential"))
+        self.assertEqual(module.verdict(rows), "incomplete")
+        self.assertNotIn("dummy-credential", repr(rows))
+        self.assertTrue(any(row.get("reason") == "PR label evidence unavailable" for row in rows))
+        lookup.assert_called_once()
+
+    def test_invalid_pr_label_evidence_is_incomplete(self):
+        for payload in ({"labels": None}, {"labels": [{}]}, {"number": 99}, {"head": {"sha": "wrong"}}):
+            with self.subTest(payload=payload):
+                rows, lookup = self.observe(pr_overrides=payload)
+                self.assertEqual(module.verdict(rows), "incomplete")
+                lookup.assert_called_once()
+
+    def test_move_only_label_does_not_hide_conflicting_api_results(self):
+        rows, _ = self.observe(("move-only",))
+        self.assertEqual(module.verdict(rows), "incomplete")
+        rows, _ = self.observe(("move-only",), conclusion="failure")
+        self.assertEqual(module.verdict(rows), "failure")
+        self.assertEqual(module.evidence_status(rows), "incomplete")
 
 
 if __name__ == "__main__":
