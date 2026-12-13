@@ -863,6 +863,19 @@ function Get-PreviousReleaseSha([string]$Dir, [string]$CurrentLogPath) {
     return $null
 }
 
+function Get-Com2RunningSha {
+    # The commit the COM2 Chat symlink actually resolves to, read back from
+    # the host (the live link points into the per-SHA mirror). Empty on any
+    # doubt; callers treat empty as "unknown" and deploy.
+    try {
+        $raw = Invoke-Com2Capture "wsl readlink -f /opt/padiem/chat-com2/app"
+    }
+    catch { return "" }
+    $match = [regex]::Match("$raw", '[0-9a-f]{40}')
+    if ($match.Success) { return $match.Value }
+    return ""
+}
+
 function Test-Com2ExcludedPath([string]$Path) {
     # Mirror of deploy_path_exclusion in deploy/host-com2/deploy_from_main.sh:
     # test, documentation and sample-environment changes never justify a
@@ -892,7 +905,8 @@ function Test-FrontInputPath([string]$Path) {
             $Path -eq 'deploy/chat-release/release_chat.ps1')
 }
 
-function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$RepoRoot) {
+function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$RepoRoot,
+        $RunningSha = $null) {
     # Changed-path verdicts for STEP 2 (COM2 unit) and STEP 3/4 (front/pages).
     # STEP 2b keeps its own served-version comparison and STEP 5 never skips.
     # The COM2 unit itself re-judges by content once launched; this plan only
@@ -924,6 +938,21 @@ function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$
         Com2 = $(if ($com2Needed) { 'deploy' } else { 'skip' })
         Front = $(if ($frontNeeded) { 'deploy' } else { 'skip' })
         Reason = $(if (-not $com2Needed -and -not $frontNeeded) { 'unchanged-inputs' } else { 'changed-inputs' })
+    }
+    # #9894: the record alone never proves what is serving. A deploy that
+    # changed the host but failed verification left no completed record, so
+    # the previous completed SHA can describe a release that is not live.
+    # When the caller measured the host, a mismatch (or an unreadable host,
+    # passed as "") forces the COM2 deploy instead of the skip.
+    if ($plan.Com2 -eq 'skip' -and $null -ne $RunningSha) {
+        if (-not $RunningSha) {
+            $plan.Com2 = 'deploy'
+            $plan.Reason = 'running-sha-unknown'
+        }
+        elseif ($RunningSha -ne $PreviousSha) {
+            $plan.Com2 = 'deploy'
+            $plan.Reason = 'running-sha-mismatch'
+        }
     }
     return $plan
 }
@@ -1102,6 +1131,14 @@ if ($Full) {
 else {
     $Script:PreviousReleaseSha = Get-PreviousReleaseSha (Split-Path $Script:ReleaseLogPath -Parent) $Script:ReleaseLogPath
     $Script:SkipPlan = Get-ReleaseSkipPlan $Script:PreviousReleaseSha $shaCommit $RepoRoot
+    if (-not $DryRun -and $Script:SkipPlan.Com2 -eq 'skip') {
+        # Re-judge the skip against the host itself (#9894): the completed
+        # log can name a SHA the host is not actually running.
+        $runningSha = Get-Com2RunningSha
+        $Script:SkipPlan = Get-ReleaseSkipPlan $Script:PreviousReleaseSha $shaCommit $RepoRoot -RunningSha $runningSha
+        $runningShown = $(if ($runningSha) { $runningSha.Substring(0, 8) } else { 'unknown' })
+        Write-Info "com2 running sha = $runningShown (skip re-judged against the host)"
+    }
     $prevShown = $(if ($Script:PreviousReleaseSha) { $Script:PreviousReleaseSha.Substring(0, 8) } else { 'none' })
     Write-Info "skip plan: com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"
     Add-Summary "SKIP_PLAN com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"

@@ -25,7 +25,12 @@
 #   PADIEM_COM2_OPS_CHECKOUT     production checkout (required)
 #   PADIEM_COM2_STAGING_CHECKOUT staging checkout to stay apart (default below)
 #   PADIEM_COM2_STATE_DIR        private execution state (default below)
-#   PADIEM_COM2_DEPLOY_LOCK      one-run lock (default <state dir>/deploy.lock)
+#   PADIEM_COM2_DEPLOY_LOCK      shared COM2 deploy lock (default
+#                                /run/lock/padiem-com2-deploy.lock; every COM2
+#                                auto-deploy takes this same file — see the
+#                                "동시 실행" section of this folder's README)
+#   PADIEM_COM2_DEPLOY_LOCK_WAIT seconds to wait for that lock (default 900);
+#                                on timeout the run stops with LOCK=timeout
 #   PADIEM_COM2_PREVIOUS_DIR     root-owned, service-readable rollback worktrees
 #   PADIEM_COM2_COPY_PRUNE       after a successful apply, old per-release copies (#9696):
 #                                1 or on (default) removes them; dry-run only reports what
@@ -319,45 +324,53 @@ cleanup_deploy() {
 }
 
 acquire_deploy_lock() {
-  local lock_path=${PADIEM_COM2_DEPLOY_LOCK:-"$state_dir/deploy.lock"} holder
+  # #9894: one shared lock for every COM2 auto-deploy (this unit and the
+  # other service's periodic deploy alike). Wait bounded instead of walking
+  # away: the other lane's deploy finishes in minutes, and a second lane
+  # that stops at once would either retry-storm or, worse, race the switch.
+  # The lock is held from here until the EXIT trap, i.e. across the whole
+  # run including any rollback at its end.
+  local lock_path=${PADIEM_COM2_DEPLOY_LOCK:-/run/lock/padiem-com2-deploy.lock}
+  local wait=${PADIEM_COM2_DEPLOY_LOCK_WAIT:-900}
+  [[ $wait =~ ^[0-9]+$ ]] || wait=900
   if command -v flock >/dev/null 2>&1; then
     exec 9>>"$lock_path" || fail DEPLOY_LOCK_UNWRITABLE
-    if ! flock -n 9; then
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
+    if ! flock -w "$wait" 9; then
+      say "LOCK=timeout PATH=$lock_path"
+      fail DEPLOY_LOCK_TIMEOUT
     fi
     say "LOCK=ACQUIRED PATH=$lock_path"
     return 0
   fi
   deploy_lock_dir="$lock_path.d"
-  if ! mkdir -- "$deploy_lock_dir" 2>/dev/null; then
+  local deadline=$((SECONDS + wait)) holder=''
+  while ! mkdir -- "$deploy_lock_dir" 2>/dev/null; do
     holder=$(cat -- "$deploy_lock_dir/pid" 2>/dev/null || true)
     if [[ -z $holder ]]; then
       # The holder may be between mkdir and writing its PID; never steal it.
       sleep 0.2
       holder=$(cat -- "$deploy_lock_dir/pid" 2>/dev/null || true)
     fi
-    if [[ $holder =~ ^[0-9]+$ ]] && kill -0 -- "$holder" 2>/dev/null; then
-      say "LOCK=BUSY PATH=$lock_path HOLDER=$holder"
-      fail DEPLOY_IN_PROGRESS
-    fi
-    if [[ -z $holder ]]; then
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
-    fi
     # A killed holder cannot keep the lock forever.
-    rm -rf -- "$deploy_lock_dir"
-    mkdir -- "$deploy_lock_dir" 2>/dev/null || {
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
-    }
-  fi
+    if [[ -n $holder && $holder =~ ^[0-9]+$ ]] && ! kill -0 -- "$holder" 2>/dev/null; then
+      rm -rf -- "$deploy_lock_dir"
+      continue
+    fi
+    if (( SECONDS >= deadline )); then
+      say "LOCK=timeout PATH=$lock_path${holder:+ HOLDER=$holder}"
+      fail DEPLOY_LOCK_TIMEOUT
+    fi
+    sleep 0.2
+  done
   if ! printf '%s\n' "$$" > "$deploy_lock_dir/pid"; then
     release_deploy_lock
     fail DEPLOY_LOCK_UNWRITABLE
   fi
   say "LOCK=ACQUIRED PATH=$lock_path"
 }
+
+# One result line per attempted rollback, next to the SUMMARY tokens.
+report_rollback() { printf 'ROLLBACK=%s service=%s reason=%s\n' "$1" "$2" "$3"; }
 
 # The script moves the checkout it lives in, and bash keeps reading this file as
 # it runs. Execute an immutable copy from the state directory instead.
@@ -2375,9 +2388,11 @@ run_deploy() {
       break
     elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
+      report_rollback done "$line" deploy_failed
       failed=1
     else
       result[$line]=ROLLBACK_FAILED
+      report_rollback failed "$line" deploy_failed
       failed=1
     fi
   done
@@ -2409,6 +2424,23 @@ run_deploy() {
       TOOLS_SERIALIZATION=ERROR*) tools_serialization=ERROR ;;
       *) tools_serialization=ERROR; say 'TOOLS_SERIALIZATION_ERROR=no_verdict_line' ;;
     esac
+    # #9894: a FAIL verdict is a failed post-deploy check like any other —
+    # the new code goes back before the run ends, instead of staying live
+    # under a failed summary the lock then protects from the next deploy.
+    if [[ $tools_serialization == FAIL ]]; then
+      for line in queue b14 p01 chat; do
+        [[ ${result[$line]} == PASS ]] || continue
+        if (( ! was_active[$line] )); then
+          result[$line]=ROLLBACK_REQUIRED
+        elif timed_restart "$line-rollback" "rollback_$line"; then
+          result[$line]=ROLLBACK
+          report_rollback done "$line" tools_serialization_failed
+        else
+          result[$line]=ROLLBACK_FAILED
+          report_rollback failed "$line" tools_serialization_failed
+        fi
+      done
+    fi
   fi
 
   if (( ! failed )); then
@@ -2445,8 +2477,10 @@ run_deploy() {
           result[$line]=ROLLBACK_REQUIRED
         elif timed_restart "$line-rollback" "rollback_$line"; then
           result[$line]=ROLLBACK
+          report_rollback done "$line" ai_check_failed
         else
           result[$line]=ROLLBACK_FAILED
+          report_rollback failed "$line" ai_check_failed
         fi
       done
     fi

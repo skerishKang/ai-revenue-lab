@@ -111,10 +111,21 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 
 ### 동시 실행
 
-계획, `--stage-only`, `--apply`는 모두 같은 잠금(`<state-dir>/deploy.lock`)을 잡는다. 다른 실행이
-잡고 있으면 `COM2_DEPLOY_REASON=DEPLOY_IN_PROGRESS`로 즉시 멈춘다. 계획이 진행 중인 apply와
+계획, `--stage-only`, `--apply`는 모두 같은 공용 잠금(`/run/lock/padiem-com2-deploy.lock`)을 잡는다.
+이 경로는 컴2의 모든 자동 배포(Chat 배포 단위와 같은 호스트의 다른 서비스 자동 배포)가 공유한다.
+Chat 배포 단위는 `flock -w 900`으로 최대 900초 기다리며 잡고, 기다려도 못 잡으면
+`LOCK=timeout` 줄을 남기고 `COM2_DEPLOY_REASON=DEPLOY_LOCK_TIMEOUT`으로 멈춘다
+(대기 시간은 `PADIEM_COM2_DEPLOY_LOCK_WAIT`로 바꾼다). 계획이 진행 중인 apply와
 겹치면 운영 체크아웃 HEAD가 이미 새 SHA로 옮겨진 뒤라 `chat:SKIP` 같은 거짓 판정이 나오기 때문이다.
-잠금은 프로세스가 끝나거나 죽으면 풀린다.
+잠금은 잡는 동안만 서버를 바꾸고 되돌리기(`ROLLBACK`)까지 끝난 뒤 프로세스 종료 시점에 풀린다.
+프로세스가 죽으면 flock이 자동으로 풀린다.
+
+다른 서비스 자동 배포가 지켜야 할 것:
+
+- 같은 파일(`/run/lock/padiem-com2-deploy.lock`)에 `flock` 배타 잠금을 건다. 잡혀 있으면
+  기다리지 말고 이 회차를 건너뛴다.
+- 잠금을 잡은 동안에만 서버를 바꾼다. 링크 전환·재시작을 마치고, 실패 시 되돌리기까지 끝낸 뒤 푼다.
+- 잠금 파일을 지우거나 다른 이름으로 우회하지 않는다.
 
 ### 설정
 
@@ -123,7 +134,8 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 | `PADIEM_COM2_OPS_CHECKOUT` | 없음(필수) | 운영 전용 체크아웃 |
 | `PADIEM_COM2_STAGING_CHECKOUT` | `/mnt/d/work/ai-revenue-lab-staging-chat` | 스테이징 경로(같으면 거부) |
 | `PADIEM_COM2_STATE_DIR` | `/var/lib/padiem-com2-deploy` | 실행 사본 보관 |
-| `PADIEM_COM2_DEPLOY_LOCK` | `<STATE_DIR>/deploy.lock` | 동시 실행 잠금 파일 |
+| `PADIEM_COM2_DEPLOY_LOCK` | `/run/lock/padiem-com2-deploy.lock` | 컴2 공용 배포 잠금 파일(모든 자동 배포가 공유) |
+| `PADIEM_COM2_DEPLOY_LOCK_WAIT` | `900` | 잠금을 기다리는 최대 시간(초). 넘으면 `LOCK=timeout`으로 멈춘다 |
 | `PADIEM_COM2_PREVIOUS_DIR` | `/opt/padiem/com2-deploy/previous` | root 소유·서비스 읽기 가능한 직전 체크아웃 |
 | `PADIEM_COM2_COPY_PRUNE` | `1` | 배포 성공 뒤 오래된 SHA별 사본 정리(#9696). 기본은 지움, `dry-run`은 미리보기(보고만 하고 지우지 않음), `0`·`off`는 끔. 모르는 값은 미리보기로 취급 |
 | `PADIEM_COM2_KEEP_SOURCE_COPIES` | `20` | 남기는 소스 미러·실행기 릴리스 사본 수 |

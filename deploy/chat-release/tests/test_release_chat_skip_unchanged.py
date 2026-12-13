@@ -126,15 +126,20 @@ class SkipPlanFixture(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def _plan(self, previous, sha):
+    _UNSET = object()
+
+    def _plan(self, previous, sha, running=_UNSET):
         exe = _powershell_exe()
         if exe is None:
             raise unittest.SkipTest("no PowerShell runtime on this runner")
         prev_arg = previous if previous else ""
+        running_arg = ""
+        if running is not self._UNSET:
+            running_arg = f" -RunningSha '{running}'"
         probe = (
             "$ErrorActionPreference='Stop';"
             f"Invoke-Expression ([IO.File]::ReadAllText('{self._probe_path()}'));"
-            f"$p = Get-ReleaseSkipPlan '{prev_arg}' '{sha}' '{self.repo}';"
+            f"$p = Get-ReleaseSkipPlan '{prev_arg}' '{sha}' '{self.repo}'{running_arg};"
             "Write-Output ('com2=' + $p.Com2);"
             "Write-Output ('front=' + $p.Front);"
             "Write-Output ('reason=' + $p.Reason)"
@@ -194,6 +199,61 @@ class SkipPlanFixture(unittest.TestCase):
     def test_same_sha_skips_everything(self):
         plan = self._plan(self.base, self.base)
         self.assertEqual((plan["com2"], plan["front"]), ("skip", "skip"))
+
+    def test_running_sha_match_keeps_the_skip(self):
+        plan = self._plan(self.base, self._scenario_shas["tests-only"], running=self.base)
+        self.assertEqual((plan["com2"], plan["front"], plan["reason"]),
+                         ("skip", "skip", "unchanged-inputs"))
+
+    def test_running_sha_mismatch_forces_com2_deploy(self):
+        # #9894: the record says base, the host actually runs another commit
+        # (a wrong-SHA deploy that failed verification left it behind).
+        plan = self._plan(self.base, self._scenario_shas["tests-only"],
+                          running=self._scenario_shas["python-only"])
+        self.assertEqual((plan["com2"], plan["front"], plan["reason"]),
+                         ("deploy", "skip", "running-sha-mismatch"))
+
+    def test_running_sha_unknown_forces_com2_deploy(self):
+        plan = self._plan(self.base, self._scenario_shas["tests-only"], running="")
+        self.assertEqual((plan["com2"], plan["front"], plan["reason"]),
+                         ("deploy", "skip", "running-sha-unknown"))
+
+
+class RunningShaTest(unittest.TestCase):
+    def _running_sha(self, capture_body):
+        exe = _powershell_exe()
+        if exe is None:
+            raise unittest.SkipTest("no PowerShell runtime on this runner")
+        fns = _extract("Get-Com2RunningSha")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe_path = root / "fns.ps1"
+            probe_path.write_text(fns, encoding="utf-8")
+            probe = (
+                "$ErrorActionPreference='Stop';"
+                f"Invoke-Expression ([IO.File]::ReadAllText('{str(probe_path).replace(chr(39), chr(39) * 2)}'));"
+                "function Invoke-Com2Capture([string]$RemoteCommand) { " + capture_body + " };"
+                "$v = Get-Com2RunningSha;"
+                "Write-Output ('sha=' + $(if ($v) { $v } else { 'none' }))"
+            )
+            proc = subprocess.run(
+                [exe, "-NoProfile", "-NonInteractive", "-Command", probe],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+            for line in proc.stdout.splitlines():
+                if line.strip().startswith("sha="):
+                    return line.strip()[4:]
+            self.fail(f"no sha= line in:\n{proc.stdout}")
+
+    def test_readlink_target_supplies_the_running_sha(self):
+        sha = "41b681b6d6c115479129225faa417424fcabee24"
+        body = "return '/opt/padiem/com2-deploy/src/" + sha + "/apps/padiem-chat/app'"
+        self.assertEqual(self._running_sha(body), sha)
+
+    def test_unreadable_running_sha_returns_empty(self):
+        self.assertEqual(self._running_sha("throw 'ssh down'"), "none")
+        self.assertEqual(self._running_sha("return '/no/sha/here'"), "none")
 
 
 class PreviousShaTest(unittest.TestCase):

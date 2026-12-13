@@ -468,6 +468,7 @@ class DeployHarness(unittest.TestCase):
             "PADIEM_COM2_PORT_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_STOP_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_WAIT_POLL_INTERVAL": "0",
+            "PADIEM_COM2_DEPLOY_LOCK": str(self.state / "deploy.lock"), "PADIEM_COM2_DEPLOY_LOCK_WAIT": "0",  # #9894 fixture lock
             # The script's release switches and drift proofs read through real
             # symlinks (`ln -s`, `readlink -f`); MSYS's default ln -s copies
             # instead, which turns the staged release into a plain directory.
@@ -678,7 +679,7 @@ class DeployLockTest(DeployHarness):
             handle = open(lock, "a+", encoding="utf-8")
             self.addCleanup(handle.close)
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
+            return handle
         # The directory fallback needs a live PID; the holder shell owns it.
         lock_dir = lock.parent / (lock.name + ".d")
         self.addCleanup(shutil.rmtree, lock_dir, True)
@@ -719,10 +720,21 @@ class DeployLockTest(DeployHarness):
         )
         out = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0, out)
-        self.assertIn("COM2_DEPLOY_REASON=DEPLOY_IN_PROGRESS", out)
-        self.assertNotIn("COM2_DEPLOY_SUMMARY=", out)
-        self.assertEqual(self._head(), head, out)
+        self.assertIn("LOCK=timeout", out); self.assertIn("COM2_DEPLOY_REASON=DEPLOY_LOCK_TIMEOUT", out)
+        self.assertNotIn("COM2_DEPLOY_SUMMARY=", out); self.assertEqual(self._head(), head, out)
         self.assertEqual(self._calls(), [], out)
+
+    def test_a_waiting_run_acquires_the_lock_after_the_holder_releases(self) -> None:
+        handle = self._hold_lock()
+        if handle is None: self.skipTest("the timed release needs a flock handle")
+        self.env["PADIEM_COM2_DEPLOY_LOCK_WAIT"] = "10"
+        timer = __import__("threading").Timer(1.5, handle.close); timer.start()
+        try:
+            result = self._plan()
+        finally:
+            timer.cancel()
+        out = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, out); self.assertIn("LOCK=ACQUIRED", out); self.assertNotIn("LOCK=timeout", out)
 
     def test_a_plan_stops_while_an_apply_holds_the_lock(self) -> None:
         # 11-07 05:34: the plan ran after the other apply had already moved HEAD
@@ -732,9 +744,8 @@ class DeployLockTest(DeployHarness):
         result = self._plan()
         out = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0, out)
-        self.assertIn("COM2_DEPLOY_REASON=DEPLOY_IN_PROGRESS", out)
-        self.assertNotIn("COM2_DEPLOY_SUMMARY=", out)
-        self.assertEqual(self._head(), head, out)
+        self.assertIn("LOCK=timeout", out); self.assertIn("COM2_DEPLOY_REASON=DEPLOY_LOCK_TIMEOUT", out)
+        self.assertNotIn("COM2_DEPLOY_SUMMARY=", out); self.assertEqual(self._head(), head, out)
 
     def test_stage_only_stops_while_an_apply_holds_the_lock(self) -> None:
         self._hold_lock()
@@ -747,17 +758,14 @@ class DeployLockTest(DeployHarness):
         )
         out = result.stdout + result.stderr
         self.assertNotEqual(result.returncode, 0, out)
-        self.assertIn("COM2_DEPLOY_REASON=DEPLOY_IN_PROGRESS", out)
+        self.assertIn("LOCK=timeout", out); self.assertIn("COM2_DEPLOY_REASON=DEPLOY_LOCK_TIMEOUT", out)
         self.assertFalse((stage / self.second).exists(), out)
 
     def test_a_finished_plan_releases_the_lock(self) -> None:
-        first = self._plan()
-        out = first.stdout + first.stderr
+        first = self._plan(); out = first.stdout + first.stderr
         self.assertEqual(first.returncode, 0, out)
-        second = self._plan()
-        out = second.stdout + second.stderr
-        self.assertEqual(second.returncode, 0, out)
-        self.assertNotIn("DEPLOY_IN_PROGRESS", out)
+        second = self._plan(); out = second.stdout + second.stderr
+        self.assertEqual(second.returncode, 0, out); self.assertNotIn("LOCK=timeout", out)
 
 
 class ChatScenarioTest(DeployHarness):
@@ -860,7 +868,7 @@ class ChatScenarioTest(DeployHarness):
         result = self._run_apply()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("chat:ROLLBACK", result.stdout)
-        self.assertIn("ai:FAIL error_code=qa_login_refused", result.stdout)
+        self.assertIn("ai:FAIL error_code=qa_login_refused", result.stdout); self.assertIn("ROLLBACK=done service=chat reason=ai_check_failed", result.stdout)
         self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 3)  # prepare, switch, rollback
 
     def test_missing_required_credentials_stop_before_service_changes(self) -> None:
@@ -987,7 +995,7 @@ class ChatScenarioTest(DeployHarness):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
             "COM2_DEPLOY_SUMMARY=chat:ROLLBACK p01:SKIP b14:SKIP queue:SKIP executor:SKIP", result.stdout
-        )
+        ); self.assertIn("ROLLBACK=done service=chat reason=deploy_failed", result.stdout)
         installs = [line for line in self._calls() if line.startswith("install chat")]
         self.assertEqual(len(installs), 3, installs)  # prepare, switch, rollback
         self.assertIn("--switch", installs[1])
@@ -1565,7 +1573,7 @@ class StartupLadderTest(DeployHarness):
         result = self._run_apply()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("COM2_DEPLOY_MAINPID_B14_GONE_TIMEOUT", result.stdout)
-        self.assertIn("b14:ROLLBACK_FAILED", result.stdout)
+        self.assertIn("b14:ROLLBACK_FAILED", result.stdout); self.assertIn("ROLLBACK=failed service=b14 reason=deploy_failed", result.stdout)
         # The start that never happened is not in the log at all.
         self.assertEqual(self._started("padiem-b14.service"), 0, self._calls())
 
@@ -2644,7 +2652,8 @@ class ToolSerializationVerdictTest(DeployHarness):
         self.env["FAKE_TOOLS_VERDICT"] = "FAIL"
         result = self._run_apply()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("tools_serialization:FAIL", result.stdout)
+        self.assertIn("tools_serialization:FAIL", result.stdout); self.assertIn("chat:ROLLBACK", result.stdout); self.assertIn("ROLLBACK=done service=chat reason=tools_serialization_failed", result.stdout)
+        self.assertEqual(len([x for x in self._calls() if x.startswith("install chat")]), 3)  # prepare, switch, rollback
 
     def test_an_error_verdict_continues_with_the_warning(self) -> None:
         self.env["FAKE_TOOLS_VERDICT"] = "ERROR"
