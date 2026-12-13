@@ -116,6 +116,16 @@ def _cancel_poll_base(request: Request) -> str:
     return base if isinstance(base, str) else ""
 
 
+def cancel_poll_fields(base: str, mesh_source: Any, dispatch_id: str) -> dict[str, Any]:
+    """Return the existing per-dispatch cancel capability when its public base is enabled."""
+    if not base or mesh_source is None:
+        return {}
+    return {
+        "cancel_poll_url": base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
+        "cancel_token": mesh_source.cancel_check_token(dispatch_id),
+    }
+
+
 def beat_trace(request: Request) -> BeatTrace:
     """The per-app minute summary of the presence beat (diagnostics only)."""
     state = request.app.state
@@ -271,12 +281,7 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     # and the client simply never self-cancels (the backstop still bounds it).
     cancel_fields: dict[str, Any] = {}
     if user_mode:
-        public_base = _cancel_poll_base(request)
-        if public_base:
-            cancel_fields = {
-                "cancel_poll_url": public_base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
-                "cancel_token": mesh_source.cancel_check_token(pending["dispatch_id"]),
-            }
+        cancel_fields = cancel_poll_fields(_cancel_poll_base(request), mesh_source, pending["dispatch_id"])
     detached = pending.get("shell_detached")
     system_detached = detached is True and not user_mode
     return _response({

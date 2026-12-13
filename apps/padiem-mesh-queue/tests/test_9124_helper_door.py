@@ -64,7 +64,7 @@ def _run(coro):
 
 class Gate:
     def __init__(self, tmp_path, db, *, device_keys=True, queue_door=True, chat_door=True,
-                 queue_jobs=False, chat_jobs=False):
+                 queue_jobs=False, chat_jobs=False, cancel_poll=False):
         self.db = db
         self.now = datetime(2026, 12, 6, 1, 0, tzinfo=timezone.utc)
         self.channel = secrets.token_hex(32)
@@ -73,7 +73,7 @@ class Gate:
             connection=db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service_proof, pc_device_keys=device_keys, pc_helper_door=queue_door,
             pc_helper_jobs=queue_jobs,
-            helper_report=True, public_base_url="https://chat.invalid",
+            helper_report=True, cancel_poll=cancel_poll, public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),
         )

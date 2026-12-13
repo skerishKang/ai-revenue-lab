@@ -411,6 +411,11 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         mapping, channel_secret, mode, watch_secret)
     if app.state.oracle_mesh_return_source is None:
         raise ValueError("the queue refused to compose the channel source")
+    if helper_jobs is not None and cancel_poll:
+        from app.oracle_mesh_poll import cancel_poll_fields
+
+        helper_jobs.cancel_fields = lambda dispatch_id: cancel_poll_fields(
+            door_base, app.state.oracle_mesh_return_source, dispatch_id)
     if service_secret is not None:
         # Added after the state exists: the handler reads the objects at call time, so
         # an allowlisted name can only ever reach what is wired here.
