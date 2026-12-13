@@ -348,8 +348,9 @@ def _fallback_results(
     ]
 
 
-async def run_find(
+async def _run_find(
     request: dict[str, Any], *, complete: Any, search: Any,
+    stats: dict[str, int],
     budget_seconds: float | None = None, clock: Any = time.monotonic,
 ) -> dict[str, Any]:
     """검색어 생성 → 웹 검색 → 후보 선택을 시간 예산 안에서 잇는 내부 답."""
@@ -395,6 +396,7 @@ async def run_find(
             partial = True
             break
         queries_used.append(query)
+        stats["queries"] += 1
         try:
             items = await asyncio.wait_for(
                 search(query, limit=LOVETREE_FIND_SEARCH_RESULT_LIMIT),
@@ -411,7 +413,14 @@ async def run_find(
             search_error_type, _, _, search_http_status = _error_fields(exc)
             continue
         search_ok += 1
+        stats["search_ok"] += 1
         for item in items or []:
+            stats["docs"] += 1
+            video_id = youtube_video_id(_field(item, "url"))
+            if video_id is not None:
+                stats["youtube"] += 1
+                if video_id in excluded:
+                    stats["excluded"] += 1
             found = _candidate(item, excluded)
             if found is not None:
                 video_id, candidate = found
@@ -448,3 +457,23 @@ async def run_find(
         "queries_used": queries_used,
         "partial": partial,
     }
+
+
+async def run_find(
+    request: dict[str, Any], *, complete: Any, search: Any,
+    budget_seconds: float | None = None, clock: Any = time.monotonic,
+) -> dict[str, Any]:
+    stats = {"queries": 0, "search_ok": 0, "docs": 0, "youtube": 0, "excluded": 0, "selected": 0}
+    try:
+        result = await _run_find(
+            request, complete=complete, search=search, stats=stats,
+            budget_seconds=budget_seconds, clock=clock,
+        )
+        stats["selected"] = len(result["results"])
+        return result
+    finally:
+        logger.info(
+            "lovetree_find_search queries=%d search_ok=%d docs=%d youtube=%d excluded=%d selected=%d",
+            stats["queries"], stats["search_ok"], stats["docs"], stats["youtube"],
+            stats["excluded"], stats["selected"],
+        )

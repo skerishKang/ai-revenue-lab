@@ -132,7 +132,9 @@ def lovetree_web_search():
     async def search(query: str, limit: int):
         capped = min(limit, maximum) if maximum is not None else limit
         with web_search_tier_context(limits_row):
-            return await provider.search(query, limit=capped)
+            video_search = getattr(provider, "search_video", None)
+            search_method = video_search if callable(video_search) else provider.search
+            return await search_method(query, limit=capped)
 
     return search
 
