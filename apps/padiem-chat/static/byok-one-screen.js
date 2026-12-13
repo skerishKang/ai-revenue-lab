@@ -108,7 +108,7 @@
     if (host.mutation || !host.auth.authenticated || !host.keyInput) return;
     const copy = customCopy();
     let key = host.keyInput.value.trim();
-    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
+    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) { // tier-limit-keep: 1 보안 — 기존 API 키 길이·문자 형식 검사 유지
       setCustomMessage(copy.keyLength, "error");
       host.keyInput.focus();
       return;
@@ -190,7 +190,7 @@
       else if (host.keyInput) host.keyInput.focus();
       return;
     }
-    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) {
+    if (key.length < 16 || key.length > 512 || /[^\x21-\x7e]/.test(key)) { // tier-limit-keep: 1 보안 — 기존 API 키 길이·문자 형식 검사 유지
       setCustomMessage(copy.keyLength, "error");
       if (host.keyInput) host.keyInput.focus();
       return;
