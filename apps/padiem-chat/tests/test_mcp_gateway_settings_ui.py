@@ -3,9 +3,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
 
 import pytest
 
+import locale_bundle
 from _support import settings_ui_source as sheets
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +30,7 @@ def test_mcp_settings_use_the_shared_dialog_and_accessible_controls():
 
 
 def test_all_mcp_settings_copy_and_exact_operation_labels_are_localized():
-    locale = sheets.locale_js()
+    locale = locale_bundle.source()
     ko, en = locale.split('    en: {', 1)
     keys = set(re.findall(r'"(mcp-settings-[^"]+)":', ko))
     assert keys == set(re.findall(r'"(mcp-settings-[^"]+)":', en))
@@ -52,4 +54,28 @@ def test_personal_tokens_and_exact_request_approvals_in_the_settings_module():
     assert "MCP_GATEWAY_SETTINGS=PASS" in result.stdout
     # #7168 added the grouped-AI-card checks (bundle render, revoke, empty,
     # failure and signed-out states, locale switch) to the same harness.
-    assert result.stdout.count("MCP_GATEWAY_CHECK") == 22
+    assert result.stdout.count("MCP_GATEWAY_CHECK") == 23
+
+
+def test_expiry_selection_has_expected_options_and_default():
+    class ExpiryParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.inside = False
+            self.options = []
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "select" and attrs.get("id") == "mcpGatewayExpiry":
+                self.inside = True
+            elif self.inside and tag == "option":
+                self.options.append((attrs.get("value"), "selected" in attrs))
+
+        def handle_endtag(self, tag):
+            if tag == "select" and self.inside:
+                self.inside = False
+
+    parser = ExpiryParser()
+    parser.feed(sheets.index_html())
+    assert parser.options == [("30", False), ("90", True), ("365", False)]
+    assert 'for="mcpGatewayExpiry"' in sheets.index_html()

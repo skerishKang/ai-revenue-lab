@@ -39,6 +39,7 @@ function setup({ tokens = [], approvals = [], links = [LINK], status = 200, clie
   const ids = {};
   for (const name of ["Status", "Endpoint", "Name", "Issue", "Refresh", "List", "Clients", "Approvals", "Issued", "Token", "Copy", "Hide", "Editor", "ManagedBlock", "ManagedList", "ManagedNotReady"]) ids["mcpGateway" + name] = new Element(["Name", "Endpoint", "Token"].includes(name) ? "input" : "div");
   ids.mcpGatewayDevice = new Element("select");
+  ids.mcpGatewayExpiry = new Element("select"); ids.mcpGatewayExpiry.value = "90";
   ids.mcpGatewayClientsList = new Element("ul");
   ids.mcpGatewaySettings = new Element("section");
   ids.settingsDialog = new Element("dialog"); ids.settingsDialog.open = false;
@@ -138,7 +139,7 @@ async function main() {
   await check("issue is scoped to the chosen PC and displayed once outside metadata", async () => {
     const app = setup(); await app.open(); await app.issue();
     const call = app.calls.find((row) => row.method === "POST");
-    assert.deepEqual(JSON.parse(call.body), { name: TOKEN.name, device_id: LINK.mesh_node_id });
+    assert.deepEqual(JSON.parse(call.body), { name: TOKEN.name, device_id: LINK.mesh_node_id, expires_in_days: 90 });
     assert.equal(app.ids.mcpGatewayToken.value, TOKEN_PLACEHOLDER);
     assert.equal(app.ids.mcpGatewayIssued.hidden, false);
     assert.ok(!app.tokenText().includes(TOKEN_PLACEHOLDER));
@@ -149,6 +150,13 @@ async function main() {
     assert.equal(app.ids.mcpGatewayToken.value, "");
     assert.equal(app.ids.mcpGatewayIssued.hidden, true);
     assert.equal(app.ids.mcpGatewayIssue.disabled, false);
+  });
+  await check("selected expiry is sent as a number", async () => {
+    for (const days of [30, 365]) {
+      const app = setup(); await app.open(); app.ids.mcpGatewayExpiry.value = String(days); await app.issue();
+      const call = app.calls.find((row) => row.method === "POST");
+      assert.equal(JSON.parse(call.body).expires_in_days, days);
+    }
   });
   await check("closing and reopening clears issued token and sensitive request preview", async () => {
     const app = setup({ approvals: [APPROVAL] }); await app.open(); await app.issue();

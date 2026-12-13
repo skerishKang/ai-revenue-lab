@@ -53,7 +53,7 @@
   function pcName(id) { return state.links.find((link) => link.mesh_node_id === id)?.label || id; }
   function controls() {
     const canIssue = state.ready && !state.busy && activeLinks().length > 0 && !state.issued;
-    for (const key of ["device", "name", "issue"]) nodes[key].disabled = !canIssue;
+    for (const key of ["device", "name", "expiry", "issue"]) nodes[key].disabled = !canIssue;
     nodes.refresh.disabled = state.busy;
     nodes.copy.disabled = !state.issued;
     nodes.status.textContent = copy(state.status);
@@ -421,7 +421,8 @@
       state.status = "mcp-settings-required"; controls(); return;
     }
     if (state.issued) return;
-    await mutate(API + "/tokens", "POST", { name, device_id }, (body) => {
+    const expires_in_days = Number(nodes.expiry.value);
+    await mutate(API + "/tokens", "POST", { name, device_id, expires_in_days }, (body) => {
       if (typeof body.token !== "string" || !body.token || !body.id) return false;
       state.tokens.unshift({ id: body.id, name: body.name, device_id: body.device_id,
         created_at: body.created_at, expires_at: body.expires_at,
@@ -468,7 +469,7 @@
       refresh: byId("mcpGatewayRefresh"),
       approvals: byId("mcpGatewayApprovals"), issued: byId("mcpGatewayIssued"), token: byId("mcpGatewayToken"),
       copy: byId("mcpGatewayCopy"), hide: byId("mcpGatewayHide"), editor: byId("mcpGatewayEditor"),
-      name: byId("mcpGatewayName"), device: byId("mcpGatewayDevice"),
+      name: byId("mcpGatewayName"), device: byId("mcpGatewayDevice"), expiry: byId("mcpGatewayExpiry"),
       issue: byId("mcpGatewayIssue"),
       endpoint: byId("mcpGatewayEndpoint") };
     nodes.endpoint.value = root.location.origin + "/api/mcp";
