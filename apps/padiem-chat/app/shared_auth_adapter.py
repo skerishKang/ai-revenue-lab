@@ -40,6 +40,12 @@ _CANONICAL_SESSION_PRODUCTS = ("b62", "b54-padiem-claw")
 #: failure stays fail-closed for the consumers that resolve it.
 _CANONICAL_SESSION_NOT_FOUND = "canonical_auth_session_not_found"
 
+#: The store's answer when the product link row itself is absent, as opposed
+#: to an ACTIVE link whose session expired. For B54 this is the exact state
+#: the #9820 creation path exists for, so it proceeds like the session code;
+#: every other product and code stays fail-closed below.
+_CANONICAL_LINK_NOT_FOUND = "canonical_product_identity_link_not_found"
+
 #: #9820: the B54 product whose link a shared-only user may not have yet, and
 #: the B62 product whose ACTIVE link the reverse lookup already proved. The
 #: closed provider list stays password/google; the token's single amr value
@@ -160,9 +166,11 @@ class SharedChatAuth:
         Strictly an aside: the whole body is contained, so ANY exception it can
         raise — an authority outage, a missing contract, a broken clock — is
         journaled and dropped. The verified request's outcome never changes
-        because of the renewal. Fires only when the authority answers
-        ``canonical_auth_session_not_found`` for a product — the one condition
-        the bounded renewal can fix. A subject whose link is gone or an
+        because of the renewal. Fires when the authority answers
+        ``canonical_auth_session_not_found`` for a product, and — for B54
+        only — when it answers ``canonical_product_identity_link_not_found``
+        (no B54 link row yet, the state the creation path below exists for).
+        A subject whose link is gone or an
         authority that is unreachable leaves every consumer exactly where it
         was: fail-closed. The subject is the verifier's own claim; the product
         user came from the authority's reverse lookup; nothing here is taken
@@ -206,7 +214,10 @@ class SharedChatAuth:
                     )
                     continue
                 except Exception as exc:
-                    if getattr(exc, 'code', '') != _CANONICAL_SESSION_NOT_FOUND:
+                    code = getattr(exc, 'code', '')
+                    if code != _CANONICAL_SESSION_NOT_FOUND and not (
+                            product == _B54_PRODUCT
+                            and code == _CANONICAL_LINK_NOT_FOUND):
                         self._journal_code(product, exc)
                         continue
                 if product != _B54_PRODUCT:
