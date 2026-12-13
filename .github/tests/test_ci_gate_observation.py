@@ -75,6 +75,8 @@ class VerdictTest(unittest.TestCase):
         def fake_pages(path, key):
             if key == "workflow_runs":
                 return [{"id": 10, "run_attempt": 2, "head_sha": "abc", "pull_requests": [{"number": 44}], "status": "completed", "conclusion": "success"}]
+            if key == "artifacts":
+                return []
             self.assertIn("/attempts/2/jobs", path)
             return [{"name": "plan", "status": "completed", "conclusion": "success"},
                     {"name": "other", "status": "completed", "conclusion": "skipped"}]
@@ -94,14 +96,14 @@ class VerdictTest(unittest.TestCase):
         for value in ("dummy-credential", ""):
             with self.subTest(has_value=bool(value)), patch.dict(os.environ, {"GITHUB_TOKEN": value}):
                 opener = MagicMock()
-                opener.open.return_value = io.BytesIO(b'{"jobs": []}')
+                opener.open.return_value = io.BytesIO(b'{"total_count": 0, "jobs": []}')
                 with patch.object(module.urllib.request, "build_opener", return_value=opener) as builder:
                     self.assertEqual(module.fetch_pages("/example", "jobs"), [])
                 self.assertIsInstance(builder.call_args.args[0], module.NoRedirect)
                 header = opener.open.call_args.args[0].get_header("Authorization")
                 self.assertEqual(header, f"Bearer {value}" if value else None)
         opener = MagicMock()
-        opener.open.return_value = io.BytesIO(b'{"jobs": []}')
+        opener.open.return_value = io.BytesIO(b'{"total_count": 0, "jobs": []}')
         with patch.dict(os.environ, {}, clear=True), patch.object(
             module.urllib.request, "build_opener", return_value=opener
         ):

@@ -147,6 +147,28 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         B62_MANUAL_LANE: ${{ inputs.lane }}
       run: python .github/scripts/b62_browser_qa_path_plan.py
+    - name: Record common gate plan
+      id: ci_gate_plan_record
+      if: ${{ always() && steps.classify.outcome == 'success' }}
+      continue-on-error: true
+      env:
+        CI_GATE_WORKFLOW: b62-browser-qa-unified.yml
+        CI_GATE_KIND: plan
+        CI_GATE_CHECKS_JSON: >-
+          [{"check_id":"qa-shell-visual","selected":${{ (github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'move-only')) && (steps.classify.outputs.browser_qa == 'true') }},"reason":${{ toJSON(format('event={0}; move_only={1}; browser={2}', github.event_name, contains(github.event.pull_request.labels.*.name, 'move-only'), steps.classify.outputs.browser_qa)) }}},
+           {"check_id":"qa-session-conversation","selected":${{ (github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'move-only')) && (steps.classify.outputs.auth_history_browser_qa == 'true' || steps.classify.outputs.conversation_delete_browser_qa == 'true' || steps.classify.outputs.conversation_export_browser_qa == 'true' || steps.classify.outputs.saved_outputs_browser_qa == 'true' || steps.classify.outputs.error_retry_browser_qa == 'true') }},"reason":${{ toJSON(format('event={0}; move_only={1}; auth={2}; delete={3}; export={4}; saved={5}; retry={6}', github.event_name, contains(github.event.pull_request.labels.*.name, 'move-only'), steps.classify.outputs.auth_history_browser_qa, steps.classify.outputs.conversation_delete_browser_qa, steps.classify.outputs.conversation_export_browser_qa, steps.classify.outputs.saved_outputs_browser_qa, steps.classify.outputs.error_retry_browser_qa)) }}},
+           {"check_id":"qa-project-workspace","selected":${{ (github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'move-only')) && (steps.classify.outputs.projects_browser_qa == 'true' || steps.classify.outputs.project_files_browser_qa == 'true' || steps.classify.outputs.project_delete_browser_qa == 'true') }},"reason":${{ toJSON(format('event={0}; move_only={1}; projects={2}; files={3}; delete={4}', github.event_name, contains(github.event.pull_request.labels.*.name, 'move-only'), steps.classify.outputs.projects_browser_qa, steps.classify.outputs.project_files_browser_qa, steps.classify.outputs.project_delete_browser_qa)) }}},
+           {"check_id":"qa-content-tools","selected":${{ (github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'move-only')) && (steps.classify.outputs.document_browser_qa == 'true' || steps.classify.outputs.image_browser_qa == 'true' || steps.classify.outputs.web_search_browser_qa == 'true' || steps.classify.outputs.deep_research_browser_qa == 'true' || steps.classify.outputs.structured_answer_browser_qa == 'true') }},"reason":${{ toJSON(format('event={0}; move_only={1}; document={2}; image={3}; search={4}; research={5}; structured={6}', github.event_name, contains(github.event.pull_request.labels.*.name, 'move-only'), steps.classify.outputs.document_browser_qa, steps.classify.outputs.image_browser_qa, steps.classify.outputs.web_search_browser_qa, steps.classify.outputs.deep_research_browser_qa, steps.classify.outputs.structured_answer_browser_qa)) }}},
+           {"check_id":"qa-a11y-contract","selected":${{ (github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'move-only')) && (steps.classify.outputs.accessibility_browser_qa == 'true' || steps.classify.outputs.mobile_touch_target_qa == 'true' || steps.classify.outputs.browser_contract_qa == 'true') }},"reason":${{ toJSON(format('event={0}; move_only={1}; accessibility={2}; touch={3}; contract={4}', github.event_name, contains(github.event.pull_request.labels.*.name, 'move-only'), steps.classify.outputs.accessibility_browser_qa, steps.classify.outputs.mobile_touch_target_qa, steps.classify.outputs.browser_contract_qa)) }}}]
+      run: python .github/scripts/ci_gate_artifact.py "${{ runner.temp }}/ci-gate-record.json"
+    - name: Upload common gate plan
+      if: ${{ always() && steps.classify.outcome == 'success' && steps.ci_gate_plan_record.outcome == 'success' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ci-gate-v1-${{ github.job }}-${{ strategy.job-index || '0' }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/ci-gate-record.json
+        if-no-files-found: error
     - name: Clean up job-local temporary files
       if: always()
       shell: bash
