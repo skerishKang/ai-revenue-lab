@@ -46,6 +46,11 @@ def latest_run(runs, head_sha, pr_number):
     return max(matching, key=lambda run: (run.get("id", 0), run.get("run_attempt", 0)), default=None)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_pages(path, key):
     """Fetch all pages, failing closed if the endpoint or response is invalid."""
     items = []
@@ -60,7 +65,7 @@ def fetch_pages(path, key):
         token = os.environ.get("GITHUB_TOKEN")
         if token:
             request.add_header("Authorization", "Bearer " + token)
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
             data = json.load(response)
         batch = data[key]
         if not isinstance(batch, list):

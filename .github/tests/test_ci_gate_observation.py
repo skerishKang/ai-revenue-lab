@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 PATH = Path(__file__).resolve().parents[1] / "scripts" / "ci_gate_observation.py"
 SPEC = importlib.util.spec_from_file_location("ci_gate_observation", PATH)
@@ -93,15 +93,24 @@ class VerdictTest(unittest.TestCase):
     def test_api_sends_bearer_only_when_available(self):
         for value in ("dummy-credential", ""):
             with self.subTest(has_value=bool(value)), patch.dict(os.environ, {"GITHUB_TOKEN": value}):
-                with patch.object(module.urllib.request, "urlopen", return_value=io.BytesIO(b'{"jobs": []}')) as request:
+                opener = MagicMock()
+                opener.open.return_value = io.BytesIO(b'{"jobs": []}')
+                with patch.object(module.urllib.request, "build_opener", return_value=opener) as builder:
                     self.assertEqual(module.fetch_pages("/example", "jobs"), [])
-                header = request.call_args.args[0].get_header("Authorization")
+                self.assertIsInstance(builder.call_args.args[0], module.NoRedirect)
+                header = opener.open.call_args.args[0].get_header("Authorization")
                 self.assertEqual(header, f"Bearer {value}" if value else None)
+        opener = MagicMock()
+        opener.open.return_value = io.BytesIO(b'{"jobs": []}')
         with patch.dict(os.environ, {}, clear=True), patch.object(
-            module.urllib.request, "urlopen", return_value=io.BytesIO(b'{"jobs": []}')
-        ) as request:
+            module.urllib.request, "build_opener", return_value=opener
+        ):
             self.assertEqual(module.fetch_pages("/example", "jobs"), [])
-        self.assertIsNone(request.call_args.args[0].get_header("Authorization"))
+        self.assertIsNone(opener.open.call_args.args[0].get_header("Authorization"))
+
+    def test_redirect_never_forwards_credentials(self):
+        handler = module.NoRedirect()
+        self.assertIsNone(handler.redirect_request(None, None, 302, "redirect", {}, "https://elsewhere.invalid/"))
 
     def test_api_error_never_discloses_credential(self):
         fake = "dummy-credential"
@@ -112,8 +121,10 @@ class VerdictTest(unittest.TestCase):
             env = {"GITHUB_TOKEN": fake, "GITHUB_EVENT_PATH": str(event),
                    "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_REPOSITORY": "owner/repo"}
             out, err = io.StringIO(), io.StringIO()
+            opener = MagicMock()
+            opener.open.side_effect = RuntimeError(fake)
             with patch.dict(os.environ, env), patch.object(
-                module.urllib.request, "urlopen", side_effect=RuntimeError(fake)
+                module.urllib.request, "build_opener", return_value=opener
             ), redirect_stdout(out), redirect_stderr(err):
                 module.main()
             for text in (out.getvalue(), err.getvalue(), summary.read_text(encoding="utf-8")):
