@@ -1,6 +1,11 @@
 """Contract for the non-blocking CI observation verdict."""
 import importlib.util
+import io
+import json
+import os
 from pathlib import Path
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
 import unittest
 from unittest.mock import patch
 
@@ -13,11 +18,13 @@ SPEC.loader.exec_module(module)
 
 
 class VerdictTest(unittest.TestCase):
-    def test_workflow_is_observational_and_does_not_expose_credentials(self):
+    def test_workflow_is_observational_and_scopes_credentials(self):
         workflow = (PATH.parents[1] / "workflows" / "ci-gate-observation.yml").read_text(encoding="utf-8")
         self.assertIn("continue-on-error: true", workflow)
         self.assertIn("persist-credentials: false", workflow)
-        self.assertNotIn("GITHUB_TOKEN", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", workflow)
         self.assertIn("if: ${{ always() }}", workflow)
 
     def test_selected_success(self):
@@ -82,6 +89,36 @@ class VerdictTest(unittest.TestCase):
             self.assertEqual(module.verdict(module.snapshot("owner/repo", "abc", 44)), "incomplete")
         with patch.object(module, "fetch_pages", return_value=[]):
             self.assertEqual(module.verdict(module.snapshot("owner/repo", "abc", 44)), "incomplete")
+
+    def test_api_sends_bearer_only_when_available(self):
+        for value in ("dummy-credential", ""):
+            with self.subTest(has_value=bool(value)), patch.dict(os.environ, {"GITHUB_TOKEN": value}):
+                with patch.object(module.urllib.request, "urlopen", return_value=io.BytesIO(b'{"jobs": []}')) as request:
+                    self.assertEqual(module.fetch_pages("/example", "jobs"), [])
+                header = request.call_args.args[0].get_header("Authorization")
+                self.assertEqual(header, f"Bearer {value}" if value else None)
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            module.urllib.request, "urlopen", return_value=io.BytesIO(b'{"jobs": []}')
+        ) as request:
+            self.assertEqual(module.fetch_pages("/example", "jobs"), [])
+        self.assertIsNone(request.call_args.args[0].get_header("Authorization"))
+
+    def test_api_error_never_discloses_credential(self):
+        fake = "dummy-credential"
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            summary = Path(directory) / "summary.md"
+            event.write_text(json.dumps({"pull_request": {"head": {"sha": "abc"}, "number": 44}}))
+            env = {"GITHUB_TOKEN": fake, "GITHUB_EVENT_PATH": str(event),
+                   "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_REPOSITORY": "owner/repo"}
+            out, err = io.StringIO(), io.StringIO()
+            with patch.dict(os.environ, env), patch.object(
+                module.urllib.request, "urlopen", side_effect=RuntimeError(fake)
+            ), redirect_stdout(out), redirect_stderr(err):
+                module.main()
+            for text in (out.getvalue(), err.getvalue(), summary.read_text(encoding="utf-8")):
+                self.assertNotIn(fake, text)
+            self.assertIn("incomplete", summary.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -57,6 +57,9 @@ def fetch_pages(path, key):
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         })
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            request.add_header("Authorization", "Bearer " + token)
         with urllib.request.urlopen(request, timeout=20) as response:
             data = json.load(response)
         batch = data[key]
@@ -95,7 +98,8 @@ def snapshot(repository, head_sha, pr_number):
                                  "status": job.get("status"), "conclusion": job.get("conclusion"),
                                  "reason": "skip reason not proven" if skipped else "",
                                  "run_id": run.get("id"), "attempt": run.get("run_attempt")})
-        except (OSError, ValueError, KeyError, TypeError):
+        except Exception:
+            # API errors may contain request details; never echo them.
             rows.append({"workflow": workflow, "selected": None, "reason": "API evidence unavailable"})
     return rows
 

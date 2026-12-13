@@ -5,6 +5,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -28,4 +29,6 @@ jobs:
         run: python -m unittest discover -s .github/tests -p test_ci_gate_observation.py -v
       - name: Summarize observed workflow and job results
         if: ${{ always() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python .github/scripts/ci_gate_observation.py
