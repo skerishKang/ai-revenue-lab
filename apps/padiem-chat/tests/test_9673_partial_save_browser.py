@@ -205,7 +205,7 @@ class Session:
         self.page.wait_for_selector("#cancelStreamButton:not([hidden])", timeout=15000)
         self.page.locator("#cancelStreamButton").click()
         self.page.wait_for_function(
-            "() => (document.getElementById('messageList')?.innerText || '').includes('취소했습니다')",
+            "() => (document.getElementById('messageList')?.innerText || '').includes('멈췄어요')",
             timeout=15000,
         )
 

@@ -16,11 +16,16 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
 import uvicorn
 from padiem_ai_core.b14_execution import B14RouteMetadata
 from padiem_ai_core.b14_streaming import B14StreamEvent
-from playwright.sync_api import sync_playwright
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+pytestmark = pytest.mark.skipif(sync_playwright is None, reason="Playwright not installed")
 
 from app import chat_continue_routes as chat_continue_routes_module
 from app import chat_routes as chat_routes_module
@@ -33,8 +38,8 @@ from app.main import create_app
 
 USER_ID = "usr_" + "8" * 32
 QUESTION = "긴 답 이어받기 시험 질문"
-PARTIAL = "부분 답 첫 조각입니다"
-CONTINUED = " 이어지는 글입니다"
+PARTIAL = "### 부분 제목\n\n부분 답 첫 조각입니다"
+CONTINUED = "\n\n이어지는 문단입니다"
 SIGNED_IN = {"ok": True, "ready": True, "authenticated": True,
              "user": {"name": "홍대표", "email": "rep@example.com"},
              "history_ready": True, "project_files_ready": True,
@@ -173,7 +178,7 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     page.locator("#sendButton").click()
     page.wait_for_function(
         "(needle) => (document.getElementById('messageList')?.innerText || '').includes(needle)",
-        arg=PARTIAL, timeout=20000,
+        arg="부분 답 첫 조각입니다", timeout=20000,
     )
     deadline = time.monotonic() + 15
     while live.bridge.reached < 1:
@@ -183,9 +188,13 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     page.wait_for_selector("#cancelStreamButton:not([hidden])", timeout=15000)
     page.locator("#cancelStreamButton").click()
     page.wait_for_function(
-        "() => (document.getElementById('messageList')?.innerText || '').includes('취소했습니다')",
+        "() => (document.getElementById('messageList')?.innerText || '').includes('멈췄어요')",
         timeout=15000,
     )
+    stopped = page.locator(".assistant-message")
+    assert stopped.locator(".error-box").count() == 0
+    assert stopped.locator(".rich-response-heading").inner_text() == "부분 제목"
+    assert "부분 답 첫 조각입니다" in stopped.locator(".rich-response-paragraph").first.inner_text()
 
     # 새로고침해 다시 열면 부분 답이 저장돼 있고 이어서 받기 단추가 보인다.
     page.reload()
@@ -201,8 +210,11 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     )
     page.wait_for_function(
         "(needle) => (document.getElementById('messageList')?.innerText || '').includes(needle)",
-        arg=PARTIAL, timeout=20000,
+        arg="부분 답 첫 조각입니다", timeout=20000,
     )
+    stored_article = page.locator(".assistant-message")
+    assert stored_article.locator(".rich-response-heading").inner_text() == "부분 제목"
+    assert "부분 답 첫 조각입니다" in stored_article.locator(".rich-response-paragraph").first.inner_text()
     page.wait_for_selector(
         "button.continue-button:has-text('이어서 받기')", timeout=20000)
     assert _rows(live.db) == [
@@ -214,8 +226,14 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     page.locator("button.continue-button:has-text('이어서 받기')").click()
     page.wait_for_function(
         "(needle) => (document.getElementById('messageList')?.innerText || '').includes(needle)",
-        arg=CONTINUED, timeout=20000,
+        arg="이어지는 문단입니다", timeout=20000,
     )
+    assert page.locator(".partial-answer-notice").count() == 0
+    assert page.locator(".assistant-message .error-box").count() == 0
+    assert "다시 시도 중…" not in page.locator("#messageList").inner_text()
+    assert page.locator(".rich-response-heading").inner_text() == "부분 제목"
+    assert page.locator(".rich-response-paragraph").count() == 2
+    assert "이어지는 문단입니다" in page.locator(".rich-response-paragraph").nth(1).inner_text()
     page.reload()
     page.wait_for_selector("#messageInput")
     page.wait_for_timeout(1500)
@@ -229,8 +247,9 @@ def test_orchestration_stop_then_continue_completes_and_survives_reload(live, pa
     )
     page.wait_for_function(
         "(needle) => (document.getElementById('messageList')?.innerText || '').includes(needle)",
-        arg=CONTINUED, timeout=20000,
+        arg="이어지는 문단입니다", timeout=20000,
     )
+    assert page.locator(".rich-response-heading").inner_text() == "부분 제목"
     assert _rows(live.db) == [
         ("user", QUESTION, "complete"),
         ("assistant", PARTIAL + CONTINUED, "complete"),

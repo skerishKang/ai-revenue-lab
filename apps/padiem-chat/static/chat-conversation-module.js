@@ -596,6 +596,77 @@
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.STREAMING);
     return article;
   }
+  function markdownAnswerBody(article, text, fallbackNode = null) {
+    const rich = window.PadiemRichResponse;
+    if (rich && typeof rich.render === "function") {
+      const body = document.createElement("div");
+      body.className = "rich-response";
+      if (rich.render(body, text)) {
+        if (article) article.dataset.richResponse = "true";
+        return body;
+      }
+    }
+    if (fallbackNode) {
+      fallbackNode.textContent = text;
+      return fallbackNode;
+    }
+    const paragraph = document.createElement("p");
+    paragraph.textContent = text;
+    return paragraph;
+  }
+  function answerParagraph(content) {
+    if (!content || !content.children) return null;
+    const ignored = ["web-grounding-notice", "reference-note", "pc-scope-notice", "claw-recovery-truth"];
+    return Array.from(content.children).find((node) => {
+      if (!node || node.tagName !== "P") return false;
+      const classes = typeof node.className === "string" ? node.className.split(/\s+/) : [];
+      return !ignored.some((name) => classes.includes(name));
+    }) || null;
+  }
+  function showPartialContinuationError(article, message) {
+    const content = article && article.querySelector ? article.querySelector(".assistant-content") : null;
+    if (!content || !message) return;
+    let note = content.querySelector(".partial-answer-error");
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "reference-note partial-answer-error";
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
+    note.textContent = message;
+  }
+  function wirePartialContinuation(article, answerBody, initialText, conversationId, parent, cleanupNodes) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "retry-button continue-button";
+    button.textContent = deps.uiT("partial-answer-continue");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      let result = null;
+      try {
+        result = await deps.requestAnswer([], null, null, {}, false, false,
+          { article, paragraph: answerBody, initialText, conversationId });
+      } catch (error) {
+        result = { completed: false, error };
+      }
+      const completed = result === true || (result && result.completed === true);
+      if (completed && article.isConnected) {
+        (cleanupNodes || []).forEach((node) => node?.remove?.());
+        window.PadiemChatLifecycle?.set?.(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+      } else if (article.isConnected) {
+        button.disabled = false;
+        button.removeAttribute("aria-disabled");
+        button.removeAttribute("aria-busy");
+        button.textContent = deps.uiT("partial-answer-continue");
+        const message = result && result.error && result.error.message
+          ? result.error.message
+          : result instanceof Error ? result.message : "";
+        if (message) showPartialContinuationError(article, message);
+      }
+    });
+    parent.appendChild(button);
+    return button;
+  }
   function renderStoredAssistant(text, stored, retry = null) {
     const article = addAssistantShell(deps.uiT("stored-conversation"), "status");
     // #9632 후속: 실패로 저장된 턴은 실패 상태와 다시 시도 버튼으로 보인다.
@@ -610,12 +681,11 @@
     // #9673: 다시 시도는 받은 일부를 이어 쓰지 않고 같은 질문의 답을 새로 만든다.
     if (stored && stored.partial === true) {
       const content = article.querySelector(".assistant-content");
-      const paragraph = document.createElement("p");
       let partialText = text;
       if (window.PadiemChatLifecycle?.stripTurnStatusFooter) {
         partialText = window.PadiemChatLifecycle.stripTurnStatusFooter(partialText);
       }
-      paragraph.textContent = partialText;
+      const paragraph = markdownAnswerBody(article, partialText);
       content.appendChild(paragraph);
       const note = document.createElement("p");
       note.className = "reference-note partial-answer-notice";
@@ -632,22 +702,7 @@
           ? retry.context.conversationId : null;
         if (stored.continuable === true && continueConversationId
             && typeof deps.requestAnswer === "function") {
-          const continueButton = document.createElement("button");
-          continueButton.type = "button";
-          continueButton.className = "retry-button continue-button";
-          continueButton.textContent = deps.uiT("partial-answer-continue");
-          continueButton.addEventListener("click", async () => {
-            continueButton.disabled = true;
-            const completed = await deps.requestAnswer([], null, null, {}, false, false,
-              { article, paragraph, conversationId: continueConversationId });
-            if (completed && article.isConnected) {
-              note.remove();
-              retryBox.remove();
-            } else if (article.isConnected) {
-              continueButton.disabled = false;
-            }
-          });
-          retryBox.appendChild(continueButton);
+          wirePartialContinuation(article, paragraph, partialText, continueConversationId, retryBox, [note, retryBox]);
         }
       }
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
@@ -820,7 +875,35 @@
     if (typing) typing.remove();
     article.querySelector("[data-runtime-label]").textContent = deps.uiT("generation-cancelled");
     window.PadiemChatLifecycle?.applyRuntimeLabel?.(article, deps.uiT("generation-cancelled"), "status");
-    content.appendChild(buildRetryBox(deps.uiT("generation-cancelled-copy"), article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, deps.uiT("regenerate")));
+    if (clawGeneralRequest) {
+      content.appendChild(buildRetryBox(deps.uiT("generation-cancelled-copy"), article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, deps.uiT("regenerate")));
+      PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.CANCELLED);
+      revealErrorState(article);
+      return;
+    }
+    const existingParagraph = answerParagraph(content);
+    const partialText = existingParagraph?.textContent || "";
+    let answerBody = existingParagraph;
+    if (partialText.trim()) {
+      answerBody = markdownAnswerBody(article, partialText, existingParagraph);
+      if (answerBody !== existingParagraph) existingParagraph.replaceWith(answerBody);
+    }
+    const note = document.createElement("p");
+    note.className = "reference-note partial-answer-notice";
+    note.setAttribute("role", "status");
+    note.textContent = deps.uiT(partialText ? "partial-answer-stopped" : "generation-cancelled-copy");
+    content.appendChild(note);
+    const actions = document.createElement("div");
+    const regenerateBox = buildRetryBox("", article, retryMessages, retrySkill, null, retryContext, false, deps.uiT("regenerate"), null, true);
+    regenerateBox.classList.remove("error-box");
+    actions.appendChild(regenerateBox);
+    const conversationId = retryContext && typeof retryContext.conversationId === "string" && retryContext.conversationId
+      ? retryContext.conversationId
+      : deps.conversationState?.getConversationId?.() || null;
+    if (partialText && conversationId && typeof deps.requestAnswer === "function") {
+      wirePartialContinuation(article, answerBody, partialText, conversationId, actions, [note, actions]);
+    }
+    content.appendChild(actions);
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.CANCELLED);
     revealErrorState(article);
   }
