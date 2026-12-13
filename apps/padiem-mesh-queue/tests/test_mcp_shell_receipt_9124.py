@@ -372,6 +372,56 @@ def test_silent_shell_keeps_one_dispatch_after_lost_receipt(receipt_system, monk
     asyncio.run(run())
 
 
+def test_short_output_lock_contention_returns_the_completed_result(receipt_system, monkeypatch):
+    import threading
+    system = receipt_system
+    output_store = system.queue.state.pc_output_store
+    held, waiting = threading.Event(), threading.Event()
+    account_io = output_store._account_io
+    pending = []
+    monkeypatch.setattr(output_store, "_schedule_finish_receipts", lambda *args: pending.append(args))
+
+    def observing_account_io(user_id, operation, *args, **kwargs):
+        if held.is_set() and getattr(operation, "__name__", "") == "_begin":
+            waiting.set()
+        return account_io(user_id, operation, *args, **kwargs)
+
+    def hold_lock():
+        held.set()
+        assert waiting.wait(5)
+        time.sleep(0.2)
+
+    monkeypatch.setattr(output_store, "_account_io", observing_account_io)
+
+    async def scenario():
+        token = (await system.chat.state.mcp_gateway_store.issue_token(
+            user_id=OWNER, device_id=DEVICE, name="Primary"))["token"]
+        arguments = {"command": COMMAND, "mode": "user", "retry_key": "lock-contention"}
+        async with (
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.chat), base_url="https://chat.invalid") as chat,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=system.queue), base_url="https://queue.invalid") as queue,
+        ):
+            first = await _call(chat, token, "pc_shell_start", arguments, 1)
+            claim = await _claim(queue)
+            assert claim["dispatch_id"] == first["job_id"]
+            await _settle(system, claim, EXPECTED_OUTPUT)
+            final = await _call(chat, token, "pc_shell_read", {"job_id": first["job_id"]}, 2)
+            assert (final["status"], final["output"]) == ("completed", EXPECTED_OUTPUT)
+            assert pending
+            holder = asyncio.create_task(asyncio.to_thread(account_io, OWNER, hold_lock))
+            try:
+                assert await asyncio.to_thread(held.wait, 5)
+                retry = await _call(chat, token, "pc_shell", arguments, 3)
+                assert (retry["status"], retry["job_id"], retry["output"]) == (
+                    "completed", first["job_id"], EXPECTED_OUTPUT)
+                assert await _claim(queue) is None
+            finally:
+                waiting.set()
+                await holder
+
+    asyncio.run(scenario())
+
+
 async def _release_shell_console(client, claim, *, nonce=None):
     return await client.post(
         ORACLE_MESH_READ_RENEW_PATH,
