@@ -863,6 +863,29 @@ function Get-PreviousReleaseSha([string]$Dir, [string]$CurrentLogPath) {
     return $null
 }
 
+function Get-Com2RunningShas {
+    # Both live links point into per-SHA mirrors. Read them independently:
+    # one unreadable link must not hide the other link's actual commit, and
+    # an empty value makes the caller deploy instead of trusting the record.
+    $chat = ""
+    try {
+        $rawChat = Invoke-Com2Capture "wsl readlink -f /opt/padiem/chat-com2/app"
+        $chatMatch = [regex]::Match("$rawChat", '[0-9a-f]{40}')
+        if ($chatMatch.Success) { $chat = $chatMatch.Value }
+    }
+    catch { $chat = "" }
+
+    $b14 = ""
+    try {
+        $rawB14 = Invoke-Com2Capture "wsl readlink -f /opt/padiem/b14/app"
+        $b14Match = [regex]::Match("$rawB14", '[0-9a-f]{40}')
+        if ($b14Match.Success) { $b14 = $b14Match.Value }
+    }
+    catch { $b14 = "" }
+
+    return [pscustomobject]@{ Chat = $chat; B14 = $b14 }
+}
+
 function Test-Com2ExcludedPath([string]$Path) {
     # Mirror of deploy_path_exclusion in deploy/host-com2/deploy_from_main.sh:
     # test, documentation and sample-environment changes never justify a
@@ -892,7 +915,8 @@ function Test-FrontInputPath([string]$Path) {
             $Path -eq 'deploy/chat-release/release_chat.ps1')
 }
 
-function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$RepoRoot) {
+function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$RepoRoot,
+        $RunningSha = $null, $B14RunningSha = $null) {
     # Changed-path verdicts for STEP 2 (COM2 unit) and STEP 3/4 (front/pages).
     # STEP 2b keeps its own served-version comparison and STEP 5 never skips.
     # The COM2 unit itself re-judges by content once launched; this plan only
@@ -925,7 +949,32 @@ function Get-ReleaseSkipPlan([string]$PreviousSha, [string]$ShaCommit, [string]$
         Front = $(if ($frontNeeded) { 'deploy' } else { 'skip' })
         Reason = $(if (-not $com2Needed -and -not $frontNeeded) { 'unchanged-inputs' } else { 'changed-inputs' })
     }
+    # #9894: the record alone never proves what Chat, B14, or the static
+    # surfaces are serving. If either measured live link is unreadable or
+    # differs from the completed record, both COM2 and front/pages deploy.
+    # Reusing the previous asset stamp in that state would make STEP 5 compare
+    # against the stale release instead of the SHA being released now.
+    $runningUnknown = (($null -ne $RunningSha -and -not $RunningSha) -or
+        ($null -ne $B14RunningSha -and -not $B14RunningSha))
+    $runningMismatch = (($RunningSha -and $RunningSha -ne $PreviousSha) -or
+        ($B14RunningSha -and $B14RunningSha -ne $PreviousSha))
+    if (($plan.Com2 -eq 'skip' -or $plan.Front -eq 'skip') -and
+        ($runningUnknown -or $runningMismatch)) {
+        $plan.Com2 = 'deploy'
+        $plan.Front = 'deploy'
+        $plan.Reason = $(if ($runningUnknown) { 'running-sha-unknown' } else { 'running-sha-mismatch' })
+    }
     return $plan
+}
+
+function Get-ReleaseAssetVersion([string]$FrontAction, [string]$PreviousSha,
+        [string]$ShaCommit, [switch]$DryRun) {
+    # Only a genuine front skip keeps the old live stamp for STEP 5. Any
+    # front deploy, including a live-SHA mismatch repair, uses this SHA.
+    if (-not $DryRun -and $FrontAction -eq 'skip' -and $PreviousSha) {
+        return $PreviousSha.Substring(0, 8)
+    }
+    return $ShaCommit.Substring(0, 8)
 }
 
 function Get-Com2QaCredentials {
@@ -1102,6 +1151,16 @@ if ($Full) {
 else {
     $Script:PreviousReleaseSha = Get-PreviousReleaseSha (Split-Path $Script:ReleaseLogPath -Parent) $Script:ReleaseLogPath
     $Script:SkipPlan = Get-ReleaseSkipPlan $Script:PreviousReleaseSha $shaCommit $RepoRoot
+    if (-not $DryRun -and ($Script:SkipPlan.Com2 -eq 'skip' -or $Script:SkipPlan.Front -eq 'skip')) {
+        # Re-judge every remaining skip against both live links (#9894): the
+        # completed log can name a SHA that one service is not actually using,
+        # and the front can be stale from the same interrupted release.
+        $runningShas = Get-Com2RunningShas
+        $Script:SkipPlan = Get-ReleaseSkipPlan $Script:PreviousReleaseSha $shaCommit $RepoRoot -RunningSha $runningShas.Chat -B14RunningSha $runningShas.B14
+        $chatRunningShown = $(if ($runningShas.Chat) { $runningShas.Chat.Substring(0, 8) } else { 'unknown' })
+        $b14RunningShown = $(if ($runningShas.B14) { $runningShas.B14.Substring(0, 8) } else { 'unknown' })
+        Write-Info "com2 running sha = chat:$chatRunningShown b14:$b14RunningShown (skips re-judged against the host)"
+    }
     $prevShown = $(if ($Script:PreviousReleaseSha) { $Script:PreviousReleaseSha.Substring(0, 8) } else { 'none' })
     Write-Info "skip plan: com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"
     Add-Summary "SKIP_PLAN com2=$($Script:SkipPlan.Com2) front=$($Script:SkipPlan.Front) prev=$prevShown reason=$($Script:SkipPlan.Reason)"
@@ -1330,15 +1389,10 @@ if (-not (Test-Path (Join-Path $shaFrontDir "../padiem-chat/static/index.html"))
 # stamper (stamp_index_html.mjs) is archived into the extraction too: the
 # extracted pages build imports it. Kept in a separate file so this script
 # only orchestrates.
-$assetVersion = $shaCommit.Substring(0, 8)
-if (-not $DryRun -and $Script:SkipPlan.Front -eq 'skip' -and $Script:PreviousReleaseSha) {
-    # STEP 3/4 are skipped below, so the surfaces keep serving the previous
-    # release's stamp. Stamp the comparison copy with that same version:
-    # the front inputs are byte-identical between the two SHAs, so the
-    # stamped bytes still match what is live and STEP 5 verifies the real
-    # surfaces instead of a fresh deploy that never happened.
-    $assetVersion = $Script:PreviousReleaseSha.Substring(0, 8)
-}
+# STEP 3/4 skips keep serving the previous release's stamp, so the comparison
+# copy uses that old version. Every actual front deploy uses the current SHA,
+# including a deploy forced by a live-SHA mismatch or unknown link.
+$assetVersion = Get-ReleaseAssetVersion $Script:SkipPlan.Front $Script:PreviousReleaseSha $shaCommit -DryRun:$DryRun
 $stampStaticDir = Join-Path $tmpRoot "stamped-static"
 Copy-Item $shaStaticDir $stampStaticDir -Recurse
 & node $Script:Stamper $stampStaticDir $assetVersion
