@@ -224,8 +224,9 @@ async def lovetree_assistant(request: Request):
         return _error("lovetree_request_invalid", "입력 형식이 올바르지 않습니다.", 400)
     service = _service(request)
     if body["mode"] not in {"capture", "ask"}:
-        # #9723/#9736: tree_tidy, intro and import_sort are one-shot JSON
-        # lanes, never streams, with or without the capture format parameter.
+        # #9723/#9736/#2521: tree_tidy, tree_review, intro and import_sort
+        # are one-shot JSON lanes, never streams, with or without the
+        # capture format parameter.
         # Lovetree #2538: ask streams on the same SSE shape as capture.
         answer = await service.assist(body)
         timing = _timing_from_attempts(current_rank_attempts(), answer)
