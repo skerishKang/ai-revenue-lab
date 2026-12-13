@@ -675,6 +675,14 @@ def _first_turn_post(client):
     )
 
 
+def _assert_retryable_engine_error(response):
+    # HTTP 200 here is the retryable application error, not a success.
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "engine_execution_failed"
+    assert body["error"]["retryable"] is True
+
+
 class TestFirstTurnGateRoute(unittest.TestCase):
     def test_flag_off_keeps_historical_first_turn_byte_identical(self):
         store = InMemoryFirstTurnGrantStore()
@@ -770,6 +778,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
                 assert first.status_code == 200
+                _assert_retryable_engine_error(first)
                 replay = _first_turn_post(client)
                 assert replay.status_code == 409
                 assert replay.json()["error"]["code"] == "first_turn_dispatch_in_progress"
@@ -794,6 +803,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
                 assert first.status_code == 200
+                _assert_retryable_engine_error(first)
                 adapter.execute = AsyncMock(
                     return_value=base._make_outcome()
                 )
@@ -929,6 +939,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
                 assert first.status_code == 200
+                _assert_retryable_engine_error(first)
         later = FIXED_NOW + _timedelta(seconds=GRANT_TTL_SECONDS + 600)
         adapter.execute = AsyncMock(return_value=base._make_outcome())
         with patch("app.claw_first_turn_authority._utcnow", return_value=later):
