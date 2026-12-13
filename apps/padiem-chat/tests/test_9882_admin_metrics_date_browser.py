@@ -1,9 +1,10 @@
 """#9882 지표 일별 표 날짜 칸 한 줄 고정 + 사용 일지 표 불변.
 
-날짜 칸("2026-11-30")이 네 줄로 쪼개지지 않고 390·900·1440 모두 한 줄이며
-문서가 가로로 넘치지 않는다. 운영센터 사용 일지 표는 공유 규칙
-(.ops-journal-table td, overflow-wrap:anywhere) 그대로라 900·1440에서
-문서 넘침이 없고 칸 줄바꿈 성격도 본래와 같다.
+보이는 날짜는 "MM-DD"만 두고 전체 날짜는 time의 datetime·title과 행의
+data-day에 남긴다. 날짜는 390·900·1440 모두 한 줄이고 칸 밖으로 넘치거나
+옆 칸과 겹치지 않으며 문서가 가로로 넘치지 않는다. 390에서는 휴대폰 표
+규칙(줄인 표·누르면 카드, 카드에는 전체 날짜)이 main과 같고, 운영센터
+사용 일지 표도 공유 규칙 그대로다. 인라인 최소폭은 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -105,18 +106,23 @@ def _stub(page):
 
 
 DATE_CELL_JS = r"""
-(el) => {
+(td) => {
+  const time = td.querySelector('time');
+  const el = time || td;
   const range = document.createRange();
   range.selectNodeContents(el);
   const rects = range.getClientRects();
   const cs = getComputedStyle(el);
   return {
-    text: (el.textContent || '').trim(),
+    text: (td.textContent || '').trim(),
+    datetime: time ? time.getAttribute('datetime') : null,
+    title: time ? time.title : null,
     whiteSpace: cs.whiteSpace,
-    overflowWrap: cs.overflowWrap,
     rects: rects.length,
     rectHeight: rects.length ? rects[0].height : 0,
-    spill: rects.length ? rects[0].right - el.getBoundingClientRect().right : 0,
+    spill: rects.length ? rects[0].right - td.getBoundingClientRect().right : 0,
+    tableStyle: document.querySelector('#metricsTable').getAttribute('style'),
+    tableLayout: getComputedStyle(document.querySelector('#metricsTable')).tableLayout,
   };
 }
 """
@@ -149,12 +155,29 @@ def test_metrics_date_cell_one_line_and_journal_unchanged():
                     state="visible", timeout=15000)
                 cell = page.locator("#metricsBody tr[data-day] td").first
                 got = page.evaluate(DATE_CELL_JS, cell.element_handle())
-                assert got["text"] == _day(-13), (width, got)
+                assert got["text"] == _day(-13)[5:], (width, got)
+                assert got["datetime"] == _day(-13), (width, got)
+                assert got["title"] == _day(-13), (width, got)
+                assert got["whiteSpace"] == "nowrap", (width, got)
                 assert got["rects"] == 1, (width, got)
                 assert got["rectHeight"] < 40, (width, got)
                 assert got["spill"] <= 0, (width, got)
+                assert got["tableStyle"] is None, (width, got)
                 assert page.evaluate(
                     "document.documentElement.scrollWidth") <= width, width
+                if width == 390:
+                    # 휴대폰 표는 main과 같게: 줄인 표 + 누르면 카드, 카드에는 전체 날짜.
+                    assert got["tableLayout"] == "fixed", (width, got)
+                    opt = page.locator(
+                        "#metricsBody tr[data-day] td.col-opt").first
+                    assert opt.evaluate(
+                        "e => getComputedStyle(e).display") == "none", width
+                    page.locator("#metricsBody tr[data-day]").first.click()
+                    page.wait_for_selector(
+                        ".ops-table-sheet:not([hidden])", timeout=10000)
+                    sheet_title = page.locator(".ops-table-sheet-title").inner_text()
+                    assert sheet_title.strip() == _day(-13), sheet_title
+                    assert _day(-13) in page.locator(".ops-table-sheet").inner_text()
                 assert errors == [], errors
                 ctx.close()
 
