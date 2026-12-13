@@ -210,6 +210,9 @@ def pc_browser_command(op: str, *, page_url: str | None = None,
         "$items=@($manifest.artifacts);"
         "foreach($row in $items){if($row.sha256 -cnotmatch '^[0-9a-f]{64}$' -or $row.size_bytes -isnot [ValueType] -or [int64]$row.size_bytes -le 0){$bundleOk=$false}}"
         "if($manifest.schema -ne 1 -or $items.Count -ne 2 -or $items[0].filename -cne 'padiem-user-helper.exe' -or $items[1].filename -cne 'padiem-document-parser.exe' -or $manifest.version -cnotmatch '^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?:-rc[0-9]{1,5})?$'){$bundleOk=$false}}"
+        # Only a manifest that declares the mode may reach it: a helper from
+        # before the mode dies on the argument. No version comparison here.
+        "if($bundleOk -and (@($manifest.capabilities) -cnotcontains 'pc-browser-child')){$bundleOk=$false}"
         "if($bundleOk){$manifestHash=(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant();"
         "if($status.release_manifest_sha256 -cne $manifestHash -or $status.version -cne $manifest.version -or $status.sha256 -cne $items[0].sha256 -or $status.parser_sha256 -cne $items[1].sha256){$bundleOk=$false}}"
         "if($bundleOk -and ((Get-Item -LiteralPath $helperPath).Length -ne [int64]$items[0].size_bytes -or (Get-FileHash -LiteralPath $helperPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $items[0].sha256)){$bundleOk=$false}"

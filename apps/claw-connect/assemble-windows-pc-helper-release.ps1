@@ -50,6 +50,9 @@ foreach ($item in $Inputs) {
 $Manifest = [ordered]@{
     schema = 1
     version = $Version
+    # #105: from 0.3.0-rc8 the helper carries the browser child; the server
+    # runs it only when the verified manifest declares it.
+    capabilities = @('pc-browser-child')
     artifacts = $Records
 }
 $ManifestFile = Join-Path $Bundle 'pc-helper-manifest.json'
