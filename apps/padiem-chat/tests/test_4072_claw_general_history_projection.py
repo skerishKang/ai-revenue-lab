@@ -101,7 +101,7 @@ def test_record_failure_does_not_mask_answer_or_repeat_irreversible_p01_run():
 
 
 def test_incomplete_or_approval_required_is_never_recorded_as_completed():
-    for status, expected in (("waiting_approval", 409), ("failed", 502)):
+    for status, expected in (("waiting_approval", 409), ("failed", 200)):
         store = OwnerStore()
         adapter = base._make_adapter(outcome=base._make_outcome(status=status, answer=None))
         with owner_client(store, adapter) as client:

@@ -769,7 +769,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 502
+                assert first.status_code == 200
                 replay = _first_turn_post(client)
                 assert replay.status_code == 409
                 assert replay.json()["error"]["code"] == "first_turn_dispatch_in_progress"
@@ -793,7 +793,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 502
+                assert first.status_code == 200
                 adapter.execute = AsyncMock(
                     return_value=base._make_outcome()
                 )
@@ -928,7 +928,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 502
+                assert first.status_code == 200
         later = FIXED_NOW + _timedelta(seconds=GRANT_TTL_SECONDS + 600)
         adapter.execute = AsyncMock(return_value=base._make_outcome())
         with patch("app.claw_first_turn_authority._utcnow", return_value=later):

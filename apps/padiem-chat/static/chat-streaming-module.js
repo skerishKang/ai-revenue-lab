@@ -519,7 +519,10 @@
             window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
           }
           const clawFailure = clawGeneralRequest
-            ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
+            ? deps.clawGeneralFailure(
+              data && data.error ? data.error.code : "",
+              Boolean(data && data.error && data.error.retryable === true),
+            )
             : null;
           const message = clawGeneralRequest
             ? clawFailure.message
@@ -623,7 +626,8 @@
       if (contextSnapshot?.pcRunId && !terminalError) throw error;
       if (paragraph) {
         if (clawGeneralRequest) {
-          const clawFailure = deps.clawGeneralFailure(error && error.code);
+          const clawFailure = deps.clawGeneralFailure(
+            error && error.code, Boolean(error && error.retryable === true));
           deps.renderStreamError(article, clawFailure.message,
             outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure, "", true);
         } else {
@@ -870,7 +874,9 @@
           if (recoveryError && recoveryError.name === "AbortError") return false;
         }
       }
-      const clawFailure = clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
+      const clawFailure = clawGeneralRequest
+        ? deps.clawGeneralFailure(error && error.code, Boolean(error && error.retryable === true))
+        : null;
       deps.renderError(
         article,
         clawGeneralRequest && error?.clawFailureDetail === "engine_provider_rate_limited"

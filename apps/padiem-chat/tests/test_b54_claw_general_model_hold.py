@@ -4,7 +4,7 @@ While a selected tier has no executable model route (#3568), a general Claw
 submit is refused by the P01 adapter before any Engine/B14/provider dispatch
 (``tier_hold`` / ``max_tier_hold``, ``NOT_DISPATCHED``). That is a product
 state, not an engine failure, so the browser must never see a generic
-``502 engine_execution_failed`` for it.
+``engine_execution_failed`` for it.
 
 Contract pinned here:
 
@@ -13,7 +13,7 @@ Contract pinned here:
   with a user-facing HOLD message;
 - the quota reservation is refunded (NOT_DISPATCHED, #2226), never consumed;
 - no Engine/B14/provider call is made;
-- non-HOLD engine failures keep the existing 502 projection unchanged.
+- non-HOLD engine failures use the retryable application JSON projection.
 
 No live Engine/provider call is made: the adapter is injected as a stub.
 """
@@ -139,7 +139,7 @@ def _hold_error(code: str) -> P01AdapterError:
     )
 
 
-# ── HOLD projects as a bounded product state, never a generic 502 ───────────
+# ── HOLD projects as a bounded product state, never a generic engine error ──
 
 
 def test_plus_tier_hold_projects_as_tier_unavailable_503() -> None:
@@ -254,7 +254,7 @@ def test_normal_max_tier_hold_projects_no_evidence_headers(
         assert name not in resp.headers
 
 
-def test_non_hold_adapter_error_keeps_existing_502_evidence_seam() -> None:
+def test_non_hold_adapter_error_keeps_retryable_evidence_seam() -> None:
     adapter = _make_adapter()
     adapter.execute = AsyncMock(
         side_effect=P01AdapterError(
@@ -269,8 +269,11 @@ def test_non_hold_adapter_error_keeps_existing_502_evidence_seam() -> None:
             json=_payload(),
             headers={"X-Padiem-Claw-Evidence": "one-shot"},
         )
-    assert resp.status_code == 502
-    assert resp.json()["error"]["code"] == "engine_execution_failed"
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "engine_execution_failed"
+    assert body["error"]["retryable"] is True
     assert resp.headers["x-padiem-claw-run-id"].startswith("run_")
     assert "x-padiem-orchestration-run-id" not in resp.headers
 
@@ -312,10 +315,10 @@ def test_hold_refunds_reservation_and_does_not_dispatch_engine() -> None:
     assert b14_spy.complete.call_count == 0
 
 
-# ── non-HOLD engine failures keep the existing 502 projection ────────────────
+# ── non-HOLD engine failures stay retryable application errors ───────────────
 
 
-def test_non_hold_engine_failure_keeps_generic_502_projection() -> None:
+def test_non_hold_engine_failure_is_retryable_json() -> None:
     adapter = _make_adapter(
         execute_error=P01AdapterError(
             "p01_execution_failed",
@@ -325,9 +328,11 @@ def test_non_hold_engine_failure_keeps_generic_502_projection() -> None:
     )
     with _client(adapter) as client:
         resp = client.post(GENERAL_ROUTE_PATH, json=_payload())
-    assert resp.status_code == 502
+    assert resp.status_code == 200
     body = resp.json()
+    assert body["ok"] is False
     assert body["error"]["code"] == "engine_execution_failed"
+    assert body["error"]["retryable"] is True
 
 
 def test_successful_run_still_streams_terminal_sse() -> None:

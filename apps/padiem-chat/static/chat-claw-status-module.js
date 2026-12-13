@@ -198,11 +198,12 @@
       // Ambiguous = the request may already have reached the engine, so a second
       // POST could double-run it. This is a closed allowlist: on this route the
       // adapter reports Engine unbound/timeout/unreachable and malformed P01
-      // responses as `engine_execution_failed` with status 502, and the #830
-      // invariant keeps a dispatched or ambiguous failure counted rather than
-      // refunded. Every other bounded failure (input, auth, limit, storage,
-      // run-history, tier) is a pre-dispatch denial or a post-run persistence
-      // problem with its own copy, so it must never claim a possible dispatch.
+      // responses as `engine_execution_failed` (retryable application JSON, with
+      // legacy 502 responses still recognized), and the #830 invariant keeps a
+      // dispatched or ambiguous failure counted rather than refunded. Every
+      // other bounded failure (input, auth, limit, storage, run-history, tier)
+      // is a pre-dispatch denial or a post-run persistence problem with its own
+      // copy, so it must never claim a possible dispatch.
       function isAmbiguousClawFailure(data, response) {
         const status = response ? response.status : 0;
         const code = data && data.error && typeof data.error.code === "string" ? data.error.code : "";

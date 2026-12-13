@@ -60,10 +60,11 @@ def test_bounded_invalid_history_fails_closed_without_poisoning_answer():
         assert b"event: delta" in response.body
 
 
-def test_engine_failure_502_emits_no_false_execution_history():
+def test_engine_failure_is_retryable_json_and_emits_no_false_execution_history():
     outcome = _make_outcome(status="failed", answer=None)
     outcome.p01_event_history = _history()
     with _client(_make_adapter(outcome=outcome)) as client:
         response = client.post("/api/claw/general", json=_payload())
-    assert response.status_code == 502
+    assert response.status_code == 200
+    assert response.json()["error"]["retryable"] is True
     assert "event: p01_event" not in response.text

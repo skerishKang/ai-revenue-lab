@@ -43,6 +43,7 @@ import asyncio
 from dataclasses import replace
 import inspect
 import json
+import logging
 import time
 from .native_calendar_intent import parse_native_calendar_intent
 from .native_calendar_adapter import execute_native_calendar_plan
@@ -331,6 +332,37 @@ from .claw_general_capabilities import (
 
 
 
+_LOG = logging.getLogger(__name__)
+_ENGINE_TEMPORARY_MESSAGE = "잠시 뒤 다시 시도해 주세요."
+
+
+def _engine_temporary_response(detail: str, *, reason_code: str):
+    """Return a retryable application error that the edge passes through.
+
+    The Chat streaming lanes keep their HTTP response successful and carry the
+    failure in the application frame. A 5xx here can be replaced by the edge's
+    own gateway document before the browser's JSON reader sees it, so this
+    bounded temporary failure uses the same successful transport shape.
+    """
+    code = reason_code if isinstance(reason_code, str) and re.fullmatch(
+        r"[a-z][a-z0-9_]{0,63}", reason_code
+    ) else "p01_execution_failed"
+    _LOG.warning("claw_general engine failure code=%s detail=%s", code, detail)
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": {
+                "code": "engine_execution_failed",
+                "message": _ENGINE_TEMPORARY_MESSAGE,
+                "detail": detail,
+                "retryable": True,
+            },
+        },
+        status_code=200,
+        headers=_NO_STORE_HEADERS,
+    )
+
+
 async def _claw_general_run_claim(
     request: Request,
     model_user_text: str,
@@ -413,17 +445,8 @@ async def _claw_general_terminal(
     if status_value != "completed" or not outcome.answer:
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행이 완료되지 않았습니다.",
-                    "detail": P01_FAILURE_DETAIL_CONTRACT,
-                },
-            },
-            status_code=502,
-            headers=_NO_STORE_HEADERS,
+        return _engine_temporary_response(
+            P01_FAILURE_DETAIL_CONTRACT, reason_code="p01_execution_incomplete",
         ), None
 
     # Preserve the existing completed-path persistence contract; the live
@@ -696,38 +719,24 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 status_code=503,
                 headers=hold_headers,
             )
-        failure_headers = dict(_NO_STORE_HEADERS)
+        failure = _engine_temporary_response(
+            _safe_engine_failure_detail(exc), reason_code=exc.code,
+        )
+        failure.headers.update({
+            name: value for name, value in _NO_STORE_HEADERS.items()
+            if name not in failure.headers
+        })
         if evidence_requested:
             # The outcome never materialized, so only the route-minted Claw run
             # id is available as the correlation ref on this path.
-            failure_headers.update(_claw_evidence_response_headers(run.run_id, None))
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행에 실패했습니다.",
-                    "detail": _safe_engine_failure_detail(exc),
-                },
-            },
-            status_code=502,
-            headers=failure_headers,
-        )
+            failure.headers.update(_claw_evidence_response_headers(run.run_id, None))
+        return failure
     except Exception:
         _clear_reservation()
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행에 실패했습니다.",
-                    "detail": P01_FAILURE_DETAIL_UNKNOWN,
-                },
-            },
-            status_code=502,
-            headers=_NO_STORE_HEADERS,
+        return _engine_temporary_response(
+            P01_FAILURE_DETAIL_UNKNOWN, reason_code="p01_execution_failed",
         )
     _clear_reservation()
 

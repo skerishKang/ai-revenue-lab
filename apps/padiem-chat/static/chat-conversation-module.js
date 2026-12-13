@@ -768,7 +768,14 @@
     if (!entry) return null;
     return Object.freeze({ message: deps.uiT(entry.message), hint: deps.uiT(entry.hint) });
   }
-  function clawGeneralFailure(code) {
+  function clawGeneralFailure(code, retryable = false) {
+    if (retryable === true) {
+      return Object.freeze({
+        message: deps.uiT("claw-error-generic"),
+        hint: deps.uiT("try-again"),
+        retryable: true,
+      });
+    }
     if (code === "input_too_long") {
       return { message: "보낼 수 있는 입력 길이를 넘었어요.", hint: "핵심만 남기거나 여러 메시지로 나눠 보내 주세요." };
     }
@@ -798,7 +805,7 @@
     // terminal Engine error. Do not offer a one-click replay (even manual)
     // until the operator checks existing results. Ordinary Chat retains its
     // established retry behavior; this guard is Claw-general only.
-    if (clawGeneralRequest) {
+    if (clawGeneralRequest && !(clawFailure && clawFailure.retryable === true)) {
       const hint = document.createElement("p");
       hint.textContent = deps.uiT("claw-general-check-runs");
       // A provable pre-dispatch refusal has no run to check, so its next step is

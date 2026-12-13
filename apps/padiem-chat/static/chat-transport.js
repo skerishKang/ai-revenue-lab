@@ -24,6 +24,7 @@
     const message = streamErrorMessage(data, status);
     const error = new Error(message);
     if (data && data.error && typeof data.error.code === "string") error.code = data.error.code;
+    if (data && data.error && data.error.retryable === true) error.retryable = true;
     // #9632 후속: 실패로 저장된 턴의 대화 ID를 실어 재시도가 같은 대화에 닿는다.
     if (data && typeof data.conversation_id === "string") error.conversationId = data.conversation_id;
     if (status === 422 || (data && data.ok === false && data.error)) error.terminalRecord = true;
@@ -630,8 +631,9 @@
       const error = errorFor(data, "AI 작업을 하지 못했습니다. 다시 시도해 주세요.");
       // #3566: preserve ONLY the closed, source-owned rate-limit classification
       // for Claw presentation. Never trust a provider message as the category.
-      if (response.status === 502 && data?.error?.code === "engine_execution_failed" &&
-          data?.error?.detail === "engine_provider_rate_limited") {
+      if ((response.status === 200 || response.status === 502)
+          && data?.error?.code === "engine_execution_failed"
+          && data?.error?.detail === "engine_provider_rate_limited") {
         error.clawFailureDetail = "engine_provider_rate_limited";
       }
       throw error;
@@ -684,8 +686,9 @@
     if (!response.ok || !contentType.startsWith("text/event-stream")) {
       const data = await response.json().catch(() => null);
       const error = errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);
-      if (response.status === 502 && data?.error?.code === "engine_execution_failed" &&
-          data?.error?.detail === "engine_provider_rate_limited") {
+      if ((response.status === 200 || response.status === 502)
+          && data?.error?.code === "engine_execution_failed"
+          && data?.error?.detail === "engine_provider_rate_limited") {
         error.clawFailureDetail = "engine_provider_rate_limited";
       }
       throw error;
