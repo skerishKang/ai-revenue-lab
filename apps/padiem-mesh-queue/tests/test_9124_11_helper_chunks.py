@@ -1,4 +1,4 @@
-﻿"""#9124-11: helper output arrives in pieces, survives a break, and reads mid-run.
+"""#9124-11: helper output arrives in pieces, survives a break, and reads mid-run.
 
 The sender is the real ``JobRun``; the door is a fake that hands each signed
 body to the real inbox store, so order, duplicates and resume are judged by
@@ -78,6 +78,8 @@ class FakeDoor:
             return "released", None, None
         if word == "out_of_order":
             return "out_of_order", answer.get("next_seq"), None
+        if word == "stale_attempt":
+            return "stale_attempt", answer.get("next_seq"), None
         return "stop", None, None
 
 
@@ -280,3 +282,110 @@ def test_helper_restart_mid_job_does_not_corrupt_the_stream(store):
         run2.stop.set()
         thread2.join(timeout=10)
     assert inbox_bytes(report_store, "stdout") == stdout
+
+
+def set_current_attempt(db, attempt):
+    """Make the jobs table the authority for this dispatch's current helper attempt."""
+    moment = _iso(time.time())
+    db.execute(
+        "INSERT OR IGNORE INTO pc_device_links (link_id, user_id, mesh_node_id, label, state, "
+        "roots_json, pairing_code_id, created_at, updated_at, revoked_at) "
+        "VALUES (?,?,?,NULL,'active','[]',NULL,?,?,NULL)",
+        ("pclink_" + "2" * 32, "usr_test", "node-fixture-1", moment, moment))
+    found = db.execute("SELECT 1 FROM queue_helper_jobs WHERE dispatch_id=?", (DISPATCH,)).fetchone()
+    if found:
+        db.execute("UPDATE queue_helper_jobs SET attempt=? WHERE dispatch_id=?", (attempt, DISPATCH))
+        return
+    db.execute(
+        "INSERT INTO queue_helper_jobs (dispatch_id, link_id, mesh_node_id, state, attempt, "
+        "nonce_sha256, lease_until, assigned_at, taken_at) VALUES (?,?,?,'leased',?,?,?,?,?)",
+        (DISPATCH, "pclink_" + "2" * 32, "node-fixture-1", attempt, "a" * 64,
+         _iso(time.time() + 3600), moment, moment))
+
+
+def send_report(store, seq, *, attempt=2, kind="stdout", data=None, final=None):
+    body = {"kind": kind}
+    if attempt is not None:
+        body["attempt"] = attempt
+    if data is not None:
+        body["data"] = base64.b64encode(data).decode("ascii")
+    if final is not None:
+        body.update(final)
+    raw = json.dumps(body, separators=(",", ":")).encode("utf-8")
+    return _run(store.accept_helper_report(
+        dispatch_id=DISPATCH, seq=seq, body_sha256=hashlib.sha256(raw).hexdigest(),
+        attempt=attempt, kind=kind, data=body.get("data"), final=final))
+
+
+def final_fields(stdout):
+    return {"status": "ok", "exit_code": 0,
+            "stdout_bytes": len(stdout), "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+            "stderr_bytes": 0, "stderr_sha256": hashlib.sha256(b"").hexdigest()}
+
+
+def inbox_row(db):
+    return db.execute("SELECT * FROM queue_helper_report_inbox WHERE dispatch_id=?",
+                      (DISPATCH,)).fetchone()
+
+
+def test_a_late_resend_from_the_old_attempt_cannot_erase_the_current_attempt(store):
+    report_store, db = store
+    set_current_attempt(db, 2)
+    assert send_report(report_store, 1, kind="started")["outcome"] == "accepted"
+    assert send_report(report_store, 2, data=b"new-head")["outcome"] == "accepted"
+    assert send_report(report_store, 3, data=b"-tail")["outcome"] == "accepted"
+    assert send_report(report_store, 4, kind="stderr", data=b"new-error")["outcome"] == "accepted"
+    before = inbox_row(db)
+    saved = {stream: inbox_bytes(report_store, stream) for stream in ("stdout", "stderr")}
+    assert before[1] == 5                         # next_seq
+    assert saved == {"stdout": b"new-head-tail", "stderr": b"new-error"}
+
+    # Both the first sequence and a later sequence can arrive again after the retry.
+    for seq, kind, data in ((1, "started", None), (2, "stdout", b"old-attempt")):
+        answer = send_report(report_store, seq, attempt=1, kind=kind, data=data)
+        assert answer["outcome"] == "stale_attempt"
+        assert inbox_row(db) == before
+        assert {stream: inbox_bytes(report_store, stream)
+                for stream in ("stdout", "stderr")} == saved
+
+    # An attempt the jobs table has not reached is refused for the same reason: its
+    # bytes belong neither to the current attempt nor to a safe resend of an older one.
+    answer = send_report(report_store, 5, attempt=3, kind="running")
+    assert answer["outcome"] == "stale_attempt"
+    assert inbox_row(db) == before
+    assert {stream: inbox_bytes(report_store, stream)
+            for stream in ("stdout", "stderr")} == saved
+
+
+def test_a_late_final_from_the_old_attempt_leaves_the_current_final_empty(store):
+    report_store, db = store
+    set_current_attempt(db, 2)
+    assert send_report(report_store, 1, data=b"new")["outcome"] == "accepted"
+    before = inbox_row(db)
+    assert _run(report_store.helper_inbox(dispatch_id=DISPATCH))["final"] is None
+
+    answer = send_report(report_store, 2, attempt=1, kind="final",
+                         final=final_fields(b"old"))
+    assert answer["outcome"] == "stale_attempt"
+    assert inbox_row(db) == before
+    assert inbox_bytes(report_store, "stdout") == b"new"
+    assert _run(report_store.helper_inbox(dispatch_id=DISPATCH))["final"] is None
+
+    # The current attempt can still finish from the bytes the late final did not touch.
+    assert send_report(report_store, 2, kind="final",
+                       final=final_fields(b"new"))["outcome"] == "accepted"
+    assert _run(report_store.helper_inbox(dispatch_id=DISPATCH))["final"]["status"] == "ok"
+
+
+def test_a_report_without_an_attempt_follows_the_jobs_tables_current_attempt(store):
+    report_store, db = store
+    set_current_attempt(db, 1)
+    assert send_report(report_store, 1, attempt=None, kind="started")["outcome"] == "accepted"
+    assert _run(report_store.helper_inbox(dispatch_id=DISPATCH))["attempt"] == 1
+
+    set_current_attempt(db, 2)
+    assert send_report(report_store, 1, attempt=None, kind="started")["outcome"] == "accepted"
+    view = _run(report_store.helper_inbox(dispatch_id=DISPATCH))
+    assert (view["attempt"], view["next_seq"]) == (2, 2)
+    assert send_report(report_store, 2, attempt=None, data=b"legacy")["outcome"] == "accepted"
+    assert inbox_bytes(report_store, "stdout") == b"legacy"

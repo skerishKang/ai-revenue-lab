@@ -166,6 +166,10 @@ class JobsDoor:
         code = (payload.get("error") or {}).get("code") if type(payload.get("error")) is dict else None
         if code == "helper_report_out_of_order" and next_seq is not None:
             return "out_of_order", next_seq, None
+        if code == "helper_report_stale_attempt":
+            # #9124-11: the job belongs to a newer attempt now. End this run's
+            # reporting instead of resending old pieces over its output.
+            return "stale_attempt", next_seq, None
         return "stop", None, None
 
 

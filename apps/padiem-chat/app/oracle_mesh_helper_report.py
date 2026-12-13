@@ -78,6 +78,7 @@ _REFUSALS = {
     "out_of_order": (409, "helper_report_out_of_order"),
     "conflict": (409, "helper_report_conflict"),
     "closed": (409, "helper_report_closed"),
+    "stale_attempt": (409, "helper_report_stale_attempt"),
     "output_mismatch": (409, "helper_report_output_mismatch"),
     "too_large": (413, "helper_report_job_too_large"),
 }
@@ -139,9 +140,8 @@ def read_report(raw: bytes) -> dict[str, Any] | None:
     """One report body as the inbox takes it, or None when it is not one.
 
     #9124-11: a body may name its helper attempt (``attempt``, optional for
-    older helpers); the inbox starts the job's stream over when the attempt
-    changes, instead of splicing a restarted helper's pieces onto the old
-    attempt's prefix.
+    older helpers). The inbox compares it with the jobs table's current attempt,
+    so late reports from a replaced attempt cannot erase the current output.
     """
     try:
         body = json.loads(raw.decode("utf-8"))

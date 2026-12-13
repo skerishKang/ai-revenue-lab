@@ -259,12 +259,21 @@ class PcHelperReportStore:
         if job["kind"] != "command" or not job["user_mode"] or not job["nonce_sha256"]:
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)
-        # #9124-11: pieces belong to one helper attempt. A report naming a
-        # different attempt (or the jobs table's current one, for a helper
-        # too old to name it) starts this job's stream over: the old
-        # attempt's files go, and its sequences can no longer be spliced in.
-        stamp = attempt if attempt is not None else await self._current_attempt(dispatch_id)
+        # #9124-11: the jobs table decides which attempt is current. A late
+        # resend from a replaced attempt, or one from an attempt the job has
+        # not reached, must not delete or splice into the current attempt's
+        # files. The helper stops reporting when it hears stale_attempt.
+        current = await self._current_attempt(dispatch_id)
+        if attempt is not None and current is not None and attempt != current:
+            return {"outcome": "stale_attempt", "next_seq": row["next_seq"] if row else 1}
+        stamp = current if current is not None else attempt
         if row is not None and stamp is not None and row["attempt"] != stamp:
+            if row["attempt"] is not None and row["attempt"] > stamp:
+                # Defensive fail-closed path for an unexpected future row. The
+                # normal forward-only jobs table takes the smaller-row branch.
+                return {"outcome": "stale_attempt", "next_seq": row["next_seq"]}
+            # Only an older attempt's remainder is replaced. Reports without an
+            # attempt number follow the jobs table's current attempt as before.
             await asyncio.to_thread(self._unlink, dispatch_id)
             row = None
         next_seq = row["next_seq"] if row else 1

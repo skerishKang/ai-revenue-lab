@@ -321,6 +321,27 @@ def test_a_resend_is_taken_once_and_a_different_body_under_the_same_sequence_is_
     assert lane.output(job["dispatch_id"], "stdout") == (200, b"abc")
 
 
+def test_a_replaced_or_future_attempt_is_refused_without_touching_the_current_output(lane):
+    job = lane.job(1)
+    moment = _moment()
+    lane.db.execute(
+        "INSERT INTO pc_device_links (link_id, user_id, mesh_node_id, label, state, roots_json, "
+        "pairing_code_id, created_at, updated_at, revoked_at) "
+        "VALUES (?,?,?,NULL,'active','[]',NULL,?,?,NULL)",
+        ("pclink_" + "d" * 32, OWNER, "node-fixture-1", moment, moment))
+    lane.db.execute(
+        "INSERT INTO queue_helper_jobs (dispatch_id, link_id, mesh_node_id, state, attempt, "
+        "nonce_sha256, lease_until, assigned_at, taken_at) VALUES (?,?,?,'leased',2,?,?,?,?)",
+        (job["dispatch_id"], "pclink_" + "d" * 32, "node-fixture-1", "a" * 64,
+         _moment(600), moment, moment))
+    assert lane.report(job, 1, {**_piece("stdout", b"new"), "attempt": 2})[0] == 200
+    refused = (409, {"ok": False, "error": {"code": "helper_report_stale_attempt"}, "next_seq": 2})
+    for attempt in (1, 3):
+        assert lane.report(job, 2, {**_piece("stdout", b"other"), "attempt": attempt}) == refused
+        assert lane.inbox(job["dispatch_id"])[1]["attempt"] == 2
+        assert lane.output(job["dispatch_id"], "stdout") == (200, b"new")
+
+
 def test_bytes_left_by_an_attempt_that_never_reached_its_row_are_not_doubled(lane):
     job = lane.job(1)
     lane.report(job, 1, _piece("stdout", b"kept"))

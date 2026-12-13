@@ -247,13 +247,16 @@ def test_a_report_is_signed_under_the_inbox_context_and_reads_its_answers():
                   _answer(200, {"ok": True, "released": True}),
                   _answer(409, {"ok": False, "error": {"code": "helper_report_out_of_order"}, "next_seq": 1}),
                   _answer(409, {"ok": False, "error": {"code": "helper_report_conflict"}, "next_seq": 3}),
+                  _answer(409, {"ok": False, "error": {"code": "helper_report_stale_attempt"},
+                                "next_seq": 4}),
                   _answer(404, {"ok": False, "error": {"code": "not_found"}}),
                   _answer(429, retry_after="9"), OSError("x"))
     jobs = _jobs(report=report)
     body = b'{"kind":"started"}'
-    outcomes = [jobs.report(DISPATCH, 1, body) for _ in range(7)]
+    outcomes = [jobs.report(DISPATCH, 1, body) for _ in range(8)]
     assert outcomes == [("accepted", 2, None), ("released", None, None), ("out_of_order", 1, None),
-                        ("stop", None, None), ("stop", None, None), ("throttled", None, 9),
+                        ("stop", None, None), ("stale_attempt", 4, None),
+                        ("stop", None, None), ("throttled", None, 9),
                         ("unreachable", None, None)]
     path, headers, sent = report.seen[0]
     assert path == "/api/claw/connector/mesh-reads/helper-report" and sent == body
@@ -329,6 +332,14 @@ def test_a_refused_report_ends_the_job_and_its_child():
 
     run, word = _run(_job(), execute, Door(_answer(404, {"ok": False, "error": {"code": "not_found"}})))
     assert word == "refused" and stopped.is_set()
+
+
+def test_a_stale_attempt_answer_ends_this_runs_reporting_without_a_retry():
+    report = Door(_answer(409, {"ok": False, "error": {"code": "helper_report_stale_attempt"},
+                                "next_seq": 2}))
+    _, word = _run(_job(), _frames(*_ok_frames()), report)
+    assert word == "stale_attempt"
+    assert [json.loads(body)["kind"] for _, _, body in report.seen] == ["started"]
 
 
 def test_a_quiet_job_says_it_is_still_running_once_a_third_of_its_lease():
