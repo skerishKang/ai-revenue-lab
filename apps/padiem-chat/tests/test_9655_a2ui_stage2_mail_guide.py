@@ -185,7 +185,7 @@ def test_the_card_flag_must_be_exactly_true() -> None:
 
 
 def test_the_guide_template_is_the_stage1_mail_card_shape() -> None:
-    block = MAIL_CARD_GUIDE.split("```a2ui\n", 1)[1].rsplit("\n```", 1)[0]
+    block = MAIL_CARD_GUIDE.split("```a2ui\n", 1)[1].split("\n```", 1)[0]
     message = json.loads(block)
     surface = message["createSurface"]
 

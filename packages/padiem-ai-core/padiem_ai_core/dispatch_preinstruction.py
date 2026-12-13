@@ -61,7 +61,8 @@ _COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 # the stage-1 renderer draws, mail button included.
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
-    "블록 밖 설명은 한두 줄로 짧게 쓰세요. 그 밖의 질문에는 a2ui 블록을 쓰지 마세요. "
+    "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이면 아래 표 카드 예시처럼 "
+    "Table 카드 블록을 하나만 내세요. 그 밖의 질문에는 a2ui 블록을 쓰지 마세요. "
     "블록은 아래 예시와 같은 createSurface 하나로 만들고, dataModel.mail의 to·subject·body에 "
     "받는 사람·제목·본문을 담으세요. 받는 사람의 이메일 주소를 모르면 to에는 이름만 쓰고, "
     "주소를 지어내지 마세요. 단추는 '복사'와 '메일로 보내기'만 쓰세요. 예시:\n"
@@ -89,6 +90,27 @@ MAIL_CARD_GUIDE = (
     '      {"id": "mail_button", "component": "Button", "child": "mail_label", "variant": "primary", "action": {"functionCall": {"@call": "openMail", "args": {"to": {"@path": "/mail/to"}, "subject": {"@path": "/mail/subject"}, "body": {"@path": "/mail/body"}}}}}\n'
     "    ],\n"
     '    "dataModel": {"mail": {"to": "받는 사람", "subject": "제목", "body": "본문"}}\n'
+    "  }\n"
+    "}\n"
+    "```\n"
+    "표 카드 안내: 비교·표 질문이면 Table 카드 블록을 하나만 내고, 블록 밖 설명은 한두 줄로 짧게 쓰세요. "
+    "Table의 columns는 머리줄 글자 배열, rows는 같은 너비의 행 배열로 만들고, 칸에는 글자만 넣으세요. "
+    "단추는 '복사'만 쓰세요. 예시:\n"
+    "```a2ui\n"
+    "{\n"
+    '  "version": "1.0",\n'
+    '  "createSurface": {\n'
+    '    "surfaceId": "table_card",\n'
+    '    "catalogId": "padiem-chat-v1",\n'
+    '    "components": [\n'
+    '      {"id": "root", "component": "Card", "child": "table_card_box"},\n'
+    '      {"id": "table_card_box", "component": "Column", "children": ["cmp_table", "actions"]},\n'
+    '      {"id": "cmp_table", "component": "Table", "columns": ["항목", "값"], "rows": [["항목1", "값1"], ["항목2", "값2"]]}, \n'
+    '      {"id": "actions", "component": "Row", "children": ["copy_button"], "justify": "end"},\n'
+    '      {"id": "copy_label", "component": "Text", "text": "복사"},\n'
+    '      {"id": "copy_button", "component": "Button", "child": "copy_label", "action": {"functionCall": {"@call": "copyText", "args": {"target": "cmp_table"}}}}\n'
+    "    ],\n"
+    '    "dataModel": {}\n'
     "  }\n"
     "}\n"
     "```"

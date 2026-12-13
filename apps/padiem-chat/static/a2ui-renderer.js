@@ -10,7 +10,7 @@
  *     drawn and is reported in the result instead.
  * Product-neutral: no Chat globals are read. The host passes copyText and
  * onAction; the host stylesheet maps the --a2ui-* design tokens.
- * Pilot catalog: Text, Row, Column, Card, Divider, Button; functions
+ * Pilot catalog: Text, Row, Column, Card, Divider, Button, Table; functions
  * formatString (absolute ${/path} only) and copyText({target}). copyText
  * copies only the text that the target component actually drew, like every
  * other copy button in Chat: a card can never copy a hidden string.
@@ -38,6 +38,9 @@
   const MAX_COMPONENTS = 200; // tier-limit-keep: 1 화면 하나가 만드는 DOM 노드 수 보호
   const MAX_DEPTH = 12; // tier-limit-keep: 1 재귀 깊이 보호
   const MAX_TEXT_CHARS = 20000; // tier-limit-keep: 1 글 하나가 만드는 DOM 크기 보호
+  const MAX_TABLE_ROWS = 50; // tier-limit-keep: 1 표 행 수 보호
+  const MAX_TABLE_COLS = 8; // tier-limit-keep: 1 표 열 수 보호
+  const MAX_TABLE_CELL_CHARS = 2000; // tier-limit-keep: 1 표 칸 한 개 글자 수 보호
   const MAX_DETAIL_CHARS = 40; // tier-limit-keep: 1 오류 보고에 담기는 모델 글자의 길이 보호
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
@@ -179,8 +182,19 @@
 
   // The text a drawn component shows, read back from the DOM that was drawn.
   function shownText(node) {
+    if (node.classList && node.classList.contains("a2ui-table")) {
+      const lines = [];
+      for (const row of Array.from(node.querySelectorAll("tr"))) {
+        lines.push(Array.from(row.children).map((cell) => cell.textContent).join(" | "));
+      }
+      return lines.join("\n");
+    }
     if (node.classList.contains("a2ui-text")) return node.textContent;
     if (node.classList.contains("a2ui-divider")) return "";
+    if (node.classList.contains("a2ui-table-wrap")) {
+      const table = node.querySelector(".a2ui-table");
+      return table ? shownText(table) : null;
+    }
     if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card")) return null;
     const parts = Array.from(node.children).map(shownText).filter((part) => part !== null);
     if (!parts.length) return null;
@@ -284,6 +298,82 @@
   }
 
   const BUILDERS = Object.freeze({
+    Table(def, ctx) {
+      if (!Array.isArray(def.columns) || !Array.isArray(def.rows)) {
+        ctx.errors.push(fail("TABLE_SHAPE", def.id));
+        return null;
+      }
+      if (def.columns.length < 1 || def.columns.length > MAX_TABLE_COLS) {
+        ctx.errors.push(fail("TABLE_COLS", def.id));
+        return null;
+      }
+      if (def.rows.length < 1 || def.rows.length > MAX_TABLE_ROWS) {
+        ctx.errors.push(fail("TABLE_ROWS", def.id));
+        return null;
+      }
+      const width = def.columns.length;
+      const resolveCell = (value) => {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+          return resolve(value, ctx.surface, ctx.errors);
+        }
+        if (isObject(value) && own(value, "@path")) {
+          return resolve(value, ctx.surface, ctx.errors);
+        }
+        ctx.errors.push(fail("TABLE_CELL", def.id));
+        return null;
+      };
+      const headCells = [];
+      for (const column of def.columns) {
+        const text = resolveCell(column);
+        if (text === null || text.length > MAX_TABLE_CELL_CHARS) {
+          ctx.errors.push(fail("TABLE_CELL_TOO_LONG", def.id));
+          return null;
+        }
+        headCells.push(text);
+      }
+      const bodyRows = [];
+      for (const row of def.rows) {
+        if (!Array.isArray(row) || row.length !== width) {
+          ctx.errors.push(fail("TABLE_ROW_WIDTH", def.id));
+          return null;
+        }
+        const cells = [];
+        for (const value of row) {
+          const text = resolveCell(value);
+          if (text === null || text.length > MAX_TABLE_CELL_CHARS) {
+            ctx.errors.push(fail("TABLE_CELL_TOO_LONG", def.id));
+            return null;
+          }
+          cells.push(text);
+        }
+        bodyRows.push(cells);
+      }
+      const wrap = element(ctx, "div", "a2ui-table-wrap");
+      const table = element(ctx, "table", "a2ui-table");
+      const thead = element(ctx, "thead", "a2ui-table-head");
+      const headRow = element(ctx, "tr", "a2ui-table-row");
+      for (const text of headCells) {
+        const th = element(ctx, "th", "a2ui-table-cell");
+        th.setAttribute("scope", "col");
+        th.textContent = text;
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      const tbody = element(ctx, "tbody", "a2ui-table-body");
+      for (const cells of bodyRows) {
+        const tr = element(ctx, "tr", "a2ui-table-row");
+        for (const text of cells) {
+          const td = element(ctx, "td", "a2ui-table-cell");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(thead);
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      return wrap;
+    },
     Text(def, ctx) {
       const text = resolve(def.text, ctx.surface, ctx.errors);
       if (text.length > MAX_TEXT_CHARS) {
