@@ -13,9 +13,12 @@ or its pipe/frame/nonce contract.
 """
 from __future__ import annotations
 
+import json
+import locale
 import os
 import subprocess
 import sys
+import uuid
 
 _ORIGINAL_POPEN = subprocess.Popen
 _CREATE_NO_WINDOW = 0x08000000
@@ -51,9 +54,77 @@ def _ensure_standard_streams() -> None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
+#: Same stdin bound the browser child itself reads (#105).
+_BROWSER_REQUEST_MAX_CHARS = 1_000_000  # tier-limit-keep: 3 receiver stdin bound, mirrors kagent.pc_browser_child.main
+
+
+def _write_browser_answer(answer: dict) -> None:
+    payload = (json.dumps(answer, ensure_ascii=True) + "\n").encode("ascii")
+    view = memoryview(payload)
+    while view:
+        written = os.write(1, view)
+        view = view[written:]
+
+
+def _browser_request_text() -> str:
+    """The one request document, read the way the child reads stdin (#105).
+
+    The frozen helper is windowed, so ``sys.stdout`` may be replaced by the
+    devnull guard, but descriptor 0 still carries the caller's pipe. Bytes
+    are decoded with the locale encoding a text-mode stdin would use, which
+    is how the server's console script reaches a native child today.
+    """
+    stream = getattr(sys.stdin, "buffer", None)
+    if stream is not None:
+        raw = stream.read(_BROWSER_REQUEST_MAX_CHARS)
+        encoding = locale.getpreferredencoding(False) or "utf-8"
+        return raw.decode(encoding, "replace")
+    chunks = []
+    remaining = _BROWSER_REQUEST_MAX_CHARS
+    while remaining > 0:
+        chunk = os.read(0, remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    encoding = locale.getpreferredencoding(False) or "utf-8"
+    return b"".join(chunks).decode(encoding, "replace")
+
+
+def _browser_child_main() -> int:
+    """One browser step in this process; the pipe service never starts (#105).
+
+    The paired helper bundle is the component install/update already
+    delivers to every paired PC. Carrying the browser child here means a
+    step runs from the verified bundle instead of depending on an ambient
+    ``kagent`` import in the console account's Python.
+    """
+    request_id = uuid.uuid4().hex
+    try:
+        from kagent.pc_browser_child import run
+    except Exception:
+        _write_browser_answer(
+            {"ok": "false", "code": "browser_child_missing", "request_id": request_id})
+        return 1
+    try:
+        text = _browser_request_text()
+        request = json.loads(text) if text.strip() else {}
+    except ValueError:
+        request = None
+    try:
+        answer = run(request)
+    except Exception:
+        answer = {"ok": "false", "code": "browser_internal_error"}
+    answer["request_id"] = request_id
+    _write_browser_answer(answer)
+    return 0 if answer.get("ok") == "true" else 1
+
+
 def main() -> int:
-    _ensure_standard_streams()
     _install_child_console_guard()
+    if sys.argv[1:] == ["--pc-browser-child"]:
+        return _browser_child_main()
+    _ensure_standard_streams()
     from claw_connect.user_helper_service import main as helper_main
 
     return helper_main()
