@@ -213,6 +213,7 @@
 @media (max-width: 920px) {
   :root {
     --workspace-rail: 264px;
+    --chat-wrap-width: min(760px, calc(100vw - 30px));
   }
 
   .app-shell,

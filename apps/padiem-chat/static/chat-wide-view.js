@@ -1,10 +1,9 @@
 /* 전체로 보기: 대화 카드가 사이드바 오른쪽 전부를 쓰는 상태의 단추 배선.
- * 상태는 이 브라우저의 저장소에만 기억한다("1"/"0"). 저장소를 쓸 수 없는
- * 브라우저에서는 이번 방문만 적용한다. 좁은 화면(920px 이하)에서는 적용하지
- * 않는다 — 단추도 그 폭에서는 CSS가 감춘다. */
+ * 상태는 화면이 열려 있는 동안만 기억한다. 새로고침하면 원래 크기로 돌아간다.
+ * 좁은 화면(920px 이하)에서는 적용하지 않는다 — 단추도 그 폭에서는 CSS가 감춘다. */
 (function () {
   "use strict";
-  var STORAGE_KEY = "padiem-chat-wide-view";
+  var wideView = false;
 
   function labelFor(wide) {
     var key = wide ? "chat-wide-view-exit" : "chat-wide-view";
@@ -29,33 +28,22 @@
     }
   }
 
-  function readStored() {
-    try {
-      return window.localStorage.getItem(STORAGE_KEY) === "1";
-    } catch (_) {
-      return false;
-    }
-  }
-
   function initChatWideView() {
     var shell = document.querySelector(".app-shell");
     var toggle = document.getElementById("chatWideToggle");
     if (!shell || !toggle) return;
     toggle.addEventListener("click", function () {
-      var wide = !shell.classList.contains("chat-wide-view");
-      applyWide(wide);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, wide ? "1" : "0");
-      } catch (_) {}
+      wideView = !wideView;
+      applyWide(wideView);
     });
-    applyWide(readStored());
+    applyWide(wideView);
     window.addEventListener("padiem:localechange", function () {
-      applyWide(shell.classList.contains("chat-wide-view"));
+      applyWide(wideView);
     });
     var narrow = window.matchMedia("(max-width: 920px)");
     if (narrow.addEventListener) {
       narrow.addEventListener("change", function () {
-        applyWide(readStored());
+        applyWide(wideView);
       });
     }
   }

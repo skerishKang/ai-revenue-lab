@@ -130,15 +130,12 @@ html[data-theme="padiem-glass"] body .app-shell {
   ) .composer-wrap {
     left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
     width: calc(var(--padiem-six-panel-width) - (2 * var(--padiem-six-panel-input-inset)));
-    /* 대표 결정(12-13): 입력창은 카드 가장자리에 붙는다. 안쪽 여백 변수는
-       프레임 토큰 하나가 권한이고, 입력창만 이 자리에서 0으로 둔다. */
-    --padiem-six-panel-input-inset: 0px;
     transform: none;
   }
   /* #5661: past 1920px the frame lane recenters (the margin in the 1921px block
      above), so the composer must recenter with it or the body and the input
-     split into two columns. Same lane start as the frame margin — the composer
-     starts at the frame edge at every width (대표 결정 12-13 카드 정렬). */
+     split into two columns. The composer keeps the same 14px inner inset
+     from the recentered frame edge at every width. */
   @media (min-width: 1921px) {
     html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed):not(.chat-wide-view):is(
       [data-state="home"], [data-state="chat"], [data-state="claw"]
@@ -153,23 +150,24 @@ html[data-theme="padiem-glass"] body .app-shell {
   /* Collapsing the sidebar changes the shared frame location once, for all
      destinations; it must not change between an empty and active conversation. */
   html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed:not(.chat-wide-view) :is(
-    .conversation, .composer-wrap, .calendar-view, .connectors-view,
+    .conversation, .calendar-view, .connectors-view,
     .library-view, .automation-view, .meeting-view, .util-view,
     .settings-advanced-view
   ) {
     width: min(920px, calc(100% - 48px));
   }
   /* 전체로 보기: 유리 대화 카드가 사진 면 자리까지 넓어지고 입력창이 같은
-     카드 폭을 쓴다(사진 면은 아래 display:none 규칙에서 감춘다). */
+     안쪽 14px 경계에 맞는다(사진 면은 아래 display:none 규칙에서 감춘다). */
   html[data-theme="padiem-glass"] body .app-shell[data-state="chat"].chat-wide-view {
     --padiem-six-panel-left: 24px;
     --padiem-six-panel-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
+    --padiem-six-panel-wide-frame-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
   }
-  /* 접힌 유리 입력창도 카드 왼쪽 가장자리에 붙는다(폭은 위 접힘 규칙). */
+  /* 접힌 유리 입력창도 카드 안쪽 14px 경계에 맞춘다. 전체로 보기에서는 넓은
+     틀을, 꺼짐에서는 위 접힘 틀 폭에서 양쪽 14px를 뺀다. */
   html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed .composer-wrap {
-    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left));
-    width: calc(var(--padiem-six-panel-width) - (2 * var(--padiem-six-panel-input-inset)));
-    --padiem-six-panel-input-inset: 0px;
+    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
+    width: calc(var(--padiem-six-panel-wide-frame-width, min(920px, calc(100vw - var(--workspace-rail, 252px) - 48px))) - (2 * var(--padiem-six-panel-input-inset)));
     transform: none;
   }
 }
