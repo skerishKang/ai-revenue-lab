@@ -52,15 +52,16 @@ _RECORDED = (
     "AND attempt.finished_at IS NOT NULL)"
 )
 _COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
-            "final_json", "refused", "first_at", "last_at")
+            "final_json", "refused", "attempt", "first_at", "last_at")
 
 
-def _piece(dispatch_id, seq, body_sha256, kind, data, final) -> bytes:
+def _piece(dispatch_id, seq, body_sha256, kind, data, final, attempt=None) -> bytes:
     """The bytes one report adds, after the shape the door promised is checked again."""
     if (not isinstance(dispatch_id, str) or not _DISPATCH.fullmatch(dispatch_id)
             or type(seq) is not int or seq < 1
             or not isinstance(body_sha256, str) or not _DIGEST.fullmatch(body_sha256)
-            or kind not in REPORT_KINDS):
+            or kind not in REPORT_KINDS
+            or (attempt is not None and (type(attempt) is not int or attempt < 1))):
         raise ValueError("invalid helper report")
     if kind in OUTPUT_KINDS:
         if final is not None or not isinstance(data, str):
@@ -188,16 +189,17 @@ class PcHelperReportStore:
         ).bind(dispatch_id, *(values[column] for column in _COLUMNS)).run()
 
     async def accept_helper_report(self, *, dispatch_id, seq, body_sha256=None, kind=None,
-                                   data=None, final=None, encoded_body=None, device_proof=None):
+                                   data=None, final=None, encoded_body=None, device_proof=None,
+                                   attempt=None):
         """Take one verified report; the answer is what the helper needs to send next."""
         if self.device_keys is not None or device_proof is not None or encoded_body is not None:
             return await self._accept_device_report(dispatch_id, seq, encoded_body, device_proof)
-        piece = _piece(dispatch_id, seq, body_sha256, kind, data, final)
+        piece = _piece(dispatch_id, seq, body_sha256, kind, data, final, attempt)
         if not self.enabled:
             return {"outcome": "unknown"}
         await self.prune()
         async with self._turn(dispatch_id):
-            return await self._accept(dispatch_id, seq, body_sha256, kind, piece, final)
+            return await self._accept(dispatch_id, seq, body_sha256, kind, piece, final, attempt)
 
     async def _accept_device_report(self, dispatch_id, seq, encoded_body, device_proof):
         if (
@@ -226,8 +228,9 @@ class PcHelperReportStore:
                 return {"outcome": "invalid"}
             kind = report["kind"]
             final = report.get("final")
-            piece = _piece(dispatch_id, seq, digest, kind, report.get("data"), final)
-            answer = await self._accept(dispatch_id, seq, digest, kind, piece, final)
+            attempt = report.get("attempt")
+            piece = _piece(dispatch_id, seq, digest, kind, report.get("data"), final, attempt)
+            answer = await self._accept(dispatch_id, seq, digest, kind, piece, final, attempt)
             if self.helper_commands is not None and answer.get("outcome") in ("accepted", "duplicate"):
                 # #9124 step six: a helper that is still reporting still holds its claim.
                 try:
@@ -236,7 +239,14 @@ class PcHelperReportStore:
                     logging.getLogger(__name__).warning("pc_helper_commands_renew=deferred")
             return answer
 
-    async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final):
+    async def _current_attempt(self, dispatch_id):
+        row = await self.db.prepare(
+            "SELECT attempt FROM queue_helper_jobs WHERE dispatch_id=?"
+        ).bind(dispatch_id).first()
+        attempt = row["attempt"] if row else None
+        return attempt if type(attempt) is int and attempt >= 1 else None
+
+    async def _accept(self, dispatch_id, seq, body_sha256, kind, piece, final, attempt=None):
         job = await self.db.prepare(
             "SELECT kind, COALESCE(user_mode,0) AS user_mode, nonce_sha256, "
             + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
@@ -249,6 +259,14 @@ class PcHelperReportStore:
         if job["kind"] != "command" or not job["user_mode"] or not job["nonce_sha256"]:
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)
+        # #9124-11: pieces belong to one helper attempt. A report naming a
+        # different attempt (or the jobs table's current one, for a helper
+        # too old to name it) starts this job's stream over: the old
+        # attempt's files go, and its sequences can no longer be spliced in.
+        stamp = attempt if attempt is not None else await self._current_attempt(dispatch_id)
+        if row is not None and stamp is not None and row["attempt"] != stamp:
+            await asyncio.to_thread(self._unlink, dispatch_id)
+            row = None
         next_seq = row["next_seq"] if row else 1
         if seq > next_seq:
             return {"outcome": "out_of_order", "next_seq": next_seq}
@@ -271,10 +289,11 @@ class PcHelperReportStore:
             refused = "output_mismatch"
         if refused:
             # Kept on the row so the executor stops waiting here and asks the console.
-            await self._save(dispatch_id, row, refused=refused)
+            await self._save(dispatch_id, row, refused=refused, attempt=stamp)
             return {"outcome": refused, "next_seq": next_seq}
         await self._save(
             dispatch_id, row, next_seq=next_seq + 1, last_kind=kind, last_sha256=body_sha256,
+            attempt=stamp,
             stdout_bytes=sizes["stdout"], stderr_bytes=sizes["stderr"],
             final_json=json.dumps(final, sort_keys=True) if kind == "final" else None)
         return {"outcome": "accepted", "next_seq": next_seq + 1}

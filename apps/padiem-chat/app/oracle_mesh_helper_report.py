@@ -136,19 +136,29 @@ def _whole(value: Any) -> bool:
 
 
 def read_report(raw: bytes) -> dict[str, Any] | None:
-    """One report body as the inbox takes it, or None when it is not one."""
+    """One report body as the inbox takes it, or None when it is not one.
+
+    #9124-11: a body may name its helper attempt (``attempt``, optional for
+    older helpers); the inbox starts the job's stream over when the attempt
+    changes, instead of splicing a restarted helper's pieces onto the old
+    attempt's prefix.
+    """
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return None
     if type(body) is not dict:
         return None
+    attempt = body.get("attempt")
+    if attempt is not None and (type(attempt) is not int or attempt < 1):
+        return None
+    named = {"attempt": attempt} if attempt is not None else {}
     kind = body.get("kind")
     if kind in ("started", "running"):
-        return {"kind": kind} if set(body) == {"kind"} else None
+        return {"kind": kind, **named} if set(body) <= {"kind", "attempt"} else None
     if kind in OUTPUT_KINDS:
         data = body.get("data")
-        if set(body) != {"kind", "data"} or not isinstance(data, str):
+        if set(body) - {"kind", "data", "attempt"} or not isinstance(data, str):
             return None
         try:
             piece = base64.b64decode(data, validate=True)
@@ -156,8 +166,8 @@ def read_report(raw: bytes) -> dict[str, Any] | None:
             return None
         if not piece or len(piece) > PIECE_BYTES:
             return None
-        return {"kind": kind, "data": data}
-    if kind != "final" or set(body) != FINAL_KEYS:
+        return {"kind": kind, "data": data, **named}
+    if kind != "final" or not FINAL_KEYS <= set(body) or set(body) - FINAL_KEYS - {"attempt"}:
         return None
     status, exit_code = body["status"], body["exit_code"]
     if status not in FINAL_STATUSES or (exit_code is not None and type(exit_code) is not int):
@@ -169,7 +179,8 @@ def read_report(raw: bytes) -> dict[str, Any] | None:
         if not _whole(body[stream + "_bytes"]) or not isinstance(digest, str) \
                 or not _DIGEST.fullmatch(digest):
             return None
-    return {"kind": "final", "final": {key: body[key] for key in sorted(FINAL_KEYS - {"kind"})}}
+    return {"kind": "final",
+            "final": {key: body[key] for key in sorted(FINAL_KEYS - {"kind"})}, **named}
 
 
 async def _bounded_body(request: Request) -> bytes | None:

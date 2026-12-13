@@ -287,7 +287,7 @@ def test_a_job_is_reported_in_order_in_pieces_and_its_final_is_let_go():
     pieces = [base64.b64decode(body["data"]) for _, body in reports if body["kind"] == "stdout"]
     assert max(len(piece) for piece in pieces) == direct.REPORT_PIECE_BYTES and b"".join(pieces) == stdout
     final = reports[-1][1]
-    assert final == {"kind": "final", "status": "ok", "exit_code": 0,
+    assert final == {"kind": "final", "status": "ok", "exit_code": 0, "attempt": 1,
                      "stdout_bytes": len(stdout), "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
                      "stderr_bytes": 4, "stderr_sha256": hashlib.sha256(b"warn").hexdigest()}
     assert run.every == 20
