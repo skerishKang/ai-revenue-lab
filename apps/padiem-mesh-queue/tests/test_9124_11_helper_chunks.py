@@ -27,6 +27,8 @@ if str(QUEUE.with_name("claw-connect")) not in sys.path:
     sys.path.append(str(QUEUE.with_name("claw-connect")))
 
 import schema  # noqa: E402
+from pc_helper_command_store import PcHelperCommandStore  # noqa: E402
+from pc_helper_job_store import attempt_nonce, attempt_nonce_sha256  # noqa: E402
 from pc_helper_report_store import PcHelperReportStore  # noqa: E402
 
 from app.d1_sqlite import SqliteD1, connect  # noqa: E402
@@ -355,6 +357,58 @@ def test_a_late_resend_from_the_old_attempt_cannot_erase_the_current_attempt(sto
     assert inbox_row(db) == before
     assert {stream: inbox_bytes(report_store, stream)
             for stream in ("stdout", "stderr")} == saved
+
+
+def record_result(db, nonce_sha256):
+    db.execute(
+        "INSERT INTO oracle_mesh_result_attempts (dispatch_id, nonce_sha256, receipt_kind, "
+        "user_id, run_id, command_id, revision_ref, account_ref, workspace_ref, device_id, "
+        "node_ref, root_ref, kind, finished_at) SELECT dispatch_id, ?, 'result', user_id, "
+        "run_id, command_id, revision_ref, account_ref, workspace_ref, device_id, node_ref, "
+        "root_ref, kind, ? FROM oracle_mesh_dispatch WHERE dispatch_id=?",
+        (nonce_sha256, _iso(time.time()), DISPATCH))
+
+
+def bind_attempt_nonces(db):
+    """Give the jobs row and its dispatch the canonical nonce of their current attempt."""
+    link = "pclink_" + "2" * 32
+    previous = attempt_nonce_sha256(DISPATCH, 1, link)
+    current = attempt_nonce_sha256(DISPATCH, 2, link)
+    for table in ("queue_helper_jobs", "oracle_mesh_dispatch"):
+        db.execute("UPDATE %s SET nonce_sha256=? WHERE dispatch_id=?" % table, (current, DISPATCH))
+    return previous, current
+
+
+def test_previous_attempt_result_does_not_release_current_attempt_output(store):
+    report_store, db = store
+    set_current_attempt(db, 2)
+    previous, _current = bind_attempt_nonces(db)
+    record_result(db, previous)
+
+    answer = send_report(report_store, 1, data=b"current")
+    assert answer["outcome"] == "accepted"
+    assert inbox_bytes(report_store, "stdout") == b"current"
+    view = _run(report_store.helper_inbox(dispatch_id=DISPATCH))
+    assert (view["attempt"], view["next_seq"], view["final"]) == (2, 2, None)
+
+
+def test_previous_attempt_result_does_not_hold_back_current_attempt_final(store):
+    report_store, db = store
+    set_current_attempt(db, 2)
+    previous, current = bind_attempt_nonces(db)
+    assert send_report(report_store, 1, data=b"new")["outcome"] == "accepted"
+    assert send_report(report_store, 2, kind="final",
+                       final=final_fields(b"new"))["outcome"] == "accepted"
+    record_result(db, previous)
+
+    commands = PcHelperCommandStore(SqliteD1(db), history=None, jobs=None, reports=report_store)
+    final = _run(commands.next_final())
+    assert final is not None
+    assert final["dispatch_id"] == DISPATCH
+    assert final["nonce"] == attempt_nonce(DISPATCH, 2, "pclink_" + "2" * 32)
+    assert final["status"] == "ok"
+    assert send_report(report_store, 2, kind="final",
+                       final=final_fields(b"new"))["outcome"] == "duplicate"
 
 
 def test_a_late_final_from_the_old_attempt_leaves_the_current_final_empty(store):
