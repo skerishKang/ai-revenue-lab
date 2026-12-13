@@ -27,6 +27,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
+from .chat_key_intake import key_registration_card, mask_user_messages
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
@@ -258,6 +259,61 @@ def _last_user_text(messages: Any) -> str:
             content = message.get("content")
             return content if isinstance(content, str) else ""
     return ""
+
+
+async def _chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, *, stream: bool, timing=None):
+    """#9864 PR1: mask every key candidate first; a candidate in the newest
+    turn ends the turn with the confirmation card (nothing is saved as a
+    credential yet, and no model lane runs)."""
+    candidates = mask_user_messages(messages)
+    if not candidates:
+        return None
+    card_text, card_payload = key_registration_card(candidates)
+    latest_user = _last_user_text(messages)
+    store = getattr(request.app.state, "history_store", None)
+    saved_id = None
+    if uid is not None and store is not None and latest_user:
+        try:
+            if browser_project_id is None:
+                saved_id = await store.append_exchange(
+                    uid, conversation_id, latest_user, card_text,
+                    product_scope=PRODUCT_SCOPE_CHAT,
+                )
+            else:
+                saved_id = await store.append_exchange(
+                    uid, conversation_id, latest_user, card_text,
+                    project_id=browser_project_id,
+                    product_scope=PRODUCT_SCOPE_CHAT,
+                )
+        except Exception:
+            saved_id = None
+    if not stream:
+        payload = {"answer": card_text, "key_registration_card": card_payload}
+        if saved_id is not None:
+            payload["conversation_id"] = saved_id
+        return JSONResponse(payload)
+    done_payload: dict[str, Any] = {"done": True, "key_registration_card": card_payload}
+    if saved_id is not None:
+        done_payload["conversation_id"] = saved_id
+
+    async def card_iterator():
+        yield _public_sse("delta", {"delta": card_text})
+        yield _public_sse("done", done_payload)
+
+    async def timed_iterator():
+        try:
+            async for chunk in card_iterator():
+                yield chunk
+        finally:
+            if timing is not None:
+                timing.emit()
+
+    return StreamingResponse(
+        timed_iterator(),
+        status_code=200,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 async def _no_connector_tools() -> tuple[Any, ...]:
@@ -683,6 +739,12 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await _chat_key_card_turn(
+        request, messages, uid, conversation_id, browser_project_id,
+        stream=True, timing=timing,
+    )
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:
@@ -1538,6 +1600,12 @@ async def _api_chat_intake(request: Request):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await _chat_key_card_turn(
+        request, messages, uid, conversation_id, browser_project_id,
+        stream=False,
+    )
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:

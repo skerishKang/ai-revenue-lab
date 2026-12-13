@@ -76,8 +76,15 @@ HARNESS = """<!doctype html>
       </button>
     </div>
   </main>
+  <div id="messageList" hidden></div>
+  <template id="assistantMessageTemplate"><article class="message assistant-message"><div class="assistant-body"><div class="assistant-meta"><span data-assistant-product>Padiem Chat</span><span data-runtime-label></span></div><div class="assistant-content"></div></div></article></template>
+  <form class="composer" id="composerForm">
+    <input id="messageInput" type="text">
+    <button id="sendButton" type="submit">보내기</button>
+  </form>
   <script src="./product-capabilities.js"></script>
 <script src="./byok-one-screen.js"></script>
+<script src="./chat-key-card.js"></script>
 </body>
 </html>
 """
@@ -172,6 +179,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
         "request_urls": [],
         "credential_mutations": [],
         "byok_counts": {"detect": 0, "register": 0},
+        "byok_register_bodies": [],
         "byok_detect_result": None,
         "verify_bodies": [],
         "verify_fail": None,
@@ -227,13 +235,15 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
         if path == "/api/byok/register":
             state["byok_counts"]["register"] += 1
             body = json.loads(request.post_data or "{}")
-            state["credentials"][body["provider"]] = {
+            state["byok_register_bodies"].append(body)
+            provider = str(body.get("provider") or "")
+            state["credentials"][provider] = {
                 "last4": str(body.get("key", ""))[-4:],
                 "endpoint": CUSTOM_ENDPOINT,
             }
             route.fulfill(status=200, json={
                 "ok": True,
-                "selection": {"provider": body["provider"], "model": body["model"]},
+                "selection": {"provider": provider, "model": body.get("model")},
                 "models": MANUAL_MODELS,
             })
             return
