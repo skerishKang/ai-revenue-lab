@@ -35,6 +35,10 @@ def verdict(rows):
     return "skipped"
 
 
+def evidence_status(rows):
+    return "incomplete" if not rows or any(verdict([row]) == "incomplete" for row in rows) else "complete"
+
+
 def latest_run(runs, head_sha, pr_number):
     matching = [run for run in runs if run.get("head_sha") == head_sha
                 and any(pr.get("number") == pr_number for pr in run.get("pull_requests", [])
@@ -102,7 +106,8 @@ def main():
     rows = snapshot(os.environ["GITHUB_REPOSITORY"], head, event["pull_request"]["number"])
     result = verdict(rows)
     lines = ["## CI gate observation (non-blocking)", "", f"Head: `{head}`",
-             f"Snapshot verdict: **{result}**", "", "| Workflow | Job | Selection / result | Run / attempt |",
+             f"Snapshot verdict: **{result}**", f"Evidence: **{evidence_status(rows)}**",
+             "", "| Workflow | Job | Selection / result | Run / attempt |",
              "| --- | --- | --- | --- |"]
     for row in rows:
         result_text = row.get("reason") or row.get("conclusion") or row.get("status", "unknown")

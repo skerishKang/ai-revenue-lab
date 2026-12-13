@@ -46,6 +46,12 @@ class VerdictTest(unittest.TestCase):
                 {"selected": True, "status": "completed", "conclusion": "failure"},
                 {"selected": None}]
         self.assertEqual(module.verdict(rows), "failure")
+        self.assertEqual(module.evidence_status(rows), "incomplete")
+
+    def test_completeness_is_distinct_from_failure(self):
+        self.assertEqual(module.evidence_status([]), "incomplete")
+        self.assertEqual(module.evidence_status([{"selected": True, "status": "completed", "conclusion": "failure"}]), "complete")
+        self.assertEqual(module.evidence_status([{"selected": False, "reason": "path does not match"}]), "complete")
 
     def test_head_and_attempt_filter(self):
         prs = [{"number": 44}]
