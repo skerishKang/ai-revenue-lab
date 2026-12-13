@@ -217,6 +217,9 @@ def _json_lane_shape_ok(parsed: Any, user: str) -> bool:
     mode = payload.get("mode") if isinstance(payload, dict) else None
     if mode == "tree_tidy":
         return isinstance(parsed.get("tag_proposals"), list)
+    if mode == "tree_review":
+        return (isinstance(parsed.get("findings"), list)
+                and isinstance(parsed.get("proposals"), list))
     if mode == "intro":
         return isinstance(parsed.get("blurb_proposals"), list)
     if mode == "import_sort":
@@ -316,7 +319,7 @@ class FormalFreeLovetreeClient:
         except (json.JSONDecodeError, TypeError, AttributeError):
             payload_mode = None
         if payload_mode in {
-            "capture", "tree_tidy", "intro", "import_sort", "ask", "find",
+            "capture", "tree_tidy", "tree_review", "intro", "import_sort", "ask", "find",
         }:
             mode_label = payload_mode
         for rank, current in enumerate(candidates, start=1):

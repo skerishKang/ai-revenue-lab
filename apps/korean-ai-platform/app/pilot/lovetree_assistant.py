@@ -22,6 +22,11 @@ model builds web queries, a search provider gathers candidates, and the
 model picks among them. Only normalized YouTube video URLs survive, the
 daily counter counts one find as one call, and the flow lives in
 lovetree_assistant_find.py.
+
+Lovetree #2521 adds the tree_review JSON lane (AI tree review): one call
+inspects a tree, its branches and moments, and returns findings with
+per-moment tag or branch proposals on the same shared daily counter.
+Title, tag and reason text never reaches the ledger.
 """
 from __future__ import annotations
 
@@ -97,10 +102,19 @@ LOVETREE_ASK_ITEM_TYPE_MAX_CHARS = 32  # tier-limit-keep: 3 caller item kind bou
 LOVETREE_ASK_ITEM_ID_MAX_CHARS = 128  # tier-limit-keep: 3 caller item id bound
 LOVETREE_ASK_ITEM_TITLE_MAX_CHARS = 200  # tier-limit-keep: 3 caller item title bound
 LOVETREE_ASK_ITEM_TEXT_MAX_CHARS = 2000  # tier-limit-keep: 3 caller item text bound
+LOVETREE_REVIEW_BRANCH_LIMIT = 20  # tier-limit-keep: 3 agreed review branch count bound
+LOVETREE_REVIEW_MOMENT_LIMIT = 40  # tier-limit-keep: 3 agreed review moment count bound
+LOVETREE_REVIEW_TITLE_MAX_CHARS = 100  # tier-limit-keep: 3 receiving review title bound
+LOVETREE_REVIEW_TAGS_PER_MOMENT_CAP = 3  # tier-limit-keep: 3 server cap on the requested per-moment tag count
+LOVETREE_REVIEW_TAG_MAX_CHARS_CAP = 24  # tier-limit-keep: 3 server cap on the requested tag length
+LOVETREE_REVIEW_FINDING_LIMIT = 20  # tier-limit-keep: 3 agreed review finding count bound
+LOVETREE_REVIEW_PROPOSAL_LIMIT = 40  # tier-limit-keep: 3 agreed review proposal count bound
+LOVETREE_REVIEW_REASON_MAX_CHARS = 120  # tier-limit-keep: 3 receiving review reason bound
 _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
+LOVETREE_REVIEW_KINDS = frozenset({"mixed_branch", "scattered_moments", "tag_mismatch"})
 _REQUEST_FIELDS = frozenset({
-    "mode", "capture", "tidy", "intro", "import", "messages", "user_hash",
+    "mode", "capture", "tidy", "review", "intro", "import", "messages", "user_hash",
     "item", "question", "history", "find",
 })
 _REQUEST_OPTIONAL_FIELDS = frozenset({"locale", USER_TIER_FIELD})
@@ -407,6 +421,121 @@ def _validate_tidy_input(value: dict[str, Any], locale: Any, tier: str) -> dict[
     }
     if "locale" in value:
         result["locale"] = locale
+    if USER_TIER_FIELD in value:
+        result[USER_TIER_FIELD] = tier
+    return result
+
+
+def _validate_review_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
+    """Lovetree #2521: one tree, its branches and moments, with caller bounds."""
+    user_hash = _validated_user_hash(value)
+    if locale is not None and locale not in {"ko", "en"}:
+        raise LovetreeRequestError(
+            "locale is invalid", field="locale", reason="invalid_value")
+    review = _checked_object(
+        value["review"], required=("tree", "branches", "moments", "limits"),
+        optional=(), path="review", message="review fields are invalid")
+    tree = _checked_object(
+        review["tree"], required=("id", "name"), optional=(),
+        path="review.tree", message="review tree fields are invalid")
+    normalized_tree = {
+        "id": _id_text(tree["id"], field="review.tree.id"),
+        "name": _required_text(
+            tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
+            field="review.tree.name"),
+    }
+    branches = review["branches"]
+    if not isinstance(branches, list):
+        raise LovetreeRequestError(
+            "review branch list is invalid",
+            field="review.branches", reason="invalid_type")
+    if len(branches) > LOVETREE_REVIEW_BRANCH_LIMIT:
+        raise LovetreeRequestError(
+            "review branch list is invalid",
+            field="review.branches", reason="too_many")
+    normalized_branches: list[dict[str, Any]] = []
+    seen_branches: set[str] = set()
+    for index, branch in enumerate(branches):
+        branch_path = f"review.branches[{index}]"
+        _checked_object(
+            branch, required=("id", "name"), optional=(),
+            path=branch_path, message="review branch fields are invalid")
+        branch_id = _id_text(branch["id"], field=f"{branch_path}.id")
+        if branch_id in seen_branches:
+            raise LovetreeRequestError(
+                "review branch id is invalid",
+                field=f"{branch_path}.id", reason="invalid_value")
+        seen_branches.add(branch_id)
+        normalized_branches.append({
+            "id": branch_id,
+            "name": _required_text(
+                branch["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
+                field=f"{branch_path}.name"),
+        })
+    limits = _checked_object(
+        review["limits"],
+        required=("max_moments", "max_tags_per_moment", "tag_max_chars"),
+        optional=(), path="review.limits", message="review limits fields are invalid")
+    normalized_limits = {
+        "max_moments": min(
+            _positive_int(limits["max_moments"], field="review.limits.max_moments"),
+            LOVETREE_REVIEW_MOMENT_LIMIT),
+        "max_tags_per_moment": min(
+            _positive_int(limits["max_tags_per_moment"],
+                          field="review.limits.max_tags_per_moment"),
+            LOVETREE_REVIEW_TAGS_PER_MOMENT_CAP),
+        "tag_max_chars": min(
+            _positive_int(limits["tag_max_chars"],
+                          field="review.limits.tag_max_chars"),
+            LOVETREE_REVIEW_TAG_MAX_CHARS_CAP),
+    }
+    moments = review["moments"]
+    if not isinstance(moments, list):
+        raise LovetreeRequestError(
+            "review moment list is invalid",
+            field="review.moments", reason="invalid_type")
+    if (len(moments) > LOVETREE_REVIEW_MOMENT_LIMIT
+            or len(moments) > normalized_limits["max_moments"]):
+        raise LovetreeRequestError(
+            "review moment list is invalid",
+            field="review.moments", reason="too_many")
+    normalized_moments: list[dict[str, Any]] = []
+    seen_moments: set[str] = set()
+    for index, moment in enumerate(moments):
+        moment_path = f"review.moments[{index}]"
+        _checked_object(
+            moment, required=("id", "title", "tags", "branch_id"),
+            optional=(), path=moment_path, message="review moment fields are invalid")
+        moment_id = _id_text(moment["id"], field=f"{moment_path}.id")
+        if moment_id in seen_moments:
+            raise LovetreeRequestError(
+                "review moment id is invalid",
+                field=f"{moment_path}.id", reason="invalid_value")
+        seen_moments.add(moment_id)
+        branch_id = moment["branch_id"]
+        if branch_id is not None:
+            branch_id = _id_text(branch_id, field=f"{moment_path}.branch_id")
+        normalized_moments.append({
+            "id": moment_id,
+            "title": _required_text(
+                moment["title"], maximum=LOVETREE_REVIEW_TITLE_MAX_CHARS,
+                field=f"{moment_path}.title"),
+            "tags": _string_list(
+                moment["tags"], limit=LOVETREE_DRAFT_TAG_LIMIT,
+                maximum=LOVETREE_CONTEXT_TAG_MAX_CHARS, field=f"{moment_path}.tags"),
+            "branch_id": branch_id,
+        })
+    result: dict[str, Any] = {
+        "mode": "tree_review",
+        "review": {
+            "tree": normalized_tree,
+            "branches": normalized_branches,
+            "moments": normalized_moments,
+            "limits": normalized_limits,
+        },
+        "user_hash": user_hash,
+        "locale": locale if locale is not None else "ko",
+    }
     if USER_TIER_FIELD in value:
         result[USER_TIER_FIELD] = tier
     return result
@@ -733,6 +862,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
     mode_hint = value.get("mode") if isinstance(value, dict) else None
     if mode_hint == "tree_tidy":
         required_fields: tuple[str, ...] = ("mode", "tidy", "user_hash")
+    elif mode_hint == "tree_review":
+        required_fields = ("mode", "review", "user_hash")
     elif mode_hint == "intro":
         required_fields = ("mode", "intro", "user_hash")
     elif mode_hint == "import_sort":
@@ -754,6 +885,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
     tier = normalize_user_tier(value.get(USER_TIER_FIELD))
     if value["mode"] == "tree_tidy":
         return _validate_tidy_input(value, locale, tier)
+    if value["mode"] == "tree_review":
+        return _validate_review_input(value, locale, tier)
     if value["mode"] == "intro":
         return _validate_intro_input(value, locale, tier)
     if value["mode"] == "import_sort":
@@ -766,7 +899,7 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         return validate_find_input(value, locale, tier)
     if value["mode"] != "capture":
         raise LovetreeRequestError(
-            "only capture, tree_tidy, intro, import_sort, ask and find modes are available",
+            "only capture, tree_tidy, tree_review, intro, import_sort, ask and find modes are available",
             field="mode", reason="invalid_value")
     user_hash = _validated_user_hash(value)
     capture = _checked_object(
@@ -1099,6 +1232,47 @@ def render_tidy_prompt(request: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def review_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
+    """The review model context; the usage hash is deliberately excluded."""
+    context: dict[str, Any] = {
+        "mode": request["mode"],
+        "review": request["review"],
+    }
+    if request.get("locale") is not None:
+        context["locale"] = request["locale"]
+    return context
+
+
+def render_review_prompt(request: dict[str, Any]) -> tuple[str, str]:
+    limits = request["review"]["limits"]
+    instruction = (
+        "러브트리 트리 점검 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
+        "앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
+        '{"findings":[{"kind":"mixed_branch","moment_ids":["요청 review.moments의 id"],'
+        '"branch_id":"요청 review.branches의 id","reason":"이유"}],'
+        '"proposals":[{"type":"tag_change","moment_id":"요청 review.moments의 id",'
+        '"tags":["태그"]},'
+        '{"type":"branch_move","moment_id":"요청 review.moments의 id",'
+        '"to_branch_id":"요청 review.branches의 id"}]} 입니다. '
+        "kind는 mixed_branch·scattered_moments·tag_mismatch 중 하나만 쓰고, "
+        f"findings는 최대 {LOVETREE_REVIEW_FINDING_LIMIT}개, proposals는 최대 "
+        f"{LOVETREE_REVIEW_PROPOSAL_LIMIT}개이며 순간당 하나만 제안하세요. "
+        "mixed_branch와 scattered_moments의 branch_id는 필수이고 tag_mismatch는 "
+        f"null도 됩니다. reason은 {LOVETREE_REVIEW_REASON_MAX_CHARS}자 이하로 쓰세요. "
+        f"tag_change의 태그는 순간당 최대 {limits['max_tags_per_moment']}개, 한 개 최대 "
+        f"{limits['tag_max_chars']}자입니다. branch_move는 지금 가지와 다른 가지로만 "
+        "제안하세요. moment와 branch id는 요청에 있는 것만 쓰고 개인정보나 다른 "
+        "사람의 자료를 추측하지 마세요."
+    )
+    locale = request.get("locale")
+    if locale in _LOCALE_LANGUAGE_NAMES:
+        instruction += f" reason은 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
+    return (
+        instruction,
+        json.dumps(review_prompt_context(request), ensure_ascii=False, separators=(",", ":")),
+    )
+
+
 def render_intro_prompt(request: dict[str, Any]) -> tuple[str, str]:
     instruction = (
         "러브트리 소개글 도우미로 답하세요. 반드시 JSON 객체 하나만 반환하고 "
@@ -1153,6 +1327,10 @@ def render_import_prompt(request: dict[str, Any]) -> tuple[str, str]:
 
 def _tidy_unavailable_answer() -> dict[str, Any]:
     return {"status": "unavailable", "tag_proposals": []}
+
+
+def _review_unavailable_answer() -> dict[str, Any]:
+    return {"status": "unavailable", "findings": [], "proposals": []}
 
 
 def _intro_unavailable_answer() -> dict[str, Any]:
@@ -1221,6 +1399,168 @@ def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, A
     return {
         "status": "ok" if completed else "partial",
         "tag_proposals": proposals,
+    }
+
+
+def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Keep only requested moments and branches; drop everything else.
+
+    Unknown moment or branch ids, moves to the moment's current branch,
+    over-limit tags, a second proposal for one moment and entries past
+    the finding or proposal caps are discarded and mark the answer
+    partial. Only the discarded count is logged, never any content.
+    """
+    if not isinstance(raw, dict):
+        return _review_unavailable_answer()
+    supplied_findings = raw.get("findings")
+    supplied_proposals = raw.get("proposals")
+    if not isinstance(supplied_findings, list) or not isinstance(supplied_proposals, list):
+        return _review_unavailable_answer()
+    review = request["review"]
+    allowed_moments = {moment["id"] for moment in review["moments"]}
+    branch_by_moment = {moment["id"]: moment["branch_id"] for moment in review["moments"]}
+    allowed_branches = {branch["id"] for branch in review["branches"]}
+    max_tags = review["limits"]["max_tags_per_moment"]
+    max_chars = review["limits"]["tag_max_chars"]
+    completed = True
+    dropped = 0
+    findings: list[dict[str, Any]] = []
+    for entry in supplied_findings:
+        if not isinstance(entry, dict):
+            completed = False
+            dropped += 1
+            continue
+        if set(entry) - {"kind", "moment_ids", "branch_id", "reason"}:
+            completed = False
+        kind = entry.get("kind")
+        if not isinstance(kind, str) or kind not in LOVETREE_REVIEW_KINDS:
+            completed = False
+            dropped += 1
+            continue
+        supplied_ids = entry.get("moment_ids")
+        if not isinstance(supplied_ids, list):
+            completed = False
+            dropped += 1
+            continue
+        moment_ids: list[str] = []
+        for moment_id in supplied_ids:
+            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+                    or moment_id in moment_ids):
+                completed = False
+                dropped += 1
+                continue
+            moment_ids.append(moment_id)
+        if not moment_ids:
+            completed = False
+            dropped += 1
+            continue
+        branch_id = entry.get("branch_id")
+        if kind == "tag_mismatch":
+            if branch_id is not None and (
+                    not isinstance(branch_id, str) or branch_id not in allowed_branches):
+                branch_id = None
+                completed = False
+                dropped += 1
+        elif not isinstance(branch_id, str) or branch_id not in allowed_branches:
+            completed = False
+            dropped += 1
+            continue
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            completed = False
+            dropped += 1
+            continue
+        reason = reason.strip()
+        if len(reason) > LOVETREE_REVIEW_REASON_MAX_CHARS:
+            reason = reason[:LOVETREE_REVIEW_REASON_MAX_CHARS]
+            completed = False
+            dropped += 1
+        findings.append({
+            "kind": kind,
+            "moment_ids": moment_ids,
+            "branch_id": branch_id,
+            "reason": reason,
+        })
+    if len(findings) > LOVETREE_REVIEW_FINDING_LIMIT:
+        dropped += len(findings) - LOVETREE_REVIEW_FINDING_LIMIT
+        findings = findings[:LOVETREE_REVIEW_FINDING_LIMIT]
+        completed = False
+    proposals: list[dict[str, Any]] = []
+    accepted: set[str] = set()
+    for entry in supplied_proposals:
+        if not isinstance(entry, dict):
+            completed = False
+            dropped += 1
+            continue
+        proposal_type = entry.get("type")
+        if proposal_type == "tag_change":
+            if set(entry) - {"type", "moment_id", "tags"}:
+                completed = False
+            moment_id = entry.get("moment_id")
+            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+                    or moment_id in accepted):
+                completed = False
+                dropped += 1
+                continue
+            supplied_tags = entry.get("tags")
+            if not isinstance(supplied_tags, list):
+                completed = False
+                dropped += 1
+                continue
+            cleaned_tags: list[str] = []
+            for tag in supplied_tags:
+                if (not isinstance(tag, str) or not tag.strip()
+                        or len(tag.strip()) > max_chars or tag.strip() in cleaned_tags):
+                    completed = False
+                    dropped += 1
+                    continue
+                cleaned_tags.append(tag.strip())
+            if len(cleaned_tags) > max_tags:
+                dropped += len(cleaned_tags) - max_tags
+                cleaned_tags = cleaned_tags[:max_tags]
+                completed = False
+            if not cleaned_tags:
+                completed = False
+                dropped += 1
+                continue
+            proposals.append({
+                "type": "tag_change", "moment_id": moment_id, "tags": cleaned_tags,
+            })
+            accepted.add(moment_id)
+        elif proposal_type == "branch_move":
+            if set(entry) - {"type", "moment_id", "to_branch_id"}:
+                completed = False
+            moment_id = entry.get("moment_id")
+            to_branch_id = entry.get("to_branch_id")
+            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+                    or moment_id in accepted
+                    or not isinstance(to_branch_id, str)
+                    or to_branch_id not in allowed_branches
+                    or to_branch_id == branch_by_moment.get(moment_id)):
+                # Unknown authority, a second proposal, an unknown branch
+                # or a move to the current branch is discarded, never guessed.
+                completed = False
+                dropped += 1
+                continue
+            proposals.append({
+                "type": "branch_move", "moment_id": moment_id,
+                "to_branch_id": to_branch_id,
+            })
+            accepted.add(moment_id)
+        else:
+            completed = False
+            dropped += 1
+    if len(proposals) > LOVETREE_REVIEW_PROPOSAL_LIMIT:
+        dropped += len(proposals) - LOVETREE_REVIEW_PROPOSAL_LIMIT
+        proposals = proposals[:LOVETREE_REVIEW_PROPOSAL_LIMIT]
+        completed = False
+    if dropped:
+        logger.warning(
+            "lovetree_assistant_filtered mode=tree_review dropped=%d", dropped)
+    return {
+        "status": "ok" if completed else "partial",
+        "findings": findings,
+        "proposals": proposals,
     }
 
 
@@ -1514,6 +1854,15 @@ class LovetreeAssistantModel:
             )
             unavailable = _tidy_unavailable_answer
             validator = validate_tidy_model_answer
+        elif mode == "tree_review":
+            system, user = render_review_prompt(request)
+            complete = self.json_complete or self.complete
+            rank_source = (
+                self.json_rank_source if self.json_complete is not None
+                else self.rank_source
+            )
+            unavailable = _review_unavailable_answer
+            validator = validate_review_model_answer
         elif mode == "intro":
             system, user = render_intro_prompt(request)
             complete = self.json_complete or self.complete
@@ -1605,6 +1954,9 @@ class LovetreeAssistantService:
             if mode == "tree_tidy":
                 unavailable_answer = _tidy_unavailable_answer
                 limited_answer = {"status": "limited", "tag_proposals": []}
+            elif mode == "tree_review":
+                unavailable_answer = _review_unavailable_answer
+                limited_answer = {"status": "limited", "findings": [], "proposals": []}
             elif mode == "intro":
                 unavailable_answer = _intro_unavailable_answer
                 limited_answer = {"status": "limited", "blurb_proposals": []}
@@ -1686,6 +2038,14 @@ class LovetreeAssistantService:
                     len(tag) for proposal in proposals for tag in proposal["tags"]
                 )
                 return {"status": status, "tag_proposals": proposals}
+            if mode == "tree_review":
+                # Content lengths stay out of the ledger for this lane; the
+                # mode, status and filtered count are the only records.
+                return {
+                    "status": status,
+                    "findings": answer.get("findings", []),
+                    "proposals": answer.get("proposals", []),
+                }
             if mode == "import_sort":
                 import_trees = answer.get("trees", [])
                 import_message = answer.get("message", "")
