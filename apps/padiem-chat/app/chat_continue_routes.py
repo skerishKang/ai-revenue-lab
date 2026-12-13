@@ -134,6 +134,8 @@ async def api_chat_continue(request: Request):
             continue
         context_messages.append({"role": message["role"], "content": content})
     tail = continuation_tail(partial_text)
+    # #9673: 부분 답에 실린 출처는 이어 쓴 완성본에도 남긴다.
+    existing_sources = messages[-1].get("sources") if messages else None
 
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
@@ -171,7 +173,8 @@ async def api_chat_continue(request: Request):
                         raise RuntimeError("continuation stream ended without done")
                     answer = strip_turn_status_footer("".join(parts))
                     try:
-                        saved = await save_guard.success(answer)
+                        saved = await save_guard.success(
+                            answer, assistant_sources=existing_sources)
                     except HistoryForbidden:
                         yield _public_sse(
                             "error",

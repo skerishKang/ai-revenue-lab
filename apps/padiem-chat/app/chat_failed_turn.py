@@ -243,6 +243,7 @@ def _accepts_assistant_partial(append) -> bool:
 
 async def save_partial_exchange(
     store, uid, conversation_id, user_text, partial_text, *, project_id=None,
+    sources=None,
 ) -> str | None:
     """#9591 1단계: 도중 끊긴 답을 받은 내용 그대로 상태 partial로 저장한다."""
     if store is None or not uid or not user_text or not str(partial_text or "").strip():
@@ -268,23 +269,24 @@ async def save_partial_exchange(
             if str(last.get("content", "")) != str(partial_text):
                 await _refresh_last_partial(store, conversation_id, partial_text)
             return conversation_id
+    # #9673: orchestration 경로는 근거를 스트림 전에 아므로 부분 답에도 출처를 싣는다.
+    insert_kwargs: dict = {}
+    if _accepts_assistant_partial(store.append_exchange):
+        # Store the status in the same insert so no reader or concurrent turn
+        # can mistake these bytes for a complete answer.
+        insert_kwargs["assistant_partial"] = True
+    if sources and _accepts_assistant_sources(store.append_exchange):
+        insert_kwargs["assistant_sources"] = sources
     try:
-        if _accepts_assistant_partial(store.append_exchange):
-            # Store the status in the same insert so no reader or concurrent turn
-            # can mistake these bytes for a complete answer.
-            return await store.append_exchange(
-                uid, conversation_id, user_text, partial_text,
-                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, assistant_partial=True,
-            )
-        # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다. 상태를 찍지 못하면
-        # _mark_last_assistant_status가 조용히 지나가며 내용 대조가 남는다.
         saved_id = await store.append_exchange(
             uid, conversation_id, user_text, partial_text,
-            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+            project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, **insert_kwargs,
         )
     except Exception:
         return None
-    await _mark_last_assistant_status(store, saved_id, "partial")
+    if "assistant_partial" not in insert_kwargs:
+        # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다.
+        await _mark_last_assistant_status(store, saved_id, "partial")
     return saved_id
 
 
@@ -303,12 +305,14 @@ class TurnSaveGuard:
     * 같은 턴의 실패가 이미 저장돼 있으면 save_failed_exchange 가 중복을 막는다.
     """
 
-    def __init__(self, store, uid, conversation_id, user_text, project_id=None) -> None:
+    def __init__(self, store, uid, conversation_id, user_text, project_id=None,
+                 assistant_sources=None) -> None:
         self.store = store
         self.uid = uid
         self.conversation_id = conversation_id
         self.user_text = user_text
         self.project_id = project_id
+        self.assistant_sources = assistant_sources
         self.settled = False
         self._partial = ""
         self._interrupted = False
@@ -319,7 +323,7 @@ class TurnSaveGuard:
         if partial and str(partial).strip():
             saved = await save_partial_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, partial,
-                project_id=self.project_id,
+                project_id=self.project_id, sources=self.assistant_sources,
             )
         if saved is None:
             saved = await save_failed_exchange(

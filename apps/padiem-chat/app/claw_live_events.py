@@ -358,7 +358,7 @@ def _engine_stream_cause(exc: Exception, record_kind: str) -> dict[str, str]:
 
 def chat_pc_orchestration_sse(
     stream, *, pc_run_id: str, on_completed, on_scope=None, done_fields=None, on_failed=None,
-    pending_fields=None,
+    pending_fields=None, on_interrupted=None,
 ) -> StreamingResponse:
     """Relay one verified Engine stream; heartbeats are presentation only.
 
@@ -378,8 +378,20 @@ def chat_pc_orchestration_sse(
                 # Preserve the original terminal error; never expose storage details.
                 import logging
                 logging.getLogger(__name__).warning("chat_pc_run_settle_unavailable")
+        # #9673: 터미널 실패라도 받은 글이 있으면 부분 답으로 남긴다(호출부 저장).
+        # 받은 글이 없는 터미널 실패는 기존 계약대로 행을 만들지 않는다.
+        if on_interrupted is not None and not settled and "".join(parts).strip():
+            try:
+                await on_interrupted("".join(parts), failed=True)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning("chat_pc_partial_save_unavailable")
+
+    parts: list[str] = []
+    settled = False
 
     async def events():
+        nonlocal settled
         text_seen = False
         pc_seen = False
         scope_sent = False
@@ -450,6 +462,7 @@ def chat_pc_orchestration_sse(
                     if terminal is not None:
                         raise ValueError("Text after terminal")
                     text_seen = True
+                    parts.append(value["delta"])
                     yield _frame("delta", value)
                     continue
                 if set(item) != {"result"} or settled:
@@ -521,11 +534,26 @@ def chat_pc_orchestration_sse(
                 elif frame.startswith(b"event: orchestration_pause"):
                     reason = "paused"
                 yield frame
-        except asyncio.CancelledError:
-            reason = "cancelled"
-            raise
-        except GeneratorExit:
-            reason = "closed"
+        except (asyncio.CancelledError, GeneratorExit) as exc:
+            reason = "cancelled" if isinstance(exc, asyncio.CancelledError) else "closed"
+            # #9673: 끊긴 자리에서 받은 글을 호출부 저장으로 건네고 그대로 올린다.
+            if on_interrupted is not None and not settled:
+                try:
+                    from .chat_failed_turn import SAVE_WAIT_CAP_SECONDS
+
+                    task = asyncio.ensure_future(on_interrupted("".join(parts), failed=False))
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + SAVE_WAIT_CAP_SECONDS
+                    while not task.done():
+                        remaining = deadline - loop.time()
+                        if remaining <= 0:
+                            break
+                        try:
+                            await asyncio.wait_for(asyncio.shield(task), timeout=remaining)
+                        except (asyncio.TimeoutError, asyncio.CancelledError):
+                            continue
+                except Exception:
+                    log.warning("chat_pc_partial_save_unavailable")
             raise
         except Exception:
             reason = "exception"
