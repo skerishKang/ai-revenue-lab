@@ -393,18 +393,15 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
     grid-column: 2;
     min-width: 0;
   }
-  html body .app-shell.sidebar-collapsed .composer-wrap,
-  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="claw"] .composer-wrap {
+  html body .app-shell.sidebar-collapsed:not(.chat-wide-view) .composer-wrap,
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="claw"] .composer-wrap,
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"] .composer-wrap {
     left: 50%;
     width: min(920px, calc(100vw - 48px));
     transform: translateX(-50%);
   }
-  /* 접힌 Chat 카드(860px 열)와 입력창을 맞춘다. 유리 Chat은 뒤 시트의
-     공용 프레임 규칙이 같은 특이도에서 이겨 카드 위치를 따른다. */
-  html body .app-shell.sidebar-collapsed[data-state="chat"] .composer-wrap {
-    left: 50%;
-    width: var(--chat-wrap-width, min(860px, calc(100vw - 64px)));
-    transform: translateX(-50%);
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"]:not(.chat-wide-view) .conversation {
+    width: min(1000px, calc(100% - 48px));
   }
 }
 

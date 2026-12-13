@@ -190,7 +190,7 @@
   --chat-avatar-ink: var(--editorial-chat-avatar-ink);
   --chat-avatar-shadow: var(--editorial-chat-avatar-shadow);
   --chat-message-stripe: var(--editorial-chat-message-stripe);
-  width: var(--chat-card-width, min(860px, calc(100% - 64px)));
+  width: var(--chat-card-width, min(920px, calc(100% - 64px)));
   translate: var(--chat-center-shift) 0;
   transition: var(--chat-center-transition);
   padding-top: clamp(34px, 5.2vh, 58px);

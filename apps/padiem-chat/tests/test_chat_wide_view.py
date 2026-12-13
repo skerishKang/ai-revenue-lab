@@ -1,10 +1,11 @@
 """전체로 보기(chat-wide-view) — 카드와 입력창 정렬 + 넓은 보기 상태.
 
-대표 결정(2026-12-13): 입력창은 대화 카드와 가운데가 같고, 유리 테마에서는
-양쪽 끝이 카드 안쪽 14px 경계와 맞는다. 전체로 보기에서는 사이드바 오른쪽
+대표 결정(2026-12-13): 넓은 보기를 끄면 카드·입력창 좌표는 main과 같고,
+켬에서는 입력창 가운데와 양쪽 끝이 카드 안쪽 글 영역(유리 테마는 안쪽
+14px 경계)과 맞는다. 전체로 보기에서는 사이드바 오른쪽
 전부를 대화 카드가 쓴다. 글 줄은 지금 폭을 지키고 표·코드·카드·출처는
 카드 폭까지 넓어진다. 유리 테마의 사진 면은 전체로 보기에서 감춘다.
-390px에서는 단추를 숨긴다.
+390px에서는 단추를 숨기고, 입력창 좌표는 main과 같게 둔다.
 
 브라우저 시험은 Playwright가 있는 환경에서만 돈다(test_9770과 같은 방식).
 """
@@ -182,24 +183,69 @@ def _aligned(data, inner_inset=0):
     )
 
 
+# 넓은 보기 끔(main과 같은 평소 화면)의 카드·입력창 좌표. 값은
+# ((카드 x, 카드 w), (입력창 x, 입력창 w))이고, main(origin/main)에서
+# 브라우저로 잰 값을 출처로 둔다.
+MAIN_PLACE = {
+    ("padiem-home", 1280, False): ((306.0, 920.0), (336.0, 860.0)),
+    ("padiem-home", 1280, True): ((180.0, 920.0), (180.0, 920.0)),
+    ("padiem-home", 1440, False): ((260.0, 920.0), (290.0, 860.0)),
+    ("padiem-home", 1440, True): ((260.0, 920.0), (260.0, 920.0)),
+    ("padiem-home", 1920, False): ((500.0, 920.0), (530.0, 860.0)),
+    ("padiem-home", 1920, True): ((500.0, 920.0), (500.0, 920.0)),
+    ("light", 1280, False): ((306.0, 920.0), (336.0, 860.0)),
+    ("light", 1280, True): ((180.0, 920.0), (180.0, 920.0)),
+    ("light", 1440, False): ((260.0, 920.0), (290.0, 860.0)),
+    ("light", 1440, True): ((260.0, 920.0), (260.0, 920.0)),
+    ("light", 1920, False): ((500.0, 920.0), (530.0, 860.0)),
+    ("light", 1920, True): ((500.0, 920.0), (500.0, 920.0)),
+    ("dark", 1280, False): ((306.0, 920.0), (336.0, 860.0)),
+    ("dark", 1280, True): ((180.0, 920.0), (180.0, 920.0)),
+    ("dark", 1440, False): ((260.0, 920.0), (290.0, 860.0)),
+    ("dark", 1440, True): ((260.0, 920.0), (260.0, 920.0)),
+    ("dark", 1920, False): ((500.0, 920.0), (530.0, 860.0)),
+    ("dark", 1920, True): ((500.0, 920.0), (500.0, 920.0)),
+    ("cinematic", 1280, False): ((306.0, 920.0), (336.0, 860.0)),
+    ("cinematic", 1280, True): ((180.0, 920.0), (180.0, 920.0)),
+    ("cinematic", 1440, False): ((260.0, 920.0), (290.0, 860.0)),
+    ("cinematic", 1440, True): ((260.0, 920.0), (260.0, 920.0)),
+    ("cinematic", 1920, False): ((500.0, 920.0), (530.0, 860.0)),
+    ("cinematic", 1920, True): ((500.0, 920.0), (500.0, 920.0)),
+    ("padiem-glass", 1280, False): ((276.0, 600.0), (290.0, 572.0)),
+    ("padiem-glass", 1280, True): ((24.0, 1000.0), (180.0, 920.0)),
+    ("padiem-glass", 1440, False): ((309.6, 621.6), (323.6, 593.6)),
+    ("padiem-glass", 1440, True): ((57.6, 1000.0), (260.0, 920.0)),
+    ("padiem-glass", 1920, False): ((324.0, 960.0), (338.0, 932.0)),
+    ("padiem-glass", 1920, True): ((72.0, 1000.0), (500.0, 920.0)),
+}
+
+
+def _assert_main_place(data, theme, width, collapsed):
+    (conv_x, conv_w), (wrap_x, wrap_w) = MAIN_PLACE[(theme, width, collapsed)]
+    assert abs(data["conv"]["x"] - conv_x) <= 1, (theme, width, collapsed, data["conv"], data["wrap"])
+    assert abs(data["conv"]["w"] - conv_w) <= 1, (theme, width, collapsed, data["conv"], data["wrap"])
+    assert abs(data["wrap"]["x"] - wrap_x) <= 1, (theme, width, collapsed, data["conv"], data["wrap"])
+    assert abs(data["wrap"]["w"] - wrap_w) <= 1, (theme, width, collapsed, data["conv"], data["wrap"])
+
+
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("width", [1280, 1440, 1920])
 @pytest.mark.parametrize("collapsed", [False, True], ids=["expanded", "collapsed"])
-def test_composer_aligns_with_the_card(browser, site, theme, width, collapsed):
+def test_card_and_composer_keep_the_main_place_when_wide_view_is_off(browser, site, theme, width, collapsed):
     context, page = _open(browser, site, theme, width, collapsed)
     data = page.evaluate(MEASURE_JS)
     context.close()
-    assert _aligned(data, _inner_inset(theme, width)), (
-        theme, width, collapsed, data["conv"], data["wrap"]
-    )
+    _assert_main_place(data, theme, width, collapsed)
 
 
 @pytest.mark.parametrize("theme", THEMES)
-def test_composer_aligns_with_the_card_at_390(browser, site, theme):
+def test_composer_keeps_the_main_place_at_390(browser, site, theme):
     context, page = _open(browser, site, theme, 390)
     data = page.evaluate(MEASURE_JS)
     context.close()
-    assert _aligned(data), (theme, data["conv"], data["wrap"])
+    # 390px에서는 카드와 맞추지 않고 main 입력창 좌표(x=14, w=362)를 쓴다.
+    assert abs(data["wrap"]["x"] - 14) <= 1, (theme, data["conv"], data["wrap"])
+    assert abs(data["wrap"]["w"] - 362) <= 1, (theme, data["conv"], data["wrap"])
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -258,7 +304,7 @@ def test_wide_state_stays_in_memory_and_toggles_by_keyboard(browser, site):
     page.wait_for_timeout(400)
     data = page.evaluate(MEASURE_JS)
     assert data["wide"] is False, data
-    assert _aligned(data), data
+    _assert_main_place(data, "light", 1440, False)
 
     page.focus("#chatWideToggle")
     page.keyboard.press("Enter")

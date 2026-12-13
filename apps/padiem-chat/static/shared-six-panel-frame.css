@@ -163,11 +163,11 @@ html[data-theme="padiem-glass"] body .app-shell {
     --padiem-six-panel-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
     --padiem-six-panel-wide-frame-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
   }
-  /* 접힌 유리 입력창도 카드 안쪽 14px 경계에 맞춘다. 전체로 보기에서는 넓은
-     틀을, 꺼짐에서는 위 접힘 틀 폭에서 양쪽 14px를 뺀다. */
-  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed .composer-wrap {
+  /* 넓은 보기에서만 접힌 입력창을 넓은 카드의 양쪽 14px 안쪽 경계에 맞춘다.
+     꺼진 접힘 화면은 위에서 main과 같은 폭·위치·가운데 이동을 쓴다. */
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed.chat-wide-view .composer-wrap {
     left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
-    width: calc(var(--padiem-six-panel-wide-frame-width, min(920px, calc(100vw - var(--workspace-rail, 252px) - 48px))) - (2 * var(--padiem-six-panel-input-inset)));
+    width: calc(var(--padiem-six-panel-wide-frame-width) - (2 * var(--padiem-six-panel-input-inset)));
     transform: none;
   }
 }

@@ -154,7 +154,7 @@
 
 /* Conversation composer --------------------------------------------------- */
 .app-shell[data-state="chat"] .composer-wrap {
-  width: var(--chat-wrap-width, min(860px, calc(100% - var(--workspace-rail) - 64px)));
+  width: min(100%, var(--chat-wrap-width, 860px));
   padding-top: 32px;
   background: var(--rich-composer-fade);
   translate: var(--chat-center-shift) 0;
@@ -352,6 +352,6 @@
   }
 
   .app-shell[data-state="chat"] .composer-wrap {
-    width: calc(100vw - 24px);
+    width: calc(100vw - 28px);
   }
 }
