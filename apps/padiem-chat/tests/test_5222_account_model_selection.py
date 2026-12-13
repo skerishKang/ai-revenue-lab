@@ -369,6 +369,7 @@ const fs = require("fs");
 const vm = require("vm");
 
 const CAPABILITIES = process.env.HARNESS_CAPABILITIES;
+const BYOK_ONE_SCREEN = process.env.HARNESS_BYOK_ONE_SCREEN;
 const CLAW = process.env.HARNESS_CLAW;
 
 function makeEl(tag) {
@@ -650,6 +651,7 @@ function boot(fixture) {
 
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(CAPABILITIES, "utf8"), sandbox, { filename: "product-capabilities.js" });
+  vm.runInContext(fs.readFileSync(BYOK_ONE_SCREEN, "utf8"), sandbox, { filename: "byok-one-screen.js" });
   vm.runInContext(fs.readFileSync(CLAW, "utf8"), sandbox, { filename: "claw-verified-model-choice.js" });
 
   function findPanel() {
@@ -786,6 +788,7 @@ def runner():
             env={
                 "PATH": __import__("os").environ.get("PATH", ""),
                 "HARNESS_CAPABILITIES": str(ROOT / "static" / "product-capabilities.js"),
+                "HARNESS_BYOK_ONE_SCREEN": str(ROOT / "static" / "byok-one-screen.js"),
                 "HARNESS_CLAW": str(ROOT / "static" / "claw-verified-model-choice.js"),
                 "SystemRoot": __import__("os").environ.get("SystemRoot", ""),
             },

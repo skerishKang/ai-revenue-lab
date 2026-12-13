@@ -13,362 +13,32 @@ provider/model name as a default, placeholder or pre-selection anywhere.
 from __future__ import annotations
 
 import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-FAKE_KEY = "test-5121-synthetic-key-0123456789abcdef"
-PROVIDER = "opencode-go"
-MODEL = "opencode-go/beam-free"
-DISPLAY_NAME = "Padiem Custom"
-DEFAULT_ENDPOINT = "https://opencode.ai/inference/go/v1"
-MANUAL_PROVIDER = "qa-manual"
-MANUAL_DISPLAY_NAME = "QA Manual Provider"
-MANUAL_MODELS = ["qa-model-1", "qa-model-2"]
-CUSTOM_ENDPOINT = "https://gateway.example.test/v1"
-REGISTERED_STATUS = "등록됨 · 사용 가능"
-
-HARNESS = """<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>#5121 BYOK UI harness</title>
-<style>
-  :root {
-    --line: #d9dee5;
-    --text: #1c2530;
-    --muted: #5b6672;
-    --panel: rgba(255, 255, 255, .96);
-    --accent: #79bce7;
-    --accent-strong: #2f6f99;
-  }
-  html, body { height: 100%; margin: 0; }
-  body {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    font-family: sans-serif;
-    color: var(--text);
-  }
-  .composer { padding: 16px; border-top: 1px solid var(--line); }
-  .composer-tools { display: flex; gap: 8px; }
-  .model-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-height: 40px;
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: #fff;
-  }
-</style>
-</head>
-<body>
-  <main class="composer">
-    <div class="composer-tools">
-      <button type="button" class="model-pill">
-        <span>Padiem Free</span>
-        <span class="conversation-chip-depth" id="conversationChipDepth"></span>
-        <span aria-hidden="true">▾</span>
-      </button>
-    </div>
-  </main>
-  <script src="./product-capabilities.js"></script>
-</body>
-</html>
-"""
-
-
-@pytest.fixture(scope="module")
-def static_server():
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
-            path = urlsplit(self.path).path
-            if path == "/harness.html":
-                body = HARNESS.encode("utf-8")
-                content_type = "text/html; charset=utf-8"
-            else:
-                relative = path.lstrip("/")
-                target = (STATIC / relative).resolve()
-                if not target.is_relative_to(STATIC) or not target.is_file():
-                    self.send_error(404)
-                    return
-                body = target.read_bytes()
-                content_type = (
-                    "text/javascript; charset=utf-8" if target.suffix == ".js"
-                    else "text/css; charset=utf-8" if target.suffix == ".css"
-                    else "application/octet-stream"
-                )
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as playwright:
-        try:
-            instance = playwright.chromium.launch()
-        except Exception as exc:  # browser binary absent in a lean CI image
-            pytest.skip(f"Chromium is unavailable: {exc}")
-        yield instance
-        instance.close()
-
-
-def _provider_rows() -> list[dict]:
-    return [
-        {
-            "provider": PROVIDER,
-            "display_name": DISPLAY_NAME,
-            "model": MODEL,
-            "models": [MODEL],
-            "default_endpoint": DEFAULT_ENDPOINT,
-            "supports_custom_endpoint": True,
-            "supports_model_listing": False,
-            "supports_connection_test": False,
-            "manual_model": False,
-        },
-        {
-            "provider": MANUAL_PROVIDER,
-            "display_name": MANUAL_DISPLAY_NAME,
-            "model": "",
-            "models": [],
-            "default_endpoint": "https://qa-provider.example.test/v1",
-            "supports_custom_endpoint": True,
-            "supports_model_listing": True,
-            "supports_connection_test": True,
-            "manual_model": True,
-        },
-    ]
-
-
-def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "signed_in"):
-    state = {
-        "credentials": {},
-        "put_bodies": [],
-        "delete_urls": [],
-        "credential_gets": 0,
-        "model_gets": [],
-        "test_gets": [],
-        "request_urls": [],
-        "byok_counts": {"detect": 0, "register": 0},
-        "byok_detect_result": None,
-    }
-    context = browser.new_context(viewport=viewport)
-    page = context.new_page()
-    page.on("dialog", lambda dialog: dialog.accept())
-    page.on("request", lambda request: state["request_urls"].append(request.url))
-
-    def handle(route, request):
-        path = urlsplit(request.url).path
-        if path == "/health":
-            route.fulfill(status=200, json={"web_tools_ready": True, "deep_research_ready": True})
-            return
-        if path == "/api/auth/status":
-            if auth_mode == "expired":
-                route.fulfill(status=200, json={
-                    "ready": True,
-                    "authenticated": False,
-                    "session_state": "expired",
-                    "user": None,
-                    "member_grade": "free",
-                    "history_ready": False,
-                    "project_files_ready": False,
-                })
-            else:
-                route.fulfill(status=200, json={
-                    "ready": True,
-                    "authenticated": True,
-                    "session_state": "signed_in",
-                    "user": {"name": "테스터"},
-                    "member_grade": "free",
-                    "history_ready": True,
-                    "project_files_ready": False,
-                })
-            return
-        if path == "/api/b66/admin/me":
-            route.fulfill(status=200, json={"ok": True, "admin": False})
-            return
-        if path == "/api/byok/detect":
-            state["byok_counts"]["detect"] += 1
-            body = json.loads(request.post_data or "{}")
-            assert body.get("key") == FAKE_KEY
-            result = state["byok_detect_result"] or {
-                "provider": MANUAL_PROVIDER,
-                "endpoint": CUSTOM_ENDPOINT,
-                "models": MANUAL_MODELS,
-                "verified": True,
-                "reason": "공급자 연결을 확인했습니다.",
-            }
-            route.fulfill(status=200, json=result)
-            return
-        if path == "/api/byok/register":
-            state["byok_counts"]["register"] += 1
-            body = json.loads(request.post_data or "{}")
-            state["credentials"][body["provider"]] = {
-                "last4": str(body.get("key", ""))[-4:],
-                "endpoint": CUSTOM_ENDPOINT,
-            }
-            route.fulfill(status=200, json={
-                "ok": True,
-                "selection": {"provider": body["provider"], "model": body["model"]},
-                "models": MANUAL_MODELS,
-            })
-            return
-        if path == "/api/chat/custom/credential":
-            if request.method == "GET":
-                state["credential_gets"] += 1
-                credentials = [
-                    {
-                        "provider": provider,
-                        "key_last4": row["last4"],
-                        "endpoint": row.get("endpoint", ""),
-                        "endpoint_is_default": not row.get("endpoint"),
-                    }
-                    for provider, row in state["credentials"].items()
-                ]
-                route.fulfill(status=200, json={
-                    "ok": True,
-                    "credentials": credentials,
-                    "providers": _provider_rows(),
-                })
-                return
-            if request.method == "PUT":
-                body = request.post_data or ""
-                state["put_bodies"].append(body)
-                payload = json.loads(body)
-                provider = str(payload.get("provider", ""))
-                state["credentials"][provider] = {
-                    "last4": str(payload.get("api_key", ""))[-4:],
-                    "endpoint": str(payload.get("endpoint", "")),
-                }
-                route.fulfill(status=200, json={
-                    "ok": True,
-                    "credential": {
-                        "provider": provider,
-                        "key_last4": state["credentials"][provider]["last4"],
-                        "endpoint": state["credentials"][provider]["endpoint"],
-                        "endpoint_is_default": not state["credentials"][provider]["endpoint"],
-                    },
-                })
-                return
-            if request.method == "DELETE":
-                state["delete_urls"].append(request.url)
-                provider = urlsplit(request.url).query.removeprefix("provider=")
-                state["credentials"].pop(provider, None)
-                route.fulfill(status=200, json={"ok": True, "deleted": True})
-                return
-        if path == "/api/chat/custom/models":
-            provider = urlsplit(request.url).query.removeprefix("provider=")
-            state["model_gets"].append(provider)
-            route.fulfill(status=200, json={
-                "ok": True,
-                "provider": provider,
-                "models": MANUAL_MODELS,
-                "source": "provider",
-            })
-            return
-        if path == "/api/chat/custom/credential/test":
-            provider = urlsplit(request.url).query.removeprefix("provider=")
-            state["test_gets"].append(provider)
-            route.fulfill(status=200, json={
-                "ok": True,
-                "provider": provider,
-                "models_count": len(MANUAL_MODELS),
-                "source": "provider",
-            })
-            return
-        route.fulfill(status=404, json={"error": {"code": "not_found"}})
-
-    page.route("**/api/**", handle)
-    page.goto(base_url + "/harness.html", wait_until="domcontentloaded")
-    page.wait_for_function(
-        "() => document.querySelector('.model-pill')?.dataset.modeControl === 'true'"
-    )
-    return page, state, context
-
-
-def _open_picker(page) -> None:
-    page.locator(".model-pill").click()
-    expect(page.locator(".mode-presentation-panel")).to_be_visible()
-    page.wait_for_function(
-        "() => getComputedStyle(document.querySelector('.mode-custom-section')).borderTopWidth === '1px'"
-    )
-
-
-def _open_custom(page) -> None:
-    page.locator('[data-mode-value="custom"]').click()
-    expect(page.locator("#modeAutoByokKey")).to_be_focused()
-
-
-def _assert_first_open_shape(page) -> None:
-    """#5824 acceptance: 1 key input, 1 button, 0 lines of status/error, no
-    pre-expanded advanced section, no second key form."""
-    credential = page.locator(".mode-custom-credential")
-    inputs = credential.locator("input:visible")
-    assert inputs.count() == 1
-    assert inputs.first.get_attribute("id") == "modeAutoByokKey"
-    buttons = credential.locator("button:visible")
-    assert buttons.count() == 1
-    assert buttons.first.get_attribute("id") == "modeAutoByokRegister"
-    assert buttons.first.inner_text().strip() == "등록"
-    # No second key form anywhere: the old 자동 확인 action and the old
-    # 고급 key input do not exist in the module at all.
-    html = page.locator(".mode-custom-credential").inner_html()
-    assert "modeCustomApiKey" not in html
-    assert "modeAutoByokResult" not in html
-    assert page.get_by_text("자동 확인").count() == 0
-    assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
-    expect(page.locator(".mode-custom-status")).to_be_hidden()
-    expect(page.locator(".mode-custom-message")).to_be_hidden()
-    expect(page.locator(".mode-custom-delete")).to_be_hidden()
-    expect(page.locator(".mode-custom-test")).to_be_hidden()
-    # No provider/model name leaks as a default: the panel text on the very
-    # first open is copy only.
-    panel_text = page.locator(".mode-presentation-panel").inner_text()
-    assert PROVIDER not in panel_text
-    assert MODEL not in panel_text
-
-
-def _assert_panel_inside_viewport(page, width: int, height: int) -> None:
-    box = page.locator(".mode-presentation-panel").bounding_box()
-    assert box is not None
-    assert box["x"] >= 0
-    assert box["y"] >= 0
-    assert box["x"] + box["width"] <= width + 0.5
-    assert box["y"] + box["height"] <= height + 0.5
-
-
-def _assert_no_key_leak(page, key: str) -> None:
-    assert page.evaluate("needle => document.documentElement.outerHTML.includes(needle)", key) is False
-    storage = page.evaluate(
-        "() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })"
-    )
-    assert key not in storage
+from _support.byok_browser_harness import (  # noqa: E402
+    CUSTOM_ENDPOINT,
+    DEFAULT_ENDPOINT,
+    DISPLAY_NAME,
+    FAKE_KEY,
+    MANUAL_MODELS,
+    MANUAL_PROVIDER,
+    MODEL,
+    PROVIDER,
+    REGISTERED_STATUS,
+    _assert_first_open_shape,
+    _assert_no_key_leak,
+    _assert_panel_inside_viewport,
+    _open_custom,
+    _open_harness,
+    _open_picker,
+    browser,
+    static_server,
+)
 
 
 def test_first_open_shows_one_input_one_button_and_no_errors(browser, static_server) -> None:
@@ -411,24 +81,26 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
         _open_custom(page)
         _assert_first_open_shape(page)
 
-        # Direct save is the advanced path: provider, model and key travel
-        # together in the one registration action.
-        page.locator("#modeCustomAdvanced").evaluate("el => { el.open = true; }")
+        # #9346 2단계: provider on the main screen, key, one 키 확인, then the
+        # model choice appears on the same screen, then 저장.
+        page.locator("#modeCustomAdvanced summary").click()
         provider_select = page.locator("#modeCustomProvider")
         expect(provider_select).to_be_visible()
         assert provider_select.locator("option").nth(0).get_attribute("value") == ""
         assert provider_select.locator("option").nth(0).inner_text() == "선택하세요"
         provider_select.select_option(PROVIDER)
-        model_select = page.locator("#modeCustomModelSelect")
-        expect(model_select).to_be_visible()
-        assert model_select.input_value() == ""  # #5824: no model pre-picked
-        model_select.select_option(MODEL)
+        expect(page.locator("#modeCustomModelSelect")).to_be_visible()
         key_input = page.locator("#modeAutoByokKey")
         key_input.fill(FAKE_KEY)
+        assert key_input.input_value() == FAKE_KEY  # kept until the save
+        model_select = page.locator("#modeCustomModelSelect")
+        expect(model_select).to_be_visible()
+        assert model_select.input_value() == ""  # no model pre-picked
+        model_select.select_option(MODEL)
         page.locator("#modeAutoByokRegister").click()
 
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
-        # #5824: success is the one-line status plus 삭제 — no second message
+        # success is the one-line status plus 삭제 — no second message
         # repeating it, no key input left behind.
         expect(page.locator(".mode-custom-message")).to_be_hidden()
         expect(key_input).to_be_hidden()
@@ -437,7 +109,9 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
         delete_button = page.locator(".mode-custom-delete")
         expect(delete_button).to_be_visible()
         expect(page.locator("#modeAutoByokRegister")).to_be_hidden()
+        assert page.locator("#modeAutoByokVerify").count() == 0
 
+        assert state["verify_bodies"] == [{"provider": PROVIDER, "api_key": FAKE_KEY}]
         assert len(state["put_bodies"]) == 1
         assert json.loads(state["put_bodies"][0]) == {"provider": PROVIDER, "api_key": FAKE_KEY}
 
@@ -481,7 +155,7 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
     try:
         _open_picker(page)
         _open_custom(page)
-        page.locator("#modeCustomAdvanced").evaluate("el => { el.open = true; }")
+        page.locator("#modeCustomAdvanced summary").click()
         provider_select = page.locator("#modeCustomProvider")
         expect(provider_select).to_be_visible()
         expect(provider_select.locator("option")).to_have_count(3)
@@ -490,29 +164,31 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
         assert provider_select.locator("option").nth(2).get_attribute("value") == MANUAL_PROVIDER
 
         provider_select.select_option(MANUAL_PROVIDER)
+        # Before a successful verify the model control stays hidden; the
+        # endpoint lives in the advanced section and suggests no address.
         expect(page.locator("#modeCustomModelInput")).to_be_visible()
         expect(page.locator("#modeCustomModelSelect")).to_be_hidden()
         expect(page.locator("#modeCustomEndpoint")).to_be_visible()
-        # #5824: the address field never suggests a provider address.
         assert page.locator("#modeCustomEndpoint").get_attribute("placeholder") == (
             "https://<your-endpoint>/v1"
         )
         assert page.locator("#modeCustomEndpoint").input_value() == ""
 
-        # #5824: without a key the lane choice opens the simple key form and
-        # focuses the field the user must fill next — advanced is already open
-        # with an empty model, so the model input takes the focus; the typed
-        # model is not turned into a selection yet.
+        # Lane choice without a verified key opens the flow at the key field
+        # (provider already chosen) and makes no selection.
         page.locator('[data-mode-value="custom"]').click()
         expect(page.locator("#modeCustomModelInput")).to_be_focused()
         assert page.evaluate("() => window.PadiemCustomSelection.get()") is None
 
-        model_input = page.locator("#modeCustomModelInput")
-        model_input.fill(MANUAL_MODELS[0])
         page.locator("#modeCustomEndpoint").fill(CUSTOM_ENDPOINT)
         page.locator("#modeAutoByokKey").fill(FAKE_KEY)
+        model_input = page.locator("#modeCustomModelInput")
+        expect(model_input).to_be_visible()
+        model_input.fill(MANUAL_MODELS[0])
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
+        assert state["verify_bodies"] == [{
+            "provider": MANUAL_PROVIDER, "api_key": FAKE_KEY, "endpoint": CUSTOM_ENDPOINT}]
         expect(page.locator(".mode-custom-message")).to_be_hidden()
 
         saved = json.loads(state["put_bodies"][-1])
@@ -558,12 +234,11 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
         context.close()
 
 
-def test_register_button_detects_and_registers_without_exposing_the_key(
+def test_verify_then_choose_model_then_save_without_exposing_the_key(
     browser, static_server
 ) -> None:
-    """#5824: 등록 includes the check — one paste, one click, detect+register,
-    no separate 자동 확인, no result card, and the advanced section stays
-    collapsed because the detection succeeded."""
+    """#9346 2단계: provider → paste → 키 확인(verify 1회) → model choice on the
+    same screen → 저장(PUT). The advanced section stays collapsed throughout."""
     page, state, context = _open_harness(browser, static_server, viewport={"width": 1280, "height": 900})
     console = []
     page.on("console", lambda message: console.append(message.text))
@@ -571,20 +246,24 @@ def test_register_button_detects_and_registers_without_exposing_the_key(
         _open_picker(page)
         _open_custom(page)
         assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
+        page.locator("#modeCustomAdvanced summary").click()
+        page.locator("#modeCustomProvider").select_option(MANUAL_PROVIDER)
         key = page.locator("#modeAutoByokKey")
         key.fill(FAKE_KEY)
+        expect(page.locator("#modeCustomModelInput")).to_be_visible()
+        page.locator("#modeCustomModelInput").fill(MANUAL_MODELS[0])
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
         expect(page.locator(".mode-custom-message")).to_be_hidden()
         assert key.input_value() == ""
         expect(key).to_be_hidden()
-        # The advanced section only opens when detection fails; a success
-        # never opens it.
-        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
+        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is True
         assert page.evaluate("window.PadiemCustomSelection.get()") == {
             "provider": MANUAL_PROVIDER, "model": MANUAL_MODELS[0], "reasoning_effort": None,
         }
-        assert state["byok_counts"] == {"detect": 1, "register": 1}
+        assert state["verify_bodies"] == [{"provider": MANUAL_PROVIDER, "api_key": FAKE_KEY}]
+        assert len(state["put_bodies"]) == 1
+        assert state["byok_counts"] == {"detect": 0, "register": 0}
         assert not any(FAKE_KEY in line for line in console)
         _assert_no_key_leak(page, FAKE_KEY)
         assert all(url.startswith(static_server) for url in state["request_urls"])
@@ -608,7 +287,10 @@ def test_mobile_custom_key_form_fits_and_stays_touch_sized(browser, static_serve
         assert register_box is not None and register_box["height"] >= 44
         assert key_input.bounding_box()["height"] >= 44
 
+        page.locator("#modeCustomAdvanced summary").click()
+        page.locator("#modeCustomProvider").select_option(PROVIDER)
         key_input.fill(FAKE_KEY)
+        page.locator("#modeCustomModelSelect").select_option(MODEL)
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
         assert key_input.input_value() == ""

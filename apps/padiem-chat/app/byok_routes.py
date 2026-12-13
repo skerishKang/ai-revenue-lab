@@ -22,6 +22,7 @@ from .byok_credentials import (
     CustomEndpointStorageUnavailable,
     mask_custom_key,
     validate_custom_api_key,
+    validate_custom_model_id,
 )
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 from .byok_probe_limit import ProbeRateLimited, ProbeRateLimiter
@@ -492,6 +493,18 @@ async def custom_credential_verify(request: Request):
             "PADIEM Custom 연결을 확인하지 못했습니다.",
             502,
         )
+    # #9346 2단계: the single probe already fetched the candidate key's model
+    # list. Return that same list (validated, key-free) so the member can
+    # choose a model on the same screen before saving. The saved-credential
+    # models API cannot serve this step: it requires a stored key.
+    verified_models: list[str] = []
+    for model in models:
+        if not isinstance(model, str) or api_key in model or model in verified_models:
+            continue
+        try:
+            verified_models.append(validate_custom_model_id(model))
+        except ValueError:
+            continue
     await _audit(request, uid, provider, "verify", "success")
     return JSONResponse(
         {
@@ -506,7 +519,8 @@ async def custom_credential_verify(request: Request):
                 api_key[:BYOK_MASK_VISIBLE_CHARS],
                 api_key[-BYOK_MASK_VISIBLE_CHARS:],
             ),
-            "models_count": len(models),
+            "models_count": len(verified_models),
+            "models": verified_models,
         },
         headers=HEADERS,
     )

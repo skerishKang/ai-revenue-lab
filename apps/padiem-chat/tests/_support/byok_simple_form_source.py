@@ -14,4 +14,5 @@ def locale_source() -> str:
 
 
 def capabilities_js() -> str:
-    return claw_static.sheet("product-capabilities.js")
+    return "\n".join([claw_static.sheet("product-capabilities.js"),
+                      claw_static.sheet("byok-one-screen.js")])
