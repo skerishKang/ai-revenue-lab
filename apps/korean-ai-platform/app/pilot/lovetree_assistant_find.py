@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from typing import Any
@@ -29,6 +30,8 @@ LOVETREE_FIND_MODEL_QUERY_MAX_CHARS = 200  # tier-limit-keep: 3 receiving model 
 LOVETREE_FIND_CANDIDATE_TEXT_MAX_CHARS = 200  # tier-limit-keep: 3 public candidate text bound
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
+
 _YOUTUBE_SHORT_HOST = "youtu.be"
 _YOUTUBE_WATCH_PATH = "/watch"
 _YOUTUBE_SHORTS_PREFIX = "/shorts/"
@@ -205,7 +208,9 @@ def validate_find_input(value: dict[str, Any], locale: Any, tier: str) -> dict[s
     return result
 
 
-def _unavailable() -> dict[str, Any]:
+def _unavailable(reason: str) -> dict[str, Any]:
+    # Fixed reason codes only; search queries and provider errors stay out.
+    logger.warning("lovetree_assistant_unavailable mode=find reason=%s", reason)
     return {"status": "unavailable", "results": [], "queries_used": [], "partial": False}
 
 
@@ -340,7 +345,7 @@ async def run_find(
 ) -> dict[str, Any]:
     """검색어 생성 → 웹 검색 → 후보 선택을 시간 예산 안에서 잇는 내부 답."""
     if complete is None or search is None:
-        return _unavailable()
+        return _unavailable("web_search_unavailable")
     budget = LOVETREE_FIND_BUDGET_SECONDS if budget_seconds is None else budget_seconds
     deadline = clock() + budget
     find = request["find"]
@@ -366,7 +371,7 @@ async def run_find(
         queries = None
     if not queries:
         if not user_query:
-            return _unavailable()
+            return _unavailable("no_queries")
         queries = [user_query]
     queries = queries[:LOVETREE_FIND_SEARCH_CALL_LIMIT]
 
@@ -399,7 +404,7 @@ async def run_find(
         if partial:
             return {"status": "partial", "results": [],
                     "queries_used": queries_used, "partial": True}
-        return _unavailable()
+        return _unavailable("search_failed")
     if not candidates:
         return {"status": "ok", "results": [], "queries_used": queries_used,
                 "partial": partial}
