@@ -709,7 +709,9 @@ def test_engine_failure_shows_retryable_error_and_never_auto_dispatches() -> Non
     assert dom["paragraphText"] == "", dom
     assert dom["label"] == "connection-error", dom
     assert "claw-error-generic" in dom["texts"], dom
-    assert "retry" in dom["buttons"], "the bounded error must expose the manual retry action"
+    assert "claw-general-check-runs" in dom["texts"], dom
+    # #3935: only GET-based run-history navigation is allowed, never a replay.
+    assert dom["buttons"] == ["claw-general-open-runs"], "Claw must expose only the read-only run-history action"
 
 
 def test_retryable_provider_rate_limit_gets_the_bounded_classification_copy() -> None:
@@ -728,7 +730,7 @@ def test_retryable_provider_rate_limit_gets_the_bounded_classification_copy() ->
     result = _run_client([{"name": "rate-limited", "mode": "json", "status": status, "body": body}])[0]
     dom = result["answerDom"]
     assert "claw-general-provider-limit" in dom["texts"], dom
-    assert "retry" in dom["buttons"], dom
+    assert dom["buttons"] == ["claw-general-open-runs"], dom
     assert "completed" not in result["lifecycleSets"], result["lifecycleSets"]
     assert result["committed"] == [], result["committed"]
     assert len(_general_posts(result)) == 1

@@ -786,7 +786,6 @@
   function clawRetryableEngineFailure() {
     return Object.freeze({
       message: deps.uiT("claw-error-generic"),
-      hint: deps.uiT("try-again"),
       retryable: true,
     });
   }
@@ -806,7 +805,7 @@
     // terminal Engine error. Do not offer a one-click replay (even manual)
     // until the operator checks existing results. Ordinary Chat retains its
     // established retry behavior; this guard is Claw-general only.
-    if (clawGeneralRequest && !(clawFailure && clawFailure.retryable === true)) {
+    if (clawGeneralRequest) {
       const hint = document.createElement("p");
       hint.textContent = deps.uiT("claw-general-check-runs");
       // A provable pre-dispatch refusal has no run to check, so its next step is
