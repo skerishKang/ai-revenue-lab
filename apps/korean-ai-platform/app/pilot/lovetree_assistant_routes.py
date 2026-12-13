@@ -161,12 +161,15 @@ async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]
             task.cancel()
     for offset in range(0, len(answer["text"]), LOVETREE_TEXT_CHUNK_CHARS):
         yield _sse("delta", {"delta": answer["text"][offset:offset + LOVETREE_TEXT_CHUNK_CHARS]})
-    yield _sse("complete", {
+    complete = {
         "status": answer["status"],
         "rank": answer["rank"],
         "elapsed_ms": answer["elapsed_ms"],
         "proposals": answer["proposals"],
-    })
+    }
+    if body.get("mode") == "ask":
+        complete["next_action"] = answer.get("next_action")
+    yield _sse("complete", complete)
 
 
 def _service(request: Request) -> LovetreeAssistantService:

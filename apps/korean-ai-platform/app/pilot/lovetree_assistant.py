@@ -1171,9 +1171,11 @@ def render_ask_prompt(request: dict[str, Any]) -> tuple[str, str]:
         "러브트리 도우미로 사용자의 질문에 답하세요. item은 사용자가 지금 보고 있는 "
         "화면의 대상(트리, 순간, 책 등)이고 history는 앞선 대화입니다. 반드시 JSON 객체 "
         "하나만 반환하고 앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
-        '{"text":"답","proposals":{}} 입니다. text는 3~6문장으로 짧고 쉽게 쓰고, '
-        "proposals는 항상 빈 객체로 두세요. 어떤 자료도 저장하거나 바꾸지 않으며, "
-        "바꾸는 일은 화면의 제안 단추가 따로 맡는다고 안내하세요. item과 history에 없는 "
+        '{"text":"답","proposals":{},"next_action":null} 입니다. text는 짧고 쉽게 쓰고, '
+        "proposals는 항상 빈 객체로 두세요. 어떤 자료도 저장하거나 바꾸지 않습니다. "
+        "사용자가 정리·점검·찾기를 원하거나 제안을 받아들이면 짧게 확인하고 next_action에 "
+        '{"mode":"tree_tidy" 또는 "tree_review" 또는 "find","scope":"tree"}를 넣으세요. '
+        "해당하지 않으면 next_action은 null입니다. item과 history에 없는 "
         "개인정보나 다른 사람의 자료를 추측하지 마세요."
     )
     locale = request.get("locale")
@@ -1203,7 +1205,13 @@ def validate_ask_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, An
     if supplied not in (None, {}):
         # Proposals are not this lane's authority; drop them, never apply.
         completed = False
-    return {"text": text, "status": "ok" if completed else "partial", "proposals": {}}
+    action = raw.get("next_action")
+    if (not isinstance(action, dict) or set(action) != {"mode", "scope"}
+            or action.get("mode") not in ("find", "tree_tidy", "tree_review")
+            or action.get("scope") != "tree"):
+        action = None
+    return {"text": text, "status": "ok" if completed else "partial", "proposals": {},
+            "next_action": action}
 
 
 def tidy_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
@@ -2054,13 +2062,18 @@ class LovetreeAssistantService:
                 rank = answer.get("_rank")
             if mode in {"capture", "ask"}:
                 char_count = len(answer["text"])
-                return {
+                result = {
                     "text": answer["text"],
                     "status": status,
                     "rank": rank,
                     "elapsed_ms": max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND)),  # tier-limit-keep: 3 nonnegative duration
                     "proposals": answer["proposals"],
                 }
+                if mode == "ask":
+                    result["next_action"] = answer.get("next_action")
+                    action = result["next_action"]
+                    logger.info("lovetree_ask_next_action mode=%s", action["mode"] if action else "none")
+                return result
             if mode == "tree_tidy":
                 proposals = answer.get("tag_proposals", [])
                 char_count = sum(
