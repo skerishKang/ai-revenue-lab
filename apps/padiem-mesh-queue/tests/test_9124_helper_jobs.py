@@ -158,6 +158,76 @@ async def jobs_gate(make_gate, **flags):
     return gate, await gate.enrolled()
 
 
+def test_opted_in_helper_receives_cancel_fields_for_its_leased_job(make_gate):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        dispatch = stage(gate)
+        await assign(gate, dispatch)
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        headers["X-Padiem-Device-Cancel"] = "1"
+        response = await gate.post_door(headers, body, path=TAKE)
+        job = response.json()["job"]
+        assert job["dispatch_id"] == dispatch
+        assert job["cancel_poll_url"] == "https://chat.invalid/api/claw/connector/mesh-reads/cancel-poll"
+        assert job["cancel_token"] == gate.queue.state.oracle_mesh_return_source.cancel_check_token(dispatch)
+        await gate.client.aclose()
+    _run(run())
+
+
+@pytest.mark.parametrize("cancel_poll,header", [(True, None), (False, "1"), (True, "0")])
+def test_cancel_fields_absent_without_both_switch_and_opt_in(make_gate, cancel_poll, header):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=cancel_poll)
+        dispatch = stage(gate)
+        await assign(gate, dispatch)
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        if header is not None:
+            headers["X-Padiem-Device-Cancel"] = header
+        response = await gate.post_door(headers, body, path=TAKE)
+        job = _taken(response, gate, dispatch)
+        from app.pc_helper_jobs import _answer
+        expected = _answer({"outcome": "taken", "job": job, "server_time": int(gate.now.timestamp())})
+        assert response.content == expected.body
+        await gate.client.aclose()
+    _run(run())
+
+
+def test_cancel_token_is_only_in_its_leased_job_not_logs_or_other_jobs(make_gate, capsys, caplog):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        other_key = await gate.enrolled(owner=OTHER, node=SECOND_NODE)
+        first = stage(gate)
+        second = stage(gate, owner=OTHER, node=SECOND_NODE)
+        await assign(gate, first)
+        await assign(gate, second)
+        stolen_body = gate.body()
+        stolen_headers = _headers(gate, other_key, stolen_body)
+        stolen_headers["X-Padiem-Device-Cancel"] = "1"
+        _refused(await gate.post_door(stolen_headers, stolen_body, path=TAKE))
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        headers["X-Padiem-Device-Cancel"] = "1"
+        result = await gate.post_door(headers, body, path=TAKE)
+        job = result.json()["job"]
+        token = job["cancel_token"]
+        assert job["dispatch_id"] == first
+        other_body = gate.body(SECOND_NODE)
+        other_headers = _headers(gate, other_key, other_body)
+        other_headers["X-Padiem-Device-Cancel"] = "1"
+        other_result = await gate.post_door(other_headers, other_body, path=TAKE)
+        assert other_result.json()["job"]["dispatch_id"] == second
+        assert token not in other_result.text
+        assert token not in capsys.readouterr().out
+        assert token not in caplog.text
+        for table in ("queue_helper_jobs", "oracle_mesh_dispatch"):
+            for record in gate.db.execute(f"SELECT * FROM {table}"):
+                assert token not in str(tuple(record))
+        await gate.client.aclose()
+    _run(run())
+
+
 def test_a_helper_takes_the_job_assigned_to_its_own_pc(make_gate, capsys):
     async def run():
         gate, key = await jobs_gate(make_gate)
