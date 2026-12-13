@@ -10,11 +10,15 @@ candidate never leaves the caller's request memory through this module.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
 
+from starlette.responses import JSONResponse, StreamingResponse
+
 from .byok_client import byok_provider_candidate
+from .history import PRODUCT_SCOPE_CHAT
 from .byok_credentials import (
     BYOK_MASK_VISIBLE_CHARS,
     CUSTOM_PROVIDERS,
@@ -154,7 +158,7 @@ def key_registration_card(candidates: tuple[KeyCandidate, ...]) -> tuple[str, di
         "되돌리는 방법: 설정에서 이 키를 삭제하면 됩니다.",
         "아직 저장되지 않았습니다. 등록 버튼을 눌러야 저장됩니다.",
     ]
-    if len(candidates) > 1:
+    if len(candidates) > 1:  # tier-limit-keep: 2 중복 방지 — 키 후보가 여럿이면 한 번에 하나만 등록하도록 안내
         lines.append(
             f"외 {len(candidates) - 1}개의 키 후보도 가렸습니다. 한 번에 하나씩 등록해 주세요."
         )
@@ -169,3 +173,54 @@ def key_registration_card(candidates: tuple[KeyCandidate, ...]) -> tuple[str, di
         "undo": "delete_in_settings",
     }
     return "\n".join(lines), payload
+
+
+def _sse(event: str, payload: dict[str, Any]) -> bytes:
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n".encode("utf-8")
+
+
+async def chat_key_card_turn(request, messages, uid, conversation_id, project_id, *, stream: bool, timing=None):
+    """Mask every key candidate in ``messages`` first. A candidate in the newest
+    turn ends the turn with the confirmation card: only the masked exchange is
+    stored, nothing is saved as a credential and no model lane runs."""
+    candidates = mask_user_messages(messages)
+    if not candidates:
+        return None
+    card_text, card_payload = key_registration_card(candidates)
+    latest_user = next(
+        (m.get("content") for m in reversed(messages or ())
+         if isinstance(m, dict) and m.get("role") == "user"), "",
+    )
+    store = getattr(request.app.state, "history_store", None)
+    saved_id = None
+    if uid is not None and store is not None and isinstance(latest_user, str) and latest_user:
+        extra = {} if project_id is None else {"project_id": project_id}
+        try:
+            saved_id = await store.append_exchange(
+                uid, conversation_id, latest_user, card_text,
+                product_scope=PRODUCT_SCOPE_CHAT, **extra,
+            )
+        except Exception:
+            saved_id = None
+    if not stream:
+        payload: dict[str, Any] = {"answer": card_text, "key_registration_card": card_payload}
+        if saved_id is not None:
+            payload["conversation_id"] = saved_id
+        return JSONResponse(payload)
+    done_payload: dict[str, Any] = {"done": True, "key_registration_card": card_payload}
+    if saved_id is not None:
+        done_payload["conversation_id"] = saved_id
+
+    async def frames():
+        try:
+            yield _sse("delta", {"delta": card_text})
+            yield _sse("done", done_payload)
+        finally:
+            if timing is not None:
+                timing.emit()
+
+    return StreamingResponse(
+        frames(), status_code=200, media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
+    )

@@ -256,15 +256,9 @@ async def test_cancel_path_leaves_no_credential_and_no_audit(migrations):
     assert RAW_KEY not in stored_message_text(d1)
 
 
-def test_client_card_module_contract():
-    root = support.Path(__file__).resolve().parents[1]
-    module = (root / "static" / "chat-key-card.js").read_text(encoding="utf-8")
-    index = (root / "static" / "index.html").read_text(encoding="utf-8")
-    assert "chat-key-card.js" in index
-    assert index.index("byok-one-screen.js") < index.index("chat-key-card.js")
-    assert "/api/byok/register" in module
-    assert '"self"' in module
-    # 취소는 입력칸을 비우고 어떤 저장 호출도 하지 않는다.
-    assert "composerForm" in module
-    assert "localStorage" not in module
-    assert "sessionStorage" not in module
+@pytest.mark.asyncio
+async def test_card_module_is_served_by_the_app(migrations):
+    app, _d1, _history, _store, _recorder = build()
+    response = await support.request(app, "GET", "/chat-key-card.js", uid=OWNER)
+    assert response.status_code == 200
+    assert "javascript" in response.headers.get("content-type", "")

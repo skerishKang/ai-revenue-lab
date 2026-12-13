@@ -53,8 +53,8 @@
     const lang = document.documentElement.lang || "ko";
     return COPY[lang] || COPY.ko;
   }
-  function validKey(token) { // tier-limit-keep: 1 보안 — 기존 API 키 길이·문자 형식 검사 유지
-    return token.length >= 16 && token.length <= 512 && !/[^\x21-\x7e]/.test(token);
+  function validKey(token) {
+    return token.length >= 16 && token.length <= 512 && !/[^\x21-\x7e]/.test(token); // tier-limit-keep: 1 보안 — 기존 API 키 길이·문자 형식 검사 유지
   }
   function providerOf(token) {
     for (const [prefix, provider] of PREFIX_PROVIDERS) {
@@ -63,7 +63,7 @@
     return null;
   }
   function maskedOf(key) {
-    return key.slice(0, 4) + "…" + key.slice(-4);
+    return key.slice(0, 4) + "…" + key.slice(-4); // tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
   }
   function candidateOf(text) {
     if (typeof text !== "string" || !text) return null;
