@@ -49,6 +49,7 @@ def test_legacy_answer_has_null_action():
 
 def test_prompt_requests_action_without_nonexistent_button():
     system, _ = render_ask_prompt(REQUEST)
+    assert "3~6문장" in system
     assert "제안 단추" not in system
     assert "next_action" in system
 

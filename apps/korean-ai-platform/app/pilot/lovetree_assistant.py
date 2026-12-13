@@ -1171,8 +1171,8 @@ def render_ask_prompt(request: dict[str, Any]) -> tuple[str, str]:
         "러브트리 도우미로 사용자의 질문에 답하세요. item은 사용자가 지금 보고 있는 "
         "화면의 대상(트리, 순간, 책 등)이고 history는 앞선 대화입니다. 반드시 JSON 객체 "
         "하나만 반환하고 앞뒤 설명이나 코드 묶음을 붙이지 마세요. 형식은 "
-        '{"text":"답","proposals":{},"next_action":null} 입니다. text는 짧고 쉽게 쓰고, '
-        "proposals는 항상 빈 객체로 두세요. 어떤 자료도 저장하거나 바꾸지 않습니다. "
+        '{"text":"답","proposals":{},"next_action":null} 입니다. text는 3~6문장으로 짧고 쉽게 쓰고, '
+        "proposals는 항상 빈 객체로 두세요. 어떤 자료도 저장하거나 바꾸지 않으며, "
         "사용자가 정리·점검·찾기를 원하거나 제안을 받아들이면 짧게 확인하고 next_action에 "
         '{"mode":"tree_tidy" 또는 "tree_review" 또는 "find","scope":"tree"}를 넣으세요. '
         "해당하지 않으면 next_action은 null입니다. item과 history에 없는 "
