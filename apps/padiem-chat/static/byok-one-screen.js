@@ -2,9 +2,9 @@
    so that file stays under its #7216 cap. product-capabilities.js loads this
    module right after itself and calls it through window.PadiemByokOneScreen;
    all shared section state is reached through window.PadiemByokOneScreenHost,
-   which product-capabilities.js publishes. Behaviour is unchanged: paste the
-   key, detect fills an unchosen provider, one verify call, choose the model
-   here, then save. The raw key is never stored beyond the password input. */
+   which product-capabilities.js publishes. A paste can fill an unchosen
+   provider. Register verifies once and saves the user's chosen model.
+   The raw key is never stored beyond the password input. */
 (() => {
   const host = window.PadiemByokOneScreenHost;
   if (!host) return;
@@ -71,7 +71,8 @@
         host.providerId = null;
         host.detection = null;
         host.verified = null;
-        setCustomMessage(copy.detectFailed, "error");
+        setCustomMessage((data && data.reason) || copy.detectFailed, "error");
+        host.openAdvanced();
         if (host.providerSelect) host.providerSelect.focus();
         return false;
       }
@@ -94,16 +95,14 @@
       host.detection = null;
       host.verified = null;
       setCustomMessage(copy.detectFailed, "error");
+      host.openAdvanced();
       if (host.providerSelect) host.providerSelect.focus();
       return false;
     }
   }
 
-  // #9346 2단계: one screen, in order — paste the key (detect fills the
-  // provider when none was chosen), press 키 확인 once (the existing verify
-  // call, no save), choose the model right here, then 저장. Changing the
-  // provider, the key, or the endpoint clears the verified candidate, so
-  // 저장 cannot reuse a stale check.
+  // Verify the current candidate; the registration action saves only when
+  // this call succeeds. Input changes invalidate the candidate.
   async function verifyCustomKey() {
     if (host.mutation || !host.auth.authenticated || !host.keyInput) return;
     const copy = customCopy();
@@ -224,7 +223,7 @@
           void refreshAuth({ force: true });
           return;
         }
-        setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
+        setCustomMessage(messageOf(data) || copy.saveFailed, "error");
         return;
       }
       // Never keep or re-render the raw key after the write succeeds.

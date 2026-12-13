@@ -170,6 +170,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
         "model_gets": [],
         "test_gets": [],
         "request_urls": [],
+        "credential_mutations": [],
         "byok_counts": {"detect": 0, "register": 0},
         "byok_detect_result": None,
         "verify_bodies": [],
@@ -237,6 +238,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
             })
             return
         if path == "/api/chat/custom/credential/verify":
+            state["credential_mutations"].append(("verify", request.method))
             body = json.loads(request.post_data or "{}")
             state["verify_bodies"].append(body)
             if state["verify_fail"]:
@@ -276,6 +278,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
                 })
                 return
             if request.method == "PUT":
+                state["credential_mutations"].append(("save", request.method))
                 body = request.post_data or ""
                 state["put_bodies"].append(body)
                 payload = json.loads(body)

@@ -566,8 +566,8 @@ const scenarios = {
       reason: "공급자 선택이 필요합니다." });
     const beforeNoProvider = fetchCalls.length;
     p.keyInput.value = "k".repeat(20);
-    p.verifyButton.dispatchEvent({ type: "click" });
-    await settle();
+    p.keyInput.dispatchEvent({ type: "paste" });
+    flushTimers(); await settle();
     const pNoProvider = customParts();
     out.noProviderMessage = pNoProvider.message.textContent;
     out.noProviderFetchDelta = fetchCalls.length - beforeNoProvider;
@@ -590,7 +590,9 @@ const scenarios = {
     out.modelSelectHiddenBeforeVerify = pProv.modelSelect.hidden;
     const beforeShort = fetchCalls.length;
     pProv.keyInput.value = "short";
-    pProv.verifyButton.dispatchEvent({ type: "click" });
+    pProv.modelSelect.value = "mx1";
+    pProv.modelSelect.dispatchEvent({ type: "change" });
+    pProv.registerButton.dispatchEvent({ type: "click" });
     await settle();
     out.shortKeyMessage = customParts().message.textContent;
     out.fetchCountAfterShortKey = fetchCalls.length - beforeShort;
@@ -599,7 +601,7 @@ const scenarios = {
       error: { code: "custom_provider_auth_failed", message: "서버가 거절했습니다" } });
     const pFail = customParts();
     pFail.keyInput.value = "k".repeat(20);
-    pFail.verifyButton.dispatchEvent({ type: "click" });
+    pFail.registerButton.dispatchEvent({ type: "click" });
     await settle(); flushTimers();
     const pFail2 = customParts();
     out.verifyFailMessage = pFail2.message.textContent;
@@ -621,16 +623,9 @@ const scenarios = {
     await settle();
     const pA2 = customParts();
     pA2.keyInput.value = "k".repeat(20);
-    pA2.verifyButton.dispatchEvent({ type: "click" });
-    await settle(); flushTimers();
+    pA2.modelSelect.value = "";
+    pA2.modelSelect.dispatchEvent({ type: "change" });
     const pA3 = customParts();
-    out.verifiedMessage = pA3.message.textContent;
-    out.verifiedState = pA3.message.dataset.state;
-    out.modelSelectHiddenAfterVerify = pA3.modelSelect.hidden;
-    out.modelOptionValuesAfterVerify = walk(pA3.modelSelect)
-      .filter((n) => n.tagName === "OPTION").map((n) => n.value);
-    out.saveDisabledAfterVerify = pA3.registerButton.disabled;
-    out.keyKeptAfterVerify = pA3.keyInput.value === "k".repeat(20);
     // 모델 없이 저장 → 거절, PUT 없음.
     pA3.registerButton.dispatchEvent({ type: "click" });
     await settle();
@@ -664,8 +659,6 @@ const scenarios = {
     // 성공 사이클 B(주소 없음): provider는 고른 상태가 남고, 새로 확인한다.
     const pB = customParts();
     pB.keyInput.value = "k".repeat(20);
-    pB.verifyButton.dispatchEvent({ type: "click" });
-    await settle(); flushTimers();
     const pB2 = customParts();
     pB2.modelSelect.value = "mx1";
     pB2.modelSelect.dispatchEvent({ type: "change" });
@@ -704,8 +697,8 @@ const scenarios = {
     await settle(); flushTimers();
     const detectBaselineAfterReset = fetchCalls.length;
     pDetect.keyInput.value = "k".repeat(20);
-    pDetect.verifyButton.dispatchEvent({ type: "click" });
-    await settle(); flushTimers();
+    pDetect.keyInput.dispatchEvent({ type: "paste" });
+    flushTimers(); await settle();
     const pDetect2 = customParts();
     out.detectSuccessMessage = pDetect2.message.textContent;
     out.detectSuccessProviderValue = pDetect2.providerSelect.value;

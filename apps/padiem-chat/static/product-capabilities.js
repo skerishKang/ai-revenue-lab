@@ -1018,8 +1018,7 @@
     }
     if (customKeyLabelEl) customKeyLabelEl.hidden = hasKey;
     if (customKeyHintEl) customKeyHintEl.hidden = hasKey;
-    // #9346 2단계: 확인 enables the model choice; 저장 stays disabled until
-    // the candidate key passed that one verify call for this provider.
+    // The single register action verifies the candidate before saving it.
     if (customVerifyButton) {
       customVerifyButton.textContent = busy && customMutation === "verify" ? copy.verifying : copy.verify;
       customVerifyButton.disabled = busy || !auth.authenticated;
@@ -1148,9 +1147,9 @@
     if (!provider) return false;
     const model = customModelId();
     if (!model) {
-      // A typed-but-unknown model id is never accepted as a success. The
-      // model control is on the main screen now, so no section to unfold.
+      // A typed-but-unknown model id is never accepted as a success.
       setCustomMessage(customCopy().modelRequired, "error");
+      if (customAdvanced) customAdvanced.open = true;
       focusCustomModel();
       return false;
     }
@@ -1645,9 +1644,7 @@
     customRetryButton.textContent = copy.retry;
     customRetryButton.addEventListener("click", () => void refreshCustomStatus());
 
-    // #9346 2단계: provider first, then one key input, then 확인, then the
-    // model choice, then 저장 — all on this one screen. The advanced section
-    // keeps only endpoint and reasoning effort.
+    // One key input and one register action; manual choices stay in advanced.
     const autoLabel = document.createElement("label");
     autoLabel.htmlFor = "modeAutoByokKey";
     autoLabel.className = "mode-custom-key-label";

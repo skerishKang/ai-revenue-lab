@@ -83,18 +83,15 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
 
         # #9346 2단계: provider on the main screen, key, one 키 확인, then the
         # model choice appears on the same screen, then 저장.
+        page.locator("#modeCustomAdvanced summary").click()
         provider_select = page.locator("#modeCustomProvider")
         expect(provider_select).to_be_visible()
         assert provider_select.locator("option").nth(0).get_attribute("value") == ""
         assert provider_select.locator("option").nth(0).inner_text() == "선택하세요"
         provider_select.select_option(PROVIDER)
-        expect(page.locator("#modeCustomModelSelect")).to_be_hidden()
+        expect(page.locator("#modeCustomModelSelect")).to_be_visible()
         key_input = page.locator("#modeAutoByokKey")
         key_input.fill(FAKE_KEY)
-        page.locator("#modeAutoByokVerify").click()
-        expect(page.locator(".mode-custom-message")).to_have_text(
-            "키가 확인됐어요. 쓸 모델을 골라 주세요.")
-        expect(page.locator(".mode-custom-message")).to_have_attribute("data-state", "ok")
         assert key_input.input_value() == FAKE_KEY  # kept until the save
         model_select = page.locator("#modeCustomModelSelect")
         expect(model_select).to_be_visible()
@@ -112,7 +109,7 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
         delete_button = page.locator(".mode-custom-delete")
         expect(delete_button).to_be_visible()
         expect(page.locator("#modeAutoByokRegister")).to_be_hidden()
-        expect(page.locator("#modeAutoByokVerify")).to_be_hidden()
+        assert page.locator("#modeAutoByokVerify").count() == 0
 
         assert state["verify_bodies"] == [{"provider": PROVIDER, "api_key": FAKE_KEY}]
         assert len(state["put_bodies"]) == 1
@@ -158,6 +155,7 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
     try:
         _open_picker(page)
         _open_custom(page)
+        page.locator("#modeCustomAdvanced summary").click()
         provider_select = page.locator("#modeCustomProvider")
         expect(provider_select).to_be_visible()
         expect(provider_select.locator("option")).to_have_count(3)
@@ -168,10 +166,8 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
         provider_select.select_option(MANUAL_PROVIDER)
         # Before a successful verify the model control stays hidden; the
         # endpoint lives in the advanced section and suggests no address.
-        expect(page.locator("#modeCustomModelInput")).to_be_hidden()
+        expect(page.locator("#modeCustomModelInput")).to_be_visible()
         expect(page.locator("#modeCustomModelSelect")).to_be_hidden()
-        expect(page.locator("#modeCustomEndpoint")).to_be_hidden()
-        page.locator("#modeCustomAdvanced").evaluate("el => { el.open = true; }")
         expect(page.locator("#modeCustomEndpoint")).to_be_visible()
         assert page.locator("#modeCustomEndpoint").get_attribute("placeholder") == (
             "https://<your-endpoint>/v1"
@@ -181,21 +177,18 @@ def test_multi_provider_manual_model_endpoint_model_list_and_connection_test(
         # Lane choice without a verified key opens the flow at the key field
         # (provider already chosen) and makes no selection.
         page.locator('[data-mode-value="custom"]').click()
-        expect(page.locator("#modeAutoByokKey")).to_be_focused()
+        expect(page.locator("#modeCustomModelInput")).to_be_focused()
         assert page.evaluate("() => window.PadiemCustomSelection.get()") is None
 
         page.locator("#modeCustomEndpoint").fill(CUSTOM_ENDPOINT)
         page.locator("#modeAutoByokKey").fill(FAKE_KEY)
-        page.locator("#modeAutoByokVerify").click()
-        expect(page.locator(".mode-custom-message")).to_have_text(
-            "키가 확인됐어요. 쓸 모델을 골라 주세요.")
-        assert state["verify_bodies"] == [{
-            "provider": MANUAL_PROVIDER, "api_key": FAKE_KEY, "endpoint": CUSTOM_ENDPOINT}]
         model_input = page.locator("#modeCustomModelInput")
         expect(model_input).to_be_visible()
         model_input.fill(MANUAL_MODELS[0])
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
+        assert state["verify_bodies"] == [{
+            "provider": MANUAL_PROVIDER, "api_key": FAKE_KEY, "endpoint": CUSTOM_ENDPOINT}]
         expect(page.locator(".mode-custom-message")).to_be_hidden()
 
         saved = json.loads(state["put_bodies"][-1])
@@ -253,12 +246,10 @@ def test_verify_then_choose_model_then_save_without_exposing_the_key(
         _open_picker(page)
         _open_custom(page)
         assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
+        page.locator("#modeCustomAdvanced summary").click()
         page.locator("#modeCustomProvider").select_option(MANUAL_PROVIDER)
         key = page.locator("#modeAutoByokKey")
         key.fill(FAKE_KEY)
-        page.locator("#modeAutoByokVerify").click()
-        expect(page.locator(".mode-custom-message")).to_have_text(
-            "키가 확인됐어요. 쓸 모델을 골라 주세요.")
         expect(page.locator("#modeCustomModelInput")).to_be_visible()
         page.locator("#modeCustomModelInput").fill(MANUAL_MODELS[0])
         page.locator("#modeAutoByokRegister").click()
@@ -266,7 +257,7 @@ def test_verify_then_choose_model_then_save_without_exposing_the_key(
         expect(page.locator(".mode-custom-message")).to_be_hidden()
         assert key.input_value() == ""
         expect(key).to_be_hidden()
-        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is False
+        assert page.locator("#modeCustomAdvanced").evaluate("el => el.open") is True
         assert page.evaluate("window.PadiemCustomSelection.get()") == {
             "provider": MANUAL_PROVIDER, "model": MANUAL_MODELS[0], "reasoning_effort": None,
         }
@@ -296,11 +287,9 @@ def test_mobile_custom_key_form_fits_and_stays_touch_sized(browser, static_serve
         assert register_box is not None and register_box["height"] >= 44
         assert key_input.bounding_box()["height"] >= 44
 
+        page.locator("#modeCustomAdvanced summary").click()
         page.locator("#modeCustomProvider").select_option(PROVIDER)
         key_input.fill(FAKE_KEY)
-        page.locator("#modeAutoByokVerify").click()
-        expect(page.locator(".mode-custom-message")).to_have_text(
-            "키가 확인됐어요. 쓸 모델을 골라 주세요.")
         page.locator("#modeCustomModelSelect").select_option(MODEL)
         page.locator("#modeAutoByokRegister").click()
         expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)

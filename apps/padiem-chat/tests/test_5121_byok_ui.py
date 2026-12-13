@@ -191,9 +191,8 @@ def test_manual_model_requires_an_explicit_model_before_custom_selection() -> No
     assert gate["modelGateMessage"] == "모델 ID를 먼저 선택하거나 입력해 주세요."
     assert gate["modelGateMessageState"] == "error"
     assert gate["modelInputFocused"] >= 1
-    # #9346 2단계: the model control is on the main screen, so a missing model
-    # no longer unfolds the advanced section.
-    assert gate["advancedOpenAfterGate"] is False
+    # Missing model opens the advanced section as on main.
+    assert gate["advancedOpenAfterGate"] is True
     assert gate["selectionStillNull"] is None
     assert gate["streamNotCalled"] is True
     # 기본 추론은 필드를 보내지 않고, 고른 추론은 그 값으로 실린다.
@@ -278,7 +277,7 @@ def test_custom_endpoint_and_provider_model_controls_follow_server_capabilities(
         "endpointInput": "modeCustomEndpoint",
         "testButtonClass": "mode-custom-action mode-custom-test",
         "keyInputId": "modeAutoByokKey",
-        "verifyButtonId": "modeAutoByokVerify",
+        "verifyButtonId": None,
         "registerButtonId": "modeAutoByokRegister",
     }
     # #5824: the address field never suggests a provider address by default.
@@ -517,44 +516,35 @@ def test_custom_error_code_reaches_the_existing_error_ui() -> None:
 
 
 def test_byok_one_screen_flow_verifies_chooses_model_then_saves():
-    """CTO 정정 + #9346 2단계: 키 붙여넣기 → (공급자 미선택이면 detect가 공급사
-    칸을 채움) → 키 확인(verify 1회, 저장 없음) → 같은 화면에서 모델 고르기
-    → 저장(PUT), 키는 저장 뒤 지워진다 — 실제 클릭 흐름으로 관찰한다."""
+    """붙여넣기 감지, 수동 선택, 한 번의 등록으로 확인 후 저장을 관찰한다."""
     register = run_capabilities_scenario("register_flow")
     assert register["keyInputType"] == "password"
     assert register["advancedOpenByDefault"] is False  # 접힘 기본
-    assert register["verifyButtonId"] == "modeAutoByokVerify"
-    # 공급자 없이 확인: detect 한 번, 실패 시 공급사는 비고 직접 고르라는
-    # 안내가 같은 자리에 뜬다(고급 영역은 펼치지 않는다, verify는 부르지 않는다).
-    assert register["noProviderMessage"] == "키를 보고 공급사를 찾지 못했어요. 공급사를 직접 골라 주세요."
+    assert register["verifyButtonId"] is None
+    # 감지 실패 시 공급사는 비고 고급 영역이 열리며 verify는 부르지 않는다.
+    assert register["noProviderMessage"] == "공급자 선택이 필요합니다."
     assert register["noProviderFetchDelta"] == 1
     assert register["detectCallsBeforeChoice"] == [{
         "url": "/api/byok/detect", "method": "POST",
         "body": {"key": "k" * 20},
     }]
     assert register["providerValueAfterDetectFail"] == ""
-    assert register["advancedOpenAfterDetectFail"] is False
+    assert register["advancedOpenAfterDetectFail"] is True
     assert register["verifyCountAfterDetectFail"] == 0
     # 직접 고른 뒤에는 detect를 다시 부르지 않는다.
     assert register["detectCountAfterManualChoice"] == 1
     assert register["providerValueAfterManualChoice"] == "prov-x"
-    assert register["saveDisabledBeforeVerify"] is True
-    assert register["modelSelectHiddenBeforeVerify"] is True
+    assert register["saveDisabledBeforeVerify"] is False
+    assert register["modelSelectHiddenBeforeVerify"] is False
     assert register["fetchCountAfterShortKey"] == 0
-    # 확인 실패: 쉬운 문구로 매핑되고 저장·고급 펼침이 없다.
+    # 확인 실패: 쉬운 문구로 매핑되고 저장하지 않는다.
     assert register["verifyFailMessage"] == "키가 틀렸거나 권한이 없어요. 키를 다시 확인해 주세요."
     assert register["verifyFailState"] == "error"
-    assert register["advancedOpenAfterVerifyFail"] is False
+    assert register["advancedOpenAfterVerifyFail"] is True
     assert register["verifyFailCallCount"] == 1
     assert register["putCountAfterVerifyFail"] == 0
     assert register["keyKeptAfterVerifyFail"] is True
-    # 확인 성공: 모델 칸이 같은 화면에 열리고, 저장 없이 키는 입력칸에 남는다.
-    assert register["verifiedMessage"] == "키가 확인됐어요. 쓸 모델을 골라 주세요."
-    assert register["verifiedState"] == "ok"
-    assert register["modelSelectHiddenAfterVerify"] is False
-    assert register["modelOptionValuesAfterVerify"] == ["", "mx1", "mx2"]
-    assert register["saveDisabledAfterVerify"] is False
-    assert register["keyKeptAfterVerify"] is True
+    # 모델 없이 등록하면 요청을 보내지 않는다.
     assert register["noModelMessage"] == "모델 ID를 먼저 선택하거나 입력해 주세요."
     assert register["putCountAfterNoModel"] == 0
     assert [c["url"] for c in register["registerCalls"]] == [
@@ -565,15 +555,12 @@ def test_byok_one_screen_flow_verifies_chooses_model_then_saves():
     assert register["detectCountDeltaCycleA"] == 0
     assert register["selectionAfterSave"] == {
         "provider": "prov-x", "model": "mx1", "reasoning_effort": None}
-    # 자동 알아내기 성공: detect가 공급사 칸을 채운 뒤 verify 한 번 → 모델
-    # 고르기 → 저장(PUT). detect는 키 확인을 대신하지 못하고 저장하지 않는다.
-    assert register["detectSuccessMessage"] == "키가 확인됐어요. 쓸 모델을 골라 주세요."
+    # 감지 후 모델을 고르고 등록하면 verify 다음 저장한다.
+    assert register["detectSuccessMessage"] == "키를 보고 공급사를 찾았어요. 이제 키를 확인해 주세요."
     assert register["detectSuccessProviderValue"] == "prov-x"
-    assert register["detectSuccessAdvancedOpen"] is False
+    assert register["detectSuccessAdvancedOpen"] is True
     assert register["detectSuccessCalls"] == [
         {"url": "/api/byok/detect", "method": "POST", "body": {"key": "k" * 20}},
-        {"url": "/api/chat/custom/credential/verify", "method": "POST",
-         "body": {"provider": "prov-x", "api_key": "k" * 20}},
     ]
     assert register["detectSuccessSavePuts"] == [{
         "url": "/api/chat/custom/credential",
