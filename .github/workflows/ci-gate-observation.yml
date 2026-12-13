@@ -1,0 +1,34 @@
+name: CI gate observation
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ci-gate-observation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate-observation:
+    name: CI gate observation (non-blocking)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test observation verdict
+        run: python -m unittest discover -s .github/tests -p test_ci_gate_observation.py -v
+      - name: Summarize observed workflow and job results
+        if: ${{ always() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python .github/scripts/ci_gate_observation.py
