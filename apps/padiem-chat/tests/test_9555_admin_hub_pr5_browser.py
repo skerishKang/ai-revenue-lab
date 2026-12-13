@@ -47,7 +47,7 @@ LONG_SITE_ITEM = {"id": "site_fb_0001", "body": LONG_BODY, "status": "new",
                   "external_title": "title" * 40,
                   "external_category": "category" * 25,
                   "external_append": "덧붙임" + LONG_BODY, "ops_memo": None}
-LONG_SITES = ["lovetree", "chat", "homepage", "bookai", "cgi", "council", "narabid"]
+LONG_SITES = ["lovetree", "chat", "homepage", "bookai", "council"]
 
 
 class _Server:

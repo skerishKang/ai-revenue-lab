@@ -552,12 +552,11 @@
   }
   function resetConversation(preserveProject = true) {
     if (deps.conversationProduct === deps.PRODUCT_CLAW && deps.shell.dataset.state === "claw") {
+      // Moving to Chat must still start a new conversation: the view reset
+      // clears the shared id/messages, or the next turn appends to the old one.
       deps.switchConversationProduct(deps.PRODUCT_CHAT);
+      deps.resetConversationView(preserveProject);
       deps.shell.dataset.state = "chat";
-      deps.setNavActive();
-      window.PadiemChatMemoryReview?.sync?.();
-      deps.closeSidebar();
-      deps.input.focus();
       return;
     }
     deps.resetConversationView(preserveProject);
@@ -624,10 +623,32 @@
       note.textContent = deps.uiT("partial-answer-cut");
       content.appendChild(note);
       if (retry && Array.isArray(retry.messages)) {
-        content.appendChild(buildRetryBox(
+        const retryBox = content.appendChild(buildRetryBox(
           text, article, retry.messages, null, null, retry.context || {}, false,
           undefined, null, true,
         ));
+        // #9591 2단계: 저장소가 이어 쓰기를 받는 턴에만 이어서 받기 단추가 보인다.
+        const continueConversationId = retry.context && typeof retry.context.conversationId === "string"
+          ? retry.context.conversationId : null;
+        if (stored.continuable === true && continueConversationId
+            && typeof deps.requestAnswer === "function") {
+          const continueButton = document.createElement("button");
+          continueButton.type = "button";
+          continueButton.className = "retry-button continue-button";
+          continueButton.textContent = deps.uiT("partial-answer-continue");
+          continueButton.addEventListener("click", async () => {
+            continueButton.disabled = true;
+            const completed = await deps.requestAnswer([], null, null, {}, false, false,
+              { article, paragraph, conversationId: continueConversationId });
+            if (completed && article.isConnected) {
+              note.remove();
+              retryBox.remove();
+            } else if (article.isConnected) {
+              continueButton.disabled = false;
+            }
+          });
+          retryBox.appendChild(continueButton);
+        }
       }
       PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
       return article;

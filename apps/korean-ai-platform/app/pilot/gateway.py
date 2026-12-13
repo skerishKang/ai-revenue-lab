@@ -58,6 +58,7 @@ from app.pilot.provider_timeout_diagnostics import log_gateway_deadline
 from app.pilot.prestream_retry import (
     PRESTREAM_RETRY_LIMIT,
     is_prestream_retryable,
+    retry_delay_for,
 )
 from app.pilot.b14_timeout_policy import (
     DEFAULT_CHAIN_BUDGET_SECONDS,
@@ -1450,18 +1451,26 @@ async def _handle_alpha_chat(
                 backoff = _UPSTREAM_RETRY_BACKOFF_SECONDS[
                     min(retry_index, len(_UPSTREAM_RETRY_BACKOFF_SECONDS) - 1)
                 ]
+                # #9865: the pause is the answer's own Retry-After when it
+                # carried one, else the fixed backoff — both jittered. If the
+                # pause (or even the fixed backoff when no header was sent)
+                # no longer fits the remaining walk budget, the retry is
+                # skipped and the walk advances to the next candidate at
+                # once instead of waiting out a budget it cannot keep.
                 if deadline - time.monotonic() > backoff:
-                    retry_index += 1
-                    decision.reason_codes.append(f"upstream_retry:{retry_index}")
-                    logger.info(
-                        "alpha_upstream_retry request_id=%s attempt=%d code=%s backoff_s=%.1f",
-                        request_id,
-                        retry_index,
-                        error.code,
-                        backoff,
-                    )
-                    await asyncio.sleep(backoff)
-                    continue
+                    delay = retry_delay_for(error, backoff)
+                    if deadline - time.monotonic() > delay:
+                        retry_index += 1
+                        decision.reason_codes.append(f"upstream_retry:{retry_index}")
+                        logger.info(
+                            "alpha_upstream_retry request_id=%s attempt=%d code=%s backoff_s=%.1f",
+                            request_id,
+                            retry_index,
+                            error.code,
+                            delay,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
 
             if not rcore.is_error_fallback_allowed(error.code, reason=getattr(error, "reason", None)):
                 break

@@ -254,9 +254,10 @@ async def desktop_conversation_detail(request: Request) -> JSONResponse:
         # Same answer for a foreign id and an unknown one: existence in
         # another owner's history is never disclosed.
         return JSONResponse(_NOT_FOUND_BODY, status_code=404, headers=_NO_STORE_HEADERS)
-    from .chat_failed_turn import annotate_failed_messages
+    from .chat_failed_turn import annotate_failed_messages, continuation_capable
     return JSONResponse(
-        {"conversation": annotate_failed_messages(conversation)},
+        {"conversation": annotate_failed_messages(
+            conversation, continuable=continuation_capable(store))},
         status_code=200,
         headers=_NO_STORE_HEADERS,
     )

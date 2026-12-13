@@ -15,7 +15,7 @@ from .oracle_mesh_contract import (
     _DESKTOP_SCREENSHOT_MEDIA_TYPE, _DESKTOP_SHELL_LABEL,
     _EMPTY_RESULT_SHA256, _MAX_COMMAND_MESSAGE_CHARS,
     _MAX_COMMAND_MESSAGE_PARTS, _MAX_FILE_TEXT_BYTES,
-    _RESULT_BLOB_KEYS, _SAFE_REF_CHARS,
+    _RESULT_BLOB_KEYS, _RESULT_STREAM_KEYS, _SAFE_REF_CHARS,
 )
 from .oracle_mesh_desktop_ops import _parse_desktop_op_text
 from .oracle_mesh_http import (
@@ -24,6 +24,8 @@ from .oracle_mesh_http import (
 from .oracle_mesh_log import _RESULT_LOG
 from .oracle_mesh_pc_paths import _PC_FILES_READ_ROOT_REF
 from .pc_share_timeout import PC_SHARE_UNAVAILABLE_CODE, PC_SHARE_UNAVAILABLE_MESSAGE_KO
+from .pc_tool_missing_diagnosis import diagnose as _diagnose_missing_tool
+from .pc_tool_missing_diagnosis import guidance as _missing_tool_guidance
 
 
 def _verified_desktop_note(wire: dict[str, Any]) -> str | None:
@@ -81,6 +83,62 @@ def _verified_desktop_blob(
     if not blob.startswith(_DESKTOP_SCREENSHOT_MAGIC):
         return None
     return blob
+
+
+def _verified_result_streams(wire: dict[str, Any]):
+    """Revalidate the raw stdout/stderr pair of #9124-10.
+
+    Returns ``(stdout, stderr, dropped_reason)``. A stream that verifies
+    whole comes back as its exact bytes; a stream that does not (half
+    present, undecodable, size or digest mismatch, or carried without its
+    bytes because it exceeded the store bound) comes back as None with the
+    reason recorded. Dropping a stream never refuses the result: the raw
+    streams are a bonus beside the display text, so a bad pair loses only
+    the bonus, never the result.
+    """
+    if not any(key in wire for key in _RESULT_STREAM_KEYS):
+        return None, None, None
+    streams: list[bytes | None] = [None, None]
+    dropped: str | None = None
+    for index, name in enumerate(("stdout", "stderr")):
+        encoded = wire.get(name + "_b64")
+        digest = wire.get(name + "_sha256")
+        size = wire.get(name + "_bytes")
+        if encoded is None and digest is None and size is None:
+            dropped = dropped or "half_present"
+            continue
+        if encoded is None:
+            # Size and digest arrived without the bytes: the executor drops
+            # the payload over the shared store bound, so this stream is
+            # simply too large to keep. Accept the result either way.
+            if (
+                isinstance(digest, str) and digest
+                and isinstance(size, int) and not isinstance(size, bool) and size >= 0
+            ):
+                dropped = dropped or "too_large"
+            else:
+                dropped = dropped or "invalid_pair"
+            continue
+        if (
+            not isinstance(encoded, str)
+            or not isinstance(digest, str) or not digest
+            or isinstance(size, bool) or not isinstance(size, int) or size < 0
+        ):
+            dropped = dropped or "invalid_pair"
+            continue
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            dropped = dropped or "bad_base64"
+            continue
+        if len(raw) != size:
+            dropped = dropped or "size_mismatch"
+            continue
+        if hashlib.sha256(raw).hexdigest() != digest:
+            dropped = dropped or "digest_mismatch"
+            continue
+        streams[index] = raw
+    return streams[0], streams[1], dropped
 
 
 _DESKTOP_OP_LABELS = {
@@ -326,6 +384,13 @@ def _command_result_content(
     the markers, not the output, are the message edges.
     """
     lines = _command_header(dispatch, wire)
+    diagnosis = _diagnose_missing_tool(output)
+    if diagnosis is not None:
+        # #9124-14: name the closed reason beside the untouched output, so
+        # the screen and the model can tell "tool absent" from any failure.
+        code, tool = diagnosis
+        lines.append(f"진단: {code} ({tool})")
+        lines.append("안내: " + _missing_tool_guidance(tool))
     lines.append("--- 출력 시작 ---")
     lines.append(output)
     lines.append("--- 출력 끝 ---")
@@ -676,6 +741,11 @@ async def _oracle_mesh_read_result_outcome(
     desktop_blob: bytes | None = None
     desktop_op: str | None = None
     desktop_arg: str | None = None
+    #: #9124-10: verified raw streams, stored unchanged beside the text.
+    stream_stdout: bytes | None = None
+    stream_stderr: bytes | None = None
+    #: #9124-10 follow-up: why raw streams were dropped, when they were.
+    streams_dropped: str | None = None
     result_digest = wire["content_sha256"] if wire["content_bytes"] else _EMPTY_RESULT_SHA256
     result_size = wire["content_bytes"]
     if dispatch.get("kind") != "desktop" and (
@@ -701,6 +771,9 @@ async def _oracle_mesh_read_result_outcome(
         verified_output = _verified_result_text(
             dispatch, wire, max_bytes=_MAX_FILE_TEXT_BYTES,
         )
+        # A bad raw-stream pair drops only the bonus streams (#9124-10
+        # follow-up): it never refuses the display result itself.
+        stream_stdout, stream_stderr, streams_dropped = _verified_result_streams(wire)
         command_text = dispatch.get("command_text")
         if (
             verified_output is None
@@ -709,6 +782,7 @@ async def _oracle_mesh_read_result_outcome(
             outcome = "failed"
             summary = "untrusted-result"
             status = "failed"
+            stream_stdout, stream_stderr, streams_dropped = None, None, None
             content = (
                 "명령 실행 결과를 검증하지 못했습니다. "
                 "사유: 결과 무결성 불일치."
@@ -898,6 +972,9 @@ async def _oracle_mesh_read_result_outcome(
         "desktop_blob": desktop_blob,
         "desktop_op": desktop_op,
         "desktop_arg": desktop_arg,
+        "stream_stdout": stream_stdout,
+        "stream_stderr": stream_stderr,
+        "streams_dropped": streams_dropped,
         "result_digest": result_digest,
         "result_size": result_size,
     }

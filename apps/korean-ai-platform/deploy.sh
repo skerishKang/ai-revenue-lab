@@ -39,16 +39,19 @@ cleanup_b66_stage() {
     rm -rf "${CORE_STAGED}" "${CONTROL_PLANE_STAGED}"
 }
 trap cleanup_b66_stage EXIT
+# contracts.py + web_runtime.py: the lovetree find lane lazily imports
+# padiem_ai_core.web_runtime, which needs contracts (Evidence). Dropping
+# them here silently breaks find on the host and in the bundle alike.
 test -f "${B66_EXTRACTION_SOURCE}"
 test -f "${B66_INTAKE_SOURCE}"
-for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py sensitive_redaction.py; do
+for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py sensitive_redaction.py contracts.py web_runtime.py; do
     test -f "${CORE_SOURCE}/${module}"
 done
 cp "${B66_EXTRACTION_SOURCE}" "${B66_EXTRACTION_STAGED}"
 cp "${B66_INTAKE_SOURCE}" "${B66_INTAKE_STAGED}"
 mkdir -p "${CORE_STAGED}"
 printf '%s\n' '"""Deployment-staged package shell for canonical Core parser modules."""' > "${CORE_STAGED}/__init__.py"
-for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py sensitive_redaction.py; do
+for module in document_semantics.py document_normalization.py document_parser_boundary.py pc_work_metrics.py conversation_bounds.py evidence_blocks.py tier_limits.py pc_tool_limits.py sensitive_redaction.py contracts.py web_runtime.py; do
     cp "${CORE_SOURCE}/${module}" "${CORE_STAGED}/${module}"
 done
 test -f "${CONTROL_PLANE_SOURCE}/models_registry.py"

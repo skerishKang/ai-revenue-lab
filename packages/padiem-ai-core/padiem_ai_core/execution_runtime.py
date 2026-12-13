@@ -78,6 +78,8 @@ _MODEL_POLICY_FIELDS = frozenset(
         # no such field is sent; there is no synthesized value in this layer.
         "model_parameters",
         "conversation_options",
+        # #9591: tail of an interrupted answer to continue at the gateway.
+        "continuation",
     }
 )
 
@@ -275,6 +277,10 @@ def _normalize_model_policy(
     ):
         raise ValueError("model_policy.max_retries must be an integer or None")
 
+    continuation = policy.get("continuation")
+    if continuation is not None and not isinstance(continuation, str):
+        raise ValueError("model_policy.continuation must be text or None")
+
     from .conversation_bounds import ConversationTurnOptions
 
     options = policy.get("conversation_options")
@@ -285,6 +291,7 @@ def _normalize_model_policy(
         ),
         max_retries=max_retries,
         product_tier=policy.get("product_tier"),
+        continuation=continuation,
     )
     return model.strip(), (float(temperature) if temperature is not None else None), routing
 

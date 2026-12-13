@@ -1,7 +1,9 @@
 /* A2UI surface (#9655 pilot). Product-neutral: the rules below read only the
    --a2ui-* tokens. A site maps those tokens once (the first rule is Chat's
    mapping onto the shared rich-response tokens); nothing else is site-specific. */
-.a2ui-surface {
+.a2ui-surface,
+.a2ui-table-wrap,
+.a2ui-table {
   --a2ui-edge: var(--rich-response-block-edge);
   --a2ui-divider-opacity: 0.2;
   --a2ui-control-edge: var(--rich-response-control-edge);
@@ -11,9 +13,11 @@
   --a2ui-primary-text: var(--accent-contrast);
   --a2ui-radius: var(--radius-sm);
   min-width: 0;
+  width: 100%;
 }
 
-.a2ui-card {
+.a2ui-card,
+.a2ui-table-cell {
   min-width: 0;
   padding: 14px 16px;
   border: 1px solid var(--a2ui-edge);
@@ -53,11 +57,18 @@
 .a2ui-row[data-justify="spaceEvenly"],
 .a2ui-column[data-justify="spaceEvenly"] { justify-content: space-evenly; }
 
-.a2ui-text {
+.a2ui-text,
+.a2ui-table-cell,
+.a2ui-table-wrap,
+.a2ui-table {
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  text-align: left;
+  vertical-align: top;
+  overflow-x: auto;
+  border-collapse: collapse;
 }
 
 .a2ui-text--caption {

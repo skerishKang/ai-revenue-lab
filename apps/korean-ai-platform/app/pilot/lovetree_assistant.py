@@ -16,6 +16,12 @@ Lovetree #2538 adds the ask lane: a free question about the item on the
 current screen. It streams like capture (delta then complete), shares the
 daily counter, never proposes fields, and keeps question, history and item
 text out of the ledger.
+
+The find lane ("말로 찾기") is a one-shot JSON lane on the same terms: the
+model builds web queries, a search provider gathers candidates, and the
+model picks among them. Only normalized YouTube video URLs survive, the
+daily counter counts one find as one call, and the flow lives in
+lovetree_assistant_find.py.
 """
 from __future__ import annotations
 
@@ -95,7 +101,7 @@ _MILLISECONDS_PER_SECOND = 1000  # tier-limit-keep: 3 elapsed-ms ledger unit
 LOVETREE_STATUSES = frozenset({"ok", "partial", "unavailable", "limited"})
 _REQUEST_FIELDS = frozenset({
     "mode", "capture", "tidy", "intro", "import", "messages", "user_hash",
-    "item", "question", "history",
+    "item", "question", "history", "find",
 })
 _REQUEST_OPTIONAL_FIELDS = frozenset({"locale", USER_TIER_FIELD})
 LOVETREE_LOCALES = frozenset({"ko", "en", "ja", "th"})
@@ -733,6 +739,8 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         required_fields = ("mode", "import", "user_hash")
     elif mode_hint == "ask":
         required_fields = ("mode", "item", "question", "history", "user_hash")
+    elif mode_hint == "find":
+        required_fields = ("mode", "find", "user_hash")
     else:
         required_fields = ("mode", "capture", "messages", "user_hash")
     _checked_object(
@@ -752,9 +760,13 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         return _validate_import_input(value, locale, tier)
     if value["mode"] == "ask":
         return _validate_ask_input(value, locale, tier)
+    if value["mode"] == "find":
+        from .lovetree_assistant_find import validate_find_input
+
+        return validate_find_input(value, locale, tier)
     if value["mode"] != "capture":
         raise LovetreeRequestError(
-            "only capture, tree_tidy, intro, import_sort and ask modes are available",
+            "only capture, tree_tidy, intro, import_sort, ask and find modes are available",
             field="mode", reason="invalid_value")
     user_hash = _validated_user_hash(value)
     capture = _checked_object(
@@ -1159,6 +1171,10 @@ def _import_limited_answer() -> dict[str, Any]:
     return {"status": "limited", "trees": [], "message": "오늘은 여기까지예요."}
 
 
+def _find_unavailable_answer() -> dict[str, Any]:
+    return {"status": "unavailable", "results": [], "queries_used": [], "partial": False}
+
+
 def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, Any]:
     """Keep only requested moments with bounded tags; never echo model extras."""
     if not isinstance(raw, dict):
@@ -1451,16 +1467,44 @@ class RankedAssistantText(str):
 
 class LovetreeAssistantModel:
     def __init__(self, complete, *, rank_source: Any | None = None,
-                 json_complete=None, json_rank_source: Any | None = None):
+                 json_complete=None, json_rank_source: Any | None = None,
+                 find_search: Any | None = None):
         self.complete = complete
         self.rank_source = rank_source
         self.json_complete = json_complete
         self.json_rank_source = json_rank_source
+        self.find_search = find_search
         self.last_rank: int | None = None
         self.last_attempts: list[dict[str, Any]] = []
 
     async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
         mode = request.get("mode", "capture")
+        if mode == "find":
+            from .lovetree_assistant_find import run_find
+
+            complete = self.json_complete or self.complete
+            rank_source = (
+                self.json_rank_source if self.json_complete is not None
+                else self.rank_source
+            )
+            holder: dict[str, Any] = {"rank": None, "attempts": []}
+
+            async def _find_complete(*, system, user):
+                text = await complete(system=system, user=user)
+                if hasattr(text, "attempts"):
+                    holder["rank"] = getattr(text, "rank", None)
+                    holder["attempts"] = [dict(row) for row in text.attempts]
+                elif rank_source is not None:
+                    holder["rank"] = getattr(rank_source, "last_rank", None)
+                    holder["attempts"] = list(getattr(rank_source, "last_attempts", []))
+                return text
+
+            answer = await run_find(request, complete=_find_complete, search=self.find_search)
+            self.last_rank = holder["rank"]
+            self.last_attempts = [dict(row) for row in holder["attempts"]]
+            answer["_rank"] = self.last_rank
+            answer["_attempts"] = [dict(row) for row in self.last_attempts]
+            return answer
         if mode == "tree_tidy":
             system, user = render_tidy_prompt(request)
             complete = self.json_complete or self.complete
@@ -1512,12 +1556,19 @@ class LovetreeAssistantModel:
                 self.last_attempts = list(getattr(rank_source, "last_attempts", []))
         candidate = extract_first_json_object(text)
         if candidate is None:
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=no_json_object", mode)
             return unavailable()
         try:
             raw = json.loads(candidate)
         except (json.JSONDecodeError, TypeError):
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=bad_json", mode)
             return unavailable()
         answer = validator(raw, request)
+        if answer.get("status") == "unavailable":
+            logger.warning(
+                "lovetree_assistant_unavailable mode=%s reason=bad_shape", mode)
         # Keep execution evidence on this invocation's result. The model facade
         # is a singleton, so reading its mutable last_rank later would race.
         answer["_rank"] = self.last_rank
@@ -1560,6 +1611,10 @@ class LovetreeAssistantService:
             elif mode == "import_sort":
                 unavailable_answer = _import_unavailable_answer
                 limited_answer = _import_limited_answer()
+            elif mode == "find":
+                unavailable_answer = _find_unavailable_answer
+                limited_answer = {"status": "limited", "results": [],
+                                  "queries_used": [], "partial": False}
             else:
                 unavailable_answer = _unavailable_answer
                 limited_answer = _limited_answer()
@@ -1571,7 +1626,11 @@ class LovetreeAssistantService:
                     )
                 except Exception:
                     # Quota storage failures must fail closed before provider spend.
-                    logger.warning("lovetree_assistant_usage_unavailable")
+                    logger.warning(
+                        "lovetree_assistant_usage_unavailable mode=%s "
+                        "reason=quota_storage_unavailable",
+                        mode,
+                    )
                     answer = unavailable_answer()
                 else:
                     if not allowed:
@@ -1579,12 +1638,35 @@ class LovetreeAssistantService:
                     else:
                         try:
                             answer = await self.model.generate(request)
+                        except LovetreeModelUnavailable:
+                            logger.warning(
+                                "lovetree_assistant_unavailable mode=%s "
+                                "reason=model_unavailable",
+                                mode,
+                            )
+                            answer = unavailable_answer()
                         except Exception:
+                            logger.warning(
+                                "lovetree_assistant_unavailable mode=%s "
+                                "reason=model_error",
+                                mode,
+                            )
                             answer = unavailable_answer()
             else:
                 try:
                     answer = await self.model.generate(request)
+                except LovetreeModelUnavailable:
+                    logger.warning(
+                        "lovetree_assistant_unavailable mode=%s "
+                        "reason=model_unavailable",
+                        mode,
+                    )
+                    answer = unavailable_answer()
                 except Exception:
+                    logger.warning(
+                        "lovetree_assistant_unavailable mode=%s reason=model_error",
+                        mode,
+                    )
                     answer = unavailable_answer()
             status = answer["status"]
             if status in {"ok", "partial"}:
@@ -1633,6 +1715,22 @@ class LovetreeAssistantService:
                 if answer.get("repaired"):
                     import_result["repaired"] = answer["repaired"]
                 return import_result
+            if mode == "find":
+                if status == "limited":
+                    return {"ok": False, "error": "find_limited"}
+                if status == "unavailable":
+                    return {"ok": False, "error": "find_unavailable"}
+                find_results = answer.get("results", [])
+                char_count = sum(
+                    len(result["url"]) + len(result["title"]) + len(result["why"])
+                    for result in find_results
+                )
+                return {
+                    "ok": True,
+                    "results": find_results,
+                    "queries_used": answer.get("queries_used", []),
+                    "partial": bool(answer.get("partial", False)),
+                }
             proposals = answer.get("blurb_proposals", [])
             char_count = sum(len(proposal["text"]) for proposal in proposals)
             return {"status": status, "blurb_proposals": proposals}

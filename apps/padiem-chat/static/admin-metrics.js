@@ -109,7 +109,15 @@
     for (const row of payload.days) {
       const tr = node("tr");
       tr.dataset.day = row.day;
-      tr.append(node("td", row.day));
+      // 보이는 날짜는 MM-DD만 둔다(연도는 위 기준일에 있다). 전체 날짜는
+      // time의 datetime·title에 남겨 좁은 폭에서도 한 줄로 읽히게 한다.
+      const visibleDay = /^\d{4}-/.test(row.day) ? row.day.slice(5) : row.day;
+      const time = node("time", visibleDay, "ops-score-trend");
+      time.dateTime = row.day;
+      time.title = row.day;
+      const dayCell = node("td");
+      dayCell.append(time);
+      tr.append(dayCell);
       tr.append(cell(row.signups_new));
       tr.append(cell(row.active_users));
       tr.append(cell(row.ai_calls_ok));

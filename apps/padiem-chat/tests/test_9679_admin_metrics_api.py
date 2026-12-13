@@ -15,6 +15,8 @@ from starlette.testclient import TestClient
 
 from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings
+from app.d1_sqlite import SqliteD1 as HostSqliteD1
+from app.d1_sqlite import connect as host_connect
 from app.feature_usage import kst_day
 from app.history import D1HistoryStore
 from app.main import create_app
@@ -219,3 +221,66 @@ def test_days_invalid(admin_client, query):
     response = admin_client.get(f"/api/admin/metrics?{query}")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "admin_metrics_invalid_request"
+
+
+def test_host_sqlite_binding_returns_numbers_and_real_total():
+    """운영 호스트의 로컬 SQLite 컴포저(SqliteD1)에서도 같은 숫자가 나와야 한다.
+
+    이 컴포저는 run() 결과를 딕트로 돌려주므로, 객체 속성만 읽는 판독은
+    전부 빈 목록으로 떨어진다. 누적 가입자는 회원 표 전체 수와 같아야 한다.
+    """
+    db = host_connect(":memory:")
+    for name in ("001_auth_history.sql", "163_feature_usage_daily.sql",
+                 "164_active_user_daily.sql", "166_ai_usage_daily.sql"):
+        db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
+    db.execute(
+        "INSERT INTO users(id,auth_provider,provider_subject,email,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (OWNER, "google", OWNER, OWNER + "@example.com",
+         _kst_noon_utc(_day(-20)), _kst_noon_utc(_day(-20))),
+    )
+    for index in range(2):
+        db.execute(
+            "INSERT INTO users(id,auth_provider,provider_subject,email,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (f"host-seed-{index}", "google", f"host-seed-{index}",
+             f"host-seed-{index}@example.test",
+             _kst_noon_utc(_day(-1)), _kst_noon_utc(_day(-1))),
+        )
+    db.execute("INSERT INTO feature_usage_daily(day,feature,count) VALUES (?,?,?)",
+               (_day(-1), "active_users", 4))
+    db.execute("INSERT INTO feature_usage_daily(day,feature,count) VALUES (?,?,?)",
+               (_day(0), "active_users", 6))
+    db.execute(
+        "INSERT INTO ai_usage_daily(day,tier,work_type,calls,input_tokens,output_tokens) "
+        "VALUES (?,?,?,?,0,0)", (_day(0), "max", "chat", 11))
+    db.commit()
+
+    settings = Settings.from_values(
+        runtime_mode="mock", auth_mode="password", public_base_url=ORIGIN,
+        session_secret="test-metrics-session-signing-key-0123456789")
+    app = create_app(settings=settings, history_store=D1HistoryStore(D1Sqlite(db)))
+    app.state.account_data_db = HostSqliteD1(db)
+
+    async def admin(*, user_id):
+        return user_id == OWNER
+
+    app.state.central_model_admin_authorizer = SimpleNamespace(is_global_model_admin=admin)
+    token = create_session_token(
+        settings, OWNER, canonical_session_id="session-metrics-host")
+    client = TestClient(app, cookies={SESSION_COOKIE: token}, raise_server_exceptions=False)
+    response = client.get("/api/admin/metrics")
+    assert response.status_code == 200
+    payload = response.json()
+    days = _by_day(payload)
+
+    member_total = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    assert member_total == 3
+    assert days[_day(0)]["signups_total"] == member_total
+    assert payload["summary"]["today"]["signups_total"] == member_total
+    assert days[_day(-1)]["signups_new"] == 2
+    assert days[_day(-1)]["active_users"] == 4
+    assert days[_day(0)]["active_users"] == 6
+    assert days[_day(0)]["ai_calls_ok"] == 11
+    assert days[_day(-13)]["active_users"] is None
+    assert days[_day(-2)]["active_users"] is None

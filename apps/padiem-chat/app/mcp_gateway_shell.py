@@ -37,6 +37,7 @@ from .pc_jobs_cursor import (
     recent_jobs_cursor_key, valid_admission_id, valid_recent_jobs_cursor_shape,
 )
 from .pc_dispatch_wait import SKIPPED_TURN_ENDED, SKIPPED_TURN_ENDED_ANSWER, turn_ended
+from .pc_job_liveness import liveness_fields
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
 from .pc_running_page import is_detached_shell_operation, read_running_job_page, read_reported_shell_page
 from .stop_notice import server_stopping
@@ -1102,7 +1103,8 @@ def _running_page_result(result, state, page):
         return {**result, "status": "unavailable", "code": page["refused"],
                 "answer": PAGE_UNAVAILABLE_ANSWER, "_paged": True}
     if page.get("running"):
-        return {**result, "status": state, "answer": PAGE_RUNNING_ANSWER, "_paged": True}
+        return {**result, "status": state, "answer": PAGE_RUNNING_ANSWER, "_paged": True,
+                "_running_paged": True}
     return {**result, **page, "status": state, "answer": PAGE_READ_ANSWER, "_paged": True}
 
 
@@ -1225,10 +1227,25 @@ async def _job_snapshot(request, *, identity, subject_id, job_id, offset, length
                 job_id=job_id, offset=offset, length=min(length, PAGE_MAX_BYTES),
                 wait_seconds=PC_SHELL_READ_LONG_POLL_SECONDS)
             if page is not None:
-                return {**_running_page_result(result, state, page), **running_fields}
+                paged_result = {**_running_page_result(result, state, page), **running_fields}
+                if paged_result.pop("_running_paged", False):
+                    live = await liveness_fields(
+                        request, dispatch=dispatch,
+                        device_id=private.get("device_id") or identity["device_id"])
+                    if live:
+                        paged_result.update(live)
+                return paged_result
         fields = await pc_line_fields(
             getattr(request.app.state, "history_store", None), user_id=identity["user_id"],
             device_id=identity["device_id"], dispatch_id=job_id, status=state)
+        # #9124 item 7: a claimed job that says nothing names why it is silent —
+        # quiet work, a stale relay, or a PC whose beat has gone. An unclaimed
+        # job keeps the waiting-delayed reading below and gets no verdict.
+        if state == "running" and dispatch.get("claimed") is True:
+            live = await liveness_fields(
+                request, dispatch=dispatch, device_id=private.get("device_id") or identity["device_id"])
+            if live:
+                return {**result, **fields, **running_fields, **live}
         if state == "queued":
             waited = fields.get("queued_seconds")
             if not isinstance(waited, int):

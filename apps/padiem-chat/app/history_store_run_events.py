@@ -208,6 +208,7 @@ class RunEventStore(StoreCore):
         summary: str,
         content: str | None = None,
         status: str,
+        sources: object = None,
     ) -> bool:
         """#5015 — record the overall completion of a multi-command run.
 
@@ -290,6 +291,9 @@ class RunEventStore(StoreCore):
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
+        # #9672: 메시지가 실제로 들어갔을 때만 출처를 따로 찍는다. 처음 종결이 이긴다.
+        if message_id is not None and content is not None and _batch_returned_row(results, 1) is not None:
+            await self._stamp_assistant_sources(sources, message_id, conversation_id)
         return True
 
     async def seal_connector_run(

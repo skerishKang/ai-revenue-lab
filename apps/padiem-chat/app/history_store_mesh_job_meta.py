@@ -90,7 +90,7 @@ class JobMetaStore:
             return None
         row = await self._first(
             "SELECT d.dispatch_id, d.user_id, d.run_id, d.kind, d.device_id, "
-            "d.tool_request_ref, d.state, d.termination, d.exit_code, "
+            "d.tool_request_ref, d.state, d.termination, d.exit_code, d.claimed_until, "
             "COALESCE(m.background, 0) AS background, m.job_operation_json AS job_operation_json "
             "FROM oracle_mesh_dispatch AS d "
             "LEFT JOIN dispatch_job_meta AS m ON m.dispatch_id = d.dispatch_id "

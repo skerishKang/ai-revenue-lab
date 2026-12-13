@@ -5,6 +5,7 @@ import asyncio
 import hmac
 import json
 import os
+import time
 from typing import Any
 
 from starlette.requests import Request
@@ -23,7 +24,9 @@ from .lovetree_assistant_runtime import (
     LOVETREE_JSON_MAX_OUTPUT_TOKENS,
     D1LovetreeStore,
     FormalFreeLovetreeClient,
+    current_rank_attempts,
     daily_limit_setting,
+    lovetree_web_search,
 )
 
 LOVETREE_ASSISTANT_PATH = "/v1/tasks/lovetree_assistant"
@@ -39,6 +42,69 @@ _SSE_HEADERS = {
     "Connection": "keep-alive",
     "X-Content-Type-Options": "nosniff",
 }
+
+
+def _timing_ms(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
+
+
+def _server_timing_header(timing: Any) -> str:
+    """Server-Timing value with rank numbers only; no provider identity."""
+    if not isinstance(timing, dict):
+        timing = {}
+    first_token = timing.get("first_token_ms")
+    rank = timing.get("rank")
+    parts = [f"wait;dur={_timing_ms(timing.get('wait_ms'))}"]
+    if isinstance(first_token, int) and not isinstance(first_token, bool) \
+            and first_token >= 0:
+        parts.append(f"first-token;dur={first_token}")
+    else:
+        parts.append('first-token;desc="none"')
+    parts.append(f"total;dur={_timing_ms(timing.get('total_ms'))}")
+    if isinstance(rank, int) and not isinstance(rank, bool):
+        parts.append(f'rank;desc="{rank}"')
+    else:
+        parts.append('rank;desc="none"')
+    return ", ".join(parts)
+
+
+def _timing_from_attempts(attempts: list[dict[str, Any]], answer: dict[str, Any]) -> dict[str, Any]:
+    """Server-Timing snapshot from this request's rank attempts.
+
+    ``wait_ms`` sums the ranks that failed before the successful one.
+    """
+    wait_total = 0
+    total_elapsed = 0
+    first_token_value: int | None = None
+    rank: Any = None
+    for row in attempts:
+        elapsed = row.get("elapsed_ms")
+        elapsed = elapsed if isinstance(elapsed, int) and not isinstance(elapsed, bool) \
+            and elapsed >= 0 else 0
+        total_elapsed += elapsed
+        if row.get("outcome") == "success":
+            raw_first = row.get("first_token_ms")
+            if isinstance(raw_first, int) and not isinstance(raw_first, bool) \
+                    and raw_first >= 0:
+                first_token_value = raw_first
+            rank = row.get("rank")
+            break
+        wait_total += elapsed
+    answer_total = answer.get("elapsed_ms")
+    if isinstance(answer_total, int) and not isinstance(answer_total, bool) \
+            and answer_total >= 0:
+        total_elapsed = answer_total
+    answer_rank = answer.get("rank")
+    if isinstance(answer_rank, int) and not isinstance(answer_rank, bool):
+        rank = answer_rank
+    return {
+        "wait_ms": wait_total,
+        "first_token_ms": first_token_value,
+        "total_ms": total_elapsed,
+        "rank": rank if isinstance(rank, int) and not isinstance(rank, bool) else None,
+    }
 
 
 def _error(code: str, message: str, status: int) -> JSONResponse:
@@ -118,6 +184,7 @@ def _service(request: Request) -> LovetreeAssistantService:
                 rank_source=model_client,
                 json_complete=json_client.complete,
                 json_rank_source=json_client,
+                find_search=lovetree_web_search(),
             ),
             ledger,
             daily_limit=daily_limit_setting(),
@@ -127,6 +194,7 @@ def _service(request: Request) -> LovetreeAssistantService:
 
 
 async def lovetree_assistant(request: Request):
+    started_at = time.perf_counter()
     secret = await _secret(LOVETREE_CLIENT_KEY_ENV)
     if not secret:
         return _error("lovetree_client_key_unconfigured", "러브트리 대화 창구를 사용할 수 없습니다.", 503)
@@ -134,9 +202,16 @@ async def lovetree_assistant(request: Request):
     presented = request.headers.get(LOVETREE_APP_KEY_HEADER, "")
     if app_id != "lovetree" or not hmac.compare_digest(presented, secret):
         return _error("lovetree_app_unauthorized", "앱 인증이 필요합니다.", 401)
+    parsed_body: Any = None
     try:
-        body = validate_lovetree_input(await _read_json(request))
+        parsed_body = await _read_json(request)
+        body = validate_lovetree_input(parsed_body)
     except LovetreeRequestError as exc:
+        if isinstance(parsed_body, dict) and parsed_body.get("mode") == "find":
+            return JSONResponse(
+                {"ok": False, "error": "find_invalid_request"},
+                status_code=400, headers=_JSON_HEADERS,
+            )
         if exc.field is not None:
             return JSONResponse(
                 {"error": {
@@ -153,14 +228,25 @@ async def lovetree_assistant(request: Request):
         # lanes, never streams, with or without the capture format parameter.
         # Lovetree #2538: ask streams on the same SSE shape as capture.
         answer = await service.assist(body)
-        return JSONResponse(answer, headers=_JSON_HEADERS)
+        timing = _timing_from_attempts(current_rank_attempts(), answer)
+        headers = {**_JSON_HEADERS, "Server-Timing": _server_timing_header(timing)}
+        return JSONResponse(answer, headers=headers)
     if request.query_params.get("format") == "json":
         answer = await service.assist(body)
-        return JSONResponse(answer, headers=_JSON_HEADERS)
+        timing = _timing_from_attempts(current_rank_attempts(), answer)
+        headers = {**_JSON_HEADERS, "Server-Timing": _server_timing_header(timing)}
+        return JSONResponse(answer, headers=headers)
+    wait_at_start = int((time.perf_counter() - started_at) * 1000)
+    sse_headers = {
+        **_SSE_HEADERS,
+        # Only the wait-up-to-stream-start entry can be known before the
+        # rank walk finishes, so streams cannot carry the final values yet.
+        "Server-Timing": f"wait;dur={max(0, wait_at_start)}",
+    }
     return StreamingResponse(
         _stream_answer(service, body),
         media_type="text/event-stream",
-        headers=_SSE_HEADERS,
+        headers=sse_headers,
     )
 
 

@@ -174,8 +174,16 @@ _RESULT_LOSSY_KEYS = frozenset({"output_encoding_lossy", "output_original_bytes"
 #: sends it as UTF-8 and names the encoding the PC wrote, so the record says why
 #: the text is not the raw console bytes.
 _RESULT_ENCODING_KEYS = frozenset({"output_encoding"})
+#: #9124-10: the raw stdout/stderr bytes exactly as the PC captured them,
+#: beside the combined display text. The server verifies each stream's digest
+#: and size and stores it unchanged, stderr apart from stdout.
+_RESULT_STREAM_KEYS = frozenset({
+    "stdout_b64", "stdout_sha256", "stdout_bytes",
+    "stderr_b64", "stderr_sha256", "stderr_bytes",
+})
 _RESULT_OPTIONAL_KEYS = (
     _RESULT_BLOB_KEYS | {"node_ref"} | _RESULT_LOSSY_KEYS | _RESULT_ENCODING_KEYS
+    | _RESULT_STREAM_KEYS
 )
 #: #4139 desktop lane. A desktop dispatch carries its op in the command_text
 #: field (``desktop:<op>`` plus an optional argument line) with the same file
