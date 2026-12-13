@@ -6,7 +6,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+
+try:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+except ImportError:
+    PlaywrightTimeoutError = TimeoutError
+    sync_playwright = None
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 ORIGIN = "http://feedback-notice.invalid"
@@ -14,6 +19,8 @@ ORIGIN = "http://feedback-notice.invalid"
 
 @pytest.fixture(scope="module")
 def browser():
+    if sync_playwright is None:
+        pytest.skip("Playwright unavailable")
     with sync_playwright() as playwright:
         instance = playwright.chromium.launch(headless=True)
         try:
