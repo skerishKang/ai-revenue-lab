@@ -714,10 +714,11 @@ async def _read_original(request, *, uid, dispatch, run_row):
             or digest != dispatch.get("result_sha256")
             or len(content) != dispatch.get("result_bytes")):
         return None
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    # Display decode only (#9124-10): stored bytes stay raw; BOM, UTF-16
+    # and cp949 output is read as the PC printed it instead of vanishing.
+    from padiem_ai_core.output_store import decode_output_bytes
+
+    return decode_output_bytes(content)
 
 
 async def _authorize_job(request, *, identity, job_id, require_receipt=True, allow_read=False,
