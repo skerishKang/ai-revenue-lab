@@ -589,6 +589,10 @@ async def _oracle_mesh_read_result_store(
                 )]
             else:
                 messages = _command_part_messages(head, output_parts)
+    elif dispatch.get("kind") == "read" and wire.get("content_is_image") is True and summary == "exited/0":
+        # The verified original was stored before projection; never copy an
+        # image envelope (including malformed ones) into conversation history.
+        messages = ["PC 파일 읽기 결과: 이미지 원문이 보관되었습니다."]
     elif read_output is not None:
         head = ["PC 파일 읽기 결과"]
         output_parts = _command_output_parts(

@@ -821,24 +821,72 @@ async def _gateway_reply(request):
             # bounded text, never a base64 blob inside the model text.
             pc_image = outcome.pop("_pc_image", None)
             nested_output = outcome.get("output")
+            image_kind = outcome.get("content_is_image") if name in {"pc_read", "pc_shell_read"} else None
+            if image_kind is None and name in {"pc_read", "pc_shell_read"} and isinstance(nested_output, dict):
+                image_kind = nested_output.get("content_is_image")
+            nested_kind = nested_output.get("content_is_image") if isinstance(nested_output, dict) else None
+            conflicting_kind = (name in {"pc_read", "pc_shell_read"}
+                                and type(outcome.get("content_is_image")) is bool
+                                and type(nested_kind) is bool
+                                and outcome["content_is_image"] is not nested_kind)
+            typed_image = image_kind is True or conflicting_kind
+            if conflicting_kind:
+                outcome.update(status="failed", code="pc_image_invalid")
             if pc_image is None and isinstance(nested_output, dict):
                 # The engine wrapper nests the file result under "output".
                 pc_image = nested_output.pop("_pc_image", None)
+            if image_kind is False or conflicting_kind:
+                pc_image = None
+            if isinstance(image_kind, bool):
+                outcome.pop("content_is_image", None)
+                if isinstance(nested_output, dict):
+                    nested_output.pop("content_is_image", None)
+                    nested_output.pop("_pc_image", None)
+            if typed_image and outcome.get("status") == "completed" and (
+                not isinstance(pc_image, dict) or pc_image.get("type") not in {"image", "error"}
+                or (pc_image.get("type") == "image" and (
+                    not isinstance(pc_image.get("mimeType"), str) or not pc_image["mimeType"]
+                    or not isinstance(pc_image.get("data"), str) or not pc_image["data"]))
+            ):
+                outcome.update(status="failed", code="pc_image_invalid",
+                               answer="이미지 데이터가 올바르지 않아 그림을 보내지 못했습니다.")
+                pc_image = None
             # Final MCP boundary rechecks image bytes, even if an earlier
             # component or an older connected helper sent an oversized block.
             if name in {"pc_read", "pc_shell_read"} and isinstance(pc_image, dict):
                 image_meta = {key: pc_image[key] for key in (
                     "resized", "original_size", "result_size",
                     "original_bytes", "result_bytes") if key in pc_image}
+                if typed_image:
+                    # Only the known scalar metadata contract may enter model text.
+                    image_meta = {
+                        key: value for key, value in image_meta.items()
+                        if (key == "resized" and type(value) is bool)
+                        or (key in {"original_bytes", "result_bytes"}
+                            and type(value) is int and value >= 0)
+                        or (key in {"original_size", "result_size"}
+                            and isinstance(value, (list, tuple)) and len(value) == 2
+                            and all(type(part) is int and part > 0 for part in value))
+                    }
                 if pc_image.get("type") == "error":
                     outcome["status"] = "failed"
-                    outcome["code"] = "pc_image_size_limit_exceeded"
+                    outcome["code"] = ("pc_image_invalid" if typed_image
+                                       and pc_image.get("code") == "pc_image_invalid"
+                                       else "pc_image_size_limit_exceeded")
                     outcome["image_info"] = image_meta
                     pc_image = None
                 elif pc_image.get("type") == "image":
                     import base64
                     try:
-                        image_size = len(base64.b64decode(pc_image.get("data", ""), validate=True))
+                        encoded = pc_image.get("data", "")
+                        if (typed_image and limits.image_byte_cap is not None
+                                and isinstance(encoded, str)
+                                and len(encoded) > 4 * ((limits.image_byte_cap + 2) // 3)):
+                            # Its decoded size must exceed the existing cap. Do not
+                            # allocate the decoded member payload just to reject it.
+                            image_size = limits.image_byte_cap + 1
+                        else:
+                            image_size = len(base64.b64decode(encoded, validate=True))
                     except (ValueError, TypeError, binascii.Error):
                         # An invalid block is always refused, even for admin.
                         image_size = -1
@@ -855,6 +903,24 @@ async def _gateway_reply(request):
                             **image_meta, "result_bytes": image_size,
                             "resized": image_meta.get("resized"),
                         }
+            if typed_image and isinstance(pc_image, dict) and pc_image.get("type") == "image":
+                from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
+
+                if not valid_pc_read_image_block(pc_image):
+                    outcome.update(status="failed", code="pc_image_invalid")
+                    pc_image = None
+            if typed_image:
+                # Typed image content is never echoed as untrusted model text.
+                if outcome.get("status") == "completed" and pc_image is not None:
+                    outcome = {"status": "completed", "answer": "이미지 파일을 읽었습니다.",
+                               "image_info": outcome.get("image_info", {})}
+                else:
+                    code = outcome.get("code")
+                    if code not in {"pc_image_size_limit_exceeded", "pc_image_invalid"}:
+                        code = "pc_image_invalid"
+                    outcome = {"status": "failed", "code": code,
+                               "answer": "그림이 너무 크거나 이미지 데이터가 올바르지 않아 보내지 못했습니다."}
+                    pc_image = None
             if name == "pc_read" and outcome.get("status") == "completed":
                 # Common, explicit cut/continuation fields. Preserve the
                 # stronger statement from a verified range response, if any.

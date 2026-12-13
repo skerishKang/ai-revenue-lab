@@ -49,7 +49,10 @@ async def stage_read_output(request, *, uid, subject_id, device_id, dispatch_id,
         return None
     run = await _run_row(store, uid, dispatch.get("run_id"))
     text = None if run is None else await _read_original(request, uid=uid, dispatch=dispatch, run_row=run)
-    if text is None or len(text) <= 4096 or text.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+    if text is None or len(text) <= 4096:
+        return None
+    image_flag = dispatch.get("content_is_image")
+    if image_flag is True or (image_flag is not False and text.startswith(PC_IMAGE_ENVELOPE_PREFIX)):
         return None
     stop_at = _NOW() + PC_SHELL_READ_LONG_POLL_SECONDS
     try:

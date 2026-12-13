@@ -121,6 +121,7 @@ QUEUE_MIGRATIONS = (
     # register reads back. Additive with a 'pc' default, so existing rows and
     # older databases keep serving PCs until the ledger applies it.
     "167_pc_device_link_kind.sql",
+    "169_oracle_mesh_content_is_image.sql",
 )
 
 QUEUE_TABLES = (
@@ -153,11 +154,11 @@ REQUIRED_COLUMNS = {
         "termination",
         "exit_code",
         "tool_call_ref",
-        "claimed_until",
+        "claimed_until", "content_is_image",
     ),
     "oracle_mesh_result_attempts": (
         "dispatch_id", "nonce_sha256", "receipt_kind", "user_id", "node_ref", "device_id",
-        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at",
+        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at", "content_is_image",
     ),
     "mesh_device_presence": (
         "device_id", "connected", "received_at", "source", "last_connected_at",

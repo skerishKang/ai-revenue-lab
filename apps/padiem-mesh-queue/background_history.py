@@ -397,10 +397,12 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def consume_oracle_mesh_dispatch(
         self, *, dispatch_id, nonce, node_ref=None, inspect_result=False, result_receipt=None,
+        image_receipt_mode=None,
     ):
         accepted = await super().consume_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, nonce=nonce, node_ref=node_ref,
-            inspect_result=inspect_result, result_receipt=result_receipt)
+            inspect_result=inspect_result, result_receipt=result_receipt,
+            image_receipt_mode=image_receipt_mode)
         if isinstance(accepted, dict) and accepted.get("claim") == "first":
             try:
                 await self.db.prepare(

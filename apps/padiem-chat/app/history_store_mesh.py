@@ -611,7 +611,8 @@ class MeshDispatchStore(StoreCore):
     async def consume_oracle_mesh_dispatch(
         self, *, dispatch_id: str, nonce: str, node_ref: str | None = None,
         inspect_result: bool = False, result_receipt: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+        image_receipt_mode: str | None = None,
+    ) -> dict[str, Any] | bool | None:
         """#4139 — accept one result submission for one dispatch, atomically.
 
         Two clearly separated paths:
@@ -635,6 +636,22 @@ class MeshDispatchStore(StoreCore):
         row's own target. A result produced on another PC is never attached to
         this dispatch, even with a valid nonce.
         """
+        if image_receipt_mode is not None:
+            if image_receipt_mode not in ("probe", "consume"):
+                raise HistoryError("invalid image receipt mode")
+            if image_receipt_mode == "consume" and (
+                not isinstance(result_receipt, dict)
+                or type(result_receipt.get("content_is_image")) is not bool
+                or inspect_result
+            ):
+                raise HistoryError("content_is_image must be a boolean")
+            # Check both schemas on the actual operation; the distinct queue RPC
+            # prevents an old queue from accepting a write after a successful probe.
+            await self._first("SELECT content_is_image FROM oracle_mesh_dispatch LIMIT 1")
+            await self._first("SELECT content_is_image FROM oracle_mesh_result_attempts LIMIT 1")
+            if image_receipt_mode == "probe":
+                return True
+
         import hashlib as _hashlib
         import hmac as _hmac
 
@@ -737,7 +754,7 @@ class MeshDispatchStore(StoreCore):
         )
         if _changed_rows(written) != 1:
             pinned = await self._first(
-                "SELECT result_sha256, result_bytes FROM oracle_mesh_dispatch "
+                "SELECT result_sha256, result_bytes, content_is_image FROM oracle_mesh_dispatch "
                 "WHERE dispatch_id=?",
                 dispatch_id,
             )
@@ -745,6 +762,7 @@ class MeshDispatchStore(StoreCore):
                 pinned is not None
                 and pinned.get("result_sha256") == content_sha256
                 and pinned.get("result_bytes") == content_bytes
+                and pinned.get("content_is_image") is None
             )
         if termination is not None:
             # #5015: the executor-observed termination/exit_code travels with

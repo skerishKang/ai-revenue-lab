@@ -91,7 +91,10 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
     except Exception:
         return None, _error(503, "oracle_mesh_original_unavailable")
     image = None
-    if dispatch["kind"] == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+    if dispatch["kind"] == "read" and dispatch.get("content_is_image") is True:
+        output, image = _typed_pc_image_projection(output, limits=limits)
+    elif (dispatch["kind"] == "read" and dispatch.get("content_is_image") is not False
+          and output.startswith(PC_IMAGE_ENVELOPE_PREFIX)):
         output, image = _pc_image_projection(output, limits=limits)
     body = {"output": output}
     if force_handle or not range_result:
@@ -163,6 +166,38 @@ async def _engine_pc_output_call(history_store: Any, *, payload: dict, uid: str,
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
 PC_IMAGE_LONG_EDGE_MAX = IMAGE_LONG_EDGE_MEMBER
 PC_IMAGE_BYTE_CAP = IMAGE_BYTE_CAP_MEMBER
+
+
+def _typed_pc_image_projection(output: str, limits: PcToolLimits | None = None):
+    """Validate an explicitly identified image without reinterpreting text."""
+    invalid = ("이미지 데이터가 올바르지 않아 그림을 보내지 못했습니다.",
+               {"type": "error", "code": "pc_image_invalid"})
+    try:
+        from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
+        if not output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+            return invalid
+        mime, separator, encoded = output[len(PC_IMAGE_ENVELOPE_PREFIX):].partition(":")
+        block = {"type": "image", "mimeType": mime.strip(), "data": encoded}
+        if not separator:
+            return invalid
+        if not valid_pc_read_image_block(block):
+            # If an unusable original also exceeds the member byte cap, it
+            # cannot be sent unscaled; retain the established size error.
+            import base64
+            raw = base64.b64decode(encoded, validate=True)
+            active_limits = MEMBER_LIMITS if limits is None else limits
+            if not active_limits.images_unbounded and len(raw) > active_limits.image_byte_cap:
+                return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
+                        {"type": "error", "code": "pc_image_size_limit_exceeded",
+                         "resized": False, "original_size": None, "result_size": None,
+                         "original_bytes": len(raw), "result_bytes": len(raw)})
+            return invalid
+    except Exception:
+        return invalid
+    projected, block = _pc_image_projection(output, limits=limits)
+    if isinstance(block, dict) and block.get("type") == "error":
+        return projected, block
+    return (projected, block) if valid_pc_read_image_block(block) else invalid
 
 
 def _pc_image_projection(

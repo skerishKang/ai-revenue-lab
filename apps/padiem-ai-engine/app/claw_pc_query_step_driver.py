@@ -580,6 +580,7 @@ async def _signed_files_call(*, service, request_factory, secret, owner, payload
 #: three carried "등록된 폴더 기준 상대경로만 허용", which read a node_ref
 #: validation refusal as a path problem and cost two investigations.
 _PC_REFUSAL_HINTS = {
+    "pc_image_typed_result_failed": "그림이 너무 크거나 이미지 데이터가 올바르지 않아 보내지 못했습니다.",
     # The executor's PC_FILE_READ_REFUSED_MARKER: this host refused the request.
     "pc_file_read_failed_refused_local": (
         "PC 파일 읽기 요청이 PC로 보내지기 전에 검증에서 거부되었습니다"
@@ -1218,6 +1219,65 @@ async def _project_pc_file_result(
     exit_code = final.get("exit_code")
     output = final["output"]
     output_ref = _stored_pc_projection(final)
+    if op == "read" and final.get("content_is_image") is True:
+        if termination != "exited" or type(exit_code) is not int or exit_code != 0:
+            _raise_pc_read_failure(output, path)
+        content_bytes = final.get("content_bytes")
+        if (type(content_bytes) is not int or content_bytes < 0
+                or (output_ref is None and content_bytes != len(output.encode("utf-8")))):
+            raise ToolHandlerError("pc_files_output_missing", "Verified PC outcome is incomplete")
+        if output_ref is None and not admin_read and content_bytes > PC_FILES_READ_MAX_BYTES:
+            # Do not feed a typed image to the text chunk reader even when a
+            # caller supplied a misleading, non-image file suffix.
+            raise ToolHandlerError("pc_files_output_too_large", "PC image read exceeds the single-read limit")
+
+        # The Worker cannot bundle Pillow. Chat has already inspected the pixels
+        # and the final MCP gateway independently inspects again; this boundary
+        # only checks the wire structure, base64 and format signature. A magic
+        # signature is not proof that the image decodes, so downstream inspection
+        # remains mandatory even when this check succeeds.
+        image = final.get("_pc_image")
+        if not isinstance(image, dict) or image.get("type") != "image":
+            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
+        mime, data = image.get("mimeType"), image.get("data")
+        if (not isinstance(mime, str) or mime not in {"image/png", "image/jpeg", "image/gif", "image/webp"}
+                or not isinstance(data, str) or not data
+                or (not admin_read and len(data) > 4 * ((PC_IMAGE_BYTE_CAP + 2) // 3))):
+            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (ValueError, TypeError):
+            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered") from None
+        signature_ok = (
+            (mime == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (mime == "image/jpeg" and raw.startswith(b"\xff\xd8\xff"))
+            or (mime == "image/gif" and raw.startswith((b"GIF87a", b"GIF89a")))
+            or (mime == "image/webp" and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
+        )
+        if not signature_ok or (not admin_read and len(raw) > PC_IMAGE_BYTE_CAP):
+            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
+        # Keep only the known scalar metadata contract, never arbitrary text.
+        safe_image = {key: image[key] for key in ("type", "mimeType", "data")}
+        for key in ("resized", "original_size", "result_size", "original_bytes", "result_bytes"):
+            value = image.get(key)
+            if ((key == "resized" and type(value) is bool)
+                    or (key in {"original_bytes", "result_bytes"} and type(value) is int and value >= 0)
+                    or (key in {"original_size", "result_size"} and isinstance(value, (list, tuple))
+                        and len(value) == 2 and all(type(part) is int and part > 0 for part in value))):
+                safe_image[key] = value
+        image = safe_image
+        result_sha256 = final.get("result_sha256")
+        if result_sha256 is not None and (
+                not isinstance(result_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", result_sha256) is None):
+            raise ToolHandlerError("pc_files_output_missing", "Verified PC outcome is incomplete")
+        emit_progress("result")
+        note = "이미지 파일을 읽었습니다."
+        encoded = note.encode("utf-8")
+        return {"dispatch_id": dispatch_id, "output": note, "content": note,
+                "content_bytes": len(encoded), "content_sha256": hashlib.sha256(encoded).hexdigest(),
+                "result_sha256": result_sha256, "execution_confirmed": True,
+                "termination": termination, "exit_code": exit_code,
+                "content_is_image": True, "_pc_image": image}
     # A listing is projected into fields below; only the
     # text tools keep the stored-output reference.
     if output_ref is not None and op != "list":
@@ -1231,12 +1291,12 @@ async def _project_pc_file_result(
         # image envelope is projected here too — the model lane
         # reads the note, the MCP layer pops one image block.
         image_block = None
-        if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+        if op == "read" and final.get("content_is_image") is not False and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
             output, image_block = _pc_image_projection(
                 output,
                 limits=(ADMIN_LIMITS if final.get("read_unbounded") is True
                         else MEMBER_LIMITS))
-        if image_block is None:
+        if image_block is None and final.get("content_is_image") is not False:
             # The Chat result leg projects the stored envelope
             # before this read, so its image block rides on
             # `final`; this re-wrap must not drop it (#7447).
@@ -1248,6 +1308,8 @@ async def _project_pc_file_result(
                              and isinstance(candidate.get("data"), str)))):
                 image_block = candidate
         if isinstance(image_block, dict) and image_block.get("type") == "error":
+            if final.get("content_is_image") is True:
+                raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
             raise ToolHandlerError("pc_image_size_limit_exceeded",
                                    "Image could not fit the 300 KB delivery limit")
         emit_progress("result")
@@ -1258,6 +1320,8 @@ async def _project_pc_file_result(
             "execution_confirmed": True, "termination": termination, "exit_code": exit_code}
         if image_block is not None:
             projected["_pc_image"] = image_block
+        if isinstance(final.get("content_is_image"), bool):
+            projected["content_is_image"] = final["content_is_image"]
         return projected
     if op == "read":
         if _pc_read_marker(output) == "too_large" and first_chunk is not None:
@@ -1315,12 +1379,12 @@ async def _project_pc_file_result(
                 "Verified PC outcome is incomplete",
             )
     image_block = None
-    if op == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+    if op == "read" and final.get("content_is_image") is not False and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
         output, image_block = _pc_image_projection(
             output,
             limits=(ADMIN_LIMITS if final.get("read_unbounded") is True
                     else MEMBER_LIMITS))
-    if image_block is None:
+    if image_block is None and final.get("content_is_image") is not False:
         # The Chat result leg projects the stored envelope before
         # this read; its image block rides on `final` and must not
         # be dropped by this re-wrap (#7447).
@@ -1332,6 +1396,8 @@ async def _project_pc_file_result(
                          and isinstance(candidate.get("data"), str)))):
             image_block = candidate
     if isinstance(image_block, dict) and image_block.get("type") == "error":
+        if final.get("content_is_image") is True:
+            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
         raise ToolHandlerError("pc_image_size_limit_exceeded",
                                "Image could not fit the 300 KB delivery limit")
     common = {
@@ -1430,6 +1496,8 @@ async def _project_pc_file_result(
         return common
     common["content"] = output
     common["content_bytes"] = len(output.encode("utf-8"))
+    if isinstance(final.get("content_is_image"), bool):
+        common["content_is_image"] = final["content_is_image"]
     if image_block is not None:
         # #7447: the MCP layer pops this into one image block; the
         # model lane reads the note above, never the base64.

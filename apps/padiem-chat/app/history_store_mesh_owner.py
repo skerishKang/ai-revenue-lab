@@ -23,10 +23,15 @@ async def oracle_mesh_dispatch_for_owner(first, *, user_id: str, dispatch_id: st
     # missing migration can never read as a successful deploy.
     row = await first(
         "SELECT dispatch_id, user_id, run_id, kind, command_id, revision_ref, tool_request_ref, "
-        "result_sha256, result_bytes, termination, exit_code, state "
+        "result_sha256, result_bytes, termination, exit_code, state, content_is_image "
         "FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?",
         dispatch_id, user_id,
     )
     if row is None:
         return None
+    image = row.pop("content_is_image")
+    if image is not None:
+        if type(image) is not int or image not in (0, 1):
+            raise ValueError("invalid stored content_is_image")
+        row["content_is_image"] = bool(image)
     return _tagged(row)

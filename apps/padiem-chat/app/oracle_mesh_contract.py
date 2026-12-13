@@ -183,7 +183,7 @@ _RESULT_STREAM_KEYS = frozenset({
 })
 _RESULT_OPTIONAL_KEYS = (
     _RESULT_BLOB_KEYS | {"node_ref"} | _RESULT_LOSSY_KEYS | _RESULT_ENCODING_KEYS
-    | _RESULT_STREAM_KEYS
+    | _RESULT_STREAM_KEYS | {"content_is_image"}
 )
 #: #4139 desktop lane. A desktop dispatch carries its op in the command_text
 #: field (``desktop:<op>`` plus an optional argument line) with the same file
