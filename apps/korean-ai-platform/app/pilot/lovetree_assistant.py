@@ -1624,12 +1624,12 @@ class LovetreeAssistantService:
                     allowed = await self.ledger.reserve(
                         user_hash=request["user_hash"], day=self.day_factory(), limit=self.daily_limit,
                     )
-                except Exception:
+                except Exception as exc:
                     # Quota storage failures must fail closed before provider spend.
                     logger.warning(
                         "lovetree_assistant_usage_unavailable mode=%s "
-                        "reason=quota_storage_unavailable",
-                        mode,
+                        "reason=quota_storage_unavailable error_type=%s",
+                        mode, type(exc).__name__,
                     )
                     answer = unavailable_answer()
                 else:
@@ -1645,11 +1645,11 @@ class LovetreeAssistantService:
                                 mode,
                             )
                             answer = unavailable_answer()
-                        except Exception:
+                        except Exception as exc:
                             logger.warning(
                                 "lovetree_assistant_unavailable mode=%s "
-                                "reason=model_error",
-                                mode,
+                                "reason=model_error error_type=%s",
+                                mode, type(exc).__name__,
                             )
                             answer = unavailable_answer()
             else:
@@ -1662,10 +1662,11 @@ class LovetreeAssistantService:
                         mode,
                     )
                     answer = unavailable_answer()
-                except Exception:
+                except Exception as exc:
                     logger.warning(
-                        "lovetree_assistant_unavailable mode=%s reason=model_error",
-                        mode,
+                        "lovetree_assistant_unavailable mode=%s reason=model_error "
+                        "error_type=%s",
+                        mode, type(exc).__name__,
                     )
                     answer = unavailable_answer()
             status = answer["status"]
@@ -1743,10 +1744,13 @@ class LovetreeAssistantService:
                     char_count=char_count,
                     feature=feature,
                 )
-            except Exception:
+            except Exception as exc:
                 # A completed answer must not turn into a broken SSE/500 merely
                 # because operational accounting is temporarily unavailable.
-                logger.warning("lovetree_assistant_ledger_write_failed")
+                logger.warning(
+                    "lovetree_assistant_ledger_write_failed mode=%s error_type=%s",
+                    feature, type(exc).__name__,
+                )
 
 
 def validate_service_state(app_state: Any) -> LovetreeAssistantService:
