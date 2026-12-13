@@ -352,6 +352,6 @@
   }
 
   .app-shell[data-state="chat"] .composer-wrap {
-    width: calc(100vw - 28px);
+    width: calc(100vw - 24px);
   }
 }
