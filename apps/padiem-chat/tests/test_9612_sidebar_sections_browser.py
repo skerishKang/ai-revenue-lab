@@ -295,10 +295,16 @@ class SidebarSections9612(unittest.TestCase):
                     groupGap: group ? getComputedStyle(group).gap : null,
                   };
                 }""")
-                # 로고 크기 32x32 + 다섯 테마 공통 브랜드 색(#2f6f99, 흰 P)
-                # — #9667 직전(#9566 통일) 값으로 복원했다.
+                # 로고 크기 32x32 + 테마별 로고 바탕 — #9572 직전 값으로 되돌린다.
                 self.assertEqual((head["markW"], head["markH"]), (32, 32), (theme, head))
-                self.assertEqual(head["markBg"], "rgb(47, 111, 153)|none", (theme, head))
+                expected_mark_bg = {
+                    "padiem-home": "rgba(255, 255, 255, 0.72)|none",
+                    "light": "rgba(0, 0, 0, 0)|linear-gradient(135deg, rgb(119, 104, 238), rgb(79, 64, 206)",
+                    "dark": "rgb(26, 27, 31)|none",
+                    "cinematic": "rgba(8, 12, 20, 0.78)|linear-gradient(145deg, rgba(210, 235, 255, 0.14), rgba(255,",
+                    "padiem-glass": "rgba(239, 244, 247, 0.2)|none",
+                }[theme]
+                self.assertEqual(head["markBg"], expected_mark_bg, (theme, head))
                 # 새 채팅 칸: 통합 칸 안의 평면 칸(최소 높이 44px, 모서리 없음)
                 # — #9667 직전 값으로 복원했다.
                 self.assertIn(head["newChatMinH"], ("44px",), (theme, head))

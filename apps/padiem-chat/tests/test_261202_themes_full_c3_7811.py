@@ -135,10 +135,9 @@ def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
     assert role_value(":root", "--themes-message-stripe") == (
         "linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent)"
     )
-    # #9612 후속: 로고 마크는 공용 브랜드 색으로 돌아와 ::after 끔 규칙은
-    # 아바타만 남는다.
+    # #9572 직전 복원: 로고 마크도 테마 덮개를 쓴다(::after 끔 포함).
     assert declarations(
-        'html:is([data-theme="light"],[data-theme="dark"]) .assistant-avatar::after'
+        'html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after'
     ) == {"display": "none"}
     for theme in ("light", "padiem-home"):
         assert not sheets.rules_with_selector(
