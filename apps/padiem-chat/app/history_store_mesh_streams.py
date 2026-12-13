@@ -4,9 +4,9 @@ Kept out of ``history_store_mesh.py`` by the history file-size guard: the
 stream bytes are stored exactly as the PC captured them, with no decoding,
 rendering or merging, under a key derived from the command original's
 message id so the pair stays beside that original. The bodies live here as
-plain functions taking the store, the same shape as
-``history_store_mesh_attempts``; ``MeshDispatchStore`` only delegates, so
-the #7813 inheritance chain and its fixed MRO do not change.
+plain functions taking the store instance's bound pieces (its dispatch
+lookup, bucket and key builder); ``MeshDispatchStore`` only delegates with
+its own, so the #7813 inheritance chain and its fixed MRO do not change.
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ def _stream_message_id(message_id: str, stream: str) -> str:
 
 
 async def store_mesh_stream(
-    store, *, user_id: str, dispatch_id: str, conversation_id: str,
-    message_id: str, stream: str, raw: bytes,
+    dispatch_lookup, bucket, context_key, *, user_id: str, dispatch_id: str,
+    conversation_id: str, message_id: str, stream: str, raw: bytes,
     expected_sha256: str, expected_bytes: int,
 ) -> str:
     """Keep one raw PC stream beside the command original.
@@ -46,7 +46,7 @@ async def store_mesh_stream(
         raise HistoryError("expected digest is required")
     if isinstance(expected_bytes, bool) or not isinstance(expected_bytes, int) or expected_bytes < 0:
         raise HistoryError("expected size is required")
-    row = await store._dispatch(
+    row = await dispatch_lookup(
         "get_oracle_mesh_dispatch_pin", user_id=user_id, dispatch_id=dispatch_id)
     if row is None:
         raise HistoryForbidden("mesh dispatch is not owned by current user")
@@ -55,10 +55,9 @@ async def store_mesh_stream(
         raise HistoryError("mesh stream bytes do not match their digest")
     if len(data) > ORACLE_MESH_ORIGINAL_MAX_BYTES:
         raise HistoryError("mesh stream exceeds the bounded storage envelope")
-    bucket = store.full_context_bucket
     if bucket is None or not callable(getattr(bucket, "put", None)):
         raise HistoryError("private full model-context storage is unavailable")
-    key = store._context_key(conversation_id, _stream_message_id(message_id, stream))
+    key = context_key(conversation_id, _stream_message_id(message_id, stream))
     result = bucket.put(key, data, httpMetadata={"contentType": "application/octet-stream"})
     if inspect.isawaitable(result):
         await result
@@ -66,8 +65,8 @@ async def store_mesh_stream(
 
 
 async def read_mesh_stream(
-    store, *, user_id: str, dispatch_id: str, conversation_id: str,
-    message_id: str, stream: str,
+    dispatch_lookup, bucket, context_key, *, user_id: str, dispatch_id: str,
+    conversation_id: str, message_id: str, stream: str,
 ) -> bytes | None:
     """Read one stored raw stream for its owning account.
 
@@ -78,15 +77,14 @@ async def read_mesh_stream(
         return None
     if not isinstance(user_id, str) or not user_id:
         return None
-    row = await store._dispatch(
+    row = await dispatch_lookup(
         "get_oracle_mesh_dispatch_pin", user_id=user_id, dispatch_id=dispatch_id)
     if row is None:
         return None
     try:
-        key = store._context_key(conversation_id, _stream_message_id(message_id, stream))
+        key = context_key(conversation_id, _stream_message_id(message_id, stream))
     except HistoryError:
         return None
-    bucket = store.full_context_bucket
     if bucket is None or not callable(getattr(bucket, "get", None)):
         raise HistoryError("private full model-context storage is unavailable")
     obj = bucket.get(key)

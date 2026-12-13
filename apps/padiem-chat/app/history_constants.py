@@ -116,10 +116,34 @@ ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
 #: back for good: once the command is older than the newest read by more than this
 #: head start, the command is handed out first.
 ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head start between reads and commands, not a quota
+#: #9124 item 3 - a command reaches a PC only when no older command for the same
+#: PC is still waiting unclaimed. The fair order above moves a light read ahead
+#: only within its head start, so among commands it is acceptance order; this
+#: fragment keeps that order even when a claim is attempted by id, as a poll
+#: that skipped the older row would. It binds no time and holds no count.
+#: Chat has only the executor; the queue supplies its existing helper ownership
+#: predicate to keep separate lines for its two processing sides.
+def oracle_mesh_command_fifo_sql(*, same_side: str = "1") -> str:
+    return (
+        "(COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+        "OR NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS waiting "
+        "WHERE waiting.dispatch_id<>candidate.dispatch_id AND waiting.state='pending' "
+        "AND waiting.nonce_sha256 IS NULL AND waiting.kind='command' "
+        "AND COALESCE(waiting.read_only,0)=0 AND COALESCE(waiting.termination,'')<>'cancelled' "
+        f"AND ({same_side}) "
+        "AND (waiting.created_at<candidate.created_at "
+        "OR (waiting.created_at=candidate.created_at AND waiting.rowid<candidate.rowid)) "
+        "AND (waiting.node_ref=candidate.node_ref OR waiting.device_id=candidate.device_id)))"
+    )
+
+
+ORACLE_MESH_COMMAND_FIFO_SQL = oracle_mesh_command_fifo_sql()
+
+
 ORACLE_MESH_FAIR_ORDER_SQL = (
     "julianday(candidate.created_at) - CASE WHEN "
     "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
-    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC"
+    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC, candidate.rowid ASC"
 )
 
 
