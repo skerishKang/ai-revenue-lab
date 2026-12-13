@@ -647,6 +647,77 @@ def test_a_shared_only_new_user_passes_the_claw_preflight():
     asyncio.run(asyncio.wait_for(scenario(), timeout=30))
 
 
+LINK_NOT_FOUND = "canonical_product_identity_link_not_found"
+
+
+def test_a_shared_only_new_user_without_b54_link_row_creates_it_and_passes_preflight():
+    # Production store contract (identity_authority_durable.py
+    # resolve_current_auth_session_for_product_user): when the product link
+    # row itself is absent the answer is
+    # canonical_product_identity_link_not_found; canonical_auth_session_not_found
+    # means the link is ACTIVE but its session is gone. A shared-login-only
+    # user has no B54 link row at all, so the #9820 creation path must proceed
+    # from the link-not-found code too.
+    async def scenario():
+        authority = RenewalAuthority(
+            resolve_codes={'b62': NOT_FOUND,
+                           'b54-padiem-claw': LINK_NOT_FOUND},
+            product_user_id='usr_syntheticuser', membership_tenant_ids=())
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            user = await _auth(authority).user_id(None, 'valid')
+        assert user == 'usr_syntheticuser'
+        assert authority.link_create_calls == [(
+            'b54-padiem-claw', 'b62', 'usr_syntheticuser', 'sub_synthetic',
+            'password')]
+        assert [p for p, _, _ in authority.establish_calls] == [
+            'b62', 'b54-padiem-claw']
+        assert ('canonical_session_renewal product=b54-padiem-claw '
+                'outcome=established') in buffer.getvalue()
+        authority.resolve_codes = {}
+        from padiem_control_plane.b54_identity_bridge import (
+            resolve_current_b54_canonical_session,
+        )
+        from app.claw_general_preflight import _claw_general_authority_context
+
+        now = datetime.fromtimestamp(1000, tz=timezone.utc)
+        try:
+            bridged = await resolve_current_b54_canonical_session(
+                authority, 'usr_syntheticuser', now=now)
+        except Exception:
+            bridged = None
+        error, context = await _claw_general_authority_context(
+            'conv_synthetic', True, bridged, ({}, {}))
+        assert error is None
+        assert context['subject_id'] == 'sub_synthetic'
+        assert context['authorized_workspace_id'] == 'tenant_synthetic'
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
+def test_other_resolve_codes_never_create_a_b54_link():
+    async def scenario():
+        # B62 without a link row: no session to renew, nothing established.
+        authority = RenewalAuthority(resolve_codes={'b62': LINK_NOT_FOUND})
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            user = await _auth(authority).user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        assert authority.establish_calls == []
+        assert ('product=b62 outcome=' + LINK_NOT_FOUND) in buffer.getvalue()
+        # A revoked B54 link answers not-active, never a fresh creation.
+        authority = RenewalAuthority(resolve_codes={
+            'b54-padiem-claw': 'canonical_product_identity_link_not_active'})
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            user = await _auth(authority).user_id(None, 'valid')
+        assert user == 'existing-chat-user'
+        assert authority.link_create_calls == []
+        assert 'b54-padiem-claw' not in authority.sessions
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=30))
+
+
 def test_concurrent_first_requests_leave_one_b54_link():
     async def scenario():
         authority = RenewalAuthority(
