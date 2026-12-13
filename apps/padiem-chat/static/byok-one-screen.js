@@ -85,7 +85,7 @@
       host.modelValue = "";
       if (host.modelInput) host.modelInput.value = "";
       setCustomMessage(copy.detectFound, "ok");
-      if (host.verifyButton) host.verifyButton.focus();
+      host.openAdvanced();
       return true;
     } catch (_) {
       if (ticket !== host.sequence) return false;
@@ -141,34 +141,32 @@
         body: JSON.stringify(payload),
       });
       const data = await response.json().catch(() => null);
-      if (ticket !== host.sequence) return;
+      if (ticket !== host.sequence) return false;
       if (!response.ok || !data || data.ok !== true) {
         if (response.status === 401) {
           host.mutation = null;
           clearCustomState();
           setCustomMessage(copy.authExpired, "error");
           void refreshAuth({ force: true });
-          return;
+          return false;
         }
         host.verified = null;
         setCustomMessage(credentialFailureMessage(data, response.status, copy), "error");
-        return;
+        return false;
       }
       const listed = Array.isArray(data.models) ? data.models : [];
       const models = [...new Set(listed.filter((row) => typeof row === "string"
         && Boolean(row) && !row.includes(key)))];
       const fallback = Array.isArray(provider.models) ? provider.models.slice() : [];
       host.verified = { provider: provider.provider, models: models.length ? models : fallback };
-      host.modelValue = "";
-      if (host.modelInput) host.modelInput.value = "";
       host.mutation = null;
-      setCustomMessage(copy.verified, "ok");
-      focusCustomModel();
+      return true;
     } catch (_) {
       if (ticket === host.sequence) {
         host.verified = null;
         setCustomMessage(copy.verifyNetwork, "error");
       }
+      return false;
     } finally {
       if (ticket === host.sequence) { host.mutation = null; syncCustomSection(); }
     }
@@ -257,9 +255,28 @@
     }
   }
 
+  async function registerFromKey() {
+    if (host.mutation || !host.auth.authenticated || !host.keyInput) return;
+    if (!host.providerChosen) {
+      setCustomMessage(customCopy().providerRequired, "error");
+      host.openAdvanced();
+      if (host.providerSelect) host.providerSelect.focus();
+      return;
+    }
+    if (!customModelId()) {
+      setCustomMessage(customCopy().modelRequired, "error");
+      host.openAdvanced();
+      focusCustomModel();
+      return;
+    }
+    const key = host.keyInput.value.trim();
+    if (await verifyCustomKey()) await saveCustomKey(key);
+  }
+
   window.PadiemByokOneScreen = Object.freeze({
     detect: detectProviderFromKey,
     verify: verifyCustomKey,
     save: saveCustomKey,
+    register: registerFromKey,
   });
 })();

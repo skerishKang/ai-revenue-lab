@@ -340,27 +340,23 @@ def _open_picker(page) -> None:
 
 def _open_custom(page) -> None:
     page.locator('[data-mode-value="custom"]').click()
-    # #9346 2단계: the flow starts at the provider choice on the main screen.
-    expect(page.locator("#modeCustomProvider")).to_be_focused()
+    expect(page.locator("#modeAutoByokKey")).to_be_focused()
 
 
 def _assert_first_open_shape(page) -> None:
-    """#9346 2단계 acceptance: the provider select is on the main screen, one
-    key input, 키 확인+저장 buttons (저장 disabled until verified), the model
-    control hidden until a verify succeeds, advanced collapsed."""
+    """The main form has one key input and one register action."""
     credential = page.locator(".mode-custom-credential")
     inputs = credential.locator("input:visible")
     assert inputs.count() == 1
     assert inputs.first.get_attribute("id") == "modeAutoByokKey"
-    expect(page.locator("#modeCustomProvider")).to_be_visible()
+    expect(page.locator("#modeCustomProvider")).to_be_hidden()
     expect(page.locator("#modeCustomModelSelect")).to_be_hidden()
     expect(page.locator("#modeCustomModelInput")).to_be_hidden()
     buttons = credential.locator("button:visible")
-    assert buttons.count() == 2
-    assert page.locator("#modeAutoByokVerify").inner_text().strip() == "키 확인"
+    assert buttons.count() == 1
     save_button = page.locator("#modeAutoByokRegister")
-    assert save_button.inner_text().strip() == "저장"
-    expect(save_button).to_be_disabled()
+    assert save_button.inner_text().strip() == "등록"
+    expect(save_button).to_be_enabled()
     # No second key form anywhere: the old 자동 확인 action and the old
     # 고급 key input do not exist in the module at all.
     html = page.locator(".mode-custom-credential").inner_html()

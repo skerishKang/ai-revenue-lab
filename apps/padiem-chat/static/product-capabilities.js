@@ -143,6 +143,7 @@
       keyLabel: "API 키",
       keyPlaceholder: "API 키를 입력하세요 (16자 이상)",
       keyHint: "키 원문은 저장 후 다시 표시되지 않으며, Padiem 서버에 암호화되어 보관됩니다.",
+      register: "등록",
       verify: "키 확인",
       verifying: "확인 중…",
       verified: "키가 확인됐어요. 쓸 모델을 골라 주세요.",
@@ -209,6 +210,7 @@
       keyLabel: "API key",
       keyPlaceholder: "Enter your API key (16+ characters)",
       keyHint: "The raw key is shown once and never again; it is stored encrypted on the Padiem server.",
+      register: "Register",
       verify: "Verify key",
       verifying: "Checking…",
       verified: "Key verified. Choose the model to use.",
@@ -821,13 +823,9 @@
     const api = byokOneScreen();
     return api ? api.detect(key) : Promise.resolve(false);
   }
-  function verifyCustomKey() {
+  function registerFromKey() {
     const api = byokOneScreen();
-    return api ? api.verify() : Promise.resolve();
-  }
-  function saveCustomKey(key) {
-    const api = byokOneScreen();
-    return api ? api.save(key) : Promise.resolve();
+    return api ? api.register() : Promise.resolve();
   }
   function customProvider() {
     if (!customProviders.length) return null;
@@ -945,17 +943,14 @@
 
   function syncModelOptions(provider, modelVisible) {
     const registry = Boolean(provider && !provider.manual_model);
-    const verifiedForProvider = provider && customVerified
-      && customVerified.provider === provider.provider ? customVerified.models : null;
     if (customModelLabelEl) {
       customModelLabelEl.htmlFor = registry ? "modeCustomModelSelect" : "modeCustomModelInput";
       customModelLabelEl.hidden = !modelVisible;
     }
     if (customModelSelect) {
       customModelSelect.hidden = !registry || !modelVisible;
-      const listed = verifiedForProvider && verifiedForProvider.length ? verifiedForProvider
-        : registry && Array.isArray(provider.models) ? provider.models : [];
-      const signature = listed.join("|") + (verifiedForProvider ? "|v" : "");
+      const listed = registry && Array.isArray(provider.models) ? provider.models : [];
+      const signature = listed.join("|");
       if (customModelSelect.dataset.signature !== signature) {
         customModelSelect.dataset.signature = signature;
         customModelSelect.textContent = "";
@@ -978,8 +973,7 @@
     }
     if (customModelInput) customModelInput.hidden = registry || !modelVisible;
     if (customModelDatalist) {
-      const listed = verifiedForProvider && verifiedForProvider.length
-        ? verifiedForProvider : customModelOptions;
+      const listed = customModelOptions;
       const signature = listed.join("|");
       if (customModelDatalist.dataset.signature !== signature) {
         customModelDatalist.dataset.signature = signature;
@@ -1017,9 +1011,7 @@
     const busy = customMutation !== null;
     // #5824: registered state = one status line + 삭제; the key input and
     const hasKey = Boolean(credential);
-    const verifiedCurrent = Boolean(provider && customVerified
-      && customVerified.provider === provider.provider);
-    const modelVisible = hasKey || verifiedCurrent;
+    const modelVisible = Boolean(provider);
     if (autoKeyInput) {
       autoKeyInput.disabled = busy || !auth.authenticated;
       autoKeyInput.hidden = hasKey;
@@ -1034,8 +1026,8 @@
       customVerifyButton.hidden = hasKey;
     }
     if (autoRegisterButton) {
-      autoRegisterButton.textContent = busy && customMutation === "save" ? copy.saving : copy.save;
-      autoRegisterButton.disabled = busy || !auth.authenticated || !verifiedCurrent;
+      autoRegisterButton.textContent = copy.register;
+      autoRegisterButton.disabled = busy || !auth.authenticated;
       autoRegisterButton.hidden = hasKey;
     }
 
@@ -1125,10 +1117,8 @@
     }
     if (customFocusPending && !controlsDisabled && modePanel && (!modePanel.hidden || document.getElementById("settingsDialog")?.open)) {
       customFocusPending = false;
-      const target = !provider && customProviderSelect ? customProviderSelect
-        : customModelInput && !customModelInput.hidden && !model ? customModelInput
-        : customModelSelect && !customModelSelect.hidden && !model ? customModelSelect
-        : autoKeyInput;
+      const target = customAdvanced && !customAdvanced.open ? autoKeyInput
+        : customModelInput && !customModelInput.hidden && !model ? customModelInput : autoKeyInput;
       window.setTimeout(() => {
         try { target.focus(); } catch (_) { /* focus is an enhancement */ }
       }, 0);
@@ -1184,6 +1174,7 @@
   }
 
   function selectCustomProvider(providerId) {
+    autoSequence += 1;
     // #5824: the placeholder is a real state — no provider is chosen and the
     // 모델 칸 stays empty until the user picks one.
     if (!providerId) {
@@ -1672,37 +1663,38 @@
     autoKeyInput.setAttribute("spellcheck", "false");
     autoKeyInput.setAttribute("aria-describedby", "modeCustomKeyHint");
     const invalidate = () => {
+      if (autoDetection) { customProviderChosen = false; customProviderId = null; customModelValue = ""; }
       autoSequence += 1; autoDetection = null; customVerified = null;
       syncCustomSection();
     };
     autoKeyInput.addEventListener("input", invalidate);
+    autoKeyInput.addEventListener("paste", () => {
+      window.setTimeout(() => {
+        if (!customProviderChosen && autoKeyInput.value.trim()) {
+          void detectProviderFromKey(autoKeyInput.value.trim());
+        }
+      }, 0);
+    });
     autoKeyInput.addEventListener("keydown", event => {
-      if (event.key === "Enter") { event.preventDefault(); void verifyCustomKey(); }
+      if (event.key === "Enter") { event.preventDefault(); void registerFromKey(); }
     });
     const autoActions = document.createElement("div");
     autoActions.className = "mode-custom-actions";
-    customVerifyButton = document.createElement("button");
-    customVerifyButton.type = "button"; customVerifyButton.textContent = copy.verify;
-    customVerifyButton.className = "mode-custom-action";
-    customVerifyButton.id = "modeAutoByokVerify";
-    customVerifyButton.addEventListener("click", () => void verifyCustomKey());
-    autoActions.append(customVerifyButton);
-    const saveActions = document.createElement("div");
-    saveActions.className = "mode-custom-actions";
     autoRegisterButton = document.createElement("button");
-    autoRegisterButton.type = "button"; autoRegisterButton.textContent = copy.save;
+    autoRegisterButton.type = "button"; autoRegisterButton.textContent = copy.register;
     autoRegisterButton.className = "mode-custom-action";
     autoRegisterButton.id = "modeAutoByokRegister";
-    autoRegisterButton.addEventListener("click", () => {
-      if (autoKeyInput) void saveCustomKey(autoKeyInput.value.trim());
-    });
-    saveActions.append(autoRegisterButton);
+    autoRegisterButton.addEventListener("click", () => void registerFromKey());
+    autoActions.append(autoRegisterButton);
     customAdvanced = document.createElement("details");
     customAdvanced.id = "modeCustomAdvanced";
     const advancedTitle = document.createElement("summary");
     advancedTitle.textContent = copy.advancedSummary;
     customAdvanced.append(advancedTitle);
     customAdvanced.append(
+      customProviderLabelEl, customProviderSelect,
+      customModelLabelEl, customModelSelect, customModelInput,
+      customModelDatalist, customModelListButton,
       customEndpointLabelEl,
       customEndpointInput,
       customEndpointHintEl,
@@ -1710,11 +1702,7 @@
       customReasoningSelect,
       customReasoningHintEl,
     );
-    form.append(status,
-      customProviderLabelEl, customProviderSelect,
-      autoLabel, autoKeyInput, hint, autoActions,
-      customModelLabelEl, customModelSelect, customModelInput,
-      customModelDatalist, customModelListButton, saveActions,
+    form.append(status, autoLabel, autoKeyInput, hint, autoActions,
       actions, customAdvanced, customMessageEl, customRetryButton);
 
     customGuestNote = document.createElement("p");
@@ -2299,6 +2287,7 @@
     get verifyButton() { return customVerifyButton; },
     get modelInput() { return customModelInput; },
     get endpointInput() { return customEndpointInput; },
+    openAdvanced() { if (customAdvanced) customAdvanced.open = true; },
     get reasoningSelect() { return customReasoningSelect; },
     get messageText() { return customMessageText; },
     set messageText(value) { customMessageText = value; },
