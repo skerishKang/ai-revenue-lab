@@ -82,7 +82,8 @@ def test_light_and_home_answer_ink_is_shared():
 
 def test_lane_geometry_stays_chat_only():
     # Width/padding lanes and gutter-calc recovery rules must not be widened.
-    assert ".app-shell[data-state=\"chat\"] .message-list {\n  width: min(860px, 100%);" in EDITORIAL
+    # 전체로 보기(#9868): 폭은 같은 chat 전용 규칙에서 변수로 바꾸되 기본값은 860px 그대로다.
+    assert ".app-shell[data-state=\"chat\"] .message-list {\n  width: var(--chat-list-width, min(860px, 100%));" in EDITORIAL
     assert "--padiem-chat-inner-gutter" in GUTTER
     assert f"{SHARED} .assistant-content > .rich-response {{" not in GUTTER
     assert f"{SHARED} .assistant-content > .error-box {{" not in GUTTER

@@ -116,7 +116,8 @@ html[data-theme="padiem-glass"] .brand-row {
 /* #4416: explicit desktop collapse/restore; mobile remains its existing drawer.
  * No client storage, authentication changes, or hidden permission affordances. */
 .sidebar-collapse-button,
-.sidebar-restore-button {
+.sidebar-restore-button,
+.chat-wide-toggle {
   width: 40px;
   height: 40px;
   min-width: 40px;
@@ -132,7 +133,8 @@ html[data-theme="padiem-glass"] .brand-row {
 }
 /* The collapse control now sits at the right end of the brand row; the old
  * absolute placement beside New Chat and its reserved margin are gone. */
-.brand-row .sidebar-collapse-button {
+.brand-row .sidebar-collapse-button,
+.topbar .chat-wide-toggle {
   margin-left: auto;
 }
 /* #9612 후속 머리 복원: 새 채팅과 검색 단추는 한 개의 통합 칸을 쓴다
@@ -368,7 +370,8 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
 }
 @media (max-width: 920px) {
   .sidebar-collapse-button,
-  .sidebar-restore-button {
+  .sidebar-restore-button,
+  .chat-wide-toggle {
     display: none;
   }
 }
@@ -390,14 +393,14 @@ html body .app-shell .sidebar .history-actions[open] { z-index: 10; }
     grid-column: 2;
     min-width: 0;
   }
-  html body .app-shell.sidebar-collapsed .composer-wrap,
+  html body .app-shell.sidebar-collapsed:not(.chat-wide-view) .composer-wrap,
   html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="claw"] .composer-wrap,
   html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"] .composer-wrap {
     left: 50%;
     width: min(920px, calc(100vw - 48px));
     transform: translateX(-50%);
   }
-  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"] .conversation {
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed[data-state="chat"]:not(.chat-wide-view) .conversation {
     width: min(1000px, calc(100% - 48px));
   }
 }

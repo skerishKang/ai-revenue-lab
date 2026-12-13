@@ -318,6 +318,7 @@
       <header class="topbar">
         <button class="mobile-menu" id="mobileMenu" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="open-menu" data-locale-title="open-menu" aria-label="메뉴 열기" title="메뉴 열기">☰</button>
         <button class="sidebar-restore-button" id="sidebarRestoreButton" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="sidebar-expand" aria-label="사이드바 펼치기" data-locale-title="sidebar-expand" title="사이드바 펼치기"><span aria-hidden="true">☰</span></button>
+        <button class="chat-wide-toggle" id="chatWideToggle" type="button" aria-controls="conversation" aria-pressed="false" data-locale-aria-label="chat-wide-view" data-locale-title="chat-wide-view" aria-label="전체로 보기" title="전체로 보기"><span aria-hidden="true">⛶</span></button>
       </header>
       <!-- #8056: 모바일 폭에서는 알림이 흐름 안에서 자리를 차지해 인사말을 덮지 않는다.
            데스크톱(1440)은 chat-feedback.css 의 fixed 규칙 그대로라 DOM 위치가 그림에 없다. -->
@@ -1041,7 +1042,7 @@
           <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
         </section>
       </section>
-      <section class="conversation" aria-live="polite">
+      <section class="conversation" id="conversation" aria-live="polite">
         <div class="empty-state" id="emptyState">
           <p class="eyebrow"><span class="chat-hero-eyebrow">Padiem Chat</span><span class="claw-hero-eyebrow">Padiem Claw</span></p>
           <h1>
@@ -1528,6 +1529,7 @@
   <script src="./meeting-drive-upload.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
+  <script src="./chat-wide-view.js"></script>
   <script src="./sidebar-sections.js"></script>
   <script src="./sidebar-history-scrollbar.js"></script>
   <script src="./claw-home-choices.js"></script>

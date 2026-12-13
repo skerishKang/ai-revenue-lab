@@ -107,10 +107,6 @@
   grid-column: 1 / -1;
 }
 
-.eyebrow {
-  margin-bottom: 16px;
-}
-
 .empty-state h1 {
   max-width: 930px;
   font-size: clamp(48px, 6.35vw, 88px);
@@ -176,7 +172,7 @@
 
 .composer-wrap {
   left: calc(var(--workspace-rail) + (100% - var(--workspace-rail)) / 2);
-  width: min(860px, calc(100% - var(--workspace-rail) - 56px));
+  width: min(860px, calc(100% - var(--workspace-rail) - 64px));
 }
 
 .composer {
@@ -194,7 +190,7 @@
   --chat-avatar-ink: var(--editorial-chat-avatar-ink);
   --chat-avatar-shadow: var(--editorial-chat-avatar-shadow);
   --chat-message-stripe: var(--editorial-chat-message-stripe);
-  width: min(920px, calc(100% - 64px));
+  width: var(--chat-card-width, min(920px, calc(100% - 64px)));
   translate: var(--chat-center-shift) 0;
   transition: var(--chat-center-transition);
   padding-top: clamp(34px, 5.2vh, 58px);
@@ -202,7 +198,7 @@
 }
 
 .app-shell[data-state="chat"] .message-list {
-  width: min(860px, 100%);
+  width: var(--chat-list-width, min(860px, 100%));
   gap: 42px;
   padding-top: 0;
 }
@@ -303,15 +299,29 @@
 }
 
 .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content {
-  max-width: 770px;
+  max-width: var(--chat-prose-measure, 770px);
   color: var(--chat-content-ink, var(--editorial-assistant-text));
   font-size: 17px;
   line-height: 1.76;
   letter-spacing: -.014em;
 }
 
+.eyebrow,
 .app-shell:is([data-state="chat"],[data-state="claw"]) .assistant-content > p {
   margin-bottom: 16px;
+}
+
+/* 전체로 보기(#chat-wide-view): 대화 카드가 사이드바 오른쪽 전부를 쓰게 한다.
+   글 줄은 지금 폭(--chat-prose-measure 해제 후 padiem-rich.css의 산문 상한)을
+   지키고 표·코드·카드·출처는 카드 폭까지 넓어진다. 입력창은 같은 변수로 따라간다. */
+@media (min-width: 921px) {
+  .app-shell[data-state="chat"].chat-wide-view {
+    --chat-center-shift: 0px;
+    --chat-card-width: calc(100% - 64px);
+    --chat-list-width: 100%;
+    --chat-prose-measure: none;
+    --chat-wrap-width: calc(100% - var(--workspace-rail) - 64px);
+  }
 }
 
 .reference-note {
@@ -355,6 +365,8 @@
    the answer body as the "the answer is not written yet" marker that the
    sources and export flows read, but an empty marker draws nothing, so the
    user does not see the same waiting state twice. */
+/* 전체로 보기 단추는 대화 화면에서만 보인다. */
+.app-shell:not([data-state="chat"]) .chat-wide-toggle,
 .app-shell:is([data-state="chat"],[data-state="claw"]) .typing:empty {
   display: none;
 }
