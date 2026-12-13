@@ -154,7 +154,8 @@ def test_the_real_read_command_running_beside_real_replacements_stops_none_of_th
     assert "[IO.File]::Open(" in file_half and "update.ps1" in file_half
     reader.write_text("$ErrorActionPreference = 'SilentlyContinue'; $w = [string]$env:windir; "
                       "while (-not (Test-Path -LiteralPath " + _q(tmp_path / "stop") + ")) { "
-                      + file_half + " }", encoding="utf-8")
+                      + file_half + " if ($f.updater_source_sha256) { "
+                      + "[IO.File]::WriteAllText((Join-Path " + _q(tmp_path) + " ('seen-' + $f.updater_source_sha256)), '') } }", encoding="utf-8")
     printed_to = tmp_path / "reader.out"  # a file, not a pipe: a full pipe would stop the reader
     with printed_to.open("wb") as sink:
         reading = subprocess.Popen(
@@ -167,10 +168,14 @@ $script:retries = 0
 function Start-Sleep {{ param([int]$Milliseconds) $script:retries++ }}
 $sources = @({", ".join(_q(source) for source, _ in sources)})
 $hashes = @({", ".join("'" + digest + "'" for _, digest in sources)})
+$seenRoot = {_q(tmp_path)}
+while (-not (Test-Path -LiteralPath (Join-Path $seenRoot ('seen-' + $hashes[0])))) {{ [Threading.Thread]::Sleep(40) }}
 Start-Sleep -Milliseconds 0; $script:retries = 0
 for ($i = 1; $i -le {rounds}; $i++) {{
+    $marker = Join-Path $seenRoot ('seen-' + $hashes[$i % 2])
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     Move-Atomic -source $sources[$i % 2] -target {_q(target)} -expectedHash $hashes[$i % 2]
-    [Threading.Thread]::Sleep(40)
+    do {{ [Threading.Thread]::Sleep(40) }} until (Test-Path -LiteralPath $marker)
 }}
 "replaced={rounds} retries=$script:retries"
 """)

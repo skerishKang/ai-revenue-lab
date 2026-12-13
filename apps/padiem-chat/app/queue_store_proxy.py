@@ -699,7 +699,7 @@ class QueueForwardingHistoryStore:
         per_call = getattr(self._client, "pc_output_parts_per_call", 1)
         per_call = per_call if type(per_call) is int and per_call > 1 else 1
         batch, end = [], offset
-        async with contextlib.aclosing(_iter_output_parts(parts_at(offset))) as parts:
+        async with contextlib.aclosing(_iter_output_parts(parts_at(offset) if offset != size else ())) as parts:
             async for part in parts:
                 if (not isinstance(part, bytes) or not 0 < len(part) <= PC_OUTPUT_PART_BYTES
                         or end + len(part) > size):
