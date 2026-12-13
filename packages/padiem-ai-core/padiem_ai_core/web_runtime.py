@@ -601,7 +601,7 @@ class DaumWebProvider:
             )
         return result
 
-    async def search_video(self, query: str, limit: int = 5) -> list[Evidence]:
+    async def search_video(self, query: str, limit: int = 5) -> list[Evidence]:  # tier-limit-keep: 5 same member default as search
         safe_query = _query(query)
         safe_limit = _limit(limit, provider_max=_DAUM_VIDEO_PAGE_MAX)
         data = await self._search_request(
