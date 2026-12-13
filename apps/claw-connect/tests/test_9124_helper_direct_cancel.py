@@ -158,7 +158,7 @@ def test_owner_cancel_kills_child_and_grandchild_but_not_the_other_job(tmp_path)
         # First successful poll is not cancellation; only the next verified stop stops.
         if cancel_counts[DISPATCH] == 1:
             return answers[DISPATCH][0]
-        return child_observed.wait(timeout=15) and answers[DISPATCH][1]
+        return child_observed.wait(timeout=15) and answers[DISPATCH][1]  # tier-limit-keep: 3 test cleanup bound
 
     reports = Reports({DISPATCH: cancel_first, OTHER_DISPATCH: False})
     first, first_thread, first_outcome = start_run(job, reports)
@@ -197,8 +197,8 @@ def test_failed_cancel_read_keeps_the_real_child_running_and_only_a_later_stop_k
 
     class GatedReports(Reports):
         def cancel(self, job):
-            if self.cancel_calls.count(DISPATCH) >= 2:
-                observed.wait(timeout=15)
+            if self.cancel_calls.count(DISPATCH) >= 2:  # tier-limit-keep: 3 two non-stop replies before cancellation
+                observed.wait(timeout=15)  # tier-limit-keep: 3 test cleanup bound
             return super().cancel(job)
 
     reports = GatedReports({DISPATCH: [False, False, True]})

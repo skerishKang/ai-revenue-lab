@@ -70,7 +70,7 @@ _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "command_text",
                          "operation", "read_only", "expires_at"})
 _JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
-_CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")
+_CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")  # tier-limit-keep: 3 server capability format
 
 
 def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
