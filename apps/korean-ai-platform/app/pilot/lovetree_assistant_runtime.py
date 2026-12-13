@@ -86,7 +86,12 @@ def lovetree_web_search():
     except (TypeError, ValueError):
         return None
     try:
-        from padiem_ai_core.web_runtime import WebRuntimeConfig, create_web_provider
+        from padiem_ai_core.tier_limits import limits_for_admin
+        from padiem_ai_core.web_runtime import (
+            WebRuntimeConfig,
+            create_web_provider,
+            web_search_tier_context,
+        )
     except Exception as exc:
         # A staged B14 copy predating web_runtime must only disable the find
         # lane. _service builds this callable for every mode, so letting the
@@ -116,8 +121,18 @@ def lovetree_web_search():
     if type(provider).__name__ == "OffWebProvider":
         return None
 
+    # The find lane asks for more hits per query than the member web-search
+    # bound allows, and core providers reject over-bound limits with
+    # ValueError before any request. Run under the member row (the context
+    # default this lane has always inherited) and clamp to its bound so the
+    # search actually runs; the bound itself is not raised.
+    limits_row = limits_for_admin(False)
+    maximum = limits_row.web_search_results
+
     async def search(query: str, limit: int):
-        return await provider.search(query, limit=limit)
+        capped = min(limit, maximum) if maximum is not None else limit
+        with web_search_tier_context(limits_row):
+            return await provider.search(query, limit=capped)
 
     return search
 

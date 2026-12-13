@@ -316,6 +316,22 @@ def _id_text(value: Any, *, field: str) -> str:
     return value
 
 
+def _loose_id_text(value: Any, *, field: str) -> str:
+    # The caller sends ids as JSON numbers as well as strings; tidy and
+    # review accept both and normalize to the string form everywhere.
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    return _id_text(value, field=field)
+
+
+def _id_form(value: Any) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    return value if isinstance(value, str) else None
+
+
 def _positive_int(value: Any, *, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise LovetreeRequestError(
@@ -342,7 +358,7 @@ def _validate_tidy_input(value: dict[str, Any], locale: Any, tier: str) -> dict[
         tidy["tree"], required=("id", "name"), optional=(),
         path="tidy.tree", message="tidy tree fields are invalid")
     normalized_tree = {
-        "id": _id_text(tree["id"], field="tidy.tree.id"),
+        "id": _loose_id_text(tree["id"], field="tidy.tree.id"),
         "name": _required_text(
             tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
             field="tidy.tree.name"),
@@ -364,7 +380,7 @@ def _validate_tidy_input(value: dict[str, Any], locale: Any, tier: str) -> dict[
             moment, required=("id", "title", "note", "tags"),
             optional=("emotion", "date", "video_title", "channel"),
             path=moment_path, message="tidy moment fields are invalid")
-        moment_id = _id_text(moment["id"], field=f"{moment_path}.id")
+        moment_id = _loose_id_text(moment["id"], field=f"{moment_path}.id")
         if moment_id in seen_moments:
             raise LovetreeRequestError(
                 "tidy moment id is invalid",
@@ -439,7 +455,7 @@ def _validate_review_input(value: dict[str, Any], locale: Any, tier: str) -> dic
         review["tree"], required=("id", "name"), optional=(),
         path="review.tree", message="review tree fields are invalid")
     normalized_tree = {
-        "id": _id_text(tree["id"], field="review.tree.id"),
+        "id": _loose_id_text(tree["id"], field="review.tree.id"),
         "name": _required_text(
             tree["name"], maximum=LOVETREE_TREE_NAME_MAX_CHARS,
             field="review.tree.name"),
@@ -460,7 +476,7 @@ def _validate_review_input(value: dict[str, Any], locale: Any, tier: str) -> dic
         _checked_object(
             branch, required=("id", "name"), optional=(),
             path=branch_path, message="review branch fields are invalid")
-        branch_id = _id_text(branch["id"], field=f"{branch_path}.id")
+        branch_id = _loose_id_text(branch["id"], field=f"{branch_path}.id")
         if branch_id in seen_branches:
             raise LovetreeRequestError(
                 "review branch id is invalid",
@@ -506,7 +522,7 @@ def _validate_review_input(value: dict[str, Any], locale: Any, tier: str) -> dic
         _checked_object(
             moment, required=("id", "title", "tags", "branch_id"),
             optional=(), path=moment_path, message="review moment fields are invalid")
-        moment_id = _id_text(moment["id"], field=f"{moment_path}.id")
+        moment_id = _loose_id_text(moment["id"], field=f"{moment_path}.id")
         if moment_id in seen_moments:
             raise LovetreeRequestError(
                 "review moment id is invalid",
@@ -514,7 +530,7 @@ def _validate_review_input(value: dict[str, Any], locale: Any, tier: str) -> dic
         seen_moments.add(moment_id)
         branch_id = moment["branch_id"]
         if branch_id is not None:
-            branch_id = _id_text(branch_id, field=f"{moment_path}.branch_id")
+            branch_id = _loose_id_text(branch_id, field=f"{moment_path}.branch_id")
         normalized_moments.append({
             "id": moment_id,
             "title": _required_text(
@@ -1375,8 +1391,8 @@ def validate_tidy_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, A
             continue
         if set(entry) - {"moment_id", "tags"}:
             completed = False
-        moment_id = entry.get("moment_id")
-        if (not isinstance(moment_id, str) or moment_id not in allowed_ids
+        moment_id = _id_form(entry.get("moment_id"))
+        if (moment_id is None or moment_id not in allowed_ids
                 or moment_id in accepted):
             # Unknown or repeated moment authority is discarded, never guessed.
             completed = False
@@ -1453,8 +1469,9 @@ def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
             dropped += 1
             continue
         moment_ids: list[str] = []
-        for moment_id in supplied_ids:
-            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+        for supplied_id in supplied_ids:
+            moment_id = _id_form(supplied_id)
+            if (moment_id is None or moment_id not in allowed_moments
                     or moment_id in moment_ids):
                 completed = False
                 dropped += 1
@@ -1464,14 +1481,14 @@ def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
             completed = False
             dropped += 1
             continue
-        branch_id = entry.get("branch_id")
+        branch_id = _id_form(entry.get("branch_id"))
         if kind == "tag_mismatch":
-            if branch_id is not None and (
-                    not isinstance(branch_id, str) or branch_id not in allowed_branches):
+            if entry.get("branch_id") is not None and (
+                    branch_id is None or branch_id not in allowed_branches):
                 branch_id = None
                 completed = False
                 dropped += 1
-        elif not isinstance(branch_id, str) or branch_id not in allowed_branches:
+        elif branch_id is None or branch_id not in allowed_branches:
             completed = False
             dropped += 1
             continue
@@ -1506,8 +1523,8 @@ def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
         if proposal_type == "tag_change":
             if set(entry) - {"type", "moment_id", "tags"}:
                 completed = False
-            moment_id = entry.get("moment_id")
-            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+            moment_id = _id_form(entry.get("moment_id"))
+            if (moment_id is None or moment_id not in allowed_moments
                     or moment_id in accepted):
                 completed = False
                 dropped += 1
@@ -1540,11 +1557,11 @@ def validate_review_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
         elif proposal_type == "branch_move":
             if set(entry) - {"type", "moment_id", "to_branch_id"}:
                 completed = False
-            moment_id = entry.get("moment_id")
-            to_branch_id = entry.get("to_branch_id")
-            if (not isinstance(moment_id, str) or moment_id not in allowed_moments
+            moment_id = _id_form(entry.get("moment_id"))
+            to_branch_id = _id_form(entry.get("to_branch_id"))
+            if (moment_id is None or moment_id not in allowed_moments
                     or moment_id in accepted
-                    or not isinstance(to_branch_id, str)
+                    or to_branch_id is None
                     or to_branch_id not in allowed_branches
                     or to_branch_id == branch_by_moment.get(moment_id)):
                 # Unknown authority, a second proposal, an unknown branch
