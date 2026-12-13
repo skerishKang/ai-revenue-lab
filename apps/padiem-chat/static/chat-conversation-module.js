@@ -768,14 +768,7 @@
     if (!entry) return null;
     return Object.freeze({ message: deps.uiT(entry.message), hint: deps.uiT(entry.hint) });
   }
-  function clawGeneralFailure(code, retryable = false) {
-    if (retryable === true) {
-      return Object.freeze({
-        message: deps.uiT("claw-error-generic"),
-        hint: deps.uiT("try-again"),
-        retryable: true,
-      });
-    }
+  function clawGeneralFailure(code) {
     if (code === "input_too_long") {
       return { message: "보낼 수 있는 입력 길이를 넘었어요.", hint: "핵심만 남기거나 여러 메시지로 나눠 보내 주세요." };
     }

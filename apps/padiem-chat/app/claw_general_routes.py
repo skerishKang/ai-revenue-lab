@@ -53,7 +53,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .feature_usage import CLAW_RUN, record_for_request
+from .feature_usage import CLAW_RUN, ERROR_HTTP_5XX, record_for_request
 from .member_grade_access import claw_execution_tier_denial
 from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
 from types import SimpleNamespace
@@ -336,7 +336,7 @@ _LOG = logging.getLogger(__name__)
 _ENGINE_TEMPORARY_MESSAGE = "잠시 뒤 다시 시도해 주세요."
 
 
-def _engine_temporary_response(detail: str, *, reason_code: str):
+async def _engine_temporary_response(request: Request, detail: str, *, reason_code: str):
     """Return a retryable application error that the edge passes through.
 
     The Chat streaming lanes keep their HTTP response successful and carry the
@@ -348,6 +348,9 @@ def _engine_temporary_response(detail: str, *, reason_code: str):
         r"[a-z][a-z0-9_]{0,63}", reason_code
     ) else "p01_execution_failed"
     _LOG.warning("claw_general engine failure code=%s detail=%s", code, detail)
+    # The public transport is HTTP 200, but this remains the same server-side
+    # failure for the existing daily 5xx administrator metric.
+    await record_for_request(request, ERROR_HTTP_5XX)
     return JSONResponse(
         {
             "ok": False,
@@ -445,8 +448,8 @@ async def _claw_general_terminal(
     if status_value != "completed" or not outcome.answer:
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return _engine_temporary_response(
-            P01_FAILURE_DETAIL_CONTRACT, reason_code="p01_execution_incomplete",
+        return await _engine_temporary_response(
+            request, P01_FAILURE_DETAIL_CONTRACT, reason_code="p01_execution_incomplete",
         ), None
 
     # Preserve the existing completed-path persistence contract; the live
@@ -719,8 +722,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 status_code=503,
                 headers=hold_headers,
             )
-        failure = _engine_temporary_response(
-            _safe_engine_failure_detail(exc), reason_code=exc.code,
+        failure = await _engine_temporary_response(
+            request, _safe_engine_failure_detail(exc), reason_code=exc.code,
         )
         failure.headers.update({
             name: value for name, value in _NO_STORE_HEADERS.items()
@@ -735,8 +738,8 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         _clear_reservation()
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return _engine_temporary_response(
-            P01_FAILURE_DETAIL_UNKNOWN, reason_code="p01_execution_failed",
+        return await _engine_temporary_response(
+            request, P01_FAILURE_DETAIL_UNKNOWN, reason_code="p01_execution_failed",
         )
     _clear_reservation()
 

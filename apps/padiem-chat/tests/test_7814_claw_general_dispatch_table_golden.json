@@ -192,13 +192,14 @@
     {
       "name": "incomplete_outcome",
       "resp": {
-        "status": 502,
+        "status": 200,
         "body": {
           "ok": false,
           "error": {
             "code": "engine_execution_failed",
-            "message": "Engine 실행이 완료되지 않았습니다.",
-            "detail": "p01_contract_failure"
+            "message": "잠시 뒤 다시 시도해 주세요.",
+            "detail": "p01_contract_failure",
+            "retryable": true
           }
         },
         "media_type": "application/json",
