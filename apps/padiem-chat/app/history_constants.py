@@ -121,11 +121,18 @@ ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head s
 #: only within its head start, so among commands it is acceptance order; this
 #: fragment keeps that order even when a claim is attempted by id, as a poll
 #: that skipped the older row would. It binds no time and holds no count.
+#: The line is per path: only system commands (user_mode=0, the executor's
+#: share, which run on the PC console) queue behind each other. User-mode
+#: commands are the helper's share — the helper holds no console and takes
+#: them side by side — so they neither wait behind nor hold back a system
+#: command, whichever lane claims them (an executor fallback claim included).
 ORACLE_MESH_COMMAND_FIFO_SQL = (
     "(COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+    "OR COALESCE(candidate.user_mode,0)=1 "
     "OR NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS waiting "
     "WHERE waiting.dispatch_id<>candidate.dispatch_id AND waiting.state='pending' "
     "AND waiting.nonce_sha256 IS NULL AND waiting.kind='command' "
+    "AND COALESCE(waiting.user_mode,0)=0 "
     "AND COALESCE(waiting.read_only,0)=0 AND COALESCE(waiting.termination,'')<>'cancelled' "
     "AND (waiting.created_at<candidate.created_at "
     "OR (waiting.created_at=candidate.created_at AND waiting.rowid<candidate.rowid)) "
