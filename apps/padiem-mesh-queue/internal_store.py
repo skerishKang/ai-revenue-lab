@@ -54,6 +54,8 @@ DISPATCH_METHODS = frozenset({
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",
+    "supports_oracle_mesh_image_receipts",
+    "consume_oracle_mesh_image_receipt",
     "create_oracle_mesh_dispatch",
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
@@ -368,7 +370,20 @@ def make_internal_handler(*, state: Any, service_secret: str,
         except Exception:
             return _error(400, "queue_invalid_body")
         bound = resolvers[name](state)
-        method = getattr(bound, name, None)
+        if name in ("supports_oracle_mesh_image_receipts", "consume_oracle_mesh_image_receipt"):
+            # Preserve the distinct, downgrade-safe RPCs without expanding the
+            # public history-store method surface or reaching through wrappers.
+            method = getattr(bound, "consume_oracle_mesh_dispatch", None)
+            if name == "supports_oracle_mesh_image_receipts":
+                if arguments:
+                    return _error(400, "queue_invalid_body")
+                arguments = {"dispatch_id": "", "nonce": "", "image_receipt_mode": "probe"}
+            else:
+                if "image_receipt_mode" in arguments:
+                    return _error(400, "queue_invalid_body")
+                arguments = {**arguments, "image_receipt_mode": "consume"}
+        else:
+            method = getattr(bound, name, None)
         if not callable(method):
             return _error(503, "queue_store_unavailable")
         _release_transaction(state, facts)

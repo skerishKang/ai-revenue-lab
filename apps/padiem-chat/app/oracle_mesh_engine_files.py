@@ -294,6 +294,8 @@ async def _engine_pc_files_call(
             "termination": termination, "exit_code": exit_code,
             **({"operation": dispatch["job_operation"]} if isinstance(dispatch.get("job_operation"), dict) else {}),
             **({"_pc_image": image_block} if image_block else {}),
+            **({"content_is_image": dispatch["content_is_image"]}
+               if isinstance(dispatch.get("content_is_image"), bool) else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
         }})
     return _response({
@@ -312,6 +314,8 @@ async def _engine_pc_files_call(
             "wait": pc_wait_block(dispatch, ask_user_after=tool_limits.ask_user_wait_seconds),
             "output": body["output"],
             **({"_pc_image": image_block} if image_block else {}),
+            **({"content_is_image": dispatch["content_is_image"]}
+               if isinstance(dispatch.get("content_is_image"), bool) else {}),
             **({"read_unbounded": True} if tool_limits.reads_unbounded else {}),
             **({"output_ref": output_ref} if output_ref else {}),
             "termination": termination,

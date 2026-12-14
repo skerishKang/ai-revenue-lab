@@ -617,6 +617,8 @@ async def _oracle_mesh_read_result_verify(
     if parsed_result is None:
         return _invalid_body("result"), {}
     wire, result_blob_raw = parsed_result
+    if "content_is_image" in wire and type(wire["content_is_image"]) is not bool:
+        return _invalid_body("result", "content_is_image"), {}
     if _ref(wire.get("dispatch_id"), 128) is None:
         return _invalid_body("result", "dispatch_id"), {}
     if _ref(wire.get("nonce"), 128) is None:
@@ -684,6 +686,8 @@ async def _oracle_mesh_read_result_verify(
             return _error(503, "oracle_mesh_unconfigured"), {}
 
     durable = getattr(history_store, "_mesh_attempt_receipts", False) is True
+    if "content_is_image" in wire and not durable:
+        return _error(503, "oracle_mesh_dispatch_unavailable"), {}
     if durable and submitted_node is None:
         return _invalid_body("result", "node_ref"), {}
     inspect = {"inspect_result": True} if durable else {}
@@ -697,6 +701,8 @@ async def _oracle_mesh_read_result_verify(
     if dispatch is None:
         # Unknown dispatch or a nonce/device pair it never issued.
         return _error(409, "oracle_mesh_dispatch_rejected"), {}
+    if "content_is_image" in wire and dispatch.get("kind") != "read":
+        return _invalid_body("result", "content_is_image"), {}
     from .pc_correlation import run_hash as _result_run_hash, dispatch_id as _result_dispatch_id
     result_run_hash = _result_run_hash(dispatch.get("run_id")) or "none"
     result_dispatch_id = _result_dispatch_id(wire.get("dispatch_id")) or "none"

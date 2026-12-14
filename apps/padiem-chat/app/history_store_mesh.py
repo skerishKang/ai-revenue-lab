@@ -24,7 +24,8 @@ from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
 from .history_store_core import StoreCore
 from .history_store_mesh_streams import read_mesh_stream, store_mesh_stream
 from .history_store_mesh_attempts import (
-    finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
+    finish_attempt, inspect_attempt, legacy_pin_matches, prepare_image_receipt,
+    receive_attempt, store_attempt_original,
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 from .history_store_mesh_job_meta import JobMetaStore
@@ -629,7 +630,8 @@ class MeshDispatchStore(StoreCore):
     async def consume_oracle_mesh_dispatch(
         self, *, dispatch_id: str, nonce: str, node_ref: str | None = None,
         inspect_result: bool = False, result_receipt: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+        image_receipt_mode: str | None = None,
+    ) -> dict[str, Any] | bool | None:
         """#4139 — accept one result submission for one dispatch, atomically.
 
         Two clearly separated paths:
@@ -653,6 +655,11 @@ class MeshDispatchStore(StoreCore):
         row's own target. A result produced on another PC is never attached to
         this dispatch, even with a valid nonce.
         """
+        if image_receipt_mode is not None and await prepare_image_receipt(
+            self, image_receipt_mode, result_receipt, inspect_result,
+        ):
+            return True
+
         import hashlib as _hashlib
         import hmac as _hmac
 
@@ -754,16 +761,7 @@ class MeshDispatchStore(StoreCore):
             content_sha256, content_bytes, dispatch_id,
         )
         if _changed_rows(written) != 1:
-            pinned = await self._first(
-                "SELECT result_sha256, result_bytes FROM oracle_mesh_dispatch "
-                "WHERE dispatch_id=?",
-                dispatch_id,
-            )
-            return (
-                pinned is not None
-                and pinned.get("result_sha256") == content_sha256
-                and pinned.get("result_bytes") == content_bytes
-            )
+            return await legacy_pin_matches(self, dispatch_id, content_sha256, content_bytes)
         if termination is not None:
             # #5015: the executor-observed termination/exit_code travels with
             # the pinned result so the model lane re-feeds the exact evidence

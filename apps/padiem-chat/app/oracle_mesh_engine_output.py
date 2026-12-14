@@ -91,7 +91,10 @@ async def _engine_pc_result_body(history, *, uid, payload, dispatch, run, device
     except Exception:
         return None, _error(503, "oracle_mesh_original_unavailable")
     image = None
-    if dispatch["kind"] == "read" and output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+    if dispatch["kind"] == "read" and dispatch.get("content_is_image") is True:
+        output, image = _typed_pc_image_projection(output, limits=limits)
+    elif (dispatch["kind"] == "read" and dispatch.get("content_is_image") is not False
+          and output.startswith(PC_IMAGE_ENVELOPE_PREFIX)):
         output, image = _pc_image_projection(output, limits=limits)
     body = {"output": output}
     if force_handle or not range_result:
@@ -163,6 +166,56 @@ async def _engine_pc_output_call(history_store: Any, *, payload: dict, uid: str,
 PC_IMAGE_ENVELOPE_PREFIX = "PADIEM_IMAGE_CONTENT:"
 PC_IMAGE_LONG_EDGE_MAX = IMAGE_LONG_EDGE_MEMBER
 PC_IMAGE_BYTE_CAP = IMAGE_BYTE_CAP_MEMBER
+_PC_IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP", "image/gif": "GIF"}
+
+
+def _pc_image_matches_mime(raw: bytes, mime: object) -> bool:
+    """Use the shared Chat-side image inspector without changing the bytes."""
+    expected = _PC_IMAGE_FORMATS.get(mime) if isinstance(mime, str) else None
+    if expected is None:
+        return False
+    try:
+        from padiem_ai_core.image_helpers import inspect_image
+
+        return inspect_image(raw).format == expected
+    except (ImportError, ValueError):
+        return False
+
+
+def _typed_pc_image_projection(output: str, limits: PcToolLimits | None = None):
+    """Validate an explicitly identified image without reinterpreting text."""
+    import base64
+
+    invalid = ("이미지 데이터가 올바르지 않아 그림을 보내지 못했습니다.",
+               {"type": "error", "code": "pc_image_invalid"})
+    if not output.startswith(PC_IMAGE_ENVELOPE_PREFIX):
+        return invalid
+    mime, separator, encoded = output[len(PC_IMAGE_ENVELOPE_PREFIX):].partition(":")
+    if not separator:
+        return invalid
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return invalid
+    if not _pc_image_matches_mime(raw, mime.strip()):
+        # An unusable original above the member cap cannot be sent unscaled.
+        cap = (MEMBER_LIMITS if limits is None else limits).image_byte_cap
+        if cap is not None and len(raw) > cap:
+            return ("이미지 크기 제한을 초과하여 그림을 보내지 못했습니다.",
+                    {"type": "error", "code": "pc_image_size_limit_exceeded",
+                     "resized": False, "original_size": None, "result_size": None,
+                     "original_bytes": len(raw), "result_bytes": len(raw)})
+        return invalid
+    projected, block = _pc_image_projection(output, limits=limits)
+    if isinstance(block, dict) and block.get("type") == "error":
+        return projected, block
+    if not isinstance(block, dict) or block.get("type") != "image":
+        return invalid
+    try:
+        delivered = base64.b64decode(block["data"], validate=True)
+    except (KeyError, TypeError, ValueError):
+        return invalid
+    return (projected, block) if _pc_image_matches_mime(delivered, block.get("mimeType")) else invalid
 
 
 def _pc_image_projection(

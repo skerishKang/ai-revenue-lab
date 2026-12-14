@@ -6,8 +6,10 @@ import asyncio
 import base64
 from contextlib import closing, suppress
 import hashlib
+import io
 import json
 import os
+import random
 from pathlib import Path
 import secrets
 import sys
@@ -208,7 +210,8 @@ def _job_callbacks(transport):
     return [call for call in transport.callbacks if call[0] != "context"]
 
 
-async def _accept_result(queue, dispatch_id, *, report, script_arguments=(), kind="command", read_only=True):
+async def _accept_result(queue, dispatch_id, *, report, script_arguments=(), kind="command", read_only=True,
+                         content_is_image=None):
     row = await queue.oldest_pending_oracle_mesh_dispatch(short_only=read_only)
     assert row and row["dispatch_id"] == dispatch_id and row["kind"] == kind
     assert row["read_only"] == int(read_only)
@@ -216,13 +219,23 @@ async def _accept_result(queue, dispatch_id, *, report, script_arguments=(), kin
     nonce = secrets.token_hex(32)
     assert await queue.claim_oracle_mesh_dispatch(
         dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(nonce.encode()).hexdigest())
-    assert await queue.consume_oracle_mesh_dispatch(
-        dispatch_id=dispatch_id, nonce=nonce, node_ref=row["node_ref"])
     text = report if isinstance(report, str) else json.dumps(report)
     data = text.encode()
     digest = hashlib.sha256(data).hexdigest()
-    assert await queue.record_oracle_mesh_first_result(dispatch_id=dispatch_id, content_sha256=digest,
-        content_bytes=len(data), termination="exited", exit_code=0)
+    if content_is_image is None:
+        assert await queue.consume_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce=nonce, node_ref=row["node_ref"])
+        assert await queue.record_oracle_mesh_first_result(dispatch_id=dispatch_id, content_sha256=digest,
+            content_bytes=len(data), termination="exited", exit_code=0)
+    else:
+        from app.oracle_mesh_result_receipt import receive_result_attempt
+        wire = {"dispatch_id": dispatch_id, "nonce": nonce, "node_ref": row["node_ref"],
+                "content_utf8": text, "content_sha256": digest, "content_bytes": len(data),
+                "termination": "exited", "exit_code": 0, "content_is_image": content_is_image}
+        error, attempt, raw = await receive_result_attempt(
+            queue, wire, {"summary": "ok", "desktop_blob": None, "desktop_note": None})
+        assert error is None and attempt is not None
+        assert attempt["claim"] == "first" and raw == data
     message_id = result_message_id(conversation_id=CONVERSATION,
         command_id=row["command_id"], revision_ref=row["revision_ref"])
     await queue.store_oracle_mesh_command_result(user_id=OWNER, dispatch_id=dispatch_id,
@@ -466,3 +479,109 @@ async def test_mutation_queue_requires_member_approval_and_preserves_edit_scope(
 ])
 def test_invalid_mcp_range_shape_is_refused_at_intake(selectors):
     assert not validate_tool_arguments("pc_read", {"path": "sample.md", **selectors})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side, fail_decode, content_is_image", [
+    (512, False, None), (836, False, None), (512, True, True),
+    (512, False, True), (836, False, True),
+])
+async def test_png_queue_to_full_mcp_response(monkeypatch, pc_stores, side, fail_decode, content_is_image):
+    from PIL import Image
+    from padiem_ai_core.pc_tool_limits import IMAGE_BYTE_CAP_MEMBER
+
+    image = Image.frombytes("RGB", (side, side), random.Random(side).randbytes(side * side * 3))
+    stream = io.BytesIO()
+    image.save(stream, format="PNG")
+    png = stream.getvalue()
+    if fail_decode:
+        def fail(*args, **kwargs):
+            raise OSError("synthetic decoder failure")
+        monkeypatch.setattr(Image, "open", fail)
+    app, transport = _chat_app(monkeypatch, pc_stores.history, _leave_pending, pc_stores.tokens, admin=False)
+    bearer = await _token(pc_stores)
+    async with client_for(app) as client:
+        accepted = await _call_mcp(client, bearer, "pc_read", {"path": f"{REGISTERED_ROOT}/picture.png"})
+        assert accepted["status"] == "queued", (accepted, transport.callbacks, transport.diagnostics)
+        envelope = "PADIEM_IMAGE_CONTENT:image/png:" + base64.b64encode(png).decode("ascii")
+        await _accept_result(pc_stores.queue, accepted["job_id"], report=envelope, kind="read",
+                             content_is_image=content_is_image)
+        response = await client.post(MCP_GATEWAY_PATH, headers={
+            "Authorization": "Bearer " + bearer, "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2025-11-25"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "pc_read", "arguments": {"job_id": accepted["job_id"]}}})
+    assert response.status_code == 200, (response.text[:1000], transport.diagnostics[-1000:])
+    result = response.json()["result"]
+    images = [item for item in result["content"] if item["type"] == "image"]
+    if fail_decode:
+        assert result["isError"] is True
+        assert not images
+        assert "보내지 못" in json.dumps(result["content"], ensure_ascii=False)
+    else:
+        assert result["isError"] is False, (result, transport.callbacks, transport.diagnostics[-1000:])
+        assert len(images) == 1
+        decoded = base64.b64decode(images[0]["data"], validate=True)
+        assert len(decoded) <= IMAGE_BYTE_CAP_MEMBER
+        assert len(decoded) < len(png)
+        from app.oracle_mesh_engine_output import _pc_image_projection
+        _, expected = _pc_image_projection(envelope)
+        assert images[0]["mimeType"] == expected["mimeType"] == "image/jpeg"
+        assert images[0]["data"] == expected["data"]
+        with Image.open(io.BytesIO(decoded)) as delivered:
+            assert delivered.size == image.size
+            delivered.verify()
+        assert images[0]["data"] not in json.dumps(result["structuredContent"])
+        print(f"queued_png={len(png)} image_bytes={len(decoded)} base64_bytes={len(images[0]['data'])} mcp_bytes={len(response.content)}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("envelope", ["PADIEM_IMAGE_CONTENT:image/png:not!base64", "PADIEM_IMAGE_CONTENT:image/png:", "PADIEM_IMAGE_CONTENT:image/unknown:YWJj"])
+async def test_malformed_image_envelope_is_not_a_success(monkeypatch, pc_stores, envelope):
+    app, transport = _chat_app(monkeypatch, pc_stores.history, _leave_pending, pc_stores.tokens, admin=False)
+    bearer = await _token(pc_stores)
+    async with client_for(app) as client:
+        accepted = await _call_mcp(client, bearer, "pc_read", {"path": f"{REGISTERED_ROOT}/picture.png"})
+        assert accepted["status"] == "queued", (accepted, transport.callbacks, transport.diagnostics)
+        await _accept_result(pc_stores.queue, accepted["job_id"], report=envelope, kind="read",
+                             content_is_image=True)
+        response = await client.post(MCP_GATEWAY_PATH, headers={
+            "Authorization": "Bearer " + bearer, "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2025-11-25"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "pc_read", "arguments": {"job_id": accepted["job_id"]}}})
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is True
+    assert not any(item["type"] == "image" for item in result["content"])
+    assert "보내지 못" in result["content"][0]["text"]
+    assert envelope not in json.dumps(result, ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tagged", [False, True])
+async def test_text_file_starting_with_image_prefix_is_preserved(monkeypatch, pc_stores, tagged):
+    if tagged:
+        from PIL import Image
+        stream = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(stream, format="PNG")
+        text = "PADIEM_IMAGE_CONTENT:image/png:" + base64.b64encode(stream.getvalue()).decode("ascii")
+    else:
+        text = "PADIEM_IMAGE_CONTENT:image/png:not!base64"
+    app, transport = _chat_app(monkeypatch, pc_stores.history, _leave_pending, pc_stores.tokens, admin=False)
+    bearer = await _token(pc_stores)
+    async with client_for(app) as client:
+        accepted = await _call_mcp(client, bearer, "pc_read", {"path": f"{REGISTERED_ROOT}/notes.txt"})
+        assert accepted["status"] == "queued", (accepted, transport.callbacks, transport.diagnostics)
+        await _accept_result(pc_stores.queue, accepted["job_id"], report=text, kind="read",
+                             content_is_image=False if tagged else None)
+        response = await client.post(MCP_GATEWAY_PATH, headers={
+            "Authorization": "Bearer " + bearer, "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2025-11-25"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "pc_read", "arguments": {"job_id": accepted["job_id"]}}})
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert not any(item["type"] == "image" for item in result["content"])
+    assert result["structuredContent"]["status"] == "completed"
+    assert result["structuredContent"]["output"]["content"] == text

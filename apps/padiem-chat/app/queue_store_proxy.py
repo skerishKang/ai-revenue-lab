@@ -79,6 +79,8 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",
+    "supports_oracle_mesh_image_receipts",
+    "consume_oracle_mesh_image_receipt",
     "create_oracle_mesh_dispatch",
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
@@ -575,7 +577,7 @@ class QueueBackedDriveStore:
 
 #: Reads whose rows arrive already scoped to one owner, so they may carry the handle.
 _OWNER_SCOPED_ROW_READS = frozenset({
-    "consume_oracle_mesh_dispatch", "get_oracle_mesh_dispatch_for_owner",
+    "consume_oracle_mesh_dispatch", "consume_oracle_mesh_image_receipt", "get_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin", "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
 })

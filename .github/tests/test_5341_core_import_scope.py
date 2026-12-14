@@ -17,6 +17,7 @@ import io
 import json
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -172,18 +173,41 @@ class CoreImportScopeProof(unittest.TestCase):
                 )
 
     def test_dependent_core_modules_join_the_focused_plan(self):
-        # pdf_preview imports image_helpers, so an image_helpers change must
-        # also run the pdf preview contracts.
-        plan = scope.core_focused_plan(
+        # Keep this algorithm proof independent of Chat's evolving imports:
+        # pdf_preview imports workspace_storage, and both stay outside B62.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core = root / scope.CORE_PACKAGE
+            tests = root / scope.CORE_TESTS
+            product = root / "apps/padiem-chat"
+            core.mkdir(parents=True)
+            tests.mkdir(parents=True)
+            product.mkdir(parents=True)
+            (core / "__init__.py").write_text("", encoding="utf-8")
+            (core / "workspace_storage.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (core / "pdf_preview.py").write_text(
+                "from .workspace_storage import VALUE\n", encoding="utf-8"
+            )
+            (tests / "test_workspace_storage.py").write_text(
+                "from padiem_ai_core.workspace_storage import VALUE\n", encoding="utf-8"
+            )
+            plan = scope.core_focused_plan(
+                root,
+                [file("packages/padiem-ai-core/padiem_ai_core/workspace_storage.py")],
+                "b62",
+            )
+            self.assertIsNotNone(plan)
+            assert plan is not None
+            self.assertIn("workspace_storage", plan["modules"])
+            self.assertIn("pdf_preview", plan["modules"])
+            self.assertIn("test_workspace_storage.py", plan["tests"])
+
+        # PR 9920 부터 Chat 실행 코드가 image_helpers 를 직접 쓴다.
+        self.assertIsNone(scope.core_focused_plan(
             ROOT,
             [file("packages/padiem-ai-core/padiem_ai_core/image_helpers.py")],
             "b62",
-        )
-        self.assertIsNotNone(plan)
-        assert plan is not None
-        self.assertIn("image_helpers", plan["modules"])
-        self.assertIn("pdf_preview", plan["modules"])
-        self.assertIn("test_image_helpers_3037.py", plan["tests"])
+        ))
 
     def test_changed_core_test_runs_its_own_module(self):
         plan = scope.core_focused_plan(
