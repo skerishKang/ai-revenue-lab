@@ -372,10 +372,10 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
     # tables), 0010(translate operational tables), 0011(scout reuse
     # cache), 0012(assistant feature column), 0013(assistant feature
     # widening for import_sort), 0014(tier column on the translate
-    # call table), 0015(assistant feature widening for ask), and
-    # 0016(assistant feature widening for find/tree_review) all
-    # upgrade the old DB.
-    assert current.apply_migrations() == 14
+    # call table), 0015(assistant feature widening for ask),
+    # 0016(assistant feature widening for find/tree_review), and
+    # 0017(generic-task calls and usage tables) all upgrade the old DB.
+    assert current.apply_migrations() == 15
     assert current.apply_migrations() == 0
     columns = {row[1] for row in current.connect().execute("PRAGMA table_info(b14_model_call)")}
     assert {"pc_work_metrics_json", "pc_work_metrics_recorded_at"} <= columns
@@ -386,6 +386,7 @@ def test_0003_upgrades_existing_b14_without_new_usage_store(tmp_path):
         "lovetree_assistant_calls", "lovetree_assistant_usage",
         "moderation_calls", "moderation_usage", "lovetree_scout_reuse",
         "translate_calls", "translate_usage",
+        "generic_task_calls", "generic_task_usage",
     }
     assert current.connect().execute("SELECT total_tokens FROM b14_model_call").fetchone()[0] == 120
     current.close()

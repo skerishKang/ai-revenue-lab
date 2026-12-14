@@ -449,10 +449,10 @@ def test_0014_backfills_free_and_keeps_the_grade_a_closed_category(tmp_path):
     old.close()
 
     current = SqliteLedger(db)
-    # 0014 plus the later Lovetree 0015 ask-lane widening and the 0016
-    # find/tree_review widening.
-    assert current.apply_migrations() == 3
-    assert [name[:4] for name in current.recorded_migrations()][-3:] == ["0014", "0015", "0016"]
+    # 0014 plus the later Lovetree 0015 ask-lane widening, the 0016
+    # find/tree_review widening, and the 0017 generic-task tables.
+    assert current.apply_migrations() == 4
+    assert [name[:4] for name in current.recorded_migrations()][-4:] == ["0014", "0015", "0016", "0017"]
     connection = current.connect()
     assert connection.execute("SELECT tier FROM translate_calls").fetchone()[0] == "free"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(translate_calls)")]

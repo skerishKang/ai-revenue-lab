@@ -90,6 +90,14 @@ EXPECTED_TABLE_COLUMNS = {
     "translate_usage": ["app_id", "day", "calls"],
     # #9586 step 2: content-free scout draft reuse cache (ok drafts only).
     "lovetree_scout_reuse": ["cache_key", "draft_json", "created_at"],
+    # #9938: content-free generic-task calls and shared daily usage. The
+    # gate replays these names only; request and answer content have no
+    # columns here by design.
+    "generic_task_calls": [
+        "id", "app_id", "status", "rank", "elapsed_ms", "tier",
+        "request_chars", "response_chars", "recorded_at",
+    ],
+    "generic_task_usage": ["app_id", "user_hash", "day", "calls"],
 }
 EXPECTED_INDEXES = {
     "b14_model_call_started", "b14_model_call_request", "b14_model_call_outcome",
