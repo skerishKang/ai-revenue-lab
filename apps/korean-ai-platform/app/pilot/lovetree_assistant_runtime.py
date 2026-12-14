@@ -15,6 +15,7 @@ import time
 from typing import Any
 
 from .call_ledger_store import _maybe_await, ledger_binding
+from .conversation_policy import WireDepth, supported_depth_wires
 from .scout_draft_runtime import (
     SCOUT_CLIENT_KEY_ENV,
     _error_fields,
@@ -61,6 +62,12 @@ LOVETREE_MIN_ANSWER_CHARS = 10  # tier-limit-keep: 3 envelope-only answer floor
 # Compact empty envelopes are 20 chars (tree_tidy) and 31 chars (tree_review);
 # the smallest answer carrying one real proposal is longer than this bound.
 LOVETREE_JSON_EMPTY_ENVELOPE_CHARS = 40  # tier-limit-keep: 3 empty JSON envelope length bound
+# #9935: the one-shot JSON lanes whose first content kept missing the
+# bound ask the model to reason shallowly. ask/capture and import_sort
+# keep today's empty depth; a rank whose model declares no reasoning
+# support (or whose wire takes no effort) is called exactly as today.
+LOVETREE_JSON_REASONING_MODES = frozenset({"find", "tree_review", "tree_tidy", "intro"})
+LOVETREE_JSON_REASONING_EFFORT = "low"
 
 
 LOVETREE_WEB_PROVIDER_ENV = "PADIEM_LOVETREE_WEB_PROVIDER"
@@ -302,13 +309,14 @@ def _request_telemetry(system: str, user: str) -> dict[str, Any]:
     return result
 
 
-def _attempt_suffix(telemetry: dict[str, Any], kind: str, first: bool) -> str:
+def _attempt_suffix(telemetry: dict[str, Any], kind: str, first: bool,
+                    reasoning_effort: str = "none") -> str:
     suffix = (f"timeout_kind={kind} first_content={'yes' if first else 'no'} "
               f"request_chars={telemetry['request_chars']} request_bytes={telemetry['request_bytes']}")
     for key in ("items", "branches"):
         if key in telemetry:
             suffix += f" {key}={telemetry[key]}"
-    return suffix
+    return suffix + f" reasoning_effort={reasoning_effort}"
 
 
 def _log_budget_attempt(active: dict[str, Any], telemetry: dict[str, Any]) -> None:
@@ -319,7 +327,8 @@ def _log_budget_attempt(active: dict[str, Any], telemetry: dict[str, Any]) -> No
         "lovetree_assistant_attempt rank=%d outcome=timeout first_token_ms=None elapsed_ms=%d "
         "error_type=none error_code=none http_status=none finish_reason=none "
         "completion_tokens=none mode=%s %s", active["rank"], elapsed, active["mode"],
-        _attempt_suffix(telemetry, "budget", active["first_content"]),
+        _attempt_suffix(telemetry, "budget", active["first_content"],
+                        active.get("reasoning_effort") or "none"),
     )
     active.clear()
 
@@ -448,7 +457,15 @@ class FormalFreeLovetreeClient:
                     continue
                 del self._payment_skip_until[model_key]
             attempt_started = time.perf_counter()
-            active.update(rank=rank, mode=mode_label, started=attempt_started, first_content=False)
+            rank_provider = current.get("platform_provider_id") or (
+                primary.platform_provider_id if primary is not None else ""
+            )
+            depth = self._json_reasoning_depth(
+                mode_label, model_key, rank_provider,
+            )
+            reasoning_label = depth.effort or "none"
+            active.update(rank=rank, mode=mode_label, started=attempt_started,
+                          first_content=False, reasoning_effort=reasoning_label)
             timeout_kind = "none"
             first_token: int | None = None
             outcome = "error"
@@ -461,6 +478,7 @@ class FormalFreeLovetreeClient:
             try:
                 text, first_token, meta = await self._stream_rank(
                     call, current, primary, messages, attempt_started, walk_deadline, active,
+                    conversation_depth=depth,
                 )
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
@@ -527,6 +545,8 @@ class FormalFreeLovetreeClient:
                 attempt["finish_reason"] = finish_reason
             if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool):
                 attempt["completion_tokens"] = completion_tokens
+            if depth.effort is not None:
+                attempt["reasoning_effort"] = depth.effort
             attempts.append(attempt)
             if http_status == 402:
                 self._payment_skip_until[model_key] = (
@@ -543,7 +563,9 @@ class FormalFreeLovetreeClient:
                 completion_tokens
                 if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)
                 else "none",
-                mode_label, _attempt_suffix(telemetry, timeout_kind, active["first_content"]),
+                mode_label, _attempt_suffix(
+                    telemetry, timeout_kind, active["first_content"], reasoning_label,
+                ),
             )
             active.clear()
             if outcome == "success":
@@ -558,8 +580,27 @@ class FormalFreeLovetreeClient:
                 fallback_text, rank=fallback_rank, attempts=attempts)
         raise LovetreeModelUnavailable()
 
+    def _json_reasoning_depth(self, mode_label: str, model_id: str,
+                              platform_provider_id: str) -> WireDepth:
+        """#9935: shallow effort for the JSON lanes, only where it is supported.
+
+        Every other lane, mode, unsupported model, and non-effort wire
+        keeps the empty depth that suppresses the registry default and
+        sends nothing, exactly as today.
+        """
+        if self.lane != "json" or mode_label not in LOVETREE_JSON_REASONING_MODES:
+            return WireDepth()
+        if "effort" not in supported_depth_wires(platform_provider_id, None):
+            return WireDepth()
+        from .reasoning_policy import reasoning_effort_for_model
+
+        if reasoning_effort_for_model(model_id) is None:
+            return WireDepth()
+        return WireDepth(effort=LOVETREE_JSON_REASONING_EFFORT)
+
     async def _stream_rank(self, call, current, primary, messages,
-                           attempt_started: float, walk_deadline: float, active: dict[str, Any]):
+                           attempt_started: float, walk_deadline: float, active: dict[str, Any],
+                           conversation_depth: WireDepth | None = None):
         """Collect one rank's streamed text with a first-token bound.
 
         Returns ``(text, first_token_ms, meta)`` where meta carries the
@@ -578,6 +619,7 @@ class FormalFreeLovetreeClient:
             messages=messages,
             max_tokens=self.max_output_tokens,
             transport=self.transport,
+            conversation_depth=conversation_depth,
         ))
         parts: list[str] = []
         first_token_at: int | None = None
