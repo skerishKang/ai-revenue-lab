@@ -10,6 +10,7 @@ OutputStore with an explicit directory and retention period.
 from __future__ import annotations
 
 import codecs
+import errno
 from contextlib import contextmanager
 import hashlib
 import json
@@ -55,6 +56,30 @@ def write_output_state(path: Path, value: dict) -> None:
     _sync_directory(path.parent)
 
 
+_WIN_LOCK_WAIT_SECONDS = 9.0  # tier-limit-keep: 3 existing nine one-second retry waits before failure
+_WIN_LOCK_INITIAL_DELAY = 0.005  # tier-limit-keep: 3 initial delay for a briefly held local lock
+_WIN_LOCK_MAX_DELAY = 0.1  # tier-limit-keep: 3 ceiling on the lock retry delay
+
+
+def _lock_windows(fd):
+    import msvcrt
+
+    deadline = time.monotonic() + _WIN_LOCK_WAIT_SECONDS
+    delay = _WIN_LOCK_INITIAL_DELAY
+    while True:
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EACCES:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK)) from exc
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _WIN_LOCK_MAX_DELAY)  # tier-limit-keep: 3 exponential backoff multiplier
+
+
 @contextmanager
 def exclusive_file_lock(path):
     """Cross-process exclusive lock for data shared by queue and executor."""
@@ -69,7 +94,7 @@ def exclusive_file_lock(path):
         if os.name == "nt":
             import msvcrt
             stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            _lock_windows(stream.fileno())
             try:
                 yield
             finally:
