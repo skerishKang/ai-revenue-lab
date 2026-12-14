@@ -175,7 +175,7 @@ def _pc_image_matches_mime(raw: bytes, mime: object) -> bool:
     if expected is None:
         return False
     try:
-        from padiem_ai_core.image_helpers import inspect_image
+        from padiem_ai_core import inspect_image
 
         return inspect_image(raw).format == expected
     except (ImportError, ValueError):

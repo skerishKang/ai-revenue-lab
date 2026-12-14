@@ -52,6 +52,8 @@ _SKIP_DIRS = {
     "__pycache__",
     "node_modules",
     "python_modules",
+    # Test imports select focused checks; they are not shipped runtime edges.
+    "tests",
     "venv",
 }
 

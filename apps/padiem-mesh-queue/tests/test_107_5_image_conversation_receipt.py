@@ -2,12 +2,12 @@
 import asyncio
 import base64
 import hashlib
-import io
 from pathlib import Path
 import random
+import struct
 import sys
+import zlib
 
-from PIL import Image
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
@@ -16,11 +16,19 @@ from queue_result_attempt_support import (
 )
 
 
+def _png_chunk(kind, payload):
+    checksum = zlib.crc32(kind + payload) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", checksum)
+
+
 def _envelope(side):
     pixels = random.Random(side).randbytes(side * side * 3)
-    stream = io.BytesIO()
-    Image.frombytes("RGB", (side, side), pixels).save(stream, format="PNG")
-    return "PADIEM_IMAGE_CONTENT:image/png:" + base64.b64encode(stream.getvalue()).decode("ascii")
+    stride = side * 3
+    scanlines = b"".join(b"\0" + pixels[row:row + stride] for row in range(0, len(pixels), stride))
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", header)
+           + _png_chunk(b"IDAT", zlib.compress(scanlines)) + _png_chunk(b"IEND", b""))
+    return "PADIEM_IMAGE_CONTENT:image/png:" + base64.b64encode(png).decode("ascii")
 
 
 @pytest.mark.parametrize("side", [2, 1000], ids=["small", "large"])
