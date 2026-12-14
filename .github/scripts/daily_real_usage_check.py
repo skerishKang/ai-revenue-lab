@@ -169,7 +169,8 @@ def flow_chat_turn(flow: Flow, opener) -> str | None:
     )
     verdict, code = decide(status, payload)
     if verdict == "FAIL":
-        flow.fail(code)
+        # 판정은 그대로 두고, 받은 HTTP 상태와 (정제된) 오류 코드만 함께 남긴다.
+        flow.fail(f"http_{status}_{code}")
         return None
     answer = payload.get("answer") if isinstance(payload, dict) else None
     # 429/503 상한은 기존 계약대로 통과로 기록하되 코드를 남긴다.

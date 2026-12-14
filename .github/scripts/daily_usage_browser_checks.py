@@ -48,6 +48,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from urllib.parse import urlsplit
 from pathlib import Path
 
 ORIGIN = "https://chat.padiem.net"
@@ -972,6 +973,39 @@ def _console_events(page, sink: list[tuple[str, str, str]]) -> None:
     page.on("pageerror", on_pageerror)
 
 
+# 컴포저가 답을 받는 요청 경로. 실패 기록에는 상태 숫자만 남긴다(본문·헤더 없음).
+_CHAT_RESPONSE_PATHS = frozenset({"/api/chat", "/api/chat/stream", "/api/orchestration"})
+
+
+def _http_suffix(statuses: list[int]) -> str:
+    """마지막으로 받은 답 요청 상태의 접미사. 없으면 빈 문자열이다."""
+    if not statuses:
+        return ""
+    return f"_http_{statuses[-1]}"
+
+
+def record_http_status(flow: BrowserFlowResult, statuses: list[int]) -> None:
+    """실패 기록에 받은 HTTP 상태를 함께 남긴다. 판정은 바꾸지 않고 기존 코드에 접미사만 붙인다."""
+    if flow.verdict != "FAIL":
+        return
+    suffix = _http_suffix(statuses)
+    if suffix and "_http_" not in flow.code:
+        flow.code = f"{flow.code}{suffix}"
+
+
+def _response_events(page, sink: list[int]) -> None:
+    """답 요청의 HTTP 상태만 모은다. URL 경로와 상태 숫자 외에는 읽지 않는다."""
+
+    def on_response(response):
+        try:
+            if urlsplit(response.url).path in _CHAT_RESPONSE_PATHS:
+                sink.append(int(response.status))
+        except Exception:
+            return
+
+    page.on("response", on_response)
+
+
 # 컴포저와 Claw 작업영역은 hidden 속성으로 열린다. CSS 레이아웃(offsetParent)
 # 보다 hidden 이 실제 상태에 가깐다.
 COMPOSER_VISIBLE_JS = """() => {
@@ -1308,10 +1342,13 @@ def run_browser_flows(
             page = context.new_page()
             page.set_default_timeout(SELECTOR_TIMEOUT_MS)
             _console_events(page, sink)
+            http_sink: list[int] = []
+            _response_events(page, http_sink)
 
             chat = results["browser_chat"]
             started = time.monotonic()
             mark = len(sink)
+            http_mark = len(http_sink)
             stage = "open"
             answer_started = None
             try:
@@ -1338,6 +1375,8 @@ def run_browser_flows(
                 # 어느 단계에서 깨졌는지가 진단의 전부다.
                 chat.fail(safe_code(f"{chat.name}_{stage}_{type(exc).__name__}"))
             _finish(chat, started, sink, mark)
+            # 판정은 그대로 두고, 받은 답 요청 상태만 실패 코드에 함께 남긴다.
+            record_http_status(chat, http_sink[http_mark:])
 
             claw = results["browser_claw"]
             started = time.monotonic()
