@@ -237,3 +237,103 @@ def test_shared_kwargs_match_scout_lane():
     )
     assert "response_format" not in undocumented
     assert "transport" in undocumented
+
+
+# #9935: JSON lanes ask for a shallow reasoning effort; ask/capture and
+# import_sort keep today's empty depth, and a model that declares no
+# reasoning support is called exactly as today.
+_JSON_REPLY = {
+    "tree_tidy": {"tag_proposals": []},
+    "tree_review": {"findings": [], "proposals": []},
+    "intro": {"blurb_proposals": []},
+    "find": {"queries": []},
+    "import_sort": {"trees": []},
+}
+
+
+def _run_lane(monkeypatch, *, lane, mode, supported, reply):
+    import app.pilot.reasoning_policy as policy
+
+    install_rank_walk(monkeypatch)
+    monkeypatch.setattr(
+        policy, "reasoning_effort_for_model",
+        lambda model_id: "high" if supported else None,
+    )
+    captured: list[dict] = []
+
+    def fake_call(**kwargs):
+        captured.append(kwargs)
+        return _stream([
+            StreamEvent(delta_content=reply),
+            StreamEvent(done=True),
+        ])
+
+    client = FormalFreeLovetreeClient(
+        caller=fake_call, lane=lane,
+        first_byte_seconds=1.0, attempt_seconds=5.0, budget_seconds=10.0,
+    )
+    user = json.dumps(
+        {"mode": mode, "tidy": {"moments": []}, "review": {"moments": []}},
+        ensure_ascii=False,
+    )
+    result = asyncio.run(client.complete(system="s", user=user))
+    return client, captured, result
+
+
+@pytest.mark.parametrize("mode", ["find", "tree_review", "tree_tidy", "intro"])
+def test_json_lane_sends_low_effort_only_when_supported(monkeypatch, caplog, mode):
+    with caplog.at_level(logging.WARNING, logger="korean-ai-platform.pilot.lovetree-assistant"):
+        client, captured, result = _run_lane(
+            monkeypatch, lane="json", mode=mode, supported=True,
+            reply=json.dumps(_JSON_REPLY[mode], ensure_ascii=False),
+        )
+    assert json.loads(result) == _JSON_REPLY[mode]
+    assert captured[0]["conversation_depth"] == WireDepth(effort="low")
+    assert client.last_attempts[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort=low" in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["find", "tree_review", "tree_tidy", "intro"])
+def test_json_lane_without_reasoning_support_sends_nothing(monkeypatch, caplog, mode):
+    with caplog.at_level(logging.WARNING, logger="korean-ai-platform.pilot.lovetree-assistant"):
+        client, captured, result = _run_lane(
+            monkeypatch, lane="json", mode=mode, supported=False,
+            reply=json.dumps(_JSON_REPLY[mode], ensure_ascii=False),
+        )
+    assert json.loads(result) == _JSON_REPLY[mode]
+    assert captured[0]["conversation_depth"] == WireDepth()
+    assert "reasoning_effort" not in client.last_attempts[0]
+    assert "reasoning_effort=none" in caplog.text
+
+
+def test_capture_lane_keeps_empty_depth_even_when_supported(monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="korean-ai-platform.pilot.lovetree-assistant"):
+        client, captured, result = _run_lane(
+            monkeypatch, lane="capture", mode="ask", supported=True,
+            reply=_GOOD_JSON,
+        )
+    assert json.loads(result)["text"] == GOOD["text"]
+    assert captured[0]["conversation_depth"] == WireDepth()
+    assert "reasoning_effort" not in client.last_attempts[0]
+    assert "reasoning_effort=none" in caplog.text
+
+
+def test_import_sort_lane_keeps_empty_depth(monkeypatch):
+    _client, captured, result = _run_lane(
+        monkeypatch, lane="json", mode="import_sort", supported=True,
+        reply=json.dumps(_JSON_REPLY["import_sort"], ensure_ascii=False),
+    )
+    assert json.loads(result) == _JSON_REPLY["import_sort"]
+    assert captured[0]["conversation_depth"] == WireDepth()
+
+
+def test_shared_kwargs_pass_an_explicit_depth_through():
+    from app.pilot.scout_draft_runtime import free_rank_stream_kwargs
+
+    kwargs = free_rank_stream_kwargs(
+        model_id="m", upstream_model="up", provider="p",
+        platform_provider_id="someone-else",
+        messages=[], max_tokens=1500,
+        conversation_depth=WireDepth(effort="low"),
+    )
+    assert kwargs["conversation_depth"] == WireDepth(effort="low")

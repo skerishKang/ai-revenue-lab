@@ -147,7 +147,8 @@ def _scout_response_format(platform_provider_id: Any) -> dict[str, str] | None:
 
 def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str,
                             platform_provider_id: str, messages: list[dict[str, Any]],
-                            max_tokens: int, transport: Any = None) -> dict[str, Any]:
+                            max_tokens: int, transport: Any = None,
+                            conversation_depth: WireDepth | None = None) -> dict[str, Any]:
     """Streaming-call arguments shared by the free-rank JSON lanes.
 
     Both lanes ask for a short bounded JSON reply and never ask for deep
@@ -160,6 +161,12 @@ def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str
     provider default; the caller's raised output bound keeps its JSON
     intact. Documented JSON-mode providers also get response_format;
     every other provider keeps the prompt-only JSON instruction.
+
+    A caller may pass an explicit ``conversation_depth`` instead (the
+    lovetree JSON lanes' shallow effort for #9935); it then travels
+    unchanged, and a rejecting endpoint still gets the platform lane's
+    one retry without the field. Scout passes none and keeps the
+    empty depth above.
     """
     kwargs: dict[str, Any] = {
         "model_id": model_id,
@@ -168,7 +175,7 @@ def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str
         "platform_provider_id": platform_provider_id,
         "messages": messages,
         "max_tokens": max_tokens,
-        "conversation_depth": WireDepth(),
+        "conversation_depth": conversation_depth if conversation_depth is not None else WireDepth(),
     }
     response_format = _scout_response_format(platform_provider_id)
     if response_format is not None:
