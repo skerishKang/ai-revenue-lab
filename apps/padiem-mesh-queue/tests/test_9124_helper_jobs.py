@@ -158,6 +158,46 @@ async def jobs_gate(make_gate, **flags):
     return gate, await gate.enrolled()
 
 
+@pytest.mark.parametrize("state,expiry", [("done", "2099-01-01T00:00:00Z"),
+                                         ("failed", "2099-01-01T00:00:00Z"),
+                                         ("pending", "2000-01-01T00:00:00Z")])
+def test_signed_helper_cancel_token_follows_dispatch_lifecycle(make_gate, state, expiry):
+    from app.oracle_mesh_poll import ORACLE_MESH_READ_CANCEL_POLL_PATH, oracle_mesh_read_cancel_poll
+    from app.queue_store_proxy import QueueForwardingHistoryStore
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        gate.chat.router.routes.append(Route(ORACLE_MESH_READ_CANCEL_POLL_PATH,
+                                             oracle_mesh_read_cancel_poll, methods=["POST"]))
+        gate.chat.state.history_store = QueueForwardingHistoryStore(object(), gate.client)
+        try:
+            dispatch = stage(gate)
+            assert await assign(gate, dispatch) == {"outcome": "assigned"}
+            body = gate.body()
+            headers = _headers(gate, key, body)
+            headers["X-Padiem-Device-Cancel"] = "1"
+            response = await gate.post_door(headers, body, path=TAKE)
+            assert response.status_code == 200, response.text
+            job = response.json()["job"]
+            assert job["dispatch_id"] == dispatch
+            assert job["cancel_poll_url"] == "https://chat.invalid" + ORACLE_MESH_READ_CANCEL_POLL_PATH
+            payload = {"dispatch_id": dispatch, "token": job["cancel_token"]}
+            active = await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload)
+            assert active.status_code == 200 and active.json() == {"ok": True, "cancelled": False}
+            assert await gate.queue.state.history_store.cancel_oracle_mesh_dispatches_for_run(
+                user_id=OWNER, run_id="run-" + dispatch) == 1
+            assert claim_of(gate, dispatch)[0] == "pending"
+            stopped = await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload)
+            assert stopped.status_code == 200 and stopped.json() == {"ok": True, "cancelled": True}
+            gate.db.execute("UPDATE oracle_mesh_dispatch SET state=?, expires_at=? WHERE dispatch_id=?",
+                            (state, expiry, dispatch))
+            assert tuple(gate.db.execute("SELECT state, expires_at FROM oracle_mesh_dispatch "
+                                         "WHERE dispatch_id=?", (dispatch,)).fetchone()) == (state, expiry)
+            _refused(await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload))
+        finally:
+            await gate.client.aclose()
+    _run(run())
+
+
 def test_opted_in_helper_receives_cancel_fields_for_its_leased_job(make_gate):
     async def run():
         gate, key = await jobs_gate(make_gate, cancel_poll=True)
