@@ -30,7 +30,8 @@ class _Port:
     def __init__(self, data: bytes) -> None:
         self.data = data
 
-    def read_bytes(self, **kwargs) -> bytes:  # noqa: D102
+    def read_bytes(self, *, node_ref, file_path, timeout_seconds=60, max_bytes=None) -> bytes:  # noqa: D102
+        del node_ref, file_path, timeout_seconds, max_bytes
         return self.data
 
 
