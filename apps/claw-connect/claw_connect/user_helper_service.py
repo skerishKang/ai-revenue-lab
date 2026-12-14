@@ -813,6 +813,11 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
     started = time.monotonic()
     try:
         argv = build_argv(request)
+        if stop_child.is_set():
+            if on_finished is not None:
+                on_finished("cancelled", None)
+            writer.send({"request_id": request_id, "status": "cancelled", "exit_code": None})
+            return "refused"
         process = subprocess.Popen(  # noqa: S603 - argv is built from validated parts
             argv, cwd=working_directory(request.cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             bufsize=0,
