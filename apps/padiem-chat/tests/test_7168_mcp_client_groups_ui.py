@@ -162,7 +162,7 @@ def test_grouped_ai_cards_in_the_settings_dom_harness() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MCP_GATEWAY_SETTINGS=PASS" in result.stdout
-    assert result.stdout.count("MCP_GATEWAY_CHECK") == 22
+    assert result.stdout.count("MCP_GATEWAY_CHECK") == 23
     for label in (
         "external AI connections render as AI-client bundles",
         "revoking one AI client bundle removes it and refreshes the list",

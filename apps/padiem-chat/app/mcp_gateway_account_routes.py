@@ -7,7 +7,7 @@ import re
 from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
-from .mcp_gateway_store import McpGatewayStoreError
+from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
 from .mcp_connector_address import request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, canonical_resource
 from .same_origin_guard import expected_browser_origin
@@ -129,13 +129,16 @@ async def mcp_tokens_post(request):
         return denied
     try:
         body = await _json(request)
-        if set(body) != {"name", "device_id"}:
+        if set(body) not in ({"name", "device_id"}, {"name", "device_id", "expires_in_days"}):
             raise McpGatewayStoreError("Unexpected credential fields")
+        if "expires_in_days" in body and (type(body["expires_in_days"]) is not int or body["expires_in_days"] not in MCP_PAT_EXPIRY_CHOICES):
+            return _error(400, "invalid_mcp_expiry", "만료 기간을 확인해 주세요.")
         if not isinstance(body["device_id"], str):
             raise McpGatewayStoreError("Invalid device")
         if not await _paired_device(request, owner, body["device_id"]):
             return _error(403, "pc_device_unavailable", "현재 연결된 내 PC를 선택해 주세요.")
-        issued = await _store(request).issue_token(user_id=owner, device_id=body["device_id"], name=body["name"])
+        options = {"expires_in_days": body["expires_in_days"]} if "expires_in_days" in body else {}
+        issued = await _store(request).issue_token(user_id=owner, device_id=body["device_id"], name=body["name"], **options)
     except (McpGatewayStoreError, ValueError):
         return _error(422, "invalid_mcp_token", "연결 이름과 내 PC를 확인해 주세요.")
     except Exception:

@@ -30,8 +30,9 @@ MCP_OAUTH_CODE_SECONDS = 600
 #: Last-use telemetry is not an authorization or token expiry clock.
 MCP_LAST_USED_REFRESH_SECONDS = 60  # tier-limit-keep: 2 deduplicate last-use telemetry writes
 #: Default lifetime of a newly issued personal token. Deployments can move it
-#: with PADIEM_MCP_PAT_TTL_DAYS; the value is never read from a request body.
+#: with PADIEM_MCP_PAT_TTL_DAYS; legacy requests use this configured default.
 MCP_PAT_TTL_DAYS = 90
+MCP_PAT_EXPIRY_CHOICES = frozenset({30, 90, 365})  # tier-limit-keep: 1 fixed selectable personal-token lifetimes in days
 _OWNER = re.compile(r"usr_[0-9a-f]{32}\Z")
 _TOKEN = re.compile(r"mcp_[0-9a-f]{32}\Z")
 _CLIENT = re.compile(r"mcpc_[0-9a-f]{32}\Z")
@@ -102,8 +103,9 @@ class D1McpGatewayStore:
             raise ValueError("MCP personal token TTL must be at least 1 day")
         self._pat_ttl_days = ttl
 
-    def _pat_expiry(self, moment) -> str:
-        return _stamp(moment + timedelta(days=self._pat_ttl_days))
+    def _pat_expiry(self, moment, expires_in_days=None) -> str:
+        days = self._pat_ttl_days if expires_in_days is None else expires_in_days
+        return _stamp(moment + timedelta(days=days))
 
     def _pat_cutoff(self, moment) -> str:
         """A pre-expiry personal token counts as live until created_at + TTL."""
@@ -118,15 +120,18 @@ class D1McpGatewayStore:
     async def _run(self, sql, *values):
         return await self._db.prepare(sql).bind(*values).run()
 
-    async def issue_token(self, *, user_id: str, device_id: str, name: str, now=None) -> dict:
+    async def issue_token(self, *, user_id: str, device_id: str, name: str, now=None, expires_in_days=None) -> dict:
         owner = _owner(user_id)
+        if expires_in_days is not None and (type(expires_in_days) is not int or expires_in_days not in MCP_PAT_EXPIRY_CHOICES):
+            raise McpGatewayStoreError("Invalid personal token lifetime")
         if (not is_pc_device_id(device_id) or not isinstance(name, str) or not name.strip()
                 or any(ord(c) < 32 for c in name)):
             raise McpGatewayStoreError("Invalid token label or device")
         token_id = "mcp_" + uuid4().hex
         token = token_id + "." + self._secret_factory()
-        moment = _stamp(now)
-        expires_at = self._pat_expiry(now or datetime.now(timezone.utc))
+        issued_at = now or datetime.now(timezone.utc)
+        moment = _stamp(issued_at)
+        expires_at = self._pat_expiry(issued_at, expires_in_days)
         await self._run("INSERT INTO padiem_mcp_tokens (id,user_id,device_id,name,token_sha256,created_at,kind,expires_at) VALUES (?,?,?,?,?,?,'pat',?)",
                         token_id, owner, device_id, name.strip(), hashlib.sha256(token.encode()).hexdigest(), moment, expires_at)
         # The only return containing the credential. Neither list nor audit uses it.
