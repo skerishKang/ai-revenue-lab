@@ -387,7 +387,7 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
     The token is the whole authority. A request whose token is not this dispatch's own
     answers 404 with a fixed body, so a caller without it learns nothing — not even
     whether the dispatch exists. An unreadable store answers ``cancelled: false``
-    (never end a real command on a read failure), exactly like the executor leg.
+    so a read failure never ends a real command; lifecycle then cannot be verified.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -409,10 +409,14 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
     if not callable(reader):
         return _response({"ok": True, "cancelled": False})
     try:
-        cancelled = await reader(dispatch_id=dispatch_id)
+        cancelled = await reader(dispatch_id=dispatch_id, active_only=True)
     except Exception:
         return _response({"ok": True, "cancelled": False})
-    return _response({"ok": True, "cancelled": cancelled is True})
+    if cancelled is None:
+        return _error(404, "not_found")
+    if type(cancelled) is not bool:
+        return _response({"ok": True, "cancelled": False})
+    return _response({"ok": True, "cancelled": cancelled})
 
 
 async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
