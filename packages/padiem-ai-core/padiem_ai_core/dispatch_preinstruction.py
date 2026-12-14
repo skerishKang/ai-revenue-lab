@@ -61,8 +61,8 @@ _COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 # the stage-1 renderer draws, mail button included.
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
-    "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이면 아래 표 카드 예시처럼 "
-    "Table 카드 블록을 하나만 내세요. 그 밖의 질문에는 a2ui 블록을 쓰지 마세요. "
+    "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이나 일정·할 일 질문이면 "
+    "아래 표·일정 카드 예시처럼 Table 카드 블록을 하나만 내세요. 그 밖의 질문에는 a2ui 블록을 쓰지 마세요. "
     "블록은 아래 예시와 같은 createSurface 하나로 만들고, dataModel.mail의 to·subject·body에 "
     "받는 사람·제목·본문을 담으세요. 받는 사람의 이메일 주소를 모르면 to에는 이름만 쓰고, "
     "주소를 지어내지 마세요. 단추는 '복사'와 '메일로 보내기'만 쓰세요. 예시:\n"
@@ -109,6 +109,28 @@ MAIL_CARD_GUIDE = (
     '      {"id": "actions", "component": "Row", "children": ["copy_button"], "justify": "end"},\n'
     '      {"id": "copy_label", "component": "Text", "text": "복사"},\n'
     '      {"id": "copy_button", "component": "Button", "child": "copy_label", "action": {"functionCall": {"@call": "copyText", "args": {"target": "cmp_table"}}}}\n'
+    "    ],\n"
+    '    "dataModel": {}\n'
+    "  }\n"
+    "}\n"
+    "```\n"
+    "일정 카드 안내: 일정·할 일 질문이면 Table 카드 블록을 하나만 내고, 블록 밖 설명은 한두 줄로 짧게 쓰세요. "
+    "Table의 columns는 [\"완료\", \"날짜\", \"시간\", \"제목\"]으로 만들고, rows에는 완료한 항목은 \"☑\", 할 항목은 \"☐\", "
+    "날짜, 시간, 제목을 순서대로 넣으세요. 시간이 없는 항목의 시간 칸은 빈 문자열로 두세요. "
+    "날짜·시간은 질문이나 근거에 있는 값만 쓰고, 단추는 '복사'만 쓰세요. 예시:\n"
+    "```a2ui\n"
+    "{\n"
+    '  "version": "1.0",\n'
+    '  "createSurface": {\n'
+    '    "surfaceId": "schedule_card",\n'
+    '    "catalogId": "padiem-chat-v1",\n'
+    '    "components": [\n'
+    '      {"id": "root", "component": "Card", "child": "schedule_card_box"},\n'
+    '      {"id": "schedule_card_box", "component": "Column", "children": ["schedule_table", "actions"]},\n'
+    '      {"id": "schedule_table", "component": "Table", "columns": ["완료", "날짜", "시간", "제목"], "rows": [["☑", "2026-12-14", "09:00", "자료 확인"], ["☐", "2026-12-15", "", "회의 준비"]]}, \n'
+    '      {"id": "actions", "component": "Row", "children": ["copy_button"], "justify": "end"},\n'
+    '      {"id": "copy_label", "component": "Text", "text": "복사"},\n'
+    '      {"id": "copy_button", "component": "Button", "child": "copy_label", "action": {"functionCall": {"@call": "copyText", "args": {"target": "schedule_table"}}}}\n'
     "    ],\n"
     '    "dataModel": {}\n'
     "  }\n"
