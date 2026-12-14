@@ -454,6 +454,9 @@ def _registered_route_dicts() -> list[dict]:
     ``public`` marks the CATALOG_MODELS auto lane, ``explicit_only`` the
     manual-pin lane, ``auto_eligible`` the free public lane.
     """
+    from .tier_fallback import fallback_only_model_ids
+
+    fallback_only = fallback_only_model_ids()
     public_ids = {model.model_id for model in CATALOG_MODELS}
     entries = []
     for model in sorted(CATALOG_BY_ID.values(), key=lambda m: m.model_id):
@@ -472,6 +475,7 @@ def _registered_route_dicts() -> list[dict]:
             # models as auto-eligible for B66 or another product consumer.
             "owner_excluded": owner_excluded,
             "auto_eligible": is_public and is_free and not owner_excluded,
+            **({"fallback_only": True} if model.model_id in fallback_only else {}),
             **({"conversation_policy": model.conversation_policy} if model.conversation_policy is not None else {}),
             **({"visible_tiers": list(model.visible_tiers),
                 "default_candidate": model.default_candidate} if model.visible_tiers is not None else {}),
@@ -586,11 +590,11 @@ async def _pilot_health_detail(request: Request):
 
 def _conversation_model_detail() -> dict:
     from .model_registry_file import CONVERSATION_MODEL_SELECTION
-    from .tier_fallback import effective_tier_fallback
+    from .tier_fallback import selectable_tier_fallback
 
     return {
         "conversation_model_selection": dict(CONVERSATION_MODEL_SELECTION),
-        "conversation_tier_rosters": effective_tier_fallback(),
+        "conversation_tier_rosters": selectable_tier_fallback(),
     }
 
 

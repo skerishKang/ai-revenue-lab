@@ -552,6 +552,17 @@ async def _answer_orchestration_intake(
             else raw
         )
         messages, skill, tool_request, attachments, conversation_id, project_id, custom = await _validate_payload_async(validation_raw, file_resolver=file_resolver(request))
+        # #9864 PR1: mask pasted provider keys before any later lane reads the
+        # turn; a key in the newest turn falls back to the Chat stream lane,
+        # which answers with the masked confirmation card (transport already
+        # treats orchestration_not_applicable as that fallback signal).
+        from .chat_key_intake import mask_user_messages
+        if mask_user_messages(messages):
+            return _error(
+                "orchestration_not_applicable",
+                "키가 포함된 대화는 채팅 경로의 등록 확인으로 처리합니다.",
+                409,
+            ), {}
         from .request_contract import declared_product_surface
         request.state.chat_product_surface = declared_product_surface(raw, request)
         _PC_TRACE_LOG.info("pc_chat stage=contract_accepted run_hash=%s dispatch_id=none", trace_run or "none")

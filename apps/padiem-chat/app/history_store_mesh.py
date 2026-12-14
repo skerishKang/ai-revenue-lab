@@ -486,7 +486,7 @@ class MeshDispatchStore(StoreCore):
         )
         return _changed_rows(stopped) + _changed_rows(running)
 
-    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id: str) -> bool:
+    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id: str, active_only: bool = False) -> bool | None:
         """Whether the owner stopped one already-claimed dispatch, for the executor.
 
         One bounded read on a single column, addressed only by the dispatch id the
@@ -494,9 +494,27 @@ class MeshDispatchStore(StoreCore):
         for anything it cannot read: an unreachable store must not look like an
         owner's stop, because ``False`` leaves the running command alone while
         ``True`` ends it.
+
+        With ``active_only``, return the stop flag from the same pending and
+        unexpired row, or None when the token-only read is no longer valid.
         """
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise HistoryError("dispatch_id is required")
+        if active_only:
+            row = await self._first(
+                "SELECT termination, expires_at FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state=?",
+                dispatch_id, "pending",
+            )
+            if not isinstance(row, dict):
+                return None
+            try:
+                expires = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
+                now = datetime.fromisoformat(_now_iso().replace("Z", "+00:00"))
+                if expires.tzinfo is None or expires <= now:
+                    return None
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                return None
+            return row.get("termination") == "cancelled"
         row = await self._first(
             "SELECT termination FROM oracle_mesh_dispatch "
             "WHERE dispatch_id=? AND state=?",

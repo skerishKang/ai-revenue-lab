@@ -129,6 +129,7 @@ class PcHelperJobStore:
         #: the console released and another command for the same PC may run beside it. Set only
         #: while the helper commands switch is on; off, the one-command-per-console rule stands.
         self.release_console = False
+        self.cancel_fields = None
 
     def present(self, link_id) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease."""
@@ -187,14 +188,18 @@ class PcHelperJobStore:
             return "not_a_user_mode_command"
         return "no_live_link" if not row["live_link"] else "refused"
 
-    async def take_pc_helper_job(self, *, node, body_sha256, device_proof):
+    async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
+        if type(cancel_opt_in) is not bool:
+            return {"outcome": "unknown"}
         async def take(link_id, epoch):
             self._note_asked(link_id, epoch)
             job = await self._take(link_id)
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}
                 return reply, "empty", "none_waiting", " attempt=none"
+            if cancel_opt_in and self.cancel_fields is not None:
+                job.update(self.cancel_fields(job["dispatch_id"]))
             reply = {"outcome": "taken", "job": job, "server_time": epoch}
             return reply, "taken", "leased", " attempt=%d" % job["attempt"]
 

@@ -320,11 +320,11 @@
         <button class="sidebar-restore-button" id="sidebarRestoreButton" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="sidebar-expand" aria-label="사이드바 펼치기" data-locale-title="sidebar-expand" title="사이드바 펼치기"><span aria-hidden="true">☰</span></button>
         <button class="chat-wide-toggle" id="chatWideToggle" type="button" aria-controls="conversation" aria-pressed="false" data-locale-aria-label="chat-wide-view" data-locale-title="chat-wide-view" aria-label="전체로 보기" title="전체로 보기"><span aria-hidden="true">⛶</span></button>
       </header>
-      <!-- #8056: 모바일 폭에서는 알림이 흐름 안에서 자리를 차지해 인사말을 덮지 않는다.
-           데스크톱(1440)은 chat-feedback.css 의 fixed 규칙 그대로라 DOM 위치가 그림에 없다. -->
+      <!-- 알림이 머리 줄 다음의 흐름에 자리를 차지해 단추와 인사말을 덮지 않는다. -->
       <aside class="feedback-notice" id="feedbackNotice" role="status" aria-live="polite" hidden>
         <p id="feedbackNoticeText" data-locale-key="feedback-fixed-notice">보내주신 의견의 상태가 ‘고침’으로 바뀌었습니다. 내 의견에서 확인해 주세요.</p>
         <button type="button" id="feedbackNoticeOpen" data-locale-key="feedback-own">내 의견</button>
+        <button class="feedback-button" type="button" id="feedbackNoticeClose" data-locale-aria-label="capability-close-aria" aria-label="닫기">×</button>
       </aside>
       <dialog class="auth-dialog" id="authDialog" aria-labelledby="authDialogTitle">
         <div class="auth-panel">
@@ -1546,6 +1546,7 @@
   <script src="./admin-tier-select.js"></script>
   <script src="./product-capabilities.js"></script>
 <script src="./byok-one-screen.js"></script>
+  <script src="./chat-key-card.js"></script>
   <!-- #5108: admin hub entry, revealed only by the server-attested session role. -->
   <script src="./admin-entry.js" defer></script>
   <script src="./conversation-search.js" defer></script>

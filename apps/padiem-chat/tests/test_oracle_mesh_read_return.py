@@ -268,7 +268,12 @@ class History:
             return None
         return dict(row)
 
-    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id):
+    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id, active_only=False):
+        if active_only:
+            row = self.rows.get(dispatch_id)
+            if not (row and row["state"] == "pending" and
+                    datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc)):
+                return None
         if getattr(self, "cancellation_raises", False):
             raise HistoryError("the store will not answer")
         return dispatch_id in getattr(self, "cancelled_flags", set())
