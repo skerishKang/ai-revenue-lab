@@ -59,6 +59,8 @@ class FixtureState:
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
     file_posts: list[dict[str, Any]] = field(default_factory=list)
     file_deletes: list[str] = field(default_factory=list)
+    trash: dict[str, dict[str, Any]] = field(default_factory=dict)
+    permanents: list[str] = field(default_factory=list)
     stream_posts: list[dict[str, Any]] = field(default_factory=list)
     binary_posts: list[dict[str, Any]] = field(default_factory=list)
     tus_uploads: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -86,6 +88,21 @@ class FixtureState:
                 "updated_at": item["updated_at"],
             }
             for item in self.files.values()
+        ]
+
+    def trash_files(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": item["id"],
+                "project_id": item["project_id"],
+                "name": item["name"],
+                "media_type": item["media_type"],
+                "content_chars": item["content_chars"],
+                "created_at": item["created_at"],
+                "updated_at": item["updated_at"],
+                "deleted_at": item["deleted_at"],
+            }
+            for item in self.trash.values()
         ]
 
 
@@ -286,7 +303,34 @@ async def _install_api(page: Page, state: FixtureState) -> None:
             await _reply_json(route, {"error": {"code": "not_found"}}, status=404)
             return
         state.file_deletes.append(file_id)
-        del state.files[file_id]
+        record = state.files.pop(file_id)
+        record["deleted_at"] = "2026-08-28T05:12:00Z"
+        state.trash[file_id] = record
+        await _reply_json(route, {"deleted": True})
+
+    async def project_trash(route: Route) -> None:
+        if route.request.method != "GET":
+            await _reply_json(route, {"error": {"code": "method_not_allowed"}}, status=405)
+            return
+        await _reply_json(route, {"files": state.trash_files()})
+
+    async def project_trash_restore(route: Route) -> None:
+        file_id = route.request.url.split("/files/", 1)[1].split("/", 1)[0]
+        if route.request.method != "POST" or file_id not in state.trash:
+            await _reply_json(route, {"error": {"code": "not_found"}}, status=404)
+            return
+        record = state.trash.pop(file_id)
+        record.pop("deleted_at", None)
+        state.files[file_id] = record
+        await _reply_json(route, {"ok": True})
+
+    async def project_trash_permanent(route: Route) -> None:
+        file_id = route.request.url.split("/files/", 1)[1].split("/", 1)[0]
+        if route.request.method != "DELETE" or file_id not in state.trash:
+            await _reply_json(route, {"error": {"code": "not_found"}}, status=404)
+            return
+        del state.trash[file_id]
+        state.permanents.append(file_id)
         await _reply_json(route, {"deleted": True})
 
     async def conversations(route: Route) -> None:
@@ -330,6 +374,9 @@ async def _install_api(page: Page, state: FixtureState) -> None:
     await page.route("**/api/projects/*/files/*", project_file_detail)
     await page.route("**/api/projects/*/files/tus", project_files_tus)
     await page.route("**/api/projects/*/files/tus/*", project_files_tus_item)
+    await page.route("**/api/projects/*/files/trash", project_trash)
+    await page.route("**/api/projects/*/files/*/restore", project_trash_restore)
+    await page.route("**/api/projects/*/files/*/permanent", project_trash_permanent)
 
 
 async def _open_sidebar(page: Page, mobile: bool) -> None:
@@ -446,7 +493,11 @@ async def _run(page: Page, *, label: str, width: int, height: int, mobile: bool)
     if await page.locator("#projectFilesList .project-file-row").count() != 1:
         raise AssertionError("cancel removed Project File row")
 
-    await open_product_confirm(page, delete_button, title_contains="프로젝트 파일을 삭제할까요?", message_contains="복구할 수 없습니다")
+    # #9911: file delete now moves the file to trash for 30 days instead of removing it for good.
+    await open_product_confirm(page, delete_button, title_contains="프로젝트 파일을 삭제할까요?", message_contains="휴지통으로 이동")
+    delete_message = (await page.locator("#confirmDialogMessage").inner_text()).strip()
+    if "30일" not in delete_message:
+        raise AssertionError(f"confirmation consequence copy missing '30일': {delete_message!r}")
     await accept_product_confirm(page)
     await page.wait_for_function(
         "() => document.querySelectorAll('#projectFilesList .project-file-row').length === 0 && !document.getElementById('projectFilesEmpty')?.hidden",
@@ -457,6 +508,29 @@ async def _run(page: Page, *, label: str, width: int, height: int, mobile: bool)
     await page.wait_for_function("() => document.getElementById('activeProjectFiles')?.hidden === true", timeout=5_000)
     await _no_overflow(page, f"{label}-project-file-deleted")
     await page.screenshot(path=str(OUT_DIR / f"{label}-project-file-deleted.png"), full_page=True)
+
+    # #9911: the moved file waits in trash; permanent delete must warn it cannot be undone.
+    await page.locator("#projectTrashToggle").click()
+    await page.wait_for_function(
+        "() => document.querySelectorAll('#projectTrashList .project-file-row').length === 1",
+        timeout=5_000,
+    )
+    permanent_button = page.locator("#projectTrashList .project-file-row button", has_text="영구 삭제")
+    await open_product_confirm(page, permanent_button, title_contains="파일 영구 삭제", message_contains=FILE_NAME)
+    permanent_message = (await page.locator("#confirmDialogMessage").inner_text()).strip()
+    if "되돌릴 수 없습니다" not in permanent_message:
+        raise AssertionError(f"confirmation consequence copy missing '되돌릴 수 없습니다': {permanent_message!r}")
+    await cancel_product_confirm(page)
+    if state.permanents:
+        raise AssertionError(f"cancel issued permanent DELETE: {state.permanents!r}")
+    await open_product_confirm(page, permanent_button, title_contains="파일 영구 삭제", message_contains="되돌릴 수 없습니다")
+    await accept_product_confirm(page)
+    await page.wait_for_function(
+        "() => document.querySelectorAll('#projectTrashList .project-file-row').length === 0",
+        timeout=5_000,
+    )
+    if state.permanents != [FILE_ID]:
+        raise AssertionError(f"unexpected permanent DELETE calls: {state.permanents!r}")
 
     # ── #2342 additive: PDF/DOCX binary consumption + server-error retry ──────
     # The manage dialog is already open with an empty file list after the delete above.
