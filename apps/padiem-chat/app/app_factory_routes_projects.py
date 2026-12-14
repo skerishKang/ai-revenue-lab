@@ -6,6 +6,8 @@ from .project_file_routes import (
     owner_files_collection,
     project_file_detail,
     project_file_original,
+    project_file_permanent_delete,
+    project_file_restore,
     project_files_collection,
 )
 
@@ -59,6 +61,9 @@ def register_project_document_routes(routes: list) -> None:
         Route("/api/projects/{project_id}/files/tus", project_file_tus_collection, methods=["POST", "OPTIONS"]),
         Route("/api/projects/{project_id}/files/tus/{upload_id}", project_file_tus_item, methods=["HEAD", "PATCH", "GET"]),
         Route("/api/projects/{project_id}/files/{file_id}/original", project_file_original, methods=["GET"]),
+        Route("/api/projects/{project_id}/files/trash", project_files_collection, methods=["GET"]),
+        Route("/api/projects/{project_id}/files/{file_id}/restore", project_file_restore, methods=["POST"]),
+        Route("/api/projects/{project_id}/files/{file_id}/permanent", project_file_permanent_delete, methods=["DELETE"]),
         Route("/api/projects/{project_id}/files/{file_id}", project_file_detail, methods=["GET", "DELETE", "PUT"]),
         # #5568 PDF→Markdown utility: a work ledger per upload session, one conversion
         # per item, and owner-scoped reads of both the original and the result.

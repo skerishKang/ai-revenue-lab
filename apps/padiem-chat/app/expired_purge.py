@@ -344,6 +344,17 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
         )
+        from .project_file_purge import purge_expired_project_files
+
+        project_purged = await purge_expired_project_files(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+            delete_object_keys=_full_key_deleter(
+                ThreadedLocalDiskR2(data_dir / "objects")
+            ),
+        )
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -376,6 +387,8 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_conversations"] = purged["conversations"]
     counts["deleted_messages"] = purged["messages"]
     counts["deleted_r2_keys"] = purged["r2_keys"]
+    counts["deleted_project_files"] = project_purged["project_files"]
+    counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

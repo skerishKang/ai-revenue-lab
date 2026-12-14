@@ -914,6 +914,25 @@
    ]
   ],
   [
+   "/api/projects/{project_id}/files/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/files/{file_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/files/{file_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/projects/{project_id}/files/{file_id}",
    [
     "DELETE",
