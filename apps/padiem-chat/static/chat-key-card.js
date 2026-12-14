@@ -1,11 +1,12 @@
-/* #9864 PR1 — chat composer key confirmation card.
+/* #9864 PR1/PR2 — chat composer key confirmation card.
    A pasted provider key never enters the chat request: the composer submit
    is intercepted here, the masked card is shown in the conversation, and the
    raw key stays only in this card's closure until 등록 (one server-side
    verify+save through the existing /api/byok/register lane) or 취소 (drops
    the key, sends nothing, saves nothing). Server intake masks again as a
-   second line for clients that skip this module. PR1 is member self scope
-   only; shared/tier options are the PR2 admin lane. */
+   second line for clients that skip this module. The shared/tier scope
+   choices appear only when the credential status endpoint offers them to
+   this session (administrators only); the server re-checks either way. */
 (() => {
   "use strict";
   const COPY = {
@@ -15,7 +16,12 @@
       provider: "공급처 후보",
       providerUnknown: "확인되지 않음 (등록할 때 확인합니다)",
       scope: "쓰는 범위: 나만(BYOK)",
+      scopeSelf: "나만(BYOK)",
+      scopeShared: "공용",
+      scopeTier: "등급별",
+      tier: "등급",
       rank: "순위 위치: 공용·등급 순위에는 들어가지 않습니다.",
+      rankAdmin: "순위 위치: 공용·등급별은 해당 등급 순위의 맨 뒤 대체 후보로만 들어갑니다.",
       undo: "되돌리는 방법: 설정에서 이 키를 삭제하면 됩니다.",
       register: "등록",
       cancel: "취소",
@@ -30,7 +36,12 @@
       provider: "Provider candidate",
       providerUnknown: "Unknown (checked at registration)",
       scope: "Scope: me only (BYOK)",
+      scopeSelf: "Me only (BYOK)",
+      scopeShared: "Shared",
+      scopeTier: "By tier",
+      tier: "Tier",
       rank: "Ranking: not added to any shared or tier ranking.",
+      rankAdmin: "Ranking: shared/tier keys join only as the last fallback candidate.",
       undo: "Undo: delete this key in Settings.",
       register: "Register",
       cancel: "Cancel",
@@ -88,7 +99,20 @@
     return row && row.display_name ? row.display_name : providerId;
   }
 
-  function showCard(candidate) {
+  let scopeOptionsPromise = null;
+  function scopeOptions() {
+    if (!scopeOptionsPromise) {
+      scopeOptionsPromise = fetch("/api/chat/custom/credential", {
+        credentials: "same-origin", cache: "no-store",
+      }).then((response) => (response.ok ? response.json() : null))
+        .then((data) => (data && Array.isArray(data.key_scope_options)
+          ? data.key_scope_options : ["self"]))
+        .catch(() => ["self"]);
+    }
+    return scopeOptionsPromise;
+  }
+
+  function showCard(candidate, offeredScopes) {
     const list = document.getElementById("messageList");
     const template = document.getElementById("assistantMessageTemplate");
     if (!list || !template || !template.content) return false;
@@ -107,19 +131,50 @@
     const runtime = article.querySelector("[data-runtime-label]");
     if (runtime) runtime.textContent = t.title;
     content.replaceChildren();
+    const privileged = Array.isArray(offeredScopes)
+      && (offeredScopes.includes("shared") || offeredScopes.includes("tier"));
     const lines = [
       t.title,
       t.masked + ": " + masked,
       (candidate.provider ? t.provider + ": " + providerDisplay(candidate.provider)
         : t.providerUnknown),
-      t.scope,
-      t.rank,
-      t.undo,
     ];
+    if (!privileged) lines.push(t.scope);
+    lines.push(privileged ? t.rankAdmin : t.rank, t.undo);
     for (const line of lines) {
       const p = document.createElement("p");
       p.textContent = line;
       content.appendChild(p);
+    }
+    let scopeSelect = null;
+    let tierSelect = null;
+    if (privileged) {
+      const scopeRow = document.createElement("p");
+      scopeRow.textContent = t.scope.split(":")[0] + ": ";
+      scopeSelect = document.createElement("select");
+      scopeSelect.setAttribute("aria-label", t.scope.split(":")[0]);
+      for (const [value, label] of [["self", t.scopeSelf], ["shared", t.scopeShared], ["tier", t.scopeTier]]) {
+        if (value === "self" || offeredScopes.includes(value)) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          scopeSelect.appendChild(option);
+        }
+      }
+      tierSelect = document.createElement("select");
+      tierSelect.setAttribute("aria-label", t.tier);
+      for (const grade of ["free", "plus", "pro", "max"]) {
+        const option = document.createElement("option");
+        option.value = grade;
+        option.textContent = grade;
+        tierSelect.appendChild(option);
+      }
+      tierSelect.hidden = true;
+      scopeSelect.addEventListener("change", () => {
+        tierSelect.hidden = scopeSelect.value !== "tier";
+      });
+      scopeRow.append(scopeSelect, document.createTextNode(" " + t.tier + ": "), tierSelect);
+      content.appendChild(scopeRow);
     }
     const status = document.createElement("p");
     status.className = "reference-note";
@@ -157,12 +212,15 @@
       status.hidden = false;
       status.textContent = t.verifying;
       try {
+        const chosenScope = scopeSelect ? scopeSelect.value : "self";
+        const body = { key, scope: chosenScope };
+        if (chosenScope === "tier" && tierSelect) body.tier = tierSelect.value;
         const response = await fetch("/api/byok/register", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Accept": "application/json" },
           cache: "no-store",
           credentials: "same-origin",
-          body: JSON.stringify({ key, scope: "self" }),
+          body: JSON.stringify(body),
         });
         const data = await response.json().catch(() => null);
         if (response.ok && data && data.ok === true) {
@@ -190,7 +248,7 @@
     return true;
   }
 
-  document.addEventListener("submit", (event) => {
+  document.addEventListener("submit", async (event) => {
     const form = event.target;
     if (!form || form.id !== "composerForm") return;
     const input = document.getElementById("messageInput");
@@ -199,7 +257,8 @@
     if (!candidate) return;
     event.preventDefault();
     event.stopPropagation();
-    if (showCard(candidate)) {
+    const offered = await scopeOptions();
+    if (showCard(candidate, offered)) {
       input.value = "";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }

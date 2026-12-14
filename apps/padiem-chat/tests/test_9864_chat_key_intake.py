@@ -229,19 +229,49 @@ class _AdminRoleStore:
         return "ADMIN"
 
 
+class _FakeB14Source:
+    """PR2 lane stub: records the relayed provider-register call."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict]] = []
+
+    async def call(self, path, payload=None, **_kwargs):
+        self.calls.append((path, payload or {}))
+        return 200, {
+            "ok": True, "registered": True, "provider_id": PROVIDER,
+            "slot_number": 9, "slot": "PADIEM_B14_CREDENTIAL_09", "configured": True,
+            "test": {"status": "PASS", "latency_ms": 3},
+            "fallback": {
+                "tiers": (payload or {}).get("fallback", {}).get("tiers", []),
+                "model_id": f"{PROVIDER}/gpt-test-a",
+                "rank_position": "last_fallback",
+            },
+        }
+
+
 @pytest.mark.asyncio
-async def test_admin_privileged_scope_is_pr2_unavailable_not_saved_as_self(migrations):
+async def test_admin_privileged_scope_registers_via_b14_not_as_self(migrations):
+    # PR2 replaces the PR1 "관리자 요청 422" placeholder: an administrator's
+    # shared key is probed once, then relayed to the B14 company lane as a
+    # last fallback for every tier — never saved as the member's own BYOK.
     recorder = support.ProviderRecorder(models_upstream)
     app, d1, _history, store, recorder = build(recorder)
     app.state.platform_admin_role_store = _AdminRoleStore()
+    source = _FakeB14Source()
+    app.state.b14_model_ops_source = source
 
     response = await support.request(
         app, "POST", "/api/byok/register", uid=OWNER,
         json_body={"key": RAW_KEY, "scope": "shared"},
     )
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "key_registration_scope_unavailable"
-    assert recorder.requests == []
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["ok"] is True and payload["scope"] == "shared"
+    assert payload["rank_position"] == "last_fallback"
+    assert RAW_KEY not in response.text
+    assert len(source.calls) == 1
+    _path, sent = source.calls[0]
+    assert sent["fallback"]["tiers"] == ["free", "plus", "pro", "max"]
     assert await store.api_key(OWNER, PROVIDER) is None
 
 

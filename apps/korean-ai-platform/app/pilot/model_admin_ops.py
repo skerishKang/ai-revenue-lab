@@ -584,6 +584,11 @@ async def model_ops_model_apply(request: Request):
         if effective_provider is None:
             return _error("provider_not_registered", "공급자를 먼저 등록해 주세요.", status=409)
         existing = _find_model(registry, model_row["id"])
+        if compact and not toggle_only and existing is not None:
+            from app.pilot.tier_fallback import fallback_only_model_ids
+
+            if model_row["id"] in fallback_only_model_ids():
+                return _error("model_visibility_invalid", "모델 공개 범위를 변경할 수 없습니다.", status=400)
         if compact and existing is not None and not (toggle_only or "id" in payload["model"]):
             return _error("model_already_registered", "등록된 모델은 목록에서 수정해 주세요.", status=409)
         metadata_only = (
@@ -603,9 +608,10 @@ async def model_ops_model_apply(request: Request):
             except ValueError:
                 return _error("model_row_invalid", "모델 정보를 확인해 주세요.", status=400)
             write_row = {**model_row, "reasoning": block}
-        if existing is not None and not compact and "visible_tiers" in existing:
-            write_row = {**write_row, "visible_tiers": existing["visible_tiers"],
-                         "default_candidate": existing["default_candidate"]}
+        if existing is not None and not compact:
+            for key in ("visible_tiers", "default_candidate"):
+                if key in existing:
+                    write_row = {**write_row, key: existing[key]}
         if existing is not None and "conversation_policy" in existing:
             write_row = {**write_row, "conversation_policy": existing["conversation_policy"]}
         update: dict[str, Any] = {"models": [write_row]}
@@ -667,7 +673,10 @@ async def model_ops_model_retire(request: Request):
                 "action": "model_retire" if retire else "model_restore",
                 "actor_id": _actor(payload), "result": "requested", "model_id": model_id,
             })
-            effective = registry_file.write_overlay(update)
+            if retire:
+                effective = registry_file.write_overlay(update, fallback_remove=[model_id])
+            else:
+                effective = registry_file.write_overlay(update)
             _install(effective)
         except Exception as exc:
             if _is_registry_error(exc):

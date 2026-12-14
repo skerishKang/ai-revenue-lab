@@ -12,6 +12,9 @@ from typing import Any
 
 ACTIONS = frozenset({"register", "delete", "verify"})
 RESULTS = frozenset({"success", "failure"})
+# #9864 PR2: scope/tier are closed vocabularies, never free text or key material.
+SCOPES = frozenset({"self", "shared", "tier"})
+TIERS = frozenset({"free", "plus", "pro", "max"})
 BYOK_AUDIT_RETENTION_DAYS = 90  # tier-limit-keep: 1 decided BYOK audit period, not usage quota
 
 
@@ -23,20 +26,47 @@ async def record_credential_event(
     action: str,
     result: str,
     now: int | None = None,
+    scope: str | None = None,
+    tier: str | None = None,
 ) -> bool:
-    """Record one audit row; return False when it cannot be written."""
+    """Record one audit row; return False when it cannot be written.
+
+    A database that has not taken migration 169 (no scope/tier columns yet)
+    falls back to the pre-169 insert shape: the event is still recorded,
+    only the two new columns stay empty.
+    """
     if db is None or not user_id or not provider_id:
         return False
     if action not in ACTIONS or result not in RESULTS:
         raise ValueError("unsupported BYOK credential audit vocabulary")
+    if scope is not None and scope not in SCOPES:
+        raise ValueError("unsupported BYOK credential audit scope")
+    if tier is not None and tier not in TIERS:
+        raise ValueError("unsupported BYOK credential audit tier")
+    stamp = time.time() if now is None else now
+    created_at = (
+        datetime.fromtimestamp(stamp, timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
     try:
-        stamp = time.time() if now is None else now
-        created_at = (
-            datetime.fromtimestamp(stamp, timezone.utc)
-            .replace(microsecond=0)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+        await db.prepare(
+            "INSERT INTO chat_custom_credential_events "
+            "(user_id,provider_id,action,result,created_at,scope,tier) VALUES(?,?,?,?,?,?,?)"
+        ).bind(
+            user_id,
+            provider_id,
+            action,
+            result,
+            created_at,
+            scope,
+            tier,
+        ).run()
+        return True
+    except Exception:
+        pass
+    try:
         await db.prepare(
             "INSERT INTO chat_custom_credential_events "
             "(user_id,provider_id,action,result,created_at) VALUES(?,?,?,?,?)"

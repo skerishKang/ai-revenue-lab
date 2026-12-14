@@ -602,15 +602,16 @@ def test_the_read_only_surface_selects_metadata_and_counts_only(tmp_path, capsys
     # sqlite_master proves it without increasing the PRAGMA-only bound.
     # Migration 165 adds messages as a column representative, raising the
     # PRAGMA-only bound from 20 to 21.
-    assert tables and len(tables) <= 21
+    # Migration 169 adds chat_custom_credential_events as a column representative, raising the PRAGMA-only bound from 21 to 22
+    assert tables and len(tables) <= 22
     # When migration 139 is explicitly included for its row-count evidence,
-    # the detail scope gains exactly one table and remains bounded at 22.
+    # the detail scope gains exactly one table and remains bounded at 23.
     maintenance_tables = gate.detail_tables(
         inventory, up_to, schema["tables"],
         extra_names=("139_pc_helper_maintenance_jobs.sql",),
     )
     assert set(maintenance_tables) == set(tables) | {"pc_helper_maintenance_jobs"}
-    assert len(maintenance_tables) <= 22
+    assert len(maintenance_tables) <= 23
     columns, counts = gate.detail_rows(detail_payload(schema, tables), tables)
     assert set(counts) == set(tables)
     assert all(value == 7 for value in counts.values())

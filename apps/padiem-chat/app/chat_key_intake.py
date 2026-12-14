@@ -141,20 +141,35 @@ def mask_user_messages(messages: Any) -> tuple[KeyCandidate, ...]:
     return latest
 
 
-def key_registration_card(candidates: tuple[KeyCandidate, ...]) -> tuple[str, dict]:
-    """#9864 PR1 card: masked key, provider hint, self scope, undo path."""
+KEY_TIERS = ("free", "plus", "pro", "max")
+
+
+def key_registration_card(
+    candidates: tuple[KeyCandidate, ...], *, is_admin: bool = False,
+) -> tuple[str, dict]:
+    """#9864 card: masked key, provider hint, scope choices, undo path.
+
+    PR2: only a verified administrator is offered the shared/tier choices;
+    the server re-checks authority at registration either way.
+    """
     first = candidates[0]
     provider_line = (
         f"공급처 후보: {first.provider_display_name}"
         if first.provider_display_name
         else "공급처: 확인되지 않음 (등록할 때 확인합니다)"
     )
+    if is_admin:
+        scope_line = "쓰는 범위: 나만(BYOK) / 공용 / 등급별 중 고를 수 있습니다."
+        rank_line = "순위 위치: 공용·등급별은 해당 등급 순위의 맨 뒤 대체 후보로만 들어갑니다."
+    else:
+        scope_line = "쓰는 범위: 나만(BYOK)"
+        rank_line = "순위 위치: 공용·등급 순위에는 들어가지 않습니다."
     lines = [
         "키 등록 확인",
         f"가린 키: {first.masked}",
         provider_line,
-        "쓰는 범위: 나만(BYOK)",
-        "순위 위치: 공용·등급 순위에는 들어가지 않습니다.",
+        scope_line,
+        rank_line,
         "되돌리는 방법: 설정에서 이 키를 삭제하면 됩니다.",
         "아직 저장되지 않았습니다. 등록 버튼을 눌러야 저장됩니다.",
     ]
@@ -167,11 +182,13 @@ def key_registration_card(candidates: tuple[KeyCandidate, ...]) -> tuple[str, di
         "key_masked": first.masked,
         "provider_id": first.provider_id,
         "provider_display_name": first.provider_display_name,
-        "scope_options": ["self"],
+        "scope_options": ["self", "shared", "tier"] if is_admin else ["self"],
         "default_scope": "self",
-        "rank_position": "self_only",
+        "rank_position": "last_fallback" if is_admin else "self_only",
         "undo": "delete_in_settings",
     }
+    if is_admin:
+        payload["tier_options"] = list(KEY_TIERS)
     return "\n".join(lines), payload
 
 
@@ -187,7 +204,16 @@ async def chat_key_card_turn(request, messages, uid, conversation_id, project_id
     candidates = mask_user_messages(messages)
     if not candidates:
         return None
-    card_text, card_payload = key_registration_card(candidates)
+    is_admin = False
+    if uid is not None:
+        try:
+            from .platform_admin_authority import platform_authority_for
+
+            is_admin = await platform_authority_for(request).is_global_model_admin(
+                user_id=uid) is True
+        except Exception:
+            is_admin = False
+    card_text, card_payload = key_registration_card(candidates, is_admin=is_admin)
     latest_user = next(
         (m.get("content") for m in reversed(messages or ())
          if isinstance(m, dict) and m.get("role") == "user"), "",
