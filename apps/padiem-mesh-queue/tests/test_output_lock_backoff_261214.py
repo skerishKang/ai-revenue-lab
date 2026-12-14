@@ -4,7 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from padiem_ai_core import output_store
+import padiem_ai_core.output_store as output_store
 
 
 def test_lock_retry_deadline_and_backoff(monkeypatch):
