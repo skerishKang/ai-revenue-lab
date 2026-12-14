@@ -15,6 +15,17 @@
     return "/api/projects/" + encodeURIComponent(projectId) + "/files/tus";
   }
 
+  // #9911: the trash lane endpoints live here with the upload endpoint, so the
+  // project dialog module never builds file API URLs of its own.
+  function trashCollection(projectId) {
+    return "/api/projects/" + encodeURIComponent(projectId) + "/files/trash";
+  }
+
+  function trashFileActionUrl(projectId, fileId, permanent) {
+    return "/api/projects/" + encodeURIComponent(projectId) + "/files/" + encodeURIComponent(fileId)
+      + "/" + (permanent ? "permanent" : "restore");
+  }
+
   function failure(message) {
     var error = new Error(message);
     error.uiMessageSafe = true;
@@ -48,5 +59,11 @@
   window.PadiemProjectFileUpload = {
     upload: uploadProjectFile,
     limits: function (projectId) { return window.PadiemTusUpload.discover(collection(projectId)); },
+    listTrash: function (fetchFn, projectId) {
+      return fetchFn(trashCollection(projectId), { headers: { Accept: "application/json" }, cache: "no-store" });
+    },
+    actOnTrashFile: function (fetchFn, projectId, fileId, permanent) {
+      return fetchFn(trashFileActionUrl(projectId, fileId, permanent), { method: permanent ? "DELETE" : "POST" });
+    },
   };
 })();
