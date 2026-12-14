@@ -248,12 +248,7 @@
       const edit = node("button", "수정", "btn");
       edit.type = "button";
       edit.addEventListener("click", () => fillProviderForm(row));
-      const toggle = node("button", row.enabled ? "끄기" : "켜기", "btn");
-      toggle.type = "button";
-      toggle.addEventListener("click", () => setProviderEnabled(row, row.enabled === false, toggle));
-      const action = node("div", null, "ext-inline");
-      action.append(edit, toggle);
-      tr.append(cell(action));
+      tr.append(cell(edit));
       body.append(tr);
     }
   }
@@ -500,28 +495,6 @@
     },
     message: (error) => messageFor(error?.code || "unknown"),
   });
-
-  async function setProviderEnabled(row, enabled, button) {
-    const box = $("providerResult");
-    button.disabled = true;
-    try {
-      await api("/provider-apply", { provider: {
-        provider_id: row.provider_id,
-        display_name: row.display_name || row.provider_id,
-        base_origin: row.base_origin,
-        wire_format: row.wire_format || "chat_completions",
-        credential_source: row.credential_source,
-        credential_binding_name: row.credential_binding_name || "",
-        enabled,
-      } });
-      show(box, (row.display_name || row.provider_id) + (enabled ? " 켜짐" : " 꺼짐"));
-      await catalogChanged();
-    } catch (error) {
-      fail(box, error);
-    } finally {
-      button.disabled = false;
-    }
-  }
 
   async function saveProvider() {
     const box = $("providerResult");
