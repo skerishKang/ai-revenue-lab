@@ -181,6 +181,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
         "byok_counts": {"detect": 0, "register": 0},
         "byok_register_bodies": [],
         "byok_detect_result": None,
+        "key_scope_options": ["self"],
         "verify_bodies": [],
         "verify_fail": None,
     }
@@ -285,6 +286,7 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
                     "ok": True,
                     "credentials": credentials,
                     "providers": _provider_rows(),
+                    "key_scope_options": state["key_scope_options"],
                 })
                 return
             if request.method == "PUT":

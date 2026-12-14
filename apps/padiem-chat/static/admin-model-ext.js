@@ -65,6 +65,7 @@
     provider_format_unsupported: "지금은 /chat/completions 형식만 등록할 수 있습니다.",
     provider_register_unknown_field: "허용되지 않은 항목이 있습니다.",
     provider_enabled_invalid: "사용 여부 값을 확인해 주세요.",
+    provider_fallback_invalid: "대체 후보 정보를 확인해 주세요.",
     provider_headers_invalid: "추가 헤더를 확인해 주세요.",
     test_model_invalid: "시험 모델 이름을 확인해 주세요.",
     provider_save_failed: "키는 저장했지만 프로바이더를 저장하지 못했습니다. 다시 등록해 주세요.",
@@ -247,7 +248,12 @@
       const edit = node("button", "수정", "btn");
       edit.type = "button";
       edit.addEventListener("click", () => fillProviderForm(row));
-      tr.append(cell(edit));
+      const toggle = node("button", row.enabled ? "끄기" : "켜기", "btn");
+      toggle.type = "button";
+      toggle.addEventListener("click", () => setProviderEnabled(row, row.enabled === false, toggle));
+      const action = node("div", null, "ext-inline");
+      action.append(edit, toggle);
+      tr.append(cell(action));
       body.append(tr);
     }
   }
@@ -494,6 +500,28 @@
     },
     message: (error) => messageFor(error?.code || "unknown"),
   });
+
+  async function setProviderEnabled(row, enabled, button) {
+    const box = $("providerResult");
+    button.disabled = true;
+    try {
+      await api("/provider-apply", { provider: {
+        provider_id: row.provider_id,
+        display_name: row.display_name || row.provider_id,
+        base_origin: row.base_origin,
+        wire_format: row.wire_format || "chat_completions",
+        credential_source: row.credential_source,
+        credential_binding_name: row.credential_binding_name || "",
+        enabled,
+      } });
+      show(box, (row.display_name || row.provider_id) + (enabled ? " 켜짐" : " 꺼짐"));
+      await catalogChanged();
+    } catch (error) {
+      fail(box, error);
+    } finally {
+      button.disabled = false;
+    }
+  }
 
   async function saveProvider() {
     const box = $("providerResult");

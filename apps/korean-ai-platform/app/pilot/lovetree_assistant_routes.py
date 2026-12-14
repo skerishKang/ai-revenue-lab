@@ -136,7 +136,7 @@ async def _read_json(request: Request) -> Any:
             raise LovetreeRequestError("request too large", field="", reason="too_long")
     try:
         return json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise LovetreeRequestError(
             "request is not JSON", field="", reason="invalid_type") from None
 
@@ -169,6 +169,8 @@ async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]
     }
     if body.get("mode") == "ask":
         complete["next_action"] = answer.get("next_action")
+        if "profile_version" in answer:
+            complete["profile_version"] = answer["profile_version"]
     yield _sse("complete", complete)
 
 
@@ -214,11 +216,14 @@ async def lovetree_assistant(request: Request):
         body = validate_lovetree_input(parsed_body)
     except LovetreeRequestError as exc:
         if isinstance(parsed_body, dict) and parsed_body.get("mode") in {
-                "tree_tidy", "tree_review"}:
+                "tree_tidy", "tree_review", "ask"}:
             # Field name and fixed reason code only; submitted values stay out.
+            field = exc.field or ""
+            if parsed_body.get("mode") == "ask" and exc.reason in {"unknown_field", "private_field"}:
+                field = "redacted"
             logger.warning(
                 "lovetree_assistant_request_rejected mode=%s field=%s reason=%s",
-                parsed_body.get("mode"), exc.field or "", exc.reason or "")
+                parsed_body.get("mode"), field, exc.reason or "")
         if isinstance(parsed_body, dict) and parsed_body.get("mode") == "find":
             return JSONResponse(
                 {"ok": False, "error": "find_invalid_request"},
