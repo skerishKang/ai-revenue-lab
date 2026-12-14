@@ -210,6 +210,13 @@ def result_payload(dispatch, outcome) -> dict | None:
         "content_sha256": hashlib.sha256(submitted).hexdigest(),
         "content_bytes": len(submitted),
     }
+    if dispatch.kind == "read":
+        # #107: the read lane names whether its bytes were an image. The
+        # server refuses this key on every other kind, so it rides only here,
+        # and only when the outcome recorded a verdict.
+        image_flag = getattr(outcome, "content_is_image", None)
+        if isinstance(image_flag, bool):
+            payload["content_is_image"] = image_flag
     if encoding is not None:
         payload["output_encoding"] = encoding
     if lossy:
