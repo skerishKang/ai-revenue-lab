@@ -1,0 +1,50 @@
+name: B62 Chat main failure issue
+
+# A failed main push in B62 Padiem Chat CI opens one SHA-specific issue.
+# The trusted script is fetched from the default-branch revision that
+# GitHub gives this workflow_run execution; no checkout is required.
+on:
+  workflow_run:
+    workflows: ["B62 Padiem Chat CI"]
+    types: [completed]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: b62-chat-main-failure-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  report-failed-main-push:
+    name: Open or update the failed main-push issue
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the trusted alert script from the default branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          source="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/.github/scripts/chat_main_failure_issue.py"
+          if ! curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 --retry 2 --max-time 30 \
+            "${source}" -o "${RUNNER_TEMP}/chat_main_failure_issue.py"; then
+            echo 'CHAT_MAIN_FAILURE_ISSUE=SCRIPT_UNAVAILABLE' >&2
+            exit 1
+          fi
+
+      - name: Open an issue or comment on the existing one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHAT_FAILURE_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CHAT_FAILURE_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          python3 "${RUNNER_TEMP}/chat_main_failure_issue.py" \
+            --head-sha "${CHAT_FAILURE_HEAD_SHA}" \
+            --run-url "${CHAT_FAILURE_RUN_URL}"
