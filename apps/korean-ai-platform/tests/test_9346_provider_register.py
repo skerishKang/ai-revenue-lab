@@ -370,7 +370,7 @@ def test_fallback_registration_appends_model_last_and_keeps_existing_order(regis
         current = next(item for item in after_rows if item["id"] == model_id)
         assert current == row, f"existing row {model_id} must not change"
     appended = after_rows[-1]
-    assert appended["visible_tiers"] == ["pro", "max"]
+    assert "visible_tiers" not in appended
     assert appended["default_candidate"] is False
     assert appended["enabled"] is True
     assert KEY not in _audit_text(registry)

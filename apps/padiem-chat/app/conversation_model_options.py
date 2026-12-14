@@ -252,6 +252,13 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
             default_model = fallback
         if default_model not in active:
             raise OptionsUnavailable
+        if not verified_admin:
+            # Recovery-only rows can be dispatched by B14 after a failure,
+            # but must never enter member options, even via a Max allowlist.
+            active = {model_id: row for model_id, row in active.items()
+                      if row.get("fallback_only") is not True}
+            if default_model not in active:
+                raise OptionsUnavailable
         eligible = {default_model: active[default_model]}
         if verified_admin and grade == "admin":
             # At the administrator grade every registered model is selectable;

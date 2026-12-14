@@ -281,6 +281,7 @@ class B14FreeFirstQuoteModelResolver:
                     or not isinstance(pid, str) or _SAFE_ID.fullmatch(pid) is None
                     or not mid.startswith(pid + "/") or mid in seen
                     or type(excluded) is not bool
+                    or ("fallback_only" in row and type(row["fallback_only"]) is not bool)
                     or not isinstance(caps, list) or len(caps) > 32
                     or any(not isinstance(t, str) or _SAFE_ID.fullmatch(t) is None for t in caps)
                 ):
@@ -300,6 +301,7 @@ class B14FreeFirstQuoteModelResolver:
                     "b14_enabled": enabled, "owner_excluded": excluded,
                     "capabilities": sorted(set(caps)),
                     **registered_model_visibility(row),
+                    **({"fallback_only": row["fallback_only"]} if "fallback_only" in row else {}),
                     **({"conversation_policy": row["conversation_policy"]}
                        if "conversation_policy" in row else {}),
                 })

@@ -156,10 +156,10 @@ def turn_depth(
     on_selected_model = model_id == selected_model
     if turn.model_override and on_selected_model:
         from .model_registry_file import CONVERSATION_MODEL_SELECTION
-        from .tier_fallback import effective_tier_fallback
+        from .tier_fallback import selectable_tier_fallback
 
         visible = model.visible_tiers if model is not None else ()
-        eligible = turn.grade in visible if visible is not None else model_id in effective_tier_fallback().get(turn.grade, ())
+        eligible = turn.grade in visible if visible is not None else model_id in selectable_tier_fallback().get(turn.grade, ())
         if not eligible or not model_selection_enabled(CONVERSATION_MODEL_SELECTION, turn.grade):
             raise PilotError("conversation_options_changed", "모델 설정이 바뀌었어요. 다시 시도해 주세요.", 422)
     requested_length = turn.input_chars if on_selected_model else None

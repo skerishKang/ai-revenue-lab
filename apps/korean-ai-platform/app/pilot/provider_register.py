@@ -78,9 +78,8 @@ def _provider_row(provider_id: str, raw: dict) -> tuple[dict | None, Any]:
 def _clean_fallback(raw: Any) -> tuple[dict[str, Any] | None, Any]:
     """#9864 PR2: the optional last-fallback placement, validated up front.
 
-    ``tiers`` names the grades the new model is visible to; the model row
-    itself is written with ``default_candidate=False`` and appended after
-    every existing row, so no existing catalog order changes.
+    ``tiers`` names the grades receiving the fallback; the model remains
+    hidden from member selection and is not a default candidate.
     """
     refusal = _refuse("provider_fallback_invalid", "대체 후보 정보를 확인해 주세요.")
     if not isinstance(raw, dict) or set(raw) - {"tiers", "upstream_model", "display_name"}:
@@ -118,9 +117,26 @@ def _fallback_model_row(provider_id: str, saved: dict, fallback: dict) -> dict:
         "source": saved["base_origin"],
         "source_checked_at": ops._now().split("T")[0],
         "enabled": True,
-        "visible_tiers": list(fallback["tiers"]),
         "default_candidate": False,
     }
+
+
+def _fallback_existing(registry: dict, model_id: str) -> tuple[dict | None, Any]:
+    """Only an overlay-owned, recovery-only row can be registered again."""
+    if model_id in (registry.get("retired_models") or []):
+        return None, _refuse("model_is_retired", "퇴역한 모델 ID는 다시 등록할 수 없습니다.", status=409)
+    existing = next((row for row in registry["models"] if row["id"] == model_id), None)
+    if existing is None:
+        return None, None
+    registry_file = ops._registry()
+    base = registry_file._current_base_document()
+    overlay = registry_file.read_overlay()
+    overlay_row = next((row for row in overlay.get("models", []) if row.get("id") == model_id), None)
+    if (any(row["id"] == model_id for row in base["models"])
+            or overlay_row != existing
+            or "visible_tiers" in existing or existing.get("default_candidate") is not False):
+        return None, _refuse("model_already_registered", "등록된 모델은 목록에서 수정해 주세요.", status=409)
+    return existing, None
 
 
 def _audit_blocked(entry: dict[str, Any]) -> None:
@@ -136,6 +152,12 @@ def _store(provider_id: str, row: dict, value: str, test: dict, actor_id: str,
     with _register_lock:
         try:
             registry = ops._registry().read_registry()
+            existing = None
+            if fallback is not None:
+                model_id = f"{provider_id}/{fallback['upstream_model']}"
+                existing, refusal = _fallback_existing(registry, model_id)
+                if refusal is not None:
+                    return refusal
         except Exception:
             return ops._error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.",
                               status=503)
@@ -149,9 +171,26 @@ def _store(provider_id: str, row: dict, value: str, test: dict, actor_id: str,
         if fallback is not None:
             model_row = _fallback_model_row(provider_id, saved, fallback)
             model_id = model_row["id"]
-            update["models"] = [model_row]
+            if existing is None:
+                update["models"] = [model_row]
         with ops._write_lock:
             try:
+                if fallback is not None:
+                    current = ops._registry().read_registry()
+                    current_existing, refusal = _fallback_existing(current, model_id)
+                    if refusal is not None:
+                        code = ("model_is_retired" if model_id in (current.get("retired_models") or [])
+                                else "model_already_registered")
+                        _audit_blocked({"provider_id": provider_id, "slot": written["slot"],
+                                        "actor_id": actor_id, "reason": code})
+                        return ops._error(
+                            code, "키는 " + written["slot"] + " 칸에 저장했지만 모델은 등록하지 못했습니다.",
+                            status=409,
+                        )
+                    if current_existing is None:
+                        update["models"] = [model_row]
+                    else:
+                        update.pop("models", None)
                 audit = {
                     "action": "provider_register", "actor_id": actor_id, "result": "requested",
                     "provider_id": provider_id, "slot": written["slot"], "enabled": row["enabled"],
@@ -160,7 +199,12 @@ def _store(provider_id: str, row: dict, value: str, test: dict, actor_id: str,
                     audit.update(visible_tiers=list(fallback["tiers"]),
                                  default_candidate=False, model_id=model_id)
                 ops._append_audit(audit)
-                effective = ops._registry().write_overlay(update)
+                if fallback is None:
+                    effective = ops._registry().write_overlay(update)
+                else:
+                    effective = ops._registry().write_overlay(
+                        update, fallback_append={tier: [model_id] for tier in fallback["tiers"]},
+                    )
                 ops._install(effective)
             except Exception:
                 _audit_blocked({"provider_id": provider_id, "slot": written["slot"], "actor_id": actor_id,
@@ -232,8 +276,12 @@ async def provider_register(request: Request):
         return refusal
     if fallback is not None:
         model_id = f"{provider_id}/{fallback['upstream_model']}"
-        if model_id in (registry.get("retired_models") or []):
-            return _refuse("model_is_retired", "퇴역한 모델 ID는 다시 등록할 수 없습니다.", status=409)
+        try:
+            _existing, refusal = _fallback_existing(registry, model_id)
+        except Exception:
+            return ops._error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
+        if refusal is not None:
+            return refusal
 
     actor_id = ops._actor(payload)
     headers = {**row.get("extra_headers", {}), "Authorization": "Bearer " + value}
