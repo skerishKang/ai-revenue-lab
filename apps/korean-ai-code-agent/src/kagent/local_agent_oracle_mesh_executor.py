@@ -466,6 +466,11 @@ class OracleMeshExecutionOutcome:
     #: stream unchanged. None on lanes that never had separate streams.
     stream_stdout: bytes | None = field(default=None, repr=False)
     stream_stderr: bytes | None = field(default=None, repr=False)
+    #: #107: read lane only — True when the read bytes were an image (the body
+    #: is then the image envelope), False for a text read. None everywhere
+    #: else (commands, errors, legacy pending manifests): the server then
+    #: keeps its pre-flag heuristic for that result.
+    content_is_image: bool | None = field(default=None, repr=False)
 
 
 def _require_text(value: Any, name: str) -> str:
@@ -1477,7 +1482,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._trace_read(dispatch, "read_ok_text", started,
                              encoding=encoding, bytes=len(body))
             return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=body,
+                termination="exited", exit_code=0, body=body, content_is_image=False,
             )
         try:
             raw.decode("utf-8")
@@ -1506,9 +1511,11 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
                              bytes=len(raw), wire_bytes=len(wire_bytes))
             return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=envelope,
+                termination="exited", exit_code=0, body=envelope, content_is_image=True,
             )
-        return OracleMeshExecutionOutcome(termination="exited", exit_code=0, body=raw)
+        return OracleMeshExecutionOutcome(
+            termination="exited", exit_code=0, body=raw, content_is_image=False,
+        )
 
     def _read_in_one_roundtrip(
         self,

@@ -124,6 +124,8 @@ class PendingPersistenceMixin:
         }
         if outcome.helper_receipt is not None:
             meta["helper_receipt"] = outcome.helper_receipt
+        if outcome.content_is_image is not None:
+            meta["content_is_image"] = outcome.content_is_image
         encoded = json.dumps(meta).encode("utf-8")
         meta_path = os.path.join(directory, _PENDING_META_NAME)
         if self._pending_body_name_matches(meta_path, encoded):
@@ -382,9 +384,13 @@ class PendingPersistenceMixin:
             note = meta.get("note", "")
             if not isinstance(note, str):
                 raise ValueError("pending note is not text")
+            image_flag = meta.get("content_is_image")
+            if image_flag is not None and not isinstance(image_flag, bool):
+                raise ValueError("pending image flag is not a boolean")
             outcome = OracleMeshExecutionOutcome(
                 termination=termination, exit_code=exit_code, body=body,
                 note=note, helper_receipt=parse_user_helper_receipt(meta.get("helper_receipt")),
+                content_is_image=image_flag,
             )
         except (ValueError, OracleMeshChannelRefused, ContractError):
             stem = "corrupt-" + str(os.getpid())
