@@ -4,10 +4,9 @@ import io
 
 from PIL import Image
 
-import padiem_ai_core
 from _support.mcp_gateway_transport import gateway, post  # noqa: F401
 from app import oracle_mesh_engine_output as projection
-from padiem_ai_core import image_helpers
+import padiem_ai_core.image_helpers as image_helpers
 
 
 def track_shared_inspection(monkeypatch):
@@ -19,7 +18,6 @@ def track_shared_inspection(monkeypatch):
         return inspect_image(raw)
 
     monkeypatch.setattr(image_helpers, "inspect_image", tracked)
-    monkeypatch.setattr(padiem_ai_core, "inspect_image", tracked, raising=False)
     return seen
 
 
