@@ -17,7 +17,8 @@ QUEUE_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(QUEUE_ROOT))
 
 import schema
-from service import create_app
+from internal_store import INTERNAL_STORE_PATH, make_internal_handler
+from service import create_app, store_resolvers
 
 from app.d1_sqlite import SqliteD1, connect
 from app.history import D1HistoryStore
@@ -38,6 +39,26 @@ FUTURE = "2099-01-01T00:00:00Z"
 
 def _sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def legacy_queue_transport(system):
+    """Serve the pre-image wire contract through the real signed handler and store."""
+    class LegacyOwnerView:
+        async def get_oracle_mesh_dispatch_for_owner(self, **kwargs):
+            row = await system.queue.get_oracle_mesh_dispatch_for_owner(**kwargs)
+            if row is None:
+                return None
+            return {key: value for key, value in row.items() if key != "content_is_image"}
+
+    # Fix the old surface explicitly; HEAD after a commit is not an old queue.
+    resolvers = store_resolvers()
+    resolvers.pop("supports_oracle_mesh_image_receipts")
+    resolvers.pop("consume_oracle_mesh_image_receipt")
+    owner_view = LegacyOwnerView()
+    resolvers["get_oracle_mesh_dispatch_for_owner"] = lambda _state: owner_view
+    handler = make_internal_handler(state=system.queue_state, service_secret=QUEUE_PROOF, resolvers=resolvers)
+    app = Starlette(routes=[Route(INTERNAL_STORE_PATH, handler, methods=["POST"])])
+    return httpx.ASGITransport(app=app)
 
 
 @pytest.fixture(params=["queue", "direct"])
@@ -85,7 +106,7 @@ def result_stack(tmp_path, request):
                 authority, dispatch_db = history, chat_db
             yield SimpleNamespace(
                 chat=chat, chat_db=chat_db, queue=authority, db=dispatch_db,
-                history=history, bucket=bucket,
+                history=history, bucket=bucket, queue_state=queue.state,
             )
     return stack
 

@@ -35,6 +35,7 @@ from .mcp_gateway_session import (
 )
 from .mcp_connector_address import request_connector, response_deadline
 from .mcp_oauth_metadata import authorization_challenge
+from .oracle_mesh_engine_output import _pc_image_matches_mime
 from .same_origin_guard import expected_browser_origin
 from padiem_ai_core.pc_file_receipts import (
     FILE_RETRY_KEY_PATTERN, MCP_FILE_RECEIPT_TOOLS, valid_file_retry_key,
@@ -699,17 +700,18 @@ def _prepare_pc_image(outcome, name, limits):
             outcome["image_info"] = image_meta
             pc_image = None
         elif pc_image.get("type") == "image":
-            import base64
+            raw_image = b""
             try:
                 encoded = pc_image.get("data", "")
                 if (typed_image and limits.image_byte_cap is not None
                         and isinstance(encoded, str)
-                        and len(encoded) > 4 * ((limits.image_byte_cap + 2) // 3)):
+                        and len(encoded) > 4 * ((limits.image_byte_cap + 2) // 3)):  # tier-limit-keep: 1 bound allocation using the existing image byte cap
                     # Its decoded size must exceed the existing cap. Do not
                     # allocate the decoded member payload just to reject it.
                     image_size = limits.image_byte_cap + 1
                 else:
-                    image_size = len(base64.b64decode(encoded, validate=True))
+                    raw_image = base64.b64decode(encoded, validate=True)
+                    image_size = len(raw_image)
             except (ValueError, TypeError, binascii.Error):
                 # An invalid block is always refused, even for admin.
                 image_size = -1
@@ -721,17 +723,15 @@ def _prepare_pc_image(outcome, name, limits):
                 outcome["code"] = "pc_image_size_limit_exceeded"
                 outcome["image_info"] = {**image_meta, "result_bytes": image_size}
                 pc_image = None
+            elif typed_image and not _pc_image_matches_mime(raw_image, pc_image.get("mimeType")):
+                outcome.update(status="failed", code="pc_image_invalid")
+                pc_image = None
             else:
                 outcome["image_info"] = {
                     **image_meta, "result_bytes": image_size,
                     "resized": image_meta.get("resized"),
                 }
-    if typed_image and isinstance(pc_image, dict) and pc_image.get("type") == "image":
-        from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
 
-        if not valid_pc_read_image_block(pc_image):
-            outcome.update(status="failed", code="pc_image_invalid")
-            pc_image = None
     if typed_image:
         # Typed image content is never echoed as untrusted model text.
         if outcome.get("status") == "completed" and pc_image is not None:

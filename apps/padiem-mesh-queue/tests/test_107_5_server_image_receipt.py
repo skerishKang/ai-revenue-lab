@@ -150,10 +150,10 @@ def test_migration_upgrades_existing_queue_and_chat_rows(result_stack):
             for table in ("oracle_mesh_dispatch", "oracle_mesh_result_attempts"):
                 system.db.execute(f"ALTER TABLE {table} DROP COLUMN content_is_image")
             if system.db is not system.chat_db:
-                system.db.execute("DELETE FROM queue_schema_applied WHERE name=?", ("169_oracle_mesh_content_is_image.sql",))
+                system.db.execute("DELETE FROM queue_schema_applied WHERE name=?", ("170_oracle_mesh_content_is_image.sql",))
             else:
                 from pathlib import Path
-                migration = Path(__file__).resolve().parents[2] / "padiem-chat/migrations/169_oracle_mesh_content_is_image.sql"
+                migration = Path(__file__).resolve().parents[2] / "padiem-chat/migrations/170_oracle_mesh_content_is_image.sql"
                 system.db.executescript(migration.read_text(encoding="utf-8"))
         with result_stack() as system:
             assert _attempts(system)[0]["fingerprint"] == before

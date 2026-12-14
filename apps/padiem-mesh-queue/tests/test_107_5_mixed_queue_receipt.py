@@ -1,90 +1,22 @@
-"""Mixed revision Chat/queue receipt interoperability against the actual HEAD queue."""
+"""Mixed-version receipts through the signed queue handler."""
 import asyncio
-import contextlib
 import hashlib
-import io
 import json
 from pathlib import Path
-import subprocess
 import sys
-import tarfile
 
 import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
 from queue_result_attempt_support import (
-    OWNER, PROOF, QUEUE_PROOF, _attempts, _claim, _expire, _post, _sha, _wire, result_stack,
+    _attempts, _claim, _expire, _post, _sha, _wire, legacy_queue_transport, result_stack,
 )
-
-ROOT = Path(__file__).resolve().parents[3]
-
-# Separate interpreter: both queue and its imported Chat storage are the unmodified
-# HEAD tree, not a fake implementation of what the old queue might do.
-OLD_QUEUE = r'''
-import asyncio, contextlib, json, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-sys.path[:0] = [str(root / "apps/padiem-mesh-queue"), str(root / "apps/padiem-chat")]
-import httpx
-from app.d1_sqlite import connect
-from service import create_app
-with contextlib.redirect_stdout(sys.stderr):
-    app = create_app(connection=connect(sys.argv[2]), channel_secret=sys.argv[3],
-                     service_secret=sys.argv[4], output_directory=sys.argv[5], ownership_map=json.dumps([{
-                         "account_ref": "usr_" + "1" * 32, "device_id": "node//receipt-device",
-                         "node_ref": "node//receipt-device", "root_ref": "root", "path_relative": "fixture.txt",
-                         "file_path": "C:/fixture/fixture.txt", "command_exec": True}]))
-async def request(item):
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://queue.invalid") as client:
-        response = await client.post(item["path"], headers=item["headers"], content=item["body"].encode())
-        return {"status": response.status_code, "body": response.text}
-for line in sys.stdin:
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            result = asyncio.run(request(json.loads(line)))
-        print(json.dumps(result), flush=True)
-    except Exception as exc:
-        print(json.dumps({"exception": repr(exc)}), flush=True)
-'''
-
-
-@contextlib.contextmanager
-def old_queue(tmp_path, database):
-    snapshot = tmp_path / "head"
-    snapshot.mkdir()
-    archive = subprocess.check_output([
-        "git", "archive", "HEAD", "apps/padiem-chat/app", "apps/padiem-mesh-queue",
-    ], cwd=ROOT)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(snapshot, filter="data")
-    proc = subprocess.Popen(
-        [sys.executable, "-u", "-c", OLD_QUEUE, str(snapshot), str(database), PROOF, QUEUE_PROOF,
-         str(tmp_path / "old-outputs")],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, text=True, encoding="utf-8",
-    )
-    try:
-        class Transport(httpx.AsyncBaseTransport):
-            async def handle_async_request(self, request):
-                body = await request.aread()
-                proc.stdin.write(json.dumps({"path": request.url.path, "headers": dict(request.headers),
-                                             "body": body.decode()}) + "\n")
-                proc.stdin.flush()
-                line = proc.stdout.readline()
-                assert line, "HEAD queue process exited"
-                result = json.loads(line)
-                assert "exception" not in result, result
-                return httpx.Response(result["status"], content=result["body"].encode())
-        yield Transport()
-    finally:
-        proc.stdin.close()
-        proc.wait(timeout=10)
-
 
 @pytest.mark.parametrize("result_stack", ["queue"], indirect=True)
 @pytest.mark.parametrize("flag", [True, False])
 @pytest.mark.parametrize("historical", [False, True])
-def test_head_queue_refuses_without_pinning_then_new_queue_accepts_retry(result_stack, tmp_path, flag, historical):
+def test_legacy_queue_refuses_without_pinning_then_new_queue_accepts_retry(result_stack, flag, historical):
     async def scenario():
         with result_stack() as system:
             dispatch_id = await _claim(system, kind="read")
@@ -100,7 +32,7 @@ def test_head_queue_refuses_without_pinning_then_new_queue_accepts_retry(result_
             before_attempts = _attempts(system)
             proxy = system.chat.state.history_store
             factory = proxy._client._client_factory
-            with old_queue(tmp_path, tmp_path / "queue.db") as transport:
+            async with legacy_queue_transport(system) as transport:
                 proxy._client._client_factory = lambda **kw: httpx.AsyncClient(transport=transport, **kw)
                 preview = await proxy._client.call(
                     "consume_oracle_mesh_dispatch", dispatch_id=dispatch_id,
@@ -122,14 +54,14 @@ def test_head_queue_refuses_without_pinning_then_new_queue_accepts_retry(result_
 
 
 @pytest.mark.parametrize("result_stack", ["queue"], indirect=True)
-def test_head_queue_accepts_legacy_absent_flag_and_retry_after_upgrade(result_stack, tmp_path):
+def test_legacy_queue_accepts_absent_flag_and_retry_after_upgrade(result_stack):
     async def scenario():
         with result_stack() as system:
             dispatch_id = await _claim(system, kind="read")
             wire = _wire(dispatch_id, "legacy output")
             proxy = system.chat.state.history_store
             factory = proxy._client._client_factory
-            with old_queue(tmp_path, tmp_path / "queue.db") as transport:
+            async with legacy_queue_transport(system) as transport:
                 proxy._client._client_factory = lambda **kw: httpx.AsyncClient(transport=transport, **kw)
                 response = await _post(system, wire)
                 assert response.status_code == 200, response.json()
@@ -147,7 +79,7 @@ def test_head_queue_accepts_legacy_absent_flag_and_retry_after_upgrade(result_st
 
 @pytest.mark.parametrize("result_stack", ["queue"], indirect=True)
 @pytest.mark.parametrize("flag", [True, False])
-def test_downgrade_between_support_check_and_write_cannot_pin_old_backend(result_stack, tmp_path, flag):
+def test_downgrade_between_support_check_and_write_cannot_pin_old_backend(result_stack, flag):
     async def scenario():
         with result_stack() as system:
             dispatch_id = await _claim(system, kind="read")
@@ -155,7 +87,7 @@ def test_downgrade_between_support_check_and_write_cannot_pin_old_backend(result
             proxy = system.chat.state.history_store
             factory = proxy._client._client_factory
             seen = []
-            with old_queue(tmp_path, tmp_path / "queue.db") as old:
+            async with legacy_queue_transport(system) as old:
                 class Switch(httpx.AsyncBaseTransport):
                     async def handle_async_request(self, request):
                         method = json.loads((await request.aread()).decode())["method"]

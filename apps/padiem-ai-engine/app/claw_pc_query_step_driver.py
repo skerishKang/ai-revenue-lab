@@ -1231,30 +1231,12 @@ async def _project_pc_file_result(
             # caller supplied a misleading, non-image file suffix.
             raise ToolHandlerError("pc_files_output_too_large", "PC image read exceeds the single-read limit")
 
-        # The Worker cannot bundle Pillow. Chat has already inspected the pixels
-        # and the final MCP gateway independently inspects again; this boundary
-        # only checks the wire structure, base64 and format signature. A magic
-        # signature is not proof that the image decodes, so downstream inspection
-        # remains mandatory even when this check succeeds.
+        # Engine checks the block's wire shape only. Chat owns decoding,
+        # MIME/format interpretation, and image delivery limits.
         image = final.get("_pc_image")
-        if not isinstance(image, dict) or image.get("type") != "image":
-            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
-        mime, data = image.get("mimeType"), image.get("data")
-        if (not isinstance(mime, str) or mime not in {"image/png", "image/jpeg", "image/gif", "image/webp"}
-                or not isinstance(data, str) or not data
-                or (not admin_read and len(data) > 4 * ((PC_IMAGE_BYTE_CAP + 2) // 3))):
-            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
-        try:
-            raw = base64.b64decode(data, validate=True)
-        except (ValueError, TypeError):
-            raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered") from None
-        signature_ok = (
-            (mime == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
-            or (mime == "image/jpeg" and raw.startswith(b"\xff\xd8\xff"))
-            or (mime == "image/gif" and raw.startswith((b"GIF87a", b"GIF89a")))
-            or (mime == "image/webp" and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
-        )
-        if not signature_ok or (not admin_read and len(raw) > PC_IMAGE_BYTE_CAP):
+        if (not isinstance(image, dict) or image.get("type") != "image"
+                or not isinstance(image.get("mimeType"), str)
+                or not isinstance(image.get("data"), str)):
             raise ToolHandlerError("pc_image_typed_result_failed", "Image could not be delivered")
         # Keep only the known scalar metadata contract, never arbitrary text.
         safe_image = {key: image[key] for key in ("type", "mimeType", "data")}

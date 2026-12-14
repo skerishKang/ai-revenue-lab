@@ -33,7 +33,7 @@ LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
 EXPECTED_MIGRATION_COUNT = 168
-EXPECTED_LAST_MIGRATION = "169_oracle_mesh_content_is_image.sql"
+EXPECTED_LAST_MIGRATION = "170_oracle_mesh_content_is_image.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):

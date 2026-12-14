@@ -1,4 +1,4 @@
-"""Typed read results must fail closed at Engine and MCP boundaries."""
+"""Typed read wire checks in Engine and image inspection in Chat."""
 import base64
 import io
 import json
@@ -61,8 +61,7 @@ def test_typed_image_exceeding_existing_pixel_limit_never_reaches_legacy_decoder
     import struct
     import zlib
     from app import oracle_mesh_engine_output as projection
-    from padiem_ai_core.image_helpers import MAX_IMAGE_PIXELS
-    from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
+    from padiem_ai_core.image_helpers import ImageContractError, MAX_IMAGE_PIXELS, inspect_image
 
     data = bytearray(base64.b64decode(png()))
     struct.pack_into('>II', data, 16, MAX_IMAGE_PIXELS + 1, 1)
@@ -72,13 +71,14 @@ def test_typed_image_exceeding_existing_pixel_limit_never_reaches_legacy_decoder
                         lambda *args, **kwargs: pytest.fail('oversized image reached legacy decoder'))
     _, block = projection._typed_pc_image_projection('PADIEM_IMAGE_CONTENT:image/png:' + encoded)
     assert block == {'type': 'error', 'code': 'pc_image_invalid'}
-    assert not valid_pc_read_image_block({'type': 'image', 'mimeType': 'image/png', 'data': encoded})
+    with pytest.raises(ImageContractError) as error:
+        inspect_image(bytes(data))
+    assert error.value.code == 'image_pixels_exceeded'
 
 
 def test_typed_image_exceeding_existing_frame_limit_is_rejected(monkeypatch):
     from app import oracle_mesh_engine_output as projection
-    from padiem_ai_core.image_helpers import MAX_INSPECT_FRAMES
-    from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
+    from padiem_ai_core.image_helpers import ImageContractError, MAX_INSPECT_FRAMES, inspect_image
 
     frames = [Image.new('RGB', (1, 1), (i % 256, 0, 0)) for i in range(MAX_INSPECT_FRAMES + 1)]
     output = io.BytesIO()
@@ -91,20 +91,34 @@ def test_typed_image_exceeding_existing_frame_limit_is_rejected(monkeypatch):
                         lambda *args, **kwargs: pytest.fail('too many frames reached legacy decoder'))
     _, block = projection._typed_pc_image_projection('PADIEM_IMAGE_CONTENT:image/gif:' + encoded)
     assert block == {'type': 'error', 'code': 'pc_image_invalid'}
-    assert not valid_pc_read_image_block({'type': 'image', 'mimeType': 'image/gif', 'data': encoded})
+    with pytest.raises(ImageContractError) as error:
+        inspect_image(output.getvalue())
+    assert error.value.code == 'image_frame_count_exceeded'
 
 
 @pytest.mark.parametrize('data,mime', [('YWJj', 'image/png'), (png(), 'image/jpeg')])
 @pytest.mark.parametrize('stored', [False, True])
-def test_engine_rejects_bad_image_block_and_does_not_reflect_data(data, mime, stored):
+def test_chat_rejects_bad_image_block_passed_through_engine(gateway, data, mime, stored):
     final = {'output': 'private raw image output', 'content_bytes': 24, 'content_is_image': True,
              'termination': 'exited', 'exit_code': 0,
              '_pc_image': {'type': 'image', 'mimeType': mime, 'data': data}}
     if stored:
         final['output_ref'] = {'handle': 'a' * 64, 'size': 24, 'head': final['output'],
                                'tail': '', 'truncated': False}
-    result = engine(final)
-    assert result.get('error') == 'ToolHandlerError'
+    forwarded = engine(final)['result']
+    assert forwarded['content_is_image'] is True
+    assert forwarded['_pc_image'] == final['_pc_image']
+    assert final['output'] not in json.dumps(forwarded)
+
+    async def execute(*_args, **_kwargs):
+        return {'status': 'completed', 'answer': 'ok', 'output': forwarded}
+
+    gateway.app.state.mcp_gateway_executor = execute
+    response = post(gateway, 'tools/call', params={'name': 'pc_read', 'arguments': {'path': 'x.png'}})
+    result = response.json()['result']
+    assert result['isError'] is True
+    assert result['structuredContent']['code'] == 'pc_image_invalid'
+    assert not any(block['type'] == 'image' for block in result['content'])
     assert data not in json.dumps(result)
     assert final['output'] not in json.dumps(result)
 

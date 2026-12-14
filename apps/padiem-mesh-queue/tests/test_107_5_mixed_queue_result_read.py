@@ -1,4 +1,4 @@
-"""Characterize read receipts across an actual queue downgrade."""
+"""Characterize read receipts through the legacy queue wire contract."""
 import asyncio
 import hashlib
 import sys
@@ -9,15 +9,16 @@ import pytest
 from starlette.routing import Route
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_support"))
-from queue_result_attempt_support import CONV, NODE, OWNER, RUN, _claim, _post, _wire, result_stack
-from test_107_5_mixed_queue_receipt import old_queue
+from queue_result_attempt_support import (
+    CONV, NODE, OWNER, RUN, _claim, _post, _wire, legacy_queue_transport, result_stack,
+)
 from app import oracle_mesh_result_routes
 from app.oracle_mesh_engine_output import _engine_pc_result_body
 
 
 @pytest.mark.parametrize("result_stack", ["queue"], indirect=True)
 @pytest.mark.parametrize("flag,text", [(False, "PADIEM_IMAGE_CONTENT:image/png:AA=="), (True, "invalid-image-private-text")])
-def test_tagged_read_loses_flag_on_head_queue_then_recovers(result_stack, tmp_path, flag, text):
+def test_tagged_read_loses_flag_on_legacy_queue_then_recovers(result_stack, flag, text):
     async def scenario():
         with result_stack() as system:
             dispatch_id = await _claim(system, kind="read")
@@ -46,7 +47,7 @@ def test_tagged_read_loses_flag_on_head_queue_then_recovers(result_stack, tmp_pa
             else:
                 assert typed["image"] is None
                 assert typed["output"] == text
-            with old_queue(tmp_path, tmp_path / "queue.db") as transport:
+            async with legacy_queue_transport(system) as transport:
                 proxy._client._client_factory = lambda **kw: httpx.AsyncClient(transport=transport, **kw)
                 old_row = await proxy.get_oracle_mesh_dispatch_for_owner(user_id=OWNER, dispatch_id=dispatch_id)
                 assert "content_is_image" not in old_row
@@ -71,7 +72,7 @@ def test_tagged_read_loses_flag_on_head_queue_then_recovers(result_stack, tmp_pa
 
 
 @pytest.mark.parametrize("result_stack", ["queue"], indirect=True)
-def test_untagged_original_http_bytes_match_on_real_head_queue(result_stack, tmp_path, monkeypatch):
+def test_untagged_original_http_bytes_match_on_legacy_queue(result_stack, monkeypatch):
     async def scenario():
         with result_stack() as system:
             text = "legacy 그대로\nPADIEM_PC_IMAGE_V1:collision end"
@@ -88,7 +89,7 @@ def test_untagged_original_http_bytes_match_on_real_head_queue(result_stack, tmp
                 new = await client.get(f"/original/{dispatch_id}")
                 assert new.status_code == 200
                 assert new.content == text.encode("utf-8")
-                with old_queue(tmp_path, tmp_path / "queue.db") as transport:
+                async with legacy_queue_transport(system) as transport:
                     proxy._client._client_factory = lambda **kw: httpx.AsyncClient(transport=transport, **kw)
                     old = await client.get(f"/original/{dispatch_id}")
                     assert old.status_code == new.status_code

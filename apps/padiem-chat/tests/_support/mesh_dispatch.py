@@ -23,7 +23,7 @@ MIGRATIONS = (
     Path(__file__).resolve().parents[2] / "migrations" / "102_oracle_mesh_dispatch_user_mode.sql",
     Path(__file__).resolve().parents[2] / "migrations" / "112_oracle_mesh_dispatch_read_only.sql",
     Path(__file__).resolve().parents[2] / "migrations" / "144_oracle_mesh_result_attempts.sql",
-    Path(__file__).resolve().parents[2] / "migrations" / "169_oracle_mesh_content_is_image.sql",
+    Path(__file__).resolve().parents[2] / "migrations" / "170_oracle_mesh_content_is_image.sql",
 )
 
 OWNER = "usr_owner_4139"

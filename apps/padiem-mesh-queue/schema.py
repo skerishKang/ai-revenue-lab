@@ -121,7 +121,7 @@ QUEUE_MIGRATIONS = (
     # register reads back. Additive with a 'pc' default, so existing rows and
     # older databases keep serving PCs until the ledger applies it.
     "167_pc_device_link_kind.sql",
-    "169_oracle_mesh_content_is_image.sql",
+    "170_oracle_mesh_content_is_image.sql",
 )
 
 QUEUE_TABLES = (

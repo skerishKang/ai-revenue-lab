@@ -63,6 +63,8 @@ def test_real_engine_forwards_valid_typed_image_without_pillow(stored):
     assert result['result']['_pc_image'] == final['_pc_image']
     assert final['output'] not in json.dumps(result, ensure_ascii=False)
     assert result['result']['content_is_image'] is True
+    assert PNG not in result['result']['output']
+    assert PNG not in result['result']['content']
 
 
 @pytest.mark.parametrize('block_pillow', [False, True])
@@ -108,26 +110,52 @@ def test_stored_boolean_count_cannot_equal_integer_size():
 
 
 @pytest.mark.parametrize('data,mime', [('', 'image/png'), ('YWJj', 'image/png'),
-                                       (PNG, 'image/jpeg'), ('@@@', 'image/png')])
+                                       (PNG, 'image/jpeg'), ('@@@', 'image/png'),
+                                       (PNG, 'application/octet-stream')])
 @pytest.mark.parametrize('stored', [False, True])
-def test_invalid_wire_block_is_refused_without_pillow(data, mime, stored):
+def test_engine_leaves_typed_image_interpretation_to_chat_without_pillow(data, mime, stored):
     final = row(stored)
     final['_pc_image'] = {'type': 'image', 'mimeType': mime, 'data': data}
     result = project(final)
-    assert result.get('code') == 'pc_image_typed_result_failed'
+    assert 'error' not in result, result
+    assert result['result']['_pc_image'] == final['_pc_image']
+    assert result['result']['content_is_image'] is True
+    assert result['result']['output'] == result['result']['content'] == '이미지 파일을 읽었습니다.'
     assert final['output'] not in json.dumps(result, ensure_ascii=False)
 
 
 @pytest.mark.parametrize('stored', [False, True])
-def test_member_image_block_byte_cap_is_enforced_without_pillow(stored):
+def test_engine_leaves_member_image_byte_cap_to_chat_without_pillow(stored):
     from padiem_ai_core.pc_tool_limits import IMAGE_BYTE_CAP_MEMBER
 
     final = row(stored)
     final['_pc_image']['data'] = base64.b64encode(
         b'\x89PNG\r\n\x1a\n' + b'x' * IMAGE_BYTE_CAP_MEMBER).decode()
     result = project(final)
+    assert 'error' not in result, result
+    assert result['result']['_pc_image'] == final['_pc_image']
+    assert result['result']['content_is_image'] is True
+    assert final['_pc_image']['data'] not in result['result']['output']
+    assert final['_pc_image']['data'] not in result['result']['content']
+    assert final['output'] not in json.dumps(result, ensure_ascii=False)
+
+
+@pytest.mark.parametrize('stored', [False, True])
+@pytest.mark.parametrize('block', [None, {'type': 'text', 'mimeType': 'image/png', 'data': PNG},
+                                   {'type': 'image', 'mimeType': 'image/png'},
+                                   {'type': 'image', 'mimeType': None, 'data': PNG}],
+                         ids=['missing', 'wrong-type', 'missing-data', 'non-string-mime'])
+def test_typed_result_requires_an_image_block_with_string_fields_without_pillow(stored, block):
+    final = row(stored)
+    if block is None:
+        del final['_pc_image']
+    else:
+        final['_pc_image'] = block
+    result = project(final)
+    assert result.get('error') == 'ToolHandlerError'
     assert result.get('code') == 'pc_image_typed_result_failed'
     assert final['output'] not in json.dumps(result, ensure_ascii=False)
+    assert PNG not in json.dumps(result, ensure_ascii=False)
 
 
 @pytest.fixture(scope='module')
@@ -136,7 +164,6 @@ def large_valid_png():
     from random import Random
     from PIL import Image
     from padiem_ai_core.image_helpers import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
-    from padiem_ai_core.pc_read_image_validation import valid_pc_read_image_block
 
     width, height = 2500, 2400
     assert width * height < MAX_IMAGE_PIXELS
@@ -145,10 +172,12 @@ def large_valid_png():
     Image.frombytes('RGB', (width, height), pixels).save(output, format='PNG')
     raw = output.getvalue()
     assert len(raw) > MAX_IMAGE_BYTES
-    block = {'type': 'image', 'mimeType': 'image/png',
-             'data': base64.b64encode(raw).decode('ascii')}
-    assert valid_pc_read_image_block(block)
-    return block
+    with Image.open(BytesIO(raw)) as decoded:
+        assert decoded.format == 'PNG'
+        assert decoded.size == (width, height)
+        decoded.load()
+    return {'type': 'image', 'mimeType': 'image/png',
+            'data': base64.b64encode(raw).decode('ascii')}
 
 
 @pytest.mark.parametrize('stored', [False, True])
@@ -161,13 +190,17 @@ def test_admin_forwards_real_image_larger_than_legacy_byte_limit_without_pillow(
     image = result['result']['_pc_image']
     assert image == large_valid_png
     assert final['output'] not in result['result']['output']
+    assert image['data'] not in result['result']['output']
+    assert image['data'] not in result['result']['content']
 
 
-def test_member_rejects_real_image_larger_than_byte_limit_without_pillow(large_valid_png):
+def test_engine_forwards_real_image_above_legacy_limit_for_chat_to_check_without_pillow(large_valid_png):
     final = row(True)
     final['_pc_image'] = large_valid_png
     result = project(final)
-    assert result.get('code') == 'pc_image_typed_result_failed'
+    assert 'error' not in result, result
+    assert result['result']['_pc_image'] == large_valid_png
+    assert result['result']['content_is_image'] is True
     assert final['output'] not in json.dumps(result, ensure_ascii=False)
 
 

@@ -64,6 +64,38 @@ async def inspect_attempt(store, dispatch_id, nonce_digest, node_ref):
     return _tagged({**rows, "claim": "preview"}) if rows else None
 
 
+async def prepare_image_receipt(store, mode, result, inspect_result) -> bool:
+    """Check the typed receipt contract and return whether this is only a probe."""
+    if mode not in ("probe", "consume"):
+        raise HistoryError("invalid image receipt mode")
+    if mode == "consume" and (
+        not isinstance(result, dict)
+        or type(result.get("content_is_image")) is not bool
+        or inspect_result
+    ):
+        raise HistoryError("content_is_image must be a boolean")
+    # Check both schemas on the actual operation; the distinct queue RPC
+    # prevents an old queue from accepting a write after a successful probe.
+    await store._first("SELECT content_is_image FROM oracle_mesh_dispatch LIMIT 1")
+    await store._first("SELECT content_is_image FROM oracle_mesh_result_attempts LIMIT 1")
+    return mode == "probe"
+
+
+async def legacy_pin_matches(store, dispatch_id, content_sha256, content_bytes) -> bool:
+    """An untyped result can replay only an identical untyped pin."""
+    pinned = await store._first(
+        "SELECT result_sha256, result_bytes, content_is_image FROM oracle_mesh_dispatch "
+        "WHERE dispatch_id=?",
+        dispatch_id,
+    )
+    return (
+        pinned is not None
+        and pinned.get("result_sha256") == content_sha256
+        and pinned.get("result_bytes") == content_bytes
+        and pinned.get("content_is_image") is None
+    )
+
+
 async def receive_attempt(store, dispatch_id, nonce_digest, node_ref, result):
     """Bind one immutable observation; only the current claim can change the job."""
     digest = result["content_sha256"]
