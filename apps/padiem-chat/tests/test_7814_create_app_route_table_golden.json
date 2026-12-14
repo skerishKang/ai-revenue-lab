@@ -1180,6 +1180,31 @@
  },
  {
   "type": "Route",
+  "path": "/api/projects/{project_id}/files/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "project_files_collection"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/files/{file_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "project_file_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/files/{file_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "project_file_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/projects/{project_id}/files/{file_id}",
   "methods": [
    "DELETE",

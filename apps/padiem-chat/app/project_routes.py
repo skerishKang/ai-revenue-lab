@@ -150,7 +150,9 @@ async def project_detail(request: Request) -> JSONResponse:
             if file_store is None:
                 return _unavailable()
             files = await file_store.list_files(uid, project_id)
-            if files:
+            list_trashed = getattr(file_store, "list_trashed_files", None)
+            trashed_files = await list_trashed(uid, project_id) if callable(list_trashed) else []
+            if files or trashed_files:
                 return JSONResponse(
                     {"error": {"code": "project_has_files", "message": "프로젝트 파일을 먼저 삭제해 주세요."}},
                     status_code=409,
