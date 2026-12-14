@@ -67,7 +67,7 @@
       async function loadTrash(projectId, generation, auth) {
         const request = ++trashRequest;
         try {
-          const response = await deps.fetch(`/api/projects/${encodeURIComponent(projectId)}/files/trash`, { headers: { Accept: "application/json" }, cache: "no-store" });
+          const response = await window.PadiemProjectFileUpload.listTrash(deps.fetch, projectId);
           const data = await response.json().catch(() => null);
           if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
           if (!response.ok || !data || !Array.isArray(data.files)) throw deps.mappedUiError(deps.uiT("project-trash-failed"), data);
@@ -117,8 +117,7 @@
             const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-confirm-title"), message: deps.uiT("project-trash-confirm-message", { name: file.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
             if (!confirmed || !trashCurrent(projectId, generation, auth)) return;
           }
-          const suffix = permanent ? "permanent" : "restore";
-          const response = await deps.fetch(`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(file.id)}/${suffix}`, { method: permanent ? "DELETE" : "POST" });
+          const response = await window.PadiemProjectFileUpload.actOnTrashFile(deps.fetch, projectId, file.id, permanent);
           if (!response.ok) {
             if (!trashCurrent(projectId, generation, auth)) return;
             throw deps.mappedUiError(deps.uiT("project-trash-failed"), await response.json().catch(() => null));
@@ -504,9 +503,10 @@
           cancelLabel: deps.uiT("cancel"),
           confirmLabel: deps.uiT("delete"),
         });
-        if (!confirmed || !projectDialog.open || editingProjectId !== projectId || projectDialogGeneration !== dialogGeneration || deps.authState !== auth || !auth.authenticated) return;
+        if (!confirmed) return;
+        if (!projectDialog.open || editingProjectId !== projectId || projectDialogGeneration !== dialogGeneration || deps.authState !== auth || !auth.authenticated) return;
         try {
-          const response = await deps.fetch(`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
+          const response = await deps.fetch(`/api/projects/${encodeURIComponent(editingProjectId)}/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
           if (!response.ok) throw deps.mappedUiError(deps.uiT("project-file-delete-failed"), await response.json().catch(() => null));
           if (!projectDialog.open || editingProjectId !== projectId || projectDialogGeneration !== dialogGeneration || deps.authState !== auth) return;
           await loadProjectFilesForDialog(projectId);

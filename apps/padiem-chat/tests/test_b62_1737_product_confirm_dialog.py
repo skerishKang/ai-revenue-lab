@@ -29,7 +29,8 @@ def test_native_destructive_confirm_is_removed() -> None:
     assert "window.confirm(" not in outputs
     assert "window.confirm(" not in a11y
     confirm = "PadiemConfirmDialog.confirm({"
-    assert app.count(confirm) + module.count(confirm) + project.count(confirm) == 3
+    # #9911 휴지통 영구 삭제 확인 추가
+    assert app.count(confirm) + module.count(confirm) + project.count(confirm) == 4
     assert outputs.count("PadiemConfirmDialog.confirm({") == 1
 
 

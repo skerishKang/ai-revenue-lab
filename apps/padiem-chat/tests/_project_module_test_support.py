@@ -84,7 +84,11 @@ const window = sandbox;
 sandbox.PadiemSharedTooltip = { label() {} };
 sandbox.PadiemConfirmDialog = { confirm: async () => true };
 sandbox.padiemProjectDriveFolder = { reset() {}, loadStatus() {} };
-sandbox.PadiemProjectFileUpload = { upload: async () => ({ file: { id: "uploaded" } }) };
+sandbox.PadiemProjectFileUpload = {
+  upload: async () => ({ file: { id: "uploaded" } }),
+  listTrash: (fetchFn, projectId) => fetchFn(`/api/projects/${encodeURIComponent(projectId)}/files/trash`, { headers: { Accept: "application/json" }, cache: "no-store" }),
+  actOnTrashFile: (fetchFn, projectId, fileId, permanent) => fetchFn(`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/${permanent ? "permanent" : "restore"}`, { method: permanent ? "DELETE" : "POST" }),
+};
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(strictPath, "utf8"), sandbox, { filename: "_r5_strict_deps.js" });
 vm.runInContext(fs.readFileSync(modulePath, "utf8"), sandbox, { filename: "chat-project-module.js" });
