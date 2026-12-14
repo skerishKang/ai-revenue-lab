@@ -78,3 +78,36 @@ def test_pasted_key_card_cancel_then_register(browser, static_server) -> None:
         _assert_no_key_leak(page, FAKE_KEY)
     finally:
         context.close()
+
+
+def test_admin_card_offers_shared_and_tier_scopes(browser, static_server) -> None:
+    page, state, context = _open_harness(
+        browser, static_server, viewport={"width": 1440, "height": 900})
+    try:
+        state["key_scope_options"] = ["self", "shared", "tier"]
+
+        # 공용 선택: 등급 칸 없이 scope=shared 로 한 번만 나간다.
+        _paste_and_submit(page, f"이 키 등록해 줘 {FAKE_KEY}")
+        card = page.locator("#messageList .assistant-message").last
+        expect(card).to_contain_text(MASKED)
+        scope_select = card.locator("select").first
+        expect(scope_select).to_be_visible()
+        scope_select.select_option("shared")
+        card.get_by_role("button", name="등록").click()
+        expect(card).to_contain_text("등록됐습니다")
+        assert state["byok_register_bodies"] == [{"key": FAKE_KEY, "scope": "shared"}]
+
+        # 등급별 선택: 등급 칸이 열리고 고른 등급이 함께 나간다.
+        _paste_and_submit(page, f"이 키 등록해 줘 {FAKE_KEY}")
+        card = page.locator("#messageList .assistant-message").last
+        selects = card.locator("select")
+        selects.first.select_option("tier")
+        expect(selects.nth(1)).to_be_visible()
+        selects.nth(1).select_option("pro")
+        card.get_by_role("button", name="등록").click()
+        expect(card).to_contain_text("등록됐습니다")
+        assert state["byok_register_bodies"][-1] == {
+            "key": FAKE_KEY, "scope": "tier", "tier": "pro"}
+        _assert_no_key_leak(page, FAKE_KEY)
+    finally:
+        context.close()

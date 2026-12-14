@@ -131,7 +131,7 @@ _SENSITIVE_ERRORS = frozenset({
     "model_provider_name_invalid", "model_enabled_invalid", "model_context_window_invalid",
     "model_price_invalid", "model_provenance_invalid", "model_source_must_be_https",
     "provider_binding_must_be_empty", "provider_binding_not_a_governed_slot",
-    "provider_credential_source_invalid", "provider_enabled_invalid", "provider_format_unsupported",
+    "provider_credential_source_invalid", "provider_enabled_invalid", "provider_fallback_invalid", "provider_format_unsupported",
     "provider_headers_invalid", "provider_hosts_invalid", "provider_id_invalid", "provider_invalid",
     "provider_name_invalid", "provider_not_registered", "provider_origin_invalid",
     "provider_register_unknown_field", "provider_save_failed", "provider_unknown_field",
@@ -193,6 +193,22 @@ def _safe_result(path: str, raw: dict) -> dict:
             if result["test"]["status"] != "PASS":
                 raise _ScrubError("unverified provider")
             result.update(_safe_slot_write(raw))
+            fallback = raw.get("fallback")
+            if fallback is not None:
+                if (
+                    not isinstance(fallback, dict)
+                    or fallback.get("rank_position") != "last_fallback"
+                    or not isinstance(fallback.get("model_id"), str)
+                    or not isinstance(fallback.get("tiers"), list)
+                    or not fallback["tiers"]
+                    or any(not isinstance(tier, str) for tier in fallback["tiers"])
+                ):
+                    raise _ScrubError("invalid fallback placement")
+                result["fallback"] = {
+                    "tiers": list(fallback["tiers"]),
+                    "model_id": fallback["model_id"],
+                    "rank_position": "last_fallback",
+                }
         return result
     if path == AUDIT_PATH and isinstance(raw.get("entries"), list):
         return {**raw, "entries": [

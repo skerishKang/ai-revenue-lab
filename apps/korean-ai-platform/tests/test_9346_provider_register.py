@@ -345,6 +345,87 @@ def test_bad_input_is_refused_before_any_provider_call(register, secret_dir, bod
     assert _stored_slots(secret_dir) == []
 
 
+def test_fallback_registration_appends_model_last_and_keeps_existing_order(register, registry):
+    client, upstream, _installed = register
+    from app.pilot.model_registry_file import read_registry
+
+    before = [row["id"] for row in read_registry()["models"]]
+    before_row = {row["id"]: dict(row) for row in read_registry()["models"]}
+    response = post(client, REGISTER, _body(fallback={
+        "tiers": ["pro", "max"], "upstream_model": "m-a"}))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["registered"] is True
+    assert body["fallback"] == {
+        "tiers": ["pro", "max"], "model_id": "new-provider/m-a",
+        "rank_position": "last_fallback",
+    }
+    assert KEY not in response.text
+
+    after_rows = read_registry()["models"]
+    after = [row["id"] for row in after_rows]
+    assert after[:len(before)] == before, "existing catalog order must not change"
+    assert after[-1] == "new-provider/m-a", "the fallback model is appended last"
+    for model_id, row in before_row.items():
+        current = next(item for item in after_rows if item["id"] == model_id)
+        assert current == row, f"existing row {model_id} must not change"
+    appended = after_rows[-1]
+    assert appended["visible_tiers"] == ["pro", "max"]
+    assert appended["default_candidate"] is False
+    assert appended["enabled"] is True
+    assert KEY not in _audit_text(registry)
+    assert '"visible_tiers": ["pro", "max"]' in _audit_text(registry)
+
+
+def test_fallback_model_can_be_disabled_and_retired(register):
+    client, _upstream, _installed = register
+    from app.pilot.model_registry_file import read_registry
+
+    registered = post(client, REGISTER, _body(fallback={
+        "tiers": ["free"], "upstream_model": "m-a"})).json()
+    model_id = registered["fallback"]["model_id"]
+
+    toggled = post(client, PREFIX + ops.MODEL_APPLY_PATH,
+                   {"model_id": model_id, "enabled": False})
+    assert toggled.status_code == 200, toggled.text
+    row = next(r for r in read_registry()["models"] if r["id"] == model_id)
+    assert row["enabled"] is False
+
+    retired = post(client, PREFIX + ops.MODEL_RETIRE_PATH, {"model_id": model_id})
+    assert retired.status_code == 200, retired.text
+    assert model_id not in {r["id"] for r in read_registry()["models"]}
+
+
+@pytest.mark.parametrize("fallback", [
+    {"tiers": ["admin"], "upstream_model": "m-a"},
+    {"tiers": [], "upstream_model": "m-a"},
+    {"tiers": ["free", "free"], "upstream_model": "m-a"},
+    {"tiers": ["free"], "upstream_model": "bad model"},
+    {"tiers": ["free"], "upstream_model": "m-a", "rank": "first"},
+    {"upstream_model": "m-a"},
+])
+def test_fallback_bad_input_is_refused_before_any_provider_call(register, secret_dir, fallback):
+    client, upstream, _installed = register
+    response = post(client, REGISTER, _body(fallback=fallback))
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "provider_fallback_invalid"
+    assert upstream.requests == []
+    assert _stored_slots(secret_dir) == []
+
+
+def test_fallback_registration_with_a_refused_key_stores_no_model(register, secret_dir):
+    client, upstream, _installed = register
+    from app.pilot.model_registry_file import read_registry
+
+    upstream.status = 401
+    response = post(client, REGISTER, _body(fallback={
+        "tiers": ["free"], "upstream_model": "m-a"}))
+    assert response.status_code == 200, response.text
+    assert response.json()["registered"] is False
+    assert _stored_slots(secret_dir) == []
+    assert "new-provider/m-a" not in {r["id"] for r in read_registry()["models"]}
+
+
 def test_the_caller_proof_is_required(register):
     client, upstream, _ = register
     response = client.post(REGISTER, content=json.dumps(_body()).encode("utf-8"),
