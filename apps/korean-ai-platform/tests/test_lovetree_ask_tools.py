@@ -81,8 +81,8 @@ class FakeAnswer(str):
     """The rank client's answer shape: envelope text plus tool evidence."""
 
 
-def _answer(*, tool_calls=(), tools_supported=True):
-    answer = FakeAnswer(GOOD_JSON)
+def _answer(*, tool_calls=(), tools_supported=True, text=GOOD_JSON):
+    answer = FakeAnswer(text)
     answer.tool_calls = list(tool_calls)
     answer.tools_supported = tools_supported
     answer.rank = 1
@@ -97,8 +97,10 @@ class FakeToolModel:
         self.last_rank = 1
         self.last_attempts = []
 
-    async def complete(self, *, system, user, tools=None):
-        self.calls.append({"system": system, "user": user, "tools": tools})
+    async def complete(self, *, system, user, tools=None, tool_schemas=None):
+        self.calls.append({
+            "system": system, "user": user, "tools": tools,
+            "tool_schemas": tool_schemas})
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -366,3 +368,110 @@ def test_rank_client_falls_back_without_tools_when_rank_cannot_serve(monkeypatch
     assert "tools" not in captured[1]
     assert result.tools_supported is False
     assert result.tool_calls == []
+
+
+TOOL_SCHEMAS = {
+    "tree_tidy": {
+        "type": "object",
+        "properties": {"scope": {"type": "string", "enum": ["tree", "collected"]}},
+        "required": ["scope"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _call_only_stream(name, arguments):
+    return _stream([
+        StreamEvent(tool_call=StreamToolCall("call-1", name, arguments, 0)),
+        StreamEvent(done=True),
+    ])
+
+
+def test_rank_client_call_only_valid_succeeds_without_next_rank(monkeypatch):
+    _install_walk(monkeypatch, {"rank-one", "rank-two"})
+    captured = []
+
+    def fake_call(**kwargs):
+        captured.append(kwargs)
+        return _call_only_stream("tree_tidy", '{"scope": "tree"}')
+
+    client = FormalFreeLovetreeClient(
+        caller=fake_call, first_byte_seconds=1.0, attempt_seconds=5.0, budget_seconds=10.0)
+    result = asyncio.run(client.complete(
+        system="s", user=json.dumps({"mode": "ask"}),
+        tools=_wrapped_tools(), tool_schemas=TOOL_SCHEMAS))
+    assert str(result) == ""
+    assert result.rank == 1
+    assert len(captured) == 1
+    assert result.tool_calls[0]["name"] == "tree_tidy"
+    assert result.tools_supported is True
+
+
+def test_rank_client_call_only_invalid_falls_to_next_rank(monkeypatch):
+    _install_walk(monkeypatch, {"rank-one", "rank-two"})
+    captured = []
+
+    def fake_call(**kwargs):
+        captured.append(kwargs)
+        if kwargs["model_id"] == "rank-one":
+            return _call_only_stream("tree_tidy", '{"scope": "elsewhere"}')
+        return _stream([StreamEvent(delta_content=GOOD_JSON), StreamEvent(done=True)])
+
+    client = FormalFreeLovetreeClient(
+        caller=fake_call, first_byte_seconds=1.0, attempt_seconds=5.0, budget_seconds=10.0)
+    result = asyncio.run(client.complete(
+        system="s", user=json.dumps({"mode": "ask"}),
+        tools=_wrapped_tools(), tool_schemas=TOOL_SCHEMAS))
+    assert [call["model_id"] for call in captured] == ["rank-one", "rank-two"]
+    assert result.rank == 2
+    assert result.tool_calls == []
+    assert result.tools_supported is True
+
+
+def test_rank_client_call_only_without_tools_still_empty(monkeypatch):
+    _install_walk(monkeypatch, {"rank-one", "rank-two"})
+    captured = []
+
+    def fake_call(**kwargs):
+        captured.append(kwargs)
+        if kwargs["model_id"] == "rank-one":
+            return _call_only_stream("tree_tidy", '{"scope": "tree"}')
+        return _stream([StreamEvent(delta_content=GOOD_JSON), StreamEvent(done=True)])
+
+    client = FormalFreeLovetreeClient(
+        caller=fake_call, first_byte_seconds=1.0, attempt_seconds=5.0, budget_seconds=10.0)
+    result = asyncio.run(client.complete(
+        system="s", user=json.dumps({"mode": "ask"})))
+    assert [call["model_id"] for call in captured] == ["rank-one", "rank-two"]
+    assert "tools" not in captured[0]
+    assert result.rank == 2
+
+
+# --- call-only success at the facade ---
+
+def test_ask_call_only_valid_succeeds_with_empty_text(monkeypatch):
+    fake = FakeToolModel(_answer(
+        text="", tool_calls=[_call("tree_tidy", {"scope": "tree"})]))
+    client = make_client(monkeypatch, fake)
+    body = client.post(
+        f"{PATH}?format=json", json=ask_request(tools=copy.deepcopy(TOOLS)), headers=AUTH).json()
+    assert body["status"] == "ok"
+    assert body["text"] == ""
+    assert body["tool_call"] == {"name": "tree_tidy", "arguments": {"scope": "tree"}}
+    assert body["tools_supported"] is True
+    res = client.post(PATH, json=ask_request(tools=copy.deepcopy(TOOLS)), headers=AUTH)
+    events = _events(res.text)
+    assert [name for name, _payload in events] == ["complete"]
+    assert events[0][1]["tool_call"] == {"name": "tree_tidy", "arguments": {"scope": "tree"}}
+    assert events[0][1]["tools_supported"] is True
+
+
+def test_ask_call_only_invalid_stays_unavailable_at_facade(monkeypatch):
+    fake = FakeToolModel(_answer(
+        text="", tool_calls=[_call("tree_tidy", {"scope": "elsewhere"})]))
+    client = make_client(monkeypatch, fake)
+    body = client.post(
+        f"{PATH}?format=json", json=ask_request(tools=copy.deepcopy(TOOLS)), headers=AUTH).json()
+    assert body["status"] == "unavailable"
+    assert body["tool_call"] is None
+    assert body["tools_supported"] is False

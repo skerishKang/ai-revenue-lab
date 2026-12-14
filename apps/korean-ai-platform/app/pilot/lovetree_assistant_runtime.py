@@ -29,6 +29,7 @@ from .lovetree_assistant import (
     LovetreeModelUnavailable,
     RankedAssistantText,
     extract_first_json_object,
+    select_ask_tool_call,
 )
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
@@ -361,7 +362,8 @@ class FormalFreeLovetreeClient:
         self.attempt_seconds = attempt_seconds if attempt_seconds is not None else LOVETREE_ATTEMPT_SECONDS
         self.budget_seconds = budget_seconds if budget_seconds is not None else LOVETREE_BUDGET_SECONDS
 
-    async def complete(self, *, system: str, user: str, tools: Any = None) -> str:
+    async def complete(self, *, system: str, user: str, tools: Any = None,
+                       tool_schemas: Any = None) -> str:
         attempts: list[dict[str, Any]] = []
         telemetry: dict[str, Any] = {}
         active: dict[str, Any] = {}
@@ -369,7 +371,7 @@ class FormalFreeLovetreeClient:
         self.last_attempts = []
         deadline = time.perf_counter() + self.budget_seconds
         work = asyncio.create_task(self._complete_within(
-            system, user, deadline, attempts, telemetry, active, tools))
+            system, user, deadline, attempts, telemetry, active, tools, tool_schemas))
         try:
             # Unlike wait_for, asyncio.wait returns at the hard boundary even if
             # third-party preparation/cleanup mishandles cancellation. cleanup
@@ -389,7 +391,12 @@ class FormalFreeLovetreeClient:
 
     async def _complete_within(self, system: str, user: str, walk_deadline: float,
                                attempts: list[dict[str, Any]], telemetry: dict[str, Any],
-                               active: dict[str, Any], tools: Any = None) -> str:
+                               active: dict[str, Any], tools: Any = None,
+                               tool_schemas: Any = None) -> str:
+        schema_tools = [
+            {"name": name, "parameters": parameters}
+            for name, parameters in tool_schemas.items()
+        ] if isinstance(tool_schemas, dict) else []
         telemetry.update(_request_telemetry(system, user))
         if self.caller is not None:
             call = self.caller
@@ -487,7 +494,17 @@ class FormalFreeLovetreeClient:
                 completion_tokens = meta.get("completion_tokens")
                 candidate = extract_first_json_object(text)
                 if candidate is None:
-                    outcome = "bad_json" if text.strip() else "empty"
+                    if (
+                        not text.strip()
+                        and tools_supported is True
+                        and select_ask_tool_call(
+                            meta.get("tool_calls"), schema_tools) is not None
+                    ):
+                        # A schema-valid proposal with no body text is still
+                        # an answer; the walk stops at this rank.
+                        outcome = "success"
+                    else:
+                        outcome = "bad_json" if text.strip() else "empty"
                 else:
                     try:
                         parsed = json.loads(candidate)

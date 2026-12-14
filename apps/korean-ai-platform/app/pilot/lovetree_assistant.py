@@ -2164,7 +2164,9 @@ class LovetreeAssistantModel:
             if mode == "ask" and request.get("tools"):
                 text = await complete(
                     system=system, user=user,
-                    tools=_wrapped_ask_tools(request["tools"]))
+                    tools=_wrapped_ask_tools(request["tools"]),
+                    tool_schemas={
+                        tool["name"]: tool["parameters"] for tool in request["tools"]})
             else:
                 text = await complete(system=system, user=user)
         finally:
@@ -2174,6 +2176,20 @@ class LovetreeAssistantModel:
             elif rank_source is not None:
                 self.last_rank = getattr(rank_source, "last_rank", None)
                 self.last_attempts = list(getattr(rank_source, "last_attempts", []))
+        if mode == "ask" and request.get("tools") and not str(text).strip():
+            call_only = select_ask_tool_call(
+                getattr(text, "tool_calls", None), request["tools"])
+            if call_only is not None and getattr(text, "tools_supported", None) is True:
+                # A schema-valid proposal with no body text is still an
+                # answer: empty text, the validated call, supported.
+                answer = {
+                    "text": "", "status": "ok", "proposals": {},
+                    "next_action": None, "tool_call": call_only,
+                    "tools_supported": True,
+                }
+                answer["_rank"] = self.last_rank
+                answer["_attempts"] = [dict(row) for row in self.last_attempts]
+                return answer
         candidate = extract_first_json_object(text)
         if candidate is None:
             logger.warning(
