@@ -148,7 +148,8 @@ def _scout_response_format(platform_provider_id: Any) -> dict[str, str] | None:
 def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str,
                             platform_provider_id: str, messages: list[dict[str, Any]],
                             max_tokens: int, transport: Any = None,
-                            conversation_depth: WireDepth | None = None) -> dict[str, Any]:
+                            conversation_depth: WireDepth | None = None,
+                            tools: Any = None) -> dict[str, Any]:
     """Streaming-call arguments shared by the free-rank JSON lanes.
 
     Both lanes ask for a short bounded JSON reply and never ask for deep
@@ -166,7 +167,8 @@ def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str
     lovetree JSON lanes' shallow effort for #9935); it then travels
     unchanged, and a rejecting endpoint still gets the platform lane's
     one retry without the field. Scout passes none and keeps the
-    empty depth above.
+    empty depth above. A caller may likewise pass ``tools`` (the ask
+    lane's declared proposals); scout never does.
     """
     kwargs: dict[str, Any] = {
         "model_id": model_id,
@@ -180,6 +182,8 @@ def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str
     response_format = _scout_response_format(platform_provider_id)
     if response_format is not None:
         kwargs["response_format"] = response_format
+    if tools:
+        kwargs["tools"] = tools
     if transport is not None:
         kwargs["transport"] = transport
     return kwargs

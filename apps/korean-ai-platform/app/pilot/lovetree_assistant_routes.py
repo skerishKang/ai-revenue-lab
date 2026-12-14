@@ -169,6 +169,9 @@ async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]
     }
     if body.get("mode") == "ask":
         complete["next_action"] = answer.get("next_action")
+        if "tool_call" in answer:
+            complete["tool_call"] = answer["tool_call"]
+            complete["tools_supported"] = answer["tools_supported"]
         if "profile_version" in answer:
             complete["profile_version"] = answer["profile_version"]
     yield _sse("complete", complete)

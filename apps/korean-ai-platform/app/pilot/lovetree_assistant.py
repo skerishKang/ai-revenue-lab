@@ -820,6 +820,69 @@ def _validate_import_input(value: dict[str, Any], locale: Any, tier: str) -> dic
     return result
 
 
+def _function_tool_declaration(entry: dict[str, Any]) -> dict[str, Any]:
+    """One flat ask declaration ({name, description, parameters}) in wire shape."""
+    function: dict[str, Any] = {}
+    if "name" in entry:
+        function["name"] = entry["name"]
+    if "description" in entry:
+        function["description"] = entry["description"]
+    if "parameters" in entry:
+        function["parameters"] = entry["parameters"]
+    return {"type": "function", "function": function}
+
+
+def _validate_ask_tools(raw: Any) -> list[dict[str, Any]]:
+    """Ask harness step 2: declarations in, shared tool-channel rules applied.
+
+    The caller sends flat {name, description, parameters} rows; each row is
+    wrapped into function shape and validated by ``tool_channel`` (the same
+    count, name, duplicate and parameter rules the gateway applies), so a
+    malformed declaration is refused here with a LovetreeRequestError and
+    never reaches a rank. An absent or empty declaration list stays absent.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise LovetreeRequestError(
+            "ask tools is invalid", field="tools", reason="invalid_type")
+    from .tool_channel import MAX_TOOL_DEFINITIONS
+
+    if len(raw) > MAX_TOOL_DEFINITIONS:
+        raise LovetreeRequestError(
+            "ask tools is invalid", field="tools", reason="too_many")
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) - {"name", "description", "parameters"}:
+            raise LovetreeRequestError(
+                "ask tools is invalid", field="tools", reason="invalid_value")
+    from .tool_channel import InvalidToolDeclaration, validate_tools
+
+    try:
+        validate_tools([_function_tool_declaration(entry) for entry in raw])
+    except InvalidToolDeclaration:
+        raise LovetreeRequestError(
+            "ask tools is invalid", field="tools", reason="invalid_value") from None
+    normalized: list[dict[str, Any]] = []
+    for entry in raw:
+        row: dict[str, Any] = {"name": entry["name"]}
+        description = entry.get("description")
+        if isinstance(description, str) and description.strip():
+            row["description"] = description.strip()
+        parameters = entry.get("parameters")
+        row["parameters"] = (
+            parameters if isinstance(parameters, dict)
+            else {"type": "object", "properties": {}})
+        normalized.append(row)
+    return normalized
+
+
+def _wrapped_ask_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The validated function-shaped declarations handed to the rank client."""
+    from .tool_channel import validate_tools
+
+    return validate_tools([_function_tool_declaration(entry) for entry in tools])
+
+
 def _validate_ask_input(value: dict[str, Any], locale: Any, tier: str) -> dict[str, Any]:
     """Lovetree #2538: one free question about the item on the current screen."""
     user_hash = _validated_user_hash(value)
@@ -867,6 +930,10 @@ def _validate_ask_input(value: dict[str, Any], locale: Any, tier: str) -> dict[s
     if normalized_item is not None:
         result["item"] = normalized_item
     result.update(question=question, history=normalized_history, user_hash=user_hash)
+    if "tools" in value:
+        tools = _validate_ask_tools(value["tools"])
+        if tools:
+            result["tools"] = tools
     if "screen_context" in value or "profile" in value:
         from .lovetree_assistant_screen import LOVETREE_ASSIST_PROFILE, validate_screen_context
 
@@ -902,7 +969,7 @@ def validate_lovetree_input(value: Any) -> dict[str, Any]:
         required_fields = ("mode", "capture", "messages", "user_hash")
     _checked_object(
         value, required=required_fields,
-        optional=(("locale", USER_TIER_FIELD, "item", "screen_context", "profile")
+        optional=(("locale", USER_TIER_FIELD, "item", "screen_context", "profile", "tools")
                   if mode_hint == "ask" else ("locale", USER_TIER_FIELD)), path="",
         message="lovetree_assistant request fields are invalid")
     locale = value.get("locale")
@@ -1196,6 +1263,11 @@ def render_ask_prompt(request: dict[str, Any]) -> tuple[str, str]:
             "보이는 제목과 태그만 근거로 답하고, 일부만 보이면 그 사실을 밝히세요. "
             "제안은 실행이나 저장이 아닙니다. 범위가 모아둔 순간이면 scope는 collected입니다."
         )
+    if request.get("tools"):
+        instruction += (
+            " 선언된 도구 중 하나를 제안할 때는 그 도구를 호출하고 JSON 답도 그대로 반환하세요. "
+            "호출하지 않을 때는 JSON 답만 반환하세요."
+        )
     locale = request.get("locale")
     if locale in _LOCALE_LANGUAGE_NAMES:
         instruction += f" text는 {_LOCALE_LANGUAGE_NAMES[locale]}로 작성하세요."
@@ -1230,6 +1302,141 @@ def validate_ask_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, An
         action = None
     return {"text": text, "status": "ok" if completed else "partial", "proposals": {},
             "next_action": action}
+
+
+_ASK_SCHEMA_VALUE_KEYS = frozenset({
+    "type", "properties", "required", "additionalProperties", "minimum", "maximum",
+    "minLength", "maxLength", "pattern", "enum", "items", "minItems", "maxItems",
+    "uniqueItems",
+})
+_ASK_SCHEMA_META_KEYS = frozenset({"description", "title", "default", "examples"})
+
+
+def _schema_type_matches(expected: str, value: Any) -> bool:
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "null":
+        return value is None
+    return False
+
+
+def _check_bounded_value(schema: Any, value: Any) -> None:
+    """Raise ValueError unless ``value`` fits the bounded schema subset.
+
+    Mirrors the Core tool-runtime subset: an unsupported schema keyword or a
+    malformed schema fails closed here, so an argument the checker cannot
+    honour is dropped rather than relayed unchecked.
+    """
+    if not isinstance(schema, dict):
+        raise ValueError("schema must be an object")
+    if set(schema) - _ASK_SCHEMA_VALUE_KEYS - _ASK_SCHEMA_META_KEYS:
+        raise ValueError("unsupported schema keyword")
+    expected = schema.get("type")
+    if expected is not None and not _schema_type_matches(str(expected), value):
+        raise ValueError("wrong type")
+    if "enum" in schema:
+        enum = schema["enum"]
+        if not isinstance(enum, list) or value not in enum:
+            raise ValueError("outside the allowed values")
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        if not isinstance(properties, dict):
+            raise ValueError("properties must be an object")
+        required = schema.get("required", ())
+        if not isinstance(required, list) or any(not isinstance(key, str) for key in required):
+            raise ValueError("required must be names")
+        for key in required:
+            if key not in value:
+                raise ValueError("missing a required property")
+        if schema.get("additionalProperties", True) is False:
+            if set(value) - set(properties):
+                raise ValueError("contains an unsupported property")
+        for key, child in properties.items():
+            if key in value:
+                _check_bounded_value(child, value[key])
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            raise ValueError("too short")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            raise ValueError("too long")
+        pattern = schema.get("pattern")
+        if pattern is not None and (
+                not isinstance(pattern, str) or re.search(pattern, value) is None):
+            raise ValueError("pattern mismatch")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ValueError("below the minimum")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ValueError("above the maximum")
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            raise ValueError("too few items")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            raise ValueError("too many items")
+        if schema.get("uniqueItems") is True:
+            encoded = [json.dumps(item, sort_keys=True) for item in value]
+            if len(encoded) != len(set(encoded)):
+                raise ValueError("duplicate items")
+        item_schema = schema.get("items")
+        if item_schema is not None:
+            for item in value:
+                _check_bounded_value(item_schema, item)
+
+
+def _arguments_match_schema(schema: Any, arguments: Any) -> bool:
+    try:
+        _check_bounded_value(schema, arguments)
+    except Exception:
+        return False
+    return True
+
+
+def select_ask_tool_call(calls: Any, tools: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one validated proposal a rank may surface, else None.
+
+    Exactly one call, naming a declared tool, whose parsed arguments fit
+    that tool's declared parameters. Anything else (no call, several calls,
+    an undeclared name, unparsable or schema-breaking arguments) is no
+    proposal at all; the answer text still goes out on its own.
+    """
+    if not isinstance(calls, list) or len(calls) != 1:
+        return None
+    call = calls[0]
+    if not isinstance(call, dict):
+        return None
+    declared = {tool["name"]: tool["parameters"] for tool in tools}
+    name = call.get("name")
+    if name not in declared:
+        return None
+    raw_arguments = call.get("arguments")
+    if isinstance(raw_arguments, str):
+        from .tool_channel import MAX_TOOL_ARGUMENT_CHARS
+
+        if len(raw_arguments) > MAX_TOOL_ARGUMENT_CHARS:
+            return None
+        try:
+            arguments = json.loads(raw_arguments)
+        except (json.JSONDecodeError, TypeError):
+            return None
+    elif isinstance(raw_arguments, dict):
+        arguments = raw_arguments
+    else:
+        return None
+    if not isinstance(arguments, dict):
+        return None
+    if not _arguments_match_schema(declared[name], arguments):
+        return None
+    return {"name": name, "arguments": arguments}
 
 
 def tidy_prompt_context(request: dict[str, Any]) -> dict[str, Any]:
@@ -1852,10 +2059,15 @@ def validate_import_model_answer(raw: Any, request: dict[str, Any]) -> dict[str,
 class RankedAssistantText(str):
     """A JSON string carrying request-local rank evidence to the model facade."""
 
-    def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]]):
+    def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]],
+                tool_calls: Any = (), tools_supported: bool | None = None):
         instance = super().__new__(cls, value)
         instance.rank = rank
         instance.attempts = [dict(row) for row in attempts]
+        instance.tool_calls = [
+            dict(call) for call in tool_calls if isinstance(call, dict)
+        ] if isinstance(tool_calls, list) else []
+        instance.tools_supported = tools_supported
         return instance
 
 
@@ -1949,7 +2161,14 @@ class LovetreeAssistantModel:
             validator = validate_model_answer
         text = None
         try:
-            text = await complete(system=system, user=user)
+            if mode == "ask" and request.get("tools"):
+                text = await complete(
+                    system=system, user=user,
+                    tools=_wrapped_ask_tools(request["tools"]),
+                    tool_schemas={
+                        tool["name"]: tool["parameters"] for tool in request["tools"]})
+            else:
+                text = await complete(system=system, user=user)
         finally:
             if hasattr(text, "attempts"):
                 self.last_rank = getattr(text, "rank", None)
@@ -1957,6 +2176,20 @@ class LovetreeAssistantModel:
             elif rank_source is not None:
                 self.last_rank = getattr(rank_source, "last_rank", None)
                 self.last_attempts = list(getattr(rank_source, "last_attempts", []))
+        if mode == "ask" and request.get("tools") and not str(text).strip():
+            call_only = select_ask_tool_call(
+                getattr(text, "tool_calls", None), request["tools"])
+            if call_only is not None and getattr(text, "tools_supported", None) is True:
+                # A schema-valid proposal with no body text is still an
+                # answer: empty text, the validated call, supported.
+                answer = {
+                    "text": "", "status": "ok", "proposals": {},
+                    "next_action": None, "tool_call": call_only,
+                    "tools_supported": True,
+                }
+                answer["_rank"] = self.last_rank
+                answer["_attempts"] = [dict(row) for row in self.last_attempts]
+                return answer
         candidate = extract_first_json_object(text)
         if candidate is None:
             logger.warning(
@@ -1969,6 +2202,10 @@ class LovetreeAssistantModel:
                 "lovetree_assistant_unavailable mode=%s reason=bad_json", mode)
             return unavailable()
         answer = validator(raw, request)
+        if mode == "ask" and request.get("tools"):
+            answer["tool_call"] = select_ask_tool_call(
+                getattr(text, "tool_calls", None), request["tools"])
+            answer["tools_supported"] = getattr(text, "tools_supported", None) is True
         if answer.get("status") == "unavailable":
             logger.warning(
                 "lovetree_assistant_unavailable mode=%s reason=bad_shape", mode)
@@ -2089,6 +2326,9 @@ class LovetreeAssistantService:
                 }
                 if mode == "ask":
                     result["next_action"] = answer.get("next_action")
+                    if "tools" in request:
+                        result["tool_call"] = answer.get("tool_call")
+                        result["tools_supported"] = answer.get("tools_supported") is True
                     if "profile" in request:
                         from .lovetree_assistant_screen import LOVETREE_ASSIST_PROFILE_VERSION
 

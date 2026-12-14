@@ -29,6 +29,7 @@ from .lovetree_assistant import (
     LovetreeModelUnavailable,
     RankedAssistantText,
     extract_first_json_object,
+    select_ask_tool_call,
 )
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
@@ -361,14 +362,16 @@ class FormalFreeLovetreeClient:
         self.attempt_seconds = attempt_seconds if attempt_seconds is not None else LOVETREE_ATTEMPT_SECONDS
         self.budget_seconds = budget_seconds if budget_seconds is not None else LOVETREE_BUDGET_SECONDS
 
-    async def complete(self, *, system: str, user: str) -> str:
+    async def complete(self, *, system: str, user: str, tools: Any = None,
+                       tool_schemas: Any = None) -> str:
         attempts: list[dict[str, Any]] = []
         telemetry: dict[str, Any] = {}
         active: dict[str, Any] = {}
         self.last_rank = None
         self.last_attempts = []
         deadline = time.perf_counter() + self.budget_seconds
-        work = asyncio.create_task(self._complete_within(system, user, deadline, attempts, telemetry, active))
+        work = asyncio.create_task(self._complete_within(
+            system, user, deadline, attempts, telemetry, active, tools, tool_schemas))
         try:
             # Unlike wait_for, asyncio.wait returns at the hard boundary even if
             # third-party preparation/cleanup mishandles cancellation. cleanup
@@ -388,7 +391,12 @@ class FormalFreeLovetreeClient:
 
     async def _complete_within(self, system: str, user: str, walk_deadline: float,
                                attempts: list[dict[str, Any]], telemetry: dict[str, Any],
-                               active: dict[str, Any]) -> str:
+                               active: dict[str, Any], tools: Any = None,
+                               tool_schemas: Any = None) -> str:
+        schema_tools = [
+            {"name": name, "parameters": parameters}
+            for name, parameters in tool_schemas.items()
+        ] if isinstance(tool_schemas, dict) else []
         telemetry.update(_request_telemetry(system, user))
         if self.caller is not None:
             call = self.caller
@@ -463,6 +471,8 @@ class FormalFreeLovetreeClient:
             depth = self._json_reasoning_depth(
                 mode_label, model_key, rank_provider,
             )
+            rank_tools, tools_supported = self._rank_tool_send(
+                tools, model_key, rank_provider)
             reasoning_label = depth.effort or "none"
             active.update(rank=rank, mode=mode_label, started=attempt_started,
                           first_content=False, reasoning_effort=reasoning_label)
@@ -478,13 +488,23 @@ class FormalFreeLovetreeClient:
             try:
                 text, first_token, meta = await self._stream_rank(
                     call, current, primary, messages, attempt_started, walk_deadline, active,
-                    conversation_depth=depth,
+                    conversation_depth=depth, tools=rank_tools,
                 )
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
                 candidate = extract_first_json_object(text)
                 if candidate is None:
-                    outcome = "bad_json" if text.strip() else "empty"
+                    if (
+                        not text.strip()
+                        and tools_supported is True
+                        and select_ask_tool_call(
+                            meta.get("tool_calls"), schema_tools) is not None
+                    ):
+                        # A schema-valid proposal with no body text is still
+                        # an answer; the walk stops at this rank.
+                        outcome = "success"
+                    else:
+                        outcome = "bad_json" if text.strip() else "empty"
                 else:
                     try:
                         parsed = json.loads(candidate)
@@ -570,7 +590,10 @@ class FormalFreeLovetreeClient:
             active.clear()
             if outcome == "success":
                 self.last_rank = rank
-                return RankedAssistantText(text, rank=rank, attempts=attempts)
+                return RankedAssistantText(
+                    text, rank=rank, attempts=attempts,
+                    tool_calls=meta.get("tool_calls") or [],
+                    tools_supported=tools_supported)
         if empty_fallback is not None:
             # Every rank answered with the empty envelope; return that
             # answer as before instead of collapsing to unavailable.
@@ -579,6 +602,26 @@ class FormalFreeLovetreeClient:
             return RankedAssistantText(
                 fallback_text, rank=fallback_rank, attempts=attempts)
         raise LovetreeModelUnavailable()
+
+    @staticmethod
+    def _rank_tool_send(tools: Any, model_id: str,
+                        platform_provider_id: str) -> tuple[Any, bool | None]:
+        """Declared tools go only to a rank whose wire can serve them.
+
+        Returns ``(tools_to_send, supported)``: an unsupported rank is
+        called exactly as today, without tools, and reports False; no
+        declaration at all reports None so callers stay unchanged.
+        """
+        if not tools:
+            return None, None
+        from .errors import PilotError
+        from .tool_channel import require_stream_tool_wire
+
+        try:
+            require_stream_tool_wire(model_id, platform_provider_id)
+        except PilotError:
+            return None, False
+        return list(tools), True
 
     def _json_reasoning_depth(self, mode_label: str, model_id: str,
                               platform_provider_id: str) -> WireDepth:
@@ -600,15 +643,18 @@ class FormalFreeLovetreeClient:
 
     async def _stream_rank(self, call, current, primary, messages,
                            attempt_started: float, walk_deadline: float, active: dict[str, Any],
-                           conversation_depth: WireDepth | None = None):
+                           conversation_depth: WireDepth | None = None,
+                           tools: Any = None):
         """Collect one rank's streamed text with a first-token bound.
 
         Returns ``(text, first_token_ms, meta)`` where meta carries the
         last finish_reason and completion_tokens seen (shape evidence
-        only). Raises ``_RankTimeout`` when no content arrives inside
-        the bound, ``_NoDoneMarker`` when the stream ends without a done
-        event, and lets provider errors propagate as ``error`` at the
-        caller. The stream is closed on every exit path.
+        only) and any tool calls the rank emitted (name and arguments
+        text only; execution stays with the caller). Raises
+        ``_RankTimeout`` when no content arrives inside the bound,
+        ``_NoDoneMarker`` when the stream ends without a done event, and
+        lets provider errors propagate as ``error`` at the caller. The
+        stream is closed on every exit path.
         """
         provider_id = current.get("platform_provider_id") or primary.platform_provider_id
         stream = call(**free_rank_stream_kwargs(
@@ -620,8 +666,10 @@ class FormalFreeLovetreeClient:
             max_tokens=self.max_output_tokens,
             transport=self.transport,
             conversation_depth=conversation_depth,
+            tools=tools,
         ))
         parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
         first_token_at: int | None = None
         saw_done = False
         finish_reason: Any = None
@@ -658,6 +706,15 @@ class FormalFreeLovetreeClient:
                         first_token_at = int((time.perf_counter() - attempt_started) * 1000)
                         active["first_content"] = True
                     parts.append(delta)
+                emitted_call = getattr(event, "tool_call", None)
+                if emitted_call is not None:
+                    tool_calls.append({
+                        "name": emitted_call.name,
+                        "arguments": emitted_call.arguments,
+                    })
+                    if first_token_at is None:
+                        first_token_at = int((time.perf_counter() - attempt_started) * 1000)
+                        active["first_content"] = True
                 if getattr(event, "done", False):
                     saw_done = True
                     break
@@ -685,6 +742,7 @@ class FormalFreeLovetreeClient:
         return "".join(parts).strip(), first_token_at, {
             "finish_reason": finish_reason,
             "completion_tokens": completion_tokens,
+            "tool_calls": tool_calls,
         }
 
 
