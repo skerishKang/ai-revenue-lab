@@ -11,6 +11,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 ACTIONS = frozenset({"register", "delete", "verify"})
+# #9911 keys: the two trash steps keep that vocabulary. Migration 175 adds a
+# nullable ``trash_action`` column instead of rebuilding the table to widen the
+# ``action`` CHECK, so ``restore`` is recorded as register + 'restore' and
+# ``purge`` as delete + 'purge'. Every reader of ``action`` sees the same three
+# values it did before #9911.
+TRASH_ACTIONS = {"restore": "register", "purge": "delete"}
 RESULTS = frozenset({"success", "failure"})
 # #9864 PR2: scope/tier are closed vocabularies, never free text or key material.
 SCOPES = frozenset({"self", "shared", "tier"})
@@ -33,10 +39,14 @@ async def record_credential_event(
 
     A database that has not taken migration 169 (no scope/tier columns yet)
     falls back to the pre-169 insert shape: the event is still recorded,
-    only the two new columns stay empty.
+    only the two new columns stay empty. Migration 175's ``trash_action``
+    column degrades the same way, so a pre-175 database still records the
+    parent action of a restore or purge.
     """
     if db is None or not user_id or not provider_id:
         return False
+    trash_action = action if action in TRASH_ACTIONS else None
+    action = TRASH_ACTIONS.get(action, action)
     if action not in ACTIONS or result not in RESULTS:
         raise ValueError("unsupported BYOK credential audit vocabulary")
     if scope is not None and scope not in SCOPES:
@@ -50,6 +60,24 @@ async def record_credential_event(
         .isoformat()
         .replace("+00:00", "Z")
     )
+    try:
+        await db.prepare(
+            "INSERT INTO chat_custom_credential_events "
+            "(user_id,provider_id,action,result,created_at,scope,tier,trash_action) "
+            "VALUES(?,?,?,?,?,?,?,?)"
+        ).bind(
+            user_id,
+            provider_id,
+            action,
+            result,
+            created_at,
+            scope,
+            tier,
+            trash_action,
+        ).run()
+        return True
+    except Exception:
+        pass
     try:
         await db.prepare(
             "INSERT INTO chat_custom_credential_events "
