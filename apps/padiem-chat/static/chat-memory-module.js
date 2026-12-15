@@ -325,6 +325,35 @@
             throw deps.mappedUiError(deps.approvedMemoryErrorMessage(data, response), data);
           }
           await fetchApprovedMemoryList();
+          if (data.trashed === true && clawApprovedError) {
+            // #9911: offer undo right after a trash move.
+            setApprovedMemoryStatus(deps.clawT("claw-memory-trashed"), "info");
+            const undo = document.createElement("button");
+            undo.type = "button";
+            undo.textContent = deps.clawT("claw-memory-undo");
+            undo.addEventListener("click", async () => {
+              if (approvedMemoryInFlight) return;
+              approvedMemoryInFlight = true;
+              try {
+                const restored = await fetch(`/api/claw/memory/${encodeURIComponent(memoryId)}/restore`, {
+                  method: "POST",
+                  headers: { "Accept": "application/json" },
+                  cache: "no-store",
+                });
+                const restoredData = await restored.json().catch(() => null);
+                if (!restored.ok || !restoredData || restoredData.ok !== true) {
+                  throw deps.mappedUiError(deps.approvedMemoryErrorMessage(restoredData, restored), restoredData);
+                }
+                setApprovedMemoryStatus("", "");
+                await fetchApprovedMemoryList();
+              } catch (error) {
+                setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
+              } finally {
+                approvedMemoryInFlight = false;
+              }
+            });
+            clawApprovedError.appendChild(undo);
+          }
         } catch (error) {
           setApprovedMemoryStatus(deps.safeLocalUiMessage(error, deps.clawT("claw-memory-error-generic")), "error", error?.code);
         } finally {

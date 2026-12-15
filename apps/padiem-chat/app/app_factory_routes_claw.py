@@ -55,8 +55,10 @@ from .claw_memory_routes import (
     claw_memory_detail,
     claw_memory_delete,
     claw_memory_list,
+    claw_memory_permanent_delete,
     claw_memory_preferences,
     claw_memory_reject,
+    claw_memory_restore,
     claw_memory_update,
 )
 
@@ -145,6 +147,8 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/memory/{memory_id}", claw_memory_detail, methods=["GET"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_update, methods=["PATCH"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_delete, methods=["DELETE"]),
+        Route("/api/claw/memory/{memory_id}/restore", claw_memory_restore, methods=["POST"]),
+        Route("/api/claw/memory/{memory_id}/permanent", claw_memory_permanent_delete, methods=["DELETE"]),
         Route("/api/claw/skills/proposals", skill_propose, methods=["POST"]),
         Route("/api/claw/skills/proposals", skill_edit_proposal, methods=["PATCH"]),
         Route("/api/claw/skills/approve", skill_approve, methods=["POST"]),
