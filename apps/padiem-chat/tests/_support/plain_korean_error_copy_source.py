@@ -21,6 +21,11 @@ def memory_js() -> str:
     return claw_static.sheet("chat-memory-module.js")
 
 
+def memory_render_js() -> str:
+    # #9911: card/detail rendering moved out of chat-memory-module.js.
+    return claw_static.sheet("chat-memory-render-module.js")
+
+
 def run_history_js() -> str:
     return claw_static.sheet("chat-run-history-module.js")
 
