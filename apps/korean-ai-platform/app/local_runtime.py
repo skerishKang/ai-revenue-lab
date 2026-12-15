@@ -59,6 +59,7 @@ SERVICE_PROOF_BINDING = "PADIEM_B14_SERVICE_PROOF_SECRET"
 OBSERVABILITY_BINDING = "PADIEM_GRAFANA_OTLP_TOKEN"
 SENSENOVA_BINDING = "PADIEM_SENSENOVA_API_KEY"
 SCOUT_CLIENT_KEY_BINDING = "PADIEM_LOVETREE_SCOUT_CLIENT_KEY"
+GENERIC_TASK_CLIENT_KEY_BINDING = "PADIEM_GENERIC_TASK_CLIENT_KEY"
 
 # Cloudflare binding identifier shape. Anything else is not a binding name and
 # must not be turned into a credential handle by attribute probing.
@@ -183,6 +184,7 @@ def credential_binding_names() -> tuple[str, ...]:
         OBSERVABILITY_BINDING,
         SENSENOVA_BINDING,
         SCOUT_CLIENT_KEY_BINDING,
+        GENERIC_TASK_CLIENT_KEY_BINDING,
     })
     return tuple(sorted(names))
 

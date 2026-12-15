@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 
 from app.factory import create_app
 from app.local_runtime import (
+    GENERIC_TASK_CLIENT_KEY_BINDING,
     LEDGER_PATH_ENV,
     SECRET_DIR_ENV,
     SECURITY_HEADERS,
@@ -450,6 +451,25 @@ def test_credential_names_come_from_the_catalog_and_stay_inside_worker_scope() -
     # bridge, so it must not appear in that bridge's scope.
     assert GRAFANA_BINDING not in collected
     assert GRAFANA_BINDING in names
+
+
+def test_generic_task_client_key_is_a_host_binding(monkeypatch) -> None:
+    """#9938: the host runtime must collect the generic window's app key.
+
+    Without the name in credential_binding_names(), per-request collection
+    never builds its handle and the route resolves an empty secret (503)
+    even when the host env carries the key.
+    """
+    from app.pilot.generic_task_routes import GENERIC_TASK_APP_KEY_HEADER
+    from app.pilot.generic_task_runtime import GENERIC_CLIENT_KEY_ENV
+
+    assert GENERIC_TASK_CLIENT_KEY_BINDING == GENERIC_CLIENT_KEY_ENV
+    assert GENERIC_TASK_CLIENT_KEY_BINDING in set(credential_binding_names())
+    monkeypatch.setenv(GENERIC_CLIENT_KEY_ENV, "host-generic-key-for-test")
+    env = build_local_env()
+    handle = getattr(env, GENERIC_TASK_CLIENT_KEY_BINDING)
+    assert callable(getattr(handle, "get", None))
+    assert GENERIC_TASK_APP_KEY_HEADER == "x-padiem-app-key"
 
 
 # ---------------------------------------------------------------------------
