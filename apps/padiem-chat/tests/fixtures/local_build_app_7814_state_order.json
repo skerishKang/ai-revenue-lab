@@ -1532,6 +1532,18 @@
     ]
    ],
    [
+    "/api/chat/custom/credential/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/chat/custom/credential/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/chat/custom/credential/test",
     [
      "GET",
@@ -4310,6 +4322,18 @@
    ],
    [
     "/api/chat/custom/credential",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/chat/custom/credential/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/chat/custom/credential/permanent",
     [
      "DELETE"
     ]
