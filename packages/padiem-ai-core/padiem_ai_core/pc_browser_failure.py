@@ -14,6 +14,8 @@ import re
 #: The PC could not run the browser child. The console command that starts the
 #: child names these itself when the child gives no answer of its own.
 BROWSER_RUNTIME_CODES = frozenset({
+    # The console could not join the Windows Job that contains the browser child.
+    "browser_job_unavailable",
     # No Python for the account the PC console runs as.
     "browser_runtime_missing",
     # Python was found, but the browser child module cannot be imported.
@@ -42,6 +44,7 @@ _STAGES = {
 }
 
 _CODE_ANSWERS = {
+    "browser_job_unavailable": "PC에서 브라우저 작업을 안전하게 종료할 수 있는 실행 환경을 준비하지 못해 시작하지 않았습니다.",
     "browser_runtime_missing": "이 PC에는 브라우저 작업을 실행할 Python이 없어 브라우저 도구가 준비되지 않았습니다.",
     "browser_child_missing": "이 PC에는 브라우저 작업 구성요소가 설치되어 있지 않아 브라우저 도구가 준비되지 않았습니다.",
     "browser_child_no_answer": "PC의 브라우저 작업 구성요소가 답을 내지 못하고 끝났습니다.",
