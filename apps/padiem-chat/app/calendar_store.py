@@ -15,7 +15,8 @@ Behavior:
 
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from typing import Any, Protocol, runtime_checkable
 
 from .calendar_contracts import (
@@ -101,6 +102,16 @@ class CalendarStore(Protocol):
     async def delete_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> None: ...
     async def update_appointment(self, apt: CalendarAppointment) -> CalendarAppointment: ...
     async def delete_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> None: ...
+    async def set_work_log_completed(
+        self, workspace_id: str, owner_id: str, log_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarWorkLog | None: ...
+    async def set_appointment_completed(
+        self, workspace_id: str, owner_id: str, appointment_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarAppointment | None: ...
+    async def find_work_log_owner(self, workspace_id: str, log_id: str) -> str | None: ...
+    async def find_appointment_owner(self, workspace_id: str, appointment_id: str) -> str | None: ...
 
 
 class InMemoryCalendarStore:
@@ -251,6 +262,42 @@ class InMemoryCalendarStore:
             raise WorkspaceStorageError("appointment not found")
         del self._appointments[workspace_id][appointment_id]
 
+    async def set_work_log_completed(
+        self, workspace_id: str, owner_id: str, log_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarWorkLog | None:
+        existing = await self.get_work_log(workspace_id, log_id, owner_id=owner_id)
+        if existing is None:
+            return None
+        updated = replace(existing, completed_at=completed_at, updated_at=now)
+        self._work_logs[workspace_id][log_id] = updated
+        return updated
+
+    async def set_appointment_completed(
+        self, workspace_id: str, owner_id: str, appointment_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarAppointment | None:
+        existing = await self.get_appointment(
+            workspace_id, appointment_id, owner_id=owner_id
+        )
+        if existing is None:
+            return None
+        updated = replace(existing, completed_at=completed_at, updated_at=now)
+        self._appointments[workspace_id][appointment_id] = updated
+        return updated
+
+    async def find_work_log_owner(self, workspace_id: str, log_id: str) -> str | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("log_id", log_id)
+        found = self._work_logs.get(workspace_id, {}).get(log_id)
+        return found.owner_id if found is not None else None
+
+    async def find_appointment_owner(self, workspace_id: str, appointment_id: str) -> str | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("appointment_id", appointment_id)
+        found = self._appointments.get(workspace_id, {}).get(appointment_id)
+        return found.owner_id if found is not None else None
+
 
 class D1CalendarStore:
     """Durable, workspace-scoped D1 implementation of CalendarStore for native
@@ -328,6 +375,7 @@ class D1CalendarStore:
                 content=str(row["content"]) if row.get("content") is not None else None,
                 created_at=parse_aware_datetime(row["created_at"], "created_at"),
                 updated_at=parse_aware_datetime(row["updated_at"], "updated_at"),
+                completed_at=parse_aware_datetime(row["completed_at"], "completed_at") if row.get("completed_at") else None,
             )
         except Exception as exc:
             raise WorkspaceStorageError(f"invalid calendar work log row: {exc}") from exc
@@ -349,6 +397,7 @@ class D1CalendarStore:
                 reminder_minutes=int(rem) if rem is not None else None,
                 created_at=parse_aware_datetime(row["created_at"], "created_at"),
                 updated_at=parse_aware_datetime(row["updated_at"], "updated_at"),
+                completed_at=parse_aware_datetime(row["completed_at"], "completed_at") if row.get("completed_at") else None,
             )
         except Exception as exc:
             raise WorkspaceStorageError(f"invalid calendar appointment row: {exc}") from exc
@@ -359,8 +408,8 @@ class D1CalendarStore:
         _safe_identifier("owner_id", log.owner_id)
         await self._run(
             "INSERT INTO padiem_calendar_work_log "
-            "(id, workspace_id, owner_id, date, title, content, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, workspace_id, owner_id, date, title, content, created_at, updated_at, completed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             log.log_id,
             log.workspace_id,
             log.owner_id,
@@ -369,6 +418,7 @@ class D1CalendarStore:
             log.content,
             log.created_at.isoformat(),
             log.updated_at.isoformat(),
+            log.completed_at.isoformat() if log.completed_at else None,
         )
         return log
 
@@ -381,7 +431,7 @@ class D1CalendarStore:
         # #2952: the owner predicate is part of the read, not a post-filter, so a
         # tenant-mate's row is never even loaded into this request.
         row = await self._first(
-            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at "
+            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, completed_at "
             "FROM padiem_calendar_work_log "
             "WHERE workspace_id = ? AND owner_id = ? AND id = ?",
             workspace_id,
@@ -414,7 +464,7 @@ class D1CalendarStore:
             params.append(end_date.isoformat())
         params.append(bounded_limit)
         sql = (
-            f"SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at "
+            f"SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, completed_at "
             f"FROM padiem_calendar_work_log "
             f"WHERE {' AND '.join(clauses)} "
             f"ORDER BY date ASC, created_at ASC, id ASC LIMIT ?"
@@ -431,8 +481,8 @@ class D1CalendarStore:
         await self._run(
             "INSERT INTO padiem_calendar_appointment "
             "(id, workspace_id, owner_id, appointment_type, title, description, "
-            " date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, completed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             appointment.appointment_id,
             appointment.workspace_id,
             appointment.owner_id,
@@ -446,6 +496,7 @@ class D1CalendarStore:
             appointment.reminder_minutes,
             appointment.created_at.isoformat(),
             appointment.updated_at.isoformat(),
+            appointment.completed_at.isoformat() if appointment.completed_at else None,
         )
         return appointment
 
@@ -457,7 +508,7 @@ class D1CalendarStore:
         _safe_identifier("owner_id", owner_id)
         row = await self._first(
             "SELECT id, workspace_id, owner_id, appointment_type, title, description, "
-            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at "
+            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, completed_at "
             "FROM padiem_calendar_appointment "
             "WHERE workspace_id = ? AND owner_id = ? AND id = ?",
             workspace_id,
@@ -491,7 +542,7 @@ class D1CalendarStore:
         params.append(bounded_limit)
         sql = (
             f"SELECT id, workspace_id, owner_id, appointment_type, title, description, "
-            f"date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at "
+            f"date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, completed_at "
             f"FROM padiem_calendar_appointment "
             f"WHERE {' AND '.join(clauses)} "
             f"ORDER BY date ASC, COALESCE(start_at, '') ASC, id ASC LIMIT ?"
@@ -506,9 +557,10 @@ class D1CalendarStore:
         _safe_identifier("log_id", log.log_id)
         _safe_identifier("owner_id", log.owner_id)
         await self._run(
-            "UPDATE padiem_calendar_work_log SET date=?, title=?, content=?, updated_at=? "
+            "UPDATE padiem_calendar_work_log SET date=?, title=?, content=?, updated_at=?, completed_at=? "
             "WHERE workspace_id=? AND owner_id=? AND id=?",
             log.date.isoformat(), log.title, log.content, log.updated_at.isoformat(),
+            log.completed_at.isoformat() if log.completed_at else None,
             log.workspace_id, log.owner_id, log.log_id,
         )
         return log
@@ -528,12 +580,13 @@ class D1CalendarStore:
         _safe_identifier("appointment_id", apt.appointment_id)
         await self._run(
             "UPDATE padiem_calendar_appointment SET appointment_type=?, title=?, description=?, "
-            "date=?, start_at=?, end_at=?, timezone=?, reminder_minutes=?, updated_at=? "
+            "date=?, start_at=?, end_at=?, timezone=?, reminder_minutes=?, updated_at=?, completed_at=? "
             "WHERE workspace_id=? AND owner_id=? AND id=?",
             apt.appointment_type.value, apt.title, apt.description, apt.date.isoformat(),
             apt.start_at.isoformat() if apt.start_at else None,
             apt.end_at.isoformat() if apt.end_at else None,
             apt.timezone, apt.reminder_minutes, apt.updated_at.isoformat(),
+            apt.completed_at.isoformat() if apt.completed_at else None,
             apt.workspace_id, apt.owner_id, apt.appointment_id,
         )
         return apt
@@ -546,3 +599,51 @@ class D1CalendarStore:
             "DELETE FROM padiem_calendar_appointment WHERE workspace_id=? AND owner_id=? AND id=?",
             workspace_id, owner_id, appointment_id,
         )
+
+    async def set_work_log_completed(
+        self, workspace_id: str, owner_id: str, log_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarWorkLog | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        await self._run(
+            "UPDATE padiem_calendar_work_log SET completed_at=?, updated_at=? "
+            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            completed_at.isoformat() if completed_at else None,
+            now.isoformat(), workspace_id, owner_id, log_id,
+        )
+        return await self.get_work_log(workspace_id, log_id, owner_id=owner_id)
+
+    async def set_appointment_completed(
+        self, workspace_id: str, owner_id: str, appointment_id: str,
+        completed_at: datetime | None, *, now: datetime,
+    ) -> CalendarAppointment | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        await self._run(
+            "UPDATE padiem_calendar_appointment SET completed_at=?, updated_at=? "
+            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            completed_at.isoformat() if completed_at else None,
+            now.isoformat(), workspace_id, owner_id, appointment_id,
+        )
+        return await self.get_appointment(workspace_id, appointment_id, owner_id=owner_id)
+
+    async def find_work_log_owner(self, workspace_id: str, log_id: str) -> str | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("log_id", log_id)
+        row = await self._first(
+            "SELECT owner_id FROM padiem_calendar_work_log WHERE workspace_id=? AND id=?",
+            workspace_id, log_id,
+        )
+        return str(row["owner_id"]) if row is not None else None
+
+    async def find_appointment_owner(self, workspace_id: str, appointment_id: str) -> str | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("appointment_id", appointment_id)
+        row = await self._first(
+            "SELECT owner_id FROM padiem_calendar_appointment WHERE workspace_id=? AND id=?",
+            workspace_id, appointment_id,
+        )
+        return str(row["owner_id"]) if row is not None else None

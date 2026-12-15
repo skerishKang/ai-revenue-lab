@@ -559,6 +559,8 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("document_convert_jobs", "user_id = ?"),
     ("document_convert_items", "user_id = ?"),
     ("claw_push_subscription", "member_id = ?"),
+    # Includes legacy local IDs and canonical turns whose link has since expired.
+    ("chat_pc_work_turns", "product_user_id = ?"),
     ("pc_pairing_codes", "user_id = ?"),
     ("pc_install_tokens", "user_id = ?"),
     # The link deletion cascades to the device verifier and its replay rows (157).
@@ -615,6 +617,7 @@ _SUBJECT_KEYED_TABLES: tuple[tuple[str, str], ...] = (
      "rule_id IN (SELECT rule_id FROM claw_rules WHERE canonical_subject_id = ?)"),
     ("claw_proposals", "approved_by = ?"),
     ("claw_rules", "canonical_subject_id = ?"),
+    ("chat_pc_work_turns", "subject_ref = ?"),
 )
 
 #: Live user-keyed tables the batch deliberately does not ``DELETE``, with the
@@ -688,10 +691,12 @@ def _delete_batch(
     here, in the same transaction as the account: the BookAI records and the
     claw scheduled-automation chain reference the account only by subject.
     """
-    statements: list = []
     # Subject-keyed statements must run before the account-keyed rows remove
     # the mapping tables, and the claw chain reads claw_rules, so it goes
     # before the rules themselves.
+    from .pc_work_metrics_store import revoke_turn_proofs
+
+    statements = revoke_turn_proofs(db, user_id, bookai_subjects)
     for subject in bookai_subjects:
         statements.extend(
             db.prepare(f"DELETE FROM {table} WHERE {where}").bind(subject)

@@ -62,6 +62,10 @@ def memory_module_js() -> str:
     return (_STATIC / "chat-memory-module.js").read_text(encoding="utf-8")
 
 
+def memory_render_module_js() -> str:
+    return (_STATIC / "chat-memory-render-module.js").read_text(encoding="utf-8")
+
+
 def run_history_module_js() -> str:
     return (_STATIC / "chat-run-history-module.js").read_text(encoding="utf-8")
 

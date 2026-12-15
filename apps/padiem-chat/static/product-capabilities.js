@@ -162,9 +162,9 @@
       advancedSummary: "고급 · 직접 설정하기",
       remove: "삭제",
       deleteBusy: "삭제 중…",
-      deleted: "API 키를 삭제했습니다.",
+      deleted: "API 키를 휴지통으로 이동했습니다. 30일 뒤 자동으로 삭제됩니다.",
       deleteNoop: "삭제할 키가 없습니다.",
-      deleteConfirm: "저장된 API 키를 삭제할까요? 삭제하면 Padiem Custom을 사용할 수 없습니다.",
+      deleteConfirm: "저장된 API 키를 휴지통으로 이동할까요? 30일 뒤 자동으로 삭제됩니다.",
       loginNeeded: "로그인 후 Padiem Custom을 사용할 수 있습니다.",
       authExpired: "로그인이 만료되었습니다. 다시 로그인한 뒤 키를 저장해 주세요.",
       unavailable: "Padiem Custom을 현재 사용할 수 없습니다.",
@@ -229,9 +229,9 @@
       advancedSummary: "Advanced · set it up manually",
       remove: "Delete",
       deleteBusy: "Deleting…",
-      deleted: "API key deleted.",
+      deleted: "API key moved to trash. It will be automatically deleted after 30 days.",
       deleteNoop: "There was no key to delete.",
-      deleteConfirm: "Delete the stored API key? Padiem Custom will stop working until you register another key.",
+      deleteConfirm: "Move the stored API key to trash? It will be automatically deleted after 30 days.",
       loginNeeded: "Sign in to use Padiem Custom.",
       authExpired: "Your session expired. Sign in again before saving a key.",
       unavailable: "Padiem Custom is currently unavailable.",
@@ -267,6 +267,7 @@
 
   let autoKeyInput = null;
   let autoRegisterButton = null, customVerifyButton = null, customAdvanced = null;
+  let customTrashEl = null;
   let autoDetection = null, autoSequence = 0;
   let customSelection = null;
   let customViaEngine = false;
@@ -1106,6 +1107,7 @@
       customDeleteButton.hidden = !credential;
       customDeleteButton.disabled = busy || !credential;
     }
+    if (window.PadiemByokTrash) window.PadiemByokTrash.sync();
     if (customMessageEl) {
       customMessageEl.textContent = customMessageText;
       customMessageEl.dataset.state = customMessageState;
@@ -1314,6 +1316,7 @@
       customViaEngine = false;
       customProviders = [];
       customCredentials = [];
+      if (window.PadiemByokTrash) window.PadiemByokTrash.ingest([]);
       customLoadState = "idle";
       customLoadError = "";
       customSelection = null;
@@ -1333,6 +1336,7 @@
       if (response.status === 401) {
         customProviders = [];
         customCredentials = [];
+        if (window.PadiemByokTrash) window.PadiemByokTrash.ingest([]);
         customLoadState = "auth";
         customSelection = null;
         // Refresh the account presentation once; the guard prevents a loop if
@@ -1349,6 +1353,7 @@
       if (!response.ok || !data || data.ok !== true) {
         customProviders = [];
         customCredentials = [];
+        if (window.PadiemByokTrash) window.PadiemByokTrash.ingest([]);
         customLoadState = "unavailable";
         customLoadError = response.status === 503
           ? errorMessage(data) || customCopy().unavailable
@@ -1360,6 +1365,7 @@
       customViaEngine = data.byok_engine_enabled === true;
       const providers = Array.isArray(data.providers) ? data.providers : [];
       const credentials = Array.isArray(data.credentials) ? data.credentials : [];
+      if (window.PadiemByokTrash) window.PadiemByokTrash.ingest(data.trashed_credentials);
       customProviders = providers
         .filter((row) => row && typeof row.provider === "string" && row.provider)
         .slice(0, 8)
@@ -1425,6 +1431,7 @@
       if (ticket !== customRequestSeq) return;
       customProviders = [];
       customCredentials = [];
+      if (window.PadiemByokTrash) window.PadiemByokTrash.ingest([]);
       customLoadState = "unavailable";
       customLoadError = customCopy().checkFailed;
       customSelection = null;
@@ -1633,6 +1640,10 @@
     hint.textContent = copy.keyHint;
     customKeyHintEl = hint;
 
+    customTrashEl = document.createElement("div");
+    customTrashEl.className = "mode-custom-trash";
+    customTrashEl.hidden = true;
+
     customMessageEl = document.createElement("p");
     customMessageEl.className = "mode-custom-message";
     customMessageEl.setAttribute("role", "status");
@@ -1700,7 +1711,7 @@
       customReasoningHintEl,
     );
     form.append(status, autoLabel, autoKeyInput, hint, autoActions,
-      actions, customAdvanced, customMessageEl, customRetryButton);
+      actions, customTrashEl, customAdvanced, customMessageEl, customRetryButton);
 
     customGuestNote = document.createElement("p");
     customGuestNote.className = "mode-custom-guest-note";
@@ -2251,6 +2262,8 @@
   window.PadiemByokOneScreenHost = Object.freeze({
     text,
     nativeFetch,
+    errorMessage,
+    trashEl: () => customTrashEl,
     customCopy,
     customProvider,
     customCredential,
@@ -2291,7 +2304,6 @@
     get messageState() { return customMessageState; },
     set messageState(value) { customMessageState = value; },
   });
-
 
   installModePresentation();
   syncAll();

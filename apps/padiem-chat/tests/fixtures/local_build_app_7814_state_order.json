@@ -1563,6 +1563,18 @@
     ]
    ],
    [
+    "/api/chat/custom/credential/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/chat/custom/credential/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/chat/custom/credential/test",
     [
      "GET",
@@ -2374,6 +2386,18 @@
     ]
    ],
    [
+    "/api/claw/memory/{memory_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/skills/proposals",
     [
      "POST"
@@ -2609,6 +2633,18 @@
     [
      "DELETE",
      "PUT"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/completion",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/completion",
+    [
+     "POST"
     ]
    ],
    [
@@ -4365,6 +4401,18 @@
     ]
    ],
    [
+    "/api/chat/custom/credential/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/chat/custom/credential/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/chat/custom/credential/test",
     [
      "GET",
@@ -5176,6 +5224,18 @@
     ]
    ],
    [
+    "/api/claw/memory/{memory_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/skills/proposals",
     [
      "POST"
@@ -5411,6 +5471,18 @@
     [
      "DELETE",
      "PUT"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/completion",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/completion",
+    [
+     "POST"
     ]
    ],
    [

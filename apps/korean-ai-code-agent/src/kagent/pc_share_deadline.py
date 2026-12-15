@@ -271,6 +271,8 @@ def command_run_kwargs(
         line_guard=executor._line_guard(dispatch),
         **deadline_kwargs,
     )
+    if getattr(dispatch, "browser_job_required", False) is True:
+        kwargs["browser_job_required"] = True
     cap = recursive_search_silent_cap(getattr(dispatch, "command_text", None))
     if cap is not None and _port_accepts_silent_cap(executor._command_port):
         kwargs["silent_cap_seconds"] = cap

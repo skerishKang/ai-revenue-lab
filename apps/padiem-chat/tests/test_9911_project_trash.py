@@ -14,6 +14,7 @@ import pytest
 from starlette.requests import Request
 
 from app import project_routes
+from app import history_store_conversations
 from app.d1_sqlite import SqliteD1
 from app.history import D1HistoryStore, PRODUCT_SCOPE_CHAT
 from app.project_file_purge import purge_expired_trashed_projects
@@ -218,6 +219,25 @@ async def test_restore_refused_while_purging_and_foreign_owner_gets_404(
     assert (await project_routes.project_detail(
         _request(history, files, bucket, method="DELETE"))).status_code == 404
     assert await history.get_trashed_project(OWNER, PROJECT) is not None
+
+
+async def test_a_second_purge_claim_in_the_same_millisecond_is_refused(
+    history, files, db, monkeypatch
+):
+    """The project purge claim is decided by the write, not by the stamp.
+
+    Both callers can land in the same millisecond, so the second claim must be
+    refused by the guarded UPDATE even though the stored value looks identical.
+    """
+    await _seed(history, files)
+    assert await history.trash_project(OWNER, PROJECT) is True
+    monkeypatch.setattr(
+        history_store_conversations, "_now_iso", lambda: "2026-12-16T00:00:00.000Z"
+    )
+
+    assert await history.mark_project_purging(OWNER, PROJECT) is True
+    assert await history.mark_project_purging(OWNER, PROJECT) is False
+    assert _scalar(db, "SELECT purging_at FROM projects WHERE id=?", PROJECT)
 
 
 async def test_expired_trash_purge_erases_contents_and_retries_after_failure(history, files, db):
