@@ -107,8 +107,24 @@ def test_existing_memory_reject_and_explicit_approve_are_only_write_paths(world)
     assert call(world, path="").json()["memories"][0]["memory_id"] == mid
     assert call(world, path="", uid=OTHER).json()["memories"] == []
     assert call(world, path="/" + mid, uid=OTHER).status_code == 404
-    assert call(world, "DELETE", "/" + mid).json()["deleted"] is True
-    assert memory_count(world) == 0
+    deleted = call(world, "DELETE", "/" + mid).json()
+    assert deleted["deleted"] is True
+    # #9911: DELETE now moves the row to the 30-day trash
+    # (claw_memory_routes.claw_memory_delete prefers trash_approved_memory)
+    # instead of erasing it, so the row remains with deleted_at set until the
+    # retention purge. The consent boundary this test pins is unchanged:
+    # reject wrote nothing, explicit approve was the only creator, and no
+    # live memory remains for the owner.
+    assert deleted["trashed"] is True
+    assert world.conn.execute(
+        "SELECT count(*) FROM claw_approved_memory "
+        "WHERE user_id=? AND deleted_at IS NULL", (OWNER,),
+    ).fetchone()[0] == 0
+    assert world.conn.execute(
+        "SELECT count(*) FROM claw_approved_memory "
+        "WHERE user_id=? AND deleted_at IS NOT NULL", (OWNER,),
+    ).fetchone()[0] == 1
+    assert memory_count(world) == 1
 
 
 def test_account_opt_out_persists_and_never_crosses_to_another_owner(world):
