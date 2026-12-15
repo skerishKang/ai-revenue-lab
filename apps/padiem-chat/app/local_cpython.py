@@ -1225,6 +1225,11 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         platform_admin_role_store=D1PlatformAdminRoleStore(db),
     )
 
+    # PC dispatch uses the same strict browser guard even when the optional
+    # connector-enrollment routes and their broker ports are not mounted.
+    from .connector_owner_runtime_mount import ExactOwnerOrigin
+    app.state.connector_enrollment_browser_csrf = ExactOwnerOrigin()
+
     from .connector_workspace_truth import CloudflareGoogleOAuthWorkspaceTruth
 
     app.state.google_oauth_workspace_truth = (
