@@ -2921,6 +2921,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_completion"
+ },
+ {
+  "type": "Route",
   "path": "/api/pc/pairings",
   "methods": [
    "POST"
