@@ -11,6 +11,7 @@ legal drafts lane; summarized in ``docs/operations/RETENTION_ENFORCE_20261103.md
   no longer. It holds only a user-id hash and a timestamp.
 * ``padiem_mcp_audit`` — 90 days (service logs / audit records).
 * ``chat_custom_credential_events`` — 90 days (BYOK register/delete/verify outcomes only).
+* ``chat_pc_work_turns`` — 90 days from start, whether or not a final snapshot arrived.
 
 Deliberately absent, and the reason each stays absent:
 
@@ -19,9 +20,7 @@ Deliberately absent, and the reason each stays absent:
   it", which is a user action, not a cutoff this timer may apply;
 * ``padiem_mcp_audit`` rows younger than the period, and every row without a
   parseable timestamp: an unknown age is not evidence of expiry;
-* PC screen captures and PC work counters — they have no server-side table
-  (captures live on the user's PC, the counter is a metric), so nothing here
-  can date them. That is recorded in the enforcement doc, not guessed at.
+* PC screen captures — these live on the user's PC, not in the turn table.
 
 The connector's own leftovers (tool-call conversations, stored PC results,
 call records younger than 90 days) have a shorter, host-configured period. That
@@ -74,11 +73,16 @@ class RetentionTarget:
     # caller input; it narrows the retention target without changing the age
     # column or batch behavior.
     predicate: str | None = None
+    microseconds: bool = False
 
 
 RETENTION_TARGETS: tuple[RetentionTarget, ...] = (
     RetentionTarget("account_deletion_audit", "deleted_at", 365),
     RetentionTarget("padiem_mcp_audit", "created_at", 90),
+    RetentionTarget(
+        "chat_pc_work_turns", "started_at", 90,
+        predicate="julianday(started_at) IS NOT NULL", microseconds=True,
+    ),
     RetentionTarget(
         "chat_custom_credential_events", "created_at", BYOK_AUDIT_RETENTION_DAYS
     ),
@@ -100,8 +104,11 @@ def disabled_from_env(env: dict[str, str] | None = None) -> bool:
     return str(source.get(DISABLED_ENV) or "").strip().lower() in {"1", "true", "yes"}
 
 
-def _cutoff(now: datetime, retention_days: int) -> str:
+def _cutoff(now: datetime, retention_days: int, *, microseconds: bool = False) -> str:
     deadline = now.astimezone(timezone.utc) - timedelta(days=retention_days)
+    if microseconds:
+        # Match record_turn's fixed-width UTC suffix: '.' sorts before 'Z'.
+        return deadline.isoformat(timespec="microseconds")
     return deadline.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
@@ -133,7 +140,7 @@ async def purge_expired_by_retention(
         if not await _table_exists(binding, target.table):
             result[target.table] = 0
             continue
-        cutoff = _cutoff(moment, target.retention_days)
+        cutoff = _cutoff(moment, target.retention_days, microseconds=target.microseconds)
         # `>= '1000-01-01'` keeps NULL and malformed timestamps: an unreadable
         # age is not proof that the period expired.
         where = (

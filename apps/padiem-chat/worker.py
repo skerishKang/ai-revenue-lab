@@ -1374,6 +1374,9 @@ class Default(WorkerEntrypoint):
             ),
             claw_push_transport=build_push_transport(),
         )
+        from app.pc_work_metrics_routes import FLAG, install_pc_work_metrics
+
+        install_pc_work_metrics(worker_app, binding_value(self.env, FLAG), b14_proof_secret)
         worker_app.state.document_parser_transport = document_parser_transport
         worker_app.state.document_parser_service_bound = (
             document_parser_transport is not None
