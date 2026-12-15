@@ -125,19 +125,46 @@ def test_desktop_register_replace_delete_and_selection(browser, static_server) -
         selection = page.evaluate("() => window.PadiemCustomSelection.get()")
         assert selection == {"provider": PROVIDER, "model": MODEL, "reasoning_effort": None}
 
-        # Delete uses the provider query parameter and no request body.
+        # Delete moves the key to the 30-day trash instead of erasing it.
+        # The provider query parameter is used and no request body.
         page.locator(".model-pill").click()
         delete_button.click()
-        expect(page.locator(".mode-custom-message")).to_have_text("API 키를 삭제했습니다.")
+        expect(page.locator(".mode-custom-message")).to_have_text(
+            "API 키를 휴지통으로 이동했습니다. 30일 뒤 자동으로 삭제됩니다."
+        )
         assert len(state["delete_urls"]) == 1
         deleted = urlsplit(state["delete_urls"][0])
         assert deleted.path == "/api/chat/custom/credential"
         assert deleted.query == f"provider={PROVIDER}"
-        # Back to the simple first-open shape after the delete.
+        # Back to the simple first-open shape while the key sits in trash.
         expect(page.locator(".mode-custom-status")).to_be_hidden()
         expect(page.locator("#modeAutoByokKey")).to_be_visible()
         expect(page.locator("#modeAutoByokRegister")).to_be_visible()
-        expect(page.locator(".mode-custom-delete")).to_be_hidden()
+        # The section's own 삭제 button only; the trash carries its 영구 삭제.
+        expect(page.get_by_role("button", name="삭제", exact=True)).to_be_hidden()
+        _assert_no_key_leak(page, FAKE_KEY)
+
+        # The trashed key is listed in the trash with restore and permanent
+        # delete, masked to its last four characters only.
+        trash = page.locator(".mode-custom-trash")
+        expect(trash).to_be_visible()
+        expect(trash).to_contain_text("휴지통")
+        expect(trash).to_contain_text(f"…{FAKE_KEY[-4:]}")
+        restore_button = trash.get_by_role("button", name="복원")
+        expect(restore_button).to_be_visible()
+        expect(trash.get_by_role("button", name="영구 삭제")).to_be_visible()
+
+        # Restoring brings the same key back onto the live list.
+        restore_button.click()
+        expect(page.locator(".mode-custom-message")).to_have_text("키를 복원했습니다.")
+        assert len(state["restore_urls"]) == 1
+        restored = urlsplit(state["restore_urls"][0])
+        assert restored.path == "/api/chat/custom/credential/restore"
+        assert restored.query == f"provider={PROVIDER}"
+        expect(page.locator(".mode-custom-status")).to_have_text(REGISTERED_STATUS)
+        expect(page.locator("#modeAutoByokKey")).to_be_hidden()
+        expect(page.get_by_role("button", name="삭제", exact=True)).to_be_visible()
+        expect(trash).to_be_hidden()
         _assert_no_key_leak(page, FAKE_KEY)
 
         assert all(url.startswith(static_server) for url in state["request_urls"])
