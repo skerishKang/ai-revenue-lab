@@ -202,22 +202,21 @@ def test_entrypoint_hides_every_child_console(monkeypatch):
 
     captured = {}
 
-    class FakeProcess:
-        pass
-
-    def fake_popen(*args, **kwargs):
+    def fake_init(self, *args, **kwargs):
         captured["args"] = args
         captured["kwargs"] = kwargs
-        return FakeProcess()
+        captured["instance"] = self
 
-    monkeypatch.setattr(user_helper_entry, "_ORIGINAL_POPEN", fake_popen)
-    child = user_helper_entry._popen_without_window(["cmd.exe", "/c", "echo padiem"])
+    monkeypatch.setattr(subprocess.Popen, "__init__", fake_init)
+    child = user_helper_entry._WindowlessPopen(["cmd.exe", "/c", "echo padiem"], creationflags=0x200)
 
-    assert isinstance(child, FakeProcess)
+    assert captured["instance"] is child
+    assert isinstance(child, subprocess.Popen)
     assert captured["args"] == (["cmd.exe", "/c", "echo padiem"],)
     assert captured["kwargs"]["creationflags"] & getattr(
         subprocess, "CREATE_NO_WINDOW", 0x08000000
     )
+    assert captured["kwargs"]["creationflags"] & 0x200
 
 
 @pytest.mark.skipif(not _HELPER_EXE, reason="PADIEM_HELPER_EXE is not configured")

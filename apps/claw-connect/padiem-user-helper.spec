@@ -18,21 +18,22 @@ PATHS.extend([
     os.path.join(ROOT, "..", "..", "packages", "padiem-ai-core"),
 ])
 
+HIDDEN_IMPORTS = [] if SYSTEM_BUILD else [
+    "kagent.pc_browser_child",
+    "kagent.pc_browser_tools",
+    "claw_connect.user_helper_service",
+    "claw_connect.user_helper_share_candidates",
+    "claw_connect.user_session_helper",
+    "claw_connect.user_session_manager",
+    "claw_connect.conpty_backend",
+    "claw_connect.session_output_text",
+]
 a = Analysis(
     [os.path.join(ROOT, ENTRY)],
     pathex=PATHS,
     binaries=[],
     datas=[],
-    hiddenimports=[] if SYSTEM_BUILD else [
-        "kagent.pc_browser_child",
-        "kagent.pc_browser_tools",
-        "claw_connect.user_helper_service",
-        "claw_connect.user_helper_share_candidates",
-        "claw_connect.user_session_helper",
-        "claw_connect.user_session_manager",
-        "claw_connect.conpty_backend",
-        "claw_connect.session_output_text",
-    ],
+    hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -40,6 +41,11 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# Analysis may warn and continue when an explicitly requested module is absent.
+# These are pure Python entry points; require all of them in the PYZ input.
+missing = sorted(set(HIDDEN_IMPORTS) - {name for name, _, _ in a.pure})
+if missing:
+    raise SystemExit("Missing required hidden imports: " + ", ".join(missing))
 pyz = PYZ(a.pure)
 
 exe = EXE(
