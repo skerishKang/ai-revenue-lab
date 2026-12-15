@@ -10,8 +10,11 @@ Endpoints:
   non-disclosing 404 for missing vs foreign records.
 - PATCH /api/claw/memory/{memory_id} — owner edits name/note only, same checks
   as approval; missing or foreign records get the same 404.
-- DELETE /api/claw/memory/{memory_id} — owner hard-deletes one record; the
-  row is removed (no trash). Missing or foreign records get the same 404.
+- DELETE /api/claw/memory/{memory_id} — owner moves one record to the
+  30-day trash (#9911). Missing or foreign records get the same 404.
+- POST /api/claw/memory/{memory_id}/restore — bring a trashed record back.
+- DELETE /api/claw/memory/{memory_id}/permanent — erase a trashed record
+  for good after a name-confirmation body; claimed rows refuse restore.
 
 All identity comes from the signed-in session and the canonical tenant
 authority. Caller-supplied owner/tenant fields are forbidden. Anonymous
@@ -36,6 +39,7 @@ from .approved_memory import (
     validate_memory_id,
 )
 from .auth_routes import auth_ready, current_user_id
+from .project_files import project_file_trash_expired
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .control_plane_identity_shadow import (
     request_canonical_session_id,
@@ -225,6 +229,23 @@ async def claw_memory_list(request: Request) -> JSONResponse:
     workspace_id = await _resolve_memory_workspace(request, uid)
     if workspace_id is None:
         return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
+    if request.query_params.get("trashed") == "1":
+        # #9911: the owner's trashed memories, newest first.
+        list_trashed = getattr(store, "list_trashed_approved_memories", None)
+        if list_trashed is None:
+            return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+        try:
+            trashed = list_trashed(user_id=uid, workspace_id=workspace_id, limit=limit)
+            if inspect.isawaitable(trashed):
+                trashed = await trashed
+        except Exception:
+            return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
+        if not isinstance(trashed, list):
+            return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
+        return JSONResponse(
+            {"ok": True, "memories": trashed, "next_cursor": None},
+            status_code=200, headers=_NO_STORE_HEADERS,
+        )
     page_fn = getattr(store, "list_approved_memories_page", None)
     next_cursor = None
     try:
@@ -331,7 +352,7 @@ async def claw_memory_update(request: Request) -> JSONResponse:
 
 
 async def claw_memory_delete(request: Request) -> JSONResponse:
-    """DELETE: remove one owner-owned approved memory row (no trash, no restore)."""
+    """DELETE: move one owner-owned approved memory to the 30-day trash (#9911)."""
     uid = _require_owner(request)
     if uid is None:
         return _error(401, "unauthorized", "인증이 필요합니다.")
@@ -340,13 +361,17 @@ async def claw_memory_delete(request: Request) -> JSONResponse:
     except ApprovedMemoryError:
         return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
     store = _approved_store(request)
-    if store is None or getattr(store, "delete_approved_memory", None) is None:
+    trash_fn = getattr(store, "trash_approved_memory", None) if store is not None else None
+    delete_fn = getattr(store, "delete_approved_memory", None) if store is not None else None
+    if store is None or (trash_fn is None and delete_fn is None):
         return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
     workspace_id = await _resolve_memory_workspace(request, uid)
     if workspace_id is None:
         return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
     try:
-        deleted = store.delete_approved_memory(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        # Stores without the trash method keep the old hard-delete contract.
+        action = trash_fn if callable(trash_fn) else delete_fn
+        deleted = action(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)  # type: ignore[misc]
         if inspect.isawaitable(deleted):
             deleted = await deleted
     except ApprovedMemoryError:
@@ -355,4 +380,130 @@ async def claw_memory_delete(request: Request) -> JSONResponse:
         return _error(503, "approved_memory_write_failed", "승인 메모리 지우기에 실패했습니다.")
     if deleted is not True:
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
-    return JSONResponse({"ok": True, "deleted": True, "memory_id": memory_id}, status_code=200, headers=_NO_STORE_HEADERS)
+    payload = {"ok": True, "deleted": True, "memory_id": memory_id}
+    if callable(trash_fn):
+        payload["trashed"] = True
+    return JSONResponse(payload, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+async def _trashed_memory_record(request: Request, uid: str, memory_id: str):
+    """(store, workspace_id, record) or a ready JSONResponse verdict."""
+    store = _approved_store(request)
+    get_trashed = getattr(store, "get_trashed_approved_memory", None) if store is not None else None
+    if store is None or get_trashed is None:
+        return None, None, None, _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    if workspace_id is None:
+        return None, None, None, _error(
+            503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
+    try:
+        record = get_trashed(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(record):
+            record = await record
+    except ApprovedMemoryError:
+        return None, None, None, _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    except Exception:
+        return None, None, None, _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
+    if record is None:
+        return None, None, None, _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
+    return store, workspace_id, record, None
+
+
+async def claw_memory_restore(request: Request) -> JSONResponse:
+    """POST: bring one trashed owner-owned approved memory back (#9911)."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "인증이 필요합니다.")
+    try:
+        memory_id = validate_memory_id(request.path_params.get("memory_id", ""))
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    store, workspace_id, record, verdict = await _trashed_memory_record(request, uid, memory_id)
+    if verdict is not None:
+        return verdict
+    if record.get("purging_at"):
+        return _error(409, "approved_memory_purge_in_progress", "삭제 중인 메모리는 되살릴 수 없습니다.")
+    if project_file_trash_expired(str(record.get("deleted_at") or "")):
+        return _error(409, "approved_memory_trash_expired", "휴지통 보관 기간이 지났습니다.")
+    restore_fn = getattr(store, "restore_approved_memory", None)
+    get_fn = getattr(store, "get_approved_memory", None)
+    if restore_fn is None or get_fn is None:
+        return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    try:
+        restored = restore_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(restored):
+            restored = await restored
+        memory = get_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(memory):
+            memory = await memory
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    except Exception:
+        return _error(503, "approved_memory_write_failed", "승인 메모리 복원에 실패했습니다.")
+    if restored is not True or memory is None:
+        return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
+    return JSONResponse(
+        {"ok": True, "restored": True, "memory_id": memory_id, "memory": memory},
+        status_code=200, headers=_NO_STORE_HEADERS,
+    )
+
+
+async def claw_memory_permanent_delete(request: Request) -> JSONResponse:
+    """DELETE: erase one trashed record after a name-confirmation body (#9911)."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "인증이 필요합니다.")
+    try:
+        memory_id = validate_memory_id(request.path_params.get("memory_id", ""))
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    store, workspace_id, record, verdict = await _trashed_memory_record(request, uid, memory_id)
+    if verdict is not None:
+        return verdict
+    if record.get("purging_at"):
+        return _error(409, "approved_memory_purge_in_progress", "이미 삭제 중인 메모리입니다.")
+    data = await _read_json_body(request)
+    if isinstance(data, JSONResponse):
+        return data
+    if not isinstance(data.get("name"), str) or data["name"] != record.get("name"):
+        return _error(400, "approved_memory_name_confirmation_failed", "메모리 이름을 확인해 주세요.")
+    mark_fn = getattr(store, "mark_approved_memory_purging", None)
+    unmark_fn = getattr(store, "unmark_approved_memory_purging", None)
+    purge_fn = getattr(store, "purge_approved_memory", None)
+    if mark_fn is None or purge_fn is None:
+        return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    marked = False
+    try:
+        claimed = mark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(claimed):
+            claimed = await claimed
+        if claimed is not True:
+            return _error(409, "approved_memory_purge_in_progress", "이미 삭제 중인 메모리입니다.")
+        marked = True
+        purged = purge_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+        if inspect.isawaitable(purged):
+            purged = await purged
+    except ApprovedMemoryError:
+        return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
+    except Exception:
+        if marked and unmark_fn is not None:
+            try:
+                released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+                if inspect.isawaitable(released):
+                    await released
+            except Exception:
+                pass
+        return _error(503, "approved_memory_write_failed", "승인 메모리 삭제에 실패했습니다.")
+    if purged is not True:
+        if unmark_fn is not None:
+            try:
+                released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
+                if inspect.isawaitable(released):
+                    await released
+            except Exception:
+                pass
+        return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
+    return JSONResponse(
+        {"ok": True, "purged": True, "memory_id": memory_id},
+        status_code=200, headers=_NO_STORE_HEADERS,
+    )

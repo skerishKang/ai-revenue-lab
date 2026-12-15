@@ -40,17 +40,40 @@ class QueuePcAccountDataStore(D1PcPairingStore):
 
     async def redeem_code(self, *, code, mesh_node_id=None, label=None, now: datetime,
                           verified=False, drives=None, install_token=None, device_kind=None,
-                          device_key_registration=None):
+                          device_key_registration=None, claim_user_id=None):
         if device_key_registration is not None:
             if self.device_keys is None:
                 return {"outcome": "unknown"}
             return await self.device_keys.register(
                 code=code, install_token=install_token, registration=device_key_registration,
+                **({"claim_user_id": claim_user_id} if claim_user_id is not None else {}),
             )
         return await super().redeem_code(
             code=code, mesh_node_id=mesh_node_id, label=label, now=now, verified=verified,
             drives=drives, install_token=install_token, device_kind=device_kind,
         )
+
+    async def seal_install_ticket(self, *, user_id, code, install_token, now):
+        from pc_install_tickets import seal
+
+        if self.device_keys is None:
+            return None
+        return await seal(self, user_id=user_id, code=code, install_token=install_token, now=now)
+
+    async def open_install_ticket(self, *, handle, tag, user_id, failed, now):
+        from pc_install_tickets import exchange
+
+        if self.device_keys is None:
+            return {"outcome": "unknown"}
+        return await exchange(self, handle=handle, tag=tag, user_id=user_id, failed=failed, now=now)
+
+    async def list_codes(self, *, user_id, now, include_helper_direct=False):
+        codes = await super().list_codes(user_id=user_id, now=now)
+        if include_helper_direct is not True:
+            return codes
+        from pc_install_tickets import annotate
+
+        return await annotate(self, user_id=user_id, codes=codes, now=now)
 
     async def delete_account_pc_data(self, *, user_id: str) -> bool:
         user_id = _user_id(user_id)

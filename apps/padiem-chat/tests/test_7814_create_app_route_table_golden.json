@@ -1142,6 +1142,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/projects/{project_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "project_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "project_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/projects/{project_id}/files",
   "methods": [
    "GET",
@@ -2608,6 +2624,22 @@
    "DELETE"
   ],
   "endpoint": "claw_memory_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_memory_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_permanent_delete"
  },
  {
   "type": "Route",

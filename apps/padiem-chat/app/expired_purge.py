@@ -344,7 +344,10 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
         )
-        from .project_file_purge import purge_expired_project_files
+        from .project_file_purge import (
+            purge_expired_project_files,
+            purge_expired_trashed_projects,
+        )
 
         project_purged = await purge_expired_project_files(
             binding,
@@ -354,6 +357,25 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             delete_object_keys=_full_key_deleter(
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
+        )
+        # #9911: expired trashed projects go with everything inside them.
+        project_trash_purged = await purge_expired_trashed_projects(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+            delete_object_keys=_full_key_deleter(
+                ThreadedLocalDiskR2(data_dir / "objects")
+            ),
+        )
+        # #9911: expired trashed approved memories go last in the same pass.
+        from .approved_memory_purge import purge_expired_approved_memories
+
+        memory_trash_purged = await purge_expired_approved_memories(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
         )
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
@@ -390,6 +412,11 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_project_files"] = project_purged["project_files"]
     counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
     counts["failed_project_r2_keys"] = project_purged.get("failed_keys", 0)
+    counts["deleted_trashed_projects"] = project_trash_purged["projects"]
+    counts["deleted_project_conversations"] = project_trash_purged["conversations"]
+    counts["failed_project_purge_keys"] = project_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_memories"] = memory_trash_purged["memories"]
+    counts["failed_memory_purge_keys"] = memory_trash_purged.get("failed_keys", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

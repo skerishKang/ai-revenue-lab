@@ -1049,11 +1049,10 @@ def main(argv: list[str] | None = None) -> int:
     direct = None
     try:
         secret = load_secret(args.secret_file)
-        # #9124 step six: helper 0.4's direct path, switched on only by the settings file an
-        # administrator writes beside the secret. No new argument: without the file nothing starts.
-        from .helper_direct_settings import start_direct_path
+        # The protected install handoff and normal direct settings share one startup slot.
+        from .helper_install_startup import start_helper_path
 
-        direct = start_direct_path(secret_file=args.secret_file, secret=secret)
+        direct = start_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh

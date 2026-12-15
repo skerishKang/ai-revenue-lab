@@ -26,6 +26,7 @@ import base64
 import json
 from typing import Any
 
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.web_runtime import normalize_public_url
 from padiem_ai_core.powershell_literal import ps_literal
 
@@ -219,8 +220,7 @@ def pc_browser_command(op: str, *, page_url: str | None = None,
         "if($bundleOk){$out=@($req | & $helperPath --pc-browser-child 2>$null)}"
     ).replace("__HEADER_BYTES__", str(PARSER_MAX_HEADER_BYTES))
     return (
-        "$ErrorActionPreference='SilentlyContinue';"
-        "$req=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + _ps_literal(encoded) + "));"
+        BROWSER_COMMAND_PREFIX + _ps_literal(encoded) + "));"
         "$out=@();$bundleOk=$true;"
         "try{" + bundle + "}catch{$bundleOk=$false;$out=@()}"
         # `$out` is always an array; an empty one never equals $null, so the

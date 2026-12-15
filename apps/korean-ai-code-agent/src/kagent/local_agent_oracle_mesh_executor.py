@@ -8,6 +8,7 @@ and never re-reads the PC file on a retry: a transient store failure is
 answered by resending the bytes it already holds.
 """
 from __future__ import annotations
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -443,6 +444,7 @@ class OracleMeshDispatch:
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
     system_shell_detached: bool = False
+    browser_job_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1161,6 +1163,11 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 )
         else:
             command_text = None
+        # A signed file command can supply the same reference, but not this builder's preamble.
+        tool_ref = dispatch.get("tool_request_ref")
+        browser_job_required = (kind == "command" and command_text is not None
+                                and isinstance(tool_ref, str) and tool_ref.startswith("pc_browser:")
+                                and command_text.startswith(BROWSER_COMMAND_PREFIX))
         max_bytes = None
         if kind == "read":
             supplied = dispatch.get("max_bytes")
@@ -1228,6 +1235,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             # Older servers sent an unleased SYSTEM detach bit. Use the console
             # path until a scoped job can be renewed by this executor.
             shell_detached = False
+        if browser_job_required and (user_mode or shell_detached is True or system_detached):
+            raise OracleMeshChannelRefused("browser dispatch requires a console command", leg=leg)
         session_input_text = dispatch.get("session_input_text")
         if session_input_text is not None:
             if (not user_mode or background
@@ -1265,6 +1274,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             background=background,
             shell_detached=True if system_detached else shell_detached,
             system_shell_detached=system_detached,
+            browser_job_required=browser_job_required,
             owner_ref=owner_ref,
             user_mode=user_mode,
             device_id=_require_text(dispatch.get("device_id"), "device_id") if dispatch.get("device_id") is not None else None,
@@ -2580,6 +2590,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 payload.pop("shell_detached", None)
             if not dispatch.system_shell_detached:
                 payload.pop("system_shell_detached", None)
+            if not dispatch.browser_job_required:
+                payload.pop("browser_job_required", None)
             started = self._background_manager().start(
                 payload, owner=self._background_owner(dispatch)
             )

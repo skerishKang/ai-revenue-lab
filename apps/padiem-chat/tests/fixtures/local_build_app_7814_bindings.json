@@ -884,6 +884,18 @@
    ]
   ],
   [
+   "/api/projects/{project_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/projects/{project_id}/files",
    [
     "GET",
@@ -2012,6 +2024,18 @@
   ],
   [
    "/api/claw/memory/{memory_id}",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}/permanent",
    [
     "DELETE"
    ]

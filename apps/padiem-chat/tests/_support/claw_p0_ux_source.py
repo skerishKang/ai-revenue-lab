@@ -29,5 +29,9 @@ def memory_module() -> str:
     return claw_static.sheet("chat-memory-module.js")
 
 
+def memory_render_module() -> str:
+    return claw_static.sheet("chat-memory-render-module.js")
+
+
 def core_module() -> str:
     return claw_static.sheet("chat-core-module.js")

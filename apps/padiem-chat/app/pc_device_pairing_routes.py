@@ -45,6 +45,7 @@ from .pc_device_pairing_store import (
 from .pc_pairing_adopt_service import AdoptError, adopt_pc_link
 from .pc_helper_update import render_helper_updater_installer_block
 from .pc_pairing_agent_install import (
+    _TICKET_SETUP,
     render_agent_install_block,
     render_user_helper_install_block,
 )
@@ -506,7 +507,8 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
     links, refused = await _await_store(store.list_links, user_id=user_id)
     if refused is not None:
         return refused
-    codes, refused = await _await_store(store.list_codes, user_id=user_id, now=_now())
+    options = {"include_helper_direct": True} if _ticket_origin(request.app.state) else {}
+    codes, refused = await _await_store(store.list_codes, user_id=user_id, now=_now(), **options)
     if refused is not None:
         return refused
     presence = getattr(request.app.state, "mesh_device_presence_store", None)
@@ -967,7 +969,7 @@ def _script_quote(value: str) -> str:
 
 def render_install_script(
     *, install_tag: Any, agent_url: Any, install_token: Any = None,
-    user_helper_url: Any = None, user_helper_sha256: Any = None,
+    user_helper_url: Any = None, user_helper_sha256: Any = None, activation: str | None = None,
 ) -> str | None:
     """The Windows install file one click hands out, or ``None`` when it cannot.
 
@@ -1035,15 +1037,23 @@ def render_install_script(
                 "    Write-Host \"사용자 세션 도우미는 설치하지 못했습니다. PC 연결은 계속 진행됩니다.\"\n"
                 "  }\n"
             )
+    if activation:
+        if not _ACTIVATION.fullmatch(activation) or not helper_call:
+            return None
+        helper_vars += f"$PadiemHelperTicket = '{activation}'\n"
     return _INSTALL_SCRIPT_TEMPLATE % {
+        "ticket_setup": _TICKET_SETUP if activation else "",
         "tag": quoted_tag, "url": quoted_url, "token": quoted_token,
         "helper_vars": helper_vars, "helper_call": helper_call,
     }
 
 
+_ACTIVATION = re.compile(r"[0-9a-f]{64}\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+
+
 def connect_exe_trailer(
     *, install_tag: Any, agent_url: Any,
-    user_helper_url: Any = None, user_helper_sha256: Any = None,
+    user_helper_url: Any = None, user_helper_sha256: Any = None, activation: str | None = None,
 ) -> bytes | None:
     """The lines a downloaded program reads out of its own file, or ``None``.
 
@@ -1071,13 +1081,17 @@ def connect_exe_trailer(
     if helper is not None:
         lines.append(f"PADIEMHELPERURL:{helper[0]}\r\n")
         lines.append(f"PADIEMHELPERSHA:{helper[1]}\r\n")
+    if activation:
+        if not _ACTIVATION.fullmatch(activation) or helper is None:
+            return None
+        lines.append(f"PADIEMTICKET:{activation}\r\n")
     lines.append(f"PADIEMURL:{url}\r\n")
     return "".join(lines).encode("ascii")
 
 
 def render_install_exe(
     *, install_tag: Any, agent_url: Any,
-    user_helper_url: Any = None, user_helper_sha256: Any = None,
+    user_helper_url: Any = None, user_helper_sha256: Any = None, activation: str | None = None,
 ) -> bytes | None:
     """The double-click connect program with this account's tag behind its bytes.
 
@@ -1090,6 +1104,7 @@ def render_install_exe(
     trailer = connect_exe_trailer(
         install_tag=install_tag, agent_url=agent_url,
         user_helper_url=user_helper_url, user_helper_sha256=user_helper_sha256,
+        activation=activation,
     )
     if trailer is None:
         return None
@@ -1152,7 +1167,7 @@ _INSTALL_SCRIPT_TEMPLATE = (
     + render_agent_install_block()
     + "\n"
     + render_helper_updater_installer_block()
-    + render_user_helper_install_block()
+    + render_user_helper_install_block(ticket_setup="%(ticket_setup)s")
     + "\n"
     "# One approval covers the whole sequence: the service work below needs the\n"
     "# administrator token, the same single prompt the double-click program asks\n"
@@ -1214,6 +1229,33 @@ _INSTALL_SCRIPT_TEMPLATE = (
 )
 
 
+def _ticket_origin(state):
+    if (getattr(state, "pc_helper_install_ticket_enabled", False) is True
+            and getattr(state, "pc_device_keys_enabled", False) is True
+            and getattr(state, "pc_helper_door_enabled", False) is True):
+        address = getattr(state, "mcp_connector_address", None)
+        if address is not None:
+            return address.origin
+    return None
+
+
+async def _ticket_artifact(store, user_id, issued, code, helper):
+    if helper is None:
+        return issued, None
+    token = issued.get("install_token")
+    if not token or not code:
+        return {}, _error(400, "pc_pairing_body_invalid")
+    handle, refused = await _await_store(
+        store.seal_install_ticket, user_id=user_id, code=code, install_token=token, now=_now())
+    if refused is not None:
+        return {}, refused
+    if not hex_32_bytes(handle):
+        return {}, _error(404, "pc_device_key_unavailable")
+    issued["activation"] = handle + "." + issued["expires_at"]
+    issued["helper"] = helper
+    return issued, None
+
+
 #: The shapes a download may carry. Empty is "mint a fresh install"; naming a
 #: code is "hand me the file for this install I already have" - the reissue lane
 #: (#6695 PR-4), which must not leave a second pending code behind.
@@ -1222,7 +1264,7 @@ _INSTALL_BODY_KEYS = (frozenset(), frozenset({"code"}), frozenset({"code", "inst
 
 async def _install_artifact(
     request: Request, *, store: Any, user_id: str,
-) -> tuple[dict[str, Any], JSONResponse] | None:
+) -> tuple[dict[str, Any], JSONResponse | None] | None:
     """The code, tag and token one download should embed, or the refusal.
 
     Returns ``None`` and writes nothing when the body is not one of the accepted
@@ -1235,18 +1277,25 @@ async def _install_artifact(
     body = await _body(request)
     if body is None or frozenset(body) not in _INSTALL_BODY_KEYS:
         return None
+    helper = None
+    if _ticket_origin(request.app.state):
+        # Choose the reviewed helper before issuing a ticket or consuming a
+        # reissue. A missing artifact must not leave an unusable handoff.
+        helper = await _install_helper_pair(request.app.state)
+        if helper is None:
+            return {}, _error(503, "pc_pairing_unavailable")
     if not body:
         issued, refused = await _await_store(
             store.issue_code, user_id=user_id, issued_at=_now(),
         )
         if refused is not None:
             return issued, refused
-        return {
+        return await _ticket_artifact(store, user_id, {
             "code_id": issued["code_id"],
             "install_tag": issued["install_tag"],
             "install_token": issued["install_token"],
             "expires_at": issued["expires_at"],
-        }, None
+        }, issued.get("code"), helper)
     code = body.get("code")
     if not isinstance(code, str) or not code:
         return None
@@ -1258,15 +1307,15 @@ async def _install_artifact(
         not isinstance(token, str) or _INSTALL_TOKEN_RE.fullmatch(token) is None
     ):
         return None
-    return {
+    return await _ticket_artifact(store, user_id, {
         "code_id": peeked["code_id"],
         "install_tag": peeked["install_tag"],
         "install_token": token,
         "expires_at": peeked["expires_at"],
-    }, None
+    }, code, helper)
 
 
-def _install_headers(filename: str, code_id: str, expires_at: str) -> dict[str, str]:
+def _install_headers(filename: str, code_id: str, expires_at: str, activation=None) -> dict[str, str]:
     # The browser needs to know which install it just downloaded and when it
     # stops being usable, so the owner can cancel/replace it and see the same
     # 10-minute clock the server enforces. A code id and an expiry timestamp
@@ -1274,6 +1323,7 @@ def _install_headers(filename: str, code_id: str, expires_at: str) -> dict[str, 
     return {
         **_NO_STORE,
         "Content-Disposition": f'attachment; filename="{filename}"',
+        **({"X-Padiem-Helper-Ticket": "1"} if activation else {}),
         "X-PC-Pairing-Code-Id": code_id,
         "X-PC-Pairing-Expires-At": expires_at,
     }
@@ -1284,9 +1334,9 @@ async def pc_pairing_install_file(request: Request) -> Response:
 
     Session-authenticated and owner-scoped like the rest of this surface: the
     account is the verified session's user id, a fresh 10-minute code is issued
-    for it, and what comes back is the file the PC runs. The code itself never
-    leaves the server - only the tag derived from it, which is what the agent
-    name carries back for the claim to complete. Nothing here consumes the code,
+    for it, and what comes back is the file the PC runs. The download never
+    carries the raw code. The optional handle can release it to the helper
+    only after a matching observation. Nothing here consumes the code,
     so a download that dies halfway can be clicked again.
 
     #6695 PR-4: the same endpoint renders the file for an install the owner
@@ -1318,8 +1368,9 @@ async def pc_pairing_install_file(request: Request) -> Response:
         personalized_install_url(agent_url=agent_url, install_token=token)
         if token is not None else agent_url
     )
-    helper = await _install_helper_pair(request.app.state)
+    helper = issued.get("helper") or await _install_helper_pair(request.app.state)
     script = render_install_script(
+        activation=issued.get("activation"),
         install_tag=issued["install_tag"], agent_url=rendered_url, install_token=token,
         user_helper_url=helper[0] if helper is not None else None,
         user_helper_sha256=helper[1] if helper is not None else None,
@@ -1330,7 +1381,7 @@ async def pc_pairing_install_file(request: Request) -> Response:
         content=script,
         media_type="text/plain; charset=utf-8",
         headers=_install_headers(
-            PC_PAIRING_INSTALL_FILENAME, issued["code_id"], issued["expires_at"]),
+            PC_PAIRING_INSTALL_FILENAME, issued["code_id"], issued["expires_at"], issued.get("activation")),
     )
 
 
@@ -1378,8 +1429,9 @@ async def pc_pairing_install_exe(request: Request) -> Response:
         personalized_install_url(agent_url=agent_url, install_token=token)
         if token is not None else agent_url
     )
-    helper = await _install_helper_pair(request.app.state)
+    helper = issued.get("helper") or await _install_helper_pair(request.app.state)
     program = render_install_exe(
+        activation=issued.get("activation"),
         install_tag=issued["install_tag"], agent_url=rendered_url,
         user_helper_url=helper[0] if helper is not None else None,
         user_helper_sha256=helper[1] if helper is not None else None,
@@ -1390,8 +1442,35 @@ async def pc_pairing_install_exe(request: Request) -> Response:
         content=program,
         media_type="application/octet-stream",
         headers=_install_headers(
-            PC_PAIRING_INSTALL_EXE_FILENAME, issued["code_id"], issued["expires_at"]),
+            PC_PAIRING_INSTALL_EXE_FILENAME, issued["code_id"], issued["expires_at"], issued.get("activation")),
     )
+
+
+async def _open_install_ticket(request, store, body):
+    origin = _ticket_origin(request.app.state)
+    if not origin:
+        return _error(404, "pc_device_key_unavailable")
+    required = {"install_handle", "install_tag"}
+    if (set(body) not in (required, required | {"failed"})
+            or not hex_32_bytes(body["install_handle"])
+            or not isinstance(body["install_tag"], str)
+            or not _INSTALL_TAG_RE.fullmatch(body["install_tag"])
+            or ("failed" in body and body["failed"] is not True)):
+        return _error(400, "pc_pairing_body_invalid")
+    result, refused = await _await_store(
+        store.open_install_ticket, handle=body["install_handle"], tag=body["install_tag"],
+        user_id=current_user_id(request), failed="failed" in body, now=_now())
+    if refused is not None:
+        return refused
+    if not isinstance(result, dict):
+        return _error(503, "pc_pairing_unavailable")
+    if result.get("outcome") == "pending":
+        return _error(409, "pc_device_key_pending")
+    if result.get("outcome") == "opened":
+        return _json({"ok": True, "ticket": result["ticket"], "door_origin": origin}, 200)
+    if result.get("outcome") == "failed":
+        return _json({"ok": True}, 200)
+    return _error(404, "pc_device_key_unavailable")
 
 
 async def _register_device_key(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
@@ -1421,9 +1500,12 @@ async def _register_device_key(request: Request, store: Any, body: dict[str, Any
         registration["device_kind"] = "phone" if kind_word == "phone" else "pc"
     if shares is not None:
         registration["shares"] = shares
+    # The console user normally has no browser session. A session that is
+    # present must not redeem another account's opened ticket.
+    owner = current_user_id(request) if _ticket_origin(request.app.state) else None
     result, refused = await _await_store(
         store.redeem_code, code=code, install_token=token, now=_now(),
-        device_key_registration=registration,
+        device_key_registration=registration, **({"claim_user_id": owner} if owner else {}),
     )
     if refused is not None:
         return refused
@@ -1463,6 +1545,8 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
     if store is None:
         return _error(503, "pc_pairing_unavailable")
     body = await _body(request)
+    if body and "install_handle" in body and _ticket_origin(request.app.state):
+        return await _open_install_ticket(request, store, body)
     if (getattr(request.app.state, "pc_device_keys_enabled", False) is True
             and body is not None and WRAP_PUBLIC_FIELD in body):
         return await _register_device_key(request, store, body)
