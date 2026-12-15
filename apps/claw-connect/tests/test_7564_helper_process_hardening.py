@@ -27,7 +27,6 @@ job of ``.github/workflows/claw-connect-contract-tests.yml``.
 from __future__ import annotations
 
 import base64
-import io
 import json
 import os
 import subprocess
@@ -170,25 +169,15 @@ def test_an_undeterminable_default_working_directory_is_refused(monkeypatch):
 def test_the_streaming_path_defaults_the_working_folder_and_keeps_a_given_one(monkeypatch, tmp_path):
     captured = {}
 
-    class FakePopen:
-        def __init__(self, argv, cwd=None, **kwargs):
-            captured["cwd"] = cwd
-            self.stdout = io.BytesIO(b"")
-            self.stderr = io.BytesIO(b"")
-            self.pid = 424242
+    launch = service.launch_helper_child
 
-        def poll(self):
-            return 0
+    def record_cwd(argv, *, cwd, **kwargs):
+        captured["cwd"] = cwd
+        return launch(argv, cwd=cwd, **kwargs)
 
-        def wait(self):
-            return 0
-
-        def kill(self):
-            pass
-
-    monkeypatch.setattr(service, "build_argv", lambda request: ["unused"])
+    monkeypatch.setattr(service, "build_argv", lambda request: [sys.executable, "-c", "pass"])
     monkeypatch.setattr(helper, "default_working_directory", lambda: str(tmp_path))
-    monkeypatch.setattr(service.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(service, "launch_helper_child", record_cwd)
 
     connection = RecordingConnection()
     outcome = service._serve_streaming(connection, _signed(shell="powershell", command="Get-Location"))
@@ -270,7 +259,7 @@ class _FakeJob:
         self.result, self.error = result, error
         self.terminated = False
 
-    def terminate(self):
+    def terminate_tree(self):
         self.terminated = True
         if self.error is not None:
             raise self.error
@@ -278,8 +267,7 @@ class _FakeJob:
 
 
 class _FakeProcess:
-    def __init__(self, job=None):
-        self._padiem_job = job
+    def __init__(self):
         self.killed = 0
 
     def kill(self):
@@ -288,13 +276,12 @@ class _FakeProcess:
 
 def test_the_job_ends_the_tree_without_touching_the_child_again():
     job, process = _FakeJob(result=True), _FakeProcess()
-    process._padiem_job = job
-    service._kill_process_tree(process)
+    service._kill_process_tree(process, job)
     assert job.terminated and process.killed == 0
 
 
 def test_without_a_job_the_spawn_handle_ends_the_child():
-    process = _FakeProcess(job=None)
+    process = _FakeProcess()
     service._kill_process_tree(process)
     assert process.killed == 1
 
@@ -302,8 +289,7 @@ def test_without_a_job_the_spawn_handle_ends_the_child():
 @pytest.mark.parametrize("result,error", [(False, None), (True, OSError("job gone"))])
 def test_a_failed_job_termination_falls_back_to_the_spawn_handle(result, error):
     job, process = _FakeJob(result=result, error=error), _FakeProcess()
-    process._padiem_job = job
-    service._kill_process_tree(process)
+    service._kill_process_tree(process, job)
     assert job.terminated and process.killed == 1
 
 
@@ -342,18 +328,15 @@ POWERSHELL_TREE_COMMAND = (
                     reason="job objects and a real process tree exist on Windows only")
 def test_a_cancelled_command_ends_its_whole_tree_through_the_job():
     """The child the test started, and the grandchild it started, both end."""
-    child = subprocess.Popen(
+    child, job = service.launch_helper_child(
         [helper.windows_powershell_executable(), "-NoProfile", "-NonInteractive",
          "-Command", POWERSHELL_TREE_COMMAND],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
     )
-    job = None
     try:
         grandchild_pid = int(child.stdout.readline().strip())
-        job = service._job_for(getattr(child, "_handle", None))
-        child._padiem_job = job
         assert job is not None, "the child did not land in a kill-on-close job"
-        service._kill_process_tree(child)
+        service._kill_process_tree(child, job)
         child.wait(timeout=15)
         assert _process_gone(grandchild_pid), "the grandchild survived the job"
     finally:
@@ -372,7 +355,6 @@ def test_without_a_job_the_spawn_handle_still_ends_the_child():
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
     )
     try:
-        child._padiem_job = None  # the job could not be created: the fallback runs
         service._kill_process_tree(child)
         child.wait(timeout=15)
         assert child.poll() is not None

@@ -41,17 +41,16 @@ from __future__ import annotations
 
 import base64
 import codecs
-import ctypes
 import json
 import os
 import re
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
+from .helper_child_process import ChildJobError, launch_helper_child
 from .session_secret_output import SecretOutputFilter, input_state_hint, prompt_hints
 from .user_session_helper import (
     SHELL_BASH,
@@ -267,114 +266,6 @@ class OutputBuffer:
 
 
 # ---------------------------------------------------------------------------
-# Windows: a kill-on-close job, so a session's process tree ends with the helper.
-# ---------------------------------------------------------------------------
-_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
-
-
-class _IoCounters(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint64) for name in (
-        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
-        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
-
-
-class _JobBasicLimit(ctypes.Structure):
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64),
-        ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", ctypes.c_uint32),
-        ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t),
-        ("ActiveProcessLimit", ctypes.c_uint32),
-        ("Affinity", ctypes.c_size_t),
-        ("PriorityClass", ctypes.c_uint32),
-        ("SchedulingClass", ctypes.c_uint32),
-    ]
-
-
-class _JobExtendedLimit(ctypes.Structure):
-    _fields_ = [
-        ("BasicLimitInformation", _JobBasicLimit),
-        ("IoInfo", _IoCounters),
-        ("ProcessMemoryLimit", ctypes.c_size_t),
-        ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t),
-        ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
-
-
-class WindowsKillOnCloseJob:
-    """One job object per session. Closing or terminating it ends the tree.
-
-    Creation or assignment can fail (an older Windows, a parent job that
-    forbids nesting); the caller then ends the child with the handle it took
-    at spawn time instead. A failure here never fails the session start.
-    """
-
-    def __init__(self) -> None:
-        if sys.platform != "win32":
-            raise OSError("job objects exist on Windows only")
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateJobObjectW.restype = ctypes.c_void_p
-        kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-        kernel.SetInformationJobObject.restype = ctypes.c_int
-        kernel.SetInformationJobObject.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-        kernel.AssignProcessToJobObject.restype = ctypes.c_int
-        kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        kernel.TerminateJobObject.restype = ctypes.c_int
-        kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        kernel.CloseHandle.restype = ctypes.c_int
-        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        self._kernel = kernel
-        handle = kernel.CreateJobObjectW(None, None)
-        if not handle:
-            raise OSError(ctypes.get_last_error(), "the job object could not be created")
-        self._handle: int | None = handle
-        limits = _JobExtendedLimit()
-        limits.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not kernel.SetInformationJobObject(
-                handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
-                ctypes.byref(limits), ctypes.sizeof(limits)):
-            error = ctypes.get_last_error()
-            self.close()
-            raise OSError(error, "the job limit could not be set")
-
-    def assign(self, process_handle: int) -> bool:
-        if self._handle is None:
-            return False
-        return bool(self._kernel.AssignProcessToJobObject(self._handle, int(process_handle)))
-
-    def terminate(self) -> bool:
-        if self._handle is None:
-            return False
-        return bool(self._kernel.TerminateJobObject(self._handle, 1))
-
-    def close(self) -> None:
-        if self._handle is not None:
-            self._kernel.CloseHandle(self._handle)
-            self._handle = None
-
-
-def _job_for(process_handle: Any) -> WindowsKillOnCloseJob | None:
-    """Put one process in its own kill-on-close job, or report that it is not."""
-    if sys.platform != "win32" or process_handle is None:
-        return None
-    try:
-        job = WindowsKillOnCloseJob()
-    except OSError:
-        return None
-    try:
-        if job.assign(int(process_handle)):
-            return job
-    except (OSError, TypeError, ValueError):
-        pass
-    job.close()
-    return None
-
-
-# ---------------------------------------------------------------------------
 # The process backend seam, and its anonymous-pipe implementation.
 # ---------------------------------------------------------------------------
 OutputCallback = Callable[[str], None]
@@ -407,13 +298,10 @@ class PipeBackend:
         self._decoder = OutputDecoder()
         self._stdin_lock = threading.Lock()
         self._drained = threading.Event()
-        # ``subprocess.Popen`` is looked up at call time on purpose: the packaged
-        # helper replaces it with a seam that hides the child's console window.
-        self._process = subprocess.Popen(  # noqa: S603 - argv is built from validated parts
+        self._process, self._job = launch_helper_child(
             list(argv), cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, bufsize=0,
         )
-        self._job = _job_for(getattr(self._process, "_handle", None))
         threading.Thread(target=self._pump, daemon=True,
                          name="padiem-session-output").start()
         threading.Thread(target=self._wait, daemon=True,
@@ -476,7 +364,7 @@ class PipeBackend:
 
     def terminate(self) -> None:
         if self._job is not None:
-            self._job.terminate()
+            self._job.terminate_tree()
         try:
             self._process.kill()
         except OSError:
@@ -903,6 +791,8 @@ class SessionManager:
                     on_exit=lambda code, s=session: self._on_exit(s, code),
                     input_encoding=input_encoding, cols=cols, rows=rows,
                 )
+            except ChildJobError as exc:
+                raise SessionRefusal(PC_SESSION_START_FAILED, "job_start_failed") from exc
             except FileNotFoundError:
                 failure = "shell_unavailable"
                 continue
