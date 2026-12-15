@@ -37,24 +37,79 @@ _LIVE_PROJECT_SQL = (
     " AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = conversations.project_id "
     "AND p.deleted_at IS NOT NULL)"
 )
+_SEARCH_LIVE_PROJECT_SQL = (
+    "AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id "
+    "AND p.deleted_at IS NOT NULL) "
+)
+_LIVE_PROJECT_FRAGMENTS = (_LIVE_PROJECT_SQL, _SEARCH_LIVE_PROJECT_SQL)
+
+
+def _project_trash_missing(exc: BaseException) -> bool:
+    """#9911: a pre-migration-175 database has no projects.deleted_at column
+    (minimal schemas may lack the projects table entirely). Live conversation
+    reads then run without the trashed-project predicate, exactly like the
+    pinned fallback for a pre-104 database."""
+    message = str(exc)
+    return "no such column: p.deleted_at" in message or "no such table: projects" in message
+
+
+def _project_live_missing(exc: BaseException) -> bool:
+    message = str(exc)
+    return "no such column" in message and ("deleted_at" in message or "purging_at" in message)
+
+
+def _without_live_project(sql: str) -> str:
+    for fragment in _LIVE_PROJECT_FRAGMENTS:
+        sql = sql.replace(fragment, "")
+    return sql
 
 
 class ConversationStore(StoreCore):
     """대화·프로젝트 (N구역)."""
+
+    async def _all_variants(self, attempts: list[tuple[str, tuple[Any, ...]]]) -> list[dict[str, Any]]:
+        """Try each SQL variant in order, advancing only when the schema a
+        migration behind is the reason the variant failed (#7175 pinned,
+        #9911 trashed-project predicate). Any other error propagates."""
+        seen: set[str] = set()
+        last_exc: Exception | None = None
+        for sql, values in attempts:
+            if sql in seen:
+                continue
+            seen.add(sql)
+            try:
+                return await self._all(sql, *values)
+            except Exception as exc:
+                if not (_pinned_column_missing(exc) or _project_trash_missing(exc)):
+                    raise
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise AssertionError("query variants must not be empty")
+
+    async def _first_live_project(self, sql: str, *values: Any) -> dict[str, Any] | None:
+        try:
+            return await self._first(sql, *values)
+        except Exception as exc:
+            if _project_trash_missing(exc):
+                return await self._first(_without_live_project(sql), *values)
+            raise
 
     async def _all_with_pinned(self, sql: str, fallback: str, *values: Any) -> list[dict[str, Any]]:
         """#7175: the pinned projection with a pre-migration-104 fallback.
 
         A database that has not applied migration 104 still answers the same
         owner/product-scoped read (pinned reported as false), so the sidebar
-        list never fails because the schema is one migration behind.
+        list never fails because the schema is one migration behind. #9911
+        adds the same tolerance for a pre-175 database: the trashed-project
+        predicate drops out when projects.deleted_at is absent.
         """
-        try:
-            return await self._all(sql, *values)
-        except Exception as exc:
-            if not _pinned_column_missing(exc):
-                raise
-            return await self._all(fallback, *values)
+        return await self._all_variants([
+            (sql, values),
+            (_without_live_project(sql), values),
+            (fallback, values),
+            (_without_live_project(fallback), values),
+        ])
 
     async def list_conversations(
         self, user_id: str, *, product_scope: str, limit: int | None = None,
@@ -119,12 +174,12 @@ class ConversationStore(StoreCore):
         fallback += " ORDER BY updated_at DESC, id DESC LIMIT ?"
         values.append(remaining + 1)
         fallback_values.append(remaining + 1)
-        try:
-            rows = await self._all(sql, *values)
-        except Exception as exc:
-            if not _pinned_column_missing(exc):
-                raise
-            rows = await self._all(fallback, *fallback_values)
+        rows = await self._all_variants([
+            (sql, tuple(values)),
+            (_without_live_project(sql), tuple(values)),
+            (fallback, tuple(fallback_values)),
+            (_without_live_project(fallback), tuple(fallback_values)),
+        ])
         page = rows[:remaining]
         next_cursor = None
         if len(rows) > remaining and page and (cap is None or returned + len(page) < cap):
@@ -173,7 +228,7 @@ class ConversationStore(StoreCore):
             " AND instr(lower(m.content), lower(?)) > 0 {eligible} ORDER BY m.sequence_number ASC LIMIT 1) AS hit "
             "FROM conversations c "
             "WHERE c.user_id=? AND c.product_scope=? AND c.deleted_at IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = c.project_id AND p.deleted_at IS NOT NULL) "
+            + _SEARCH_LIVE_PROJECT_SQL +
             "AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS ("
             "  SELECT 1 FROM (SELECT m.content FROM messages m WHERE m.conversation_id = c.id "
             "  {eligible} "
@@ -239,7 +294,7 @@ class ConversationStore(StoreCore):
         results.
         """
         scope = _require_product_scope(product_scope)
-        row = await self._first(
+        row = await self._first_live_project(
             "SELECT id FROM conversations "
             "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL" + _LIVE_PROJECT_SQL,
             conversation_id, user_id, scope,
@@ -250,7 +305,7 @@ class ConversationStore(StoreCore):
         self, user_id: str, conversation_id: str, *, product_scope: str,
     ) -> dict[str, Any] | None:
         scope = _require_product_scope(product_scope)
-        conv = await self._first(
+        conv = await self._first_live_project(
             "SELECT id, title, project_id, created_at, updated_at FROM conversations "
             "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL" + _LIVE_PROJECT_SQL,
             conversation_id, user_id, scope,
@@ -406,16 +461,29 @@ class ConversationStore(StoreCore):
 
         size = MAX_PROJECTS if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_PROJECTS)
         where = "user_id=? AND deleted_at IS NULL"
+        plain_where = "user_id=?"
         params: list[Any] = [user_id]
         if cursor is not None:
             updated_at, project_id = decode_project_cursor(cursor)
             where += " AND (updated_at < ? OR (updated_at = ? AND id < ?))"
+            plain_where += " AND (updated_at < ? OR (updated_at = ? AND id < ?))"
             params.extend([updated_at, updated_at, project_id])
-        rows = await self._all(
-            "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
-            f"WHERE {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
-            *params, size + 1,
-        )
+        try:
+            rows = await self._all(
+                "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
+                f"WHERE {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
+                *params, size + 1,
+            )
+        except Exception as exc:
+            # #9911: a pre-migration-175 database lists projects without the
+            # trash columns, like the pinned fallback for conversations.
+            if not _project_live_missing(exc):
+                raise
+            rows = await self._all(
+                "SELECT id, name, instructions, created_at, updated_at FROM projects "
+                f"WHERE {plain_where} ORDER BY updated_at DESC, id DESC LIMIT ?",
+                *params, size + 1,
+            )
         page = rows[:size]
         next_cursor = None
         if len(rows) > size and page:
@@ -424,11 +492,20 @@ class ConversationStore(StoreCore):
         return [_project_from_row(row) for row in page], next_cursor
 
     async def get_project(self, user_id: str, project_id: str) -> ProjectProfile | None:
-        row = await self._first(
-            "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
-            "WHERE id=? AND user_id=? AND deleted_at IS NULL",
-            project_id, user_id,
-        )
+        try:
+            row = await self._first(
+                "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
+                "WHERE id=? AND user_id=? AND deleted_at IS NULL",
+                project_id, user_id,
+            )
+        except Exception as exc:
+            if not _project_live_missing(exc):
+                raise
+            row = await self._first(
+                "SELECT id, name, instructions, created_at, updated_at FROM projects "
+                "WHERE id=? AND user_id=?",
+                project_id, user_id,
+            )
         return _project_from_row(row) if row else None
 
     async def _project_including_trashed(self, user_id: str, project_id: str) -> ProjectProfile | None:
