@@ -54,9 +54,11 @@ from .document_convert_store import (
     scan_page_markdown_key,
 )
 from .pdfmd_scan_ocr import (
+    B14_CHAT_PATH,
     DEFAULT_MAX_SCAN_PAGES,
     READ_STATUS_OK,
     READ_STATUS_PARTIAL_LENGTH,
+    B14PageReader,
     PageReadResult,
     ScanPage,
 )
@@ -89,10 +91,31 @@ ERROR_UNEXPECTED = "scan_page_failed"
 #: The B14 lane's scan-only path. Its own 120-second policy lives there, chosen
 #: by the path and its caller proof, never by a field in this request.
 B14_SCAN_READ_PATH = "/api/pilot/v1/scan-pages/read"
+CHAT_SCAN_READ_ENABLED_ENV = "PADIEM_CHAT_SCAN_READ_ENABLED"
 
 #: The Core conversion marks each page with this anchor. Splitting on it keeps
 #: the review UI's page addressing intact while one page's body is replaced.
 _PAGE_ANCHOR = re.compile(r"(?m)^<!-- padiem:page (\d+) -->[ \t]*\r?\n?")
+
+
+def scan_page_reader(
+    *, model: str, proof_secret: str | None, environ: Mapping[str, str] | None = None,
+) -> B14PageReader:
+    """Select one destination for this conversion, after the existing OCR gate.
+
+    The ordinary router keeps its own deadlines. Never retry a page on the
+    other path: a timed-out read may already have incurred a charge.
+    """
+    source = os.environ if environ is None else environ
+    value = source.get(CHAT_SCAN_READ_ENABLED_ENV, "")
+    use_chat = isinstance(value, str) and value.strip().lower() == "true"
+    return B14PageReader(
+        model=model,
+        proof_secret=proof_secret,
+        path=B14_CHAT_PATH if use_chat else B14_SCAN_READ_PATH,
+        check_scan_request=use_chat,
+        timeout_seconds=SCAN_PAGE_TIMEOUT_SECONDS,
+    )
 
 
 def scan_daily_page_limit(
@@ -508,4 +531,5 @@ __all__ = [
     "scan_daily_limit_for_grade",
     "scan_daily_page_limit",
     "scan_page_ceiling",
+    "scan_page_reader",
 ]

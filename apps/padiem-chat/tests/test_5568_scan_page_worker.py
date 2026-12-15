@@ -9,9 +9,17 @@ conversion has when the switch is off.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
+import io
+import json
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
+
+import pytest
+from PIL import Image
 
 from app.document_convert_scan import (
     DEFAULT_SCAN_DAILY_PAGES,
@@ -361,9 +369,14 @@ async def test_a_partial_page_counts_as_read_and_keeps_its_text() -> None:
     assert "PAGE-1" in bucket.objects[markdown_object_key("user1", "job1", "item1")].decode()
 
 
-async def test_the_switch_off_path_never_touches_page_state(monkeypatch) -> None:
+@pytest.mark.parametrize("chat_read", [None, "false", "true"])
+async def test_the_switch_off_path_never_touches_page_state(monkeypatch, chat_read) -> None:
     from app import document_convert_routes as routes
 
+    if chat_read is None:
+        monkeypatch.delenv("PADIEM_CHAT_SCAN_READ_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("PADIEM_CHAT_SCAN_READ_ENABLED", chat_read)
     ledger = FakeLedger()
     bucket = FakeBucket()
     item = SimpleNamespace(id="item1", name="text.pdf", original_key="orig", page_count=1)
@@ -385,6 +398,85 @@ async def test_the_switch_off_path_never_touches_page_state(monkeypatch) -> None
     assert calls["convert"] == 1
     assert ledger.ensure_calls == 0
     assert ledger.item_state["status"] == JOB_STATUS_REVIEWED
+
+
+async def test_chat_scan_switch_changes_only_the_signed_destination(monkeypatch):
+    from app import document_convert_routes as routes
+    from app import pdfmd_scan_ocr as ocr
+    from app.b14_service_proof import PROOF_HEADER, PROOF_TIME_HEADER
+
+    secret = "synthetic-scan-proof-" + "x" * 32
+    monkeypatch.setenv("PADIEM_B14_SERVICE_PROOF_SECRET", secret)
+    jpeg = io.BytesIO()
+    Image.new("RGB", (12, 12), "white").save(jpeg, "JPEG")
+    page = ScanPage(number=1, kind=PAGE_KIND_SCAN, text_characters=0, image_jpeg=jpeg.getvalue())
+    plan = SimpleNamespace(page_count=1, scan_pages=(page,))
+    model = "grade/fixture"
+    item = SimpleNamespace(id="item1", name="scan.pdf", original_key="orig", page_count=1)
+    job = SimpleNamespace(id="job1", mode="fast")
+    converted = SimpleNamespace(markdown="<!-- padiem:page 1 -->\n원문\n", page_count=1)
+    monkeypatch.setattr(routes, "plan_scan_pages", lambda **kwargs: plan)
+    monkeypatch.setattr(routes, "convert_pdf_to_markdown", lambda **kwargs: converted)
+    sent = []
+
+    def send(request, timeout):
+        headers = {k.lower(): v for k, v in request.header_items()}
+        message = headers[PROOF_TIME_HEADER.lower()].encode("ascii") + b"." + request.data
+        assert headers[PROOF_HEADER.lower()] == hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+        assert request.get_method() == "POST"
+        assert timeout == SCAN_PAGE_TIMEOUT_SECONDS
+        sent.append((request.full_url, request.data))
+        return 200, json.dumps({
+            "model": model, "choices": [{"message": {"content": "판독 본문"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 18},
+        }).encode()
+
+    monkeypatch.setattr(ocr, "_urlopen", send)
+    # Freeze only the page reader's clock so entire reports are comparable.
+    monkeypatch.setattr(ocr, "time", SimpleNamespace(monotonic=lambda: 42.0))
+    expected = None
+    for setting, path in (
+        (None, "/api/pilot/v1/scan-pages/read"),
+        ("false", "/api/pilot/v1/scan-pages/read"),
+        ("yes", "/api/pilot/v1/scan-pages/read"),
+        ("true", "/api/pilot/v1/chat/completions"),
+        ("false", "/api/pilot/v1/scan-pages/read"),
+    ):
+        if setting is None:
+            monkeypatch.delenv("PADIEM_CHAT_SCAN_READ_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("PADIEM_CHAT_SCAN_READ_ENABLED", setting)
+        ledger, bucket = FakeLedger(), FakeBucket()
+        bucket.objects["orig"] = b"%PDF-fixture"
+        sent.clear()
+        await asyncio.wait_for(
+            routes._run_conversion(ledger, bucket, "user1", item, job, scan_model_id=model),
+            timeout=SCAN_PAGE_TIMEOUT_SECONDS,
+        )
+        assert len(sent) == 1
+        url, body = sent[0]
+        assert url == ocr.DEFAULT_B14_ORIGIN + path
+        payload = json.loads(body)
+        assert payload["stream"] is False and "tools" not in payload
+        assert payload["model"] == model
+        assert payload["messages"] == [{"role": "user", "content": [
+            {"type": "text", "text": ocr.SCAN_OCR_PROMPT},
+            {"type": "image_url", "image_url": {
+                "url": "data:image/jpeg;base64," + base64.b64encode(jpeg.getvalue()).decode("ascii"),
+            }},
+        ]}]
+        state = ledger.item_state
+        assert state is not None
+        assert state["status"] == JOB_STATUS_REVIEWED
+        assert ledger.rows[1]["reasoning_tokens"] == 3
+        assert ledger.rows[1]["attempts"] == 1
+        markdown = bucket.objects[state["markdown_key"]].decode()
+        assert "판독 본문" in markdown
+        assert all(value != jpeg.getvalue() for value in bucket.objects.values())
+        assert state["report"]["scan_pages"]["pages"][0]["seconds"] == 0.0
+        if expected is None:
+            expected = body, state, markdown
+        assert (body, state, markdown) == expected
 
 
 # -- the real 116 schema, through SQLite -------------------------------------
