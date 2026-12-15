@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -63,6 +64,30 @@ async def _append(store, upload_id, offset, data):
         **OWNER, upload_id=upload_id, offset=offset, data=base64.b64encode(data).decode("ascii"))
 
 
+def _memory_logger_counts():
+    root = logging.getLogger()
+    counts = {"root": len(root.handlers)}
+    for name in ("asyncio", "app", "app.queue_store_proxy", "internal_store", "pc_output_store"):
+        logger = root.manager.loggerDict.get(name)
+        counts[name] = len(logger.handlers) if isinstance(logger, logging.Logger) else 0
+    return counts
+
+
+def _memory_failure_details(snapshot, thread_names, logger_counts):
+    lines = [
+        f"threads at start: {thread_names!r}",
+        "logger handlers at start: " + ", ".join(f"{name}={count}" for name, count in logger_counts.items()),
+        "top live allocations at end (up to 15):",
+    ]
+    root = QUEUE.parents[1]
+    for stat in snapshot.statistics("lineno")[:15]:
+        frame = stat.traceback[0]
+        path = Path(frame.filename)
+        label = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        lines.append(f"  {label}:{frame.lineno}: {stat.size} bytes")
+    return "\n".join(lines)
+
+
 def test_nine_megabytes_store_and_read_through_rpc_with_bounded_memory(tmp_path):
     text = "head\n" + "01234\n" * 1_500_000 + "tail\n"
     size = len(text)  # All ASCII, so the existing read RPC can use fixed offsets.
@@ -96,13 +121,19 @@ def test_nine_megabytes_store_and_read_through_rpc_with_bounded_memory(tmp_path)
         assert count == size and digest.digest() == expected
         assert await proxy.store_pc_output(**OWNER, dispatch_id=job, content=text) == ref
 
+    thread_names = tuple(thread.name for thread in threading.enumerate())
+    logger_counts = _memory_logger_counts()
     tracemalloc.start()
     try:
         asyncio.run(asyncio.wait_for(transfer(), timeout=45))
         peak = tracemalloc.get_traced_memory()[1]
+        # The snapshot is taken after reading the peak and only for a failure.
+        assert peak < 3_000_000, (
+            f"extra peak {peak} bytes for output size {size}\n"
+            + _memory_failure_details(tracemalloc.take_snapshot(), thread_names, logger_counts)
+        )
     finally:
         tracemalloc.stop()
-    assert peak < 3_000_000, f"extra peak {peak} bytes for output size {size}"
 
 
 def test_upload_resumes_after_data_write_without_checkpoint(tmp_path, monkeypatch):
