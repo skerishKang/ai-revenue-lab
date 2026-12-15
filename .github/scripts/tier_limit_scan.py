@@ -303,6 +303,43 @@ def python_sites(tree):
                 yield node, "member", node.id
 
 
+# Python 3.13 ast.dump() omits empty lists and optional None fields by default;
+# earlier versions print them. The allowlist fingerprints use the 3.13 form,
+# so build that same text on every interpreter version.
+_OPTIONAL_FIELDS = frozenset({
+    "AnnAssign.value", "Assert.msg", "Assign.type_comment", "AsyncFor.type_comment",
+    "AsyncFunctionDef.returns", "AsyncFunctionDef.type_comment", "AsyncWith.type_comment",
+    "Constant.kind", "ExceptHandler.type", "ExceptHandler.name", "For.type_comment",
+    "FormattedValue.format_spec", "FunctionDef.returns", "FunctionDef.type_comment",
+    "ImportFrom.module", "ImportFrom.level", "MatchAs.pattern", "MatchAs.name",
+    "MatchMapping.rest", "MatchStar.name", "ParamSpec.default_value", "Raise.exc",
+    "Raise.cause", "Return.value", "Slice.lower", "Slice.upper", "Slice.step",
+    "TypeVar.bound", "TypeVar.default_value", "TypeVarTuple.default_value",
+    "With.type_comment", "Yield.value", "alias.asname", "arg.annotation",
+    "arg.type_comment", "arguments.vararg", "arguments.kwarg", "keyword.arg",
+    "match_case.guard", "withitem.optional_vars",
+})
+
+
+def stable_dump(node):
+    if isinstance(node, ast.AST):
+        args = []
+        for name in node._fields:
+            try:
+                value = getattr(node, name)
+            except AttributeError:
+                continue
+            if value is None and f"{type(node).__name__}.{name}" in _OPTIONAL_FIELDS:
+                continue
+            if isinstance(value, list) and not value:
+                continue
+            args.append(f"{name}={stable_dump(value)}")
+        return f"{type(node).__name__}({', '.join(args)})"
+    if isinstance(node, list):
+        return "[" + ", ".join(stable_dump(item) for item in node) + "]"
+    return repr(node)
+
+
 def python_findings(source):
     comments = {
         token.start[0] for token in tokenize.generate_tokens(io.StringIO(source).readline)
@@ -310,7 +347,7 @@ def python_findings(source):
     }
     for node, reason, name in python_sites(ast.parse(source)):
         if node.lineno not in comments and node.end_lineno not in comments:
-            yield Finding(node.lineno, reason, name + " " + ast.dump(node))
+            yield Finding(node.lineno, reason, name + " " + stable_dump(node))
 
 
 def text_findings(source):

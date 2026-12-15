@@ -223,6 +223,20 @@ def _row_to_dict(row: Any) -> dict[str, Any] | None:
         return None
 
 
+def _changed_row_count(result: Any) -> int | None:
+    """How many rows one ``statement.run()`` changed, or ``None`` if unprovable.
+
+    ``meta.changes`` is the D1 counter for rows a statement actually modified.
+    A result that cannot answer stays ``None`` so the caller keeps its older,
+    weaker evidence instead of guessing.
+    """
+    meta = result.get("meta") if isinstance(result, dict) else getattr(result, "meta", None)
+    changes = meta.get("changes") if isinstance(meta, dict) else getattr(meta, "changes", None)
+    if isinstance(changes, bool) or not isinstance(changes, int) or changes < 0:
+        return None
+    return changes
+
+
 def _rows_from_result(result: Any) -> list[dict[str, Any]]:
     if result is None:
         return []
@@ -495,13 +509,22 @@ class D1ProjectFileStore:
         return await self.get_file(user_id, project_id, file_id) is not None
 
     async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
-        """Claim a trashed row for permanent deletion, or report it taken."""
+        """Claim a trashed row for permanent deletion, or report it taken.
+
+        The claim is proven by the guarded write itself (``meta.changes``), not
+        by comparing the stored stamp: ``_now_iso`` has millisecond resolution,
+        so two callers in the same millisecond write the same value and the
+        second one would read its own look-alike stamp back as a win (#9911).
+        """
         marked_at = _now_iso()
-        await self._run(
+        result = await self._run(
             "UPDATE project_files SET purging_at=? WHERE id=? AND user_id=? AND project_id=? "
             "AND deleted_at IS NOT NULL AND purging_at IS NULL",
             marked_at, file_id, user_id, project_id,
         )
+        changed = _changed_row_count(result)
+        if changed is not None:
+            return changed == 1
         record = await self._record_including_trashed(user_id, project_id, file_id)
         return record is not None and record.purging_at == marked_at
 

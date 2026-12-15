@@ -64,6 +64,7 @@ def project_work_log(log: CalendarWorkLog) -> CalendarItemProjection:
         source_ref=f"work_log:{log.log_id}",
         created_at=log.created_at.isoformat(),
         updated_at=log.updated_at.isoformat(),
+        completed_at=log.completed_at.isoformat() if log.completed_at else None,
     )
 
 
@@ -92,6 +93,7 @@ def project_appointment(
         source_ref=f"appointment:{apt.appointment_id}",
         created_at=apt.created_at.isoformat(),
         updated_at=apt.updated_at.isoformat(),
+        completed_at=apt.completed_at.isoformat() if apt.completed_at else None,
     )
 
 

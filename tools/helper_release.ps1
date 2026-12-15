@@ -5,7 +5,9 @@
 # what the bucket lacks through the existing paired publish half,
 # re-downloads from the public URL to verify, and prints the four
 # PC_USER_HELPER_* values for the server .env. With -ApplyEnv (requires
-# -Publish) it also applies those values on the server over ssh.
+# -Publish) it also applies those values on the server over ssh through the
+# COM2 WSL root shell (ssh $Com2Host wsl -u root -- bash -s): COM2's ssh lands
+# in a Windows shell that has no sudo.
 # Dry-run is the default: without -Publish nothing is uploaded.
 [CmdletBinding()]
 param([string]$RunId,[string]$ArtifactDir,[switch]$Publish,[switch]$ApplyEnv,
@@ -29,6 +31,11 @@ if($Publish -and ($BaseUrl -cne $ProductionBaseUrl -or $Bucket -cne $ProductionB
 if($ApplyEnv -and -not $Publish){throw 'applyenv_requires_publish'}
 $PublishScript=Join-Path $PSScriptRoot '..\apps\claw-connect\release-windows-paired-publish.ps1'
 . ([IO.Path]::GetFullPath($PublishScript))
+# A freshly uploaded R2 object can stay 404 on the public host for minutes
+# (rc9 took minutes, not the library's 40 s). Wait longer here; a wrong served
+# digest still fails at once, and a 404 that outlasts the wait is reported as
+# a visibility delay instead of an upload or digest failure.
+$script:PairedServedRetryLimit=36
 if(-not $OutRoot){
     $tag=if($RunId){$RunId}else{[Guid]::NewGuid().ToString('N').Substring(0,8)}
     $OutRoot=Join-Path ([IO.Path]::GetTempPath()) "helper-release-$tag"
@@ -121,16 +128,24 @@ function Get-BucketAbsent {
 }
 $absent=@(Get-BucketAbsent)
 if($Publish){
-    if($absent.Count -gt 0){
-        $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
-        if(-not $wrangler){throw 'wrangler_unavailable'}
-        Publish-PairedArtifacts -BaseUrl $BaseUrl -Bucket $Bucket -Prefix $Prefix -Artifacts $absent `
-            -Bundle $bundleDir -ShaSet $shaSet -Wrangler $wrangler -OutRoot $OutRoot
-    }
-    foreach($Name in $Artifacts){
-        $tmp=Join-Path $OutRoot ('served-'+$Name)
-        Wait-PairedServedDigest -Name $Name -Url "$BaseUrl/$Prefix$Name" -OutFile $tmp -Sha256 $shaSet[$Name]
-        Remove-Item -LiteralPath $tmp -Force
+    try {
+        if($absent.Count -gt 0){
+            $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
+            if(-not $wrangler){throw 'wrangler_unavailable'}
+            Publish-PairedArtifacts -BaseUrl $BaseUrl -Bucket $Bucket -Prefix $Prefix -Artifacts $absent `
+                -Bundle $bundleDir -ShaSet $shaSet -Wrangler $wrangler -OutRoot $OutRoot
+        }
+        foreach($Name in $Artifacts){
+            $tmp=Join-Path $OutRoot ('served-'+$Name)
+            Wait-PairedServedDigest -Name $Name -Url "$BaseUrl/$Prefix$Name" -OutFile $tmp -Sha256 $shaSet[$Name]
+            Remove-Item -LiteralPath $tmp -Force
+        }
+    } catch {
+        $message=$_.Exception.Message
+        if($message -like 'paired_served_uploaded_but_not_visible:*'){
+            throw "helper_release_public_url_delayed: $message; the upload is in the bucket and only the public answer lags. Re-run the same command: already-served files are skipped."
+        }
+        throw
     }
 }
 if($ApplyEnv){
@@ -145,7 +160,8 @@ if($ApplyEnv){
     [IO.File]::WriteAllText($stdinFile,$applyText,[Text.UTF8Encoding]::new($false))
     $stdoutFile=Join-Path $OutRoot 'helper-env-apply.stdout.txt'
     $stderrFile=Join-Path $OutRoot 'helper-env-apply.stderr.txt'
-    $sshArgs=@('-o','BatchMode=yes',$Com2Host,'sudo','-n','bash','-s','--',
+    $sshArgs=@('-o','BatchMode=yes',$Com2Host,
+               'wsl','-u','root','--','bash','-s','--',
                $installUrl,$shaSet['padiem-user-helper.exe'],
                $shaSet['padiem-document-parser.exe'],$shaSet['pc-helper-manifest.json'],'--apply')
     $proc=Start-Process -FilePath 'ssh' -ArgumentList $sshArgs `

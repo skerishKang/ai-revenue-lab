@@ -604,15 +604,18 @@ def test_the_read_only_surface_selects_metadata_and_counts_only(tmp_path, capsys
     # PRAGMA-only bound from 20 to 21.
     # Migration 169 adds chat_custom_credential_events as a column representative, raising the PRAGMA-only bound from 21 to 22
     # Migration 173 adds projects as a column representative, raising the PRAGMA-only bound from 22 to 23
-    assert tables and len(tables) <= 23
+    # Migration 174 adds claw_approved_memory as a column representative, raising the PRAGMA-only bound from 23 to 24
+    # Migration 176 adds padiem_calendar_appointment as a column representative, raising the PRAGMA-only bound from 24 to 25
+    assert "padiem_calendar_appointment" in tables
+    assert tables and len(tables) <= 25
     # When migration 139 is explicitly included for its row-count evidence,
-    # the detail scope gains exactly one table and remains bounded at 24.
+    # the detail scope gains exactly one table and remains bounded at 26.
     maintenance_tables = gate.detail_tables(
         inventory, up_to, schema["tables"],
         extra_names=("139_pc_helper_maintenance_jobs.sql",),
     )
     assert set(maintenance_tables) == set(tables) | {"pc_helper_maintenance_jobs"}
-    assert len(maintenance_tables) <= 24
+    assert len(maintenance_tables) <= 26
     columns, counts = gate.detail_rows(detail_payload(schema, tables), tables)
     assert set(counts) == set(tables)
     assert all(value == 7 for value in counts.values())

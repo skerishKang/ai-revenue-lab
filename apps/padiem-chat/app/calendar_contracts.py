@@ -244,6 +244,7 @@ class CalendarWorkLog:
     content: str | None
     created_at: datetime
     updated_at: datetime
+    completed_at: datetime | None = None
 
     @classmethod
     def create(
@@ -309,6 +310,7 @@ class CalendarAppointment:
     reminder_minutes: int | None
     created_at: datetime
     updated_at: datetime
+    completed_at: datetime | None = None
 
     @classmethod
     def create(
@@ -474,6 +476,7 @@ class CalendarItemProjection:
     created_at: str
     updated_at: str
     artifact: dict[str, str] | None = None
+    completed_at: str | None = None
 
     def safe_dict(self) -> dict[str, Any]:
         return {
@@ -492,6 +495,7 @@ class CalendarItemProjection:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "artifact": self.artifact,
+            "completed_at": self.completed_at,
         }
 
 

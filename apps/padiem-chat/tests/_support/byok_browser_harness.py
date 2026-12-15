@@ -84,6 +84,7 @@ HARNESS = """<!doctype html>
   </form>
   <script src="./product-capabilities.js"></script>
 <script src="./byok-one-screen.js"></script>
+<script src="./byok-trash.js"></script>
 <script src="./chat-key-card.js"></script>
 </body>
 </html>
@@ -171,6 +172,9 @@ def _provider_rows() -> list[dict]:
 def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "signed_in"):
     state = {
         "credentials": {},
+        "trashed": {},
+        "restore_urls": [],
+        "permanent_urls": [],
         "put_bodies": [],
         "delete_urls": [],
         "credential_gets": 0,
@@ -285,6 +289,14 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
                 route.fulfill(status=200, json={
                     "ok": True,
                     "credentials": credentials,
+                    "trashed_credentials": [
+                        {
+                            "provider": provider,
+                            "key_last4": row["last4"],
+                            "deleted_at": row["deleted_at"],
+                        }
+                        for provider, row in state["trashed"].items()
+                    ],
                     "providers": _provider_rows(),
                     "key_scope_options": state["key_scope_options"],
                 })
@@ -299,6 +311,8 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
                     "last4": str(payload.get("api_key", ""))[-4:],
                     "endpoint": str(payload.get("endpoint", "")),
                 }
+                # #9911: a fresh save over a trashed row brings the key live.
+                state["trashed"].pop(provider, None)
                 route.fulfill(status=200, json={
                     "ok": True,
                     "credential": {
@@ -312,9 +326,29 @@ def _open_harness(browser, base_url: str, *, viewport: dict, auth_mode: str = "s
             if request.method == "DELETE":
                 state["delete_urls"].append(request.url)
                 provider = urlsplit(request.url).query.removeprefix("provider=")
-                state["credentials"].pop(provider, None)
+                # #9911: delete moves the row to trash; it stays restorable.
+                row = state["credentials"].pop(provider, None)
+                if row is not None:
+                    state["trashed"][provider] = {
+                        "last4": row["last4"],
+                        "deleted_at": "2026-01-01T00:00:00Z",
+                    }
                 route.fulfill(status=200, json={"ok": True, "deleted": True})
                 return
+        if path == "/api/chat/custom/credential/restore":
+            state["restore_urls"].append(request.url)
+            provider = urlsplit(request.url).query.removeprefix("provider=")
+            row = state["trashed"].pop(provider, None)
+            if row is not None:
+                state["credentials"][provider] = {"last4": row["last4"], "endpoint": ""}
+            route.fulfill(status=200, json={"ok": True, "restore": True, "provider": provider})
+            return
+        if path == "/api/chat/custom/credential/permanent":
+            state["permanent_urls"].append(request.url)
+            provider = urlsplit(request.url).query.removeprefix("provider=")
+            state["trashed"].pop(provider, None)
+            route.fulfill(status=200, json={"ok": True, "purge": True, "provider": provider})
+            return
         if path == "/api/chat/custom/models":
             provider = urlsplit(request.url).query.removeprefix("provider=")
             state["model_gets"].append(provider)

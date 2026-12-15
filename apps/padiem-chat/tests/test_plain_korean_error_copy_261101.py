@@ -26,6 +26,7 @@ from _support import plain_korean_error_copy_source as sheets
 LOCALE = sheets.locale()
 APP_JS = sheets.app_js()
 MEMORY_JS = sheets.memory_js()
+MEMORY_RENDER_JS = sheets.memory_render_js()
 RUN_HISTORY_JS = sheets.run_history_js()
 TRANSPORT = sheets.transport()
 FRONT_WORKER = sheets.front_worker()
@@ -99,11 +100,11 @@ def test_the_server_status_token_is_never_echoed_as_screen_copy():
     token, because an invented label there would read as a derived run status.
     That contract is asserted below so this file cannot quietly undo it.
     """
-    assert 'badge.textContent = memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown");' in MEMORY_JS
-    assert ', value: memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown") },' in MEMORY_JS
+    assert 'badge.textContent = memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown");' in MEMORY_RENDER_JS
+    assert ', value: memory.status === "approved" ? deps.clawT("claw-memory-status-approved") : deps.uiT("status-unknown") },' in MEMORY_RENDER_JS
     # The old echoes are gone, not merely shadowed by a new line.
-    assert '? String(item.status || "") : statusText' not in (APP_JS + MEMORY_JS + RUN_HISTORY_JS)
-    assert ': (memory.status || "")' not in (APP_JS + MEMORY_JS + RUN_HISTORY_JS)
+    assert '? String(item.status || "") : statusText' not in (APP_JS + MEMORY_JS + MEMORY_RENDER_JS + RUN_HISTORY_JS)
+    assert ': (memory.status || "")' not in (APP_JS + MEMORY_JS + MEMORY_RENDER_JS + RUN_HISTORY_JS)
     # The protected contract still holds.
     assert "return text === key ? raw : text;" in RUN_HISTORY_JS
 

@@ -1574,6 +1574,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/chat/custom/credential/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "custom_credential_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/chat/custom/credential/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "custom_credential_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/chat/custom/credential/test",
   "methods": [
    "GET",
@@ -2627,6 +2643,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_memory_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/skills/proposals",
   "methods": [
    "POST"
@@ -2934,6 +2966,22 @@
    "PUT"
   ],
   "endpoint": "calendar_work_log_manage"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_completion"
  },
  {
   "type": "Route",
