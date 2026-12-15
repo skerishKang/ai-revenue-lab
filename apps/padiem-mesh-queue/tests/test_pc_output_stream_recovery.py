@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import redirect_stdout
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import tracemalloc
@@ -29,6 +32,7 @@ from padiem_ai_core.output_store import PC_OUTPUT_PART_BYTES
 OWNER = dict(user_id="fixture-user", subject_id="fixture-subject",
              run_id="fixture-run", device_id="fixture-device")
 SERVICE_PROOF = "test-queue-only-service-proof"
+_MEMORY_PEAK_LIMIT = 3_000_000
 
 
 def _proxy(store):
@@ -88,7 +92,7 @@ def _memory_failure_details(snapshot, thread_names, logger_counts):
     return "\n".join(lines)
 
 
-def test_nine_megabytes_store_and_read_through_rpc_with_bounded_memory(tmp_path):
+def _measure_nine_megabyte_transfer(tmp_path):
     text = "head\n" + "01234\n" * 1_500_000 + "tail\n"
     size = len(text)  # All ASCII, so the existing read RPC can use fixed offsets.
     expected = hashlib.sha256(text.encode("utf-8")).digest()
@@ -123,17 +127,41 @@ def test_nine_megabytes_store_and_read_through_rpc_with_bounded_memory(tmp_path)
 
     thread_names = tuple(thread.name for thread in threading.enumerate())
     logger_counts = _memory_logger_counts()
+    details = None
     tracemalloc.start()
     try:
         asyncio.run(asyncio.wait_for(transfer(), timeout=45))
         peak = tracemalloc.get_traced_memory()[1]
         # The snapshot is taken after reading the peak and only for a failure.
-        assert peak < 3_000_000, (
-            f"extra peak {peak} bytes for output size {size}\n"
-            + _memory_failure_details(tracemalloc.take_snapshot(), thread_names, logger_counts)
-        )
+        if peak >= _MEMORY_PEAK_LIMIT:
+            details = _memory_failure_details(tracemalloc.take_snapshot(), thread_names, logger_counts)
     finally:
         tracemalloc.stop()
+    if details is not None:
+        print(details, file=sys.stderr)
+    return {"extra_peak": peak, "output_size": size}
+
+
+def test_nine_megabytes_store_and_read_through_rpc_with_bounded_memory(tmp_path):
+    # Prior tests can expand CPython's process-wide intern table during tracing.
+    # Measure the same transfer in a fresh interpreter, not a warmed pytest process.
+    env = os.environ.copy()
+    # Direct script execution must retain assertions and start tracing only in the probe.
+    env.pop("PYTHONOPTIMIZE", None)
+    env.pop("PYTHONTRACEMALLOC", None)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = str(QUEUE.parents[1] / "packages" / "padiem-ai-core")
+    child = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(tmp_path)],
+        env=env, capture_output=True, encoding="utf-8", timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+    result = json.loads(child.stdout)
+    peak, size = result["extra_peak"], result["output_size"]
+    print(f"extra peak {peak} bytes for output size {size}")
+    assert peak < _MEMORY_PEAK_LIMIT, (
+        f"extra peak {peak} bytes for output size {size}\n" + child.stderr
+    )
 
 
 def test_upload_resumes_after_data_write_without_checkpoint(tmp_path, monkeypatch):
@@ -336,3 +364,9 @@ def test_deferred_receipt_failure_never_removes_the_result(tmp_path, monkeypatch
         assert original.decode() not in log
 
     asyncio.run(asyncio.wait_for(transfer(), timeout=10))
+
+
+if __name__ == "__main__":
+    with redirect_stdout(sys.stderr):
+        measurement = _measure_nine_megabyte_transfer(Path(sys.argv[1]))
+    print(json.dumps(measurement))
