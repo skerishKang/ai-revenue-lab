@@ -48,7 +48,7 @@ MIGRATION_NAMES = (
     "105_conversation_soft_delete.sql",
     "171_project_files_trash.sql",
     "172_project_files_purging_at.sql",
-    "175_project_trash.sql",
+    "173_project_trash.sql",
 )
 
 OWNER = "usr_" + "a" * 32

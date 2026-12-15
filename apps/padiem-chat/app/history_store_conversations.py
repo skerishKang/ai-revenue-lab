@@ -45,7 +45,7 @@ _LIVE_PROJECT_FRAGMENTS = (_LIVE_PROJECT_SQL, _SEARCH_LIVE_PROJECT_SQL)
 
 
 def _project_trash_missing(exc: BaseException) -> bool:
-    """#9911: a pre-migration-175 database has no projects.deleted_at column
+    """#9911: a pre-migration-173 database has no projects.deleted_at column
     (minimal schemas may lack the projects table entirely). Live conversation
     reads then run without the trashed-project predicate, exactly like the
     pinned fallback for a pre-104 database."""
@@ -101,7 +101,7 @@ class ConversationStore(StoreCore):
         A database that has not applied migration 104 still answers the same
         owner/product-scoped read (pinned reported as false), so the sidebar
         list never fails because the schema is one migration behind. #9911
-        adds the same tolerance for a pre-175 database: the trashed-project
+        adds the same tolerance for a pre-173 database: the trashed-project
         predicate drops out when projects.deleted_at is absent.
         """
         return await self._all_variants([
@@ -475,7 +475,7 @@ class ConversationStore(StoreCore):
                 *params, size + 1,
             )
         except Exception as exc:
-            # #9911: a pre-migration-175 database lists projects without the
+            # #9911: a pre-migration-173 database lists projects without the
             # trash columns, like the pinned fallback for conversations.
             if not _project_live_missing(exc):
                 raise
