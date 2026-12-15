@@ -1,15 +1,20 @@
 # #9942: one command from a CI candidate build to reviewed env values.
 # Downloads the pc-helper-paired-candidate artifact of a CI run, verifies the
-# bundle against its manifest digests, optionally publishes through the
-# existing paired publish half, re-downloads from the public URL to verify,
-# and prints the four PC_USER_HELPER_* values for the server .env.
+# bundle against its manifest digests, checks the release bucket directly
+# (a public-URL 404 is never proof of absence), optionally publishes only
+# what the bucket lacks through the existing paired publish half,
+# re-downloads from the public URL to verify, and prints the four
+# PC_USER_HELPER_* values for the server .env. With -ApplyEnv (requires
+# -Publish) it also applies those values on the server over ssh.
 # Dry-run is the default: without -Publish nothing is uploaded.
 [CmdletBinding()]
-param([string]$RunId,[string]$ArtifactDir,[switch]$Publish,
+param([string]$RunId,[string]$ArtifactDir,[switch]$Publish,[switch]$ApplyEnv,
       [string]$OutRoot='',
       [string]$BaseUrl='https://downloads.padiem.net',
       [string]$Bucket='padiem-pc-helper-releases',
-      [string]$Repo='skerishKang/ai-revenue-lab')
+      [string]$Repo='skerishKang/ai-revenue-lab',
+      [string]$R2ObjectDir='',
+      [string]$Com2Host='comp2')
 $ErrorActionPreference='Stop'
 $ProductionBaseUrl='https://downloads.padiem.net'
 $ProductionBucket='padiem-pc-helper-releases'
@@ -21,6 +26,7 @@ if([string]::IsNullOrWhiteSpace($RunId) -eq [string]::IsNullOrWhiteSpace($Artifa
 if($Publish -and ($BaseUrl -cne $ProductionBaseUrl -or $Bucket -cne $ProductionBucket)){
     throw 'unreviewed_release_target'
 }
+if($ApplyEnv -and -not $Publish){throw 'applyenv_requires_publish'}
 $PublishScript=Join-Path $PSScriptRoot '..\apps\claw-connect\release-windows-paired-publish.ps1'
 . ([IO.Path]::GetFullPath($PublishScript))
 if(-not $OutRoot){
@@ -66,34 +72,80 @@ $shaSet['pc-helper-manifest.json']=Get-Digest $memberPath['pc-helper-manifest.js
 $Version=[string]$manifest.version
 if(-not $Version){throw 'candidate_manifest_shape_invalid'}
 $Prefix="pc-helper/$Version/"
-function Test-ServedConflict {
+# Bucket-direct existence check (#9942 step 2): the public URL can lag the
+# bucket (an uploaded parser still answered 404), so absence is proven only
+# by the bucket itself. R2ObjectDir mirrors the bucket locally for tests.
+function Get-BucketAbsent {
+    $absent=@()
     foreach($Name in $Artifacts){
-        $tmp=Join-Path $OutRoot ('check-'+$Name)
-        $status=Get-PairedServedStatus -Url "$BaseUrl/$Prefix$Name" -OutFile $tmp
-        if($status -eq 200){
-            if((Get-Digest $tmp) -cne $shaSet[$Name]){
-                throw "immutable_release_conflict: $Name already served with different bytes"
+        $key="$Prefix$Name"
+        $present=$false
+        if($R2ObjectDir){
+            $local=Join-Path $R2ObjectDir ($key -replace '/', [IO.Path]::DirectorySeparatorChar)
+            if(Test-Path -LiteralPath $local -PathType Leaf){
+                if((Get-Digest $local) -cne $shaSet[$Name]){
+                    throw "immutable_release_conflict: $Name already stored with different bytes"
+                }
+                $present=$true
             }
-        } elseif($status -ne 404){
-            throw "paired_served_check_failed: HTTP $status from the public URL for $Name"
+        } else {
+            $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
+            if(-not $wrangler){throw 'wrangler_unavailable'}
+            $tmp=Join-Path $OutRoot ('bucket-'+$Name)
+            $previous=$ErrorActionPreference
+            $ErrorActionPreference='Continue'
+            try {
+                & $wrangler.Source r2 object get "$Bucket/$key" --remote --file="$tmp" *> $null
+                $rc=$LASTEXITCODE
+            } finally {
+                $ErrorActionPreference=$previous
+            }
+            if($rc -eq 0 -and (Test-Path -LiteralPath $tmp -PathType Leaf)){
+                if((Get-Digest $tmp) -cne $shaSet[$Name]){
+                    throw "immutable_release_conflict: $Name already stored with different bytes"
+                }
+                $present=$true
+            }
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}
         }
-        if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}
+        if(-not $present){$absent+=$Name}
     }
+    return $absent
 }
-Test-ServedConflict
+$absent=@(Get-BucketAbsent)
 if($Publish){
-    $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
-    if(-not $wrangler){throw 'wrangler_unavailable'}
-    Publish-PairedArtifacts -BaseUrl $BaseUrl -Bucket $Bucket -Prefix $Prefix -Artifacts $Artifacts `
-        -Bundle $bundleDir -ShaSet $shaSet -Wrangler $wrangler -OutRoot $OutRoot
+    if($absent.Count -gt 0){
+        $wrangler=Get-Command wrangler.cmd -ErrorAction SilentlyContinue
+        if(-not $wrangler){throw 'wrangler_unavailable'}
+        Publish-PairedArtifacts -BaseUrl $BaseUrl -Bucket $Bucket -Prefix $Prefix -Artifacts $absent `
+            -Bundle $bundleDir -ShaSet $shaSet -Wrangler $wrangler -OutRoot $OutRoot
+    }
     foreach($Name in $Artifacts){
         $tmp=Join-Path $OutRoot ('served-'+$Name)
-        $status=Get-PairedServedStatus -Url "$BaseUrl/$Prefix$Name" -OutFile $tmp
-        if($status -ne 200 -or (Get-Digest $tmp) -cne $shaSet[$Name]){
-            throw "paired_served_digest_mismatch: $Name"
-        }
+        Wait-PairedServedDigest -Name $Name -Url "$BaseUrl/$Prefix$Name" -OutFile $tmp -Sha256 $shaSet[$Name]
         Remove-Item -LiteralPath $tmp -Force
     }
+}
+if($ApplyEnv){
+    $installUrl="$BaseUrl/$Prefix"+'padiem-user-helper.exe'
+    foreach($digest in @($shaSet['padiem-user-helper.exe'],$shaSet['padiem-document-parser.exe'],$shaSet['pc-helper-manifest.json'])){
+        if($digest -notmatch '^[0-9a-f]{64}$'){throw 'helper_env_apply_failed'}
+    }
+    if($installUrl -notmatch '^https://[A-Za-z0-9._/-]+$'){throw 'helper_env_apply_failed'}
+    $applyPath=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\deploy\host-com2\helper_env_apply.sh'))
+    $applyText=([IO.File]::ReadAllText($applyPath) -replace "`r`n","`n")
+    $stdinFile=Join-Path $OutRoot 'helper_env_apply.sh'
+    [IO.File]::WriteAllText($stdinFile,$applyText,[Text.UTF8Encoding]::new($false))
+    $stdoutFile=Join-Path $OutRoot 'helper-env-apply.stdout.txt'
+    $stderrFile=Join-Path $OutRoot 'helper-env-apply.stderr.txt'
+    $sshArgs=@('-o','BatchMode=yes',$Com2Host,'sudo','-n','bash','-s','--',
+               $installUrl,$shaSet['padiem-user-helper.exe'],
+               $shaSet['padiem-document-parser.exe'],$shaSet['pc-helper-manifest.json'],'--apply')
+    $proc=Start-Process -FilePath 'ssh' -ArgumentList $sshArgs `
+        -RedirectStandardInput $stdinFile -RedirectStandardOutput $stdoutFile `
+        -RedirectStandardError $stderrFile -PassThru -Wait -NoNewWindow
+    foreach($line in (Get-Content -LiteralPath $stdoutFile)){Write-Output $line}
+    if($proc.ExitCode -ne 0){throw 'helper_env_apply_failed'}
 }
 Write-Output "HELPER_RELEASE_VERSION=$Version"
 Write-Output "HELPER_RELEASE_PUBLISHED=$([bool]$Publish)"
