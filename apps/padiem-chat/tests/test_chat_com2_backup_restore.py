@@ -32,7 +32,7 @@ COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_fee
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 173
+EXPECTED_MIGRATION_COUNT = 174
 EXPECTED_LAST_MIGRATION = "175_byok_credential_trash.sql"
 
 

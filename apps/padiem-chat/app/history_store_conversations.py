@@ -27,7 +27,7 @@ from .history_sources import conversation_log_ref, dump_assistant_sources, parse
 from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
-from .project_files import project_file_trash_expired
+from .project_files import _changed_row_count, project_file_trash_expired
 from .workspace_storage import _safe_identifier
 
 _LOG = logging.getLogger(__name__)
@@ -550,13 +550,20 @@ class ConversationStore(StoreCore):
         return await self.get_project(user_id, project_id) is not None
 
     async def mark_project_purging(self, user_id: str, project_id: str) -> bool:
-        """Claim a trashed project for permanent deletion, or report it taken."""
+        """Claim a trashed project for permanent deletion, or report it taken.
+
+        Same rule as ``mark_file_purging``: the guarded write decides the
+        winner, because a millisecond stamp can repeat between two callers.
+        """
         marked_at = _now_iso()
-        await self._run(
+        result = await self._run(
             "UPDATE projects SET purging_at=? WHERE id=? AND user_id=? "
             "AND deleted_at IS NOT NULL AND purging_at IS NULL",
             marked_at, project_id, user_id,
         )
+        changed = _changed_row_count(result)
+        if changed is not None:
+            return changed == 1
         record = await self._project_including_trashed(user_id, project_id)
         return record is not None and record.purging_at == marked_at
 

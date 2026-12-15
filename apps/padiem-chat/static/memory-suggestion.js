@@ -44,7 +44,7 @@
       hasOwner && !ready ? "memory-suggest-setting-unavailable" : "memory-suggest-setting-note",
     );
   }
-  async function request(path, method = "GET", body) {
+  async function request(url, method = "GET", body) {
     const options = {
       method, credentials: "same-origin", cache: "no-store",
       headers: { Accept: "application/json" },
@@ -53,8 +53,7 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    const settings = path === "?view=preferences" || method === "PATCH";
-    const response = await fetch(settings ? SETTINGS_ENDPOINT : ENDPOINT + path, options);
+    const response = await fetch(url, options);
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true) throw new Error("memory_suggestion_request_failed");
     return result;
@@ -66,7 +65,7 @@
     if (loading) return loading;
     const pending = (async () => {
       try {
-        const data = await request("?view=preferences");
+        const data = await request(SETTINGS_ENDPOINT);
         if (resetOwner() !== id || typeof data.enabled !== "boolean") return false;
         ready = true;
         allowed = data.enabled;
@@ -91,7 +90,7 @@
     changing = true;
     paintSettings();
     try {
-      const result = await request("", "PATCH", { enabled: value });
+      const result = await request(SETTINGS_ENDPOINT, "PATCH", { enabled: value });
       if (resetOwner() !== id || result.enabled !== value) return false;
       allowed = value;
       if (!value) document.querySelectorAll(".memory-suggestion-card")
@@ -144,7 +143,7 @@
       reject.disabled = true;
       status.textContent = t("memory-suggest-saving");
       try {
-        const result = await request("/approve", "POST", {
+        const result = await request(ENDPOINT + "/approve", "POST", {
           approved: true, proposal,
         });
         if (!result.memory || resetOwner() !== id || !card.isConnected) return;
@@ -162,7 +161,7 @@
       if (busy || resetOwner() !== id) return;
       busy = true;
       try {
-        await request("/reject", "POST", { proposal });
+        await request(ENDPOINT + "/reject", "POST", { proposal });
         card.remove();
       } catch (_) {
         status.textContent = t("memory-suggest-error");
@@ -187,7 +186,7 @@
     }
     try {
       const result = await request(
-        "?view=suggestion&conversation_id=" + encodeURIComponent(conversationId),
+        ENDPOINT + "?view=suggestion&conversation_id=" + encodeURIComponent(conversationId),
       );
       if (result.proposal && resetOwner() === id && enabled()) {
         show(article, result.proposal, id);

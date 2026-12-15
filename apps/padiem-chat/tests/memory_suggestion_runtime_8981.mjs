@@ -57,13 +57,14 @@ const window = {
   addEventListener:(type,cb)=>{(events[type]??=[]).push(cb)},
   dispatchEvent:e=>{(events[e.type]??[]).forEach(fn=>fn(e))},
 };
+const preferences = "/api/claw/memory/preferences";
 const fetch = async(url,opts)=>{
   const body=opts.body?JSON.parse(opts.body):null;
   calls.push({url,method:opts.method,body,account});
-  if (url.endsWith("/preferences") && opts.method === "GET") return {
+  if (url === preferences && opts.method === "GET") return {
     ok:true,json:async()=>({ok:true,enabled:pref.get(account)??true}),
   };
-  if (opts.method==="PATCH") {
+  if (url === preferences && opts.method === "PATCH") {
     pref.set(account,body.enabled);
     return {ok:true,json:async()=>({ok:true,enabled:body.enabled})};
   }
@@ -110,7 +111,10 @@ assert.equal(approvals.length,1);
 assert.equal(approvals[0].body.approved,true);
 assert.deepEqual(approvals[0].body.proposal,suggestion);
 assert.equal(memoryRefreshes,1);
-await api.setEnabled(false);
+assert.equal(await api.setEnabled(false), true);
+assert.equal(calls.at(-1).url, preferences);
+assert.equal(calls.at(-1).method, "PATCH");
+assert.deepEqual(calls.at(-1).body, {enabled:false});
 assert.equal(api.enabled(),false);
 const beforeOff=calls.length;
 await api.afterTurn(article(),"chat_three");
