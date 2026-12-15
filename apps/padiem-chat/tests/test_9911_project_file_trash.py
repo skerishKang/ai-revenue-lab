@@ -15,7 +15,7 @@ import json
 import pytest
 from starlette.requests import Request
 
-from app import project_file_routes, project_routes
+from app import project_file_routes, project_files, project_routes
 from app.d1_sqlite import SqliteD1
 from app.project_file_purge import purge_expired_project_files
 from app.project_files import D1ProjectFileStore
@@ -370,6 +370,22 @@ async def test_restore_refuses_a_file_being_purged(store, db):
         _request(store, bucket, method="POST", file_id=record.id))
     assert restored.status_code == 200
     assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", record.id) is None
+
+
+async def test_a_second_claim_in_the_same_millisecond_is_refused(store, db, monkeypatch):
+    """Two purgers can start inside one millisecond and must not both win.
+
+    ``_now_iso`` has millisecond resolution, so both callers write the same
+    stamp. The claim is decided by the guarded write; a stamp comparison would
+    hand the loser the same-looking value and let two purgers run at once.
+    """
+    record = await store.create_file(OWNER, PROJECT, "보고서.pdf", "extracted/pdf", "추출 본문")
+    assert await store.trash_file(OWNER, PROJECT, record.id) is True
+    monkeypatch.setattr(project_files, "_now_iso", lambda: "2026-12-16T00:00:00.000Z")
+
+    assert await store.mark_file_purging(OWNER, PROJECT, record.id) is True
+    assert await store.mark_file_purging(OWNER, PROJECT, record.id) is False
+    assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", record.id)
 
 
 async def test_permanent_delete_claim_conflicts_then_unmarks_on_failure(store, db):

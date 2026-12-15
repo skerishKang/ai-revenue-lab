@@ -31,6 +31,7 @@ from .history import (
     decode_project_cursor as decode_list_cursor,
     encode_project_cursor as encode_list_cursor,
 )
+from .project_files import project_file_trash_expired
 
 # 목록 한 페이지 크기. 전체 상한이 아니다 — 더 있으면 next_cursor 로 이어 받는다
 # (#5882). 승인 개수 자체를 이 수로 막지 않는다.
@@ -186,7 +187,7 @@ def _rows_from_result(result: Any) -> list[dict[str, Any]]:
 
 
 def _public_projection(row: dict[str, Any]) -> dict[str, Any]:
-    return {
+    payload = {
         "memory_id": str(row.get("id", "")),
         "workspace_id": str(row.get("workspace_id", "")),
         "memory_type": str(row.get("memory_type", "")),
@@ -197,6 +198,22 @@ def _public_projection(row: dict[str, Any]) -> dict[str, Any]:
         "created_at": str(row.get("created_at", "")),
         "updated_at": str(row.get("updated_at", "")),
     }
+    if row.get("deleted_at"):
+        payload["deleted_at"] = str(row["deleted_at"])
+        if row.get("purging_at"):
+            payload["purging_at"] = str(row["purging_at"])
+    return payload
+
+
+# #9911: a pre-migration-174 database has no claw_approved_memory.deleted_at
+# column. Live reads then run without the trash predicate, exactly like the
+# trashed-project fallback for a pre-173 database in history_store_conversations.
+_LIVE_MEMORY_SQL = " AND deleted_at IS NULL"
+
+
+def _memory_trash_column_missing(exc: BaseException) -> bool:
+    message = str(exc)
+    return "no such column" in message and ("deleted_at" in message or "purging_at" in message)
 
 
 class ApprovedMemoryStore(Protocol):
@@ -206,6 +223,13 @@ class ApprovedMemoryStore(Protocol):
     async def get_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None: ...
     async def update_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str, edit: CanonicalApprovedEdit) -> dict[str, Any] | None: ...
     async def delete_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
+    async def trash_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
+    async def restore_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
+    async def get_trashed_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None: ...
+    async def list_trashed_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]: ...
+    async def mark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
+    async def unmark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
+    async def purge_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
 
 
 class D1ApprovedMemoryStore:
@@ -233,6 +257,30 @@ class D1ApprovedMemoryStore:
         if values:
             statement = statement.bind(*values)
         return _rows_from_result(await statement.run())
+
+    async def _first_live(self, sql: str, *values: Any) -> dict[str, Any] | None:
+        try:
+            return await self._first(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._first(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
+
+    async def _all_live(self, sql: str, *values: Any) -> list[dict[str, Any]]:
+        try:
+            return await self._all(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._all(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
+
+    async def _run_live(self, sql: str, *values: Any) -> Any:
+        try:
+            return await self._run(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._run(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
 
     async def approve_memory(self, *, user_id: str, workspace_id: str, proposal: CanonicalApprovedProposal) -> dict[str, Any]:
         if not user_id or not workspace_id:
@@ -275,13 +323,13 @@ class D1ApprovedMemoryStore:
         """
 
         bounded = MAX_APPROVED_MEMORIES if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_APPROVED_MEMORIES)
-        where = "user_id=? AND workspace_id=?"
+        where = "user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL
         params: list[Any] = [user_id, workspace_id]
         if cursor is not None:
             created_at, memory_id = decode_list_cursor(cursor)
             where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
             params.extend([created_at, created_at, memory_id])
-        rows = await self._all(
+        rows = await self._all_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
             f"FROM claw_approved_memory WHERE {where} ORDER BY created_at DESC, id DESC LIMIT ?",
             *params, bounded + 1,
@@ -295,9 +343,9 @@ class D1ApprovedMemoryStore:
 
     async def get_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None:
         validated = validate_memory_id(memory_id)
-        row = await self._first(
+        row = await self._first_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
-            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?",
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             validated, user_id, workspace_id,
         )
         return _public_projection(row) if row else None
@@ -309,13 +357,13 @@ class D1ApprovedMemoryStore:
         if not isinstance(edit, CanonicalApprovedEdit):
             raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
         validated = validate_memory_id(memory_id)
-        await self._run(
-            "UPDATE claw_approved_memory SET name=?, note=?, updated_at=? WHERE id=? AND user_id=? AND workspace_id=?",
+        await self._run_live(
+            "UPDATE claw_approved_memory SET name=?, note=?, updated_at=? WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             edit.name, edit.note, _now_iso(), validated, user_id, workspace_id,
         )
-        row = await self._first(
+        row = await self._first_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
-            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?",
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             validated, user_id, workspace_id,
         )
         return _public_projection(row) if row else None
@@ -337,3 +385,104 @@ class D1ApprovedMemoryStore:
             validated, user_id, workspace_id,
         )
         return True
+
+    # #9911: 30-day trash for approved memories, mirroring project files.
+    _COLUMNS = (
+        "id, workspace_id, memory_type, name, note, source_channel, status, "
+        "created_at, updated_at, deleted_at, purging_at"
+    )
+
+    async def _including_trashed(self, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None:
+        validated = validate_memory_id(memory_id)
+        row = await self._first(
+            f"SELECT {self._COLUMNS} FROM claw_approved_memory "
+            "WHERE id=? AND user_id=? AND workspace_id=?",
+            validated, user_id, workspace_id,
+        )
+        return _public_projection(row) if row else None
+
+    async def get_trashed_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None:
+        record = await self._including_trashed(user_id, workspace_id, memory_id)
+        return record if record is not None and record.get("deleted_at") else None
+
+    async def list_trashed_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]:
+        bounded = MAX_APPROVED_MEMORIES if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_APPROVED_MEMORIES)
+        rows = await self._all(
+            f"SELECT {self._COLUMNS} FROM claw_approved_memory "
+            "WHERE user_id=? AND workspace_id=? AND deleted_at IS NOT NULL "
+            "ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            user_id, workspace_id, bounded,
+        )
+        return [_public_projection(row) for row in rows]
+
+    async def trash_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        """Move one live owner-scoped row to the 30-day trash."""
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        if await self.get_approved_memory(user_id=user_id, workspace_id=workspace_id, memory_id=validated) is None:
+            # Already trashed is still success; the stamp stays as first set.
+            return await self.get_trashed_approved_memory(
+                user_id=user_id, workspace_id=workspace_id, memory_id=validated) is not None
+        await self._run(
+            "UPDATE claw_approved_memory SET deleted_at=? WHERE id=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL",
+            _now_iso(), validated, user_id, workspace_id,
+        )
+        return await self.get_trashed_approved_memory(
+            user_id=user_id, workspace_id=workspace_id, memory_id=validated) is not None
+
+    async def restore_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        record = await self._including_trashed(user_id, workspace_id, validated)
+        if record is None or not record.get("deleted_at") or record.get("purging_at") \
+                or project_file_trash_expired(str(record["deleted_at"])):
+            return False
+        await self._run(
+            "UPDATE claw_approved_memory SET deleted_at=NULL WHERE id=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at=? AND purging_at IS NULL",
+            validated, user_id, workspace_id, record["deleted_at"],
+        )
+        return await self.get_approved_memory(
+            user_id=user_id, workspace_id=workspace_id, memory_id=validated) is not None
+
+    async def mark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        """Claim a trashed row for permanent deletion, or report it taken."""
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        marked_at = _now_iso()
+        await self._run(
+            "UPDATE claw_approved_memory SET purging_at=? WHERE id=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            marked_at, validated, user_id, workspace_id,
+        )
+        record = await self._including_trashed(user_id, workspace_id, validated)
+        return record is not None and record.get("purging_at") == marked_at
+
+    async def unmark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        await self._run(
+            "UPDATE claw_approved_memory SET purging_at=NULL WHERE id=? AND user_id=? AND workspace_id=? "
+            "AND purging_at IS NOT NULL",
+            validated, user_id, workspace_id,
+        )
+        record = await self._including_trashed(user_id, workspace_id, validated)
+        return record is not None and record.get("deleted_at") and not record.get("purging_at")
+
+    async def purge_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
+        """Hard-delete one trashed owner-scoped row (contents are the row itself)."""
+        if not user_id or not workspace_id:
+            raise ApprovedMemoryError("ownership is required")
+        validated = validate_memory_id(memory_id)
+        if await self.get_trashed_approved_memory(
+                user_id=user_id, workspace_id=workspace_id, memory_id=validated) is None:
+            return False
+        await self._run(
+            "DELETE FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=? AND deleted_at IS NOT NULL",
+            validated, user_id, workspace_id,
+        )
+        return await self._including_trashed(user_id, workspace_id, validated) is None

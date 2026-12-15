@@ -112,7 +112,43 @@
           const trashedProjects = projectsResponse.ok && projectsData && Array.isArray(projectsData.projects)
             ? projectsData.projects.filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
             : [];
-          projectTrashEmpty.hidden = files.length !== 0 || trashedProjects.length !== 0;
+          const memoriesResponse = await deps.fetch("/api/claw/memory?trashed=1", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          const memoriesData = await memoriesResponse.json().catch(() => null);
+          if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
+          const trashedMemories = memoriesResponse.ok && memoriesData && Array.isArray(memoriesData.memories)
+            ? memoriesData.memories.filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
+            : [];
+          projectTrashEmpty.hidden = files.length !== 0 || trashedProjects.length !== 0 || trashedMemories.length !== 0;
+          if (trashedMemories.length) {
+            const heading = document.createElement("small");
+            heading.textContent = deps.uiT("project-trash-memories");
+            projectTrashList.appendChild(heading);
+            trashedMemories.forEach((memory) => {
+              const row = document.createElement("div");
+              row.className = "project-file-row";
+              const copy = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = memory.name;
+              const detail = document.createElement("small");
+              const deleted = Date.parse(memory.deleted_at);
+              detail.textContent = Number.isFinite(deleted)
+                ? deps.uiT("project-trash-date", { date: new Date(deleted).toLocaleDateString(), count: Math.max(0, Math.ceil((deleted + 30 * 86400000 - Date.now()) / 86400000)) })
+                : deps.uiT("project-trash-date-unknown");
+              copy.append(name, detail);
+              const actions = document.createElement("div");
+              const restore = document.createElement("button");
+              restore.type = "button";
+              restore.textContent = deps.uiT("project-trash-restore");
+              const purge = document.createElement("button");
+              purge.type = "button";
+              purge.textContent = deps.uiT("project-trash-permanent");
+              restore.addEventListener("click", () => memoryTrashAction(memory, false, projectId, generation, auth));
+              purge.addEventListener("click", () => memoryTrashAction(memory, true, projectId, generation, auth));
+              actions.append(restore, purge);
+              row.append(copy, actions);
+              projectTrashList.appendChild(row);
+            });
+          }
           if (trashedProjects.length) {
             const heading = document.createElement("small");
             heading.textContent = deps.uiT("project-trash-projects");
@@ -193,6 +229,35 @@
             throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
           }
           if (!permanent && dialogCurrent()) await loadProjectFilesForDialog(projectId, dialogCurrent);
+          if (!trashCurrent(projectId, generation, auth)) return;
+          projectFormError.hidden = true;
+          await loadTrash(projectId, generation, auth);
+        } catch (error) {
+          if (trashCurrent(projectId, generation, auth)) showProjectError(error, deps.uiT("project-trash-failed"));
+        } finally {
+          trashBusy = false;
+        }
+      }
+      async function memoryTrashAction(memory, permanent, projectId, generation, auth) {
+        if (trashBusy || !trashCurrent(projectId, generation, auth)) return;
+        trashBusy = true;
+        try {
+          if (permanent) {
+            const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-memory-confirm-title"), message: deps.uiT("project-trash-memory-confirm-message", { name: memory.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
+            if (!confirmed || !trashCurrent(projectId, generation, auth)) return;
+          }
+          const url = permanent
+            ? `/api/claw/memory/${encodeURIComponent(memory.id)}/permanent`
+            : `/api/claw/memory/${encodeURIComponent(memory.id)}/restore`;
+          const options = permanent
+            ? { method: "DELETE", headers: { "Content-Type": "application/json", "Accept": "application/json" }, body: JSON.stringify({ name: memory.name }), cache: "no-store" }
+            : { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" };
+          const response = await deps.fetch(url, options);
+          if (!response.ok) {
+            if (!trashCurrent(projectId, generation, auth)) return;
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
+          }
           if (!trashCurrent(projectId, generation, auth)) return;
           projectFormError.hidden = true;
           await loadTrash(projectId, generation, auth);

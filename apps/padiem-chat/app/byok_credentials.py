@@ -19,6 +19,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
@@ -45,6 +46,28 @@ def mask_custom_key(first4: str | None, last4: str | None) -> str:
     if not last4:
         return ""
     return f"{first4}…{last4}" if first4 else f"…{last4}"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def credential_trash_expired(deleted_at: str | None, *, now: datetime | None = None) -> bool:
+    """#9911 keys: same 30-day window as project files and conversations."""
+    if not deleted_at:
+        return False
+    try:
+        deleted = datetime.fromisoformat(str(deleted_at).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if deleted.tzinfo is None:
+        deleted = deleted.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    from .conversation_purge import DEFAULT_RETENTION_DAYS
+
+    return deleted < current - timedelta(days=DEFAULT_RETENTION_DAYS)
 
 
 class CustomProviderSelectionError(ValueError):
@@ -288,6 +311,7 @@ class D1CustomProviderCredentialStore:
         self.cipher = cipher if cipher is not None else CloudflareAesGcmPort()
         self._endpoint_column: bool | None = None
         self._first4_column: bool | None = None
+        self._trash_columns: bool | None = None
 
     @staticmethod
     def _legacy_aad(user_id: str, provider_id: str) -> bytes:
@@ -334,6 +358,21 @@ class D1CustomProviderCredentialStore:
             except Exception:
                 self._first4_column = False
         return self._first4_column
+
+    async def _has_trash_columns(self) -> bool:
+        # #9911 keys: discovered like the endpoint/first4 columns so a
+        # database that has not taken migration 175 keeps today's hard
+        # delete and never reads a column that is not there.
+        if self._trash_columns is None:
+            try:
+                rows = await self.db.prepare(
+                    "PRAGMA table_info(chat_custom_provider_credentials)"
+                ).all()
+                names = {(_row(row) or {}).get("name") for row in rows or []}
+                self._trash_columns = {"deleted_at", "purging_at"} <= names
+            except Exception:
+                self._trash_columns = False
+        return self._trash_columns
 
     async def _first(self, sql: str, *values: Any) -> dict[str, Any] | None:
         return _row(await self.db.prepare(sql).bind(*values).first())
@@ -397,6 +436,12 @@ class D1CustomProviderCredentialStore:
             columns.append("endpoint")
             values.append(effective_endpoint)
             updates.append("endpoint=excluded.endpoint")
+        if await self._has_trash_columns():
+            # A fresh save over a trashed row brings the key back live.
+            columns.extend(["deleted_at", "purging_at"])
+            values.extend([None, None])
+            updates.append("deleted_at=NULL")
+            updates.append("purging_at=NULL")
         columns.extend(["created_at", "updated_at"])
         values.extend([timestamp, timestamp])
         updates.append("updated_at=excluded.updated_at")
@@ -430,17 +475,19 @@ class D1CustomProviderCredentialStore:
         if spec is None:
             return None
         supports_endpoint = await self._has_endpoint_column()
+        # #9911 keys: a trashed key is never used, from the moment it moves.
+        live_only = " AND deleted_at IS NULL" if await self._has_trash_columns() else ""
         if supports_endpoint:
             row = await self._first(
                 "SELECT sealed_credential,endpoint FROM chat_custom_provider_credentials "
-                "WHERE user_id=? AND provider_id=?",
+                f"WHERE user_id=? AND provider_id=?{live_only}",
                 user_id,
                 provider_id,
             )
         else:
             row = await self._first(
                 "SELECT sealed_credential FROM chat_custom_provider_credentials "
-                "WHERE user_id=? AND provider_id=?",
+                f"WHERE user_id=? AND provider_id=?{live_only}",
                 user_id,
                 provider_id,
             )
@@ -589,9 +636,10 @@ class D1CustomProviderCredentialStore:
             columns += ",endpoint"
         if supports_first4:
             columns += ",key_first4"
+        live_only = " AND deleted_at IS NULL" if await self._has_trash_columns() else ""
         rows = await self.db.prepare(
             f"SELECT {columns} FROM chat_custom_provider_credentials "
-            "WHERE user_id=? ORDER BY provider_id"
+            f"WHERE user_id=?{live_only} ORDER BY provider_id"
         ).bind(user_id).all()
         result = []
         for value in rows or []:
@@ -628,11 +676,62 @@ class D1CustomProviderCredentialStore:
             )
         return result
 
+    async def trashed_status(self, user_id: str) -> list[dict[str, Any]]:
+        """#9911 keys: masked view of this owner's trashed keys, for restore."""
+        if not isinstance(user_id, str) or not user_id:
+            return []
+        if not await self._has_trash_columns():
+            return []
+        supports_first4 = await self._has_first4_column()
+        columns = "provider_id,key_last4,deleted_at"
+        if supports_first4:
+            columns += ",key_first4"
+        rows = await self.db.prepare(
+            f"SELECT {columns} FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND deleted_at IS NOT NULL ORDER BY provider_id"
+        ).bind(user_id).all()
+        result = []
+        for value in rows or []:
+            row = _row(value)
+            if row is None or row.get("provider_id") not in CUSTOM_PROVIDERS:
+                continue
+            result.append(
+                {
+                    "provider": row["provider_id"],
+                    "key_first4": (row.get("key_first4") or None)
+                    if supports_first4
+                    else None,
+                    "key_last4": row["key_last4"],
+                    "key_masked": mask_custom_key(
+                        (row.get("key_first4") or None) if supports_first4 else None,
+                        row["key_last4"],
+                    ),
+                    "deleted_at": row["deleted_at"],
+                }
+            )
+        return result
+
     async def delete(self, user_id: str, provider_id: str) -> bool:
+        """Move the owner's key to trash (hard-delete only pre-175)."""
         if not isinstance(user_id, str) or not user_id:
             return False
         if provider_id not in CUSTOM_PROVIDERS:
             return False
+        if await self._has_trash_columns():
+            await self._run(
+                "UPDATE chat_custom_provider_credentials SET deleted_at=? "
+                "WHERE user_id=? AND provider_id=? AND deleted_at IS NULL",
+                _now_iso(),
+                user_id,
+                provider_id,
+            )
+            row = await self._first(
+                "SELECT 1 AS present FROM chat_custom_provider_credentials "
+                "WHERE user_id=? AND provider_id=? AND deleted_at IS NOT NULL",
+                user_id,
+                provider_id,
+            )
+            return row is not None
         await self._run(
             "DELETE FROM chat_custom_provider_credentials WHERE user_id=? AND provider_id=?",
             user_id,
@@ -644,3 +743,81 @@ class D1CustomProviderCredentialStore:
             provider_id,
         )
         return row is None
+
+    async def restore(self, user_id: str, provider_id: str) -> bool:
+        """Bring one trashed key back, unless purging already claimed it."""
+        if not isinstance(user_id, str) or not user_id:
+            return False
+        if provider_id not in CUSTOM_PROVIDERS:
+            return False
+        if not await self._has_trash_columns():
+            return False
+        row = await self._first(
+            "SELECT deleted_at,purging_at FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND provider_id=?",
+            user_id,
+            provider_id,
+        )
+        if not row or not row.get("deleted_at") or row.get("purging_at"):
+            return False
+        if credential_trash_expired(row["deleted_at"]):
+            return False
+        await self._run(
+            "UPDATE chat_custom_provider_credentials SET deleted_at=NULL "
+            "WHERE user_id=? AND provider_id=? AND deleted_at=? AND purging_at IS NULL",
+            user_id,
+            provider_id,
+            row["deleted_at"],
+        )
+        restored = await self._first(
+            "SELECT 1 AS present FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND provider_id=? AND deleted_at IS NULL",
+            user_id,
+            provider_id,
+        )
+        return restored is not None
+
+    async def purge(self, user_id: str, provider_id: str) -> bool:
+        """Permanently delete one trashed key behind a purging claim."""
+        if not isinstance(user_id, str) or not user_id:
+            return False
+        if provider_id not in CUSTOM_PROVIDERS:
+            return False
+        if not await self._has_trash_columns():
+            await self._run(
+                "DELETE FROM chat_custom_provider_credentials WHERE user_id=? AND provider_id=?",
+                user_id,
+                provider_id,
+            )
+            return True
+        claimed_at = _now_iso()
+        await self._run(
+            "UPDATE chat_custom_provider_credentials SET purging_at=? "
+            "WHERE user_id=? AND provider_id=? "
+            "AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            claimed_at,
+            user_id,
+            provider_id,
+        )
+        row = await self._first(
+            "SELECT purging_at FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND provider_id=?",
+            user_id,
+            provider_id,
+        )
+        if not row or row.get("purging_at") != claimed_at:
+            return False
+        await self._run(
+            "DELETE FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND provider_id=? AND purging_at=?",
+            user_id,
+            provider_id,
+            claimed_at,
+        )
+        gone = await self._first(
+            "SELECT 1 AS present FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND provider_id=?",
+            user_id,
+            provider_id,
+        )
+        return gone is None

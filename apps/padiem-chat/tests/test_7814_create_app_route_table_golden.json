@@ -1574,6 +1574,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/chat/custom/credential/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "custom_credential_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/chat/custom/credential/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "custom_credential_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/chat/custom/credential/test",
   "methods": [
    "GET",
@@ -2624,6 +2640,22 @@
    "DELETE"
   ],
   "endpoint": "claw_memory_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_memory_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_permanent_delete"
  },
  {
   "type": "Route",

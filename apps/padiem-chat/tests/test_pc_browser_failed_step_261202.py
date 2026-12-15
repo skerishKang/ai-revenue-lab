@@ -21,6 +21,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
@@ -146,6 +147,31 @@ def test_job_read_of_a_step_the_pc_never_finished(lane):
     fail(state, opened, b"", termination="skipped_turn_ended", exit_code=None)
     result = _read_job(state, row)
     assert result["code"] == "pc_command_skipped_turn_ended" and result["stage"] == "pc_command"
+
+
+def test_job_setup_refusal_reaches_result_and_job_reads(lane):
+    client, state = lane
+    opened = signed(client, dispatch())
+    receipt = {"ok": False, "code": "browser_job_unavailable"}
+    query = fail(state, opened, json.dumps(receipt).encode())
+    response = signed(client, query)
+    assert response.status_code == 200, response.text
+    assert json.loads(response.json()["dispatch"]["output"]) == receipt
+
+    result = _read_job(state, state.history_store.rows[query["dispatch_id"]])
+    assert result["status"] == "unavailable"
+    assert result["code"] == "browser_job_unavailable" and result["stage"] == "pc_runtime"
+    assert "시작하지 않았습니다" in result["answer"]
+
+
+def test_signed_browser_dispatch_keeps_the_reviewed_command_prefix(lane):
+    client, state = lane
+    request = dispatch()
+    opened = signed(client, request)
+    assert opened.status_code == 200, opened.text
+    row = state.history_store.rows[opened.json()["dispatch"]["dispatch_id"]]
+    assert row["tool_request_ref"] == "pc_browser:browser_open:" + request["tool_call_ref"]
+    assert row["command_text"].startswith(BROWSER_COMMAND_PREFIX)
 
 
 def test_success_answer_beside_a_failed_exit_is_never_read_as_success(lane):

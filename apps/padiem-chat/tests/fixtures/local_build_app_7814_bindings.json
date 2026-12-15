@@ -1218,6 +1218,18 @@
    ]
   ],
   [
+   "/api/chat/custom/credential/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/chat/custom/credential/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/chat/custom/credential/test",
    [
     "GET",
@@ -2024,6 +2036,18 @@
   ],
   [
    "/api/claw/memory/{memory_id}",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}/permanent",
    [
     "DELETE"
    ]
