@@ -7,9 +7,9 @@
 //   no PC yet  -> a small modal: one title, one sentence, one button. Pressing
 //                 it downloads the account's own connect program at once, the
 //                 modal tells the two presses that remain ([file] -> [예]), and
-//                 it re-reads the pairing list every few seconds; the moment
-//                 the server sees the new PC it says "연결됐어요 ✓ (이름)" and
-//                 closes itself two seconds later.
+//                 it re-reads the pairing list every few seconds. A ticketed
+//                 install waits for its own direct receipt; other downloads
+//                 finish on a new link as before.
 //   PC present -> no modal at all. One line: "내 PC 연결됨 ✓".
 //
 // The flow persists nothing in the browser: no storage entry, no cookie. The
@@ -17,8 +17,8 @@
 //
 // What this is NOT: an authority. Every answer is a server answer from
 // /api/pc/pairings, the session cookie is the only credential sent, no state
-// here makes a PC executable, and a pairing code never reaches this surface —
-// the tag inside the downloaded program is the only proof that travels.
+// here makes a PC executable, and no pairing code is shown. The modal watches
+// the download's public id without inspecting any file credentials.
 (() => {
   "use strict";
 
@@ -41,8 +41,7 @@
   const CONNECTED_EVENT = "padiem:pc-connected";
   const STARTER_ID = "pcConnectStarter";
   const CHIP_ID = "composerPcStatus";
-  const CODE_ID_HEADER = "X-PC-Pairing-Code-Id";
-  const EXPIRY_HEADER = "X-PC-Pairing-Expires-At";
+
   // #7962: the 10-minute clock and the code states that end a wait live in one
   // shared module so this guide and the Connectors PC card cannot drift apart.
   const deadlineApi = () => window.PadiemPcInstallDeadline;
@@ -162,6 +161,9 @@
           });
         }
       }
+      if (url === INSTALL_FILE && response.ok && deadlineApi().hasHelperTicket(response.headers)) {
+        return await deadlineApi().readInstaller(response, MAX_PROGRAM_BYTES);
+      }
       const reader = response.body?.getReader?.();
       let raw = "";
       if (reader) {
@@ -190,13 +192,7 @@
         // The install file is not JSON: the text is what the owner downloads,
         // so it is carried as-is rather than dropped by the parse above.
         text: raw,
-        // The server stamps the same 10-minute expiry it enforces into the
-        // download response, so the countdown is not a browser guess.
-        codeId: response.headers?.get?.(CODE_ID_HEADER) || null,
-        expiresAt: response.headers?.get?.(EXPIRY_HEADER) || null,
-        // #8915: the server's own clock, so an already-past deadline is
-        // judged in server time, not by a skewed PC clock.
-        serverSkew: deadlineApi()?.skew(response.headers?.get?.("date")) ?? null,
+        ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
       return { ok: false, code: null, status: 0, body: null, text: "" };
@@ -205,8 +201,8 @@
     }
   }
 
-  function saveFile(name, text) {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  function saveFile(name, content, type = "text/plain;charset=utf-8") {
+    const url = URL.createObjectURL(new Blob([content], { type }));
     const link = element("a");
     link.href = url;
     link.download = name;
@@ -214,7 +210,7 @@
     URL.revokeObjectURL(url);
   }
 
-  async function downloadProgram(url, name) {
+  async function downloadProgram(url) {
     // The program is bytes, not text: reading it through the text path would
     // rewrite every byte that is not valid UTF-8 and hand over a file that
     // does not run. Same origin, same session cookie.
@@ -238,28 +234,7 @@
         }
         return { ok: false, status: response.status, code };
       }
-      const bytes = await response.arrayBuffer();
-      if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_PROGRAM_BYTES) {
-        return { ok: false, status: 0, code: "pc_pairing_too_large" };
-      }
-      const objectUrl = URL.createObjectURL(
-        new Blob([bytes], { type: "application/octet-stream" }),
-      );
-      const link = element("a");
-      link.href = objectUrl;
-      link.download = name;
-      link.click();
-      URL.revokeObjectURL(objectUrl);
-      return {
-        ok: true,
-        status: response.status,
-        code: null,
-        // Which install this download minted, and its own clock, carried
-        // beside the bytes it belongs to. Neither value is a possession proof.
-        codeId: response.headers?.get?.(CODE_ID_HEADER) || null,
-        expiresAt: response.headers?.get?.(EXPIRY_HEADER) || null,
-        serverSkew: deadlineApi()?.skew(response.headers?.get?.("date")) ?? null,
-      };
+      return await deadlineApi().readInstaller(response, MAX_PROGRAM_BYTES);
     } catch (networkError) {
       return { ok: false, status: 0, code: null };
     } finally {
@@ -357,6 +332,7 @@
 
   async function readPairings(options = {}) {
     if (window.PadiemAuthGate?.authenticated() === false) {
+      activeInstall?.unanswered();
       state.links = []; state.codes = [];
       state.read = "unavailable"; state.everRead = false;
       invalidatePairings();
@@ -371,23 +347,27 @@
       if (pairingsInFlight) return pairingsInFlight;
     }
     const generation = ++pairingsGeneration;
+    const install = activeInstall;
     const run = (async () => {
       // A person opened or pressed something: the server may read the PC for this list. The install poll
       // below only watches for a change and is shown what is stored.
-      const result = await request(PAIRINGS, options.poll === true ? { method: "GET" } : {
+      const result = await request(PAIRINGS, options.poll ? { method: "GET" } : {
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
       if (generation !== pairingsGeneration) return result;
-      if (result.ok && result.body && Array.isArray(result.body.links)) {
+      if (options.poll && options.poll !== state.polling) return result;
+      if (result.ok && result.body?.ok !== false && Array.isArray(result.body?.links)) {
         state.links = result.body.links;
         state.codes = Array.isArray(result.body.codes) ? result.body.codes : [];
         state.read = "ok";
         state.everRead = true;
         pairingsReadAt = Date.now();
+        if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
         state.read = "not_ready";
       } else {
         state.read = "unavailable";
       }
+      if (state.read !== "ok" && install === activeInstall) install?.unanswered();
       publish();
       return result;
     })();
@@ -467,17 +447,15 @@
 
   const view = { modal: null, parts: null };
   let activeInstall = null;
-  let deadlineTimer = null;
-
-  function clearDeadline() {
-    if (deadlineTimer) clearInterval(deadlineTimer);
-    deadlineTimer = null;
-    if (view.parts) view.parts.deadline.hidden = true;
-  }
+  let modalVersion = 0;
+  let closeTimer = null;
 
   function forgetInstall() {
+    modalVersion += 1;
+    stopPoll();
+    clearTimeout(closeTimer);
+    activeInstall?.clear();
     activeInstall = null;
-    clearDeadline();
     setExpired(false);
   }
 
@@ -490,52 +468,41 @@
     view.parts.redownload.hidden = !on;
   }
 
-  function activeInstallIsDead() {
-    const api = deadlineApi();
-    if (!api) return false;
-    return api.isDead(api.findCode(state.codes, activeInstall?.codeId));
+  function rememberInstall(result, baseline) {
+    forgetInstall();
+    activeInstall = deadlineApi().watchInstall(result, view.parts, locale, finishInstall);
+    showPhase("running");
+    activeInstall.start();
+    if (view.parts.expiredText.hidden) startPoll(baseline);
   }
 
-  function paintDeadline() {
-    if (!view.parts || !activeInstall) return;
-    const t = locale();
-    const api = deadlineApi();
-    // #8915: judge the deadline in server time when the response carried its
-    // clock, so a skewed PC clock neither kills a fresh file nor revives a dead one.
-    const skew = activeInstall.serverSkew;
-    const left = api ? api.secondsLeft(activeInstall.expiresAt, skew == null ? undefined : Date.now() + skew) : null;
-    if (left === null) {
-      view.parts.deadline.textContent = t.deadline; view.parts.deadline.hidden = false; return;
-    }
-    if (left <= 0) { showExpired(); return; }
-    view.parts.deadline.textContent = t.deadline + " "
-      + t.remaining.replace("{time}", api.formatRemaining(left));
-    view.parts.deadline.hidden = false;
-  }
-
-  function rememberInstall(result) {
-    activeInstall = {
-      codeId: typeof result.codeId === "string" && result.codeId ? result.codeId : null,
-      expiresAt: typeof result.expiresAt === "string" && result.expiresAt
-        ? result.expiresAt : null,
-      serverSkew: typeof result.serverSkew === "number" ? result.serverSkew : null,
-    };
-    clearDeadline();
-    paintDeadline();
-    // Only a server deadline is worth ticking down; an unstamped install keeps
-    // the one static sentence and no timer.
-    if (view.parts.expiredText.hidden && deadlineApi()?.isStamped(activeInstall.expiresAt)) {
-      deadlineTimer = setInterval(paintDeadline, 1000);
-    }
-  }
-
-  function showExpired() {
+  function finishInstall(reason) {
+    if (reason === "confirmed") return showDone();
     stopPoll();
-    clearDeadline();
     showPhase("expired");
-    view.parts.expiredText.textContent = locale().expired;
     view.parts.redownload.textContent = locale().redownload;
     view.parts.redownload.disabled = false;
+  }
+
+  function showDone(fresh) {
+    stopPoll();
+    activeInstall?.clear();
+    showPhase("done");
+    if (fresh) {
+      activeInstall = null;
+      const t = locale();
+      view.parts.done.textContent = fresh.label ? `${t.done} (${fresh.label})` : t.done;
+      try {
+        window.dispatchEvent(new CustomEvent(CONNECTED_EVENT, { detail: { link: fresh } }));
+      } catch (eventError) { /* a listener must never break the flow */ }
+    } else {
+      // A code receipt identifies no particular row in the links list.
+      view.parts.done.textContent = deadlineApi().directText().confirmed;
+    }
+    const delay = Number(window.PADIEM_PC_CONNECT_CLOSE_MS);
+    closeTimer = setTimeout(() => {
+      if (view.modal && !view.modal.hidden) closeModal();
+    }, Number.isFinite(delay) && delay >= 0 ? delay : CLOSE_DELAY_DEFAULT_MS);
   }
 
   function installModal() {
@@ -628,7 +595,6 @@
   }
 
   function closeModal() {
-    stopPoll();
     forgetInstall();
     if (!view.modal) return;
     view.modal.hidden = true;
@@ -645,38 +611,25 @@
   function startPoll(baselineIds) {
     stopPoll();
     const handle = { id: 0, rounds: 0 };
-    const t = locale();
-    const tick = async () => {
+    const tick = async (atDeadline = false) => {
+      if (state.polling !== handle || handle.busy) return;
       if (!view.modal || view.modal.hidden) {
         stopPoll();
         return;
       }
       if (document.visibilityState === "hidden") return;
+      handle.busy = true;
       handle.rounds += 1;
+      if (atDeadline) activeInstall.beginFinalRead();
       // The poll exists to observe a change, so it always asks the server.
-      await readPairings({ force: true, poll: true });
-      const fresh = state.links.find((link) =>
-        link && link.state === "active" && !baselineIds.has(link.link_id));
-      if (fresh) {
-        stopPoll();
-        clearDeadline();
-        activeInstall = null;
-        showPhase("done");
-        const label = fresh.label || "";
-        view.parts.done.textContent = label
-          ? `${t.done} (${label})` : t.done;
-        try {
-          window.dispatchEvent(new CustomEvent(CONNECTED_EVENT, { detail: { link: fresh } }));
-        } catch (eventError) { /* a listener must never break the flow */ }
-        const delay = Number(window.PADIEM_PC_CONNECT_CLOSE_MS);
-        setTimeout(() => {
-          if (view.modal && !view.modal.hidden) closeModal();
-        }, Number.isFinite(delay) && delay >= 0 ? delay : CLOSE_DELAY_DEFAULT_MS);
-        return;
-      }
-      if (activeInstallIsDead()) {
-        showExpired();
-        return;
+      await readPairings({ force: true, poll: handle });
+      handle.busy = false;
+      if (state.polling !== handle || atDeadline) return;
+      if (!activeInstall?.helperTicket) {
+        const fresh = state.links.find((link) =>
+          link && link.state === "active" && !baselineIds.has(link.link_id));
+        if (fresh) return showDone(fresh);
+        activeInstall?.inspect(state.codes);
       }
       if (handle.rounds >= POLL_MAX_ROUNDS) {
         // The poll cap stays: polling stops here with no extra server load.
@@ -685,26 +638,26 @@
         stopPoll();
       }
     };
-    handle.id = setInterval(tick, Number(window.PADIEM_PC_CONNECT_POLL_MS) || POLL_INTERVAL_DEFAULT_MS);
+    const scheduled = activeInstall.schedulePoll(tick, handle, POLL_MAX_ROUNDS);
+    handle.id = setInterval(scheduled, Number(window.PADIEM_PC_CONNECT_POLL_MS) || POLL_INTERVAL_DEFAULT_MS);
     state.polling = handle;
   }
 
   async function startConnect() {
+    const current = ++modalVersion;
     const p = view.parts;
     const t = locale();
     p.refusal.textContent = t.installing;
     p.install.disabled = true;
     p.redownload.disabled = true;
     const baseline = new Set(state.links.map((link) => link.link_id));
-    const program = await downloadProgram(INSTALL_EXE, INSTALL_EXE_FILENAME);
+    const program = await downloadProgram(INSTALL_EXE);
+    if (current !== modalVersion) return false;
     p.install.disabled = false;
     p.redownload.disabled = false;
     if (program.ok) {
-      p.refusal.textContent = "";
-      rememberInstall(program);
-      // #8915: rememberInstall's own paint already routes an already-past
-      // deadline to the expired notice; the wait phase must not paint over it.
-      if (view.parts.expiredText.hidden) { showPhase("running"); startPoll(baseline); }
+      saveFile(INSTALL_EXE_FILENAME, program.bytes, "application/octet-stream");
+      rememberInstall(program, baseline);
       return true;
     }
     // Only one refusal is worth falling back on: this build carries no reviewed
@@ -716,10 +669,10 @@
         headers: { "Content-Type": "application/json", Accept: "text/plain" },
         body: "{}",
       });
-      if (script.ok && script.text) {
-        saveFile(INSTALL_FILENAME, script.text);
-        rememberInstall(script);
-        if (view.parts.expiredText.hidden) { showPhase("running"); startPoll(baseline); }
+      if (current !== modalVersion) return false;
+      if (script.ok && (script.bytes || script.text)) {
+        saveFile(INSTALL_FILENAME, script.bytes ?? script.text);
+        rememberInstall(script, baseline);
         return true;
       }
       p.refusal.textContent = refusalMessage(script, t);
@@ -923,7 +876,10 @@
         view.parts.wait.textContent = t.wait;
         view.parts.expiredText.textContent = t.expired;
         view.parts.redownload.textContent = t.redownload;
-        if (activeInstall && !view.parts.deadline.hidden) paintDeadline();
+        activeInstall?.repaint();
+        if (activeInstall?.confirmed) {
+          view.parts.done.textContent = deadlineApi().directText().confirmed;
+        }
         view.parts.close.setAttribute("aria-label", t.close);
       }
       if (popoverView.root && !popoverView.root.hidden) paintPopover();
@@ -966,7 +922,8 @@
       state.codes = [];
       state.read = "unavailable";
       state.everRead = false;
-      forgetInstall();
+      if (activeInstall?.helperTicket || view.parts?.install.disabled) closeModal();
+      else forgetInstall();
       void readPairings();
     });
     void readPairings();

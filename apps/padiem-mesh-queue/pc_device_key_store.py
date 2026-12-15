@@ -152,7 +152,7 @@ class PcDeviceKeyStore:
             ).bind(window, source, surface, FAILURE_LIMIT),
         ])
 
-    async def register(self, *, code, install_token, registration):
+    async def register(self, *, code, install_token, registration, claim_user_id=None):
         """Redeem a fresh observed pairing once and return only a sealed signing key."""
         if not isinstance(registration, dict) or set(registration) not in (
                 {"wrap_public", "source_sha256"},
@@ -178,7 +178,7 @@ class PcDeviceKeyStore:
         pairing = await self.db.prepare(
             "SELECT c.code_id, c.user_id, c.device_key_observed_link_id " + _FRESH_PAIRING
         ).bind(*proof).first()
-        if pairing is None:
+        if pairing is None or (claim_user_id is not None and pairing["user_id"] != claim_user_id):
             await self._record_failure("registration", source, epoch)
             return {"outcome": "unknown"}
         if phone_kind:

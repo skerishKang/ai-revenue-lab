@@ -64,6 +64,39 @@
         return projectDialog.open && editingProjectId === projectId && trashGeneration === generation
           && deps.authState === auth && auth.authenticated && !projectTrashPanel.hidden;
       }
+      async function projectTrashAction(project, permanent, generation, auth) {
+        if (trashBusy) return;
+        trashBusy = true;
+        try {
+          if (permanent) {
+            const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-confirm-title"), message: deps.uiT("project-trash-confirm-message", { name: project.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
+            if (!confirmed) return;
+          }
+          const response = permanent
+            ? await deps.fetch(`/api/projects/${encodeURIComponent(project.id)}/permanent`, {
+                method: "DELETE", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify({ name: project.name }), cache: "no-store",
+              })
+            : await deps.fetch(`/api/projects/${encodeURIComponent(project.id)}/restore`, {
+                method: "POST", headers: { "Accept": "application/json" }, cache: "no-store",
+              });
+          if (!response.ok) {
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
+          }
+          projectFormError.hidden = true;
+          if (!permanent) await loadProjects();
+          if (projectDialog.open && editingProjectId && trashCurrent(editingProjectId, generation, auth)) {
+            await loadTrash(editingProjectId, generation, auth);
+          }
+        } catch (error) {
+          if (projectDialog.open && editingProjectId && trashCurrent(editingProjectId, generation, auth)) {
+            showProjectError(error, deps.uiT("project-trash-failed"));
+          }
+        } finally {
+          trashBusy = false;
+        }
+      }
       async function loadTrash(projectId, generation, auth) {
         const request = ++trashRequest;
         try {
@@ -73,7 +106,43 @@
           if (!response.ok || !data || !Array.isArray(data.files)) throw deps.mappedUiError(deps.uiT("project-trash-failed"), data);
           projectTrashList.replaceChildren();
           const files = data.files.filter((item) => item && typeof item.id === "string" && typeof item.name === "string");
-          projectTrashEmpty.hidden = files.length !== 0;
+          const projectsResponse = await deps.fetch("/api/projects?trashed=1", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          const projectsData = await projectsResponse.json().catch(() => null);
+          if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
+          const trashedProjects = projectsResponse.ok && projectsData && Array.isArray(projectsData.projects)
+            ? projectsData.projects.filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
+            : [];
+          projectTrashEmpty.hidden = files.length !== 0 || trashedProjects.length !== 0;
+          if (trashedProjects.length) {
+            const heading = document.createElement("small");
+            heading.textContent = deps.uiT("project-trash-projects");
+            projectTrashList.appendChild(heading);
+            trashedProjects.forEach((project) => {
+              const row = document.createElement("div");
+              row.className = "project-file-row";
+              const copy = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = project.name;
+              const detail = document.createElement("small");
+              const deleted = Date.parse(project.deleted_at);
+              detail.textContent = Number.isFinite(deleted)
+                ? deps.uiT("project-trash-date", { date: new Date(deleted).toLocaleDateString(), count: Math.max(0, Math.ceil((deleted + 30 * 86400000 - Date.now()) / 86400000)) })
+                : deps.uiT("project-trash-date-unknown");
+              copy.append(name, detail);
+              const actions = document.createElement("div");
+              const restore = document.createElement("button");
+              restore.type = "button";
+              restore.textContent = deps.uiT("project-trash-restore");
+              const purge = document.createElement("button");
+              purge.type = "button";
+              purge.textContent = deps.uiT("project-trash-permanent");
+              restore.addEventListener("click", () => projectTrashAction(project, false, generation, auth));
+              purge.addEventListener("click", () => projectTrashAction(project, true, generation, auth));
+              actions.append(restore, purge);
+              row.append(copy, actions);
+              projectTrashList.appendChild(row);
+            });
+          }
           files.forEach((file) => {
             const row = document.createElement("div");
             row.className = "project-file-row";
@@ -665,6 +734,27 @@
           if (deletingActiveProject) {
             renderProjectState();
             deps.setNote(deps.idleNote());
+          }
+          if (data.trashed === true && deps.runtimeNote) {
+            deps.setNote(deps.uiT("project-trashed-note"));
+            const undo = document.createElement("button");
+            undo.type = "button";
+            undo.textContent = deps.uiT("project-trash-undo");
+            undo.addEventListener("click", async () => {
+              undo.disabled = true;
+              try {
+                const restored = await deps.fetch(`/api/projects/${encodeURIComponent(deletingId)}/restore`, {
+                  method: "POST", headers: { "Accept": "application/json" }, cache: "no-store",
+                });
+                if (!restored.ok) throw deps.mappedUiError(deps.uiT("project-trash-failed"), await restored.json().catch(() => null));
+                await loadProjects();
+                renderProjects();
+                deps.setNote(deps.idleNote());
+              } catch (error) {
+                deps.setNote(deps.uiT("project-trash-failed"));
+              }
+            });
+            deps.runtimeNote.append(" ", undo);
           }
           deps.input.focus();
         } catch (error) {

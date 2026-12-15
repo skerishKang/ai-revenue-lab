@@ -71,7 +71,9 @@ from .local_agent_meshcentral_envelope import (
     parse_transcript,
 )
 from .local_agent_meshcentral_dispatch_job import (
+    browser_job_gate_ps,
     dispatch_job_create_ps,
+    dispatch_job_marker_ps,
     dispatch_job_release_ps,
 )
 from .local_agent_meshcentral_stop import (
@@ -744,7 +746,7 @@ def parse_sweep_reply(raw: bytes) -> dict[str, Any] | None:
 
 def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = None,
           split_markers: bool = False, envelope_tag: str | None = None,
-          pid_token: str | None = None, progress: bool = False) -> str:
+          pid_token: str | None = None, progress: bool = False, *, browser_job_required: bool = False) -> str:
     """Run one command on the PC and bring its output back as ASCII Base64.
 
     Three rules carry it:
@@ -794,35 +796,24 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
         tag += ":"
     if dispatch_id is not None:
         marker = _pid_file_literal(dispatch_id)
-        # #7646: the wrapper joins its own kill-on-close job BEFORE the body runs, so
-        # every process the body starts is a member by inheritance and no later stop
-        # or sweep has to walk a parent chain to find it. This is one statement group
-        # with no open block, so it is safe on the console lane as well.
-        marks = dispatch_job_create_ps(dispatch_id)
-        marks += (
-            " $__padiem_pidfile=" + marker
-            + "; Set-Content -LiteralPath $__padiem_pidfile -Value $PID -Encoding ascii;"
-        )
-        if host_tag:
-            marks += (
-                " Add-Content -LiteralPath $__padiem_pidfile -Value '"
-                + _checked_host_tag(host_tag) + "' -Encoding ascii;"
-            )
-        marks += (
-            " $__padiem_dt=(Get-CimInstance Win32_Process"
-            ' -Filter "ProcessId=$PID").CreationDate;'
-            " if ($__padiem_dt) { Add-Content -LiteralPath $__padiem_pidfile"
-            " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
+        # #7646: join the kill-on-close Job before recording the PID and running the body.
+        marks = dispatch_job_create_ps(dispatch_id) + dispatch_job_marker_ps(
+            marker, _checked_host_tag(host_tag) if host_tag else None,
         )
         clears = (
             " if ($__padiem_pidfile) {"
             " Remove-Item -LiteralPath $__padiem_pidfile -Force -ErrorAction SilentlyContinue };"
         )
+    body = (
+        " try { $__padiem=(& { " + command + " } 2>&1" + console_progress_tap(progress)[1] + ")"
+        " } catch { $__padiem=($_ | Out-String) };"
+    )
+    if browser_job_required:
+        body = browser_job_gate_ps(body, "$__padiem", has_dispatch=dispatch_id is not None)
     return (
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
         " $__padiem=$null;" + console_progress_tap(progress)[0] + ("" if pid_token is None else " " + pid_handshake_statement(pid_token)) + marks +
-        " try { $__padiem=(& { " + command + " } 2>&1" + console_progress_tap(progress)[1] + ")"
-        " } catch { $__padiem=($_ | Out-String) };" + clears +
+        body + clears +
         # #7646: the body is over, and the limit is what makes the job's destruction
         # destructive. A command that ran to completion is not a stop, so the wrapper
         # drops the limit before it exits and a program the command opened stays open. A
@@ -885,6 +876,7 @@ def _file_dispatch_console_script(
     chunk_size: int = CONSOLE_CHUNK_CHARS,
     envelope_tag: str | None = None,
     pid_token: str | None = None,
+    *, browser_job_required: bool = False,
 ) -> str:
     """The console lines that stage ``inner`` to a temp file and run it with ``-File``.
 
@@ -943,12 +935,13 @@ def _file_dispatch_console_script(
     lines.append("$__s=''")
     for chunk in chunks:
         lines.append("$__s+='" + chunk + "'")
+    invoke = staged_file_invocation(pid_token)
     lines.extend([
         "$__enc=New-Object System.Text.UTF8Encoding($true)",
         "[IO.File]::WriteAllText($__fp,[Text.Encoding]::UTF8.GetString("
         "[Convert]::FromBase64String($__s)),$__enc)",
         "$__o=''",
-        staged_file_invocation(pid_token),
+        browser_job_gate_ps(invoke, "$__o") if browser_job_required else invoke,
         "$__ec=$LASTEXITCODE",
         "Remove-Item -LiteralPath $__fp -Force -ErrorAction SilentlyContinue",
         "Remove-Item -LiteralPath $__pp -Force -ErrorAction SilentlyContinue",
@@ -1259,6 +1252,7 @@ class MeshCentralCliCommandPort:
         reap_idle_on_timeout: bool = True,
         stage_oversize: bool = False,
         console_progress: bool = False,
+        browser_job_required: bool = False,
     ) -> MeshCentralCommandOutcome:
         phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
@@ -1317,11 +1311,13 @@ class MeshCentralCliCommandPort:
                 body, checked_dispatch, self._host_tag,
                 chunk_size=(console_chunk_chars or CONSOLE_CHUNK_CHARS),
                 envelope_tag=envelope_tag, pid_token=pid_token,
+                browser_job_required=browser_job_required,
             )
         else:
             wrapped = _wrap(
                 body, checked_dispatch, self._host_tag,
                 envelope_tag=envelope_tag, pid_token=pid_token, progress=bool(console_progress),
+                browser_job_required=browser_job_required,
             )
         wrapped = console_script_terminator(wrapped)
         # The NUL the C execve boundary appends is counted, so a refusal here
@@ -1397,6 +1393,7 @@ class MeshCentralCliCommandPort:
             session_outcome = self._run_command_on_a_session(
                 node_ref=node_ref.strip(), command=body, dispatch_id=checked_dispatch,
                 envelope_tag=envelope_tag, pid_token=pid_token, password=password,
+                browser_job_required=browser_job_required,
                 phase=phase, cancelled=cancelled, timeout_seconds=timeout_seconds,
             )
             if session_outcome is not None:
@@ -1424,6 +1421,7 @@ class MeshCentralCliCommandPort:
         phase: Callable[[str], None],
         cancelled: Callable[[], bool] | None,
         timeout_seconds: int | None,
+        browser_job_required: bool = False,
     ) -> MeshCentralCommandOutcome | None:
         """One dispatch on its own terminal session; ``None`` when none opened.
 
@@ -1459,6 +1457,7 @@ class MeshCentralCliCommandPort:
         wrapped = _wrap(
             command, dispatch_id, self._host_tag, split_markers=True,
             envelope_tag=envelope_tag, pid_token=pid_token,
+            browser_job_required=browser_job_required,
         )
         try:
             handoff = self._pty_factory(

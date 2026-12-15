@@ -118,7 +118,7 @@ function makeDom(responses, options = {}) {
     let reply = responses[`${method} ${url}`];
     if (reply === undefined) reply = responses[`${method} *`];
     if (reply === undefined) reply = { status: 404, body: {} };
-    if (typeof reply === "function") reply = reply(calls.length);
+    if (typeof reply === "function") reply = await reply(calls.length);
     // A scripted network failure: the module's own catch arm, not a status code.
     if (reply && reply.networkError) throw new TypeError("Failed to fetch");
     const payload = typeof reply.text === "string"
@@ -702,6 +702,7 @@ async function main() {
       && !call.url.includes("K7QM2XTR9F4B")),
     JSON.stringify([...first.calls, ...listed.calls]));
 
+  await require("./pc_helper_direct_checks.js").modal(makeDom, check);
   const failures = results.filter((row) => !row.ok);
   for (const row of results) {
     console.log(`PC_CONNECT_FLOW_CHECK ${row.name} ${row.ok ? "PASS" : "FAIL " + row.detail}`);

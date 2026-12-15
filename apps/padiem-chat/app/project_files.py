@@ -424,12 +424,14 @@ class D1ProjectFileStore:
         )
         tail = " ORDER BY f.updated_at DESC, f.id DESC LIMIT ?"
         if after is None:
-            rows = await self._all(head + "WHERE f.user_id = ? AND f.deleted_at IS NULL" + tail, user_id, limit)
+            rows = await self._all(
+                head + "WHERE f.user_id = ? AND f.deleted_at IS NULL AND (p.id IS NULL OR p.deleted_at IS NULL)" + tail,
+                user_id, limit)
             return [_owner_projection_from_row(row) for row in rows]
         after_updated_at, after_id = after
         rows = await self._all(
             head
-            + "WHERE f.user_id = ? AND f.deleted_at IS NULL AND (f.updated_at < ? OR (f.updated_at = ? AND f.id < ?))"
+            + "WHERE f.user_id = ? AND f.deleted_at IS NULL AND (p.id IS NULL OR p.deleted_at IS NULL) AND (f.updated_at < ? OR (f.updated_at = ? AND f.id < ?))"
             + tail,
             user_id,
             after_updated_at,
@@ -642,7 +644,7 @@ class D1ProjectFileStore:
             + "".join(", " + column for column, _ in optional)
             + ") SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?"
             + ", ?" * len(optional)
-            + " FROM projects p WHERE p.id = ? AND p.user_id = ? RETURNING id"
+            + " FROM projects p WHERE p.id = ? AND p.user_id = ? AND p.deleted_at IS NULL RETURNING id"
         )
         written = await self._run(
             sql,

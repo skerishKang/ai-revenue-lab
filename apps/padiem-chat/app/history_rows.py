@@ -113,6 +113,8 @@ def _project_from_row(row: dict[str, Any]) -> ProjectProfile:
         instructions=str(row.get("instructions", "")),
         created_at=str(row.get("created_at", "")),
         updated_at=str(row.get("updated_at", "")),
+        deleted_at=(str(row["deleted_at"]) if row.get("deleted_at") else None),
+        purging_at=(str(row["purging_at"]) if row.get("purging_at") else None),
     )
 
 

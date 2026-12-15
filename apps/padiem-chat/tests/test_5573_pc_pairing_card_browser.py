@@ -118,7 +118,8 @@ def test_the_harness_flow_passes_every_check():
     # plus #8898's row-level 다시 연결 on exactly the offline row, reusing the
     # one connect flow — plus #9563's row-level approval button, its consent
     # note, and the opened-folder line with its own close action.
-    assert output.count("PC_PAIRING_CARD_CHECK") == 54
+    # #9124: the install receipt is separate from all link and key state.
+    assert output.count("PC_PAIRING_CARD_CHECK") == 88
     assert "FAIL" not in output
 
 

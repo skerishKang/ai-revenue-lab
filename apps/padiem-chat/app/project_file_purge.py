@@ -139,4 +139,114 @@ async def purge_expired_project_files(
     return result
 
 
-__all__ = ["purge_expired_project_files", "retention_days_from_env"]
+async def purge_expired_trashed_projects(
+    binding: Any,
+    *,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    batch_size: int = _DEFAULT_BATCH,
+    dry_run: bool = False,
+    now: datetime | None = None,
+    delete_object_keys: Callable[[list[str]], Awaitable[None]] | None = None,
+) -> dict[str, int]:
+    """Remove one bounded batch of projects whose trash window has closed.
+
+    #9911: the project row is claimed (`purging_at`, stale claims reclaimed)
+    before anything inside it goes, mirroring the file purge. Each file
+    original is deleted before its row follows; a failed object delete
+    releases the claim, counts in `failed_keys`, and the next round retries
+    the whole project. Conversations and their messages go with the project
+    row when it is finally deleted.
+    """
+    if retention_days < 0:
+        raise ValueError("retention_days must not be negative")
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    result = {"projects": 0, "conversations": 0, "project_files": 0, "r2_keys": 0, "failed_keys": 0}
+    current = now or datetime.now(timezone.utc)
+    try:
+        listed = await binding.prepare(
+            "SELECT id, user_id, deleted_at, purging_at FROM projects "
+            "WHERE deleted_at IS NOT NULL AND deleted_at < ? "
+            "ORDER BY deleted_at ASC LIMIT ?"
+        ).bind(_cutoff(current, retention_days), batch_size).run()
+    except Exception as exc:
+        if _ORPHAN_ERROR in str(exc) or "no such table: projects" in str(exc):
+            return result
+        raise
+    cutoff = _cutoff(current, retention_days)
+    for row in _rows(listed):
+        deleted_at = str(row.get("deleted_at") or "")
+        if not deleted_at or not project_file_trash_expired(deleted_at, now=current):
+            continue
+        project_id = str(row.get("id") or "")
+        user_id = str(row.get("user_id") or "")
+        if dry_run:
+            result["projects"] += 1
+            continue
+        marked_at = _cutoff(current, 0)
+        stale_before = _cutoff(current - _PURGING_STALE_AFTER, 0)
+        claim = await binding.prepare(
+            "UPDATE projects SET purging_at=? WHERE id=? AND user_id=? "
+            "AND deleted_at IS NOT NULL AND deleted_at < ? "
+            "AND (purging_at IS NULL OR purging_at < ?)"
+        ).bind(marked_at, project_id, user_id, cutoff, stale_before).run()
+        if _changes(claim) < 1:
+            continue
+        files = _rows(await binding.prepare(
+            "SELECT id, media_type FROM project_files WHERE user_id=? AND project_id=? "
+            "ORDER BY created_at ASC"
+        ).bind(user_id, project_id).run())
+        failed = False
+        for item in files:
+            if (
+                delete_object_keys is not None
+                and str(item.get("media_type") or "") in _ORIGINAL_MEDIA
+            ):
+                key = "projects/%s/%s/originals/%s" % (user_id, project_id, item.get("id"))
+                try:
+                    await delete_object_keys([key])
+                    result["r2_keys"] += 1
+                except Exception as exc:
+                    if not original_object_missing(exc):
+                        result["failed_keys"] += 1
+                        failed = True
+                        break
+            outcome = await binding.prepare(
+                "DELETE FROM project_files WHERE id=? AND user_id=? AND project_id=?"
+            ).bind(item.get("id"), user_id, project_id).run()
+            if _changes(outcome) >= 1:
+                result["project_files"] += 1
+        if failed:
+            await binding.prepare(
+                "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? AND purging_at=?"
+            ).bind(project_id, user_id, marked_at).run()
+            continue
+        conversations = _rows(await binding.prepare(
+            "SELECT id FROM conversations WHERE user_id=? AND project_id=?"
+        ).bind(user_id, project_id).run())
+        for conversation in conversations:
+            await binding.prepare(
+                "DELETE FROM messages WHERE conversation_id=?"
+            ).bind(conversation.get("id")).run()
+        await binding.prepare(
+            "DELETE FROM conversations WHERE user_id=? AND project_id=?"
+        ).bind(user_id, project_id).run()
+        result["conversations"] += len(conversations)
+        outcome = await binding.prepare(
+            "DELETE FROM projects WHERE id=? AND user_id=? "
+            "AND deleted_at IS NOT NULL AND deleted_at < ? AND purging_at=?"
+        ).bind(project_id, user_id, cutoff, marked_at).run()
+        if _changes(outcome) >= 1:
+            result["projects"] += 1
+        else:
+            await binding.prepare(
+                "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? AND purging_at=?"
+            ).bind(project_id, user_id, marked_at).run()
+    return result
+
+
+__all__ = [
+    "purge_expired_project_files",
+    "purge_expired_trashed_projects",
+    "retention_days_from_env",
+]
