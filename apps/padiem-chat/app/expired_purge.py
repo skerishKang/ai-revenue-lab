@@ -389,6 +389,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_r2_keys"] = purged["r2_keys"]
     counts["deleted_project_files"] = project_purged["project_files"]
     counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
+    counts["failed_project_r2_keys"] = project_purged.get("failed_keys", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

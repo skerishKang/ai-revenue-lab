@@ -158,6 +158,20 @@ def project_file_trash_expired(deleted_at: str | None, *, now: datetime | None =
     return deleted < current - timedelta(days=_TRASH_RETENTION_DAYS)
 
 
+def original_object_missing(exc: BaseException) -> bool:
+    """Whether a storage error only says the original is already gone.
+
+    Permanent deletion treats that answer as success: an absent original
+    needs no second attempt. Every other storage error keeps the trash row
+    so the next attempt (manual or a later purge round) can retry.
+    """
+    for attr in ("code", "status_code", "status", "statusCode"):
+        if getattr(exc, attr, None) == 404:
+            return True
+    text = str(exc).lower()
+    return any(token in text for token in ("nosuchkey", "no such key", "not found"))
+
+
 def _file_id() -> str:
     return "file_" + uuid.uuid4().hex
 

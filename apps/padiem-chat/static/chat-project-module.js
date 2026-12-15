@@ -120,7 +120,8 @@
           const response = await window.PadiemProjectFileUpload.actOnTrashFile(deps.fetch, projectId, file.id, permanent);
           if (!response.ok) {
             if (!trashCurrent(projectId, generation, auth)) return;
-            throw deps.mappedUiError(deps.uiT("project-trash-failed"), await response.json().catch(() => null));
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
           }
           if (!permanent && dialogCurrent()) await loadProjectFilesForDialog(projectId, dialogCurrent);
           if (!trashCurrent(projectId, generation, auth)) return;
