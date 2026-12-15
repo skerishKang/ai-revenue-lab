@@ -21,8 +21,8 @@ What this module does
 
 What it deliberately does not do
 --------------------------------
-* It is off unless ``PADIEM_PDFMD_SCAN_OCR_ENABLED`` is ``true``. No route
-  calls it yet; when the switch is off nothing in the product changes.
+* Conversion still requires ``PADIEM_PDFMD_SCAN_OCR_ENABLED``. The separate
+  Chat read switch only chooses how an already authorized page is sent.
 * It never guesses: an unreadable glyph is ``[?]``, a form grid becomes list
   items instead of invented cells, and a page that ran out of output budget is
   reported as partial.
@@ -334,6 +334,20 @@ def _data_url(image_jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(image_jpeg).decode("ascii")
 
 
+def _is_scan_page_request(payload: dict[str, Any]) -> bool:
+    """The ordinary router also accepts tools and streams. Sign only our page shape."""
+    if payload.get("stream") is not False or "tools" in payload:
+        return False
+    match payload.get("messages"):
+        case [{"role": "user", "content": [
+            {"type": "text", "text": str(text)},
+            {"type": "image_url", "image_url": {"url": str(url)}},
+        ]}]:
+            return bool(text.strip()) and url.startswith("data:image/jpeg;base64,")
+        case _:
+            return False
+
+
 def _int_or_none(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -372,6 +386,7 @@ class B14PageReader:
         reasoning_effort: str | None = DEFAULT_REASONING_EFFORT,
         prompt: str = SCAN_OCR_PROMPT,
         opener: Callable[[urllib.request.Request, float], tuple[int, bytes]] | None = None,
+        check_scan_request: bool = False,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ValueError("model is required")
@@ -393,6 +408,7 @@ class B14PageReader:
         self._reasoning = reasoning_effort
         self._prompt = prompt
         self._opener = opener or _urlopen
+        self._check_scan_request = check_scan_request
         # The caller chooses the lane's path; the default is the ordinary
         # completions route, so nothing changes for a reader that omits it.
         self._url = self._origin + path
@@ -423,8 +439,11 @@ class B14PageReader:
 
         if not image_jpeg.startswith(b"\xff\xd8\xff"):
             return self._failed(ERROR_RESPONSE_INVALID, attempts=0, seconds=0.0)
+        payload = self._payload(image_jpeg)
+        if self._check_scan_request and not _is_scan_page_request(payload):
+            return self._failed("scan_read_image_required", attempts=0, seconds=0.0)
         raw_body = json.dumps(
-            self._payload(image_jpeg), separators=(",", ":"), ensure_ascii=False
+            payload, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
         # The proof is body-bound, so it signs the exact bytes sent. An absent or
         # too-short secret yields no header, and the request is never made.
