@@ -355,6 +355,20 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
         )
+        # #9911 keys: trashed custom keys whose 30-day window closed. Same
+        # marker-and-claim shape as the project-file pass above; a failure
+        # here never stops the other passes.
+        try:
+            from .credential_trash_purge import purge_expired_credentials
+
+            credential_purged = await purge_expired_credentials(
+                binding,
+                retention_days=conversation_retention_days,
+                batch_size=CONVERSATION_BATCH,
+                dry_run=dry_run,
+            )
+        except Exception:
+            credential_purged = {"credentials": 0}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -390,6 +404,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_project_files"] = project_purged["project_files"]
     counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
     counts["failed_project_r2_keys"] = project_purged.get("failed_keys", 0)
+    counts["deleted_credentials"] = credential_purged.get("credentials", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

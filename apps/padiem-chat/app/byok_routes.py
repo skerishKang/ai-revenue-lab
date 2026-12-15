@@ -201,6 +201,7 @@ async def custom_credential_status(request: Request):
         return _unavailable()
     try:
         credentials = await store.status(uid)
+        trashed = await store.trashed_status(uid)
     except Exception:
         return _error(
             "custom_credential_unavailable",
@@ -209,7 +210,8 @@ async def custom_credential_status(request: Request):
         )
     scope_options = ["self", "shared", "tier"] if await is_key_scope_admin(request, uid) else ["self"]
     return JSONResponse(
-        {"ok": True, "credentials": credentials, "providers": _provider_options(),
+        {"ok": True, "credentials": credentials, "trashed_credentials": trashed,
+         "providers": _provider_options(),
          "key_scope_options": scope_options, "key_registration_tiers": list(KEY_TIERS),
          **({"byok_engine_enabled": True} if getattr(getattr(request.app.state, "settings", None), "byok_via_b14", False) else {})},
         headers=HEADERS,
@@ -364,6 +366,50 @@ async def custom_credential_delete(request: Request):
         {"ok": True, "deleted": bool(deleted), "provider": provider},
         headers=HEADERS,
     )
+
+
+async def _trash_action(request: Request, action: str):
+    uid = await _owner(request)
+    if not uid:
+        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    store = _store(request)
+    if store is None:
+        return _unavailable()
+    if set(request.query_params.keys()) != {"provider"}:
+        return _error(
+            "custom_credential_request_invalid",
+            "요청 형식이 올바르지 않습니다.",
+            400,
+        )
+    provider = request.query_params.get("provider")
+    if provider not in CUSTOM_PROVIDERS:
+        return _error(
+            "custom_provider_unsupported",
+            "지원하지 않는 PADIEM Custom 공급사입니다.",
+            422,
+        )
+    try:
+        done = await getattr(store, action)(uid, provider)
+    except Exception:
+        await _audit(request, uid, provider, action, "failure")
+        return _error(
+            f"custom_credential_{action}_failed",
+            "PADIEM Custom 자격증명을 처리하지 못했습니다.",
+            503,
+        )
+    await _audit(request, uid, provider, action, "success")
+    return JSONResponse(
+        {"ok": True, action: bool(done), "provider": provider},
+        headers=HEADERS,
+    )
+
+
+async def custom_credential_restore(request: Request):
+    return await _trash_action(request, "restore")
+
+
+async def custom_credential_permanent_delete(request: Request):
+    return await _trash_action(request, "purge")
 
 
 async def custom_provider_models(request: Request):

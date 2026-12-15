@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-ACTIONS = frozenset({"register", "delete", "verify"})
+ACTIONS = frozenset({"register", "delete", "verify", "restore", "purge"})
 RESULTS = frozenset({"success", "failure"})
 # #9864 PR2: scope/tier are closed vocabularies, never free text or key material.
 SCOPES = frozenset({"self", "shared", "tier"})

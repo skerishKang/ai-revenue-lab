@@ -29,6 +29,8 @@ from .conversation_model_options import PATH as CONVERSATION_OPTIONS_PATH, conve
 from .byok_routes import (
     byok_detect, byok_register,
     custom_credential_delete,
+    custom_credential_permanent_delete,
+    custom_credential_restore,
     custom_credential_save,
     custom_credential_status,
     custom_credential_test,
@@ -93,6 +95,9 @@ def register_chat_routes(routes: list) -> None:
         Route("/api/chat/custom/credential", custom_credential_status, methods=["GET"]),
         Route("/api/chat/custom/credential", custom_credential_save, methods=["PUT"]),
         Route("/api/chat/custom/credential", custom_credential_delete, methods=["DELETE"]),
+        # #9911 keys: restore a trashed key, or delete it for good.
+        Route("/api/chat/custom/credential/restore", custom_credential_restore, methods=["POST"]),
+        Route("/api/chat/custom/credential/permanent", custom_credential_permanent_delete, methods=["DELETE"]),
         # #5121 PADIEM Custom (BYOK) multi-provider routes: the customer key
         # lane, separate from the B14 managed model routes.
         Route("/api/chat/custom/credential/test", custom_credential_test, methods=["GET"]),
