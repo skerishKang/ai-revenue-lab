@@ -108,6 +108,7 @@ HARNESS = """<!doctype html>
   </section>
 </details>
 <script src="/static/chat-app-context.js"></script>
+<script src="/static/chat-memory-render-module.js"></script>
 <script src="/static/chat-memory-module.js"></script>
 <script src="/static/chat-run-history-module.js"></script>
 <script>

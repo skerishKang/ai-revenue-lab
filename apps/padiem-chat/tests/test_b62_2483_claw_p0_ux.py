@@ -77,9 +77,11 @@ def test_approved_memory_dynamic_controls_do_not_use_hardcoded_korean() -> None:
     for phrase in ("메모리 저장 후보", "승인", "허락", "거절", "상세", "닫기"):
         assert f'"{phrase}"' not in review_source
 
-    detail_start = memory_mod.index("function renderApprovedMemoryDetail")
-    detail_end = memory_mod.index("// Unguarded fetch", detail_start)
-    detail_source = memory_mod[detail_start:detail_end]
+    # #9911: detail rendering moved to chat-memory-render-module.js.
+    render_mod = sheets.memory_render_module()
+    detail_start = render_mod.index("function renderApprovedMemoryDetail")
+    detail_end = render_mod.index("function buildApprovedMemoryEditForm", detail_start)
+    detail_source = render_mod[detail_start:detail_end]
     for phrase in ("유형", "이름", "노트", "채널", "상태", "생성", "수정", "닫기"):
         assert f'"{phrase}"' not in detail_source
 
