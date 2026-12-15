@@ -241,7 +241,7 @@ def test_guide_includes_the_schedule_card_with_the_table_shape():
     assert "일정 카드 안내" in MAIL_CARD_GUIDE
     assert "시간이 없는 항목의 시간 칸은 빈 문자열" in MAIL_CARD_GUIDE
     blocks = MAIL_CARD_GUIDE.split("```a2ui\n")[1:]
-    assert len(blocks) == 3
+    assert len(blocks) == 4
 
 
 def test_guide_schedule_example_parses():

@@ -42,6 +42,7 @@
   const MAX_TABLE_COLS = 8; // tier-limit-keep: 1 표 열 수 보호
   const MAX_TABLE_CELL_CHARS = 2000; // tier-limit-keep: 1 표 칸 한 개 글자 수 보호
   const MAX_DETAIL_CHARS = 40; // tier-limit-keep: 1 오류 보고에 담기는 모델 글자의 길이 보호
+  const MAX_EVENT_LABEL_CHARS = 40; // tier-limit-keep: 1 확인 카드 단추 글자 길이 보호
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
@@ -224,7 +225,7 @@
     return true;
   }
 
-  function eventAction(def, node, ctx) {
+  function eventAction(def, node, ctx, userMessage) {
     const event = def.action.event;
     if (!isObject(event) || typeof event.name !== "string" || typeof ctx.options.onAction !== "function") return false;
     node.addEventListener("click", () => {
@@ -240,7 +241,7 @@
           surfaceId: ctx.surface.id,
           sourceComponentId: def.id,
           timestamp: new Date().toISOString(),
-          userMessage: event.userMessage === undefined ? undefined : resolve(event.userMessage, ctx.surface, ctx.errors),
+          userMessage: event.userMessage === undefined ? undefined : userMessage,
           context,
         },
       });
@@ -407,6 +408,28 @@
       }
       const variant = BUTTON_VARIANTS.has(def.variant) ? def.variant : "default";
       const call = isObject(def.action.functionCall) ? def.action.functionCall : null;
+      const event = !call && isObject(def.action.event) ? def.action.event : null;
+      let eventUserMessage;
+      if (event) {
+        const labelText = label.textContent;
+        const refuseEvent = (code) => {
+          ctx.errors.push(fail(code, def.id));
+          const refused = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
+          refused.type = "button";
+          refused.disabled = true;
+          refused.textContent = labelText;
+          return refused;
+        };
+        if (/[\r\n]/.test(labelText) || labelText.length > MAX_EVENT_LABEL_CHARS) {
+          return refuseEvent("INVALID_EVENT_LABEL");
+        }
+        if (own(event, "userMessage")) {
+          eventUserMessage = resolve(event.userMessage, ctx.surface, ctx.errors);
+          if (eventUserMessage.trim() !== labelText.trim()) {
+            return refuseEvent("INVALID_EVENT_ACTION");
+          }
+        }
+      }
       // The mailto escape is label-bound: only the exact "메일로 보내기"
       // button may become a link, and the href is built from data paths.
       if (call && call["@call"] === "openMail") {
@@ -427,7 +450,7 @@
       const node = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
       node.type = "button";
       node.textContent = label.textContent;
-      const bound = call ? copyAction(def, node, ctx) : eventAction(def, node, ctx);
+      const bound = call ? copyAction(def, node, ctx) : eventAction(def, node, ctx, eventUserMessage);
       if (!bound) node.disabled = true;
       return node;
     },
