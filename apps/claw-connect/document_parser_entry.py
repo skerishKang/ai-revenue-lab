@@ -7,7 +7,6 @@ The caller-side approved-root/ReparsePoint checks remain PR2's responsibility.
 """
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 from pathlib import Path
@@ -25,50 +24,18 @@ def _error(code: str) -> bytes:
     return json.dumps({"ok": False, "error": code}, separators=(",", ":")).encode("ascii") + b"\n"
 
 
-class _ProcessTree:
-    """Own a real Windows job, or a new POSIX process group for CI."""
-
-    def __init__(self, process: subprocess.Popen):
-        self.process = process
-        self.handle = None
-        self.kernel = None
-        if os.name != "nt":
-            return
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-        kernel.CreateJobObjectW.restype = ctypes.c_void_p
-        kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        kernel.AssignProcessToJobObject.restype = ctypes.c_int
-        kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        kernel.TerminateJobObject.restype = ctypes.c_int
-        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        kernel.CloseHandle.restype = ctypes.c_int
-        handle = kernel.CreateJobObjectW(None, None)
-        if not handle:
-            raise OSError("job creation failed")
-        self.handle, self.kernel = handle, kernel
-        if not kernel.AssignProcessToJobObject(handle, int(process._handle)):
-            kernel.CloseHandle(handle)
-            self.handle = None
-            raise OSError("worker job assignment failed")
-
-    def terminate(self) -> None:
-        if self.handle:
-            self.kernel.TerminateJobObject(self.handle, 1)
-        elif os.name != "nt":
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+def _terminate_tree(process, job) -> None:
+    if job is not None:
+        job.terminate_tree()
+    elif os.name != "nt":
         try:
-            self.process.kill()
-        except OSError:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
             pass
-
-    def close(self) -> None:
-        if self.handle:
-            self.kernel.CloseHandle(self.handle)
-            self.handle = None
+    try:
+        process.kill()
+    except OSError:
+        pass
 
 
 def _worker_argv() -> list[str]:
@@ -85,6 +52,8 @@ def supervise(stdin, *, worker_argv: list[str] | None = None,
     the public main() passes neither and rejects all unexpected CLI arguments.
     """
     # Unknown CLI modes are refused by main() before importing the parser.
+    # Keep isolated CLI modes such as --version independent of runtime imports.
+    from claw_connect.helper_child_process import launch_helper_child
     from kagent.pc_document_binary_wire import MAX_SELECTION_REPORT_BYTES
 
     argv = _worker_argv() if worker_argv is None else worker_argv
@@ -94,19 +63,12 @@ def supervise(stdin, *, worker_argv: list[str] | None = None,
     if getattr(sys, "frozen", False):
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
-        process = subprocess.Popen(
+        process, job = launch_helper_child(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, bufsize=0, shell=False,
             creationflags=creationflags, start_new_session=os.name != "nt", env=env,
         )
     except OSError:
-        return _error("extractor_unavailable")
-
-    try:
-        tree = _ProcessTree(process)
-    except OSError:
-        process.kill()
-        process.wait()
         return _error("extractor_unavailable")
 
     flags = {"write_failed": False}
@@ -167,12 +129,15 @@ def supervise(stdin, *, worker_argv: list[str] | None = None,
     finally:
         # Also reap descendants after normal completion: the worker may not
         # leave a grandchild running past its single-request lifetime.
-        tree.terminate()
         try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-        tree.close()
+            _terminate_tree(process, job)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        finally:
+            if job is not None:
+                job.close()
 
 
 def main(argv: list[str] | None = None) -> int:
