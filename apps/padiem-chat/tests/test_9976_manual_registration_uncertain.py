@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from app import oracle_mesh_dispatch as dispatch
 from app import pc_helper_registration_routes as routes
 from app.pc_helper_registration import SOURCE_SHA256, RETRYABLE_FAILURES
-from test_8359_maintenance_host import rig, DEVICE, UID, LINK, NOW, SUB, TENANT
+from _support.maintenance_host_fixture import rig, DEVICE, UID, LINK, NOW, SUB, TENANT
 
 
 def run_attempt(rig, monkeypatch, *, fail_create=False, fail_link=False, fail_stage=None):

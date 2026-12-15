@@ -437,6 +437,73 @@ async def _command_owner_scope(
             raise _CommandScopeRecoveryError(failure)
     return account, workspace, recovered_path
 
+async def _command_dispatch_correlation(
+    history_store: Any, uid: str, wire: dict[str, Any], *, tool_call_ref: str | None,
+    keyed_ref: str | None, retry_fingerprint: str | None,
+    file_retry_fingerprint: str | None, session_input_receipt: SessionInputReceipt | None,
+    account_ref: str, target: dict[str, Any], command: str,
+) -> tuple[str, str, str, str, Any, str]:
+    """Reuse an admitted correlation or construct one scoped to this command."""
+    bound: Any = None
+    if retry_fingerprint is None:
+        try:
+            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
+        except Exception:
+            pass
+    broker_admitted = (
+        tool_call_ref is None
+        and isinstance(bound, dict)
+        and all(isinstance(bound.get(name), str) and bound[name] for name in (
+            "command_id", "tool_request_ref", "request_id",
+            "revision_ref", "request_fingerprint",
+        ))
+    )
+    if broker_admitted:
+        cmd_id = bound["command_id"]
+        tool_request_ref = bound["tool_request_ref"]
+        request_id = bound["request_id"]
+        revision_ref = bound["revision_ref"]
+        evidence_ref = bound.get("evidence_ref")
+        request_fingerprint = bound["request_fingerprint"]
+    else:
+        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
+        cmd_id = "oracle_mesh_cmd_" + suffix
+        # A file tool call is keyed by its stable per-call reference, so the
+        # same call inside one run cannot execute twice. Other lanes keep the
+        # generated dispatch-scoped reference.
+        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
+        request_id = "oracle_mesh_req_" + suffix
+        revision_ref = "oracle_mesh_rev_" + suffix
+        evidence_ref = None
+        # The command is part of the correlation: a different command for the
+        # same run is a different request, never a silent retarget.
+        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
+            (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
+        ).hexdigest()
+    return cmd_id, tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint
+
+
+def _command_dispatch_response(
+    dispatch: dict[str, Any], wire: dict[str, Any], target: dict[str, Any], user_mode: bool,
+) -> JSONResponse:
+    return _response({
+        "ok": True,
+        "dispatch": {
+            "dispatch_id": dispatch["dispatch_id"],
+            "run_id": wire["run_id"],
+            "state": dispatch["state"],
+            "expires_at": dispatch["expires_at"],
+            "kind": "command",
+            # Echo the server-resolved target so the caller can prove the
+            # signed dispatch used the same PC it named to the model.
+            "device_id": target.get("device_id") or target["node_ref"],
+            "execution": "server_owned",
+            "broker_acknowledged": False,
+            "user_mode": user_mode,
+        },
+    })
+
+
 async def dispatch_oracle_mesh_command_intent(
     request: Request, *, command: str, wire: dict[str, Any],
     trusted_owner: tuple[Any, str, str] | None = None,
@@ -615,42 +682,14 @@ async def dispatch_oracle_mesh_command_intent(
     if update_denial is not None:
         return _error(*update_denial)
 
-    bound = None
-    if retry_fingerprint is None:
-        try:
-            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
-        except Exception:
-            pass
-    broker_admitted = (
-        tool_call_ref is None
-        and isinstance(bound, dict)
-        and all(isinstance(bound.get(name), str) and bound[name] for name in (
-            "command_id", "tool_request_ref", "request_id",
-            "revision_ref", "request_fingerprint",
-        ))
+    (
+        cmd_id, tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint,
+    ) = await _command_dispatch_correlation(
+        history_store, uid, wire, tool_call_ref=tool_call_ref, keyed_ref=keyed_ref,
+        retry_fingerprint=retry_fingerprint, file_retry_fingerprint=file_retry_fingerprint,
+        session_input_receipt=session_input_receipt, account_ref=account_ref,
+        target=target, command=command,
     )
-    if broker_admitted:
-        cmd_id = bound["command_id"]
-        tool_request_ref = bound["tool_request_ref"]
-        request_id = bound["request_id"]
-        revision_ref = bound["revision_ref"]
-        evidence_ref = bound.get("evidence_ref")
-        request_fingerprint = bound["request_fingerprint"]
-    else:
-        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
-        cmd_id = "oracle_mesh_cmd_" + suffix
-        # A file tool call is keyed by its stable per-call reference, so the
-        # same call inside one run cannot execute twice. Other lanes keep the
-        # generated dispatch-scoped reference.
-        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
-        request_id = "oracle_mesh_req_" + suffix
-        revision_ref = "oracle_mesh_rev_" + suffix
-        evidence_ref = None
-        # The command is part of the correlation: a different command for the
-        # same run is a different request, never a silent retarget.
-        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
-            (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
-        ).hexdigest()
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
@@ -754,22 +793,7 @@ async def dispatch_oracle_mesh_command_intent(
     ):
         return _error(409, "pc_session_input_retry_conflict" if session_input_receipt is not None
                       else "pc_shell_retry_conflict")
-    return _response({
-        "ok": True,
-        "dispatch": {
-            "dispatch_id": dispatch["dispatch_id"],
-            "run_id": wire["run_id"],
-            "state": dispatch["state"],
-            "expires_at": dispatch["expires_at"],
-            "kind": "command",
-            # Echo the server-resolved target so the caller can prove the
-            # signed dispatch used the same PC it named to the model.
-            "device_id": target.get("device_id") or target["node_ref"],
-            "execution": "server_owned",
-            "broker_acknowledged": False,
-            "user_mode": user_mode,
-        },
-    })
+    return _command_dispatch_response(dispatch, wire, target, user_mode)
 
 
 async def dispatch_oracle_mesh_file_read_intent(

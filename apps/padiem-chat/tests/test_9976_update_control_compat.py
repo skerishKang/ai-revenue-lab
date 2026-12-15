@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-from test_8204_pc_helper_update_routes import setup, DEVICE
+from _support.update_routes_fixture import setup, DEVICE
 from app import pc_helper_update_routes as routes, pc_file_exchange_routes as files
 from app import oracle_mesh_dispatch as dispatch, oracle_mesh_read_return_routes as mesh
 

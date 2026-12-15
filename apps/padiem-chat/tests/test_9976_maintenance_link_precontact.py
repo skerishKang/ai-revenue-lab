@@ -5,7 +5,7 @@ import pytest
 
 from app import oracle_mesh_dispatch as dispatch
 from app import pc_helper_maintenance_host as host
-from test_8359_maintenance_host import ENV, rig
+from _support.maintenance_host_fixture import ENV, rig
 
 
 @pytest.mark.parametrize("failure", ["refused", "error"])
