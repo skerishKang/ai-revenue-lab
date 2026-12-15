@@ -142,9 +142,8 @@ def dispatch_job_create_ps(dispatch_id: str) -> str:
     """The statements that put this command's wrapper inside its own kill-on-close job.
 
     Run *before* the body, so every process the body starts is a member by inheritance.
-    A failure here never refuses the command: the job is how a stop reaches descendants,
-    and a PC that cannot create one is still a PC whose command must run. The variable
-    ``$__padiem_job`` is left zero on failure and the caller carries on.
+    This setup emits no failure reply: ``$__padiem_job`` stays zero on failure.
+    Ordinary commands carry on; browser commands check the handle before launch.
 
     ``Add-Type`` compiles once per PowerShell session (measured 340-650 ms cold, ~12 ms
     warm), which is why the type is named and reused rather than emitted per statement.
@@ -189,6 +188,34 @@ def dispatch_job_create_ps(dispatch_id: str) -> str:
         "}"
         "}catch{$__padiem_job=[IntPtr]::Zero};"
     )
+
+
+def dispatch_job_marker_ps(marker: str, checked_host_tag: str | None) -> str:
+    """Record the wrapper PID and its identity after Job setup."""
+    marks = (
+        " $__padiem_pidfile=" + marker
+        + "; Set-Content -LiteralPath $__padiem_pidfile -Value $PID -Encoding ascii;"
+    )
+    if checked_host_tag:
+        marks += (
+            " Add-Content -LiteralPath $__padiem_pidfile -Value '"
+            + checked_host_tag + "' -Encoding ascii;"
+        )
+    return marks + (
+        " $__padiem_dt=(Get-CimInstance Win32_Process"
+        ' -Filter "ProcessId=$PID").CreationDate;'
+        " if ($__padiem_dt) { Add-Content -LiteralPath $__padiem_pidfile"
+        " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
+    )
+
+
+def browser_job_gate_ps(body: str, output_variable: str, *, has_dispatch: bool = True) -> str:
+    """Run the body only after setup proved assignment; keep the normal reply frame."""
+    refusal = f"{output_variable}='{{\"ok\":false,\"code\":\"browser_job_unavailable\"}}';$LASTEXITCODE=1;"
+    if not has_dispatch:
+        return refusal
+    return ("if($__padiem_job -isnot [IntPtr] -or $__padiem_job -eq [IntPtr]::Zero){"
+            + refusal + "}else{" + body + "};")
 
 
 def dispatch_job_release_ps() -> str:
