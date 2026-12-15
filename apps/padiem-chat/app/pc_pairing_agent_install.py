@@ -146,6 +146,22 @@ function Install-PadiemAgentService {
 """
 
 
+_TICKET_SETUP = r"""    $ticketPath = Join-Path $PadiemUserHelperStateDir "helper-install.ticket"
+    $pending = $ticketPath + "." + [guid]::NewGuid().ToString("N") + ".new"
+    try {
+      $payload = [Text.Encoding]::ASCII.GetBytes($DeviceId + "`n" + $PadiemHelperTicket)
+      $stream = New-PadiemHelperLockedFile -Path $pending -Kind "data" -UserSid $userSid
+      try { $stream.Write($payload, 0, $payload.Length) } finally { $stream.Dispose() }
+      Move-PadiemHelperFileIntoPlace -Source $pending -Target $ticketPath
+      if (-not (Test-PadiemHelperSecurity -Path $ticketPath -Kind "data" -UserSid $userSid)) {
+        throw "ticket_acl_failed"
+      }
+    } finally {
+      if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue }
+    }
+"""
+
+
 _USER_HELPER_INSTALL_BLOCK = r"""# ---- the user-session helper the one-click install also provisions ----
 # The helper is a per-user process, not a service: it listens on this PC's
 # named pipe and runs one request per process (see claw_connect.user_helper_service).
@@ -760,7 +776,7 @@ function Install-PadiemUserHelper {
       Write-PadiemHelperFailure -Status $status -UserSid $userSid
       return $false
     }
-    $verified = $true
+__TICKET_SETUP__    $verified = $true
     if (-not (Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe -SecretPath $PadiemUserHelperSecret -DeviceId $DeviceId -ConsoleUser $consoleUser)) {
       $status.reason = "task_registration_failed"
       Write-PadiemHelperFailure -Status $status -UserSid $userSid
@@ -822,7 +838,7 @@ def render_agent_install_block() -> str:
     return _AGENT_INSTALL_BLOCK
 
 
-def render_user_helper_install_block() -> str:
+def render_user_helper_install_block(*, ticket_setup: str = "") -> str:
     """The optional user-helper block both .ps1 lanes embed verbatim.
 
     It is one definition so the server-rendered lane and the wrapper cannot
@@ -832,4 +848,4 @@ def render_user_helper_install_block() -> str:
     console user reading and running, no other account). Every failure says
     its reason and returns false; the agent connection is never unwound.
     """
-    return _USER_HELPER_INSTALL_BLOCK
+    return _USER_HELPER_INSTALL_BLOCK.replace("__TICKET_SETUP__", ticket_setup)

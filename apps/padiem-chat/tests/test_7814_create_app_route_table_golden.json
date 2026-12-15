@@ -1142,6 +1142,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/projects/{project_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "project_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "project_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/projects/{project_id}/files",
   "methods": [
    "GET",

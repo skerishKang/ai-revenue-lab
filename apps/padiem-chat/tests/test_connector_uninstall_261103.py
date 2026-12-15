@@ -12,7 +12,9 @@ DOC = sheets.doc()
 MENU = sheets.menu_model()
 RUNTIME = sheets.runtime()
 
-REBUILT_SHA256 = "6f039ba48e3c80e39a5a9b6fce8579a60b48ea86424ad78e0abd07e0981f6401"
+# #9124: the installer writes the ticket but omits it from the uninstall copy.
+# Pin the digest from the two matching builds in scripts/pc_pairing/build-connect-exe.ps1.
+REBUILT_SHA256 = "874f13fe77e1725517bffe9bbbfa558fd24be5ce799b168fe5ee89ec0bdcfa77"
 
 
 def test_the_installer_registers_the_windows_app_list_entry():

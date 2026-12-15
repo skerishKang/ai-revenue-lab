@@ -3,8 +3,8 @@
 // What this is, after the 2026-10-29 owner redesign: one surface that makes the
 // one real action unmistakable — download the connect program, run it, and the
 // PC joins this account by itself. While the person runs the installer the card
-// polls its own pairing list every few seconds and turns into "연결됨 ✓ (PC
-// 이름)" the moment the server sees the PC; no reload, no second button.
+// polls its own pairing list every few seconds. A ticketed install waits for
+// its own direct receipt instead of treating a new PC row as completion.
 //
 // What the screen no longer shows, by owner decision (2026-10-29): the mesh
 // node identity, the per-PC drive/path lists, and the folder approve/revoke
@@ -22,9 +22,8 @@
 // account's own connect program to the browser, with that account's tag already
 // inside it, and the person double-clicks it. The PowerShell file stays one
 // disclosure away ("다른 설치 방법") for a PC where an unsigned program cannot
-// run. Nothing here shows or asks for a pairing code — the code stays on the
-// server and only the tag derived from it travels to the PC, which is how a
-// click, and not a typed value, is enough to bind a PC to an account.
+// run. Nothing here shows or asks for a pairing code. The card watches the
+// public id of the download, not the credentials carried by the file.
 (() => {
   "use strict";
 
@@ -34,8 +33,7 @@
   const INSTALL_EXE = "/api/pc/pairings/install-exe";
   const INSTALL_EXE_FILENAME = "padiem-pc-connect.exe";
   const LABEL_SUFFIX = "/label";
-  const CODE_ID_HEADER = "X-PC-Pairing-Code-Id";
-  const EXPIRY_HEADER = "X-PC-Pairing-Expires-At";
+
   // #7962: the 10-minute clock and the code states that end a wait live in one
   // shared module so this card and the 내 컴퓨터 guide cannot drift apart.
   const deadlineApi = () => window.PadiemPcInstallDeadline;
@@ -225,6 +223,9 @@
         headers: { Accept: "application/json" },
         ...options,
       });
+      if (url === INSTALL_FILE && response.ok && deadlineApi().hasHelperTicket(response.headers)) {
+        return await deadlineApi().readInstaller(response, MAX_PROGRAM_BYTES);
+      }
       const reader = response.body?.getReader?.();
       let raw = "";
       if (reader) {
@@ -253,12 +254,7 @@
         // The install file is not JSON: the text is what the owner downloads,
         // so it is carried as-is rather than dropped by the parse above.
         text: raw,
-        // Which install this download minted, so the owner can cancel or
-        // replace exactly this one. A code id is not a possession proof.
-        codeId: response.headers.get(CODE_ID_HEADER),
-        // The server's own deadline, so the countdown is not a browser guess.
-        expiresAt: response.headers.get(EXPIRY_HEADER),
-        serverSkew: deadlineApi()?.skew(response.headers.get("date")) ?? null,
+        ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
       return { ok: false, code: null, status: 0, body: null, text: "", codeId: null };
@@ -275,10 +271,10 @@
     return t.failed;
   }
 
-  function saveFile(name, text) {
+  function saveFile(name, content, type = "text/plain;charset=utf-8") {
     // The file is handed over as a download the browser owns; nothing about the
     // pairing travels in a URL, a query string or a page navigation.
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([content], { type }));
     const link = element("a", "pc-pairing-download");
     link.href = url;
     link.download = name;
@@ -286,7 +282,7 @@
     URL.revokeObjectURL(url);
   }
 
-  async function downloadProgram(url, name, payload) {
+  async function downloadProgram(payload) {
     // The program is bytes, not text. Reading it through the text path above would
     // rewrite every byte that is not valid UTF-8, and the PC would be handed a file
     // that does not run - so the download the person double-clicks has its own
@@ -294,7 +290,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROGRAM_TIMEOUT_MS);
     try {
-      const response = await fetch(url, {
+      const response = await fetch(INSTALL_EXE, {
         method: "POST",
         credentials: "same-origin",
         signal: controller.signal,
@@ -311,29 +307,7 @@
         }
         return { ok: false, status: response.status, code };
       }
-      const bytes = await response.arrayBuffer();
-      if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_PROGRAM_BYTES) {
-        return { ok: false, status: 0, code: "pc_pairing_too_large" };
-      }
-      const objectUrl = URL.createObjectURL(
-        new Blob([bytes], { type: "application/octet-stream" }),
-      );
-      const link = element("a", "pc-pairing-download");
-      link.href = objectUrl;
-      link.download = name;
-      link.click();
-      URL.revokeObjectURL(objectUrl);
-      return {
-        ok: true,
-        status: response.status,
-        code: null,
-        // Which install this download minted, so the owner can cancel or
-        // replace exactly this one. A code id is not a possession proof.
-        codeId: response.headers.get(CODE_ID_HEADER),
-        // The server's own deadline, so the countdown is not a browser guess.
-        expiresAt: response.headers.get(EXPIRY_HEADER),
-        serverSkew: deadlineApi()?.skew(response.headers.get("date")) ?? null,
-      };
+      return await deadlineApi().readInstaller(response, MAX_PROGRAM_BYTES);
     } catch (networkError) {
       return { ok: false, status: 0, code: null, codeId: null };
     } finally {
@@ -527,17 +501,14 @@
     let lastLinks = [];
     let lastCodes = [];
     let poll = null;
-    let deadlineTimer = null;
+
     // The install this card handed out most recently: a code id, the lane it
     // was downloaded through (program or script), and the server's deadline.
     // The token itself is inside the file and never held or rendered here.
     let activeInstall = null;
-
-    function clearDeadline() {
-      if (deadlineTimer) clearInterval(deadlineTimer);
-      deadlineTimer = null;
-      view.deadline.hidden = true;
-    }
+    let directConfirmed = false;
+    let attempt = 0;
+    let readVersion = 0;
 
     // The recovery sentence and its 다시 받기 button ride the card's own classes,
     // so they are shown and hidden as a pair instead of through a new rule.
@@ -546,29 +517,14 @@
       view.redownload.hidden = !on;
     }
 
-    function activeInstallIsDead() {
-      const api = deadlineApi();
-      return Boolean(api) && api.isDead(api.findCode(lastCodes, activeInstall?.codeId));
-    }
-
-    function paintDeadline() {
-      if (!activeInstall) return;
-      const api = deadlineApi();
-      const skew = activeInstall.serverSkew; // #8915: judge in server time.
-      const now = skew == null ? undefined : Date.now() + skew;
-      const left = api ? api.secondsLeft(activeInstall.expiresAt, now) : null;
-      if (left === null) {
-        view.deadline.textContent = t.deadline; view.deadline.hidden = false; return;
-      }
-      if (left <= 0) { showExpired(); return; }
-      view.deadline.textContent = t.deadline + " "
-        + t.remaining.replace("{time}", api.formatRemaining(left));
-      view.deadline.hidden = false;
-    }
-
-    function showExpired() {
+    function finishInstall(reason) {
       stopPoll();
-      clearDeadline();
+      if (reason === "confirmed") {
+        forgetInstall();
+        say(true, deadlineApi().directText().confirmed);
+        directConfirmed = true;
+        return;
+      }
       view.steps.hidden = false;
       view.wait.hidden = true;
       setExpired(true);
@@ -577,39 +533,49 @@
       // fresh file in rememberInstall() brings them back.
       view.status.hidden = true;
       view.installTools.hidden = true;
-      view.expiredText.textContent = t.expired;
       view.redownload.textContent = t.redownload;
       view.redownload.disabled = false;
     }
 
-    function rememberInstall(codeId, lane, expiresAt, serverSkew) {
-      if (typeof codeId !== "string" || !codeId) return;
-      activeInstall = {
-        codeId,
-        lane,
-        expiresAt: typeof expiresAt === "string" && expiresAt ? expiresAt : null,
-        serverSkew: typeof serverSkew === "number" ? serverSkew : null,
-      };
-      view.installTools.hidden = false;
+    async function rememberInstall(result, lane, message, fallbackExpiry) {
+      stopPoll();
+      forgetInstall();
+      const install = deadlineApi().watchInstall({
+        codeId: result.codeId,
+        expiresAt: result.expiresAt || fallbackExpiry,
+        serverSkew: result.serverSkew,
+        helperTicket: result.helperTicket,
+      }, view, locale, finishInstall);
+      install.lane = lane;
+      const started = attempt;
+      activeInstall = install;
+      view.steps.hidden = false;
+      view.installTools.hidden = !install.codeId;
+      view.reprepareInstallButton.hidden = false;
       view.status.hidden = false;
-      setExpired(false);
-      clearDeadline();
-      paintDeadline();
-      // Only a server deadline is worth ticking down; an unstamped install
-      // keeps the one static sentence and no timer.
-      if (view.expiredText.hidden && deadlineApi()?.isStamped(activeInstall.expiresAt)) {
-        deadlineTimer = setInterval(paintDeadline, 1000);
+      view.wait.textContent = t.wait;
+      if (install.helperTicket) {
+        say(true, message);
+        view.wait.hidden = false;
       }
+      if (install.codeId || install.helperTicket) install.start();
+      await load(true);
+      // The initial list can already hold the receipt or a dead install.
+      if (activeInstall !== install || !view.expiredText.hidden) return;
+      if (!install.helperTicket && started !== attempt) return;
+      if (!install.helperTicket) say(true, message);
+      startPoll();
     }
 
     function forgetInstall() {
+      activeInstall?.clear();
       activeInstall = null;
-      clearDeadline();
       view.installTools.hidden = true;
       setExpired(false);
     }
 
     const say = (ok, text, code) => {
+      directConfirmed = false;
       view.status.textContent = text || "";
       view.status.dataset.state = ok ? "ok" : "error";
       if (code) view.status.dataset.code = code;
@@ -641,21 +607,26 @@
       view.wait.hidden = true;
     }
 
-    // The connect wait: re-read the pairing list on a short cadence until the
-    // server sees a PC this account did not have when the download started.
+    // Only unmarked downloads use a new link as their completion signal.
     function startPoll() {
       stopPoll();
       const baseline = new Set(lastLinks.map((link) => link.link_id));
       const handle = { id: 0, rounds: 0 };
-      const tick = async () => {
+      const tick = async (atDeadline = false) => {
+        if (poll !== handle || handle.busy) return;
         if (!view.section.isConnected) {
           stopPoll();
+          if (activeInstall?.helperTicket) activeInstall.clear();
           return;
         }
         if (!surfaceOpen() || document.visibilityState === "hidden") return;
+        handle.busy = true;
         handle.rounds += 1;
-        await load(true, true);
-        const fresh = lastLinks.find((link) =>
+        if (atDeadline) activeInstall.beginFinalRead();
+        await load(true, handle);
+        handle.busy = false;
+        if (poll !== handle || atDeadline) return;
+        const fresh = !activeInstall?.helperTicket && lastLinks.find((link) =>
           !baseline.has(link.link_id) && link.state !== "revoked"
           && link.state !== "replaced");
         if (fresh) {
@@ -667,36 +638,45 @@
           say(true, label ? `${t.connectedDone} (${label})` : t.connectedDone);
           return;
         }
-        if (activeInstallIsDead()) {
-          showExpired();
-          return;
-        }
+        if (!activeInstall?.helperTicket) activeInstall?.inspect(lastCodes);
         if (handle.rounds >= POLL_MAX_ROUNDS) {
           stopPoll();
-          clearDeadline();
+          // A ticket without a stamped deadline can still receive a manual refresh.
+          if (activeInstall?.helperTicket) view.wait.hidden = false;
+          else activeInstall?.clear();
         }
       };
-      handle.id = setInterval(tick, Number(window.PADIEM_PC_PAIRING_POLL_MS) || POLL_INTERVAL_DEFAULT_MS);
+      const scheduled = activeInstall.schedulePoll(tick, handle, POLL_MAX_ROUNDS);
+      handle.id = setInterval(scheduled, Number(window.PADIEM_PC_PAIRING_POLL_MS) || POLL_INTERVAL_DEFAULT_MS);
       poll = handle;
       view.wait.hidden = false;
     }
 
     async function load(silent, watching) {
+      const version = ++readVersion;
       if (window.PadiemAuthGate?.authenticated() === false) {
+        activeInstall?.unanswered();
         lastLinks = []; lastCodes = [];
         view.list.replaceChildren(); say(false, t.login); return;
       }
       if (!silent) say(true, t.loading);
-      const result = await request(PAIRINGS, { method: "GET", headers: watching === true ? { Accept: "application/json" } : { Accept: "application/json", "X-Padiem-Look": "1" } }); // a person's look may read the PC; the install poll only watches
-      if (!result.ok) {
+      // A person's look may read the PC; the install poll only watches.
+      const headers = { Accept: "application/json" };
+      if (!watching) headers["X-Padiem-Look"] = "1";
+      const result = await request(PAIRINGS, { method: "GET", headers });
+      if (version !== readVersion || (watching && watching !== poll)) return;
+      if (!result.ok || result.body?.ok === false) {
         view.list.replaceChildren();
         say(false, messageFor(result, t), result.code || undefined);
+        activeInstall?.unanswered();
         return;
       }
       lastLinks = Array.isArray(result.body?.links) ? result.body.links : [];
       lastCodes = Array.isArray(result.body?.codes) ? result.body.codes : [];
       draw();
       if (!silent) say(true, "");
+      if (activeInstall?.helperTicket) activeInstall.inspect(lastCodes);
+      if (activeInstall?.claimed) view.reprepareInstallButton.hidden = true;
     }
 
     function draw() {
@@ -716,86 +696,93 @@
       }
     }
 
-    const actions = {
-      async shareApproved() { await load(true); },
-      async connect() {
+    function beginChange(message) {
+      // A request is not a replacement. Keep the issued ticket's read, clock
+      // and remaining poll budget until a new file or cancellation succeeds.
+      if (activeInstall?.helperTicket) {
+        view.status.hidden = false;
+      } else {
         stopPoll();
-        closeMenus();
-        say(true, t.connecting);
-        const program = await downloadProgram(INSTALL_EXE, INSTALL_EXE_FILENAME, {});
-        if (program.ok) {
-          rememberInstall(program.codeId, "exe", program.expiresAt, program.serverSkew);
-          view.steps.hidden = false;
-          await load(true);
-          // #8915: an already-past deadline is already on the expired notice.
-          if (view.expiredText.hidden) { say(true, t.connected); startPoll(); }
-          return true;
-        }
-        // Only one refusal is worth falling back on: this build has no reviewed
-        // program in it. A login that is not valid, or a deployment with no
-        // installer link, is the same answer the script lane would give, and
-        // silently switching files would hide it.
-        if (program.code !== "pc_pairing_connect_exe_unavailable") {
-          say(false, messageFor(program, t), program.code || undefined);
-          return false;
-        }
-        return actions.connectScript();
-      },
-      async connectScript() {
-        stopPoll();
-        closeMenus();
-        say(true, t.connectingScript);
-        const result = await request(INSTALL_FILE, {
+        readVersion += 1;
+      }
+      say(true, message);
+      return ++attempt;
+    }
+
+    function changeFailed(result) {
+      if (!directConfirmed) say(false, messageFor(result, t), result.code || undefined);
+    }
+
+    async function download(lane, payload, fallbackExpiry) {
+      const script = lane === "script";
+      closeMenus();
+      const current = beginChange(script && !payload ? t.connectingScript : t.connecting);
+      const result = script
+        ? await request(INSTALL_FILE, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "text/plain" },
-          body: "{}",
-        });
-        if (!result.ok || !result.text) {
-          say(false, messageFor(result, t), result.code || undefined);
-          return false;
+          body: JSON.stringify(payload || {}),
+        })
+        : await downloadProgram(payload);
+      if (current !== attempt) return false;
+      if (!result.ok || (script && !result.bytes && !result.text)) {
+        // Only a missing program can switch a new download to the script.
+        if (!script && !payload && result.code === "pc_pairing_connect_exe_unavailable") {
+          return actions.connectScript();
         }
-        saveFile(INSTALL_FILENAME, result.text);
-        rememberInstall(result.codeId, "script", result.expiresAt, result.serverSkew);
-        view.steps.hidden = false;
-        await load(true);
-        if (view.expiredText.hidden) { say(true, t.connected); startPoll(); }
-        return true;
-      },
+        changeFailed(result);
+        return false;
+      }
+      if (script) saveFile(INSTALL_FILENAME, result.bytes ?? result.text);
+      else saveFile(INSTALL_EXE_FILENAME, result.bytes, "application/octet-stream");
+      await rememberInstall(result, lane, payload ? t.installReprepared : t.connected, fallbackExpiry);
+      return true;
+    }
+
+    const actions = {
+      async shareApproved() { await load(true); },
+      connect: () => download("exe"),
+      connectScript: () => download("script"),
       // Cancel one install this account handed out: the token is stamped and
       // its still-pending code is cancelled, so a file already downloaded no
       // longer pairs a PC. An install that already built a link only retires
       // the token; the PC itself is unlinked from its row menu.
       async cancelInstall() {
-        if (!activeInstall) return;
-        stopPoll();
-        say(true, t.connecting);
+        if (!activeInstall?.codeId) return;
+        const current = beginChange(t.connecting);
         const result = await request(
           `${PAIRINGS}/${encodeURIComponent(activeInstall.codeId)}/token/revoke`,
           { method: "POST" },
         );
+        if (current !== attempt) return;
         if (!result.ok) {
-          say(false, messageFor(result, t), result.code || undefined);
+          changeFailed(result);
           return;
         }
+        stopPoll();
         forgetInstall();
         view.steps.hidden = true;
         await load(true);
-        say(true, t.installCancelled);
+        if (current === attempt) say(true, t.installCancelled);
       },
       // Replace the install with a fresh code and token, then re-download
       // through the same lane so exactly one pending install exists and the
       // owner once again holds a file that works.
       async reprepareInstall() {
         if (!activeInstall) return;
-        stopPoll();
-        say(true, t.connecting);
+        // The server cannot reissue an already claimed code.
+        if (!activeInstall.codeId || activeInstall.claimed) {
+          return activeInstall.lane === "script" ? actions.connectScript() : actions.connect();
+        }
+        const current = beginChange(t.connecting);
         const reused = activeInstall.lane;
         const result = await request(
           `${PAIRINGS}/${encodeURIComponent(activeInstall.codeId)}/token/reissue`,
           { method: "POST" },
         );
+        if (current !== attempt) return;
         if (!result.ok) {
-          say(false, messageFor(result, t), result.code || undefined);
+          changeFailed(result);
           return;
         }
         const pairing = result.body?.pairing;
@@ -808,34 +795,11 @@
           token = null;
         }
         if (!code || !token) {
-          say(false, t.failed);
+          if (!directConfirmed) say(false, t.failed);
           return;
         }
         const payload = { code, install_token: token };
-        if (reused === "script") {
-          const file = await request(INSTALL_FILE, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "text/plain" },
-            body: JSON.stringify(payload),
-          });
-          if (!file.ok || !file.text) {
-            say(false, messageFor(file, t), file.code || undefined);
-            return;
-          }
-          saveFile(INSTALL_FILENAME, file.text);
-          rememberInstall(file.codeId, "script", file.expiresAt || pairing.expires_at, file.serverSkew);
-        } else {
-          const program = await downloadProgram(INSTALL_EXE, INSTALL_EXE_FILENAME, payload);
-          if (!program.ok) {
-            say(false, messageFor(program, t), program.code || undefined);
-            return;
-          }
-          rememberInstall(program.codeId, "exe", program.expiresAt || pairing.expires_at, program.serverSkew);
-        }
-        view.steps.hidden = false;
-        await load(true);
-        // #8915: an already-past deadline is already on the expired notice.
-        if (view.expiredText.hidden) { say(true, t.installReprepared); startPoll(); }
+        await download(reused, payload, pairing.expires_at);
       },
       async issue() {
         say(true, t.issuing);
@@ -968,7 +932,19 @@
         if (hostDialog.open) void load(true);
       });
     }
-    window.addEventListener("padiem:auth-state", () => { if (surfaceOpen()) void load(true); });
+    window.addEventListener("padiem:auth-state", () => {
+      // A download or receipt belonging to a previous session cannot carry over.
+      attempt += 1;
+      readVersion += 1;
+      if (activeInstall?.helperTicket || directConfirmed) {
+        stopPoll();
+        forgetInstall();
+        view.steps.hidden = true;
+        view.status.hidden = false;
+        say(true, "");
+      }
+      if (surfaceOpen()) void load(true);
+    });
     window.addEventListener("pageshow", () => { if (surfaceOpen()) void load(); });
     document.addEventListener("visibilitychange", () => {
       if (surfaceOpen() && document.visibilityState === "visible") void load(true);
@@ -984,7 +960,8 @@
       view.wait.textContent = t.wait;
       view.expiredText.textContent = t.expired;
       view.redownload.textContent = t.redownload;
-      if (activeInstall) paintDeadline();
+      activeInstall?.repaint();
+      if (directConfirmed) view.status.textContent = deadlineApi().directText().confirmed;
       view.scriptButton.textContent = t.connectScript;
       view.issueButton.textContent = t.issue;
       view.cancelInstallButton.textContent = t.installCancel;

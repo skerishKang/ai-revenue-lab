@@ -918,6 +918,8 @@ ALLOWED_APP_ENDPOINTS = BASE_APP_ENDPOINTS | frozenset({
     # data first and then deletes the common control-plane account; a partial
     # failure keeps the common account for a retry.
     "/api/account/shared-delete",
+    # #9911: 기존 프로젝트 목록 엔드포인트의 휴지통 조회 변형(쿼리만 다름).
+    "/api/projects?trashed=1",
 })
 
 
