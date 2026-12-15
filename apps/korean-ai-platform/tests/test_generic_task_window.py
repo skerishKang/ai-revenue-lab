@@ -26,7 +26,8 @@ from app.pilot.generic_task_runtime import (
 )
 from app.pilot.reasoning_policy import REASONING_LEVELS
 from app.pilot.router_core import RouteDecision
-from app.pilot.stream_types import StreamEvent
+from app.pilot.stream_types import StreamEvent, StreamToolCall
+from app.pilot import tool_channel
 from app.pilot.conversation_policy import WireDepth
 
 FAKE_SECRET = "generic-fake-secret-never-a-real-key-0123456789"
@@ -428,3 +429,244 @@ def test_rank_client_reasoning_effort_only_when_supported(monkeypatch):
     asyncio.run(_client(fake_call).complete(
         system="s", messages=[{"role": "user", "content": "u"}], reasoning_effort="low"))
     assert captured[0]["conversation_depth"] == WireDepth()
+
+
+def _declared_tool(name="pick_scope"):
+    return {"type": "function", "function": {"name": name, "parameters": SCHEMA}}
+
+
+def _sse_frames(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return [
+        (event.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
+        for event, data in (frame.splitlines() for frame in response.text.strip().split("\n\n"))
+    ]
+
+
+def _fake_stream_client(monkeypatch, caller, *, first_byte=1.0):
+    _install_walk(monkeypatch)
+    monkeypatch.setattr(tool_channel, "require_stream_tool_wire", lambda *_: None)
+    upstream = FormalFreeGenericTaskClient(caller=caller, first_byte_seconds=first_byte)
+    return make_client(monkeypatch, upstream)
+
+
+def test_explicit_nonstream_preserves_response_bytes(monkeypatch):
+    fake = FakeComplete("답")
+    client, _ = make_client(monkeypatch, fake)
+    client.app.state.generic_task_service.clock = lambda: 0.0
+    original = post(client)
+    _, ledger = make_client(monkeypatch, fake)
+    client.app.state.generic_task_service.ledger = ledger
+    explicit = post(client, generic_request(stream=False))
+    assert original.status_code == explicit.status_code == 200
+    assert original.content == explicit.content
+
+
+def test_stream_emits_ordered_deltas_and_ledger_id(monkeypatch):
+    client, ledger = _fake_stream_client(monkeypatch, lambda **_: _stream([
+        StreamEvent(delta_content="첫 "), StreamEvent(delta_content="내용"),
+        StreamEvent(done=True),
+    ]))
+    frames = _sse_frames(post(client, generic_request(stream=True)))
+    assert [name for name, _ in frames] == ["start", "first_content", "delta", "delta", "complete"]
+    assert [data["delta"] for name, data in frames if name == "delta"] == ["첫 ", "내용"]
+    final = frames[-1][1]
+    assert final["attempt_id"] == ledger.rows[0]["id"]
+    assert final["status"] == "ok"
+    assert final["tool_call"] is None
+
+
+def test_generic_rejects_more_than_shared_tool_limit(monkeypatch):
+    fake = FakeComplete("unused")
+    client, _ = make_client(monkeypatch, fake)
+    tools = [_declared_tool(f"tool_{index}") for index in range(tool_channel.MAX_TOOL_DEFINITIONS + 1)]
+    response = post(client, generic_request(stream=True, tools=tools))
+    assert response.status_code == 400
+    assert {"field": "tools", "reason": "invalid_value"} in response.json()["error"]["details"]
+    assert not fake.calls
+
+
+@pytest.mark.parametrize("arguments,with_text", [('{"scope":"tree"}', False), ('{"scope":"tree","extra":1}', True)])
+def test_stream_surfaces_only_a_schema_valid_tool(monkeypatch, arguments, with_text):
+    def caller(**kwargs):
+        assert kwargs["tools"][0]["function"]["name"] == "pick_scope"
+        events = [StreamEvent(delta_content="답")] if with_text else []
+        events.extend([StreamEvent(tool_call=StreamToolCall("call_a", "pick_scope", arguments, 0)),
+                       StreamEvent(done=True)])
+        return _stream(events)
+
+    client, ledger = _fake_stream_client(monkeypatch, caller)
+    frames = _sse_frames(post(client, generic_request(stream=True, tools=[_declared_tool()])))
+    assert frames[-1][1]["tools_supported"] is True
+    assert frames[-1][1]["tool_call"] == (None if with_text else {
+        "name": "pick_scope", "arguments": {"scope": "tree"},
+    })
+    assert frames[-1][1]["attempt_id"] == ledger.rows[0]["id"]
+    if not with_text:
+        assert [name for name, _ in frames] == ["start", "first_content", "complete"]
+
+
+def test_stream_first_content_timeout_preserves_http_502(monkeypatch):
+    async def silent(**_):
+        yield StreamEvent(delta_thought="not content")
+        await asyncio.Event().wait()
+
+    client, ledger = _fake_stream_client(monkeypatch, silent, first_byte=0.01)
+    response = post(client, generic_request(stream=True))
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "generic_model_unavailable"
+    assert response.json()["attempt_id"] == ledger.rows[0]["id"]
+
+
+async def _drive_generic_asgi(client, *, release=None, disconnect=None):
+    sent = []
+    request = {"type": "http.request", "body": json.dumps(generic_request(stream=True)).encode()}
+
+    async def receive():
+        if request:
+            message = request.copy()
+            request.clear()
+            return message
+        if disconnect is not None:
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+        await asyncio.Event().wait()
+        raise AssertionError("the receive gate must not open")
+
+    async def send(message):
+        sent.append(message)
+        if release is not None and message.get("body", b"").startswith(b"event: delta\n"):
+            release.set()
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1", "scheme": "http", "method": "POST",
+        "path": PATH, "root_path": "", "query_string": b"",
+        "headers": [(key.encode(), value.encode()) for key, value in AUTH.items()],
+    }
+    await asyncio.wait_for(client.app(scope, receive, send), timeout=2.0)
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_stream_sends_delta_before_provider_can_finish(monkeypatch):
+    released = asyncio.Event()
+
+    async def caller(**_):
+        yield StreamEvent(delta_content="먼저")
+        await released.wait()
+        yield StreamEvent(done=True)
+
+    client, _ = _fake_stream_client(monkeypatch, caller)
+    sent = await _drive_generic_asgi(client, release=released)
+    assert released.is_set()
+    assert sent[0]["status"] == 200
+    assert any(b'"status":"ok"' in message.get("body", b"") for message in sent)
+
+
+@pytest.mark.asyncio
+async def test_disconnect_before_first_content_closes_provider(monkeypatch):
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def caller(**_):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+            yield StreamEvent(done=True)
+        finally:
+            closed.set()
+
+    client, _ = _fake_stream_client(monkeypatch, caller, first_byte=10.0)
+    await _drive_generic_asgi(client, disconnect=started)
+    await asyncio.wait_for(closed.wait(), timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_provider_cancellation_before_first_content_finishes_http(monkeypatch):
+    async def caller(**_):
+        yield StreamEvent(delta_thought="not content")
+        raise asyncio.CancelledError()
+
+    client, _ = _fake_stream_client(monkeypatch, caller)
+    assert (await _drive_generic_asgi(client))[0]["status"] == 502
+
+
+def test_valid_tool_only_can_be_returned_with_an_output_schema(monkeypatch):
+    client, _ = _fake_stream_client(monkeypatch, lambda **_: _stream([
+        StreamEvent(tool_call=StreamToolCall("call_a", "pick_scope", '{"scope":"tree"}', 0)),
+        StreamEvent(done=True),
+    ]))
+    frames = _sse_frames(post(client, generic_request(
+        stream=True, tools=[_declared_tool()], response_schema=SCHEMA)))
+    assert frames[-1][1]["tool_call"] == {"name": "pick_scope", "arguments": {"scope": "tree"}}
+
+
+@pytest.mark.parametrize("schema,value", [
+    ({"enum": [1]}, "true"),
+    ({"type": "array", "uniqueItems": True}, "[1, 1.0]"),
+    ({"type": "string"}, '"\\ud800"'),
+])
+def test_tool_arguments_must_be_valid_and_safe_to_serialize(monkeypatch, schema, value):
+    tool = _declared_tool()
+    tool["function"]["parameters"] = {"type": "object", "properties": {"value": schema}}
+    client, _ = _fake_stream_client(monkeypatch, lambda **_: _stream([
+        StreamEvent(delta_content="답"),
+        StreamEvent(tool_call=StreamToolCall("call_a", "pick_scope", '{"value":' + value + '}', 0)),
+        StreamEvent(done=True),
+    ]))
+    result = post(client, generic_request(tools=[tool]))
+    assert result.status_code == 200
+    assert result.json()["tool_call"] is None
+
+
+def test_sse_does_not_splice_a_fallback_after_visible_content(monkeypatch):
+    called = []
+
+    async def caller(**kwargs):
+        called.append(kwargs["model_id"])
+        yield StreamEvent(delta_content="부분 답")
+        raise RuntimeError("stream interrupted")
+
+    client, ledger = _fake_stream_client(monkeypatch, caller)
+    frames = _sse_frames(post(client, generic_request(stream=True)))
+    assert called == ["rank-one"]
+    assert frames[-1][1]["status"] == "unavailable"
+    assert frames[-1][1]["error"]["code"] == "generic_model_unavailable"
+    assert frames[-1][1]["attempt_id"] == ledger.rows[0]["id"]
+
+
+def test_sse_does_not_expose_rejected_output_schema_candidate(monkeypatch):
+    def caller(**kwargs):
+        scope = "wrong" if kwargs["model_id"] == "rank-one" else "tree"
+        return _text_stream(json.dumps({"scope": scope}))
+
+    client, _ = _fake_stream_client(monkeypatch, caller)
+    frames = _sse_frames(post(client, generic_request(stream=True, response_schema=SCHEMA)))
+    assert frames[0][1]["rank"] == 2
+    assert [json.loads(data["delta"]) for name, data in frames if name == "delta"] == [{"scope": "tree"}]
+
+
+def test_generic_rejects_tool_argument_patterns_before_upstream(monkeypatch):
+    fake = FakeComplete("unused")
+    client, ledger = make_client(monkeypatch, fake)
+    tool = copy.deepcopy(_declared_tool())
+    tool["function"]["parameters"]["properties"]["scope"]["pattern"] = "^tree$"
+    response = post(client, generic_request(stream=True, tools=[tool]))
+    assert response.status_code == 400
+    assert response.json()["error"]["details"] == [{"field": "tools", "reason": "invalid_value"}]
+    assert not fake.calls
+    assert not ledger.rows
+
+
+def test_sse_never_surfaces_multiple_tool_calls(monkeypatch):
+    client, _ = _fake_stream_client(monkeypatch, lambda **_: _stream([
+        StreamEvent(delta_content="답"),
+        StreamEvent(tool_call=StreamToolCall("call_a", "pick_scope", '{"scope":"tree"}', 0)),
+        StreamEvent(tool_call=StreamToolCall("call_b", "pick_scope", '{"scope":"tree"}', 1)),
+        StreamEvent(done=True),
+    ]))
+    frames = _sse_frames(post(client, generic_request(stream=True, tools=[_declared_tool()])))
+    assert frames[-1][1]["tools_supported"] is True
+    assert frames[-1][1]["tool_call"] is None

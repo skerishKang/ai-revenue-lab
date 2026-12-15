@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from _support.app_factory_modules import factory_area_source
+from _support.mesh_dispatch import fixture as mesh_store
 from app import oracle_mesh_read_return_routes as routes
 from app.history import HistoryError, HistoryForbidden
 from app.claw_local_task_result_projection import result_message_id
@@ -337,18 +338,44 @@ def create_dispatch(history):
     return result["dispatch"]["dispatch_id"]
 
 
+def _executor_history(tmp_path, monkeypatch, *, append_fails=0):
+    """Use the migrated receipt store for executor reads, not the legacy pin fake."""
+    store, _ = mesh_store(tmp_path)
+    asyncio.run(store.record_claw_run(
+        user_id=OWNER, run_id=RUN, channel="web", action="txt_read",
+        title="Read", status="waiting", conversation_id=CONVERSATION, workspace_id=TENANT_WS,
+    ))
+    conversation = History(append_fails=append_fails)
+    monkeypatch.setattr(store, "get_local_task_correlation", conversation.get_local_task_correlation)
+    monkeypatch.setattr(store, "append_local_task_result", conversation.append_local_task_result)
+    return store, conversation
+
+
+def _assert_text_receipt(store, dispatch_id, ack, appended):
+    row = asyncio.run(store.get_oracle_mesh_dispatch_for_owner(user_id=OWNER, dispatch_id=dispatch_id))
+    assert row is not None and row["state"] == "done"
+    assert row["content_is_image"] is False
+    original = asyncio.run(store.read_oracle_mesh_original(
+        user_id=OWNER, dispatch_id=dispatch_id, conversation_id=CONVERSATION,
+        message_id=appended["message_id"], attempt_ref=ack["receiptId"],
+    ))
+    assert original == (TEXT_BYTES, SHA)
+
+
 # ---------------------------------------------------------------- wiring
-def test_request_poll_real_read_result_reaches_the_same_conversation(monkeypatch):
+def test_request_poll_real_read_result_reaches_the_same_conversation(monkeypatch, tmp_path):
     """One request, one claim, one real read port, one append in the origin."""
     setup_auth(monkeypatch)
     from kagent.local_agent_oracle_mesh_executor import (
         OracleMeshDispatch, OracleMeshExecutor, OracleMeshExecutionOutcome,
     )
 
-    history = History()
+    history, conversation = _executor_history(tmp_path, monkeypatch)
     dispatch_id = create_dispatch(history)
-    assert history.rows[dispatch_id]["evidence_ref"] is None
-    assert history.rows[dispatch_id]["binding_ref"] is None
+    pending = asyncio.run(history.oldest_pending_oracle_mesh_dispatch())
+    assert pending is not None and pending["dispatch_id"] == dispatch_id
+    assert pending["evidence_ref"] is None
+    assert pending["binding_ref"] is None
 
     # 1. executor polls the server over the authenticated channel
     seen_paths: list[str] = []
@@ -391,6 +418,7 @@ def test_request_poll_real_read_result_reaches_the_same_conversation(monkeypatch
     )
     outcome = executor.execute(dispatched)
     assert outcome.exit_code == 0 and outcome.body == TEXT_BYTES
+    assert outcome.content_is_image is False
     assert read_calls == [{"node_ref": NODE, "file_path": FILE_PATH}]
 
     # 3. the executor submits; the server verifies and appends once
@@ -402,11 +430,13 @@ def test_request_poll_real_read_result_reaches_the_same_conversation(monkeypatch
 
     executor._transport = submit_transport
     ack = executor.submit(dispatched, outcome)
+    assert submitted[0][1]["content_is_image"] is False
     assert ack["ok"] is True and ack["status"] == "completed"
+    assert ack["receiptId"] and ack["appended"] is True
     assert ack["claim"] == "first" and ack["brokerAcknowledged"] is False
     assert submitted[0][0] == "/api/claw/connector/mesh-reads/result"
-    assert len(history.appended) == 1
-    appended = history.appended[0]
+    assert len(conversation.appended) == 1
+    appended = conversation.appended[0]
     assert appended["content"] == (
         "PC 파일 읽기 결과\n--- 출력 1/1 시작 ---\n" + TEXT + "\n--- 출력 끝 ---"
     )
@@ -414,10 +444,7 @@ def test_request_poll_real_read_result_reaches_the_same_conversation(monkeypatch
         conversation_id=CONVERSATION,
         command_id=granted["command_id"], revision_ref=granted["revision_ref"],
     )
-    assert history.rows[dispatch_id]["state"] == "done"
-    # #5015: the exact verified read body is in the existing original store,
-    # so the Engine result mode can re-feed it.
-    assert history.originals[dispatch_id] == TEXT_BYTES
+    _assert_text_receipt(history, dispatch_id, ack, appended)
     del seen_paths
 
 
@@ -649,14 +676,14 @@ def test_resend_with_different_bytes_is_refused(monkeypatch):
     )
 
 
-def test_executor_holds_the_result_across_a_store_failure(monkeypatch):
+def test_executor_holds_the_result_across_a_store_failure(monkeypatch, tmp_path):
     """503 parks the result: the executor resends the same bytes, no re-read."""
     setup_auth(monkeypatch)
     from kagent.local_agent_oracle_mesh_executor import (
         OracleMeshDispatch, OracleMeshExecutor,
     )
 
-    history = History(append_fails=1)
+    history, conversation = _executor_history(tmp_path, monkeypatch, append_fails=1)
     dispatch_id = create_dispatch(history)
     _, poll, _ = call(routes.oracle_mesh_read_poll,
                       Request({}, state(history=history), secret=SECRET))
@@ -683,17 +710,27 @@ def test_executor_holds_the_result_across_a_store_failure(monkeypatch):
     )
     outcome = executor.execute(dispatched)
     parked = executor.submit(dispatched, outcome)
+    assert parked["ok"] is False and parked["status"] == 503
+    assert parked["code"] == "oracle_mesh_append_unavailable"
     assert parked["retryable"] is True and parked["resend_pending"] is True
+    row = asyncio.run(history.get_oracle_mesh_dispatch_for_owner(user_id=OWNER, dispatch_id=dispatch_id))
+    assert row is not None and row["state"] == "store_failed"
+    assert row["content_is_image"] is False
+    assert conversation.appended == []
     assert executor.resend_pending is True
     assert reads == [FILE_PATH]  # exactly one PC read so far
 
     delivered = executor.run_once()  # retries the held result, no new read
     assert delivered["ok"] is True and delivered["status"] == "completed"
+    assert delivered["receiptId"] and delivered["appended"] is True
     assert reads == [FILE_PATH]  # still one: the file was never read again
     assert executor.resend_pending is False
-    assert history.appended[0]["content"] == (
+    assert len(conversation.appended) == 1
+    assert conversation.appended[0]["content"] == (
         "PC 파일 읽기 결과\n--- 출력 1/1 시작 ---\n" + TEXT + "\n--- 출력 끝 ---"
     )
+    _assert_text_receipt(history, dispatch_id, delivered, conversation.appended[0])
+
 
 def test_mesh_lane_proceeds_without_a_native_consent_and_refuses_withdrawal(monkeypatch):
     """Consent existence is not a native precondition; withdrawal still is."""
