@@ -77,6 +77,24 @@ class HelperReleaseCommand(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
 
+    def test_dry_run_does_not_require_get_file_hash(self):
+        wrapper = self.root / "without-hash-cmdlet.ps1"
+        wrapper.write_text(
+            "param([string]$ScriptPath)\n"
+            "Set-Alias -Name Get-FileHash -Value Write-Error -Scope Global -Option AllScope -Force\n"
+            "& $ScriptPath @args\n"
+            "if (-not $?) { exit 1 }\n",
+            encoding="ascii",
+        )
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper),
+             str(SCRIPT), "-ArtifactDir", str(self.bundle), "-R2ObjectDir", str(self.bucket),
+             "-OutRoot", str(self.root / "out")],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"PC_USER_HELPER_SHA256={self.hashes[HELPER]}", result.stdout)
+
     def test_dry_run_is_default_and_prints_env_values(self):
         result = self._run()
         output = result.stdout + result.stderr
