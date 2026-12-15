@@ -57,7 +57,7 @@ MIGRATION_PATH = (
     Path(__file__).resolve().parents[1] / "migrations" / "013_padiem_calendar.sql"
 )
 COMPLETED_AT_MIGRATION_PATH = (
-    Path(__file__).resolve().parents[1] / "migrations" / "173_calendar_item_completed_at.sql"
+    Path(__file__).resolve().parents[1] / "migrations" / "176_calendar_item_completed_at.sql"
 )
 COOKIE_SECRET = "test-session-secret-calendar-d1-32-chars-ok"
 

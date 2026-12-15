@@ -20,24 +20,25 @@ import subprocess
 import sys
 import uuid
 
-_ORIGINAL_POPEN = subprocess.Popen
 _CREATE_NO_WINDOW = 0x08000000
 
 
-def _popen_without_window(*args, **kwargs):
-    """Start a child with no console window on Windows, preserving its argv."""
-    if os.name == "nt":
-        flags = int(kwargs.get("creationflags", 0) or 0)
-        kwargs["creationflags"] = flags | getattr(
-            subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW
-        )
-    return _ORIGINAL_POPEN(*args, **kwargs)
+class _WindowlessPopen(subprocess.Popen):
+    """Keep Popen subclassable, including by asyncio's Windows implementation."""
+
+    def __init__(self, *args, **kwargs):
+        if os.name == "nt":
+            flags = int(kwargs.get("creationflags", 0) or 0)
+            kwargs["creationflags"] = flags | getattr(
+                subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW
+            )
+        super().__init__(*args, **kwargs)
 
 
 def _install_child_console_guard() -> None:
     """Route every child started by the helper through the windowless seam."""
     if os.name == "nt":
-        subprocess.Popen = _popen_without_window
+        subprocess.Popen = _WindowlessPopen
 
 
 def _ensure_standard_streams() -> None:
@@ -102,9 +103,11 @@ def _browser_child_main() -> int:
     request_id = uuid.uuid4().hex
     try:
         from kagent.pc_browser_child import run
-    except Exception:
-        _write_browser_answer(
-            {"ok": "false", "code": "browser_child_missing", "request_id": request_id})
+    except Exception as exc:
+        _write_browser_answer({
+            "ok": "false", "code": "browser_child_missing", "request_id": request_id,
+            "exception_type": type(exc).__name__,
+        })
         return 1
     try:
         text = _browser_request_text()
