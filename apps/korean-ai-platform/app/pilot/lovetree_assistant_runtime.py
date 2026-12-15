@@ -311,13 +311,40 @@ def _request_telemetry(system: str, user: str) -> dict[str, Any]:
 
 
 def _attempt_suffix(telemetry: dict[str, Any], kind: str, first: bool,
-                    reasoning_effort: str = "none") -> str:
+                    reasoning_effort: str = "none",
+                    reasoning_effort_stage: str = "not_requested") -> str:
     suffix = (f"timeout_kind={kind} first_content={'yes' if first else 'no'} "
               f"request_chars={telemetry['request_chars']} request_bytes={telemetry['request_bytes']}")
     for key in ("items", "branches"):
         if key in telemetry:
             suffix += f" {key}={telemetry[key]}"
-    return suffix + f" reasoning_effort={reasoning_effort}"
+    return suffix + f" reasoning_effort={reasoning_effort} reasoning_effort_stage={reasoning_effort_stage}"
+
+
+async def _observed_rank_next(iterator: Any, model_id: str, active: dict[str, Any]) -> Any:
+    # wait_for runs each read in a child task; copy its wire observation back
+    # before that task's context disappears, including on errors or timeout.
+    from .reasoning_policy import REASONING_LEVELS, _SENT
+
+    prior = _SENT.get()
+    previous_effort = active.get("reasoning_effort")
+    previous_stage = active.get("reasoning_effort_stage")
+    if previous_stage == "prepared":
+        # A newer observation may occur before this read returns to the parent.
+        active.update(reasoning_effort="unknown", reasoning_effort_stage="unobserved")
+    try:
+        return await iterator.__anext__()
+    finally:
+        observed = _SENT.get()
+        if active and observed is prior and previous_stage == "prepared":
+            active.update(reasoning_effort=previous_effort, reasoning_effort_stage=previous_stage)
+        # Replacing the snapshot for another key does not prove this key changed.
+        elif (active and observed is not prior and model_id in observed
+              and (model_id not in prior or prior[model_id] != observed[model_id])):
+            value = observed[model_id]
+            active["reasoning_effort"] = value if value in REASONING_LEVELS else (
+                "none" if value is None else "unknown")
+            active["reasoning_effort_stage"] = "prepared"
 
 
 def _log_budget_attempt(active: dict[str, Any], telemetry: dict[str, Any]) -> None:
@@ -329,7 +356,8 @@ def _log_budget_attempt(active: dict[str, Any], telemetry: dict[str, Any]) -> No
         "error_type=none error_code=none http_status=none finish_reason=none "
         "completion_tokens=none mode=%s %s", active["rank"], elapsed, active["mode"],
         _attempt_suffix(telemetry, "budget", active["first_content"],
-                        active.get("reasoning_effort") or "none"),
+                        active.get("reasoning_effort") or "none",
+                        active.get("reasoning_effort_stage") or "unobserved"),
     )
     active.clear()
 
@@ -475,7 +503,11 @@ class FormalFreeLovetreeClient:
                 tools, model_key, rank_provider)
             reasoning_label = depth.effort or "none"
             active.update(rank=rank, mode=mode_label, started=attempt_started,
-                          first_content=False, reasoning_effort=reasoning_label)
+                          first_content=False,
+                          reasoning_effort=("unknown" if self.caller is None and depth.effort
+                                            else reasoning_label),
+                          reasoning_effort_stage=("unobserved" if self.caller is None and depth.effort
+                                                  else "selected" if depth.effort else "not_requested"))
             timeout_kind = "none"
             first_token: int | None = None
             outcome = "error"
@@ -584,7 +616,8 @@ class FormalFreeLovetreeClient:
                 if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool)
                 else "none",
                 mode_label, _attempt_suffix(
-                    telemetry, timeout_kind, active["first_content"], reasoning_label,
+                    telemetry, timeout_kind, active["first_content"], active["reasoning_effort"],
+                    active["reasoning_effort_stage"],
                 ),
             )
             active.clear()
@@ -688,7 +721,8 @@ class FormalFreeLovetreeClient:
                 if wait <= 0:
                     raise _RankTimeout(timeout_kind)
                 try:
-                    event = await asyncio.wait_for(iterator.__anext__(), timeout=wait)
+                    event = await asyncio.wait_for(
+                        _observed_rank_next(iterator, current["model_id"], active), timeout=wait)
                 except StopAsyncIteration:
                     break
                 except (asyncio.TimeoutError, TimeoutError):
