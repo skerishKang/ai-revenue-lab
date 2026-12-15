@@ -137,5 +137,33 @@ class HelperReleaseCommand(unittest.TestCase):
         self.assertIn(f"PC_USER_HELPER_SHA256={self.hashes[HELPER]}", output)
 
 
+class HelperReleaseTransportContract(unittest.TestCase):
+    """-ApplyEnv reaches COM2's Linux shell and the public wait is longer.
+
+    COM2's ssh lands in a Windows shell without sudo, so the apply half must
+    go through `wsl -u root -- bash -s` with the script on stdin. The helper
+    library's 40 s public wait was too short for rc9, and a 404 that outlasts
+    the wait is a visibility delay, not a digest or upload failure.
+    """
+
+    def test_apply_env_uses_the_com2_wsl_root_shell_over_stdin(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("'wsl','-u','root','--','bash','-s','--'", script)
+        self.assertNotIn("'sudo','-n'", script)
+        self.assertIn("-RedirectStandardInput $stdinFile", script)
+
+    def test_public_wait_is_longer_and_a_lagging_404_is_named_apart(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        publish = (
+            ROOT / "apps" / "claw-connect" / "release-windows-paired-publish.ps1"
+        ).read_text(encoding="utf-8")
+        self.assertRegex(script, r"(?m)^\$script:PairedServedRetryLimit=36$")
+        self.assertIn("helper_release_public_url_delayed", script)
+        self.assertIn(
+            "-like 'paired_served_uploaded_but_not_visible:*'", script
+        )
+        self.assertIn("paired_served_digest_mismatch", publish)
+
+
 if __name__ == "__main__":
     unittest.main()
