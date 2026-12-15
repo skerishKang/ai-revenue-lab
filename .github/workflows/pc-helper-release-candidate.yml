@@ -43,7 +43,7 @@ jobs:
       - name: Set up build Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12.11"
+          python-version: "3.12.10"
 
       - name: Verify release contract (stdlib only)
         run: python -m unittest discover -s tests -p test_9410_helper_release_candidate.py
