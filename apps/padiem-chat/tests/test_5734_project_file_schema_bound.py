@@ -42,6 +42,7 @@ MIGRATION_SET = (
     "078_project_files_doc_kind.sql",
     "171_project_files_trash.sql",
     "172_project_files_purging_at.sql",
+    "173_project_trash.sql",
 )
 
 #: A long document the retired 40,000-character ceiling refused. Korean costs 3

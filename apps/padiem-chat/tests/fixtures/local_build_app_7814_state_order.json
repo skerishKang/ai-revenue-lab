@@ -1198,6 +1198,18 @@
     ]
    ],
    [
+    "/api/projects/{project_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/projects/{project_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/projects/{project_id}/files",
     [
      "GET",
@@ -3954,6 +3966,18 @@
      "GET",
      "HEAD",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/projects/{project_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/projects/{project_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [

@@ -93,6 +93,8 @@ def test_mobile_trash_lifecycle():
         method = req.method
         if path == '/api/auth/status':
             body = {'ok': True, 'ready': True, 'authenticated': True, 'history_ready': True, 'project_files_ready': True, 'shared_login_enabled': True, 'shared_session_present': True, 'user': {'name': 'Fixture', 'email': 'fixture@example.invalid'}}
+        elif path == '/api/projects' and 'trashed=1' in u.query:
+            body = {'ok': True, 'projects': []}
         elif path == '/api/projects':
             body = {'ok': True, 'projects': [{'id': 'p1', 'name': 'Fixture project'}], 'has_more': False}
         elif path == '/api/projects/p1/files':
