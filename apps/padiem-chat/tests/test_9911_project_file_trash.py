@@ -342,3 +342,76 @@ async def test_expired_purge_records_original_failure_and_retries_next_round(sto
     assert second == {"project_files": 1, "r2_keys": 1, "failed_keys": 0}
     assert deleted_keys == [key]
     assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", image.id) == 0
+
+
+async def test_restore_refuses_a_file_being_purged(store, db):
+    bucket = Bucket()
+    record = await store.create_file(OWNER, PROJECT, "보고서.pdf", "extracted/pdf", "추출 본문")
+    key = f"projects/{OWNER}/{PROJECT}/originals/{record.id}"
+    bucket.objects[key] = b"original"
+    assert await store.trash_file(OWNER, PROJECT, record.id) is True
+    assert await store.mark_file_purging(OWNER, PROJECT, record.id) is True
+    assert await store.mark_file_purging(OWNER, PROJECT, record.id) is False
+    assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", record.id)
+
+    refused = await project_file_routes.project_file_restore(
+        _request(store, bucket, method="POST", file_id=record.id))
+    assert refused.status_code == 409
+    assert _json(refused)["error"]["code"] == "project_file_purge_in_progress"
+    assert await store.restore_file(OWNER, PROJECT, record.id) is False
+    kept = await store.get_trashed_file(OWNER, PROJECT, record.id)
+    assert kept is not None and kept.purging_at
+
+    assert await store.unmark_file_purging(OWNER, PROJECT, record.id) is True
+    restored = await project_file_routes.project_file_restore(
+        _request(store, bucket, method="POST", file_id=record.id))
+    assert restored.status_code == 200
+    assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", record.id) is None
+
+
+async def test_permanent_delete_claim_conflicts_then_unmarks_on_failure(store, db):
+    bucket = FailingBucket(RuntimeError("storage is down"))
+    record = await store.create_file(OWNER, PROJECT, "보고서.pdf", "extracted/pdf", "추출 본문")
+    key = f"projects/{OWNER}/{PROJECT}/originals/{record.id}"
+    bucket.objects[key] = b"original"
+    assert await store.trash_file(OWNER, PROJECT, record.id) is True
+    assert await store.mark_file_purging(OWNER, PROJECT, record.id) is True
+
+    conflict = await project_file_routes.project_file_permanent_delete(
+        _request(store, bucket, method="DELETE", file_id=record.id))
+    assert conflict.status_code == 409
+    assert _json(conflict)["error"]["code"] == "project_file_purge_in_progress"
+    assert key in bucket.objects
+
+    assert await store.unmark_file_purging(OWNER, PROJECT, record.id) is True
+    refused = await project_file_routes.project_file_permanent_delete(
+        _request(store, bucket, method="DELETE", file_id=record.id))
+    assert refused.status_code == 502
+    kept = await store.get_trashed_file(OWNER, PROJECT, record.id)
+    assert kept is not None and kept.deleted_at and kept.purging_at is None
+    assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", record.id) is None
+
+
+async def test_expired_purge_reclaims_stale_claim_and_skips_fresh_one(store, db):
+    stale = await store.create_file(OWNER, PROJECT, "오래된 사진.png", "image/png", "")
+    fresh = await store.create_file(OWNER, PROJECT, "새 사진.png", "image/png", "")
+    expired = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    stale_mark = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    fresh_mark = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    for record, mark in ((stale, stale_mark), (fresh, fresh_mark)):
+        assert await store.trash_file(OWNER, PROJECT, record.id) is True
+        db.execute(
+            "UPDATE project_files SET deleted_at=?, purging_at=? WHERE id=?",
+            (expired, mark, record.id))
+    deleted_keys = []
+
+    async def delete_keys(keys):
+        deleted_keys.extend(keys)
+
+    counts = await purge_expired_project_files(
+        SqliteD1(db), delete_object_keys=delete_keys)
+    assert counts == {"project_files": 1, "r2_keys": 1, "failed_keys": 0}
+    assert deleted_keys == [f"projects/{OWNER}/{PROJECT}/originals/{stale.id}"]
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", stale.id) == 0
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", fresh.id) == 1
+    assert _scalar(db, "SELECT purging_at FROM project_files WHERE id=?", fresh.id) == fresh_mark
