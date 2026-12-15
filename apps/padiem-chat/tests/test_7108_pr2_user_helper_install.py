@@ -348,3 +348,54 @@ def test_the_shipped_program_reports_and_plans_the_helper(tmp_path: Path) -> Non
     )
     assert planned.returncode == 0, planned.stdout + planned.stderr
     assert "내려받아 SHA-256 검증" in planned.stdout, planned.stdout
+
+
+def test_activation_is_written_with_secret_permissions_before_startup():
+    import secrets
+
+    activation = secrets.token_hex(32) + ".2030-01-01T00:00:00.000Z"
+    script = _script(activation=activation)
+    assert script is not None and script.count(activation) == 1
+    original = _script()
+    assert original is not None and "helper-install.ticket" not in original
+    assert "__TICKET_SETUP__" not in script
+    position = script.index('"helper-install.ticket"')
+    assert script.index("$fault = Get-PadiemHelperInstallFault") < position
+    assert position < script.index("if (-not (Register-PadiemUserHelperTask")
+    assert '$payload = [Text.Encoding]::ASCII.GetBytes($DeviceId + "`n" + $PadiemHelperTicket)' in script[position:]
+    assert 'New-PadiemHelperLockedFile -Path $pending -Kind "data"' in script[position:]
+    assert 'Test-PadiemHelperSecurity -Path $ticketPath -Kind "data"' in script[position:]
+    source = helper_install_source.program_source()
+    assert source.index("WriteHelperSecret(secret, userSid, accounts)") < source.index(
+        "WriteInstallTicket(directory, userSid, accounts, deviceId)") < source.index("if (!RegisterUserHelperTask(")
+    assert "UserHelperTaskFolder + UserHelperTaskName, deviceId);" in source
+    payload = r'Encoding.ASCII.GetBytes(deviceId + "\n" + activation)'
+    assert f'WriteLockedFile(path, "data", {payload}, userSid, accounts);' in source
+    assert 'HelperSecurityMatches(path, "data", userSid, accounts)' in source
+    assert 'CopyWithoutTicket(source, target)' in source
+    for invalid in (activation + "\r\n", "'" + activation):
+        assert render_install_script(install_tag=TAG, agent_url=AGENT_URL, activation=invalid,
+                                     user_helper_url=HELPER_URL, user_helper_sha256=HELPER_SHA) is None
+        assert render_install_exe(install_tag=TAG, agent_url=AGENT_URL, activation=invalid,
+                                  user_helper_url=HELPER_URL, user_helper_sha256=HELPER_SHA) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the artifact is a Windows program")
+def test_program_recognizes_handle_but_never_echoes_it(tmp_path):
+    import secrets
+    import subprocess
+
+    activation = secrets.token_hex(32) + ".2030-01-01T00:00:00.000Z"
+    marker = secrets.token_hex(16)
+    program = render_install_exe(install_tag=TAG, agent_url=AGENT_URL + "&padiem_install_token=" + marker,
+                                 user_helper_url=HELPER_URL, user_helper_sha256=HELPER_SHA,
+                                 activation=activation)
+    assert program and program.count(activation.encode()) == 1
+    target = tmp_path / PC_PAIRING_INSTALL_EXE_FILENAME
+    target.write_bytes(program)
+    for option in ("--check", "--dry-run"):
+        check = subprocess.run([str(target), option], capture_output=True, timeout=120, check=True)
+        assert activation.encode() not in check.stdout + check.stderr
+        assert marker.encode() not in check.stdout + check.stderr
+        if option == "--check":
+            assert b"CONNECT_EXE_CHECK_TICKET=1" in check.stdout

@@ -13,6 +13,7 @@ import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +23,8 @@ from padiem_ai_core.document_normalization import DocumentNormalizationError
 from padiem_ai_core.pdf_markdown import convert_pdf_to_markdown
 from PIL import Image
 
+from app import pdfmd_scan_ocr as ocr
+from app.document_convert_scan import CHAT_SCAN_READ_ENABLED_ENV, scan_page_reader
 from app.pdfmd_scan_ocr import (
     DEFAULT_MAX_SCAN_PAGES,
     DEFAULT_OUTPUT_TOKENS,
@@ -246,10 +249,8 @@ def _chat_body(*, model: str = MODEL, content: str = "본문", finish: str = "st
     }
 
 
-def _reader(stub: _StubB14, **overrides) -> B14PageReader:
-    options = {"model": MODEL, "proof_secret": PROOF_SECRET, "origin": stub.origin}
-    options.update(overrides)
-    return B14PageReader(**options)
+def _reader(stub: _StubB14, *, proof_secret: str | None = PROOF_SECRET) -> B14PageReader:
+    return B14PageReader(model=MODEL, proof_secret=proof_secret, origin=stub.origin)
 
 
 def test_a_successful_page_carries_its_tokens_and_the_served_model(stub) -> None:
@@ -386,3 +387,73 @@ def test_the_prompt_forbids_guessing_unclear_digits() -> None:
     from app.pdfmd_scan_ocr import SCAN_OCR_PROMPT
 
     assert "추측하지 말고 그 자리를 [?]로" in SCAN_OCR_PROMPT
+
+
+@pytest.mark.parametrize("change", ["stream", "tools", "text_only", "two_images", "blank_prompt"])
+def test_chat_scan_rejects_non_page_payload_before_signing(monkeypatch, change):
+    def unexpected(*_args):
+        pytest.fail("invalid scan reached signing or transport")
+
+    monkeypatch.setattr(ocr, "service_proof_headers", unexpected)
+    monkeypatch.setattr(ocr, "_urlopen", unexpected)
+    reader = scan_page_reader(
+        model=MODEL, proof_secret=PROOF_SECRET, environ={CHAT_SCAN_READ_ENABLED_ENV: "true"},
+    )
+    image = _image_jpeg()
+    payload = reader._payload(image)
+    parts = payload["messages"][0]["content"]
+    if change == "stream":
+        payload["stream"] = True
+    elif change == "tools":
+        payload["tools"] = [{"type": "function"}]
+    elif change == "text_only":
+        parts.pop()
+    elif change == "two_images":
+        parts.append(parts[-1])
+    else:
+        parts[0]["text"] = " "
+    monkeypatch.setattr(reader, "_payload", lambda _image: payload)
+    result = reader.read_page(image)
+    assert result.status == READ_STATUS_FAILED
+    assert result.error_code == "scan_read_image_required"
+    assert result.markdown == "" and result.attempts == 0
+
+
+@pytest.mark.parametrize("finish", ["stop", "length", "mismatch", "timeout"])
+def test_scan_reader_same_result_and_no_cross_path_retry(monkeypatch, finish):
+    seen = []
+    image = _image_jpeg()
+
+    def send(request, _timeout):
+        seen.append((request.selector, request.data))
+        if finish == "timeout":
+            return 504, b'{"error":{"code":"upstream_timeout"}}'
+        reply = _chat_body(model=OTHER_MODEL if finish == "mismatch" else MODEL,
+                           finish="length" if finish == "length" else "stop")
+        return 200, json.dumps(reply).encode()
+
+    monkeypatch.setattr(ocr, "_urlopen", send)
+    monkeypatch.setattr(ocr, "time", SimpleNamespace(monotonic=lambda: 42.0))
+    old = scan_page_reader(model=MODEL, proof_secret=PROOF_SECRET, environ={}).read_page(image)
+    new = scan_page_reader(
+        model=MODEL, proof_secret=PROOF_SECRET, environ={CHAT_SCAN_READ_ENABLED_ENV: "true"},
+    ).read_page(image)
+    assert new == old
+    assert new.public_dict() == old.public_dict()
+    assert new.status == {"stop": READ_STATUS_OK, "length": READ_STATUS_PARTIAL_LENGTH,
+                          "mismatch": READ_STATUS_FAILED, "timeout": READ_STATUS_FAILED}[finish]
+    assert new.error_code == {"mismatch": ERROR_MODEL_MISMATCH, "timeout": "upstream_timeout"}.get(finish)
+    attempts = 2 if finish == "timeout" else 1
+    assert new.attempts == attempts
+    assert [path for path, _body in seen] == (
+        ["/api/pilot/v1/scan-pages/read"] * attempts + ["/api/pilot/v1/chat/completions"] * attempts
+    )
+    assert len({body for _path, body in seen}) == 1
+
+
+def test_chat_scan_requires_the_same_service_proof(monkeypatch):
+    monkeypatch.setattr(ocr, "_urlopen", lambda *_: pytest.fail("unsigned call"))
+    reader = scan_page_reader(model=MODEL, proof_secret=None, environ={CHAT_SCAN_READ_ENABLED_ENV: "true"})
+    result = reader.read_page(_image_jpeg())
+    assert result.error_code == ERROR_PROOF_UNCONFIGURED
+    assert result.status == READ_STATUS_FAILED and result.attempts == 0

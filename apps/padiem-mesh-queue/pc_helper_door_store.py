@@ -82,8 +82,13 @@ class PcHelperDoorStore:
         recent.append(epoch)
         return 0
 
-    async def connect_pc_helper(self, *, node, body_sha256, device_proof):
+    async def connect_pc_helper(self, *, node, body_sha256, device_proof, install_receipt=False):
         async def answer(link_id, epoch):
+            if install_receipt is True:
+                from pc_install_tickets import confirm
+
+                await confirm(self.device_keys.db, link_id=link_id, node=node,
+                              public=device_proof["public"], now=self._now())
             reply = {"outcome": "connected", "pc": device_id6(node), "server_time": epoch}
             return reply, "accepted", "verified", ""
 

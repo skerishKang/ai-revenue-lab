@@ -401,6 +401,20 @@ def _ensure_helper_report_inbox(connection) -> None:
         _settle(connection)
 
 
+def _ensure_helper_install_tickets(connection) -> None:
+    """Queue-only handoff, deleted with the account's original pairing code."""
+    if "queue_helper_install_tickets" in _table_names(connection):
+        return
+    connection.execute("""
+        CREATE TABLE queue_helper_install_tickets (
+            code_id TEXT PRIMARY KEY NOT NULL REFERENCES pc_pairing_codes(code_id) ON DELETE CASCADE,
+            handle_sha256 TEXT NOT NULL UNIQUE CHECK(length(handle_sha256)=64),
+            sealed BLOB, failed_at TEXT, connected_at TEXT
+        )
+    """)
+    _settle(connection)
+
+
 def _ensure_helper_jobs(connection) -> None:
     # #9124 step five, queue-only: the jobs one PC helper may take. One row per job; the
     # claim itself (lease, attempt identity) stays in oracle_mesh_dispatch, so a job has a
@@ -516,6 +530,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 
     _ensure_background_metadata(connection)
     _ensure_helper_report_inbox(connection)
+    _ensure_helper_install_tickets(connection)
     _ensure_helper_jobs(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)

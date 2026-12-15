@@ -10,6 +10,10 @@ PUBLIC_NAMES = {
     'consume_pc_command_confirmation', 'consume_service_id',
     'create_oracle_mesh_dispatch', 'create_project',
     'create_web_xlsx_p01_run', 'delete_conversation', 'delete_project',
+    # #9911: project-trash store surface added by the project trash flow.
+    'delete_project_conversations', 'get_trashed_project', 'list_trashed_projects',
+    'mark_project_purging', 'purge_project', 'restore_project',
+    'trash_project', 'unmark_project_purging',
     'ensure_claw_automation_conversation',
     'expire_stale_confirmation_cards', 'finalize_claw_approval_claim',
     'find_pass' 'word_credential', 'find_pass' 'word_credential_by_user_id',

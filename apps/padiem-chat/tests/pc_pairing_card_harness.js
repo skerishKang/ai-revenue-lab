@@ -87,7 +87,7 @@ function makeDom(responses, options = {}) {
   const card = new El("div");
   card.attrs.id = "connectorComputerCard";
   const root = new El("html");
-  root.lang = "ko";
+  root.lang = options.lang || "ko";
   const calls = [];
   const downloads = [];
   const confirmState = { value: false };
@@ -108,7 +108,7 @@ function makeDom(responses, options = {}) {
     // A key may carry a function of the call count: the pairing poll re-reads
     // the same URL until the server "sees" the new PC, so the fixture has to
     // be able to change its answer between reads.
-    if (typeof reply === "function") reply = reply(calls.length);
+    if (typeof reply === "function") reply = await reply(calls.length);
     // A reply may carry `text` instead of a JSON body: the install file is a
     // file, and the card must treat it as one. `bytes` is the connect program -
     // the card must hand those exact bytes over, not a text decoding of them.
@@ -156,6 +156,7 @@ function makeDom(responses, options = {}) {
     document, window, fetch: fetchImpl, calls,
     AbortController, TextDecoder, TextEncoder,
     setTimeout, clearTimeout, setInterval, clearInterval,
+    ...options.clock,
     Blob: class { constructor(parts) { this.parts = parts; } },
     URL: Object.assign(NodeURL, {
       createObjectURL: (blob) => { objectUrls += 1; (globalThis.blobs ||= {})[`blob:${objectUrls}`] = blob; return `blob:${objectUrls}`; },
@@ -806,6 +807,7 @@ async function main() {
     first.calls.every((call) => call.url.startsWith("/api/pc/pairings")),
     JSON.stringify(first.calls));
 
+  await require("./pc_helper_direct_checks.js").card(makeDom, check);
   const failures = results.filter((row) => !row.ok);
   for (const row of results) {
     console.log(`PC_PAIRING_CARD_CHECK ${row.name} ${row.ok ? "PASS" : "FAIL " + row.detail}`);

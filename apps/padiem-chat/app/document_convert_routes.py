@@ -41,11 +41,10 @@ from .bounded_request_body import (
 )
 from .b66_grade_models import b66_grade_model_id_for_request
 from .document_convert_scan import (
-    B14_SCAN_READ_PATH,
-    SCAN_PAGE_TIMEOUT_SECONDS,
     run_scan_pages,
     scan_daily_limit_for_grade,
     scan_page_ceiling,
+    scan_page_reader,
 )
 from .document_convert_store import (
     ConvertItemRecord,
@@ -62,7 +61,7 @@ from .document_convert_store import (
 )
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
-from .pdfmd_scan_ocr import B14PageReader, plan_scan_pages, scan_ocr_enabled
+from .pdfmd_scan_ocr import plan_scan_pages, scan_ocr_enabled
 from .platform_model_authority import is_model_admin
 from .usage_gate import UsageDecision
 from padiem_ai_core.document_normalization import (
@@ -659,11 +658,9 @@ async def _run_conversion(
                     if page_limit is not None and result.page_count > page_limit:
                         await _fail(ledger, uid, item, job, "document_page_limit", 422)
                         return
-                    reader = B14PageReader(
+                    reader = scan_page_reader(
                         model=scan_model_id,
                         proof_secret=os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
-                        path=B14_SCAN_READ_PATH,
-                        timeout_seconds=SCAN_PAGE_TIMEOUT_SECONDS,
                     )
                     await run_scan_pages(
                         ledger=ledger,

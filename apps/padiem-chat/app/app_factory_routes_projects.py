@@ -43,7 +43,12 @@ from .drive_case_pdf_routes import (
     drive_case_pdfs_collection,
 )
 
-from .project_routes import project_detail, projects_collection
+from .project_routes import (
+    project_detail,
+    project_permanent_delete,
+    project_restore,
+    projects_collection,
+)
 
 from .saved_output_routes import output_detail, outputs_collection
 
@@ -54,6 +59,8 @@ def register_project_document_routes(routes: list) -> None:
         # so the Library can walk a full history without per-project fan-out.
         Route("/api/project-files", owner_files_collection, methods=["GET"]),
         Route("/api/projects/{project_id}", project_detail, methods=["GET", "PATCH", "DELETE"]),
+        Route("/api/projects/{project_id}/restore", project_restore, methods=["POST"]),
+        Route("/api/projects/{project_id}/permanent", project_permanent_delete, methods=["DELETE"]),
         Route("/api/projects/{project_id}/files", project_files_collection, methods=["GET", "POST"]),
         # 1GB 통일 1단계 — tus 1.0.0 resumable chunked upload for project binaries.
         # Registered before the {file_id} catch-all so "tus" is never read as a
