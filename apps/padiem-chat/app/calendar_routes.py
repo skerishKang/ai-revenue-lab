@@ -553,7 +553,8 @@ async def calendar_appointment_manage(request: Request) -> JSONResponse:
             reminder_minutes=body.get("reminder_minutes", existing.reminder_minutes),
         )
         updated = replace(replacement, created_at=existing.created_at,
-                          updated_at=datetime.now(timezone.utc).replace(microsecond=0))
+                          updated_at=datetime.now(timezone.utc).replace(microsecond=0),
+                          completed_at=existing.completed_at)
         saved = await store.update_appointment(updated)
         return JSONResponse({"ok": True, "appointment": project_appointment(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
@@ -589,10 +590,74 @@ async def calendar_work_log_manage(request: Request) -> JSONResponse:
             content=body.get("content", existing.content),
         )
         updated = replace(replacement, created_at=existing.created_at,
-                          updated_at=datetime.now(timezone.utc).replace(microsecond=0))
+                          updated_at=datetime.now(timezone.utc).replace(microsecond=0),
+                          completed_at=existing.completed_at)
         saved = await store.update_work_log(updated)
         return JSONResponse({"ok": True, "work_log": project_work_log(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
     except Exception:
         return _error(500, "work_log_mutation_failed", "Unable to change work log")
+
+
+async def _calendar_completion(request: Request, *, kind: str) -> JSONResponse:
+    """Set or clear one owned item's completed_at from its schedule card.
+
+    Another owner's existing item is 403; a missing item is 404.
+    """
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "로그인이 필요합니다.")
+    store = _get_calendar_store(request)
+    if store is None:
+        return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
+    if kind == "appointment":
+        item_id = request.path_params.get("appointment_id", "")
+        find_owner = getattr(store, "find_appointment_owner", None)
+        set_completed = getattr(store, "set_appointment_completed", None)
+        not_found_code = "appointment_not_found"
+    else:
+        item_id = request.path_params.get("log_id", "")
+        find_owner = getattr(store, "find_work_log_owner", None)
+        set_completed = getattr(store, "set_work_log_completed", None)
+        not_found_code = "work_log_not_found"
+    if not callable(find_owner) or not callable(set_completed):
+        return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    body = await _read_json_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    if type(body.get("completed")) is not bool:
+        return _error(400, "invalid_completed", "completed는 true 또는 false여야 합니다.")
+    try:
+        owner = await find_owner(workspace_id, item_id)
+        if owner is None:
+            return _error(404, not_found_code, "캘린더 항목을 찾을 수 없습니다.")
+        if owner != uid:
+            return _error(403, "calendar_item_forbidden", "본인 일정만 완료할 수 있습니다.")
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        saved = await set_completed(
+            workspace_id, uid, item_id,
+            now if body["completed"] else None, now=now,
+        )
+    except CalendarContractError as exc:
+        return _error(400, exc.code, exc.message)
+    except Exception:
+        return _error(500, "completion_mutation_failed", "완료 상태를 저장하지 못했습니다.")
+    if saved is None:
+        return _error(404, not_found_code, "캘린더 항목을 찾을 수 없습니다.")
+    if kind == "appointment":
+        payload: dict[str, Any] = {"ok": True, "appointment": project_appointment(saved).safe_dict()}
+    else:
+        payload = {"ok": True, "work_log": project_work_log(saved).safe_dict()}
+    return JSONResponse(payload, headers=_NO_STORE_HEADERS)
+
+
+async def calendar_appointment_completion(request: Request) -> JSONResponse:
+    """POST /api/calendar/appointments/{appointment_id}/completion — set card check state."""
+    return await _calendar_completion(request, kind="appointment")
+
+
+async def calendar_work_log_completion(request: Request) -> JSONResponse:
+    """POST /api/calendar/work-logs/{log_id}/completion — set card check state."""
+    return await _calendar_completion(request, kind="work_log")
