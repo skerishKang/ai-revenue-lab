@@ -104,6 +104,8 @@ PAIRING_METHODS = frozenset({
     "links_for_owner",
     "pause_link",
     "peek_pairing_code",
+    "seal_install_ticket",
+    "open_install_ticket",
     "redeem_code",
     "reissue_install_token",
     "resolve_account_ref",

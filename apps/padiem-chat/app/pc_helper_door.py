@@ -70,6 +70,8 @@ def install_pc_helper_door(app: Any, env: Any = None) -> bool:
         return False
     app.router.routes.insert(0, Route(PC_HELPER_CONNECT_PATH, pc_helper_connect, methods=["POST"]))
     app.state.pc_helper_door_enabled = True
+    if str(env.get("PADIEM_PC_HELPER_INSTALL_TICKET_ENABLED", "")).strip().lower() == "true":
+        app.state.pc_helper_install_ticket_enabled = True
     return True
 
 
@@ -151,7 +153,10 @@ async def pc_helper_connect(request: Request) -> JSONResponse:
     if node is None:
         return _error(404, "not_found")
     try:
-        outcome = await call("connect_pc_helper", node=node,
+        options = {}
+        if getattr(request.app.state, "pc_helper_install_ticket_enabled", False) is True:
+            options["install_receipt"] = True
+        outcome = await call("connect_pc_helper", node=node, **options,
                              body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof)
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
