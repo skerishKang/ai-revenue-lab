@@ -32,8 +32,8 @@ COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_fee
 LEDGER = "padiem_local_migration_ledger"
 # Tripwire: adding a migration must update BOTH values, so a schema
 # change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 175
-EXPECTED_LAST_MIGRATION = "176_calendar_item_completed_at.sql"
+EXPECTED_MIGRATION_COUNT = 176
+EXPECTED_LAST_MIGRATION = "177_pc_work_turns.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):
@@ -152,6 +152,11 @@ def _seed(db_path: Path) -> dict[str, object]:
                 "INSERT INTO padiem_local_migration_ledger (filename, applied_at)"
                 " VALUES (?,?)", (path.name, "2026-11-01T00:00:03Z"),
             )
+        db.conn.execute(
+            "INSERT INTO chat_pc_work_turns (product, subject_ref, session_ref, log_id, started_at, last_proof_at, "
+            "product_user_id) VALUES ('chat', ?, ?, 'pct_backup', '2026-11-01T00:00:00Z', unixepoch('2026-11-01'), ?)",
+            (user_id, "pcturn_" + "b" * 64, user_id),
+        )
         counts = _counts(db.conn)
         ledger = _ledger_count(db.conn)
     finally:
@@ -195,6 +200,11 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert _counts(conn) == seeded["counts"]
         assert _ledger_count(conn) == seeded["ledger"]
+        assert conn.execute(
+            "SELECT session_ref FROM chat_pc_work_turns WHERE log_id='pct_backup' AND last_proof_at=unixepoch('2026-11-01') "
+            "AND pc_work_metrics_json IS NULL AND pc_work_metrics_recorded_at IS NULL "
+            "AND product_user_id=subject_ref AND subject_hash IS NULL"
+        ).fetchone()[0] == "pcturn_" + "b" * 64
         # 행 내용까지 살아나는지 — 개수만 맞고 내용이 빈 백업은 복원이 아니다.
         assert conn.execute(
             "SELECT content FROM messages WHERE conversation_id=?",
