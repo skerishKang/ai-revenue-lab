@@ -76,13 +76,13 @@ def loader_script(token: str, total_chars: int, sha256: str) -> str:
 
 
 def remove_script(token: str) -> str:
-    return ("Remove-Item -LiteralPath " + _PATH.format(token=token)
-            + " -Force -ErrorAction SilentlyContinue; '" + STAGE_OK + "removed'")
+    return ("Remove-Item -LiteralPath (" + _PATH.format(token=token)
+            + ") -Force -ErrorAction SilentlyContinue; '" + STAGE_OK + "removed'")
 
 
 def stage_command(run_round: Callable[[str], Any], command: str, *,
-                  cancelled: Callable[[], bool] | None = None) -> str:
-    """Send every piece with ``run_round(script) -> outcome``; returns the loader to run last.
+                  cancelled: Callable[[], bool] | None = None) -> tuple[str, str]:
+    """Send every piece with ``run_round(script) -> outcome``; return the loader and its token.
 
     A round counts only when the PC printed the matching ``PADIEM_STAGE_OK`` line. Any other answer
     removes what was staged (best effort) and raises ``StagedDeliveryFailed`` with a closed code.
@@ -106,7 +106,7 @@ def stage_command(run_round: Callable[[str], Any], command: str, *,
     except Exception:
         _quiet(run_round, remove_script(token))
         raise StagedDeliveryFailed("round_failed") from None
-    return loader_script(token, offset, digest)
+    return loader_script(token, offset, digest), token
 
 
 def _quiet(run_round: Callable[[str], Any], script: str) -> None:
@@ -161,11 +161,20 @@ def run_staged(port, body, args):
             return port.run_command(**common, command=script, stage_oversize=False)
 
     try:
-        loader = stage_command(one_round, body, cancelled=common["cancel_probe"])
+        loader, token = stage_command(one_round, body, cancelled=common["cancel_probe"])
     except StagedDeliveryFailed as exc:
         refused = MeshCentralCommandRefused("the command could not be delivered in pieces")
         refused.stage_code = "stage_" + exc.code
         raise refused from None
+    browser_job_required = args.get("browser_job_required") is True
+    loader_kwargs = {name: args[name] for name in _REST}
+    if browser_job_required:
+        loader_kwargs["browser_job_required"] = browser_job_required
     with console_exchange("start", common["node_ref"]):
-        return port.run_command(**common, command=loader, stage_oversize=False,
-                                **{name: args[name] for name in _REST})
+        outcome = port.run_command(**common, command=loader, stage_oversize=False,
+                                   **loader_kwargs)
+    # The exact browser_job_gate_ps refusal means the loader never removed its upload.
+    if (browser_job_required and outcome.termination == "exited" and outcome.exit_code == 1
+            and outcome.output == b'{"ok":false,"code":"browser_job_unavailable"}'):
+        _quiet(one_round, remove_script(token))
+    return outcome
