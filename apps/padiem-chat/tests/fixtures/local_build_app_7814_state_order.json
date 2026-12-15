@@ -2343,6 +2343,18 @@
     ]
    ],
    [
+    "/api/claw/memory/{memory_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/skills/proposals",
     [
      "POST"
@@ -5109,6 +5121,18 @@
    ],
    [
     "/api/claw/memory/{memory_id}",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/memory/{memory_id}/permanent",
     [
      "DELETE"
     ]

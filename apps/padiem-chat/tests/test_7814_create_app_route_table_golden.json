@@ -2627,6 +2627,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_memory_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/skills/proposals",
   "methods": [
    "POST"

@@ -63,6 +63,7 @@ if (lang !== "none") {
   sandbox.window.__padiemLocale = { text: (key) => labels[lang][key] || labels.ko[key] || key };
 }
 load("chat-core-module.js");
+load("chat-memory-render-module.js");
 load("chat-memory-module.js");
 const core = sandbox.window.PadiemChatCoreModule.create({ clawFallbackCopy: {} });
 // "other": a clawT whose fallback for an unknown key is a sentence in another language.
