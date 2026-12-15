@@ -10,10 +10,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS
 from .project_files import project_file_trash_expired
-
-_DEFAULT_BATCH = 100
 # tier-limit-keep: 1 삭제 중 표시가 1시간 넘게 남으면 다음 회차가 다시 시도한다(시간)
 _PURGING_STALE_AFTER = timedelta(hours=1)
 _ORPHAN_ERROR = "no such column: deleted_at"
