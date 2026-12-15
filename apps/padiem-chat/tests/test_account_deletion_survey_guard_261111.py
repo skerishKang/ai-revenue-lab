@@ -19,6 +19,7 @@ gap from both sides, mechanically:
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -45,7 +46,7 @@ USER_KEY_COLUMNS = {
     "pending_user_id", "subject_key", "actor_user_id", "target_user_id",
 }
 SUBJECT_KEY_COLUMNS = {
-    "subject", "canonical_subject_id", "provider_subject",
+    "subject", "canonical_subject_id", "provider_subject", "subject_ref",
     "account_ref", "account_id", "approved_by", "workspace_ref", "owner_subject",
 }
 #: Tables the batch handles outside the delete lists, plus the audit INSERT.
@@ -329,12 +330,21 @@ def test_subject_keyed_statements_clear_the_claw_automation_chain():
     now = "2026-11-11T00:00:00Z"
     mine, other = "sub_owner", "sub_stranger"
     for account, prefix in ((mine, "a"), (other, "b")):
+        user_id = f"usr_{prefix}0000000000000000000000000000"
         conn.execute(
             "INSERT INTO users (id, auth_provider, provider_subject, email, display_name,"
             " picture_url, created_at, updated_at)"
             " VALUES (?, 'google', ?, ?, '', '', ?, ?)",
-            (f"usr_{prefix}0000000000000000000000000000",
+            (user_id,
              "shared:" + account, f"{prefix}@example.test", now, now),
+        )
+        conn.execute(
+            "INSERT INTO chat_pc_work_turns (product, subject_ref, session_ref, log_id, started_at, last_proof_at, "
+            "product_user_id, subject_hash) VALUES ('chat', ?, ?, ?, ?, unixepoch('now'), ?, ?), "
+            "('claw', ?, ?, ?, ?, unixepoch('now'), ?, NULL)",
+            (account, "pcturn_" + prefix * 64, "start-" + prefix, now,
+             user_id, hashlib.sha256(account.encode()).hexdigest(),
+             user_id, "pcturn_" + prefix * 64, "other-" + prefix, now, user_id),
         )
         for workspace in (f"tenant_{prefix}1", f"tenant_{prefix}2"):
             rule = f"rule_{prefix}_{workspace}"
@@ -386,6 +396,8 @@ def test_subject_keyed_statements_clear_the_claw_automation_chain():
 
     asyncio.run(run_batch())
 
+    remaining = conn.execute("SELECT subject_ref FROM chat_pc_work_turns").fetchall()
+    assert sorted(row[0] for row in remaining) == [other, "usr_b0000000000000000000000000000"]
     assert conn.execute("SELECT COUNT(*) FROM claw_rules").fetchone()[0] == 2
     assert conn.execute(
         "SELECT COUNT(*) FROM claw_rules WHERE canonical_subject_id = ?", (mine,)

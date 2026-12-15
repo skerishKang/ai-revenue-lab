@@ -59,6 +59,38 @@ _COMPLETION_TEXT = "완료 규칙: " + " ".join(COMPLETION_RULES)
 # A lane that never declares it keeps the rendered preinstruction and the
 # rest of its context byte-identical; the template below is the exact shape
 # the stage-1 renderer draws, mail button included.
+# #9655 confirm card: the model asks the user when a choice or confirmation
+# is needed. The card only returns the answer as the next user message; it
+# never tells the model to run a dangerous action (delete, send, pay) itself.
+CONFIRM_CARD_GUIDE = (
+    "확인 카드 안내: 사용자가 답을 정하기 전에 확인이 필요할 때만(예: 계속할지, 한 가지를 고를지 물을 때) "
+    "아래 확인 카드 예시처럼 예·아니오 단추가 있는 Card 블록을 하나만 내고, 블록 밖 질문은 한두 줄로 짧게 쓰세요. "
+    "단추의 event.userMessage에는 누르면 다음 사용자 메시지로 보낼 답('예', '아니오' 또는 카드가 정한 짧은 문구)을 넣으세요. "
+    "event.userMessage 는 단추 글자와 같게 쓰고, 단추 글자는 한 줄에 40자 이하로 쓰세요. "
+    "이 카드는 답을 사용자 메시지로 돌려줄 뿐이므로, 삭제·발송·결제 같은 동작을 이 카드로 바로 실행하라고 지시하거나 "
+    "카드가 대신 실행한다고 말하지 마세요. 예시:\n"
+    "```a2ui\n"
+    "{\n"
+    '  "version": "1.0",\n'
+    '  "createSurface": {\n'
+    '    "surfaceId": "confirm_card",\n'
+    '    "catalogId": "padiem-chat-v1",\n'
+    '    "components": [\n'
+    '      {"id": "root", "component": "Card", "child": "confirm_box"},\n'
+    '      {"id": "confirm_box", "component": "Column", "children": ["confirm_text", "actions"]},\n'
+    '      {"id": "confirm_text", "component": "Text", "text": {"@path": "/confirm/prompt"}},\n'
+    '      {"id": "actions", "component": "Row", "children": ["yes_button", "no_button"], "justify": "end"},\n'
+    '      {"id": "yes_label", "component": "Text", "text": "예"},\n'
+    '      {"id": "yes_button", "component": "Button", "child": "yes_label", "variant": "primary", "action": {"event": {"name": "confirm_yes", "userMessage": "예"}}},\n'
+    '      {"id": "no_label", "component": "Text", "text": "아니오"},\n'
+    '      {"id": "no_button", "component": "Button", "child": "no_label", "action": {"event": {"name": "confirm_no", "userMessage": "아니오"}}}\n'
+    "    ],\n"
+    '    "dataModel": {"confirm": {"prompt": "계속할까요?"}}\n'
+    "  }\n"
+    "}\n"
+    "```"
+)
+
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
     "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이나 일정·할 일 질문이면 "
@@ -117,6 +149,8 @@ MAIL_CARD_GUIDE = (
     "일정 카드 안내: 일정·할 일 질문이면 Table 카드 블록을 하나만 내고, 블록 밖 설명은 한두 줄로 짧게 쓰세요. "
     "Table의 columns는 [\"완료\", \"날짜\", \"시간\", \"제목\"]으로 만들고, rows에는 완료한 항목은 \"☑\", 할 항목은 \"☐\", "
     "날짜, 시간, 제목을 순서대로 넣으세요. 시간이 없는 항목의 시간 칸은 빈 문자열로 두세요. "
+    "근거에 항목 id(source_ref: appointment:... 또는 work_log:...)가 있으면 완료 칸의 글자 바로 뒤에 그 id를 붙여 쓰세요"
+    "(예: ☐appointment:apt_123). id를 모르면 글자만 쓰세요. "
     "날짜·시간은 질문이나 근거에 있는 값만 쓰고, 단추는 '복사'만 쓰세요. 예시:\n"
     "```a2ui\n"
     "{\n"
@@ -135,7 +169,7 @@ MAIL_CARD_GUIDE = (
     '    "dataModel": {}\n'
     "  }\n"
     "}\n"
-    "```"
+    "```\n" + CONFIRM_CARD_GUIDE
 )
 
 
@@ -207,6 +241,7 @@ def render_product_identity_instruction(product: str, verified_tier: str | None)
 __all__ = [
     "ANSWER_STYLE_RULES",
     "ASIA_SEOUL",
+    "CONFIRM_CARD_GUIDE",
     "MAIL_CARD_GUIDE",
     "PREINSTRUCTION_VERSION",
     "render_dispatch_preinstruction",

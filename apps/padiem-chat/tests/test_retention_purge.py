@@ -7,9 +7,10 @@ it is shed, and a row whose age cannot be read is never shed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,36 @@ async def test_an_audit_row_inside_the_90_days_survives(binding):
     assert row["id"] == "inside"
 
 
+async def test_pc_turns_expire_from_start_after_90_days(binding):
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "177_pc_work_turns.sql"
+    db = binding.connection
+    db.executescript(migration.read_text(encoding="utf-8"))
+    cutoff = NOW - timedelta(days=90)
+    for name, stamp, final in (
+        ("unfinished", (cutoff - timedelta(microseconds=1)).isoformat(), None),
+        ("finished", PAST_AUDIT_WINDOW, WITHIN_AUDIT_WINDOW),
+        ("boundary", cutoff.isoformat(timespec="microseconds"), None),
+        ("inside", (cutoff + timedelta(microseconds=1)).isoformat(), None),
+        ("unknown", "2000-invalid", None),
+    ):
+        db.execute(
+            "INSERT INTO chat_pc_work_turns (product,subject_ref,session_ref,log_id,started_at,"
+            "pc_work_metrics_json,pc_work_metrics_recorded_at,last_proof_at,product_user_id,subject_hash) "
+            "VALUES ('chat','sub_owner',?,?,?,?,?,unixepoch('now'),'usr_owner',?)",
+            (name, name, stamp, "{}" if final else None, final, hashlib.sha256(b"sub_owner").hexdigest()),
+        )
+    db.commit()
+    counts = await purge_expired_by_retention(binding, now=NOW, dry_run=True)
+    assert counts["chat_pc_work_turns"] == 2
+    assert await _count(binding, "chat_pc_work_turns") == 5
+    for expected in (1, 1, 0):
+        counts = await purge_expired_by_retention(binding, now=NOW, batch_size=1)
+        assert counts["chat_pc_work_turns"] == expected
+    assert {row[0] for row in db.execute("SELECT log_id FROM chat_pc_work_turns")} == {
+        "boundary", "inside", "unknown",
+    }
+
+
 async def test_an_unreadable_timestamp_is_kept(binding):
     await _insert_audit(binding, "unknown", UNREADABLE)
     await _insert_deletion(binding, "unknown", UNREADABLE)
@@ -187,6 +218,7 @@ async def test_a_table_behind_on_migrations_is_skipped_as_zero(binding):
 
     assert counts["account_deletion_audit"] == 0
     assert "padiem_mcp_audit" in counts
+    assert counts["chat_pc_work_turns"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +232,7 @@ def test_the_decided_periods_are_declared_once():
         "account_deletion_audit": 365,
         "padiem_mcp_audit": 90,
         "chat_custom_credential_events": 90,
+        "chat_pc_work_turns": 90,
     }
     assert DEFAULT_BATCH == 1000
 
@@ -221,9 +254,10 @@ def test_an_operator_can_stop_the_pass_without_uninstalling_the_timer():
     assert status == STATUS_PREFIX + "SKIPPED reason=disabled_by_env"
 
 
-def test_the_status_line_names_tables_and_counts_only(tmp_path):
+def test_the_status_line_names_tables_and_counts_only(tmp_path, monkeypatch):
     padiem = tmp_path / "data"
     padiem.mkdir()
+    monkeypatch.setattr("app.local_cpython.local_data_dir", lambda: padiem)
     status = run_once(
         environ={"PADIEM_CHAT_CPYTHON_HOST": "1",
                  "PADIEM_CHAT_LOCAL_DATA_DIR": str(padiem)}
@@ -231,7 +265,8 @@ def test_the_status_line_names_tables_and_counts_only(tmp_path):
     assert status.startswith(STATUS_PREFIX + "ok ")
     detail = json.loads(status.split("detail=", 1)[1])
     assert set(detail) == {
-        "account_deletion_audit", "padiem_mcp_audit", "chat_custom_credential_events"
+        "account_deletion_audit", "padiem_mcp_audit", "chat_custom_credential_events",
+        "chat_pc_work_turns",
     }
     assert all(value == 0 for value in detail.values())
     assert "hash-" not in status

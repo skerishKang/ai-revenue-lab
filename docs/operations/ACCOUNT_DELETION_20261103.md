@@ -122,6 +122,7 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | pc_pairing_codes | 072 | FK 없음 → 명시 삭제 |
 | pc_install_tokens | 093 | 토큰 해시와 user_id만 저장 → 명시 삭제 |
 | pc_device_links | 072 | FK 없음 → 명시 삭제 |
+| chat_pc_work_turns | 177 | 시작 시 확인한 `product_user_id` 또는 탈퇴 시 확인한 공통 로그인 `subject_ref`로 시작·완료 기록을 삭제한다. 연결 캐시가 사라져도 삭제 전에 같은 배치에서 기존 작업의 subject 해시까지 `auth_validation_cache`의 PC 전용 표식(`deny:pc-turn`, SHA-256·만료 시각)에 반영한다. Chat만 탈퇴해도 탈퇴 후 60초까지의 서명은 거부하고 표식은 최소 121초간 유지한다. 연결과 기존 작업이 모두 없어 표식을 남길 수 없는 경우도 막기 위해 `sub_` 작업의 시작·완료는 신규·재가입 모두 로컬 프로필 생성 후 60초까지의 서명을 거부하고 61초부터의 새 서명을 허용한다. 공통 로그인과 기존 `usr_` 검증은 바뀌지 않는다. |
 | pc_helper_registration | 136 | actor_user_id: explicit deletion on D1 or COM2 queue |
 | pc_search_cursor | 150 | user_id만 저장된 검색 조건 기록 → 명시 삭제(D1 또는 COM2 큐) |
 | padiem_pc_delegations | 084 | FK CASCADE 선언, 명시 삭제 |

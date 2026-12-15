@@ -164,6 +164,11 @@ def _correlation_header() -> dict[str, str]:
                             ("session_ref", "X-Padiem-Session-Ref")):
             item = identity.get(key)
             if isinstance(item, str) and item:
+                # Only the Chat reporter starts its own turn. Keep generic model
+                # attribution, but don't open a second PC turn in the B14 ledger.
+                if (key == "session_ref" and item.startswith("pcturn_")
+                        and getattr(collector, "on_first_model_call", None) is not None):
+                    continue
                 headers[header] = item
         # Chat/Claw orchestration turns are executed here on the Chat
         # server's behalf: stamp the fixed client attribution the B14
