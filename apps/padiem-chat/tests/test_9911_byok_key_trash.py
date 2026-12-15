@@ -23,7 +23,7 @@ TRASH_MIGRATIONS = (
     "161_byok_key_first4.sql",
     "162_byok_credential_events.sql",
     "169_byok_credential_event_scope_tier.sql",
-    "178_byok_credential_trash.sql",
+    "175_byok_credential_trash.sql",
 )
 
 

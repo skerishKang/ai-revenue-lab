@@ -41,7 +41,7 @@
     const list = Array.isArray(rawRows) ? rawRows : [];
     rows = list
       .filter((row) => row && typeof row.provider === "string" && row.provider
-        && typeof row.key_last4 === "string" && row.key_last4.length > 0)
+        && typeof row.key_last4 === "string" && row.key_last4)
       .map((row) => Object.freeze({
         provider: row.provider,
         key_last4: row.key_last4.replace(/[^A-Za-z0-9]/g, "").slice(-4),
@@ -66,7 +66,7 @@
       line.className = "mode-custom-actions";
       const label = document.createElement("span");
       const spec = host.providers.find((item) => item.provider === row.provider);
-      const when = row.deleted_at ? " · " + row.deleted_at.slice(0, 10) : "";
+      const when = row.deleted_at ? " · " + row.deleted_at.slice(0, 10) : ""; // tier-limit-keep: 3 ISO 날짜(YYYY-MM-DD) 앞 10자 표시 절단, 등급 한도 아님
       label.textContent = (spec ? spec.display_name : row.provider)
         + " …" + row.key_last4 + when;
       const restoreButton = document.createElement("button");

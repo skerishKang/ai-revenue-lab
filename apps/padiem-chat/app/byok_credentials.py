@@ -361,7 +361,7 @@ class D1CustomProviderCredentialStore:
 
     async def _has_trash_columns(self) -> bool:
         # #9911 keys: discovered like the endpoint/first4 columns so a
-        # database that has not taken migration 178 keeps today's hard
+        # database that has not taken migration 175 keeps today's hard
         # delete and never reads a column that is not there.
         if self._trash_columns is None:
             try:
@@ -712,7 +712,7 @@ class D1CustomProviderCredentialStore:
         return result
 
     async def delete(self, user_id: str, provider_id: str) -> bool:
-        """Move the owner's key to trash (hard-delete only pre-178)."""
+        """Move the owner's key to trash (hard-delete only pre-175)."""
         if not isinstance(user_id, str) or not user_id:
             return False
         if provider_id not in CUSTOM_PROVIDERS:
