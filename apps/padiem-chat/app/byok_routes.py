@@ -78,6 +78,8 @@ async def _audit(request: Request, uid: str, provider: str, action: str, result:
     """#9346: only register/delete/verify + success/failure, never key material.
 
     #9864 PR2: the closed scope/tier vocabularies ride along when present.
+    #9911: ``restore``/``purge`` arrive here as the trash step and are written
+    as their parent action plus ``trash_action`` (see ``app.byok_audit``).
     """
     store = _store(request)
     db = getattr(store, "db", None)

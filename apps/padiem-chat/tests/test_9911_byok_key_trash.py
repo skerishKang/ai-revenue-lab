@@ -157,11 +157,13 @@ async def test_restore_and_purge_routes_audit_their_actions(app_store):
         app, "DELETE", f"/api/chat/custom/credential/permanent?provider={PROVIDER}", uid=OWNER,
     )
     assert purged.status_code == 200 and purged.json()["purge"] is True
-    actions = [
-        row[0]
+    # #9911: the trash step rides in `trash_action`; `action` keeps the
+    # pre-#9911 register/delete vocabulary, so both columns are checked.
+    events = [
+        (row[0], row[1])
         for row in d1.conn.execute(
-            "SELECT action FROM chat_custom_credential_events ORDER BY rowid"
+            "SELECT action, trash_action FROM chat_custom_credential_events ORDER BY rowid"
         )
     ]
-    assert "restore" in actions
-    assert "purge" in actions
+    assert ("register", "restore") in events
+    assert ("delete", "purge") in events

@@ -6,11 +6,22 @@
 -- the claim permanent deletion took before removing the row. Trashed rows
 -- are excluded from every read path and hidden from lists until restored
 -- or permanently deleted. Account deletion still erases every row at once.
--- The credential events table is rebuilt only to widen its action CHECK
--- with restore/purge; its rows and index carry over unchanged.
-
-PRAGMA foreign_keys=OFF;
-PRAGMA defer_foreign_keys=ON;
+--
+-- Every statement is a plain ADD COLUMN, and the audit table is NOT rebuilt.
+-- A rebuild needs `DROP TABLE` + `ALTER TABLE ... RENAME`, and RENAME makes
+-- SQLite reparse every trigger in the schema. Migration 144's
+-- oracle_mesh_preserve_replaced_attempt is only valid once 063 has added
+-- oracle_mesh_dispatch.tool_call_ref, so the rebuild failed with
+-- "error in trigger oracle_mesh_preserve_replaced_attempt: no such column:
+-- OLD.tool_call_ref" in every database replayed without 063. It also left
+-- foreign key enforcement off for the rest of the connection; 060 restored
+-- that pragma, so a rebuild has to carry the whole 060 shape with it.
+--
+-- `trash_action` records the two trash steps inside the existing `action`
+-- vocabulary instead of widening its CHECK: restore is written as
+-- action='register' + trash_action='restore', purge as action='delete' +
+-- trash_action='purge'. Nothing that already reads `action` changes, and no
+-- row or index is copied to get the new column.
 
 ALTER TABLE chat_custom_provider_credentials
     ADD COLUMN deleted_at TEXT;
@@ -22,24 +33,6 @@ CREATE INDEX IF NOT EXISTS idx_byok_credentials_deleted_at
     ON chat_custom_provider_credentials(deleted_at)
     WHERE deleted_at IS NOT NULL;
 
-CREATE TABLE chat_custom_credential_events_next (
- id INTEGER PRIMARY KEY AUTOINCREMENT,
- user_id TEXT NOT NULL,
- provider_id TEXT NOT NULL,
- action TEXT NOT NULL CHECK (action IN ('register', 'delete', 'verify', 'restore', 'purge')),
- result TEXT NOT NULL CHECK (result IN ('success', 'failure')),
- created_at TEXT NOT NULL,
- scope TEXT,
- tier TEXT
-);
-
-INSERT INTO chat_custom_credential_events_next
-  (id,user_id,provider_id,action,result,created_at,scope,tier)
-SELECT id,user_id,provider_id,action,result,created_at,scope,tier
-FROM chat_custom_credential_events;
-
-DROP TABLE chat_custom_credential_events;
-ALTER TABLE chat_custom_credential_events_next RENAME TO chat_custom_credential_events;
-
-CREATE INDEX IF NOT EXISTS chat_custom_credential_events_owner_time
- ON chat_custom_credential_events (user_id, created_at);
+ALTER TABLE chat_custom_credential_events
+    ADD COLUMN trash_action TEXT
+        CHECK (trash_action IS NULL OR trash_action IN ('restore', 'purge'));
