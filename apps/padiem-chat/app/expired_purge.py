@@ -368,6 +368,11 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
         )
+        from .document_convert_store import D1DocumentConvertStore
+
+        pdfmd_purged = await D1DocumentConvertStore(binding).trash.expire(
+            ThreadedLocalDiskR2(data_dir / "objects"), batch_size=batch_size, dry_run=dry_run,
+        )
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -406,6 +411,9 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_trashed_projects"] = project_trash_purged["projects"]
     counts["deleted_project_conversations"] = project_trash_purged["conversations"]
     counts["failed_project_purge_keys"] = project_trash_purged.get("failed_keys", 0)
+    counts["deleted_pdfmd_jobs"] = pdfmd_purged["jobs"]
+    counts["deleted_pdfmd_items"] = pdfmd_purged["items"]
+    counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

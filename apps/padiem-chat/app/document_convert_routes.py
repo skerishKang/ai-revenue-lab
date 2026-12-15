@@ -42,6 +42,7 @@ from .bounded_request_body import (
 from .b66_grade_models import b66_grade_model_id_for_request
 from .document_convert_scan import (
     run_scan_pages,
+    ScanPublicationUncertain,
     scan_daily_limit_for_grade,
     scan_page_ceiling,
     scan_page_reader,
@@ -58,6 +59,10 @@ from .document_convert_store import (
     markdown_object_key,
     validate_item_id,
     validate_job_id,
+)
+from .document_convert_trash_routes import (
+    convert_item_delete as convert_item_delete,
+    convert_job_delete as convert_job_delete,
 )
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
@@ -486,25 +491,20 @@ async def convert_job_files(request: Request):
                         "document_size_limit",
                         f"ZIP 안 PDF 용량 합계가 회원 등급의 변환 크기 상한({size_limit // (1024 * 1024)}MB)을 넘었습니다.",
                     )
-                item = None
+                async def put_original(key):
+                    await _r2_call(bucket, "put", key, payload, httpMetadata={"contentType": PDF_MEDIA_TYPE})
+
+                async def discard_original(key):
+                    await _r2_call(bucket, "delete", key)
+
                 try:
-                    # #5568 CPU offload: keep the hot upload path at the magic
-                    # check + R2 + D1. The expensive pypdf inspection (page
-                    # count, native-text state) is deferred to the explicit
-                    # conversion step, so a PDF upload cannot push the Worker
-                    # past its resource budget. A magic-valid but unreadable
-                    # body becomes a queued item that fails at conversion time,
-                    # exactly as the module contract already describes.
                     item = await ledger.add_item(
-                        uid, job.id, name=name, page_count=0, probe=None
+                        uid, job.id, name=name, page_count=0, probe=None,
+                        put_original=put_original, discard_original=discard_original,
                     )
-                    await _r2_call(
-                        bucket, "put", item.original_key, payload,
-                        httpMetadata={"contentType": PDF_MEDIA_TYPE},
-                    )
+                except LookupError:
+                    return _not_found()
                 except Exception:
-                    if item is not None:
-                        await _discard(ledger, bucket, uid, item.id, item.original_key)
                     return _unavailable()
                 created.append(item)
     except RequestBodyTooLarge:
@@ -534,20 +534,6 @@ async def convert_job_files(request: Request):
         },
         status_code=201,
     )
-
-
-async def _discard(
-    ledger, bucket, uid: str, item_id: str, original_key: str) -> None:
-    """Roll back a half-written item so no ledger row points at absent bytes."""
-
-    try:
-        await ledger.delete_item(uid, item_id)
-    except Exception:
-        pass
-    try:
-        await _r2_call(bucket, "delete", original_key)
-    except Exception:
-        pass
 
 
 async def _resolve_item(request: Request):
@@ -698,6 +684,8 @@ async def _run_conversion(
         except DocumentNormalizationError as exc:
             await _fail(ledger, uid, item, job, exc.code, 422)
             return
+        except ScanPublicationUncertain:
+            return
         except Exception:
             await _fail(ledger, uid, item, job, "convert_failed", 503)
             return
@@ -707,6 +695,10 @@ async def _run_conversion(
                 bucket, "put", key, result.markdown.encode("utf-8"),
                 httpMetadata={"contentType": "text/markdown"},
             )
+        except Exception:
+            await _fail(ledger, uid, item, job, "convert_store_unavailable", 503)
+            return
+        try:
             await ledger.complete_item(
                 uid,
                 item.id,
@@ -717,13 +709,16 @@ async def _run_conversion(
                 report=result.public_dict(),
                 error_code=None,
             )
+        except Exception:
+            # The UPDATE might have committed. Retain bytes and let the ledger
+            # decide whether a later run needs to recover the working claim.
+            return
+        # A summary failure cannot roll back a result that is already readable
+        # or that the owner may have just moved to the trash.
+        try:
             await ledger.refresh_job(uid, job.id)
         except Exception:
-            try:
-                await _r2_call(bucket, "delete", key)
-            except Exception:
-                pass
-            await _fail(ledger, uid, item, job, "convert_store_unavailable", 503)
+            pass
     except Exception:
         # _fail swallows its own ledger errors; an escape here would leave the
         # row working until the restart deadline takes it over, so the net
@@ -1084,63 +1079,6 @@ async def convert_item_detail(request: Request):
         return resolved[-1]
     _uid, _ledger, _bucket, item, job, _error = resolved
     return JSONResponse({"item": item.public_dict(), "job": job.public_dict()})
-
-
-async def convert_item_delete(request: Request):
-    """Drop one item's rows and objects; the ledger and its other results stay."""
-
-    resolved = await _resolve_item(request)
-    if resolved[-1] is not None:
-        return resolved[-1]
-    uid, ledger, bucket, item, job, _error = resolved
-    try:
-        removed = await ledger.delete_item(uid, item.id)
-    except Exception:
-        return _unavailable()
-    if not removed:
-        return _not_found()
-    for key in (item.original_key, item.markdown_key):
-        if key:
-            try:
-                await _r2_call(bucket, "delete", key)
-            except Exception:
-                pass
-    try:
-        refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
-        refreshed = None
-    return JSONResponse({"job": (refreshed or job).public_dict()})
-
-
-async def convert_job_delete(request: Request):
-    """Drop one upload's whole bundle: every item row and every stored object.
-
-    The owner check is the one the single-item delete already uses
-    (``_resolve_job`` reads the ledger by the verified owner id), and the order
-    is the same: the rows go first and the objects they named are removed
-    afterwards, so a bundle whose rows are gone never keeps serving a name the
-    owner believes is deleted. An object that cannot be removed is not put
-    back, exactly as the single-item delete already behaves.
-    """
-
-    resolved = await _resolve_job(request)
-    if resolved[-1] is not None:
-        return resolved[-1]
-    uid, ledger, bucket, job, _error = resolved
-    try:
-        removed = await ledger.delete_job(uid, job.id)
-    except Exception:
-        return _unavailable()
-    if removed is None:
-        return _not_found()
-    for item in removed:
-        for key in (item.original_key, item.markdown_key):
-            if key:
-                try:
-                    await _r2_call(bucket, "delete", key)
-                except Exception:
-                    pass
-    return JSONResponse({"job_id": job.id, "deleted_items": len(removed)})
 
 
 async def convert_job_detail(request: Request):
