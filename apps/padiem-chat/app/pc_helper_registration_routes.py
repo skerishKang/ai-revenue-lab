@@ -132,17 +132,46 @@ async def _execute(request, *, owner, device, link, plan, now):
         run = await _stage_run(request, uid=uid, workspace_id=workspace, note="PC updater registration")
         if isinstance(run, JSONResponse):
             raise ValueError("run refused")
+    except Exception:
+        # Dispatch has not been called, so no command row can have been written.
+        await store.record_updater_registration(**args, reason="dispatch_refused")
+        return {"action": "failed", "reason": "dispatch_refused"}
+    write_started = False
+    try:
         if not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
             await store.record_updater_registration(**args, reason="system_denied")
             return {"action": "failed", "reason": "system_denied"}
+        async def before_write():
+            nonlocal write_started
+            # Revalidate the same server-side owner, managed policy and target.
+            async with maintenance_owner_context(request.app, uid) as current:
+                if (current.session_id != session.session_id or current.tenant_id != session.tenant_id
+                        or current.subject.subject_id != session.subject.subject_id):
+                    return False
+                if not await _pc_system_mode_allowed(request, uid=uid, device_id=device):
+                    return False
+                links = await state.pc_device_pairing_store.list_helper_update_preferences(user_id=uid)
+                if not any(row.get("mesh_node_id") == device and row.get("link_id") == link.get("link_id")
+                           for row in links if isinstance(row, dict)):
+                    return False
+                fresh_target, fresh_denial = await _dispatch_target(
+                    request, session=current, uid=uid, link=link, owner_ref=uid)
+                if fresh_denial is not None or fresh_target != target:
+                    return False
+            # The dispatcher invokes this immediately before attempting row creation.
+            write_started = True
+            return True
+
         result = await dispatch_oracle_mesh_command_intent(
             request, command=registration_command(),
             wire={"run_id": run[0], "device_id": device, "confirmed": True},
             trusted_owner=owner, files_target=target, user_mode=False, ttl_seconds=300,
+            maintenance_before_write=before_write,
         )
         if result.status_code != 200:
-            await store.record_updater_registration(**args, reason="dispatch_refused")
-            return {"action": "failed", "reason": "dispatch_refused"}
+            reason = "dispatch_unconfirmed" if write_started else "dispatch_refused"
+            await store.record_updater_registration(**args, reason=reason)
+            return {"action": "failed", "reason": reason}
         dispatch = json.loads(result.body)["dispatch"]
         job = dispatch["dispatch_id"]
         if (not isinstance(job, str) or dispatch.get("device_id") != device

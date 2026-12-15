@@ -55,7 +55,7 @@ class _Pairing:
 
     async def list_helper_update_preferences(self, *, user_id):
         if self.has_link and user_id == OWNER:
-            return [{"link_id": "link-9964"}]
+            return [{"link_id": "link-9964", "mesh_node_id": "node-own"}]
         return []
 
 
@@ -141,6 +141,128 @@ async def test_other_owners_link_does_not_qualify():
         )
     assert result.ready is False
     assert authority.ensure_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["account-key", "tenant-only"])
+async def test_relaxed_mode_never_ensures_without_b62_crosscheck(mode):
+    authority = _ScopeAuthority()
+    request = _request(authority, _Pairing(has_link=True))
+
+    async def missing_b62(_request, _owner_id):
+        return None, None
+
+    with (patch("app.pc_work_context._resolve_owner_session", side_effect=missing_b62),
+          patch("padiem_control_plane.b54_identity_bridge.resolve_current_b54_canonical_session",
+                side_effect=_b54),
+          patch("app.pc_work_context.pc_scope_tenant_only_enabled", lambda: mode == "tenant-only"),
+          patch("app.pc_work_context.account_key_mode_enabled", lambda: mode == "account-key")):
+        result = await pcx._resolve_connector_scope_now(request, owner_id=OWNER, workspace_id=TENANT)
+    assert not result.ready
+    assert authority.ensure_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["account-key", "tenant-only"])
+async def test_command_scope_ready_still_requires_strict_b62_and_b54(mode):
+    authority = _ScopeAuthority()
+    authority.scope_ready = True
+    request = _request(authority, _Pairing(has_link=True))
+
+    async def missing_b62(_request, _owner_id):
+        return None, None
+
+    with (patch("app.pc_work_context._resolve_owner_session", side_effect=missing_b62),
+          patch("padiem_control_plane.b54_identity_bridge.resolve_current_b54_canonical_session",
+                side_effect=_b54),
+          patch("app.pc_work_context.pc_scope_tenant_only_enabled", lambda: mode == "tenant-only"),
+          patch("app.pc_work_context.account_key_mode_enabled", lambda: mode == "account-key")):
+        result = await pcx.resolve_pc_connector_scope(
+            request, owner_id=OWNER, workspace_id=TENANT, require_strict=True,
+        )
+    assert not result.ready
+    assert authority.ensure_calls == []
+
+
+@pytest.mark.asyncio
+async def test_foreign_execution_target_never_ensures_even_with_own_active_link():
+    authority = _ScopeAuthority()
+
+    class Pairing(_Pairing):
+        async def list_helper_update_preferences(self, *, user_id):
+            return [{"link_id": "link-9964", "mesh_node_id": "node-own"}]
+
+    request = _request(authority, Pairing(has_link=True))
+    p1, p2, p3, p4 = _patches()
+    with p1, p2, p3, p4:
+        await pcx.resolve_pc_work_context(
+            request, owner_id=OWNER, workspace_id=TENANT, session_id=SID,
+            execution_device_id="node-foreign",
+        )
+    assert authority.ensure_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected,execution,expected", [
+    ("node-foreign", None, 0),
+    (None, "node-foreign", 0),
+    ("node-own", None, 1),
+    (None, "node-own", 1),
+    (None, None, 1),
+    ("node-foreign", "node-own", 0),
+])
+async def test_target_gates_ensure_with_or_without_scope_cache(selected, execution, expected):
+    class Pairing(_Pairing):
+        async def list_helper_update_preferences(self, *, user_id):
+            return [{"link_id": "link-9964", "mesh_node_id": "node-own"}]
+
+    for cached in (False, True):
+        authority = _ScopeAuthority()
+        request = _request(authority, Pairing(has_link=True))
+        if cached:
+            request.app.state.identity_shadow_store = object()
+        p1, p2, p3, p4 = _patches()
+        with p1, p2, p3, p4:
+            await pcx.resolve_pc_connector_scope(
+                request, owner_id=OWNER, workspace_id=TENANT,
+                selected_device_id=selected, execution_device_id=execution,
+            )
+        assert len(authority.ensure_calls) == expected
+
+
+@pytest.mark.asyncio
+async def test_malformed_link_rows_never_authorize_scope_repair():
+    class Malformed(_Pairing):
+        async def list_helper_update_preferences(self, *, user_id):
+            return [None]
+
+    authority = _ScopeAuthority()
+    p1, p2, p3, p4 = _patches()
+    with p1, p2, p3, p4:
+        result = await pcx._resolve_connector_scope_now(
+            _request(authority, Malformed(has_link=True)), owner_id=OWNER, workspace_id=TENANT,
+        )
+    assert result.status == pcx._PC_SCOPE_OWNER_UNAVAILABLE
+    assert authority.ensure_calls == []
+
+
+@pytest.mark.asyncio
+async def test_link_read_failure_differs_from_empty_links():
+    class Broken(_Pairing):
+        async def list_helper_update_preferences(self, *, user_id):
+            raise RuntimeError("storage unavailable")
+
+    statuses = []
+    for pairing in (_Pairing(has_link=False), Broken(has_link=False)):
+        authority = _ScopeAuthority()
+        p1, p2, p3, p4 = _patches()
+        with p1, p2, p3, p4:
+            result = await pcx._resolve_connector_scope_now(
+                _request(authority, pairing), owner_id=OWNER, workspace_id=TENANT,
+            )
+        statuses.append(result.status)
+        assert authority.ensure_calls == []
+    assert statuses == [pcx._PC_SCOPE_NOT_ESTABLISHED, pcx._PC_SCOPE_OWNER_UNAVAILABLE]
 
 
 # --- _verified_owner_request error separation -------------------------------

@@ -85,7 +85,11 @@ class Queue:
         return [dict(link) for link in self.links if link["user_id"] == user_id]
 
     async def list_helper_update_preferences(self, *, user_id):
-        return [dict(row) for row in self.preferences.get(user_id, [])]
+        active = {(link["link_id"], link["mesh_node_id"]) for link in self.links
+                  if link["user_id"] == user_id and link["state"] == "active"
+                  and link["paused_at"] is None}
+        return [dict(row) for row in self.preferences.get(user_id, [])
+                if (row["link_id"], row["mesh_node_id"]) in active]
 
     async def is_managed_link(self, **kw):
         return False
@@ -183,8 +187,8 @@ def rig(monkeypatch):
     app = SimpleNamespace(state=state)
     session = SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
                               subject=SimpleNamespace(subject_id=SUB))
-    flags = {"session": True, "scope": True, "subject": SUB, "receipt": REFRESH_UPDATED, "reads": [],
-             "owners": {UID}, "owner_calls": 0}
+    flags = {"session": True, "scope": True, "subject": SUB, "b54_subject": SUB,
+             "receipt": REFRESH_UPDATED, "reads": [], "owners": {UID}, "owner_calls": 0}
 
     @asynccontextmanager
     async def owner(app, uid):
@@ -364,6 +368,71 @@ def test_the_general_system_policy_still_refuses_the_same_pc_while_self_heal_is_
     assert len(history.rows) == 1 and history.rows[0]["command_text"] == registration_command()
 
 
+def test_manual_registration_dispatches_without_b62_session(rig, monkeypatch):
+    app, queue, history, flags, store, conn = rig
+    session = SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
+                              subject=SimpleNamespace(subject_id=SUB))
+    target = {"node_ref": DEVICE, "device_id": DEVICE, "link_id": LINK["link_id"]}
+
+    async def allowed(request, *, uid, device_id):
+        return True
+
+    async def target_for(request, **kwargs):
+        return target, None
+
+    async def stage(request, *, uid, workspace_id, note):
+        run = "run_" + "b" * 32
+        await history.record_chat_pc_drive_run(user_id=uid, run_id=run, workspace_id=workspace_id,
+                                                user_text="x", conversation_id="chat_" + "b" * 32)
+        return run, "chat_" + "b" * 32
+
+    monkeypatch.setattr(registration_routes, "maintenance_owner_context", host.maintenance_owner_context)
+    monkeypatch.setattr(registration_routes, "_pc_system_mode_allowed", allowed)
+    monkeypatch.setattr(registration_routes, "_dispatch_target", target_for)
+    monkeypatch.setattr(registration_routes, "_stage_run", stage)
+    request = SimpleNamespace(app=app, headers={}, cookies={}, state=SimpleNamespace())
+    verdict = asyncio.run(registration_routes._execute(
+        request, owner=(session, UID, TENANT), device=DEVICE, link=dict(LINK),
+        plan={"action": "refresh", "reason": "source_changed"}, now=NOW))
+    assert verdict == {"action": "queued", "reason": "awaiting_receipt"}
+    assert len(history.rows) == 1 and history.rows[0]["command_text"] == registration_command()
+
+
+def test_manual_registration_refuses_link_revoked_before_write(rig, monkeypatch):
+    app, queue, history, flags, store, conn = rig
+    session = SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
+                              subject=SimpleNamespace(subject_id=SUB))
+    target = {"node_ref": DEVICE, "device_id": DEVICE, "link_id": LINK["link_id"]}
+
+    async def allowed(request, *, uid, device_id):
+        return True
+
+    async def target_for(request, **kwargs):
+        return target, None
+
+    async def stage(request, *, uid, workspace_id, note):
+        run = "run_" + "b" * 32
+        await history.record_chat_pc_drive_run(user_id=uid, run_id=run, workspace_id=workspace_id,
+                                               user_text="x", conversation_id="chat_" + "b" * 32)
+        return run, "chat_" + "b" * 32
+
+    async def revoke_at_boundary(*args, **kwargs):
+        queue.links = []
+        return None
+
+    monkeypatch.setattr(mesh_dispatch, "final_link_denial", revoke_at_boundary)
+    monkeypatch.setattr(registration_routes, "maintenance_owner_context", host.maintenance_owner_context)
+    monkeypatch.setattr(registration_routes, "_pc_system_mode_allowed", allowed)
+    monkeypatch.setattr(registration_routes, "_dispatch_target", target_for)
+    monkeypatch.setattr(registration_routes, "_stage_run", stage)
+    request = SimpleNamespace(app=app, headers={}, cookies={}, state=SimpleNamespace())
+    verdict = asyncio.run(registration_routes._execute(
+        request, owner=(session, UID, TENANT), device=DEVICE, link=dict(LINK),
+        plan={"action": "refresh", "reason": "source_changed"}, now=NOW))
+    assert verdict == {"action": "failed", "reason": "dispatch_refused"}
+    assert not history.rows
+
+
 def _dispatch_direct(app, queue, history, command, **over):
     session = SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
                               subject=SimpleNamespace(subject_id=SUB))
@@ -381,6 +450,36 @@ def _dispatch_direct(app, queue, history, command, **over):
     args.update(over)
     request = SimpleNamespace(app=app, headers={}, cookies={}, state=SimpleNamespace())
     return asyncio.run(routes.dispatch_oracle_mesh_command_intent(request, **args))
+
+
+def test_dispatch_refuses_mismatched_canonical_subject_or_missing_active_link(rig, monkeypatch):
+    app, queue, history, flags, store, conn = rig
+    from app import pc_work_context
+    from padiem_control_plane import b54_identity_bridge
+
+    async def b62(request, owner_id):
+        return TENANT, SimpleNamespace(session_id="session-fixture", tenant_id=TENANT,
+                                       subject=SimpleNamespace(subject_id=SUB))
+
+    async def b54(authority, owner_id):
+        return SimpleNamespace(auth_session=SimpleNamespace(
+            session_id="session-fixture", tenant_id=TENANT,
+            subject=SimpleNamespace(subject_id=flags["b54_subject"])))
+
+    async def read(identity, method, **kw):
+        return {**SCOPE, "owner_subject_id": flags["subject"]}
+
+    monkeypatch.setattr(pc_work_context, "_resolve_owner_session", b62)
+    monkeypatch.setattr(b54_identity_bridge, "resolve_current_b54_canonical_session", b54)
+    monkeypatch.setattr(pc_work_context, "mode_connector_read", read)
+    user = {"maintenance_before_write": None, "updater_self_heal": False}
+    flags["b54_subject"] = "sub_" + "f" * 32
+    assert _dispatch_direct(app, queue, history, registration_command(), **user).status_code != 200
+    assert not history.rows
+    flags["b54_subject"] = SUB
+    queue.links = []
+    assert _dispatch_direct(app, queue, history, registration_command(), **user).status_code != 200
+    assert not history.rows
 
 
 def test_the_dispatch_gate_admits_only_the_pinned_refresh_and_refuses_everything_else(rig, monkeypatch):

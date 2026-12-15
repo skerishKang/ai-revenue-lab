@@ -112,6 +112,7 @@ async def test_synthetic_bridge_error_mapping_and_origin_denials(tmp_path, monke
 async def test_host_real_b54_session_resolver_reaches_device_check(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from _support.connector_one_click import session
+    from _support.pc_recovery_pairing import active_owner_pairing
     from app import claw_memory_routes, oracle_mesh_dispatch as dispatch
 
     class Identity(Authority):
@@ -131,6 +132,7 @@ async def test_host_real_b54_session_resolver_reaches_device_check(tmp_path, mon
             return {"account_ref": "account-fixture", "workspace_ref": "workspace-fixture"}
 
     app = make_host(tmp_path, monkeypatch)
+    app.state.pc_device_pairing_store = active_owner_pairing(UID, "node.fixture")
     identity = Identity()
     app.state.shared_login_flow.auth._authority = identity
     app.state.control_plane_identity_authority = identity
@@ -141,7 +143,7 @@ async def test_host_real_b54_session_resolver_reaches_device_check(tmp_path, mon
         return "workspace-fixture"
 
     async def owner_scope(*args, **kwargs):
-        return "account-fixture", "workspace-fixture"
+        return "account-fixture", "workspace-fixture", False
 
     async def no_device(*args, **kwargs):
         return None

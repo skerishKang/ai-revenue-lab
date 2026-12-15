@@ -7,6 +7,7 @@ tests exercise the real route wiring and the real result projection.
 from __future__ import annotations
 
 from app import oracle_mesh_dispatch as mesh_dispatch
+from _support.pc_owner_crosscheck import active_owner_pairing, verified_4139_owner
 
 import asyncio
 import base64
@@ -245,7 +246,7 @@ def _state_with(mapping, *, pairing=None, public_base=None):
         control_plane_identity_authority=Identity(),
         history_store=History(),
         connector_txt_read_source=None,
-        pc_device_pairing_store=pairing,
+        pc_device_pairing_store=pairing if pairing is not None else active_owner_pairing(OWNER, DEVICE),
     )
     # #7215: the poll reads the canonical public address from settings to build the
     # user-mode client's cancel-poll URL. Only attached when a test asks for it, so
@@ -265,6 +266,7 @@ class Links:
 
     async def links_for_owner(self, *, user_id):
         return list(self.links) if user_id == OWNER else []
+    list_helper_update_preferences = links_for_owner
 
 
 def _owner_keyed_map(*, command_exec=True, device_id=None):
@@ -795,7 +797,7 @@ if __name__ == "__main__":
 def test_command_intent_falls_back_to_the_verified_owner_and_pins_the_active_link(monkeypatch):
     setup_auth(monkeypatch)
     state = _state_with(_owner_keyed_map(), pairing=Links([
-        {"mesh_node_id": NODE, "state": "active"},
+        {"link_id": "link-owner", "mesh_node_id": NODE, "state": "active"},
     ]))
     status, body, _ = _dispatch_to(state, NODE)
     assert status == 200, body
@@ -809,7 +811,7 @@ def test_command_intent_falls_back_to_the_verified_owner_and_pins_the_active_lin
 def test_command_intent_keeps_requiring_the_map_command_grant(monkeypatch):
     setup_auth(monkeypatch)
     state = _state_with(_owner_keyed_map(command_exec=False), pairing=Links([
-        {"mesh_node_id": NODE, "state": "active"},
+        {"link_id": "link-owner", "mesh_node_id": NODE, "state": "active"},
     ]))
     status, body, _ = _dispatch_to(state, NODE)
     assert status == 403
@@ -820,20 +822,19 @@ def test_command_intent_keeps_requiring_the_map_command_grant(monkeypatch):
 def test_command_intent_refuses_when_the_map_pins_another_pc(monkeypatch):
     setup_auth(monkeypatch)
     state = _state_with(_owner_keyed_map(device_id=DEVICE), pairing=Links([
-        {"mesh_node_id": NODE, "state": "active"},
+        {"link_id": "link-owner", "mesh_node_id": NODE, "state": "active"},
     ]))
     status, body, _ = _dispatch_to(state, NODE)
     assert status == 403
     assert body["error"]["code"] == "oracle_mesh_command_unverified"
 
 
-def test_command_intent_owner_fallback_without_a_link_keeps_the_map_node(monkeypatch):
+def test_command_intent_owner_fallback_without_a_link_is_denied(monkeypatch):
     setup_auth(monkeypatch)
-    state = _state_with(_owner_keyed_map())
+    state = _state_with(_owner_keyed_map(), pairing=Links([]))
     status, body, _ = _dispatch_to(state, NODE)
-    assert status == 200, body
-    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
-    assert row["node_ref"] == "padiem-command-target"
+    assert status == 409 and body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}  # A deployment map alone no longer authorizes queueing.
 
 
 def test_no_reply_short_body_is_kept_as_the_readable_original(monkeypatch):
@@ -878,7 +879,7 @@ def test_dispatch_extraction_preserves_authority_order_and_fingerprint(monkeypat
     monkeypatch.setattr(pc_helper_update_routes, "command_update_denial", helper)
     source = routes.build_oracle_mesh_return_source(_mapping(), SECRET, routes.EXECUTION_MODE_MESH)
     state = SimpleNamespace(oracle_mesh_return_source=source, history_store=history,
-                            control_plane_identity_authority=Identity())
+                            control_plane_identity_authority=Identity(), pc_device_pairing_store=active_owner_pairing(OWNER, DEVICE))
     session = SimpleNamespace(session_id="session.owner", tenant_id=TENANT_WS)
     assert routes.dispatch_oracle_mesh_command_intent is mesh_dispatch.dispatch_oracle_mesh_command_intent
     response = asyncio.run(routes.dispatch_oracle_mesh_command_intent(
@@ -955,6 +956,7 @@ def test_large_mcp_shell_input_is_staged_only_for_the_owner_and_redeemed_once(us
             return self.entries.pop(key, None)
 
     state = _state_with(_mapping(), public_base="https://chat.example.test")
+    state.pc_device_pairing_store = active_owner_pairing(OWNER, DEVICE)
     state.history_store = BackgroundHistory()
     state.queue_client = TemporaryStore()
 
