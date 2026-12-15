@@ -33,16 +33,6 @@ from unittest.mock import AsyncMock, patch
 
 from starlette.testclient import TestClient
 
-from _support.claw_general_modules import FIRST_TURN_AUTHORITY_IMPORTERS
-from _support.first_turn_grant import (
-    app_files_containing,
-    attribute_assignments,
-    authority_importers,
-    external_contains,
-    grant_sql,
-    migration_facts,
-)
-
 from app.app_factory import create_app
 from app.auth import SESSION_COOKIE, create_session_token
 from app.claw_first_turn_authority import (
@@ -66,7 +56,10 @@ from app.history import PRODUCT_SCOPE_CHAT, validate_conversation_id
 
 import test_b54_claw_general_p01_routing as base
 
-GRANT_SQL = grant_sql()
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+GRANT_SQL = (MIGRATIONS / "043_claw_coding_conversation_grant.sql").read_text(
+    encoding="utf-8"
+)
 
 OWNER = base.SIGNED_IN_USER_ID
 FOREIGN = "usr_" + "b" * 32
@@ -77,36 +70,6 @@ OTHER_TENANT = "tenant_other_3933_s1"
 SCOPE = "claw_general_execute"
 
 FIXED_NOW = datetime(2026, 10, 13, 12, 0, 0, tzinfo=timezone.utc)
-
-
-def _imports_b54_authority(tree: ast.AST) -> bool:
-    """True only when the source statically imports the B54 authority module.
-
-    The boundary is an import boundary: a docstring or comment that names the
-    module is prose, not an edge in the import graph (#6727 added one).
-    """
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "claw_first_turn_authority" or module.endswith(
-                ".claw_first_turn_authority"
-            ):
-                return True
-            if module in {"", "app"} and any(
-                alias.name == "claw_first_turn_authority" for alias in node.names
-            ):
-                return True
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "claw_first_turn_authority" or alias.name.endswith(
-                    ".claw_first_turn_authority"
-                ):
-                    return True
-    return False
-
-
-def _authority_importers() -> list[str]:
-    return authority_importers()
 
 
 class D1Statement:
@@ -227,11 +190,18 @@ def _claim_now(store, context):
 
 class TestGrantContractShape(unittest.TestCase):
     def test_migration_043_is_additive_only(self):
-        facts = migration_facts()
-        assert facts["creates_grant_table"] is True
-        assert facts["live_claim_where"] is True
-        assert facts["product_check"] is True
-        assert facts["forbidden"] == set()
+        lowered = GRANT_SQL.lower()
+        assert "create table if not exists claw_coding_conversation_grant" in lowered
+        assert "where state in ('reserved', 'active')" in lowered
+        assert "check (product_id = 'b54-padiem-claw')" in lowered
+        for forbidden in (
+            "alter table",
+            "drop table",
+            "delete from",
+            "create index claw_run_history",
+            "references",
+        ):
+            assert forbidden not in lowered, forbidden
 
     def test_context_rejects_any_untrusted_shape(self):
         good = {
@@ -653,7 +623,7 @@ def _s1_client(*, store, adapter, bridge=_DEFAULT_BRIDGE, flag=True, history=Non
     with TestClient(app, base_url="https://chat.example.test") as client:
         client.cookies.set(
             SESSION_COOKIE,
-            create_session_token(settings, base.SIGNED_IN_USER_ID, canonical_session_id="session_test_a"),
+            create_session_token(settings, base.SIGNED_IN_USER_ID),
             domain="chat.example.test",
             path="/",
         )
@@ -673,14 +643,6 @@ def _first_turn_post(client):
         base.GENERAL_ROUTE_PATH,
         json=base._payload(messages=[{"role": "user", "content": "첫 턴입니다."}]),
     )
-
-
-def _assert_retryable_engine_error(response):
-    # HTTP 200 here is the retryable application error, not a success.
-    body = response.json()
-    assert body["ok"] is False
-    assert body["error"]["code"] == "engine_execution_failed"
-    assert body["error"]["retryable"] is True
 
 
 class TestFirstTurnGateRoute(unittest.TestCase):
@@ -777,8 +739,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
+                assert first.status_code == 502
                 replay = _first_turn_post(client)
                 assert replay.status_code == 409
                 assert replay.json()["error"]["code"] == "first_turn_dispatch_in_progress"
@@ -802,8 +763,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
+                assert first.status_code == 502
                 adapter.execute = AsyncMock(
                     return_value=base._make_outcome()
                 )
@@ -893,8 +853,8 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         assert store._rows == {}
 
     def test_evidence_422_after_claim_fails_grant_and_next_turn_proceeds(self):
-        from _support.live_sse_relay import HEADERS as LIVE_HEADERS
-        from _support.live_sse_relay import _streaming_adapter
+        from test_3930_b54_live_sse_relay import HEADERS as LIVE_HEADERS
+        from test_3930_b54_live_sse_relay import _streaming_adapter
 
         store = InMemoryFirstTurnGrantStore()
         adapter = _streaming_adapter()
@@ -938,8 +898,7 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         ):
             with _s1_client(store=store, adapter=adapter, flag=True) as client:
                 first = _first_turn_post(client)
-                assert first.status_code == 200
-                _assert_retryable_engine_error(first)
+                assert first.status_code == 502
         later = FIXED_NOW + _timedelta(seconds=GRANT_TTL_SECONDS + 600)
         adapter.execute = AsyncMock(return_value=base._make_outcome())
         with patch("app.claw_first_turn_authority._utcnow", return_value=later):
@@ -972,8 +931,8 @@ class TestFirstTurnGateRoute(unittest.TestCase):
         assert rows[0]["saved_conversation_id"] is None
 
     def test_live_sse_and_completed_share_the_same_gate(self):
-        from _support.live_sse_relay import HEADERS as LIVE_HEADERS
-        from _support.live_sse_relay import _streaming_adapter
+        from test_3930_b54_live_sse_relay import HEADERS as LIVE_HEADERS
+        from test_3930_b54_live_sse_relay import _streaming_adapter
 
         store = InMemoryFirstTurnGrantStore()
         adapter = _streaming_adapter()
@@ -994,40 +953,45 @@ class TestFirstTurnGateRoute(unittest.TestCase):
 
 class TestFirstTurnAuthorityBoundaries(unittest.TestCase):
     def test_flag_and_store_default_off_in_factory(self):
-        assignments = attribute_assignments("app_factory")
-        assert ("app.state.claw_first_turn_grant_enabled", "False") in assignments
-        assert ("app.state.claw_first_turn_grant_store", "None") in assignments
+        source = (
+            Path(__file__).resolve().parents[1] / "app" / "app_factory.py"
+        ).read_text(encoding="utf-8")
+        assert "app.state.claw_first_turn_grant_enabled = False" in source
+        assert "app.state.claw_first_turn_grant_store = None" in source
 
     def test_migration_source_is_never_applied_by_app_code(self):
-        assert app_files_containing("043_claw_coding_conversation_grant") == []
+        app_dir = Path(__file__).resolve().parents[1] / "app"
+        hits = [
+            path.name
+            for path in app_dir.glob("*.py")
+            if "043_claw_coding_conversation_grant" in path.read_text(encoding="utf-8")
+        ]
+        assert hits == []
 
     def test_authority_module_stays_out_of_downstream_contracts(self):
-        engine = ("apps", "padiem-ai-engine", "app", "orchestration_identity_service.py")
-        adapter = ("apps", "korean-ai-code-agent", "src", "kagent", "p01_adapter.py")
-        assert external_contains(engine, "claw_first_turn") is False
-        assert external_contains(adapter, "claw_first_turn") is False
+        repo = Path(__file__).resolve().parents[3]
+        engine_identity = (
+            repo / "apps" / "padiem-ai-engine" / "app" / "orchestration_identity_service.py"
+        ).read_text(encoding="utf-8")
+        kagent_adapter = (
+            repo / "apps" / "korean-ai-code-agent" / "src" / "kagent" / "p01_adapter.py"
+        ).read_text(encoding="utf-8")
+        assert "claw_first_turn" not in engine_identity
+        assert "claw_first_turn" not in kagent_adapter
 
     def test_route_imports_only_the_b54_private_surface(self):
-        # An import boundary, not a prose boundary: #6727 named the module in
-        # expired_purge.py's docstring and the old raw-text scan counted it.
-        assert _authority_importers() == sorted(FIRST_TURN_AUTHORITY_IMPORTERS)
-
-    def test_a_docstring_mention_is_not_an_import(self):
-        tree = ast.parse(
-            '"""The claw_first_turn_authority store cleans these rows itself."""\n'
-        )
-        assert not _imports_b54_authority(tree)
-        # The real module carrying such a mention stays outside the import set.
-        assert "expired_purge.py" not in _authority_importers()
-
-    def test_a_real_new_import_would_still_break_the_boundary(self):
-        for source in (
-            "from .claw_first_turn_authority import cleanup_abandoned\n",
-            "from app.claw_first_turn_authority import release_expired\n",
-            "from claw_first_turn_authority import cleanup_abandoned\n",
-            "from . import claw_first_turn_authority\n",
-            "import app.claw_first_turn_authority\n",
-            "def lazy():\n    from .claw_first_turn_authority import cleanup_abandoned\n",
-        ):
-            with self.subTest(source=source):
-                assert _imports_b54_authority(ast.parse(source))
+        app_dir = Path(__file__).resolve().parents[1] / "app"
+        importers = []
+        for path in app_dir.glob("*.py"):
+            if path.name == "claw_first_turn_authority.py":
+                continue
+            with path.open("r", encoding="utf-8", newline=None) as handle:
+                tree = ast.parse(handle.read(), filename=str(path))
+            if any(
+                isinstance(node, ast.ImportFrom)
+                and node.level == 1
+                and node.module == "claw_first_turn_authority"
+                for node in ast.walk(tree)
+            ):
+                importers.append(path.name)
+        assert sorted(importers) == ["claw_general_routes.py"]

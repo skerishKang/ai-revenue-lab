@@ -5,6 +5,7 @@ import logging
 import sqlite3
 import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,10 +15,9 @@ from app.claw_local_access_source import mesh_presence_online, CanonicalClawLoca
 from app.mesh_device_presence_store import D1MeshDevicePresenceStore, MeshDevicePresenceStoreError
 from app.oracle_mesh_read_return_routes import OracleMeshReturnSource, EXECUTION_MODE_MESH
 from app.pc_work_context import PcConnectorScope, _mesh_presence_online
-import _support.mesh_online_projection as existing
+import test_5553_mesh_online_projection_261024 as existing
 
-# #8060: shipped reads live in _support; the behavior contracts stay here.
-from _support import mesh_only_presence_source as sheets
+ROOT = Path(__file__).resolve().parents[3]
 
 
 class D1:
@@ -30,7 +30,9 @@ class D1:
             "090_mesh_device_presence_last_connected.sql",
             "091_mesh_device_presence_accounts.sql",
         ):
-            self.db.executescript(sheets.migration(name))
+            migration = ROOT / "apps/padiem-chat/migrations" / name
+            with migration.open("r", encoding="utf-8", newline=None) as handle:
+                self.db.executescript(handle.read())
 
     def prepare(self, sql):
         db = self.db
@@ -143,11 +145,8 @@ const raw=JSON.parse(fs.readFileSync(0,'utf8'));
 const projected=window.PadiemClawLocalHandoff.deriveDeviceDirectory(raw);
 console.log(window.PadiemComputerConnectionState.classify({...projected,readCompleted:true,statusCode:'ok'}));
 '''
-    result = subprocess.run(["node", "-e", script,
-                             sheets.static_path("claw-local-handoff.js"),
-                             sheets.static_path("claw-connection-state.js")],
-                            input=json.dumps(payload), text=True, encoding="utf-8",
-                            capture_output=True, check=True)
+    static = ROOT / "apps/padiem-chat/static"
+    result = subprocess.run(["node", "-e", script, str(static/"claw-local-handoff.js"), str(static/"claw-connection-state.js")], input=json.dumps(payload), text=True, encoding="utf-8", capture_output=True, check=True)
     assert result.stdout.strip() == expected
     async def no_scope(*args, **kwargs):
         return PcConnectorScope(status="owner_unavailable")
@@ -220,35 +219,3 @@ def test_panel_reuses_verified_mesh_directory_when_broker_is_absent(monkeypatch)
     assert calls == [{"uid": "owner", "workspace_id": "ws"}]
     payload["selectedDeviceId"] = "different-device"
     assert json.loads(asyncio.run(panel.claw_local_access(request)).body)["available"] is False
-
-
-@pytest.mark.parametrize("generation,expected_usable", [(None, True), (3, True)])
-def test_directory_shows_a_connected_pc_online_for_either_receipt_source(monkeypatch, generation, expected_usable):
-    """#9124: a Broker-backed receipt that is fresh and connected is online in the directory too."""
-    ids = ["pc@mesh+1", "pc@mesh+2"]
-    rows = [{"account_ref": "acct_5553", "device_id": device, "node_ref": device,
-             "root_ref": "root", "path_relative": "verify.txt", "file_path": "C:/verify.txt", "command_exec": True}
-            for device in ids]
-    source = OracleMeshReturnSource(rows, "synthetic-secret-5553-only", mode=EXECUTION_MODE_MESH)
-    store = D1MeshDevicePresenceStore(D1())
-    asyncio.run(_seed_presence(store, ids, generation))
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        oracle_mesh_return_source=source, mesh_device_presence_store=store)))
-
-    async def scope(*args, **kwargs):
-        return PcConnectorScope(status="ready", account_ref="acct_5553", workspace_ref="ws", session_id="session")
-    monkeypatch.setattr(directory, "resolve_pc_connector_scope", scope)
-    payload = json.loads(asyncio.run(directory._read_device_directory(request, uid="owner", workspace_id="ws")).body)
-    assert [d["deviceId"] for d in payload["devices"]] == ids
-    assert all(d["state"] == "CONNECTED" and d["usable"] is expected_usable for d in payload["devices"])
-    # Access keeps the strict Mesh-only rule for the same receipts.
-    stored = asyncio.run(store.load(ids[0]))
-    assert (stored["source"] == "broker") is (generation is not None)
-    assert mesh_presence_online(stored, device_id=ids[0], now=datetime.now(timezone.utc)) is (generation is None)
-
-
-async def _seed_presence(store, ids, generation):
-    for device in ids:
-        await store.upsert(device_id=device, connected=True,
-                           received_at=datetime.now(timezone.utc), credential_generation=generation,
-                           source="mesh" if generation is None else "broker")

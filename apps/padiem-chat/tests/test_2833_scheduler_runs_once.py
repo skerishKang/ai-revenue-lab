@@ -3,9 +3,9 @@
 실측 위치 (source truth, 2026-10-29):
 
 - 트리거: Cloudflare Cron Trigger → `worker.py` 의 `Default.scheduled(event, env, ctx)`.
-  `wrangler.toml` 의 `[triggers] crons` 는 계정 삭제 감사 만료 정리 전용(#6773)이고,
-  자동화 레인은 여전히 `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` 스위치 뒤에 있다
-  (`PRODUCTION_CRON_ACTIVATION = False`).
+  `wrangler.toml` 에는 승인된 유지 정리 크론만 허용된다.
+  `PRODUCTION_CRON_ACTIVATION = False`,
+  `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED = "false"` 다.
 - 실행: `worker.run_scheduled_automation_source(env)` → 워크스페이스 발견
   (`ClawAutomationDueWorkspaceDiscovery`) → 트리거 경계(`ClawAutomationTriggerBoundary`)
   → `compose_scheduled_automation_execution` (D1 클레임 → 실행 → 이력/Task-Alert 투영).
@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import asyncio
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,21 +33,22 @@ import pytest
 from kagent.claw_automation import ClawScheduledRunStatus
 
 from app.claw_automation_store import D1ClawAutomationStore
-from _support.claw_automation_worker_source import (
+from test_claw_automation_async_composition_seam import (
     _load_worker,
     _route_db,
     _run_worker_source,
     _worker_env,
 )
-from _support.claw_automation import (
+from test_claw_automation_background_execution import (
     NOW,
     WORKSPACE,
     OutcomeAdapter,
     RecordingHistoryStore,
+    RecordingTaskAlertStore,
     make_rule,
     resolver,
 )
-from _support import claw_automation as d1mod
+import test_claw_automation_d1_store as d1mod
 
 _CHAT = Path(__file__).resolve().parents[1]
 
@@ -92,12 +94,13 @@ async def test_two_cron_ticks_of_the_same_occurrence_execute_once(
 async def test_the_scheduled_lane_runs_the_whole_existing_chain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """한 번의 크론 틱이 실행·이력·자동화 대화 기록까지 실제로 만든다."""
+    """한 번의 크론 틱이 실행·이력·Task-Alert 투영까지 실제로 만든다."""
     db = _route_db()
     store = D1ClawAutomationStore(db)
     await store.save_rule(make_rule())
     adapter = OutcomeAdapter()
     history = RecordingHistoryStore()
+    task_alert = RecordingTaskAlertStore()
 
     module = _load_worker(monkeypatch)
     receipt = await module.run_scheduled_automation_source(
@@ -107,6 +110,7 @@ async def test_the_scheduled_lane_runs_the_whole_existing_chain(
             adapter=adapter,
             owner_resolver=resolver(),
             history_store=history,
+            task_alert_store=task_alert,
         ),
     )
 
@@ -228,6 +232,7 @@ def _injected_tick(db, monkeypatch: pytest.MonkeyPatch):
                 adapter=adapter,
                 owner_resolver=resolver(),
                 history_store=history,
+                task_alert_store=RecordingTaskAlertStore(),
             ),
             automation_store=store,
             identity_authority=identity,
@@ -319,7 +324,8 @@ async def test_without_injection_the_lane_still_needs_the_worker_bindings(
 
 def test_the_cron_entrypoint_calls_the_automation_lane() -> None:
     """`Default.scheduled` 가 그 체인을 호출한다는 소스 계약 (문자열 존재보다 강하게)."""
-    source = (_CHAT / "worker.py").read_text(encoding="utf-8")
+    with (_CHAT / "worker.py").open("r", encoding="utf-8", newline=None) as handle:
+        source = handle.read()
     start = source.index("class Default(WorkerEntrypoint):")
     end = source.index("async def fetch", start)
     scheduled_body = source[start:end]
@@ -328,16 +334,11 @@ def test_the_cron_entrypoint_calls_the_automation_lane() -> None:
     assert "run_scheduled_automation_source(env)" in scheduled_body
     assert "await" in scheduled_body
 
-    # #6773: the platform registers one daily cron, but only for the
-    # account-deletion audit expiry pass. The automation lane still runs only
-    # behind its explicit switch, so the registered cron did not activate it.
-    wrangler = (_CHAT / "wrangler.toml").read_text(encoding="utf-8")
-    assert wrangler.count("[triggers]") == 1
-    assert 'crons = ["17 3 * * *"]' in wrangler
-    assert "Daily expiry pass for hash-and-time account deletion audit rows." in wrangler
-    assert "run_account_deletion_audit_retention(env)" in scheduled_body
-    assert scheduled_body.index("run_account_deletion_audit_retention(env)") < scheduled_body.index(
-        "run_scheduled_automation_source(env)"
-    )
-    assert "if not _automation_source_enabled(env):" in source
-    assert "PRODUCTION_CRON_ACTIVATION = False" in source
+    # #6781's allowlist permits only the reviewed retention cron.
+    with (_CHAT / "wrangler.toml").open("r", encoding="utf-8", newline=None) as handle:
+        wrangler = tomllib.loads(handle.read())
+    allowed_crons = {"17 3 * * *"}
+    crons = wrangler.get("triggers", {}).get("crons", [])
+    assert crons
+    assert set(crons) <= allowed_crons
+    assert crons == ["17 3 * * *"]

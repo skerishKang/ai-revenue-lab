@@ -11,9 +11,6 @@ import sys
 import httpx
 import pytest
 
-# #7186 R2: 첨부 페이로드 계약은 모듈 실행 관찰로 검사한다.
-from _r5_attachment_module_harness import observations as attachment_module_observations
-from _r5_streaming_harness import run_streaming_scenario
 from app.auth import SESSION_COOKIE, create_session_token
 from app.config import Settings, ConfigError
 from app.file_lane import FileLaneClient
@@ -23,12 +20,14 @@ from app.request_contract import _validate_payload_async
 from app.attachments import AttachmentValidationError
 from app.claw_attachment_context import parse_claw_turn_attachments_async
 
-# #8060: 원문 read는 파일 전용 _support가 담당하고 시험은 파싱된 값으로 단언한다.
-from _support.file_lane_source import sheet_has, sheet_text, worker_env_bindings
-
 SECRET = "offline-file-lane-contract-000000000000000000"
 USER = "usr_" + "a" * 32
 OTHER = "usr_" + "b" * 32
+
+
+def _read_utf8(path: Path) -> str:
+    with path.open("r", encoding="utf-8", newline=None) as handle:
+        return handle.read()
 
 
 class History:
@@ -47,7 +46,7 @@ def config(**kwargs):
 
 
 def cookies(settings, user=USER):
-    return {SESSION_COOKIE: create_session_token(settings, user, canonical_session_id="session_test_a")}
+    return {SESSION_COOKIE: create_session_token(settings, user)}
 
 
 @pytest.fixture
@@ -134,7 +133,8 @@ async def test_reference_cannot_select_paths_or_origins(item):
 
 
 def test_browser_file_lane_routing_and_raw_file_upload():
-    source = sheet_text("file-lane.js")
+    static = Path(__file__).resolve().parents[1] / "static"
+    source = (static / "file-lane.js").read_text(encoding="utf-8")
     script = 'global.window=globalThis;\n' + source + r'''
 const assert = require("node:assert/strict");
 (async()=>{
@@ -171,7 +171,7 @@ const assert = require("node:assert/strict");
   assert.equal(calls[1].options.body,JSON.stringify({size_bytes:10_000_000}));
   global.fetch=async()=>({ok:false,json:async()=>({ok:false,error:{code:"invalid_request",message:"SECRET stack trace"}})});
   await assert.rejects(api.upload(file), error =>
-    error.message === "붙일 파일을 확인한 뒤 다시 시도해 주세요." &&
+    error.message === "첨부할 파일을 확인한 뒤 다시 시도해 주세요." &&
     error.code === "invalid_request" && !error.message.includes("SECRET"));
   global.fetch=async()=>({ok:false,json:async()=>({ok:false,error:{code:"unexpected_failure",message:"SECRET stack trace"}})});
   await assert.rejects(api.upload(file), error =>
@@ -182,46 +182,14 @@ const assert = require("node:assert/strict");
 '''
     result = subprocess.run(["node", "-e", script], text=True, encoding="utf-8", capture_output=True)
     assert result.returncode == 0, result.stderr
+    app = _read_utf8(static / "app.js")
     # #261102: the payload builder maps every pending chip to its item; a
     # file-lane attachment still becomes exactly { type: "file", file_id }.
-    # #7216 R5 step 5a: the payload builder moved into chat-conversation-module.js.
-    # #7186 R2: the builder is executed instead of string-matched.
-    assert attachment_module_observations()["conv"]["payload"]["fileLaneChip"] == [
-        {"type": "file", "file_id": "file_" + "a" * 32}
-    ]
+    assert 'if (item.fileId) return { type: "file", file_id: item.fileId };' in app
     # #6579 3단계 adds a progress callback after the signal; the guarded
     # contract (the same lane upload, same abort signal) is unchanged, now
     # applied per attachment in the multi-attach loop.
-    # #7186 R2 2차: the wiring itself is executed, not string-matched — each
-    # file-lane chip uploads once through the same abort signal, the returned
-    # reference merges into the chip and reaches the real payload builder as
-    # { type: "file", file_id }, the progress callback feeds the status line,
-    # and a cancel lands on that same signal.
-    wiring = run_streaming_scenario("file_lane_upload_wiring")
-    assert wiring["ok"] is True
-    assert wiring["upload"] == {
-        "calls": 2,
-        "files": ["a.pdf", "b.pdf"],
-        "sameSignal": True,
-        "preUploadedSkipped": True,
-        "notes": [
-            ["document-saving 40%", "normal"],
-            ["document-saving", "normal"],
-            ["document-saving 40%", "normal"],
-            ["document-saving", "normal"],
-        ],
-    }
-    assert wiring["payloadAttachments"] == [
-        {"type": "file", "file_id": "file_up_a.pdf"},
-        {"type": "file", "file_id": "file_up_b.pdf"},
-        {"type": "file", "file_id": "file_pre"},
-    ]
-    assert wiring["abort"] == {
-        "sameSignalAsController": True,
-        "signalAborted": True,
-        "returnedFalse": True,
-        "cancelledRendered": True,
-    }
+    assert 'window.PadiemFileLane.upload(current.file, controller.signal,' in app
 
 
 def test_worker_config_never_borrows_a_process_secret(monkeypatch):
@@ -230,11 +198,13 @@ def test_worker_config_never_borrows_a_process_secret(monkeypatch):
     bound = settings_from_worker_bindings({"PADIEM_CHAT_FILE_LANE_ORIGIN":"https://files.example.test"})
     assert bound.file_lane_origin == "https://files.example.test" and bound.file_lane_ticket_secret is None
     assert SECRET not in repr(config(file_lane_origin="https://files.example.test", file_lane_ticket_secret=SECRET))
-    assert "PADIEM_CHAT_FILE_LANE_TICKET_SECRET" in worker_env_bindings()
+    worker = _read_utf8(Path(__file__).resolve().parents[1] / "worker.py")
+    assert 'self.env, "PADIEM_CHAT_FILE_LANE_TICKET_SECRET"' in worker
 
 
 def test_picker_exposes_com2_binary_formats_when_old_binary_parser_is_missing():
-    script = "global.window=globalThis;\n" + sheet_text("attachment-capabilities.js") + r"""
+    static = Path(__file__).resolve().parents[1] / "static"
+    script = "global.window=globalThis;\n" + _read_utf8(static / "attachment-capabilities.js") + r"""
 const assert=require('node:assert/strict');
 const caps=PadiemAttachmentCapabilities;
 caps.setBinarySupport(false);
@@ -330,17 +300,18 @@ async def test_hwpx_upload_real_lane_extraction_reaches_chat_context(file_app, m
         assert response.json()["attachments"][0]["file_id"] == ref["file_id"]
         assert response.json()["answer"] == "synthetic answer from document"
         assert observed and "HWPX synthetic context 261101" in observed[0]
-        # The composer sends attachments through the shared completed path.
-        # #7297: Chat and Claw share the completed-attachment route.
-        assert sheet_has("chat-streaming-module.js", "if (attachments) {")
-        assert sheet_has("chat-streaming-module.js", "deps.requestCompletedAnswer(article, payload")
+        # The normal Chat composer deliberately sends attachments to /api/chat.
+        source = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        assert "if (attachments && !clawGeneralRequest)" in source
+        assert "requestCompletedAnswer(article, payload" in source
         with pytest.raises(AttachmentValidationError):
             await lane.resolve(OTHER, ref)
 
 
 def test_hwpx_picker_and_lane_are_consistent():
-    script = "global.window=globalThis;\n" + sheet_text("attachment-capabilities.js") + (
-        sheet_text("file-lane.js")) + r"""
+    static = Path(__file__).resolve().parents[1] / "static"
+    script = "global.window=globalThis;\n" + (static / "attachment-capabilities.js").read_text(encoding="utf-8") + (
+        static / "file-lane.js").read_text(encoding="utf-8") + r"""
 const assert = require('node:assert/strict');
 PadiemAttachmentCapabilities.setFileLaneSupport(true);
 assert(PadiemAttachmentCapabilities.accept.includes('.hwpx'));

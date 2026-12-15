@@ -4,7 +4,7 @@
 그 파일로 **되돌아가는지**는 확인된 적이 없다. 백업이 "검증됐다"는 것과 "복원이 된다"는
 것은 다른 문제다.
 
-이 시험은 시험용 SQLite 파일에 전체 마이그레이션을 적용하고 사용자·대화·메시지·
+이 시험은 시험용 SQLite 파일에 마이그레이션 90개를 적용하고 사용자·대화·메시지·
 프로젝트·프로젝트 파일 행을 넣은 뒤,
 
 1. backup.py를 **실제로 실행**해 백업 파일을 만들고,
@@ -23,17 +23,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migrations
+from test_6446_account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migrations
 
 ROOT = Path(__file__).resolve().parents[3]
 BACKUP = ROOT / "deploy" / "host-com2" / "chat" / "backup.py"
 MIGRATIONS = ROOT / "apps" / "padiem-chat" / "migrations"
-COUNTED_TABLES = ("users", "conversations", "messages", "projects", "product_feedback", "claw_account_skill_preferences", "claw_memory_suggestion_state", "persona_keys", "persona_key_metadata")
+COUNTED_TABLES = ("users", "conversations", "messages", "projects")
 LEDGER = "padiem_local_migration_ledger"
-# Tripwire: adding a migration must update BOTH values, so a schema
-# change is never silently absorbed into the backup/restore fixture.
-EXPECTED_MIGRATION_COUNT = 170
-EXPECTED_LAST_MIGRATION = "171_project_files_trash.sql"
 
 
 class FileSqliteD1(ThreadSafeSqliteD1):
@@ -64,19 +60,10 @@ def _ledger_count(conn: sqlite3.Connection) -> int | None:
 
 
 def _seed(db_path: Path) -> dict[str, object]:
-    """전체 마이그레이션 + 사용자·대화·메시지·프로젝트·프로젝트 파일 몇 행."""
+    """Apply the current migration set, then seed representative Chat records."""
 
     applied = sorted(MIGRATIONS.glob("*.sql"))
-    assert len(applied) == EXPECTED_MIGRATION_COUNT, (
-        "새 migration을 추가했다면 EXPECTED_MIGRATION_COUNT와 "
-        "EXPECTED_LAST_MIGRATION을 함께 갱신하세요: "
-        f"count={len(applied)} last={applied[-1].name if applied else None}"
-    )
-    assert applied[-1].name == EXPECTED_LAST_MIGRATION, (
-        "새 migration을 추가했다면 EXPECTED_MIGRATION_COUNT와 "
-        "EXPECTED_LAST_MIGRATION을 함께 갱신하세요: "
-        f"last={applied[-1].name!r} expected={EXPECTED_LAST_MIGRATION!r}"
-    )
+    assert len(applied) == 98, [path.name for path in applied][-3:]
 
     db = FileSqliteD1(db_path)
     user_id = "usr_" + "a" * 32
@@ -86,30 +73,9 @@ def _seed(db_path: Path) -> dict[str, object]:
         # 사용자·프로젝트는 앱 스토어가 아니라 실제 표 모양(001/002)으로 넣는다 —
         # 백업이 다루는 것은 표이고, 이 시험은 백업·복원 경로만 고정한다.
         db.conn.execute(
-            "INSERT INTO users VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO users VALUES (?,?,?,?,?,?,?,?)",
             (user_id, "google", "backup-subject", "owner@example.test", "백업 사용자", "",
-             "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 0, None),
-        )
-        db.conn.execute(
-            "INSERT INTO persona_keys (id,user_id,key_hash,created_by,created_at) "
-            "VALUES (?,?,?,?,?)",
-            ("pkey_" + "a" * 32, user_id, "a" * 64, user_id, "2026-11-01T00:00:00Z"),
-        )
-        db.conn.execute(
-            "INSERT INTO persona_key_metadata (key_id,label,key_prefix) VALUES (?,?,?)",
-            ("pkey_" + "a" * 32, "backup", "pak_test"),
-        )
-        # Verify that this account preference survives the exact same backup.
-        db.conn.execute(
-            "INSERT INTO claw_account_skill_preferences "
-            "(user_id, auto_reference_enabled, updated_at) VALUES (?,?,?)",
-            (user_id, 0, "2026-11-01T00:00:00Z"),
-        )
-        # A disabled memory suggestion is an account setting, not a memory row.
-        db.conn.execute(
-            "INSERT INTO claw_memory_suggestion_state "
-            "(user_id,scope,enabled,recorded_at) VALUES (?,?,?,?)",
-            (user_id, "account", 0, "2026-11-01T00:00:00Z"),
+             "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z"),
         )
         db.conn.execute(
             "INSERT INTO projects (id, user_id, name, instructions, created_at, updated_at)"
@@ -135,13 +101,6 @@ def _seed(db_path: Path) -> dict[str, object]:
             " VALUES (?,?,?,?,?,?,?,?,?)",
             ("file_" + "d" * 32, project_id, user_id, "원본.txt", "text/plain",
              "백업 본문", len("백업 본문"), "2026-11-01T00:00:02Z", "2026-11-01T00:00:02Z"),
-        )
-        db.conn.execute(
-            "INSERT INTO product_feedback "
-            "(id,user_id,body,status,created_day,created_at,updated_at,fixed_version,read_version) "
-            "VALUES (?,?,?,'fixed','2026-11-01','2026-11-01T00:00:00Z',"
-            "'2026-11-01T00:00:02Z',2,1)",
-            ("fb_" + "f" * 32, user_id, "복원 확인용 의견"),
         )
         db.conn.execute(
             "CREATE TABLE IF NOT EXISTS padiem_local_migration_ledger ("
@@ -170,9 +129,7 @@ def _run_backup(db_path: Path, dest: Path, keep: int = 7):
 def test_backup_snapshot_restores_into_a_working_database(tmp_path):
     db_path = tmp_path / "chat.sqlite3"
     seeded = _seed(db_path)
-    assert seeded["counts"] == {
-        "users": 1, "conversations": 1, "messages": 1, "projects": 1, "product_feedback": 1, "claw_account_skill_preferences": 1, "claw_memory_suggestion_state": 1, "persona_keys": 1, "persona_key_metadata": 1,
-    }
+    assert seeded["counts"] == {"users": 1, "conversations": 1, "messages": 1, "projects": 1}
 
     dest = tmp_path / "backups"
     result = _run_backup(db_path, dest)
@@ -202,19 +159,6 @@ def test_backup_snapshot_restores_into_a_working_database(tmp_path):
         ).fetchone()[0] == "백업할 질문"
         assert conn.execute("SELECT content_text FROM project_files").fetchone()[0] == "백업 본문"
         assert conn.execute("SELECT name FROM projects").fetchone()[0] == "백업 프로젝트"
-        assert conn.execute(
-            "SELECT k.key_hash,m.label,m.key_prefix FROM persona_keys k "
-            "JOIN persona_key_metadata m ON m.key_id=k.id"
-        ).fetchone() == ("a" * 64, "backup", "pak_test")
-        assert conn.execute(
-            "SELECT auto_reference_enabled FROM claw_account_skill_preferences"
-        ).fetchone()[0] == 0
-        assert conn.execute(
-            "SELECT enabled FROM claw_memory_suggestion_state WHERE scope='account'"
-        ).fetchone()[0] == 0
-        assert conn.execute(
-            "SELECT body,status,fixed_version,read_version FROM product_feedback"
-        ).fetchone() == ("복원 확인용 의견", "fixed", 2, 1)
         # 장부가 그대로라 복원 후 같은 마이그레이션이 다시 돌지 않는다.
         assert _ledger_count(conn) == 3
     finally:

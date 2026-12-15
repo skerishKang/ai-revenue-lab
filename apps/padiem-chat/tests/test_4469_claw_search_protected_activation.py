@@ -33,7 +33,8 @@ def test_new_search_variable_uses_repo_value_and_existing_value_is_preserved(tmp
     import tomllib
     module = _load_module()
     repo = _write_repo_config(tmp_path)
-    with repo.open("a") as f: f.write('PADIEM_CLAW_PUBLIC_WEB_SEARCH_ENABLED = "true"\n')
+    with repo.open("a", encoding="utf-8", newline="") as f:
+        f.write('PADIEM_CLAW_PUBLIC_WEB_SEARCH_ENABLED = "true"\n')
     live = module.parse_live_bindings(_settings_payload(_production_bindings()))
     assert tomllib.loads(module.build_production_config(live, repo, PUBLIC_URL))["vars"]["PADIEM_CLAW_PUBLIC_WEB_SEARCH_ENABLED"] == "true"
     live = module.parse_live_bindings(_with_search(value="false"))
@@ -58,7 +59,9 @@ def test_no_unrelated_binding_change_allowed():
 
 
 def test_existing_production_workflow_uses_generic_explicit_variable_input():
-    text = (ROOT / ".github/workflows/b62-production-code-deploy-gate.yml").read_text()
+    workflow = ROOT / ".github/workflows/b62-production-code-deploy-gate.yml"
+    with workflow.open("r", encoding="utf-8", newline=None) as handle:
+        text = handle.read()
     assert "ACTIVATE_CLAW_PUBLIC_SEARCH" not in text
     assert "--activate-claw-public-search" not in text
     assert "      set_var:" in text
