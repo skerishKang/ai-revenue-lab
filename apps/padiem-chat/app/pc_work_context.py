@@ -33,6 +33,7 @@ from .connector_account_shadow import mode_connector_read, note_pc_scope_check
 from .connector_account_subject import (
     account_key_mode_enabled, pc_scope_tenant_only_enabled, shadow_context_enabled,
 )
+from .control_plane_identity import IdentityBridgeError
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
 
 PC_WORK_CONTEXT_VERSION = "padiem-pc-work-context.v1"
@@ -86,6 +87,7 @@ _MAPPING_UNKNOWN = "unknown"
 _PC_SCOPE_READY = "ready"
 _PC_SCOPE_OWNER_UNAVAILABLE = "owner_unavailable"
 PC_SCOPE_OWNER_UNAVAILABLE = _PC_SCOPE_OWNER_UNAVAILABLE
+_PC_SCOPE_NOT_ESTABLISHED = "not_established"
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +336,52 @@ async def resolve_pc_connector_scope(
     )
 
 
+_SCOPE_NOT_ESTABLISHED = "canonical_scope_not_established"
+
+
+async def _ensure_scope_then_retry(
+    request: Any, *, owner_id: str,
+    resolve_scope: Any,
+) -> PcConnectorScope | None:
+    """#9964 A: when the owner scope row is missing, ensure it once and retry.
+
+    Only an owner with at least one active, unpaused PC link qualifies —
+    the same condition the presence beat uses (``pairing_owner_connector_context``).
+    One ensure and one re-resolve per request; any failure stays
+    owner-unavailable. The link check reads the pairing store directly; the
+    scope row itself is still created only by the identity authority.
+    """
+    pairing = getattr(
+        getattr(getattr(request, "app", None), "state", None),
+        "pc_device_pairing_store", None,
+    )
+    # Owner-scoped active-link read: the owner's own update-preference rows
+    # exist only for that owner's active, unpaused links, so a non-empty
+    # result is exactly the presence-beat condition. list_active_device_ids
+    # is deployment-wide and must not stand in for ownership.
+    reader = getattr(pairing, "list_helper_update_preferences", None)
+    if pairing is None or not callable(reader):
+        return None
+    try:
+        rows = await reader(user_id=owner_id)
+    except Exception:
+        return None
+    if not rows:
+        return None
+    authority = getattr(
+        getattr(getattr(request, "app", None), "state", None),
+        "control_plane_identity_authority", None,
+    )
+    ensure = getattr(authority, "ensure_connector_context_for_product_user", None)
+    if not callable(ensure):
+        return None
+    try:
+        await ensure(product_user_id=owner_id)
+    except Exception:
+        return None
+    return await resolve_scope()
+
+
 async def _resolve_connector_scope_now(
     request: Any, *, owner_id: str, workspace_id: str,
 ) -> PcConnectorScope:
@@ -346,21 +394,31 @@ async def _resolve_connector_scope_now(
     additionally records, with closed codes only and no extra RPC, whether
     the single tenant check would have agreed with that verdict.
     """
-    if pc_scope_tenant_only_enabled():
-        # #7542: the dedicated switch returns the single tenant check's
-        # verdict from the same reads, and keeps the cross-check comparison
-        # journalled so a disagreement stays visible after the switch is on.
+    async def _run() -> PcConnectorScope:
+        if pc_scope_tenant_only_enabled():
+            # #7542: the dedicated switch returns the single tenant check's
+            # verdict from the same reads, and keeps the cross-check comparison
+            # journalled so a disagreement stays visible after the switch is on.
+            return await _resolve_connector_scope_crosscheck(
+                request, owner_id=owner_id, workspace_id=workspace_id,
+                pc_scope_tenant_only=True,
+            )
+        if account_key_mode_enabled():
+            return await _resolve_connector_scope_tenant_only(
+                request, owner_id=owner_id, workspace_id=workspace_id,
+            )
         return await _resolve_connector_scope_crosscheck(
             request, owner_id=owner_id, workspace_id=workspace_id,
-            pc_scope_tenant_only=True,
         )
-    if account_key_mode_enabled():
-        return await _resolve_connector_scope_tenant_only(
-            request, owner_id=owner_id, workspace_id=workspace_id,
-        )
-    return await _resolve_connector_scope_crosscheck(
-        request, owner_id=owner_id, workspace_id=workspace_id,
-    )
+
+    first = await _run()
+    if first.ready or first.status != _PC_SCOPE_NOT_ESTABLISHED:
+        return first
+    # #9964 A: a canonical owner whose scope row is missing but who owns an
+    # active PC link gets one ensure from the presence-beat authority, then
+    # exactly one re-resolve. No active link means no row is created.
+    retried = await _ensure_scope_then_retry(request, owner_id=owner_id, resolve_scope=_run)
+    return retried if retried is not None else first
 
 
 async def _resolve_connector_scope_tenant_only(
@@ -394,6 +452,10 @@ async def _resolve_connector_scope_tenant_only(
         return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     try:
         scope = await mode_connector_read(authority, "owner_scope", session_id=session_id)
+    except IdentityBridgeError as exc:
+        if exc.code == _SCOPE_NOT_ESTABLISHED:
+            return PcConnectorScope(status=_PC_SCOPE_NOT_ESTABLISHED)
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     except Exception:
         return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     account_ref = scope.get("account_ref") if isinstance(scope, Mapping) else None
@@ -500,6 +562,9 @@ async def _resolve_connector_scope_crosscheck(
                     status=_PC_SCOPE_READY, account_ref=account_ref,
                     workspace_ref=workspace_ref, session_id=session_id,
                 )
+        except IdentityBridgeError as exc:
+            if exc.code == _SCOPE_NOT_ESTABLISHED:
+                outcome = PcConnectorScope(status=_PC_SCOPE_NOT_ESTABLISHED)
         except Exception:
             pass
     if shadow_context_enabled():

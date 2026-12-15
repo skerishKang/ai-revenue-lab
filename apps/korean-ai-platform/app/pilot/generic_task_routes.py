@@ -1,4 +1,4 @@
-"""#9938 POST-only one-shot generic task window (stage 1: no streaming)."""
+"""#9938 POST-only generic task window."""
 from __future__ import annotations
 
 import hmac
@@ -7,7 +7,7 @@ import os
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, Router
 
 from .generic_task import (
@@ -22,6 +22,7 @@ from .generic_task_runtime import (
     FormalFreeGenericTaskClient,
     generic_body_max_bytes,
 )
+from .generic_task_stream import open_generic_stream
 
 GENERIC_TASK_PATH = "/v1/tasks/generic"
 GENERIC_TASK_APP_ID_HEADER = "x-padiem-app-id"
@@ -93,7 +94,13 @@ async def generic_task(request: Request):
         return _error("generic_app_unauthorized", "앱 인증이 필요합니다.", 401)
     try:
         body = await _read_json(request, generic_body_max_bytes())
-        answer = await _service(request).generate(body, app_id=configured_app_id)
+        service = _service(request)
+        if isinstance(body, dict) and body.get("stream") is True:
+            answer = await open_generic_stream(service, body, configured_app_id, request, _JSON_HEADERS)
+            if isinstance(answer, Response):
+                return answer
+        else:
+            answer = await service.generate(body, app_id=configured_app_id)
     except GenericRequestError as exc:
         return JSONResponse(
             {"error": {
@@ -114,6 +121,8 @@ async def generic_task(request: Request):
             "elapsed_ms": answer["elapsed_ms"],
             "attempt_id": answer["attempt_id"],
         }
+        if "tool_call" in answer:
+            payload.update(tool_call=answer["tool_call"], tools_supported=answer["tools_supported"])
         return JSONResponse(payload, headers=_JSON_HEADERS)
     if status == "limited":
         return JSONResponse(

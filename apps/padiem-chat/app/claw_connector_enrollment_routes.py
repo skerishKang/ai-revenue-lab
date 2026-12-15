@@ -60,6 +60,10 @@ def _error(status: int, code: str) -> JSONResponse:
     return _json({"ok": False, "error": {"code": code}}, status)
 
 
+def _error_with_message(status: int, code: str, message: str) -> JSONResponse:
+    return _json({"ok": False, "error": {"code": code, "message": message}}, status)
+
+
 # The canonical server error code is retained for operator diagnosis.
 # LOCAL2 receives only a bounded S1-compatible refusal reason; no arbitrary
 # upstream error string is exposed to a device. Unknown failures fail closed.
@@ -299,6 +303,21 @@ async def _verified_owner_request(request: Request) -> tuple[AuthSessionSnapshot
         ):
             return None, _error(401, "canonical_session_required")
         return session, None
+    except IdentityBridgeError as exc:
+        # #9964: a missing scope/link is the caller's state, not a server
+        # outage. Permission-shaped codes stay 403; only a genuinely
+        # unreachable identity RPC is 503.
+        code = exc.code if isinstance(exc.code, str) else ""
+        if code in ("canonical_scope_not_established", "canonical_product_identity_link_not_found"):
+            return None, _error_with_message(
+                409, "pc_connection_required", "PC 연결을 먼저 마쳐 주세요.",
+            )
+        if code in (
+            "canonical_scope_invalid", "canonical_auth_session_not_found",
+            "connector_context_missing", "canonical_subject_mismatch",
+        ):
+            return None, _error(403, "connector_owner_forbidden")
+        return None, _error(503, "enrollment_server_dependency_unavailable")
     except Exception:
         return None, _error(503, "enrollment_server_dependency_unavailable")
 
