@@ -205,6 +205,17 @@ def _public_projection(row: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+# #9911: a pre-migration-174 database has no claw_approved_memory.deleted_at
+# column. Live reads then run without the trash predicate, exactly like the
+# trashed-project fallback for a pre-173 database in history_store_conversations.
+_LIVE_MEMORY_SQL = " AND deleted_at IS NULL"
+
+
+def _memory_trash_column_missing(exc: BaseException) -> bool:
+    message = str(exc)
+    return "no such column" in message and ("deleted_at" in message or "purging_at" in message)
+
+
 class ApprovedMemoryStore(Protocol):
     async def approve_memory(self, *, user_id: str, workspace_id: str, proposal: CanonicalApprovedProposal) -> dict[str, Any]: ...
     async def list_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]: ...
@@ -247,6 +258,30 @@ class D1ApprovedMemoryStore:
             statement = statement.bind(*values)
         return _rows_from_result(await statement.run())
 
+    async def _first_live(self, sql: str, *values: Any) -> dict[str, Any] | None:
+        try:
+            return await self._first(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._first(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
+
+    async def _all_live(self, sql: str, *values: Any) -> list[dict[str, Any]]:
+        try:
+            return await self._all(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._all(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
+
+    async def _run_live(self, sql: str, *values: Any) -> Any:
+        try:
+            return await self._run(sql, *values)
+        except Exception as exc:
+            if _memory_trash_column_missing(exc):
+                return await self._run(sql.replace(_LIVE_MEMORY_SQL, ""), *values)
+            raise
+
     async def approve_memory(self, *, user_id: str, workspace_id: str, proposal: CanonicalApprovedProposal) -> dict[str, Any]:
         if not user_id or not workspace_id:
             raise ApprovedMemoryError("ownership is required")
@@ -288,13 +323,13 @@ class D1ApprovedMemoryStore:
         """
 
         bounded = MAX_APPROVED_MEMORIES if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_APPROVED_MEMORIES)
-        where = "user_id=? AND workspace_id=? AND deleted_at IS NULL"
+        where = "user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL
         params: list[Any] = [user_id, workspace_id]
         if cursor is not None:
             created_at, memory_id = decode_list_cursor(cursor)
             where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
             params.extend([created_at, created_at, memory_id])
-        rows = await self._all(
+        rows = await self._all_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
             f"FROM claw_approved_memory WHERE {where} ORDER BY created_at DESC, id DESC LIMIT ?",
             *params, bounded + 1,
@@ -308,9 +343,9 @@ class D1ApprovedMemoryStore:
 
     async def get_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None:
         validated = validate_memory_id(memory_id)
-        row = await self._first(
+        row = await self._first_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
-            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL",
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             validated, user_id, workspace_id,
         )
         return _public_projection(row) if row else None
@@ -322,13 +357,13 @@ class D1ApprovedMemoryStore:
         if not isinstance(edit, CanonicalApprovedEdit):
             raise ApprovedMemoryError("수정 내용 형식이 올바르지 않습니다.")
         validated = validate_memory_id(memory_id)
-        await self._run(
-            "UPDATE claw_approved_memory SET name=?, note=?, updated_at=? WHERE id=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL",
+        await self._run_live(
+            "UPDATE claw_approved_memory SET name=?, note=?, updated_at=? WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             edit.name, edit.note, _now_iso(), validated, user_id, workspace_id,
         )
-        row = await self._first(
+        row = await self._first_live(
             "SELECT id, workspace_id, memory_type, name, note, source_channel, status, created_at, updated_at "
-            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL",
+            "FROM claw_approved_memory WHERE id=? AND user_id=? AND workspace_id=?" + _LIVE_MEMORY_SQL,
             validated, user_id, workspace_id,
         )
         return _public_projection(row) if row else None
