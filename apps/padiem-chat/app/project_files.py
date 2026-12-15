@@ -107,6 +107,9 @@ class ProjectFileRecord:
     # When set, this row holds the body a later save displaced from that file.
     doc_version_of: str | None = None
     deleted_at: str | None = None
+    # Set only while a permanent delete owns this row (migration 172).
+    # Internal claim state: never part of the public projection.
+    purging_at: str | None = None
 
     def public_dict(self) -> dict[str, Any]:
         payload = {
@@ -134,6 +137,8 @@ class ProjectFileStore(Protocol):
     async def trash_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def restore_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def purge_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]: ...
     async def get_trashed_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None: ...
 
@@ -249,6 +254,7 @@ def _from_row(row: dict[str, Any]) -> ProjectFileRecord:
         doc_kind=str(row.get("doc_kind") or ""),   # 078 이전 행은 기타('')
         doc_version_of=(str(row["doc_version_of"]) if row.get("doc_version_of") else None),
         deleted_at=(str(row["deleted_at"]) if row.get("deleted_at") else None),
+        purging_at=(str(row["purging_at"]) if row.get("purging_at") else None),
     )
 
 
@@ -445,7 +451,7 @@ class D1ProjectFileStore:
     async def get_trashed_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None:
         row = await self._first(
             "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
-            "doc_kind, doc_version_of, deleted_at "
+            "doc_kind, doc_version_of, deleted_at, purging_at "
             "FROM project_files WHERE id=? AND user_id=? AND project_id=? AND deleted_at IS NOT NULL",
             file_id, user_id, project_id,
         )
@@ -456,7 +462,7 @@ class D1ProjectFileStore:
     ) -> ProjectFileRecord | None:
         row = await self._first(
             "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
-            "doc_kind, doc_version_of, deleted_at "
+            "doc_kind, doc_version_of, deleted_at, purging_at "
             "FROM project_files WHERE id=? AND user_id=? AND project_id=?",
             file_id, user_id, project_id,
         )
@@ -477,14 +483,35 @@ class D1ProjectFileStore:
 
     async def restore_file(self, user_id: str, project_id: str, file_id: str) -> bool:
         record = await self._record_including_trashed(user_id, project_id, file_id)
-        if record is None or not record.deleted_at or project_file_trash_expired(record.deleted_at):
+        if record is None or not record.deleted_at or record.purging_at or project_file_trash_expired(record.deleted_at):
             return False
         await self._run(
             "UPDATE project_files SET deleted_at=NULL WHERE id=? AND user_id=? AND project_id=? "
-            "AND deleted_at=?",
+            "AND deleted_at=? AND purging_at IS NULL",
             file_id, user_id, project_id, record.deleted_at,
         )
         return await self.get_file(user_id, project_id, file_id) is not None
+
+    async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
+        """Claim a trashed row for permanent deletion, or report it taken."""
+        marked_at = _now_iso()
+        await self._run(
+            "UPDATE project_files SET purging_at=? WHERE id=? AND user_id=? AND project_id=? "
+            "AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            marked_at, file_id, user_id, project_id,
+        )
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        return record is not None and record.purging_at == marked_at
+
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
+        """Release a permanent-delete claim after its original delete failed."""
+        await self._run(
+            "UPDATE project_files SET purging_at=NULL WHERE id=? AND user_id=? AND project_id=? "
+            "AND purging_at IS NOT NULL",
+            file_id, user_id, project_id,
+        )
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        return record is not None and record.purging_at is None
 
     async def purge_file(self, user_id: str, project_id: str, file_id: str) -> bool:
         record = await self.get_trashed_file(user_id, project_id, file_id)
