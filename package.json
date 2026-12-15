@@ -1,0 +1,39 @@
+{
+  "name": "global-classroom",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5180",
+    "build": "vite build",
+    "postbuild": "node scripts/postbuild-fix-tailwindcss.mjs",
+    "preview": "vite preview",
+    "lint": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@google/genai": "^2.24.0",
+    "@sentry/react": "^10.30.0",
+    "firebase": "^10.12.2",
+    "groq-sdk": "^0.37.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "overrides": {
+    "undici": "^6.28.1",
+    "@grpc/grpc-js": "^1.13.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0",
+    "@tailwindcss/postcss": "^4.1.18",
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "autoprefixer": "^10.4.22",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.18",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^5.1.0"
+  }
+}
