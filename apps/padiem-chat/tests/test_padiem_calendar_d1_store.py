@@ -56,6 +56,9 @@ from padiem_control_plane import (
 MIGRATION_PATH = (
     Path(__file__).resolve().parents[1] / "migrations" / "013_padiem_calendar.sql"
 )
+COMPLETED_AT_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[1] / "migrations" / "176_calendar_item_completed_at.sql"
+)
 COOKIE_SECRET = "test-session-secret-calendar-d1-32-chars-ok"
 
 
@@ -109,6 +112,7 @@ def d1_db() -> SqliteD1Binding:
     binding = SqliteD1Binding()
     sql_script = MIGRATION_PATH.read_text(encoding="utf-8")
     binding.conn.executescript(sql_script)
+    binding.conn.executescript(COMPLETED_AT_MIGRATION_PATH.read_text(encoding="utf-8"))
     return binding
 
 

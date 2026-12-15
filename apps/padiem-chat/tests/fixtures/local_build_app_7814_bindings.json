@@ -2291,6 +2291,18 @@
    ]
   ],
   [
+   "/api/calendar/appointments/{appointment_id}/completion",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/completion",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/pc/pairings",
    [
     "POST"

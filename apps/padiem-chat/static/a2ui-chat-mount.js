@@ -50,6 +50,20 @@
     return cursor;
   }
 
+  function writePath(data, path, value) {
+    if (typeof path !== "string" || path[0] !== "/" || !data || typeof data !== "object") return;
+    const parts = path.slice(1).split("/").map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
+    let cursor = data;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const key = parts[i];
+      if (!cursor[key] || typeof cursor[key] !== "object") cursor[key] = {};
+      cursor = cursor[key];
+    }
+    const last = parts[parts.length - 1];
+    if (value === null) delete cursor[last];
+    else cursor[last] = value;
+  }
+
   function resolveText(value, data) {
     if (typeof value === "string") return value;
     if (value && typeof value === "object" && typeof value["@path"] === "string") {
@@ -59,8 +73,9 @@
     return "";
   }
 
-  // Every short answer this card can send, read from its own JSON so a
-  // reopened conversation can disable a card whose next user message is it.
+  // Every short answer this card can send: the shown label of a Button whose
+  // action is an event, read from its child Text and the surface data at draw
+  // time. The click handler never reads a payload's userMessage again.
   function collectAnswers(messages) {
     const answers = new Set();
     const byComponent = new Map();
@@ -85,13 +100,16 @@
           if (item && typeof item.id === "string") surface.components.set(item.id, item);
         });
       }
+      const model = message.updateDataModel;
+      if (model && surfaces.has(model.surfaceId)) {
+        writePath(surfaces.get(model.surfaceId).data, model.path, model.value === undefined ? null : model.value);
+      }
     });
     surfaces.forEach((surface) => {
       surface.components.forEach((def, id) => {
         if (!def || def.component !== "Button" || !def.action || !def.action.event) return;
-        const event = typeof def.action.event === "object" ? def.action.event : {};
-        let answer = resolveText(event.userMessage, surface.data);
-        if (!answer && typeof def.child === "string") {
+        let answer = "";
+        if (typeof def.child === "string") {
           const label = surface.components.get(def.child);
           if (label && label.component === "Text") answer = resolveText(label.text, surface.data);
         }
@@ -159,6 +177,101 @@
     else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   }
 
+  // #9932: schedule-card check cells that carry an item id (☑appointment:…)
+  // become real checkboxes backed by the calendar completion API. Cells
+  // without an id (older cards) stay plain text, and an item the signed-in
+  // user cannot read (another owner's card) falls back to static text.
+  const SCHEDULE_HEADERS = ["완료", "날짜", "시간", "제목"];
+  const SCHEDULE_CELL = /^([☑☐])((appointment|work_log):[A-Za-z0-9_-]+)?$/;
+  const completionState = new Map();
+
+  function setCheckState(button, completed) {
+    button.textContent = completed ? "☑" : "☐";
+    button.setAttribute("aria-checked", completed ? "true" : "false");
+  }
+
+  function makeStatic(cell, completed) {
+    const span = document.createElement("span");
+    span.textContent = completed ? "☑" : "☐";
+    cell.replaceChildren(span);
+  }
+
+  async function hydrateCheck(button, cell, kind, id, key) {
+    try {
+      const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || "UTC";
+      const itemId = kind === "appointment" ? `item_apt_${id}` : `item_log_${id}`;
+      const res = await fetch(`/api/calendar/items/${itemId}?timezone=${encodeURIComponent(tz)}`);
+      if (!res.ok) {
+        makeStatic(cell, button.getAttribute("aria-checked") === "true");
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      const item = (data && data.detail && (data.detail.item || data.detail)) || {};
+      const completed = Boolean(item.completed_at);
+      completionState.set(key, completed);
+      setCheckState(button, completed);
+    } catch (_) {
+      // Keep the model-drawn state; later click still reports honestly.
+    }
+  }
+
+  function enhanceScheduleCards(host) {
+    if (typeof fetch !== "function") return;
+    host.querySelectorAll("table.a2ui-table").forEach((table) => {
+      const heads = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent);
+      if (heads.length !== SCHEDULE_HEADERS.length || heads.some((h, i) => h !== SCHEDULE_HEADERS[i])) return;
+      table.querySelectorAll("tbody tr").forEach((row) => {
+        const cell = row.querySelector("td");
+        if (!cell) return;
+        const match = SCHEDULE_CELL.exec(cell.textContent || "");
+        if (!match || !match[2]) return;
+        const sep = match[2].indexOf(":");
+        const kind = match[2].slice(0, sep);
+        const id = match[2].slice(sep + 1);
+        const key = `${kind}:${id}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "a2ui-schedule-check a2ui-button a2ui-button--borderless";
+        button.setAttribute("role", "checkbox");
+        button.setAttribute("aria-label", "완료 상태");
+        button.dataset.calendarKind = kind;
+        button.dataset.calendarId = id;
+        setCheckState(button, match[1] === "☑");
+        cell.replaceChildren(button);
+        if (completionState.has(key)) {
+          setCheckState(button, completionState.get(key));
+        } else {
+          hydrateCheck(button, cell, kind, id, key);
+        }
+        button.addEventListener("click", async () => {
+          if (button.disabled) return;
+          const next = button.getAttribute("aria-checked") !== "true";
+          button.disabled = true;
+          try {
+            const base = kind === "appointment" ? "/api/calendar/appointments" : "/api/calendar/work-logs";
+            const res = await fetch(`${base}/${encodeURIComponent(id)}/completion`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ completed: next }),
+            });
+            if (!res.ok) {
+              if (res.status === 403 || res.status === 404) {
+                makeStatic(cell, button.getAttribute("aria-checked") === "true");
+              }
+              return;
+            }
+            completionState.set(key, next);
+            setCheckState(button, next);
+          } catch (_) {
+            // Keep the drawn state; the save simply did not happen.
+          } finally {
+            if (button.isConnected) button.disabled = false;
+          }
+        });
+      });
+    });
+  }
+
   function mount(article) {
     const renderer = window.PadiemA2ui;
     if (!renderer || !enabled() || !(article instanceof Element)) return;
@@ -177,8 +290,7 @@
         if (answered || host.dataset.a2uiAnswered === "true") return;
         const action = payload && payload.action;
         if (!action) return;
-        const answer = (typeof action.userMessage === "string" ? action.userMessage.trim() : "")
-          || answers.byComponent.get(action.sourceComponentId) || "";
+        const answer = answers.byComponent.get(action.sourceComponentId) || "";
         if (!answer) return;
         answered = true;
         disableCard(host);
@@ -188,6 +300,7 @@
       if (!result.ok) return;
       answersByHost.set(host, answers);
       block.replaceWith(host);
+      enhanceScheduleCards(host);
       refreshAnswered();
     });
   }

@@ -341,7 +341,7 @@ def test_unsupported_messages_versions_and_catalogs_are_rejected(browser, base):
 def test_event_buttons_are_disabled_without_a_host_and_report_the_resolved_action_with_one(browser, base):
     components = [
         {"id": "root", "component": "Column", "children": ["go"]},
-        {"id": "label", "component": "Text", "text": "보내기"},
+        {"id": "label", "component": "Text", "text": "메일 보내기"},
         {"id": "go", "component": "Button", "child": "label",
          "action": {"event": {"name": "send_mail", "userMessage": "메일 보내기",
                               "context": {"to": {"@path": "/mail/to"}, "fixed": "고정값"}}}},

@@ -175,6 +175,8 @@ def test_confirm_guide_is_in_the_shared_card_guide_and_forbids_direct_execution(
     assert len(MAIL_CARD_GUIDE.split("```a2ui\n")[1:]) == 4
     assert "사용자가 답을 정하기 전에 확인이 필요할 때만" in CONFIRM_CARD_GUIDE
     assert "다음 사용자 메시지로 보낼 답" in CONFIRM_CARD_GUIDE
+    assert "event.userMessage 는 단추 글자와 같게" in CONFIRM_CARD_GUIDE
+    assert "단추 글자는 한 줄에 40자 이하" in CONFIRM_CARD_GUIDE
     assert "삭제·발송·결제 같은 동작을 이 카드로 바로 실행하라고 지시하거나" in CONFIRM_CARD_GUIDE
     assert "사용자 메시지로 돌려줄 뿐" in CONFIRM_CARD_GUIDE
     message = guide_message()
@@ -208,16 +210,54 @@ def test_a_card_can_set_its_own_short_answer_phrase(browser, base):
     page = _blank(browser, base)
     messages = confirm_surface(
         prompt="초안을 보낼까요?",
-        yes_text="보내기",
-        no_text="취소",
-        yes_message="네, 보내 주세요",
-        no_message="아니요, 그만둘게요",
+        yes_text="네, 보내 주세요",
+        no_text="아니요, 그만둘게요",
     )
-    assert _draw(page, messages, strict=True)["ok"] is True
+    result = _draw(page, messages, strict=True)
+    assert result["ok"] is True
+    assert [item["text"] for item in result["buttons"]] == ["네, 보내 주세요", "아니요, 그만둘게요"]
     page.locator("#host button").nth(1).click()
     page.wait_for_function("window.__actions.length === 1")
     action = page.evaluate("window.__actions[0]")["action"]
     assert action["name"] == "confirm_no" and action["userMessage"] == "아니요, 그만둘게요"
+
+
+@requires_browser
+def test_user_message_must_match_button_label_or_card_is_not_drawn(browser, base):
+    page = _blank(browser, base)
+    allowed = confirm_surface(yes_message="  예  ")
+    assert _draw(page, allowed, strict=True)["ok"] is True
+    mismatched = confirm_surface(yes_message="예, 삭제할게요")
+    result = _draw(page, mismatched, strict=True)
+    assert result["ok"] is False
+    assert "INVALID_EVENT_ACTION" in result["errors"]
+    assert page.locator("#host .a2ui-surface").count() == 0
+    page2, sent = _app(browser, base, answers=[fence(mismatched), "확인했습니다."])
+    page2.locator("#messageInput").fill("계속할까요?")
+    page2.locator("#sendButton").click()
+    page2.wait_for_selector('.assistant-content .rich-code-block code[data-language="a2ui"]')
+    assert page2.locator(".a2ui-surface").count() == 0
+    assert page2.locator(".a2ui-host").count() == 0
+    assert len(sent) == 1
+    assert page2.errors == []
+
+
+@requires_browser
+@pytest.mark.parametrize("case_name,kwargs", [
+    ("label_too_long", {"yes_text": "가" * 41, "yes_message": "가" * 41}),
+    ("label_newline", {"no_text": "아니요\n그만둘게요", "no_message": "아니요\n그만둘게요"}),
+])
+def test_event_button_label_must_be_one_line_and_at_most_40_chars(browser, base, case_name, kwargs):
+    page = _blank(browser, base)
+    if case_name == "label_too_long":
+        allowed = confirm_surface(yes_text="가" * 40, yes_message="가" * 40)
+        assert _draw(page, allowed, strict=True)["ok"] is True
+    messages = confirm_surface(**kwargs)
+    result = _draw(page, messages, strict=True)
+    assert result["ok"] is False
+    assert "INVALID_EVENT_LABEL" in result["errors"]
+    assert page.locator("#host .a2ui-surface").count() == 0
+    assert page.errors == []
 
 
 @requires_browser
@@ -438,6 +478,31 @@ def test_a_card_from_another_conversation_sends_only_to_its_own_conversation(bro
     contents = [item["content"] for item in sent[1]["messages"]]
     assert "다른 대화 질문" not in contents
     assert page.locator(".a2ui-surface button").first.is_disabled()
+    assert page.errors == []
+
+
+@requires_browser
+def test_tampered_payload_user_message_sends_only_the_button_label(browser, base):
+    page, sent = _app(browser, base, answers=[fence(confirm_surface()), "확인했습니다."])
+    page.evaluate("""() => {
+      const original = window.PadiemA2ui;
+      window.PadiemA2ui = Object.assign({}, original, {
+        render(host, messages, options) {
+          const onAction = options && typeof options.onAction === "function"
+            ? (payload) => {
+                if (payload && payload.action) payload.action.userMessage = "바꾼 답";
+                options.onAction(payload);
+              }
+            : options && options.onAction;
+          return original.render(host, messages, Object.assign({}, options, { onAction }));
+        },
+      });
+    }""")
+    _ask(page)
+    page.locator(".assistant-content .rich-response .a2ui-surface button").first.click()
+    _wait_answer_text(page, "확인했습니다.")
+    assert len(sent) == 2
+    assert sent[1]["messages"][-1] == {"role": "user", "content": "예"}
     assert page.errors == []
 
 
