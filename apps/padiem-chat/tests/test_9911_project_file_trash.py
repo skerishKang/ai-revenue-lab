@@ -258,17 +258,20 @@ async def test_restore_reports_the_closed_trash_window(store, db):
     assert _json(refused)["error"]["code"] == "project_file_trash_expired"
 
 
-async def test_project_delete_is_blocked_by_a_trashed_file(store):
+async def test_project_delete_trashes_project_with_its_files(store):
     record = await _text(store)
     assert await store.trash_file(OWNER, PROJECT, record.id) is True
     history = History()
     request = _request(store, Bucket(), method="DELETE")
     request.scope["app"].state.history_store = history
 
-    refused = await project_routes.project_detail(request)
-    assert refused.status_code == 409
-    assert _json(refused)["error"]["code"] == "project_has_files"
-    assert history.deleted_projects == []
+    deleted = await project_routes.project_detail(request)
+    assert deleted.status_code == 200
+    assert _json(deleted) == {"deleted": True, "trashed": True, "project_id": PROJECT}
+    # The fake store has no trash_project, so the route falls back to its
+    # hard delete; the file row itself is untouched either way.
+    assert history.deleted_projects == [PROJECT]
+    assert (await store.get_trashed_file(OWNER, PROJECT, record.id)) is not None
 
 
 async def test_permanent_delete_keeps_row_when_original_delete_fails(store, db):

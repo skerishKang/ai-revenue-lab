@@ -289,11 +289,14 @@ async def test_project_delete_is_owner_scoped_file_safe_and_preserves_conversati
 
     assert malformed.status_code == 404
     assert foreign_result.status_code == 404
-    assert blocked_result.status_code == 409
-    assert blocked_result.json()["error"]["code"] == "project_has_files"
-    assert await store.get_project(owner.id, blocked.id) is not None
+    # #9911: deleting a project now moves it to the 30-day trash instead of
+    # refusing while files exist. This in-memory store has no trash_project,
+    # so the route falls back to its hard delete.
+    assert blocked_result.status_code == 200
+    assert blocked_result.json()["trashed"] is True
+    assert await store.get_project(owner.id, blocked.id) is None
     assert deleted.status_code == 200
-    assert deleted.json() == {"deleted": True, "project_id": removable.id}
+    assert deleted.json() == {"deleted": True, "trashed": True, "project_id": removable.id}
     assert await store.get_project(owner.id, removable.id) is None
     assert store.conversations[cid]["project_id"] is None
 
