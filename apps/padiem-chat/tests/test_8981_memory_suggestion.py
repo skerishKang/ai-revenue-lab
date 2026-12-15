@@ -12,8 +12,8 @@ import pytest
 from _support.account_skill_fixture_8981 import (
     BASE, CONV, NOW, OTHER, OWNER, world,
 )
-from app.approved_memory import MAX_APPROVED_MEMORIES
 from app.auth import SESSION_COOKIE
+from app.claw_memory_suggestion_routes import MIN_USER_TURNS_FOR_SUGGESTION
 from padiem_ai_core.pc_tool_limits import limits_for_admin
 from sid_session_helper import sid_session_token
 
@@ -43,8 +43,8 @@ def call(world, method="GET", path="", data=None, uid=OWNER):
 
 
 def fill_long_conversation(world, last_text, *, all_role="user"):
-    for index in range(MAX_APPROVED_MEMORIES):
-        text = last_text if index == MAX_APPROVED_MEMORIES - 1 else "오늘은 업무를 정리합니다."
+    for index in range(MIN_USER_TURNS_FOR_SUGGESTION):
+        text = last_text if index == MIN_USER_TURNS_FOR_SUGGESTION - 1 else "오늘은 업무를 정리합니다."
         world.conn.execute(
             "INSERT INTO messages "
             "(id,conversation_id,sequence_number,role,content,created_at)"
@@ -60,7 +60,8 @@ def memory_count(world, uid=OWNER):
 
 
 def test_long_user_dialogue_asks_once_but_does_not_save_before_consent(world):
-    for index in range(MAX_APPROVED_MEMORIES - 1):
+    assert MIN_USER_TURNS_FOR_SUGGESTION == 30
+    for index in range(MIN_USER_TURNS_FOR_SUGGESTION - 1):
         world.conn.execute(
             "INSERT INTO messages(id,conversation_id,sequence_number,role,content,created_at)"
             "VALUES(?,?,?,?,?,?)",
@@ -70,7 +71,7 @@ def test_long_user_dialogue_asks_once_but_does_not_save_before_consent(world):
     world.conn.execute(
         "INSERT INTO messages(id,conversation_id,sequence_number,role,content,created_at)"
         "VALUES(?,?,?,?,?,?)",
-        ("eligible", CONV, MAX_APPROVED_MEMORIES, "user", "저는 간단한 답변을 선호해요", NOW),
+        ("eligible", CONV, MIN_USER_TURNS_FOR_SUGGESTION, "user", "저는 간단한 답변을 선호해요", NOW),
     )
     response = call(world, path="?view=suggestion&conversation_id=" + CONV)
     assert response.status_code == 200, response.text
