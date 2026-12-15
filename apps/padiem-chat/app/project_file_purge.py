@@ -2,9 +2,11 @@
 
 Deleting a project file marks its row for 30 days, following the conversation
 retention in `app.conversation_purge`. This pass removes one bounded batch of
-expired rows, then removes only the stored originals of binary/image rows.
-The row statements carry the same marker predicate, so a file restored after
-the read is not deleted. Object-key deletion failures do not restore a row.
+expired rows and, for binary/image rows, their stored originals. The
+original is deleted first: a failed object delete (other than an
+already-absent answer) is counted in `failed_keys`, the row stays, and the
+next round retries it. The row statements carry the same marker predicate,
+so a file restored after the read is not deleted.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS, retention_days_from_env
-from .project_files import project_file_trash_expired
+from .project_files import original_object_missing, project_file_trash_expired
 
 _ORIGINAL_MEDIA = frozenset({
     "extracted/pdf", "extracted/docx", "extracted/hwpx",
@@ -67,7 +69,7 @@ async def purge_expired_project_files(
         raise ValueError("retention_days must not be negative")
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
-    result = {"project_files": 0, "r2_keys": 0}
+    result = {"project_files": 0, "r2_keys": 0, "failed_keys": 0}
     current = now or datetime.now(timezone.utc)
     if not await _has_marker_column(binding):
         return result
@@ -86,6 +88,20 @@ async def purge_expired_project_files(
             if str(row.get("media_type") or "") in _ORIGINAL_MEDIA:
                 result["r2_keys"] += 1
             continue
+        needs_original = (
+            delete_object_keys is not None
+            and str(row.get("media_type") or "") in _ORIGINAL_MEDIA
+        )
+        if needs_original:
+            key = "projects/%s/%s/originals/%s" % (
+                row.get("user_id"), row.get("project_id"), row.get("id"))
+            try:
+                await delete_object_keys([key])
+            except Exception as exc:
+                if not original_object_missing(exc):
+                    # The row stays queued for the next round.
+                    result["failed_keys"] += 1
+                    continue
         outcome = await binding.prepare(
             "DELETE FROM project_files WHERE id=? AND user_id=? AND project_id=? "
             "AND deleted_at IS NOT NULL AND deleted_at < ?"
@@ -93,13 +109,7 @@ async def purge_expired_project_files(
         if _changes(outcome) < 1:
             continue
         result["project_files"] += 1
-        if (
-            delete_object_keys is not None
-            and str(row.get("media_type") or "") in _ORIGINAL_MEDIA
-        ):
-            key = "projects/%s/%s/originals/%s" % (
-                row.get("user_id"), row.get("project_id"), row.get("id"))
-            await delete_object_keys([key])
+        if needs_original:
             result["r2_keys"] += 1
     return result
 

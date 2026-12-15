@@ -30,6 +30,7 @@ from .project_files import (
     ProjectFileLimitError,
     ProjectFileStore,
     UTIL_DOC_KINDS,
+    original_object_missing,
     project_file_trash_expired,
     _extracted_media_type,
     decode_owner_file_cursor,
@@ -190,6 +191,17 @@ _ORIGINAL_MEDIA = frozenset({
 
 def _trash_conflict(code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=409)
+
+
+def _original_delete_failed() -> JSONResponse:
+    return JSONResponse(
+        {"error": {
+            "code": "project_file_original_delete_failed",
+            "message": "삭제하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+            "retryable": True,
+        }},
+        status_code=502,
+    )
 
 
 async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | None:
@@ -598,18 +610,25 @@ async def project_file_permanent_delete(request: Request) -> Response:
         record = await _trashed_record(store, uid, pid, fid)
         if record is None:
             return _not_found()
-        purge = getattr(store, "purge_file", None)
-        deleted = await purge(uid, pid, fid) if callable(purge) else await store.delete_file(uid, pid, fid)
-        if not deleted:
-            return _not_found()
+        # The original goes first: if its delete fails (other than an
+        # already-absent answer), the trash row stays so the user can press
+        # permanent delete again and retry. Only a deleted original lets
+        # the row follow.
         if record.media_type in _ORIGINAL_MEDIA:
             workspace_store = getattr(request.app.state, "workspace_document_store", None)
             bucket = getattr(workspace_store, "r2_bucket", None)
             if bucket is not None:
-                try:
-                    await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
-                except Exception:
-                    pass
+                exists = await _original_exists(bucket, uid, pid, fid)
+                if exists is not False:
+                    try:
+                        await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
+                    except Exception as exc:
+                        if not original_object_missing(exc):
+                            return _original_delete_failed()
+        purge = getattr(store, "purge_file", None)
+        deleted = await purge(uid, pid, fid) if callable(purge) else await store.delete_file(uid, pid, fid)
+        if not deleted:
+            return _not_found()
         return Response(status_code=204)
     except Exception:
         return _unavailable()

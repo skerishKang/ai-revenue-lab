@@ -42,6 +42,17 @@ class Bucket:
         self.objects.pop(key, None)
 
 
+class FailingBucket(Bucket):
+    def __init__(self, error=None):
+        super().__init__()
+        self.error = error
+
+    async def delete(self, key):
+        if self.error is not None:
+            raise self.error
+        self.objects.pop(key, None)
+
+
 class History:
     def __init__(self):
         self.deleted_projects = []
@@ -171,7 +182,7 @@ async def test_expired_purge_removes_rows_and_only_binary_original_keys(store, d
 
     counts = await purge_expired_project_files(
         SqliteD1(db), delete_object_keys=delete_keys)
-    assert counts == {"project_files": 2, "r2_keys": 1}
+    assert counts == {"project_files": 2, "r2_keys": 1, "failed_keys": 0}
     assert deleted_keys == [f"projects/{OWNER}/{PROJECT}/originals/{image.id}"]
     assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", recent.id) == 1
 
@@ -258,3 +269,76 @@ async def test_project_delete_is_blocked_by_a_trashed_file(store):
     assert refused.status_code == 409
     assert _json(refused)["error"]["code"] == "project_has_files"
     assert history.deleted_projects == []
+
+
+async def test_permanent_delete_keeps_row_when_original_delete_fails(store, db):
+    bucket = FailingBucket(RuntimeError("storage is down"))
+    record = await store.create_file(OWNER, PROJECT, "보고서.pdf", "extracted/pdf", "추출 본문")
+    key = f"projects/{OWNER}/{PROJECT}/originals/{record.id}"
+    bucket.objects[key] = b"original"
+    assert await store.trash_file(OWNER, PROJECT, record.id) is True
+
+    refused = await project_file_routes.project_file_permanent_delete(
+        _request(store, bucket, method="DELETE", file_id=record.id))
+    assert refused.status_code == 502
+    error = _json(refused)["error"]
+    assert error["code"] == "project_file_original_delete_failed"
+    assert error["retryable"] is True
+    kept = await store.get_trashed_file(OWNER, PROJECT, record.id)
+    assert kept is not None and kept.deleted_at
+    assert key in bucket.objects
+
+    bucket.error = None
+    retried = await project_file_routes.project_file_permanent_delete(
+        _request(store, bucket, method="DELETE", file_id=record.id))
+    assert retried.status_code == 204
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", record.id) == 0
+    assert key not in bucket.objects
+
+
+async def test_permanent_delete_succeeds_when_original_already_absent(store, db):
+    missing = FailingBucket(Exception("NoSuchKey: The specified key does not exist."))
+    record = await store.create_file(OWNER, PROJECT, "보고서.pdf", "extracted/pdf", "추출 본문")
+    key = f"projects/{OWNER}/{PROJECT}/originals/{record.id}"
+    missing.objects[key] = b"original"
+    assert await store.trash_file(OWNER, PROJECT, record.id) is True
+
+    purged = await project_file_routes.project_file_permanent_delete(
+        _request(store, missing, method="DELETE", file_id=record.id))
+    assert purged.status_code == 204
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", record.id) == 0
+
+    empty = FailingBucket(RuntimeError("storage is down"))
+    second = await store.create_file(OWNER, PROJECT, "사진.png", "image/png", "")
+    assert await store.trash_file(OWNER, PROJECT, second.id) is True
+    purged_second = await project_file_routes.project_file_permanent_delete(
+        _request(store, empty, method="DELETE", file_id=second.id))
+    assert purged_second.status_code == 204
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", second.id) == 0
+
+
+async def test_expired_purge_records_original_failure_and_retries_next_round(store, db):
+    image = await store.create_file(OWNER, PROJECT, "사진.png", "image/png", "")
+    assert await store.trash_file(OWNER, PROJECT, image.id) is True
+    expired = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    db.execute("UPDATE project_files SET deleted_at=? WHERE id=?", (expired, image.id))
+    key = f"projects/{OWNER}/{PROJECT}/originals/{image.id}"
+
+    async def failing_keys(keys):
+        raise RuntimeError("storage is down")
+
+    first = await purge_expired_project_files(
+        SqliteD1(db), delete_object_keys=failing_keys)
+    assert first == {"project_files": 0, "r2_keys": 0, "failed_keys": 1}
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", image.id) == 1
+
+    deleted_keys = []
+
+    async def delete_keys(keys):
+        deleted_keys.extend(keys)
+
+    second = await purge_expired_project_files(
+        SqliteD1(db), delete_object_keys=delete_keys)
+    assert second == {"project_files": 1, "r2_keys": 1, "failed_keys": 0}
+    assert deleted_keys == [key]
+    assert _scalar(db, "SELECT COUNT(*) FROM project_files WHERE id=?", image.id) == 0
