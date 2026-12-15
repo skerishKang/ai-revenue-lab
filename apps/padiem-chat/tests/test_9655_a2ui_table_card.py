@@ -295,7 +295,7 @@ def test_guide_includes_the_table_card_in_the_same_shape_rule():
     assert '"component": "Table"' in MAIL_CARD_GUIDE
     assert "Table 카드 블록을 하나만 내세요" in MAIL_CARD_GUIDE
     blocks = MAIL_CARD_GUIDE.split("```a2ui\n")[1:]
-    assert len(blocks) == 3
+    assert len(blocks) == 4
 
 
 def test_guide_table_example_parses_and_draws():
