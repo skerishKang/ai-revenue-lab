@@ -205,6 +205,7 @@ def setup_database() -> sqlite3.Connection:
         "075_project_files_country.sql", "077_project_files_text_byte_bound.sql",
         "078_project_files_doc_kind.sql", "083_project_files_hwpx.sql",
         "171_project_files_trash.sql",
+    "172_project_files_purging_at.sql",
     ):
         db.executescript(sheets.migration(name))
     for owner, subject in ((OWNER, "subject-owner-7782"), (FOREIGN, "subject-foreign-7782")):

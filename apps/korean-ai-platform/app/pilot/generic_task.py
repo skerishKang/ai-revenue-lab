@@ -1,11 +1,10 @@
-"""#9938 stage 1: the generic one-shot task window contract and service.
+"""#9938: the generic task window contract and service.
 
 B14 is the model router only: this window carries a caller-owned system
 instruction, messages and an optional output schema to the registry's free
 roster in order, validates the answer shape when a schema is present, and
 records content-free operational metadata. Product instructions and
-judgements stay with the calling product; no streaming and no tool
-declarations in this stage.
+judgements and tool execution stay with the calling product.
 """
 from __future__ import annotations
 
@@ -19,6 +18,7 @@ from typing import Any, Protocol
 from .lovetree_assistant import _PRIVATE_KEY_PARTS, _key_part
 from .reasoning_policy import REASONING_LEVELS
 from .scout_draft import SCOUT_ATTEMPT_SECONDS, SCOUT_FIRST_BYTE_SECONDS
+from .tool_channel import InvalidToolDeclaration, MAX_TOOL_ARGUMENT_CHARS, validate_tools
 from .user_tier import USER_TIER_FIELD, USER_TIER_FREE, normalize_user_tier
 
 GENERIC_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
@@ -33,7 +33,8 @@ _USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
 _MESSAGE_ROLES = frozenset({"system", "user", "assistant"})
 _REQUEST_FIELDS = frozenset({"system", "messages", "user_hash"})
 _REQUEST_OPTIONAL_FIELDS = frozenset({
-    "response_schema", "reasoning_effort", USER_TIER_FIELD, "first_content_ms"})
+    "response_schema", "reasoning_effort", USER_TIER_FIELD, "first_content_ms",
+    "stream", "tools"})
 _SCHEMA_VALUE_KEYS = frozenset({
     "type", "properties", "required", "additionalProperties", "minimum", "maximum",
     "minLength", "maxLength", "pattern", "enum", "items", "minItems", "maxItems",
@@ -118,7 +119,7 @@ def _private_field_details(value: Any) -> list[tuple[str, str]]:
     return details
 
 
-def _schema_is_bounded(schema: Any) -> bool:
+def _schema_is_bounded(schema: Any, *, tool: bool = False) -> bool:
     """True when ``schema`` stays inside the bounded subset the checker honours."""
     stack: list[Any] = [schema]
     while stack:
@@ -153,7 +154,9 @@ def _schema_is_bounded(schema: Any) -> bool:
                 return False
         pattern = node.get("pattern")
         if pattern is not None:
-            if not isinstance(pattern, str):
+            # Tool arguments are upstream-controlled; do not run caller regexes
+            # against them on the event loop. Existing output schemas keep their contract.
+            if tool or not isinstance(pattern, str):
                 return False
             try:
                 re.compile(pattern)
@@ -184,7 +187,18 @@ def _schema_type_matches(expected: str, value: Any) -> bool:
     return False
 
 
-def _check_bounded_value(schema: Any, value: Any) -> None:
+def _json_value_key(value: Any) -> Any:
+    """Hashable JSON equality: booleans are not numbers; 1 and 1.0 are equal."""
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _json_value_key(item)) for key, item in value.items()))
+    if isinstance(value, list):
+        return (list, tuple(_json_value_key(item) for item in value))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (float, value)
+    return (type(value), value)
+
+
+def _check_bounded_value(schema: Any, value: Any, *, tool: bool = False) -> None:
     """Raise ValueError unless ``value`` fits the bounded schema subset."""
     if not isinstance(schema, dict):
         raise ValueError("schema must be an object")
@@ -195,13 +209,19 @@ def _check_bounded_value(schema: Any, value: Any) -> None:
         raise ValueError("wrong type")
     if "enum" in schema:
         enum = schema["enum"]
-        if not isinstance(enum, list) or value not in enum:
+        if not isinstance(enum, list):
+            raise ValueError("outside the allowed values")
+        if tool:
+            matches_enum = _json_value_key(value) in {_json_value_key(item) for item in enum}
+        else:
+            matches_enum = value in enum
+        if not matches_enum:
             raise ValueError("outside the allowed values")
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         if not isinstance(properties, dict):
             raise ValueError("properties must be an object")
-        required = schema.get("required", ())
+        required = schema.get("required", [] if tool else ())
         if not isinstance(required, list) or any(not isinstance(key, str) for key in required):
             raise ValueError("required must be names")
         for key in required:
@@ -212,7 +232,7 @@ def _check_bounded_value(schema: Any, value: Any) -> None:
                 raise ValueError("contains an unsupported property")
         for key, child in properties.items():
             if key in value:
-                _check_bounded_value(child, value[key])
+                _check_bounded_value(child, value[key], tool=tool)
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             raise ValueError("too short")
@@ -233,13 +253,14 @@ def _check_bounded_value(schema: Any, value: Any) -> None:
         if "maxItems" in schema and len(value) > schema["maxItems"]:
             raise ValueError("too many items")
         if schema.get("uniqueItems") is True:
-            encoded = [json.dumps(item, sort_keys=True) for item in value]
+            encoded = ([_json_value_key(item) for item in value] if tool else
+                       [json.dumps(item, sort_keys=True) for item in value])
             if len(encoded) != len(set(encoded)):
                 raise ValueError("duplicate items")
         item_schema = schema.get("items")
         if item_schema is not None:
             for item in value:
-                _check_bounded_value(item_schema, item)
+                _check_bounded_value(item_schema, item, tool=tool)
 
 
 def _arguments_match_schema(schema: Any, arguments: Any) -> bool:
@@ -250,8 +271,42 @@ def _arguments_match_schema(schema: Any, arguments: Any) -> bool:
     return True
 
 
+def _generic_tools(raw: Any) -> list[dict[str, Any]]:
+    tools = validate_tools(raw)
+    for original, normalized in zip(raw or (), tools, strict=True):
+        source = original["function"].get("parameters") or {}
+        function = normalized["function"]
+        # The wire normalizer keeps only the core declaration keys. Retain
+        # the caller's other supported constraints for output validation.
+        schema = {**source, **function["parameters"]}
+        if not _schema_is_bounded(schema, tool=True):
+            raise InvalidToolDeclaration("unsupported tool parameter schema")
+        function["parameters"] = schema
+    return tools
+
+
+def select_generic_tool(calls: list[Any], tools: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return a single schema-checked proposal, never a provider signature."""
+    if len(calls) != 1:
+        return None
+    call, = calls
+    if len(call.arguments) > MAX_TOOL_ARGUMENT_CHARS:
+        return None
+    for entry in tools:
+        function = entry["function"]
+        if function["name"] == call.name:
+            try:
+                arguments = json.loads(call.arguments)
+                json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                _check_bounded_value(function["parameters"], arguments, tool=True)
+            except (ValueError, TypeError, RecursionError):
+                return None
+            return {"name": call.name, "arguments": arguments}
+    return None
+
+
 def validate_generic_input(value: Any) -> dict[str, Any]:
-    """Validate the one-shot generic request; collect every field problem."""
+    """Validate a generic request; collect field problems without echoing values."""
     details: list[tuple[str, str]] = []
     if not isinstance(value, dict):
         raise GenericRequestError(
@@ -314,6 +369,15 @@ def validate_generic_input(value: Any) -> dict[str, Any]:
             details.append(("first_content_ms", "invalid_type"))
         elif not GENERIC_FIRST_CONTENT_MIN_MS <= first_content_ms <= GENERIC_FIRST_CONTENT_MAX_MS:
             details.append(("first_content_ms", "invalid_value"))
+    stream = value.get("stream", False)
+    if not isinstance(stream, bool):
+        details.append(("stream", "invalid_type"))
+    tools = []
+    if "tools" in value:
+        try:
+            tools = _generic_tools(value["tools"])
+        except (InvalidToolDeclaration, TypeError):
+            details.append(("tools", "invalid_value"))
 
     if details:
         raise GenericRequestError(
@@ -332,16 +396,26 @@ def validate_generic_input(value: Any) -> dict[str, Any]:
         normalized["reasoning_effort"] = reasoning_effort
     if first_content_ms is not None:
         normalized["first_content_ms"] = first_content_ms
+    if stream:
+        normalized["stream"] = True
+    if tools:
+        normalized["tools"] = tools
     return normalized
 
 
 class RankedGenericText(str):
     """Answer text carrying request-local rank evidence to the facade."""
 
-    def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]]):
+    tool_call: dict[str, Any] | None
+    tools_supported: bool
+
+    def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]],
+                tool_call: dict[str, Any] | None = None, tools_supported: bool = False):
         instance = super().__new__(cls, value)
         instance.rank = rank
         instance.attempts = [dict(row) for row in attempts]
+        instance.tool_call = tool_call
+        instance.tools_supported = tools_supported
         return instance
 
 
@@ -352,8 +426,13 @@ class GenericModel:
         self.last_rank: int | None = None
         self.last_attempts: list[dict[str, Any]] = []
 
-    async def generate(self, request: dict[str, Any]) -> dict[str, Any]:
+    async def generate(self, request: dict[str, Any], *, publish=None) -> dict[str, Any]:
         text = None
+        options = {}
+        if request.get("tools"):
+            options["tools"] = request["tools"]
+        if publish is not None:
+            options["publish"] = publish
         try:
             text = await self.complete(
                 system=request["system"],
@@ -363,6 +442,7 @@ class GenericModel:
                     if request.get("first_content_ms") is not None else None),
                 reasoning_effort=request.get("reasoning_effort"),
                 response_schema=request.get("response_schema"),
+                **options,
             )
         finally:
             if hasattr(text, "attempts"):
@@ -376,6 +456,8 @@ class GenericModel:
             "text": str(text),
             "_rank": self.last_rank,
             "_attempts": [dict(row) for row in self.last_attempts],
+            "tool_call": getattr(text, "tool_call", None),
+            "tools_supported": getattr(text, "tools_supported", False),
         }
 
 
@@ -395,12 +477,13 @@ class GenericService:
         self.clock = clock
         self.day_factory = day_factory
 
-    async def generate(self, incoming: Any, *, app_id: str) -> dict[str, Any]:
+    async def generate(self, incoming: Any, *, app_id: str, publish=None) -> dict[str, Any]:
         started = self.clock()
         request = validate_generic_input(incoming)
         status = "unavailable"
         rank: int | None = None
         text = ""
+        metadata = {}
         request_chars = len(request["system"]) + sum(
             len(turn["content"]) for turn in request["messages"])
         try:
@@ -415,7 +498,8 @@ class GenericService:
             status = "limited"
         elif allowed:
             try:
-                answer = await self.model.generate(request)
+                options = {"publish": publish} if publish is not None else {}
+                answer = await self.model.generate(request, **options)
             except GenericFormatFailure:
                 status = "format_failure"
             except GenericModelUnavailable:
@@ -428,6 +512,9 @@ class GenericService:
                 status = "ok"
                 text = answer["text"]
                 rank = answer.get("_rank")
+                if request.get("stream") or request.get("tools"):
+                    metadata = {"tool_call": answer.get("tool_call"),
+                                "tools_supported": answer.get("tools_supported", False)}
         elapsed_ms = max(0, int((self.clock() - started) * _MILLISECONDS_PER_SECOND))  # tier-limit-keep: 3 nonnegative duration
         result: dict[str, Any] = {
             "status": status,
@@ -436,6 +523,7 @@ class GenericService:
         }
         if status == "ok":
             result["text"] = text
+            result.update(metadata)
         try:
             attempt_id = await self.ledger.record(
                 app_id=app_id, status=status, rank=rank, elapsed_ms=elapsed_ms,

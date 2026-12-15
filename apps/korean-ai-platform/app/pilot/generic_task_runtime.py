@@ -27,6 +27,9 @@ from .generic_task import (
 )
 from .scout_draft import extract_first_json_object
 from .scout_draft_runtime import _error_fields, free_rank_stream_kwargs
+from . import tool_channel
+from .errors import PilotError
+from .generic_task import select_generic_tool
 
 logger = logging.getLogger("korean-ai-platform.pilot.generic-task")
 
@@ -125,7 +128,7 @@ class FormalFreeGenericTaskClient:
     async def complete(self, *, system: str, messages: list[dict[str, Any]],
                        first_content_seconds: float | None = None,
                        reasoning_effort: str | None = None,
-                       response_schema: Any = None) -> str:
+                       response_schema: Any = None, tools=None, publish=None) -> str:
         attempts: list[dict[str, Any]] = []
         self.last_rank = None
         self.last_attempts = []
@@ -139,21 +142,27 @@ class FormalFreeGenericTaskClient:
         deadline = time.perf_counter() + self.budget_seconds
         work = asyncio.create_task(self._complete_within(
             system, messages, first_byte, reasoning_effort, response_schema,
-            deadline, attempts))
+            deadline, attempts, tools or [], publish))
         try:
             done, _ = await asyncio.wait({work}, timeout=self.budget_seconds)
             if work not in done:
                 work.cancel()
                 work.add_done_callback(_consume_task_outcome)
                 raise GenericModelUnavailable()
+            if work.cancelled():
+                raise GenericModelUnavailable()
             return work.result()
+        except asyncio.CancelledError:
+            work.cancel()
+            work.add_done_callback(_consume_task_outcome)
+            raise
         finally:
             self.last_attempts = [dict(row) for row in attempts]
 
     async def _complete_within(self, system: str, messages: list[dict[str, Any]],
                                first_byte_seconds: float, reasoning_effort: str | None,
                                response_schema: Any, walk_deadline: float,
-                               attempts: list[dict[str, Any]]) -> str:
+                               attempts: list[dict[str, Any]], tools, publish) -> str:
         if self.caller is not None:
             call = self.caller
         else:
@@ -182,6 +191,14 @@ class FormalFreeGenericTaskClient:
         wire_messages = [{"role": "system", "content": system}] + list(messages)
         format_failures = 0
         other_failures = 0
+        published = False
+
+        async def send(event, payload):
+            nonlocal published
+            if publish is not None:
+                published = True
+                await publish(event, payload)
+
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
@@ -199,15 +216,31 @@ class FormalFreeGenericTaskClient:
             error_type: str | None = None
             error_code: str | None = None
             http_status: int | None = None
+            tool_call = None
+            wire_tools = None
             try:
+                if tools:
+                    try:
+                        tool_channel.require_stream_tool_wire(current["model_id"], provider_id)
+                    except PilotError:
+                        pass  # Unsupported ranks can still produce ordinary text.
+                    else:
+                        wire_tools = tools
                 text, first_token, meta = await self._stream_rank(
                     call, current, primary, wire_messages, attempt_started,
-                    walk_deadline, first_byte_seconds, depth)
+                    walk_deadline, first_byte_seconds, depth, rank, wire_tools,
+                    send if publish is not None and response_schema is None else None)
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
+                if wire_tools:
+                    tool_call = meta.get("tool_call")
                 if not text.strip():
-                    outcome = "empty"
-                    other_failures += 1
+                    if tool_call is None:
+                        outcome = "empty"
+                        other_failures += 1
+                    else:
+                        outcome = "success"
+                        text = ""
                 elif response_schema is None:
                     outcome = "success"
                 else:
@@ -218,7 +251,7 @@ class FormalFreeGenericTaskClient:
                             parsed = json.loads(candidate)
                         except (json.JSONDecodeError, TypeError):
                             parsed = None
-                    if parsed is not None and _arguments_match_schema(
+                    if candidate is not None and parsed is not None and _arguments_match_schema(
                             response_schema, parsed):
                         outcome = "success"
                         text = candidate
@@ -269,15 +302,24 @@ class FormalFreeGenericTaskClient:
                 reasoning_label,
             )
             if outcome == "success":
+                if publish is not None and not published:
+                    await send("first_content", {"rank": rank, "elapsed_ms": first_token})
+                    if text:
+                        await send("delta", {"delta": text})
                 self.last_rank = rank
-                return RankedGenericText(text, rank=rank, attempts=attempts)
+                return RankedGenericText(text, rank=rank, attempts=attempts,
+                                         tool_call=tool_call, tools_supported=wire_tools is not None)
+            if published:
+                # A later rank must not append a different answer to visible text.
+                break
         if format_failures and not other_failures:
             raise GenericFormatFailure()
         raise GenericModelUnavailable()
 
     async def _stream_rank(self, call, current, primary, messages,
                            attempt_started: float, walk_deadline: float,
-                           first_byte_seconds: float, conversation_depth: WireDepth):
+                           first_byte_seconds: float, conversation_depth: WireDepth, rank: int,
+                           tools=None, publish=None):
         """Collect one rank's streamed text with a first-content bound."""
         provider_id = current.get("platform_provider_id") or primary.platform_provider_id
         stream = call(**free_rank_stream_kwargs(
@@ -289,8 +331,11 @@ class FormalFreeGenericTaskClient:
             max_tokens=GENERIC_MAX_OUTPUT_TOKENS,
             transport=self.transport,
             conversation_depth=conversation_depth,
+            tools=tools,
         ))
         parts: list[str] = []
+        tool_calls: list[Any] = []
+        text_published = False
         first_token_at: int | None = None
         saw_done = False
         finish_reason: Any = None
@@ -321,9 +366,21 @@ class FormalFreeGenericTaskClient:
                     completion_tokens = event_tokens
                 delta = getattr(event, "delta_content", None)
                 if isinstance(delta, str) and delta:
-                    if first_token_at is None:
+                    if first_token_at is None and (publish is None or delta.strip()):
                         first_token_at = int((time.perf_counter() - attempt_started) * 1000)
                     parts.append(delta)
+                    if publish is not None:
+                        if text_published:
+                            await publish("delta", {"delta": delta})
+                        elif delta.strip():
+                            await publish("first_content", {"rank": rank, "elapsed_ms": first_token_at})
+                            await publish("delta", {"delta": "".join(parts)})
+                            text_published = True
+                emitted_call = getattr(event, "tool_call", None)
+                if tools and emitted_call is not None:
+                    tool_calls.append(emitted_call)
+                    if first_token_at is None and select_generic_tool(tool_calls, tools) is not None:
+                        first_token_at = int((time.perf_counter() - attempt_started) * 1000)
                 if getattr(event, "done", False):
                     saw_done = True
                     break
@@ -350,6 +407,7 @@ class FormalFreeGenericTaskClient:
         return "".join(parts).strip(), first_token_at, {
             "finish_reason": finish_reason,
             "completion_tokens": completion_tokens,
+            "tool_call": select_generic_tool(tool_calls, tools or []),
         }
 
 

@@ -70,7 +70,8 @@ from .user_session_helper import (
 from .helper_job_cleanup import schedule_helper_job_cleanup
 from .user_command_admission import production_admission
 from .user_command_attachment import CommandAttachments
-from .user_session_manager import SessionManager, _job_for
+from .helper_child_process import ChildJobError, launch_helper_child
+from .user_session_manager import SessionManager
 from .user_helper_peer import (
     PEER_IDENTITY_UNAVAILABLE,
     PEER_REASON_CODES,
@@ -775,7 +776,7 @@ def _peer_closed(connection: Connection) -> bool:
         return True
 
 
-def _kill_process_tree(process: subprocess.Popen) -> None:
+def _kill_process_tree(process: subprocess.Popen, job=None) -> None:
     """End the command and its children — by job, else by the spawn handle.
 
     The job ends every process the child started, however PIDs were reused in
@@ -784,10 +785,9 @@ def _kill_process_tree(process: subprocess.Popen) -> None:
     There is deliberately no ``taskkill /T`` here: it picks children by parent
     PID value, and a reused PID makes that somebody else's process tree.
     """
-    job = getattr(process, "_padiem_job", None)
     if job is not None:
         try:
-            if job.terminate():
+            if job.terminate_tree():
                 return
         except Exception:
             pass
@@ -818,21 +818,21 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
                 on_finished("cancelled", None)
             writer.send({"request_id": request_id, "status": "cancelled", "exit_code": None})
             return "refused"
-        process = subprocess.Popen(  # noqa: S603 - argv is built from validated parts
+        process, job = launch_helper_child(
             argv, cwd=working_directory(request.cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             bufsize=0,
         )
     except UserHelperError as refused:
         writer.send(error_reply(request_id, refused.code, detail=refused.detail).to_frame())
         return "refused"
-    except OSError as missing:
+    except ChildJobError:
+        writer.send(error_reply(request_id, USER_HELPER_REFUSED,
+                                detail="the executable could not start inside its Windows job").to_frame())
+        return "refused"
+    except OSError:
         writer.send(error_reply(request_id, USER_HELPER_REFUSED,
                                 detail="the executable is not on this PC").to_frame())
         return "refused"
-    # The child goes into its own kill-on-close job the moment it exists, so a
-    # cancelled command ends its whole tree; without a job the spawn handle
-    # still ends the child itself (see :func:`_kill_process_tree`).
-    process._padiem_job = _job_for(getattr(process, "_handle", None))
 
     events: queue.Queue = queue.Queue()
 
@@ -867,7 +867,7 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
                 # An explicit stop controls a reattachable job. A legacy job
                 # uses a failed heartbeat write as its disconnect signal.
                 cancelled = True
-                _kill_process_tree(process)
+                _kill_process_tree(process, job)
             try:
                 name, chunk = events.get(timeout=0.2)
             except queue.Empty:
@@ -893,8 +893,7 @@ def _serve_streaming(connection: Connection | None, request, *, attachment=None,
             stop.set()
             pulses.join(timeout=1)
         if process.poll() is None:
-            _kill_process_tree(process)
-        job = getattr(process, "_padiem_job", None)
+            _kill_process_tree(process, job)
         if job is not None:
             # Kill-on-close: closing the last job handle ends anything the
             # child left behind, and the child is gone by now.

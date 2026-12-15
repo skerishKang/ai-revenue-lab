@@ -101,6 +101,7 @@ def setup_database() -> sqlite3.Connection:
     for name in (
         "001_auth_history.sql", "002_projects.sql", "003_project_files.sql",
         "171_project_files_trash.sql",
+        "172_project_files_purging_at.sql",
     ):
         db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
     for owner, subject in (
