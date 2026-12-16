@@ -18,6 +18,7 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _support import pc_read_dispatch as fixtures
+from _support.pc_recovery_pairing import active_owner_pairing
 from app import claw_pc_browser_routes as browser
 from app import oracle_mesh_read_return_routes as mesh
 from app.auth import SESSION_COOKIE, create_session_token
@@ -167,6 +168,7 @@ def test_composed_mesh_device_uses_shared_identity_grammar(lane):
     source = mesh.build_oracle_mesh_return_source(mapping, fixtures.CHANNEL_SECRET, mesh.EXECUTION_MODE_MESH)
     assert source is not None
     client.app.state.oracle_mesh_return_source = source
+    client.app.state.pc_device_pairing_store = active_owner_pairing(fixtures.OWNER, device)
     response = signed(client, dispatch(device_id=device))
     assert response.status_code == 200, response.text
     assert response.json()["dispatch"]["device_id"] == device
@@ -379,10 +381,12 @@ def test_app_factory_mounts_browser_with_existing_owner_mesh_composition(lane, m
     monkeypatch.setattr(connector_owner_runtime_mount, "reviewed_owner_enrollment_routes", lambda _: ())
     app = create_app(settings=state.settings, history_store=state.history_store,
                      control_plane_identity_authority=state.control_plane_identity_authority,
+                     identity_shadow_store=state.identity_shadow_store,
                      oracle_mesh_return_source=state.oracle_mesh_return_source,
                      connector_owner_enrollment=SimpleNamespace(identity=state.control_plane_identity_authority,
                                                                 host=None, csrf=None),
                      claw_engine_desktop_secret=fixtures.SECRET)
+    app.state.pc_device_pairing_store = state.pc_device_pairing_store
     with TestClient(app) as client:
         response = signed(client, dispatch())
         assert response.status_code == 200, response.text
