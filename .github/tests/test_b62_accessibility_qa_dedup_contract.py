@@ -14,7 +14,7 @@ class B62AccessibilityTestDelegation(unittest.TestCase):
         self.assertIn("run: uv run --locked python -m pytest -q",chat)
         self.assertIn("name: B62 Padiem Chat CI",chat)
         self.assertIn("  pull_request:",chat)
-        self.assertIn('      - "apps/padiem-chat/**"',chat)
+        self.assertIn('    "apps/padiem-chat/**",',(FOLDER.parent/"scripts"/"b62_chat_pr_paths.py").read_text(encoding="utf-8"))
         self.assertIn("apps/padiem-chat/**",(FOLDER.parent/"ci"/"b62_browser_qa_paths.json").read_text(encoding="utf-8"))
         self.assertNotIn("Run B62 regression suite",qa)
         self.assertNotIn("run: uv run pytest -q",qa)

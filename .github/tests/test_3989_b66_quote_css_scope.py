@@ -109,7 +109,7 @@ class B66QuoteCSSScopeContract(unittest.TestCase):
     def test_existing_nonbrowser_chat_and_static_security_gates_still_cover_css(self):
         workflow = CHAT_CI.read_text(encoding="utf-8")
         audit = STATIC_AUDITS.read_text(encoding="utf-8")
-        self.assertIn('      - "apps/padiem-chat/**"', workflow)
+        self.assertIn('    "apps/padiem-chat/**",', (ROOT / ".github/scripts/b62_chat_pr_paths.py").read_text(encoding="utf-8"))
         self.assertIn("  pull_request:", workflow)
         self.assertIn("  push:", workflow)
         self.assertIn('      - \'apps/padiem-chat/static/**\'', audit)

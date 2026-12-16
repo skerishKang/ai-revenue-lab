@@ -16,63 +16,10 @@ on:
     # Draft feedback stays with DEV_FAST_GATE and local tests. main push,
     # schedule and workflow_dispatch are unchanged.
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "apps/padiem-chat/**"
-      - "apps/korean-ai-platform/**"
-      - "packages/padiem-ai-core/**"
-      # #7346: Chat tests read these sibling-bundle sources directly, so a
-      # change there must run the Chat suite even though no Chat file moves.
-      - "apps/claw-connect/claw_connect/menu_model.py"
-      - "apps/claw-connect/claw_connect/runtime.py"
-      - "apps/padiem-voice-stt/voice_stt_contract.py"
-      - "packages/padiem-auth-verify/verify.py"
-      - "packages/padiem-auth-verify/tests/vectors.json"
-      - "packages/padiem-control-plane/identity_authority_durable.py"
-      # #7542: the account-read relay tests consume these authority adapters.
-      - "packages/padiem-control-plane/identity_authority_worker.py"
-      - "packages/padiem-control-plane/canonical_connector_account_rpc.py"
-      - "packages/padiem-control-plane/com2_identity_rpc_ingress.py"
-      - "packages/padiem-control-plane/com2_identity_do_proxy.py"
-      - "packages/padiem-control-plane/internal_rpc_ingress.py"
-      - "packages/padiem-control-plane/google_oauth_durable_store.py"
-      - "packages/padiem-control-plane/google_oauth_ingress_runtime.py"
-      - "packages/padiem-conversation-ui/answer-copy.js"
-      - "packages/padiem-conversation-ui/scroll-follow.js"
-      - "packages/padiem-conversation-ui/composer-core.js"
-      # Chat resolves every Plus/Pro/Max request through the shared product-tier
-      # declaration, so a declaration change has to run this suite even when no
-      # Chat file moves.
-      - "packages/padiem-control-plane/padiem_control_plane/product_tier_routes.py"
-      - "tools/identity_rpc_journal_summary.py"
-      - "reference/business-62-padiem-chat-v1/**"
-      - ".github/scripts/b62_cloudflare_*.py"
-      - ".github/scripts/b14_model_registration_ci_plan.py"
-      - ".github/scripts/b62_ci_impact_scope_3989.py"
-      - ".github/tests/test_b62_ci_impact_scope_3989.py"
-      - ".github/scripts/b62_run_tests_only_modules.py"
-      - ".github/tests/test_b62_run_tests_only_modules.py"
-      # #5341: the shared Core import-scope proof and its contract test
-      # decide which Core changes need the complete B62 regression.
-      - ".github/scripts/ci_core_import_scope.py"
-      - ".github/tests/test_5341_core_import_scope.py"
-      # CI implementation itself: probe runner/test changes require real B62 checks.
-      - ".github/scripts/b62_worker_probe_*.sh"
-      - ".github/scripts/b62_worker_probe_shared_assertions.py"
-      - ".github/tests/test_3989_b62_worker_probe_parallel.py"
-      - ".github/tests/test_3989_b62_worker_shared_runtime.py"
-      - ".github/tests/test_3989_b62_parallel_runtime_jobs.py"
-      - ".github/workflows/b62-padiem-chat-ci.yml"
-      - ".github/workflows/b62-cloudflare-worker-deploy.yml"
-      # #6209 부수 피해: chat 테스트가 게이트 워크플로 본문을 직접 읽는다.
-      # 게이트를 바꾼 PR에서 이 스위트가 돌지 않아 main이 빨개진 채 머지됐다.
-      # chat 테스트가 실제로 읽는 워크플로만 정확히 넣는다(전체 glob 금지).
-      - ".github/workflows/b62-claw-production-smoke-gate.yml"
-      - ".github/workflows/b62-production-code-deploy-gate.yml"
-      - ".github/workflows/b62-browser-qa-unified.yml"
-  # CTO 2026-11-02: the complete Chat/Core regression moved off every PR and
-  # every main push. It runs once a night on main (03:00 KST = 18:00 UTC) and
-  # on explicit dispatch; PRs keep only the classifier, the static/unit lanes
-  # and the path-selected QA. The grade smoke rides the same nightly run.
+    # Chat merge gate: the workflow runs on every ready PR so the gate always
+    # reports. The former path filter lives in .github/scripts/b62_chat_pr_paths.py;
+    # a PR that touches none of those paths gets scope=unrelated and every Chat
+    # lane below stays skipped, exactly as the filter skipped them before.
   merge_group:
     types: [checks_requested]
   schedule:
@@ -175,8 +122,8 @@ jobs:
               {"check_id": "b62-core-parser-focused", "selected": ${{ toJSON(github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && (steps.classify-b62.outputs.scope == 'core_focused_only' || steps.classify-b62.outputs.core_tests != '')) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-b14-attempt-focused", "selected": ${{ toJSON(github.event_name != 'push' && steps.classify-b62.outputs.scope == 'b14_attempt_only') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-full-suite", "selected": ${{ toJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.classify.outcome == 'success' && steps.classify-b62.outcome == 'success')) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
-              {"check_id": "b62-worker-suite", "selected": ${{ toJSON((github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && steps.classify-b62.outputs.scope != 'static_only' && steps.classify-b62.outputs['scope'] != 'b14_tests_only' && steps.classify-b62.outputs.scope != 'ui_mixed' && steps.classify-b62.outputs.scope != 'core_focused_only' && steps.classify-b62.outputs.scope != 'b14_attempt_only' && steps.classify-b62.outputs.scope != 'css_token_only') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
-              {"check_id": "b14-multimodal-test", "selected": ${{ toJSON((github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && steps.classify-b62.outputs.scope != 'static_only' && steps.classify-b62.outputs.scope != 'ui_mixed' && steps.classify-b62.outputs.scope != 'core_focused_only' && steps.classify-b62.outputs.scope != 'b14_attempt_only' && steps.classify-b62.outputs.scope != 'css_token_only') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
+              {"check_id": "b62-worker-suite", "selected": ${{ toJSON((github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && steps.classify-b62.outputs.scope != 'static_only' && steps.classify-b62.outputs['scope'] != 'b14_tests_only' && steps.classify-b62.outputs.scope != 'ui_mixed' && steps.classify-b62.outputs.scope != 'core_focused_only' && steps.classify-b62.outputs.scope != 'b14_attempt_only' && steps.classify-b62.outputs.scope != 'css_token_only' && steps.classify-b62.outputs.scope != 'unrelated') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
+              {"check_id": "b14-multimodal-test", "selected": ${{ toJSON((github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && steps.classify-b62.outputs.scope != 'static_only' && steps.classify-b62.outputs.scope != 'ui_mixed' && steps.classify-b62.outputs.scope != 'core_focused_only' && steps.classify-b62.outputs.scope != 'b14_attempt_only' && steps.classify-b62.outputs.scope != 'css_token_only' && steps.classify-b62.outputs.scope != 'unrelated') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "engine-full-regression", "selected": ${{ toJSON(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b14-full-regression", "selected": ${{ toJSON(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "grade-live-smoke", "selected": ${{ toJSON(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}, "expected_instances": ["0", "1", "2", "3"]}
@@ -702,6 +649,16 @@ jobs:
           set -euo pipefail
           test "$PLAN_RESULT" = success
           test "$DATE_GOLDEN_RESULT" = success
+          # Chat merge gate: a PR that touches no Chat path (proved by the
+          # classifier from a complete file list) must leave every Chat lane
+          # skipped; any lane that ran or failed here is a classifier bug.
+          if [ "$SCOPE" = unrelated ]; then
+            for result in "$CONTRACT_RESULT" "$MIXED_RESULT" "$TESTS_RESULT" "$SOURCE_READ_RESULT" "$CHAT_RESULT" "$PARSER_RESULT" "$ATTEMPT_RESULT" "$FULL_RESULT" "$WORKER_RESULT" "$MM_RESULT" "$UI_RESULT" "$QUICK_RESULT"; do
+              test "$result" = skipped
+            done
+            echo 'B62_CI_MODE=UNRELATED'
+            exit 0
+          fi
           if [ "${MAIN_PUSH:-false}" = true ]; then
             for result in "$CONTRACT_RESULT" "$MIXED_RESULT" "$TESTS_RESULT" "$SOURCE_READ_RESULT" "$CHAT_RESULT" "$PARSER_RESULT" "$ATTEMPT_RESULT" "$FULL_RESULT" "$WORKER_RESULT" "$MM_RESULT"; do
               test "$result" = skipped
@@ -1021,7 +978,7 @@ jobs:
     needs: registry-ci-plan
     # The != chain below passes on empty outputs, so this job states the draft
     # skip itself instead of inheriting it from registry-ci-plan.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' && needs.registry-ci-plan.outputs.scope != 'unrelated' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
@@ -1086,7 +1043,7 @@ jobs:
     needs: registry-ci-plan
     # Only the proven static-only B62 surface can omit the source-invariant B14 pilot runner.
     # All Python, shared-Core, B14, registry-mixed and uncertain changes keep B14 coverage.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' && needs.registry-ci-plan.outputs.scope != 'unrelated' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     defaults:
