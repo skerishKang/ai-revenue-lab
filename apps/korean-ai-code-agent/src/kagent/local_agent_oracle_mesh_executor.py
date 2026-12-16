@@ -95,6 +95,14 @@ RESULT_PATH = "/api/claw/connector/mesh-reads/result"
 #: The owner's stop, read back while a command is already running. One dispatch id
 #: in, one boolean out; nothing is claimed and nothing is written.
 CANCEL_PATH = "/api/claw/connector/mesh-reads/cancel"
+
+
+class CancelQueryUnavailable(RuntimeError):
+    """The stop query gave no confirmed answer (error, timeout, unreadable body).
+
+    #105: this is never the same as "not cancelled". A lane whose send decision
+    depends on the answer (the PC browser command) refuses to send on it.
+    """
 #: #5997: a live claim is renewed while the command still runs. The server's lease is
 #: one minute, so a third of it keeps a healthy executor always ahead of expiry while a
 #: dead one stops renewing and is re-delivered by the same lease as before. Nothing
@@ -1763,25 +1771,31 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     def _cancel_probe(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
         """Ask the server, once per idle read slice, whether the owner stopped this.
 
-        The answer that ends a real command must come from the server's own record
-        of the owner's press, so every other case - no dispatch id, a refused
-        channel, a non-200, a body that is not that shape - is "no". Choosing "no"
-        on a transport problem is deliberate: an unreadable answer is not an owner's
-        stop, and the cost of the other reading is a PC operation that was never
-        asked to end.
+        #105: the answer is three-valued. True = the owner stopped it; False =
+        the server's own record confirmed it is not cancelled; anything else
+        (no dispatch id, a refused channel, a non-200, a timeout, a body that is
+        not that shape) raises ``CancelQueryUnavailable``. A reader that fails
+        is not an owner's stop - an ordinary running command is still left
+        alone because the command port reads any raise as "no stop" - and it is
+        also not permission to send, which the browser send decision reads from
+        the same raise.
         """
         dispatch_id = str(getattr(dispatch, "dispatch_id", "") or "")
         if not dispatch_id:
-            return lambda: False
+            def unanswered() -> bool:
+                raise CancelQueryUnavailable("no dispatch id to ask about")
+            return unanswered
 
         def probe() -> bool:
             try:
                 status, body = self._post(CANCEL_PATH, {"dispatch_id": dispatch_id})
-            except Exception:
-                return False
+            except Exception as exc:
+                raise CancelQueryUnavailable("the cancel query failed") from exc
             if status != 200 or not isinstance(body, dict):
-                return False
-            return body.get("cancelled") is True
+                raise CancelQueryUnavailable("the cancel query was not answered")
+            if body.get("ok") is not True or not isinstance(body.get("cancelled"), bool):
+                raise CancelQueryUnavailable("the cancel answer is not a decision")
+            return body["cancelled"]
 
         return probe
 

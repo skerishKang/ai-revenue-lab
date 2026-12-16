@@ -30,7 +30,8 @@ from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.web_runtime import normalize_public_url
 from padiem_ai_core.powershell_literal import ps_literal
 
-from .claw_pc_parser_exe import PARSER_MAX_HEADER_BYTES
+from .claw_pc_browser_bundle_trust import browser_bundle_trust_ps
+from .claw_pc_browser_helper import browser_helper_process_ps
 
 #: The closed op set of this lane. These four words never appear in the file
 #: lane's op set, so a claim that admits one lane cannot address the other.
@@ -190,52 +191,26 @@ def pc_browser_command(op: str, *, page_url: str | None = None,
     no_python = json.dumps({"ok": "false", "code": "browser_runtime_missing"})
     missing = json.dumps({"ok": "false", "code": "browser_child_missing"})
     no_answer = json.dumps({"ok": "false", "code": "browser_child_no_answer"})
-    # #105: a paired PC may have no importable kagent in its console account,
-    # so the verified helper bundle answers first. The checks mirror the
-    # document parser's trust fragment (same fixed ProgramData root, manifest
-    # and status digests, no reparse point); the ambient module path below is
-    # only the fallback for PCs that were never bundle-installed.
-    bundle = (
-        "$installDir=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Padiem';"
-        "$manifestPath=Join-Path $installDir 'pc-helper-manifest.json';"
-        "$statusPath=Join-Path $installDir 'helper-status.json';"
-        "$helperPath=Join-Path $installDir 'padiem-user-helper.exe';"
-        "$parserPath=Join-Path $installDir 'padiem-document-parser.exe';"
-        "foreach($target in @($installDir,$manifestPath,$statusPath,$helperPath,$parserPath)){"
-        "$item=Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue;"
-        "if($null -eq $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){$bundleOk=$false}}"
-        "if($bundleOk){$manifestBytes=[IO.File]::ReadAllBytes($manifestPath);"
-        "if($manifestBytes.Length -gt __HEADER_BYTES__ -or $manifestBytes.Length -eq 0){$bundleOk=$false}}"
-        "if($bundleOk){$manifest=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes));"
-        "$status=Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8 | ConvertFrom-Json;"
-        "$items=@($manifest.artifacts);"
-        "foreach($row in $items){if($row.sha256 -cnotmatch '^[0-9a-f]{64}$' -or $row.size_bytes -isnot [ValueType] -or [int64]$row.size_bytes -le 0){$bundleOk=$false}}"
-        "if($manifest.schema -ne 1 -or $items.Count -ne 2 -or $items[0].filename -cne 'padiem-user-helper.exe' -or $items[1].filename -cne 'padiem-document-parser.exe' -or $manifest.version -cnotmatch '^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(?:-rc[0-9]{1,5})?$'){$bundleOk=$false}}"
-        # Only a manifest that declares the mode may reach it: a helper from
-        # before the mode dies on the argument. No version comparison here.
-        "if($bundleOk -and (@($manifest.capabilities) -cnotcontains 'pc-browser-child')){$bundleOk=$false}"
-        "if($bundleOk){$manifestHash=(Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant();"
-        "if($status.release_manifest_sha256 -cne $manifestHash -or $status.version -cne $manifest.version -or $status.sha256 -cne $items[0].sha256 -or $status.parser_sha256 -cne $items[1].sha256){$bundleOk=$false}}"
-        "if($bundleOk -and ((Get-Item -LiteralPath $helperPath).Length -ne [int64]$items[0].size_bytes -or (Get-FileHash -LiteralPath $helperPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $items[0].sha256)){$bundleOk=$false}"
-        "if($bundleOk){$out=@($req | & $helperPath --pc-browser-child 2>$null)}"
-    ).replace("__HEADER_BYTES__", str(PARSER_MAX_HEADER_BYTES))
+    invalid = json.dumps({"ok": "false", "code": "browser_child_bundle_invalid"})
+    # Only a missing helper can use ambient Python. Keep any verified helper
+    # pinned through the entire launcher/capture, including its cleanup.
     return (
         BROWSER_COMMAND_PREFIX + _ps_literal(encoded) + "));"
-        "$out=@();$bundleOk=$true;"
-        "try{" + bundle + "}catch{$bundleOk=$false;$out=@()}"
-        # `$out` is always an array; an empty one never equals $null, so the
-        # count decides whether a child answered.
-        "if($out.Count -gt 0){($out -join '')}"
+        "$bundleOk=$true;$helperMissing=$false;$helperPin=$null;"
+        "try{try{" + browser_bundle_trust_ps() + "}catch{$bundleOk=$false;$helperMissing=$false}"
+        "if($bundleOk){" + browser_helper_process_ps() + "}"
+        "elseif(-not $helperMissing){$global:LASTEXITCODE=1;" + _ps_literal(invalid) + "}"
         "else{"
         "$py=Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1;"
-        "if($py -eq $null){" + _ps_literal(no_python) + "}"
+        "if($py -eq $null){$global:LASTEXITCODE=1;" + _ps_literal(no_python) + "}"
         "else{"
         "$out=@($req | & $py.Source -P -m " + PC_BROWSER_CHILD_MODULE + " 2>$null);"
         "if($out.Count -gt 0){($out -join '')}"
         "else{& $py.Source -P -c " + _ps_literal("import " + PC_BROWSER_CHILD_MODULE) + " 2>$null | Out-Null;"
-        "if($LASTEXITCODE -ne 0){" + _ps_literal(missing) + "}else{" + _ps_literal(no_answer) + "}}"
+        "$importFailed=$LASTEXITCODE -ne 0;$global:LASTEXITCODE=1;"
+        "if($importFailed){" + _ps_literal(missing) + "}else{" + _ps_literal(no_answer) + "}}"
         "}"
-        "}"
+        "}}finally{if($null -ne $helperPin){$helperPin.Dispose()}}"
     )
 
 
