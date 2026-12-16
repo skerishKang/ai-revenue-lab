@@ -42,7 +42,7 @@
       const list = host.list;
       if (!list) return;
       list.replaceChildren();
-      if (host.empty) host.empty.hidden = rows.length > 0;
+      if (host.empty) host.empty.hidden = Boolean(rows.length);
       rows.forEach((row) => {
         const item = doc.createElement("div");
         item.className = "meeting-record";
