@@ -111,6 +111,7 @@ async def list_updates(request):
 async def change_update(request):
     from .pc_file_exchange_routes import _owner, _dispatch_target, _stage_run, _staged
     from .oracle_mesh_read_return_routes import dispatch_oracle_mesh_command_intent
+    from .oracle_mesh_dispatch import _UPDATE_CONTROL_CAPABILITY
 
     uid = current_user_id(request)
     if not uid:
@@ -163,6 +164,7 @@ async def change_update(request):
         result = await dispatch_oracle_mesh_command_intent(
             request, command=command, wire={"run_id": run[0], "device_id": row["mesh_node_id"], "confirmed": True},
             trusted_owner=owner, files_target=target, user_mode=True, helper_update_control=True,
+            update_control_capability=_UPDATE_CONTROL_CAPABILITY,
         )
         if result.status_code == 200 and action == "auto":
             if not await store.set_helper_update_preference(user_id=uid, link_id=row["link_id"], auto=body["enabled"]):

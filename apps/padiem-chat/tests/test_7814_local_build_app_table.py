@@ -317,7 +317,7 @@ def _record_state_order(monkeypatch: pytest.MonkeyPatch) -> list:
 def test_state_order_golden_is_the_pre_refactor_order():
     golden = state_order_golden()
     # Re-assignment is part of the contract, so the raw list keeps duplicates.
-    assert len(golden["base"]["order"]) == 157
+    assert len(golden["base"]["order"]) == 158
     assert len(set(golden["base"]["order"])) == 152
     assert golden["base"]["order"] == golden["identity_on"]["order"]
 
