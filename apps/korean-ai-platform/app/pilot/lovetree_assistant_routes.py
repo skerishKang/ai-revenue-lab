@@ -28,6 +28,8 @@ from .lovetree_assistant_runtime import (
     current_rank_attempts,
     daily_limit_setting,
     lovetree_web_search,
+    reset_progress_reporter,
+    set_progress_reporter,
 )
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
@@ -148,17 +150,65 @@ def _sse(event: str, payload: dict[str, Any]) -> str:
 
 async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]):
     """Keep the connection alive while the one shared rank walk is pending."""
-    task = asyncio.create_task(service.assist(body))
+    allow_progress = body.get("mode") == "ask" and "screen_context" in body
+    if allow_progress:
+        yield _sse("progress", {"stage": "accepted"})
+    progress_queue: asyncio.Queue = asyncio.Queue()
+
+    def report_progress(payload: dict[str, Any]) -> None:
+        try:
+            progress_queue.put_nowait(dict(payload))
+        except Exception:
+            pass
+
+    token = set_progress_reporter(report_progress) if allow_progress else None
     try:
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=LOVETREE_HEARTBEAT_SECONDS)
-            if task in done:
-                break
-            yield ": ping\n\n"
+        task = asyncio.create_task(service.assist(body))
+    finally:
+        if token is not None:
+            reset_progress_reporter(token)
+    getter: Any = None
+    try:
+        if allow_progress:
+            while True:
+                if not progress_queue.empty():
+                    yield _sse("progress", progress_queue.get_nowait())
+                    continue
+                if task.done():
+                    break
+                if getter is None:
+                    getter = asyncio.create_task(progress_queue.get())
+                done, _ = await asyncio.wait(
+                    {task, getter}, timeout=LOVETREE_HEARTBEAT_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED)
+                if getter in done:
+                    yield _sse("progress", getter.result())
+                    getter = None
+                elif task in done:
+                    break
+                else:
+                    yield ": ping\n\n"
+        else:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=LOVETREE_HEARTBEAT_SECONDS)
+                if task in done:
+                    break
+                yield ": ping\n\n"
         answer = await task
     finally:
+        if getter is not None and not getter.done():
+            getter.cancel()
+            try:
+                await getter
+            except BaseException:
+                pass
         if not task.done():
             task.cancel()
+    if allow_progress:
+        while not progress_queue.empty():
+            yield _sse("progress", progress_queue.get_nowait())
+        if answer.get("tool_call"):
+            yield _sse("progress", {"stage": "tool_selected"})
     for offset in range(0, len(answer["text"]), LOVETREE_TEXT_CHUNK_CHARS):
         yield _sse("delta", {"delta": answer["text"][offset:offset + LOVETREE_TEXT_CHUNK_CHARS]})
     complete = {
@@ -169,6 +219,10 @@ async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]
     }
     if body.get("mode") == "ask":
         complete["next_action"] = answer.get("next_action")
+        if "end_reason" in answer:
+            complete["end_reason"] = answer["end_reason"]
+        if "timeout_kind" in answer:
+            complete["timeout_kind"] = answer["timeout_kind"]
         if "tool_call" in answer:
             complete["tool_call"] = answer["tool_call"]
             complete["tools_supported"] = answer["tools_supported"]

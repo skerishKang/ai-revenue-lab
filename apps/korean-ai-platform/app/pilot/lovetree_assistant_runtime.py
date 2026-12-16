@@ -40,6 +40,9 @@ logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 _ATTEMPTS_VAR: contextvars.ContextVar[list[dict[str, Any]] | None] = (
     contextvars.ContextVar("lovetree_rank_attempts", default=None)
 )
+_PROGRESS_VAR: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "lovetree_progress_reporter", default=None
+)
 
 
 def current_rank_attempts() -> list[dict[str, Any]]:
@@ -48,6 +51,24 @@ def current_rank_attempts() -> list[dict[str, Any]]:
     if not isinstance(snapshot, list):
         return []
     return [dict(row) for row in snapshot if isinstance(row, dict)]
+
+
+def set_progress_reporter(reporter: Any):
+    """Install a request-local progress sink for the new ask stream."""
+    return _PROGRESS_VAR.set(reporter)
+
+
+def reset_progress_reporter(token: Any) -> None:
+    _PROGRESS_VAR.reset(token)
+
+
+def _emit_progress(payload: dict[str, Any]) -> None:
+    reporter = _PROGRESS_VAR.get()
+    if callable(reporter):
+        try:
+            reporter(dict(payload))
+        except Exception:
+            pass
 
 LOVETREE_CLIENT_KEY_ENV = SCOUT_CLIENT_KEY_ENV
 LOVETREE_DAILY_LIMIT_ENV = "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT"
@@ -406,6 +427,19 @@ class FormalFreeLovetreeClient:
             # itself is also bounded below, so normal completion is prompt.
             done, _ = await asyncio.wait({work}, timeout=self.budget_seconds)
             if work not in done:
+                if (active.get("allow_partial") and active.get("first_content")
+                        and active.get("partial_text")):
+                    partial_raw = active.get("partial_text") or ""
+                    partial_rank = active.get("rank") or 1
+                    partial_tools = active.get("tools_supported")
+                    _log_budget_attempt(active, telemetry)
+                    work.cancel()
+                    work.add_done_callback(_consume_task_outcome)
+                    self.last_rank = partial_rank
+                    return RankedAssistantText(
+                        partial_raw, rank=partial_rank, attempts=attempts,
+                        tools_supported=partial_tools, partial=True,
+                        end_reason="timeout", timeout_kind="budget")
                 _log_budget_attempt(active, telemetry)
                 work.cancel()
                 work.add_done_callback(_consume_task_outcome)
@@ -426,6 +460,22 @@ class FormalFreeLovetreeClient:
             for name, parameters in tool_schemas.items()
         ] if isinstance(tool_schemas, dict) else []
         telemetry.update(_request_telemetry(system, user))
+        payload_mode = None
+        parsed_user: Any = None
+        try:
+            parsed_user = json.loads(user)
+            if isinstance(parsed_user, dict):
+                payload_mode = parsed_user.get("mode")
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            parsed_user = None
+        # New ask requests (screen_context present) stream progress and end a
+        # rank partial instead of falling back after the first content.
+        allow_partial = (
+            self.lane != "json"
+            and payload_mode == "ask"
+            and isinstance(parsed_user, dict)
+            and "screen_context" in parsed_user
+        )
         if self.caller is not None:
             call = self.caller
         else:
@@ -458,10 +508,6 @@ class FormalFreeLovetreeClient:
         # Log label only: the caller mode whitelisted from the rendered
         # payload, never any payload content.
         mode_label = self.lane
-        try:
-            payload_mode = json.loads(user).get("mode")
-        except (json.JSONDecodeError, TypeError, AttributeError):
-            payload_mode = None
         if payload_mode in {
             "capture", "tree_tidy", "tree_review", "intro", "import_sort", "ask", "find",
         }:
@@ -469,6 +515,7 @@ class FormalFreeLovetreeClient:
         # First empty-envelope candidate, kept so a walk where every rank
         # answers empty still returns that answer instead of unavailable.
         empty_fallback: tuple[int, str] | None = None
+        fallback_reason: str | None = None
         for rank, current in enumerate(candidates, start=1):
             if time.perf_counter() >= walk_deadline:
                 break
@@ -492,6 +539,11 @@ class FormalFreeLovetreeClient:
                     )
                     continue
                 del self._payment_skip_until[model_key]
+            if allow_partial and fallback_reason is not None:
+                _emit_progress({"stage": "rank_fallback", "reason": fallback_reason})
+                fallback_reason = None
+            if allow_partial:
+                _emit_progress({"stage": "model_started", "rank": rank})
             attempt_started = time.perf_counter()
             rank_provider = current.get("platform_provider_id") or (
                 primary.platform_provider_id if primary is not None else ""
@@ -503,7 +555,8 @@ class FormalFreeLovetreeClient:
                 tools, model_key, rank_provider)
             reasoning_label = depth.effort or "none"
             active.update(rank=rank, mode=mode_label, started=attempt_started,
-                          first_content=False,
+                          first_content=False, partial_text="",
+                          allow_partial=allow_partial, tools_supported=tools_supported,
                           reasoning_effort=("unknown" if self.caller is None and depth.effort
                                             else reasoning_label),
                           reasoning_effort_stage=("unobserved" if self.caller is None and depth.effort
@@ -512,6 +565,9 @@ class FormalFreeLovetreeClient:
             first_token: int | None = None
             outcome = "error"
             text = ""
+            partial_raw: str | None = None
+            partial_end_reason: str | None = None
+            partial_timeout_kind: str | None = None
             finish_reason: Any = None
             completion_tokens: Any = None
             error_type: str | None = None
@@ -521,6 +577,7 @@ class FormalFreeLovetreeClient:
                 text, first_token, meta = await self._stream_rank(
                     call, current, primary, messages, attempt_started, walk_deadline, active,
                     conversation_depth=depth, tools=rank_tools,
+                    allow_partial=allow_partial,
                 )
                 finish_reason = meta.get("finish_reason")
                 completion_tokens = meta.get("completion_tokens")
@@ -577,6 +634,13 @@ class FormalFreeLovetreeClient:
             except _NoDoneMarker as exc:
                 outcome = "empty"
                 error_type = type(exc).__name__
+            except _PartialRankError as exc:
+                outcome = "partial"
+                timeout_kind = exc.timeout_kind or "none"
+                error_type = type(exc).__name__
+                partial_raw = exc.text
+                partial_end_reason = exc.end_reason
+                partial_timeout_kind = exc.timeout_kind
             except Exception as exc:
                 outcome = "error"
                 error_type, error_code, _reason, http_status = _error_fields(exc)
@@ -621,12 +685,21 @@ class FormalFreeLovetreeClient:
                 ),
             )
             active.clear()
+            if outcome == "partial":
+                self.last_rank = rank
+                return RankedAssistantText(
+                    partial_raw or "", rank=rank, attempts=attempts,
+                    tools_supported=tools_supported, partial=True,
+                    end_reason=partial_end_reason,
+                    timeout_kind=partial_timeout_kind)
             if outcome == "success":
                 self.last_rank = rank
                 return RankedAssistantText(
                     text, rank=rank, attempts=attempts,
                     tool_calls=meta.get("tool_calls") or [],
                     tools_supported=tools_supported)
+            if allow_partial:
+                fallback_reason = "timeout" if outcome == "timeout" else "error"
         if empty_fallback is not None:
             # Every rank answered with the empty envelope; return that
             # answer as before instead of collapsing to unavailable.
@@ -677,7 +750,8 @@ class FormalFreeLovetreeClient:
     async def _stream_rank(self, call, current, primary, messages,
                            attempt_started: float, walk_deadline: float, active: dict[str, Any],
                            conversation_depth: WireDepth | None = None,
-                           tools: Any = None):
+                           tools: Any = None,
+                           allow_partial: bool = False):
         """Collect one rank's streamed text with a first-token bound.
 
         Returns ``(text, first_token_ms, meta)`` where meta carries the
@@ -688,6 +762,10 @@ class FormalFreeLovetreeClient:
         ``_NoDoneMarker`` when the stream ends without a done event, and
         lets provider errors propagate as ``error`` at the caller. The
         stream is closed on every exit path.
+
+        For the new ask stream (``allow_partial``), an interruption after
+        the first content chunk raises ``_PartialRankError`` so the caller
+        ends with a partial answer instead of trying another rank.
         """
         provider_id = current.get("platform_provider_id") or primary.platform_provider_id
         stream = call(**free_rank_stream_kwargs(
@@ -719,6 +797,10 @@ class FormalFreeLovetreeClient:
                                 "attempt_total" if deadline == attempt_deadline else "first_content")
                 wait = deadline - now
                 if wait <= 0:
+                    if allow_partial and first_token_at is not None:
+                        raise _PartialRankError(
+                            "".join(parts), end_reason="timeout",
+                            timeout_kind=timeout_kind)
                     raise _RankTimeout(timeout_kind)
                 try:
                     event = await asyncio.wait_for(
@@ -726,7 +808,16 @@ class FormalFreeLovetreeClient:
                 except StopAsyncIteration:
                     break
                 except (asyncio.TimeoutError, TimeoutError):
+                    if allow_partial and first_token_at is not None:
+                        raise _PartialRankError(
+                            "".join(parts), end_reason="timeout",
+                            timeout_kind=timeout_kind) from None
                     raise _RankTimeout(timeout_kind) from None
+                except Exception as exc:
+                    if allow_partial and first_token_at is not None:
+                        raise _PartialRankError(
+                            "".join(parts), end_reason="error") from exc
+                    raise
                 event_finish = getattr(event, "finish_reason", None)
                 if isinstance(event_finish, str) and event_finish:
                     finish_reason = event_finish
@@ -740,6 +831,7 @@ class FormalFreeLovetreeClient:
                         first_token_at = int((time.perf_counter() - attempt_started) * 1000)
                         active["first_content"] = True
                     parts.append(delta)
+                    active["partial_text"] = active.get("partial_text", "") + delta
                 emitted_call = getattr(event, "tool_call", None)
                 if emitted_call is not None:
                     tool_calls.append({
@@ -772,7 +864,13 @@ class FormalFreeLovetreeClient:
                 raise _NoDoneMarker()
             raise _RankTimeout("none")
         if not saw_done:
+            if allow_partial:
+                raise _PartialRankError(
+                    "".join(parts),
+                    end_reason="length" if finish_reason == "length" else "error")
             raise _NoDoneMarker()
+        if finish_reason == "length" and allow_partial:
+            raise _PartialRankError("".join(parts), end_reason="length")
         return "".join(parts).strip(), first_token_at, {
             "finish_reason": finish_reason,
             "completion_tokens": completion_tokens,
@@ -793,3 +891,11 @@ class _RankTimeout(RuntimeError):
 
 class _NoDoneMarker(RuntimeError):
     pass
+
+
+class _PartialRankError(RuntimeError):
+    def __init__(self, text: str, *, end_reason: str,
+                 timeout_kind: str | None = None):
+        self.text = text
+        self.end_reason = end_reason
+        self.timeout_kind = timeout_kind
