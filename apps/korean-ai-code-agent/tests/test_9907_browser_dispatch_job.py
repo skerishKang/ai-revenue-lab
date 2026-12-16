@@ -217,7 +217,7 @@ def test_cleanup_includes_the_piece_that_wrote_without_acknowledging(tmp_path, s
         return SimpleNamespace(termination="exited", output=reply.stdout)
 
     with pytest.raises(staged.StagedDeliveryFailed) as failure:
-        staged.stage_command(runner, fixture_command, browser_cleanup=runner, piece_chars=4000)
+        staged.stage_command(runner, fixture_command, cancelled=lambda: False, browser_cleanup=runner, piece_chars=4000)
     assert saw_unknown_write
     assert failure.value.code == ("round_failed" if lost == "first" else "piece_unconfirmed")
     assert cleanup_replies == [b"PADIEM_STAGE_OK:removed\r\n"]
@@ -383,7 +383,7 @@ def test_browser_staging_refuses_unsafe_ancestors(tmp_path, policy_root, monkeyp
         return SimpleNamespace(termination="exited", output=reply.stdout)
 
     command = "'unused fixture body'"
-    _, token = staged.stage_command(runner, command, browser_cleanup=runner)
+    _, token = staged.stage_command(runner, command, cancelled=lambda: False, browser_cleanup=runner)
     assert runner(staged._browser_remove(token, 1)).output.strip() == b"PADIEM_STAGE_OK:removed"
     alias = policy_root / "reparse-parent"
     if policy != "reparse-parent":
@@ -402,7 +402,7 @@ def test_browser_staging_refuses_unsafe_ancestors(tmp_path, policy_root, monkeyp
         monkeypatch.setattr(staged, "_BROWSER_BASE", "$base=" + _quote(alias / base.name) + ";")
     try:
         with pytest.raises(staged.StagedDeliveryFailed) as failure:
-            staged.stage_command(runner, command, browser_cleanup=runner)
+            staged.stage_command(runner, command, cancelled=lambda: False, browser_cleanup=runner)
         assert failure.value.code == "piece_unconfirmed"
         assert not list(base.iterdir())
     finally:
