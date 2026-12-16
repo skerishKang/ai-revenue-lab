@@ -48,6 +48,7 @@
     "test_9679_feature_usage_daily.py": "B14_MANAGED",
 "test_9615_all_paths_and_continuation.py": "B14_MANAGED",
     "test_admin_model_select_261018.py": "B14_MANAGED",
+    "test_admin_b14_product_tier_passthrough.py": "B14_MANAGED",
     "test_attachments.py": "B14_MANAGED",
     "test_auto_grounding.py": "B14_MANAGED",
     "test_b54_claw_general_hold_quota_and_evidence.py": "MOCK",
