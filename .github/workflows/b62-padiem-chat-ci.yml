@@ -669,7 +669,7 @@ jobs:
     name: b62-test
     # Draft PR: skip, so a draft never reports a failed required aggregator.
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract]
+    needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract, b62-date-golden-contract]
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
     steps:
       - name: Enforce selected lane and both relevant checks
@@ -678,6 +678,7 @@ jobs:
           LANE: ${{ needs.registry-ci-plan.outputs.lane }}
           SCOPE: ${{ needs.registry-ci-plan.outputs.scope }}
           PLAN_RESULT: ${{ needs.registry-ci-plan.result }}
+          DATE_GOLDEN_RESULT: ${{ needs.b62-date-golden-contract.result }}
           STATIC_CHANGED: ${{ needs.registry-ci-plan.outputs.static_changed }}
           UI_CONTRACT: ${{ needs.registry-ci-plan.outputs.ui_contract }}
           CONTRACT_RESULT: ${{ needs.b62-ui-contract-tests.result }}
@@ -700,6 +701,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$PLAN_RESULT" = success
+          test "$DATE_GOLDEN_RESULT" = success
           if [ "${MAIN_PUSH:-false}" = true ]; then
             for result in "$CONTRACT_RESULT" "$MIXED_RESULT" "$TESTS_RESULT" "$SOURCE_READ_RESULT" "$CHAT_RESULT" "$PARSER_RESULT" "$ATTEMPT_RESULT" "$FULL_RESULT" "$WORKER_RESULT" "$MM_RESULT"; do
               test "$result" = skipped

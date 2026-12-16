@@ -13,7 +13,7 @@ was not, which is what the production read turned on:
   already has a linked PC.
 
 Each behaviour is tested in both directions: linked and not linked. The not-linked
-half is the pre-existing map lane and the pre-existing card, unchanged.
+half is refused for command dispatch and keeps the pre-existing card.
 """
 from __future__ import annotations
 
@@ -107,15 +107,13 @@ def test_a_linked_pc_runs_on_the_mesh_lane_and_raises_no_desktop_card(monkeypatc
     assert card["projection"]["requiresLocalAccess"] is False
 
 
-def test_an_unlinked_account_keeps_the_map_lane_and_its_existing_card(monkeypatch):
+def test_an_unlinked_account_is_refused_and_keeps_its_existing_card(monkeypatch):
     state = lane._state(monkeypatch)
     state.pc_device_pairing_store = pairing.store()   # the directory answers "no PC"
 
     status, body = lane._dispatch(state, lane._base_payload())
-    assert status == 200, body
-    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
-    assert row["node_ref"] == lane.NODE and row["device_id"] == lane.DEVICE
-    assert lane.ROOT in _carried(row["command_text"])
+    assert status == 409 and body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
 
     card = _card(monkeypatch, state)
     assert card["available"] is True
