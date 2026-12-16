@@ -405,6 +405,16 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
         pdfmd_purged = await D1DocumentConvertStore(binding).trash.expire(
             ThreadedLocalDiskR2(data_dir / "objects"), batch_size=batch_size, dry_run=dry_run,
         )
+        # #9911: trashed saved outputs past their 30-day window. The body is
+        # the row itself, so there is no external object to remove.
+        from .saved_output_purge import purge_expired_saved_outputs
+
+        output_trash_purged = await purge_expired_saved_outputs(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -451,6 +461,8 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_pdfmd_jobs"] = pdfmd_purged["jobs"]
     counts["deleted_pdfmd_items"] = pdfmd_purged["items"]
     counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]
+    counts["deleted_trashed_outputs"] = output_trash_purged["outputs"]
+    counts["failed_output_purge_keys"] = output_trash_purged.get("failed_keys", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

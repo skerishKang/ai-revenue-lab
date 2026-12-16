@@ -479,6 +479,20 @@ def _owner_product_tier(profile: str) -> str:
     return {"free": "free", "low": "plus", "medium": "pro", "high": "max"}[profile]
 
 
+def _request_product_tier(profile: str) -> str:
+    """The product tier one dispatch carries: the verified administrator grade keeps ``admin``.
+
+    The administrator grade is decided on the server (the turn wire grade and
+    the bound request tier, never browser input). It travels to B14 as
+    ``admin`` so the registry's administrator roster and limits apply; every
+    other grade keeps the existing transport profile mapping.
+    """
+    turn = current_turn_options()
+    if (turn is not None and turn.grade == "admin") or current_request_tier_id() == "admin":
+        return "admin"
+    return _owner_product_tier(profile)
+
+
 def _agent_profile(
     *,
     skill: TaskMode,
@@ -502,7 +516,7 @@ def _agent_profile(
         product_identity = _chat_product_identity_instruction()
     turn_options = current_turn_options()
     if turn_options is not None and product_tier is None:
-        product_tier = "free" if turn_options.grade == "admin" else turn_options.grade
+        product_tier = turn_options.grade
     skill_instruction = skill.system_instruction
     if product_identity is not None and skill_instruction:
         system_instruction = f"{product_identity} {skill_instruction}"
@@ -950,7 +964,7 @@ class B14Client:
         # excluded from execution candidates) is no longer named here: no
         # current Chat or Claw policy selects such a model, and a hardcoded
         # identity for one would silently change the streaming shape.
-        tier = _owner_product_tier(policy.profile)
+        tier = _request_product_tier(policy.profile)
         request = _execution_request(
             policy.messages,
             skill=resolved_skill,
@@ -1358,6 +1372,6 @@ class B14Client:
             skill=resolved_skill,
             model=policy.model_id if getattr(policy, "model_selected", True) else None,
             additional_system_context=bounded_context,
-            product_tier=_owner_product_tier(policy.profile),
+            product_tier=_request_product_tier(policy.profile),
             product=product,
         )

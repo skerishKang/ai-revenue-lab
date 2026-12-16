@@ -1128,6 +1128,18 @@
    ]
   ],
   [
+   "/api/outputs/{output_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/outputs/{output_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/conversations",
    [
     "GET",

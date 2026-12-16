@@ -423,7 +423,10 @@ def _validate_b14_options(raw: Any) -> dict:
 
     tier = raw.get("product_tier")
     if tier is not None:
-        if not isinstance(tier, str) or tier not in ("free", "plus", "pro", "max"):
+        # ``admin`` is the verified administrator grade: the product resolves
+        # it server-side, and the gateway accepts it only on a service-proven
+        # caller (see pilot_chat_completions and the stream preview gate).
+        if not isinstance(tier, str) or tier not in ("free", "plus", "pro", "max", "admin"):
             raise _InvalidBody("business14.product_tier must be a supported product tier")
         opts["product_tier"] = tier
 
@@ -1987,14 +1990,19 @@ async def pilot_chat_completions(
 
         body = _validate_body(raw_body)
 
-        # Alpha mode: a registered Business 14 catalog model
-        if _is_alpha_model(body["model"]):
-            # Platform-owned credentials are spent on this lane. Refuse an
-            # unproven caller before any credential is resolved or any
-            # Provider request is built.
+        # Platform-owned credentials are spent on the catalog lane. Refuse an
+        # unproven caller before any credential is resolved or any Provider
+        # request is built. The administrator grade is a proven-caller-only
+        # value on every lane, so an unproven request that names it is refused
+        # here rather than served on another lane.
+        admin_grade = body["business14"].get("product_tier") == "admin"
+        if _is_alpha_model(body["model"]) or admin_grade:
             denial = await _platform_caller_denial(request, request_id)
             if denial is not None:
                 return denial
+
+        # Alpha mode: a registered Business 14 catalog model
+        if _is_alpha_model(body["model"]):
             return await _handle_alpha_chat(request_id, body, origin_headers=request.headers)
 
         # BYOK mode (legacy flow — unchanged)

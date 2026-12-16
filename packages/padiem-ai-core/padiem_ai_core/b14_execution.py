@@ -400,8 +400,12 @@ class B14RoutingOptions:
     def __post_init__(self) -> None:
         if self.conversation_options is not None and not isinstance(self.conversation_options, ConversationTurnOptions):
             raise ValueError("conversation_options must be validated turn options")
-        if self.product_tier is not None and self.product_tier not in ("free", "plus", "pro", "max"):
-            raise ValueError("product_tier must be free, plus, pro or max")
+        # ``admin`` is the verified administrator grade the product resolves
+        # server-side; the B14 gateway accepts it only from a proven caller.
+        if self.product_tier is not None and self.product_tier not in (
+            "free", "plus", "pro", "max", "admin"
+        ):
+            raise ValueError("product_tier must be free, plus, pro, max or admin")
 
         object.__setattr__(
             self,
