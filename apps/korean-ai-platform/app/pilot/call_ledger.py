@@ -650,11 +650,12 @@ def origin_from_headers(headers: Any) -> dict[str, str | None]:
     }
 
 
-# The closed product-grade vocabulary the request contract carries. The
-# gateway validator and Core's ``B14RoutingOptions`` already bound the body
-# value to it; the header fallback gets the same check here, so a tier
-# aggregate can only ever group the four grades or NULL.
-_PRODUCT_TIERS = frozenset({"free", "plus", "pro", "max"})
+# The closed grade vocabulary the request contract carries. The gateway
+# validator and Core's ``B14RoutingOptions`` already bound the body value to
+# it; the header fallback gets the same check here, so a tier aggregate can
+# only ever group the declared grades or NULL. ``admin`` is the verified
+# administrator grade, accepted only on a service-proven caller.
+_PRODUCT_TIERS = frozenset({"free", "plus", "pro", "max", "admin"})
 
 
 def declared_membership_tier(
