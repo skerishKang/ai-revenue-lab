@@ -16,7 +16,7 @@ Behavior:
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
 from .calendar_contracts import (
@@ -29,6 +29,7 @@ from .calendar_contracts import (
     parse_aware_datetime,
     parse_date,
 )
+from .project_files import project_file_trash_expired
 from .workspace_storage import WorkspaceStorageError, _row_to_dict
 
 DOMAIN_CONTRACT_READY = True
@@ -40,6 +41,18 @@ DURABLE_STORE_DEFERRED_REASON = (
 )
 DURABLE_STORE_READY = True
 D1_CALENDAR_STORE_READY = True
+
+
+def _trash_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _trash_iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 @runtime_checkable
@@ -100,8 +113,30 @@ class CalendarStore(Protocol):
 
     async def update_work_log(self, log: CalendarWorkLog) -> CalendarWorkLog: ...
     async def delete_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> None: ...
+    async def trash_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
+    async def get_trashed_work_log(
+        self, workspace_id: str, log_id: str, *, owner_id: str
+    ) -> CalendarWorkLog | None: ...
+    async def list_trashed_work_logs(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarWorkLog, ...]: ...
+    async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
+    async def mark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
+    async def unmark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
+    async def purge_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
     async def update_appointment(self, apt: CalendarAppointment) -> CalendarAppointment: ...
     async def delete_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> None: ...
+    async def trash_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
+    async def get_trashed_appointment(
+        self, workspace_id: str, appointment_id: str, *, owner_id: str
+    ) -> CalendarAppointment | None: ...
+    async def list_trashed_appointments(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarAppointment, ...]: ...
+    async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
+    async def mark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
+    async def unmark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
+    async def purge_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
     async def set_work_log_completed(
         self, workspace_id: str, owner_id: str, log_id: str,
         completed_at: datetime | None, *, now: datetime,
@@ -148,7 +183,7 @@ class InMemoryCalendarStore:
         if ws_logs is None:
             return None
         found = ws_logs.get(log_id)
-        return found if found is not None and found.owner_id == owner_id else None
+        return found if found is not None and found.owner_id == owner_id and found.deleted_at is None else None
 
     async def list_work_logs(
         self,
@@ -165,7 +200,7 @@ class InMemoryCalendarStore:
         ws_logs = self._work_logs.get(workspace_id, {})
         results: list[CalendarWorkLog] = []
         for item in ws_logs.values():
-            if item.owner_id != owner_id:
+            if item.owner_id != owner_id or item.deleted_at is not None:
                 continue
             if start_date is not None and item.date < start_date:
                 continue
@@ -195,7 +230,7 @@ class InMemoryCalendarStore:
         if ws_apts is None:
             return None
         found = ws_apts.get(appointment_id)
-        return found if found is not None and found.owner_id == owner_id else None
+        return found if found is not None and found.owner_id == owner_id and found.deleted_at is None else None
 
     async def list_appointments(
         self,
@@ -212,7 +247,7 @@ class InMemoryCalendarStore:
         ws_apts = self._appointments.get(workspace_id, {})
         results: list[CalendarAppointment] = []
         for item in ws_apts.values():
-            if item.owner_id != owner_id:
+            if item.owner_id != owner_id or item.deleted_at is not None:
                 continue
             if start_date is not None and item.date < start_date:
                 continue
@@ -290,13 +325,143 @@ class InMemoryCalendarStore:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("log_id", log_id)
         found = self._work_logs.get(workspace_id, {}).get(log_id)
-        return found.owner_id if found is not None else None
+        return found.owner_id if found is not None and found.deleted_at is None else None
 
     async def find_appointment_owner(self, workspace_id: str, appointment_id: str) -> str | None:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("appointment_id", appointment_id)
         found = self._appointments.get(workspace_id, {}).get(appointment_id)
-        return found.owner_id if found is not None else None
+        return found.owner_id if found is not None and found.deleted_at is None else None
+
+    async def trash_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        found = self._work_logs.get(workspace_id, {}).get(log_id)
+        if found is None or found.owner_id != owner_id:
+            return False
+        if found.deleted_at is None:
+            self._work_logs[workspace_id][log_id] = replace(found, deleted_at=_trash_now())
+        return True
+
+    async def get_trashed_work_log(
+        self, workspace_id: str, log_id: str, *, owner_id: str
+    ) -> CalendarWorkLog | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        found = self._work_logs.get(workspace_id, {}).get(log_id)
+        if found is None or found.owner_id != owner_id or found.deleted_at is None:
+            return None
+        return found
+
+    async def list_trashed_work_logs(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarWorkLog, ...]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+        results = [
+            item for item in self._work_logs.get(workspace_id, {}).values()
+            if item.owner_id == owner_id and item.deleted_at is not None
+        ]
+        results.sort(key=lambda x: (x.deleted_at, x.log_id), reverse=True)
+        return tuple(results[:bounded_limit])
+
+    async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        if project_file_trash_expired(_trash_iso(found.deleted_at)):
+            return False
+        self._work_logs[workspace_id][log_id] = replace(found, deleted_at=None)
+        return True
+
+    async def mark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        self._work_logs[workspace_id][log_id] = replace(found, purging_at=_trash_now())
+        return True
+
+    async def unmark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
+        if found is None or found.purging_at is None:
+            return False
+        self._work_logs[workspace_id][log_id] = replace(found, purging_at=None)
+        return True
+
+    async def purge_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
+        if found is None:
+            return False
+        del self._work_logs[workspace_id][log_id]
+        return True
+
+    async def trash_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        found = self._appointments.get(workspace_id, {}).get(appointment_id)
+        if found is None or found.owner_id != owner_id:
+            return False
+        if found.deleted_at is None:
+            self._appointments[workspace_id][appointment_id] = replace(found, deleted_at=_trash_now())
+        return True
+
+    async def get_trashed_appointment(
+        self, workspace_id: str, appointment_id: str, *, owner_id: str
+    ) -> CalendarAppointment | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        found = self._appointments.get(workspace_id, {}).get(appointment_id)
+        if found is None or found.owner_id != owner_id or found.deleted_at is None:
+            return None
+        return found
+
+    async def list_trashed_appointments(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarAppointment, ...]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+        results = [
+            item for item in self._appointments.get(workspace_id, {}).values()
+            if item.owner_id == owner_id and item.deleted_at is not None
+        ]
+        results.sort(key=lambda x: (x.deleted_at, x.appointment_id), reverse=True)
+        return tuple(results[:bounded_limit])
+
+    async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        if project_file_trash_expired(_trash_iso(found.deleted_at)):
+            return False
+        self._appointments[workspace_id][appointment_id] = replace(found, deleted_at=None)
+        return True
+
+    async def mark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        self._appointments[workspace_id][appointment_id] = replace(found, purging_at=_trash_now())
+        return True
+
+    async def unmark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
+        if found is None or found.purging_at is None:
+            return False
+        self._appointments[workspace_id][appointment_id] = replace(found, purging_at=None)
+        return True
+
+    async def purge_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
+        if found is None:
+            return False
+        del self._appointments[workspace_id][appointment_id]
+        return True
 
 
 class D1CalendarStore:
@@ -376,6 +541,8 @@ class D1CalendarStore:
                 created_at=parse_aware_datetime(row["created_at"], "created_at"),
                 updated_at=parse_aware_datetime(row["updated_at"], "updated_at"),
                 completed_at=parse_aware_datetime(row["completed_at"], "completed_at") if row.get("completed_at") else None,
+                deleted_at=parse_aware_datetime(row["deleted_at"], "deleted_at") if row.get("deleted_at") else None,
+                purging_at=parse_aware_datetime(row["purging_at"], "purging_at") if row.get("purging_at") else None,
             )
         except Exception as exc:
             raise WorkspaceStorageError(f"invalid calendar work log row: {exc}") from exc
@@ -398,6 +565,8 @@ class D1CalendarStore:
                 created_at=parse_aware_datetime(row["created_at"], "created_at"),
                 updated_at=parse_aware_datetime(row["updated_at"], "updated_at"),
                 completed_at=parse_aware_datetime(row["completed_at"], "completed_at") if row.get("completed_at") else None,
+                deleted_at=parse_aware_datetime(row["deleted_at"], "deleted_at") if row.get("deleted_at") else None,
+                purging_at=parse_aware_datetime(row["purging_at"], "purging_at") if row.get("purging_at") else None,
             )
         except Exception as exc:
             raise WorkspaceStorageError(f"invalid calendar appointment row: {exc}") from exc
@@ -431,9 +600,10 @@ class D1CalendarStore:
         # #2952: the owner predicate is part of the read, not a post-filter, so a
         # tenant-mate's row is never even loaded into this request.
         row = await self._first(
-            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, completed_at "
+            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at "
             "FROM padiem_calendar_work_log "
-            "WHERE workspace_id = ? AND owner_id = ? AND id = ?",
+            "WHERE workspace_id = ? AND owner_id = ? AND id = ? AND deleted_at IS NULL",
             workspace_id,
             owner_id,
             log_id,
@@ -454,7 +624,7 @@ class D1CalendarStore:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("owner_id", owner_id)
         bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))
-        clauses = ["workspace_id = ?", "owner_id = ?"]
+        clauses = ["workspace_id = ?", "owner_id = ?", "deleted_at IS NULL"]
         params: list[Any] = [workspace_id, owner_id]
         if start_date is not None:
             clauses.append("date >= ?")
@@ -464,7 +634,8 @@ class D1CalendarStore:
             params.append(end_date.isoformat())
         params.append(bounded_limit)
         sql = (
-            f"SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, completed_at "
+            f"SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, "
+            f"completed_at, deleted_at, purging_at "
             f"FROM padiem_calendar_work_log "
             f"WHERE {' AND '.join(clauses)} "
             f"ORDER BY date ASC, created_at ASC, id ASC LIMIT ?"
@@ -508,9 +679,10 @@ class D1CalendarStore:
         _safe_identifier("owner_id", owner_id)
         row = await self._first(
             "SELECT id, workspace_id, owner_id, appointment_type, title, description, "
-            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, completed_at "
+            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at "
             "FROM padiem_calendar_appointment "
-            "WHERE workspace_id = ? AND owner_id = ? AND id = ?",
+            "WHERE workspace_id = ? AND owner_id = ? AND id = ? AND deleted_at IS NULL",
             workspace_id,
             owner_id,
             appointment_id,
@@ -531,7 +703,7 @@ class D1CalendarStore:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("owner_id", owner_id)
         bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))
-        clauses = ["workspace_id = ?", "owner_id = ?"]
+        clauses = ["workspace_id = ?", "owner_id = ?", "deleted_at IS NULL"]
         params: list[Any] = [workspace_id, owner_id]
         if start_date is not None:
             clauses.append("date >= ?")
@@ -542,7 +714,8 @@ class D1CalendarStore:
         params.append(bounded_limit)
         sql = (
             f"SELECT id, workspace_id, owner_id, appointment_type, title, description, "
-            f"date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, completed_at "
+            f"date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, "
+            f"completed_at, deleted_at, purging_at "
             f"FROM padiem_calendar_appointment "
             f"WHERE {' AND '.join(clauses)} "
             f"ORDER BY date ASC, COALESCE(start_at, '') ASC, id ASC LIMIT ?"
@@ -558,11 +731,13 @@ class D1CalendarStore:
         _safe_identifier("owner_id", log.owner_id)
         await self._run(
             "UPDATE padiem_calendar_work_log SET date=?, title=?, content=?, updated_at=?, completed_at=? "
-            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
             log.date.isoformat(), log.title, log.content, log.updated_at.isoformat(),
             log.completed_at.isoformat() if log.completed_at else None,
             log.workspace_id, log.owner_id, log.log_id,
         )
+        if await self.get_work_log(log.workspace_id, log.log_id, owner_id=log.owner_id) is None:
+            raise WorkspaceStorageError("work log not found")
         return log
 
     async def delete_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> None:
@@ -581,7 +756,7 @@ class D1CalendarStore:
         await self._run(
             "UPDATE padiem_calendar_appointment SET appointment_type=?, title=?, description=?, "
             "date=?, start_at=?, end_at=?, timezone=?, reminder_minutes=?, updated_at=?, completed_at=? "
-            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
             apt.appointment_type.value, apt.title, apt.description, apt.date.isoformat(),
             apt.start_at.isoformat() if apt.start_at else None,
             apt.end_at.isoformat() if apt.end_at else None,
@@ -589,6 +764,8 @@ class D1CalendarStore:
             apt.completed_at.isoformat() if apt.completed_at else None,
             apt.workspace_id, apt.owner_id, apt.appointment_id,
         )
+        if await self.get_appointment(apt.workspace_id, apt.appointment_id, owner_id=apt.owner_id) is None:
+            raise WorkspaceStorageError("appointment not found")
         return apt
 
     async def delete_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> None:
@@ -609,7 +786,7 @@ class D1CalendarStore:
         _safe_identifier("log_id", log_id)
         await self._run(
             "UPDATE padiem_calendar_work_log SET completed_at=?, updated_at=? "
-            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
             completed_at.isoformat() if completed_at else None,
             now.isoformat(), workspace_id, owner_id, log_id,
         )
@@ -624,7 +801,7 @@ class D1CalendarStore:
         _safe_identifier("appointment_id", appointment_id)
         await self._run(
             "UPDATE padiem_calendar_appointment SET completed_at=?, updated_at=? "
-            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
             completed_at.isoformat() if completed_at else None,
             now.isoformat(), workspace_id, owner_id, appointment_id,
         )
@@ -634,7 +811,7 @@ class D1CalendarStore:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("log_id", log_id)
         row = await self._first(
-            "SELECT owner_id FROM padiem_calendar_work_log WHERE workspace_id=? AND id=?",
+            "SELECT owner_id FROM padiem_calendar_work_log WHERE workspace_id=? AND id=? AND deleted_at IS NULL",
             workspace_id, log_id,
         )
         return str(row["owner_id"]) if row is not None else None
@@ -643,7 +820,223 @@ class D1CalendarStore:
         _safe_identifier("workspace_id", workspace_id)
         _safe_identifier("appointment_id", appointment_id)
         row = await self._first(
-            "SELECT owner_id FROM padiem_calendar_appointment WHERE workspace_id=? AND id=?",
+            "SELECT owner_id FROM padiem_calendar_appointment WHERE workspace_id=? AND id=? AND deleted_at IS NULL",
             workspace_id, appointment_id,
         )
         return str(row["owner_id"]) if row is not None else None
+
+    async def _including_trashed_work_log(
+        self, workspace_id: str, owner_id: str, log_id: str
+    ) -> CalendarWorkLog | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        row = await self._first(
+            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at FROM padiem_calendar_work_log "
+            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, log_id,
+        )
+        return self._work_log_from_row(row) if row is not None else None
+
+    async def _including_trashed_appointment(
+        self, workspace_id: str, owner_id: str, appointment_id: str
+    ) -> CalendarAppointment | None:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        row = await self._first(
+            "SELECT id, workspace_id, owner_id, appointment_type, title, description, "
+            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at FROM padiem_calendar_appointment "
+            "WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, appointment_id,
+        )
+        return self._appointment_from_row(row) if row is not None else None
+
+    async def trash_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self._including_trashed_work_log(workspace_id, owner_id, log_id)
+        if found is None:
+            return False
+        if found.deleted_at is None:
+            await self._run(
+                "UPDATE padiem_calendar_work_log SET deleted_at=? "
+                "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
+                _trash_iso(_trash_now()), workspace_id, owner_id, log_id,
+            )
+        return True
+
+    async def get_trashed_work_log(
+        self, workspace_id: str, log_id: str, *, owner_id: str
+    ) -> CalendarWorkLog | None:
+        found = await self._including_trashed_work_log(workspace_id, owner_id, log_id)
+        return found if found is not None and found.deleted_at is not None else None
+
+    async def list_trashed_work_logs(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarWorkLog, ...]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+        rows = await self._all(
+            "SELECT id, workspace_id, owner_id, date, title, content, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at FROM padiem_calendar_work_log "
+            "WHERE workspace_id=? AND owner_id=? AND deleted_at IS NOT NULL "
+            "ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            workspace_id, owner_id, bounded_limit,
+        )
+        return tuple(self._work_log_from_row(row) for row in rows)
+
+    async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        if project_file_trash_expired(_trash_iso(found.deleted_at)):
+            return False
+        await self._run(
+            "UPDATE padiem_calendar_work_log SET deleted_at=NULL "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            workspace_id, owner_id, log_id,
+        )
+        return await self.get_work_log(workspace_id, log_id, owner_id=owner_id) is not None
+
+    async def mark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        found = await self._including_trashed_work_log(workspace_id, owner_id, log_id)
+        if found is None or found.deleted_at is None or found.purging_at is not None:
+            return False
+        marked_at = _trash_iso(_trash_now())
+        await self._run(
+            "UPDATE padiem_calendar_work_log SET purging_at=? "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            marked_at, workspace_id, owner_id, log_id,
+        )
+        row = await self._first(
+            "SELECT purging_at FROM padiem_calendar_work_log WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, log_id,
+        )
+        return row is not None and row.get("purging_at") == marked_at
+
+    async def unmark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("log_id", log_id)
+        await self._run(
+            "UPDATE padiem_calendar_work_log SET purging_at=NULL "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NOT NULL",
+            workspace_id, owner_id, log_id,
+        )
+        row = await self._first(
+            "SELECT deleted_at, purging_at FROM padiem_calendar_work_log WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, log_id,
+        )
+        return row is not None and row.get("deleted_at") is not None and not row.get("purging_at")
+
+    async def purge_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
+        if await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id) is None:
+            return False
+        await self._run(
+            "DELETE FROM padiem_calendar_work_log WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL",
+            workspace_id, owner_id, log_id,
+        )
+        row = await self._first(
+            "SELECT 1 AS present FROM padiem_calendar_work_log WHERE workspace_id=? AND id=?",
+            workspace_id, log_id,
+        )
+        return row is None
+
+    async def trash_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self._including_trashed_appointment(workspace_id, owner_id, appointment_id)
+        if found is None:
+            return False
+        if found.deleted_at is None:
+            await self._run(
+                "UPDATE padiem_calendar_appointment SET deleted_at=? "
+                "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NULL",
+                _trash_iso(_trash_now()), workspace_id, owner_id, appointment_id,
+            )
+        return True
+
+    async def get_trashed_appointment(
+        self, workspace_id: str, appointment_id: str, *, owner_id: str
+    ) -> CalendarAppointment | None:
+        found = await self._including_trashed_appointment(workspace_id, owner_id, appointment_id)
+        return found if found is not None and found.deleted_at is not None else None
+
+    async def list_trashed_appointments(
+        self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+    ) -> tuple[CalendarAppointment, ...]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
+        rows = await self._all(
+            "SELECT id, workspace_id, owner_id, appointment_type, title, description, "
+            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at FROM padiem_calendar_appointment "
+            "WHERE workspace_id=? AND owner_id=? AND deleted_at IS NOT NULL "
+            "ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            workspace_id, owner_id, bounded_limit,
+        )
+        return tuple(self._appointment_from_row(row) for row in rows)
+
+    async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
+        if found is None or found.purging_at is not None:
+            return False
+        if project_file_trash_expired(_trash_iso(found.deleted_at)):
+            return False
+        await self._run(
+            "UPDATE padiem_calendar_appointment SET deleted_at=NULL "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            workspace_id, owner_id, appointment_id,
+        )
+        return await self.get_appointment(workspace_id, appointment_id, owner_id=owner_id) is not None
+
+    async def mark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        found = await self._including_trashed_appointment(workspace_id, owner_id, appointment_id)
+        if found is None or found.deleted_at is None or found.purging_at is not None:
+            return False
+        marked_at = _trash_iso(_trash_now())
+        await self._run(
+            "UPDATE padiem_calendar_appointment SET purging_at=? "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            marked_at, workspace_id, owner_id, appointment_id,
+        )
+        row = await self._first(
+            "SELECT purging_at FROM padiem_calendar_appointment WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, appointment_id,
+        )
+        return row is not None and row.get("purging_at") == marked_at
+
+    async def unmark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        _safe_identifier("appointment_id", appointment_id)
+        await self._run(
+            "UPDATE padiem_calendar_appointment SET purging_at=NULL "
+            "WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL AND purging_at IS NOT NULL",
+            workspace_id, owner_id, appointment_id,
+        )
+        row = await self._first(
+            "SELECT deleted_at, purging_at FROM padiem_calendar_appointment WHERE workspace_id=? AND owner_id=? AND id=?",
+            workspace_id, owner_id, appointment_id,
+        )
+        return row is not None and row.get("deleted_at") is not None and not row.get("purging_at")
+
+    async def purge_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
+        if await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id) is None:
+            return False
+        await self._run(
+            "DELETE FROM padiem_calendar_appointment WHERE workspace_id=? AND owner_id=? AND id=? AND deleted_at IS NOT NULL",
+            workspace_id, owner_id, appointment_id,
+        )
+        row = await self._first(
+            "SELECT 1 AS present FROM padiem_calendar_appointment WHERE workspace_id=? AND id=?",
+            workspace_id, appointment_id,
+        )
+        return row is None
