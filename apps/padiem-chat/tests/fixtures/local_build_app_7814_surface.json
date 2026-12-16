@@ -2125,6 +2125,18 @@
    ]
   ],
   [
+   "/api/claw/skills/{skill_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/skills/{skill_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/claw/automation/rules",
    [
     "GET",
