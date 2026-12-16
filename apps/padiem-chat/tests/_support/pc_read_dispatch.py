@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app import oracle_mesh_read_return_routes as routes
+from _support.pc_owner_crosscheck import attach_owner_identity
+from _support.pc_recovery_pairing import active_owner_pairing
 
 OWNER = "usr_" + "a" * 32
 
@@ -210,6 +212,19 @@ class _OwnerLinks:
     async def links_for_owner(self, *, user_id):
         return list(self._links) if user_id == OWNER else []
 
+    async def list_helper_update_preferences(self, *, user_id):
+        if user_id != OWNER:
+            return []
+        rows = []
+        for link in self._links:
+            if not isinstance(link, dict) or not link.get("mesh_node_id"):
+                continue
+            rows.append({
+                "link_id": link.get("link_id") or "link-" + str(link["mesh_node_id"]),
+                "mesh_node_id": link["mesh_node_id"],
+            })
+        return rows
+
 def _owner_link(node, root_path=ROOT):
     return {
         "mesh_node_id": node, "label": "PC", "state": "active",
@@ -246,12 +261,19 @@ def _state(monkeypatch, history=None, *, mapping=None, links=None):
         CHANNEL_SECRET, routes.EXECUTION_MODE_MESH,
     )
     assert source is not None
-    return SimpleNamespace(
+    state = SimpleNamespace(
         oracle_mesh_return_source=source,
         control_plane_identity_authority=identity,
         history_store=history or _History(),
         claw_engine_desktop_secret=SECRET,
-        pc_device_pairing_store=_OwnerLinks(links) if links is not None else None,
+        pc_device_pairing_store=(
+            _OwnerLinks(links) if links is not None
+            else active_owner_pairing(OWNER, DEVICE)
+        ),
+    )
+    return attach_owner_identity(
+        state, owner=OWNER, subject=SUBJECT, tenant=WORKSPACE,
+        session_id=session.session_id, authority=identity,
     )
 
 def _dispatch(state, payload):
