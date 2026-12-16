@@ -20,9 +20,14 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from app import mcp_gateway_shell as shell, member_grade_access
+from app.control_plane_identity import IdentityBridgeError
 from app.mcp_gateway_execution import execute_mcp_pc_tool
 from app.mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
 from padiem_ai_core.output_store import OutputStore
+from padiem_control_plane.auth_sessions import AuthSessionSnapshot
+from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
+
+from _support.pc_owner_crosscheck import attach_owner_identity
 
 OWNER = "usr_" + "a" * 32
 DEVICE = "dev_" + "b" * 32
@@ -84,11 +89,60 @@ class _Pairing:
             return []
         return [{"mesh_node_id": DEVICE, "label": DISPLAY_NAME}]
 
+    async def list_helper_update_preferences(self, *, user_id: str):
+        """#9976: the owner's active PC link, read the way the strict check reads it."""
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "link_fixture", "mesh_node_id": DEVICE}]
+
+
+B62_SESSION = "session_fixture"
+B54_SESSION = "session_b54_fixture"
+SUBJECT = "sub_" + "f" * 32
+OWNER_WORKSPACE = "workspace_fixture"
+
+
+def _owner_snapshot(*, product_id: str, session_id: str):
+    return AuthSessionSnapshot(
+        session_id=session_id, product_id=product_id,
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=SUBJECT),
+        issued_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        tenant_id=OWNER_WORKSPACE,
+    )
+
 
 class _Authority:
+    """Canonical identity authority with the owner's active session per product."""
+
+    def __init__(self) -> None:
+        self.established = True
+
     async def resolve_connector_owner_scope(self, *, session_id: str):
-        assert session_id == "session_fixture"
-        return {"account_ref": "account_fixture", "workspace_ref": "workspace_fixture"}
+        assert session_id in {B62_SESSION, B54_SESSION}
+        if not self.established:
+            # The canonical scope has not been established yet: the lane must
+            # repair it through ensure_connector_context_for_product_user.
+            raise IdentityBridgeError(503, "canonical_scope_not_established", "fixture")
+        return {"account_ref": "account_fixture", "workspace_ref": OWNER_WORKSPACE}
+
+    async def ensure_connector_context_for_product_user(self, *, product_user_id: str):
+        assert product_user_id == OWNER
+        self.established = True
+
+    async def resolve_current_auth_session(self, *, product_id: str, product_user_id: str):
+        assert product_user_id == OWNER
+        return _owner_snapshot(
+            product_id=product_id,
+            session_id=B62_SESSION if product_id == "b62" else B54_SESSION,
+        )
+
+    async def resolve_auth_session(self, *, session_id: str):
+        assert session_id in {B62_SESSION, B54_SESSION}
+        return _owner_snapshot(
+            product_id="b62" if session_id == B62_SESSION else "b54-padiem-claw",
+            session_id=session_id,
+        )
 
 
 class _Admin:
@@ -275,8 +329,14 @@ def _app(monkeypatch: pytest.MonkeyPatch, *, user_mode: bool, complete_after: in
     app.state.central_model_admin_authorizer = _Admin(admin=admin)
     app.state.history_store = history
     app.state.mcp_gateway_executor = execute_mcp_pc_tool
-    app.state.control_plane_identity_authority = _Authority()
+    authority = _Authority()
+    app.state.control_plane_identity_authority = authority
     app.state.oracle_mesh_return_source = _MeshSource()
+    # #9976: the strict owner cross-check re-reads both canonical sessions.
+    attach_owner_identity(
+        app.state, owner=OWNER, subject=SUBJECT, tenant=OWNER_WORKSPACE,
+        session_id=B62_SESSION, authority=authority,
+    )
     return app, history, gateway_store
 
 
@@ -748,9 +808,16 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
         def command_target(self, *, account_ref: str, device_id: str):
             return None
 
-    async def missing_subject(*_args, **_kwargs):
-        raise RuntimeError("subject_unavailable")
-
+    # #9976: an owner whose canonical connector scope is not established yet.
+    # The lane repairs it through ensure_connector_context_for_product_user on
+    # the strength of the active link alone, and only then may queue.
+    authority = _Authority()
+    authority.established = False
+    app.state.control_plane_identity_authority = authority
+    attach_owner_identity(
+        app.state, owner=OWNER, subject=SUBJECT, tenant=OWNER_WORKSPACE,
+        session_id=B62_SESSION, authority=authority,
+    )
     app.state.pc_device_pairing_store = PairedOnly()
     app.state.oracle_mesh_return_source = NoMap()
     # A fresh Broker receipt is connectivity evidence, not an owner grant.
@@ -763,7 +830,6 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
         },
     )
     monkeypatch.setattr(execution, "_check_mesh_grant", chat_pc_drive._check_mesh_grant)
-    monkeypatch.setattr(oracle_mesh_dispatch, "mode_connector_read", missing_subject)
 
     with TestClient(app) as client:
         response = _call(
@@ -772,6 +838,8 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
         )
     assert response.status_code == 200, response.text
     result = response.json()["result"]["structuredContent"]
+    # The scope was repaired before anything was queued.
+    assert authority.established is True
     assert result["status"] in {"queued", "completed"}, result
     assert len(history.queue) == 1
     assert history.queue[0]["user_mode"] is True

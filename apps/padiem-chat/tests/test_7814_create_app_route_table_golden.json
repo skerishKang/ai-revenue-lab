@@ -817,28 +817,28 @@
   ],
   "endpoint": "email_confirmation_rpc"
  },
-  {
-   "type": "Route",
-   "path": "/internal/email-confirmation/persona-key-status",
-   "methods": [
-    "DELETE",
-    "GET",
-    "HEAD",
-    "OPTIONS",
-    "PATCH",
-    "POST",
-    "PUT"
-   ],
-   "endpoint": "persona_key_status_rpc"
-  },
-  {
-   "type": "Route",
-   "path": "/internal/account-delete",
-   "methods": [
-    "POST"
-   ],
-   "endpoint": "chat_account_delete_rpc"
-  },
+ {
+  "type": "Route",
+  "path": "/internal/email-confirmation/persona-key-status",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "PATCH",
+   "POST",
+   "PUT"
+  ],
+  "endpoint": "persona_key_status_rpc"
+ },
+ {
+  "type": "Route",
+  "path": "/internal/account-delete",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "chat_account_delete_rpc"
+ },
  {
   "type": "Route",
   "path": "/api/auth/password/change",
@@ -1479,6 +1479,22 @@
    "PATCH"
   ],
   "endpoint": "output_detail"
+ },
+ {
+  "type": "Route",
+  "path": "/api/outputs/{output_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "output_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/outputs/{output_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "output_permanent_delete"
  },
  {
   "type": "Route",
@@ -3047,6 +3063,38 @@
    "POST"
   ],
   "endpoint": "calendar_work_log_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_appointment_permanent_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_work_log_permanent_delete"
  },
  {
   "type": "Route",
