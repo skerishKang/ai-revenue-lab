@@ -10,6 +10,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .history import HistoryStore, validate_conversation_id, validate_project_id
 from .history import PRODUCT_SCOPE_CHAT
 from .member_grade_access import verified_pc_tool_limits
+from .project_files import project_file_trash_expired
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .saved_outputs import (
     MAX_OUTPUT_LIST,
@@ -50,6 +51,10 @@ def _provenance_not_found() -> JSONResponse:
         {"error": {"code": "provenance_not_found", "message": "연결된 대화 또는 프로젝트를 확인할 수 없습니다."}},
         status_code=404,
     )
+
+
+def _conflict(code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=409)
 
 
 async def _json_body(request: Request) -> dict:
@@ -104,6 +109,17 @@ async def outputs_collection(request: Request) -> JSONResponse:
     history, output_store = _stores(request)
     if history is None or output_store is None:
         return _unavailable()
+
+    if request.method == "GET" and request.query_params.get("trashed") == "1":
+        # #9911: the owner's trashed saved outputs, newest first.
+        list_trashed = getattr(output_store, "list_trashed_outputs", None)
+        if not callable(list_trashed):
+            return _unavailable()
+        try:
+            trashed = await list_trashed(uid)
+        except Exception:
+            return _unavailable()
+        return JSONResponse({"outputs": [item.summary_dict() for item in trashed]})
 
     if request.method == "GET":
         # #5882: 목록은 페이지로 이어진다. 커서 없는 호출은 예전 그대로 첫 페이지(100건)를
@@ -220,10 +236,124 @@ async def output_detail(request: Request) -> JSONResponse:
             return _not_found()
         return JSONResponse({"output": saved.detail_dict()})
 
+    trash_fn = getattr(output_store, "trash_output", None)
+    delete_fn = getattr(output_store, "delete_output", None)
+    if not callable(trash_fn) and not callable(delete_fn):
+        return _unavailable()
     try:
-        deleted = await output_store.delete_output(uid, output_id)
+        # Stores without the trash method keep the old hard-delete contract.
+        action = trash_fn if callable(trash_fn) else delete_fn
+        deleted = await action(uid, output_id)
     except Exception:
         return _unavailable()
     if not deleted:
         return _not_found()
-    return JSONResponse({"deleted": True, "id": output_id})
+    payload = {"deleted": True, "id": output_id}
+    if callable(trash_fn):
+        payload["trashed"] = True
+    return JSONResponse(payload)
+
+
+async def _trashed_output(request: Request, uid: str, output_id: str):
+    """(store, record) or a ready JSONResponse verdict."""
+    _, output_store = _stores(request)
+    get_trashed = getattr(output_store, "get_trashed_output", None) if output_store is not None else None
+    if output_store is None or not callable(get_trashed):
+        return None, _unavailable()
+    try:
+        record = await get_trashed(uid, output_id)
+    except Exception:
+        return None, _unavailable()
+    if record is None:
+        return None, _not_found()
+    return output_store, record
+
+
+async def output_restore(request: Request) -> JSONResponse:
+    """POST /api/outputs/{output_id}/restore — undo one trash move."""
+    if not auth_ready(request):
+        return _unavailable()
+    uid = current_user_id(request)
+    if uid is None:
+        return _unauthorized()
+    try:
+        output_id = validate_output_id(request.path_params.get("output_id"))
+    except ValueError:
+        output_id = None
+    if output_id is None:
+        return _not_found()
+    output_store, record = await _trashed_output(request, uid, output_id)
+    if isinstance(record, JSONResponse):
+        return record
+    if record.purging_at:
+        return _conflict("saved_output_purge_in_progress", "삭제 중인 저장한 답변은 되살릴 수 없습니다.")
+    if project_file_trash_expired(record.deleted_at):
+        return _conflict("saved_output_trash_expired", "휴지통 보관 기간이 지났습니다.")
+    restore = getattr(output_store, "restore_output", None)
+    if not callable(restore):
+        return _unavailable()
+    try:
+        if not await restore(uid, output_id):
+            return _not_found()
+        restored = await output_store.get_output(uid, output_id)
+    except Exception:
+        return _unavailable()
+    if restored is None:
+        return _not_found()
+    return JSONResponse({"restored": True, "id": output_id, "output": restored.detail_dict()})
+
+
+async def output_permanent_delete(request: Request) -> JSONResponse:
+    """DELETE /api/outputs/{output_id}/permanent — erase one trashed output."""
+    if not auth_ready(request):
+        return _unavailable()
+    uid = current_user_id(request)
+    if uid is None:
+        return _unauthorized()
+    try:
+        output_id = validate_output_id(request.path_params.get("output_id"))
+    except ValueError:
+        output_id = None
+    if output_id is None:
+        return _not_found()
+    output_store, record = await _trashed_output(request, uid, output_id)
+    if isinstance(record, JSONResponse):
+        return record
+    if record.purging_at:
+        return _conflict("saved_output_purge_in_progress", "이미 삭제 중인 저장한 답변입니다.")
+    try:
+        raw = await _json_body(request)
+    except ValueError:
+        raw = {}
+    if not isinstance(raw.get("name"), str) or raw["name"] != record.title:
+        return JSONResponse(
+            {"error": {"code": "saved_output_name_confirmation_failed",
+                       "message": "저장한 답변 제목을 확인해 주세요."}},
+            status_code=400,
+        )
+    mark = getattr(output_store, "mark_output_purging", None)
+    unmark = getattr(output_store, "unmark_output_purging", None)
+    purge = getattr(output_store, "purge_output", None)
+    if not callable(mark) or not callable(purge):
+        return _unavailable()
+    marked = False
+    try:
+        if not await mark(uid, output_id):
+            return _conflict("saved_output_purge_in_progress", "이미 삭제 중인 저장한 답변입니다.")
+        marked = True
+        purged = await purge(uid, output_id)
+    except Exception:
+        if marked and callable(unmark):
+            try:
+                await unmark(uid, output_id)
+            except Exception:
+                pass
+        return _unavailable()
+    if not purged:
+        if callable(unmark):
+            try:
+                await unmark(uid, output_id)
+            except Exception:
+                pass
+        return _not_found()
+    return JSONResponse({"purged": True, "id": output_id})
