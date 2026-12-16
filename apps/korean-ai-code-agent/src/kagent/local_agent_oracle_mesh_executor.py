@@ -1793,11 +1793,30 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 raise CancelQueryUnavailable("the cancel query failed") from exc
             if status != 200 or not isinstance(body, dict):
                 raise CancelQueryUnavailable("the cancel query was not answered")
-            if body.get("ok") is not True or not isinstance(body.get("cancelled"), bool):
+            if body.get("ok") is False or not isinstance(body.get("cancelled"), bool):
                 raise CancelQueryUnavailable("the cancel answer is not a decision")
             return body["cancelled"]
 
         return probe
+
+    def _owner_stop_reader(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
+        """The ordinary lanes' reading of the stop query: only a confirmed True stops.
+
+        #105: ``_cancel_probe`` raises ``CancelQueryUnavailable`` when the server
+        gave no confirmed answer, which the browser send decision must never
+        read as "not cancelled". Every other lane keeps its former reading - an
+        unreadable answer is not an owner's stop - so the same raise is False
+        here. The browser send gate never uses this wrapper.
+        """
+        probe = self._cancel_probe(dispatch)
+
+        def stopped() -> bool:
+            try:
+                return probe() is True
+            except Exception:
+                return False
+
+        return stopped
 
     def _line_guard(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
         """Ask the server whether this PC's console may be cleared at all.

@@ -127,10 +127,11 @@ def _executor(transport):
     (503, {"ok": False, "error": {"code": "oracle_mesh_cancel_unavailable"}}),
     (500, {"ok": False, "error": {"code": "fixture_error"}}),
     (200, {"ok": True}),
+    (200, {"ok": False, "cancelled": False}),
     (200, {"ok": True, "cancelled": "false"}),
     (200, {"ok": True, "cancelled": 0}),
     (200, ["ok"]),
-], ids=["unavailable", "server-error", "no-flag", "string-flag", "int-flag", "not-object"])
+], ids=["unavailable", "server-error", "no-flag", "ok-false", "string-flag", "int-flag", "not-object"])
 def test_executor_cancel_probe_raises_when_the_answer_is_not_a_decision(status, body):
     probe = _executor(lambda path, _payload: (status, body))._cancel_probe(_dispatch())
     with pytest.raises(CancelQueryUnavailable):
@@ -156,6 +157,11 @@ def test_executor_cancel_probe_returns_only_the_confirmed_boolean():
     probe = _executor(transport)._cancel_probe(_dispatch())
     assert probe() is False
     assert seen == [(CANCEL_PATH, {"dispatch_id": DISPATCH})]
+
+    # A 200 body with an explicit boolean decision is the confirmed answer even
+    # when it carries no ok flag beside it.
+    bare = _executor(lambda path, payload: (200, {"cancelled": False}))
+    assert bare._cancel_probe(_dispatch())() is False
 
     stopped = _executor(lambda path, payload: (200, {"ok": True, "cancelled": True}))
     assert stopped._cancel_probe(_dispatch())() is True

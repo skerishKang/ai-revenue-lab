@@ -168,7 +168,7 @@ def _run(command_port, probe, **kwargs):
     )
 
 
-@pytest.mark.parametrize("key_file", [False, True], ids=["password", "key-file"])
+@pytest.mark.parametrize("key_file", [False, True], ids=["login-pass", "login-key"])
 def test_cancel_during_auth_does_not_write_final_browser_request(tmp_path, monkeypatch, offline_client, key_file):
     _, _, _, calls, stop = offline_client
     stops = []
@@ -196,7 +196,7 @@ def test_cancel_during_auth_does_not_write_final_browser_request(tmp_path, monke
 
 
 @pytest.mark.parametrize("offline_client", ["allow"], indirect=True)
-@pytest.mark.parametrize("key_file", [False, True], ids=["password", "key-file"])
+@pytest.mark.parametrize("key_file", [False, True], ids=["login-pass", "login-key"])
 def test_permit_releases_exact_authorized_frame_on_queue_even_with_session_enabled(
     tmp_path, monkeypatch, offline_client, key_file,
 ):
