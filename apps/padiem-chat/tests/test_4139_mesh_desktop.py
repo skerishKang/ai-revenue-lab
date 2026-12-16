@@ -21,8 +21,10 @@ import pytest
 from app import oracle_mesh_read_return_routes as routes
 from app import oracle_mesh_result_routes as mesh_result_routes
 from app.history import HistoryError, HistoryForbidden, MAX_MESH_ROW_BYTES
+from _support.pc_owner_crosscheck import active_owner_pairing, attach_owner_identity
 
 OWNER = "usr_" + "a" * 32
+SUBJECT = "sub_" + "c" * 32
 ACCOUNT = "account-oracle-1"
 WORKSPACE = "connector-ws-1"
 TENANT_WS = "tenant-ws-1"
@@ -465,7 +467,13 @@ def test_binary_frame_tampered_bytes_are_untrusted(monkeypatch):
 
 def test_binary_frame_never_reaches_a_non_desktop_lane(monkeypatch):
     setup_auth(monkeypatch)
-    state = _state()
+    # #9976: the command lane re-reads both canonical sessions and the owner's
+    # active link before it stages a dispatch.
+    state = attach_owner_identity(
+        _state(), owner=OWNER, subject=SUBJECT, tenant=TENANT_WS,
+        session_id="session.canonical.owner.1",
+    )
+    state.pc_device_pairing_store = active_owner_pairing(OWNER, DEVICE)
     response = asyncio.run(routes.dispatch_oracle_mesh_command_intent(
         Request({"run_id": RUN, "device_id": None, "confirmed": True}, state),
         command="hostname.exe",
