@@ -128,20 +128,32 @@ class _InMemoryApprovedStore:
             {k: v for k, v in row.items() if not k.startswith("_")}
             for row in self.rows.values()
             if row["_user_id"] == user_id and row["_workspace_id"] == workspace_id
+            and not row.get("deleted_at")
         ]
         return matched[:bounded]
 
     async def get_approved_memory(self, *, user_id, workspace_id, memory_id):
         row = self.rows.get(memory_id)
-        if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
+        if (row is None or row["_user_id"] != user_id
+                or row["_workspace_id"] != workspace_id or row.get("deleted_at")):
             return None
         return {k: v for k, v in row.items() if not k.startswith("_")}
     async def update_approved_memory(self, *, user_id, workspace_id, memory_id, edit):
         row = self.rows.get(memory_id)
-        if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
+        if (row is None or row["_user_id"] != user_id
+                or row["_workspace_id"] != workspace_id or row.get("deleted_at")):
             return None
         row.update(name=edit.name, note=edit.note, updated_at=datetime.now(timezone.utc).isoformat())
         return {k: v for k, v in row.items() if not k.startswith("_")}
+
+    async def trash_approved_memory(self, *, user_id, workspace_id, memory_id):
+        row = self.rows.get(memory_id)
+        if row is None or row["_user_id"] != user_id or row["_workspace_id"] != workspace_id:
+            return False
+        if not row.get("deleted_at"):
+            row["deleted_at"] = datetime.now(timezone.utc).isoformat()
+        # Same contract as D1ApprovedMemoryStore: trashing an already trashed row is success.
+        return True
 
     async def delete_approved_memory(self, *, user_id, workspace_id, memory_id):
         row = self.rows.get(memory_id)
@@ -742,13 +754,20 @@ def test_delete_removes_row_from_list_and_detail_and_second_delete_is_404() -> N
     memory_id = _approve_one(client)
     response = client.delete(MEMORY_ITEM_PREFIX + memory_id)
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "deleted": True, "memory_id": memory_id}
+    # #9911: DELETE moves the row to the 30-day trash, so the reply now carries trashed.
+    assert response.json() == {"ok": True, "deleted": True, "trashed": True, "memory_id": memory_id}
     assert client.get(LIST_PATH).json()["memories"] == []
     detail = client.get(MEMORY_ITEM_PREFIX + memory_id)
     assert detail.status_code == 404
     assert detail.json() == _NOT_FOUND_BODY
-    assert client.delete(MEMORY_ITEM_PREFIX + memory_id).status_code == 404
-    assert memory_id not in store.rows
+    # #9911 trash is idempotent (see D1ApprovedMemoryStore.trash_approved_memory), so a
+    # second DELETE answers 200 again instead of the old hard delete's 404.
+    again = client.delete(MEMORY_ITEM_PREFIX + memory_id)
+    assert again.status_code == 200
+    assert again.json() == response.json()
+    # The trashed row stays for restore/purge instead of being erased on the spot.
+    assert store.rows[memory_id].get("deleted_at")
+    assert client.get(LIST_PATH + "?trashed=1").status_code == 503
 
 
 def test_anonymous_cannot_edit_or_delete() -> None:
@@ -770,11 +789,12 @@ def test_delete_storage_failure_fails_closed_and_keeps_row() -> None:
     store = _InMemoryApprovedStore()
     client = _memory_client(store)
     memory_id = _approve_one(client)
-    store.delete_approved_memory = AsyncMock(side_effect=RuntimeError("storage down"))
+    store.trash_approved_memory = AsyncMock(side_effect=RuntimeError("storage down"))
     response = client.delete(MEMORY_ITEM_PREFIX + memory_id)
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "approved_memory_write_failed"
     assert memory_id in store.rows
+    assert not store.rows[memory_id].get("deleted_at")
 
 
 def test_edit_and_delete_are_visible_to_another_app_instance_sharing_the_store() -> None:
