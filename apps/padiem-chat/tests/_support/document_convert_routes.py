@@ -78,7 +78,7 @@ class _Statement:
 class FakeD1:
     """D1-shaped facade over SQLite running the shipped 066 migration."""
 
-    def __init__(self):
+    def __init__(self, *, trash=True):
         self.conn = sqlite3.connect(":memory:", isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
@@ -89,6 +89,8 @@ class FakeD1:
         )
         self.conn.executescript(MIGRATION.read_text(encoding="utf8"))
         self.conn.executescript(SCAN_PAGES_MIGRATION.read_text(encoding="utf8"))
+        if trash:
+            self.conn.executescript(MIGRATION.with_name("178_document_convert_trash.sql").read_text(encoding="utf8"))
 
     def prepare(self, sql):
         return _Statement(self, sql)

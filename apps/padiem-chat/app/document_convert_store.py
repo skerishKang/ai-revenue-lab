@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .document_convert_trash import DocumentConvertTrash, Target, UPLOAD_PENDING
 from .d1_rows import rows_from_result
 
 JOB_STATUS_QUEUED = "queued"
@@ -457,6 +458,7 @@ class D1DocumentConvertStore:
     """D1-backed ledger. Every statement selects on the verified owner id."""
 
     def __init__(self, db: Any) -> None:
+        self.trash = DocumentConvertTrash(self)
         if db is None:
             raise ValueError("D1 binding is required")
         self.db = db
@@ -511,37 +513,69 @@ class D1DocumentConvertStore:
         name: str,
         page_count: int = 0,
         probe: dict[str, Any] | None = None,
+        put_original=None,
+        discard_original=None,
     ) -> ConvertItemRecord:
-        """Register one uploaded document under its own original key.
-
-        The key is derived here rather than handed in, because it needs the id
-        this method mints. A caller that passed a placeholder key first would
-        leave a row pointing at an object that never exists if the upload or the
-        key update failed in between.
-        """
+        """Reserve the original key before writing bytes, then publish the item."""
 
         now = _now_iso()
         record_id = _item_id()
         key = original_object_key(user_id, job_id, record_id)
-        await self._run(
+        visible = await self.trash.active(Target.JOB)
+        pending = put_original is not None
+        inserted = await self._first(
             "INSERT INTO document_convert_items "
             "(id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, NULL, ?, ?)",
+            "SELECT ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ? "
+            "FROM document_convert_jobs WHERE id=? AND user_id=?" + visible + " RETURNING id",
             record_id,
             job_id,
             user_id,
             name[:120],
-            JOB_STATUS_QUEUED,
+            JOB_STATUS_WORKING if pending else JOB_STATUS_QUEUED,
             max(page_count, 0),
             key,
             _encode_report(probe),
+            UPLOAD_PENDING if pending else None,
             now,
             now,
+            job_id,
+            user_id,
+        )
+        if not inserted:
+            raise LookupError("conversion job is no longer active")
+        if put_original is not None:
+            try:
+                await put_original(key)
+            except Exception:
+                if visible:
+                    await self.trash.abandon_upload(user_id, record_id)
+                elif discard_original is not None:
+                    await discard_original(key)
+                    await self._run(
+                        "DELETE FROM document_convert_items WHERE id=? AND user_id=? AND error_code=?",
+                        record_id, user_id, UPLOAD_PENDING,
+                    )
+                raise
+            published = await self._first(
+                "UPDATE document_convert_items SET status=?, error_code=NULL, updated_at=? "
+                "WHERE id=? AND user_id=? AND error_code=?"
+                + (" AND deleted_at IS NULL" if visible else "") + " RETURNING id",
+                JOB_STATUS_QUEUED, _now_iso(), record_id, user_id, UPLOAD_PENDING,
+            )
+            if not published:
+                if discard_original is not None:
+                    await discard_original(key)
+                raise LookupError("conversion upload is no longer active")
+        count_sql = (
+            "(SELECT COUNT(*) FROM document_convert_items i WHERE i.job_id=document_convert_jobs.id "
+            f"AND i.user_id=document_convert_jobs.user_id AND i.deleted_at IS NULL AND i.error_code IS NOT '{UPLOAD_PENDING}')"
+            if visible else "item_count + 1"
         )
         await self._run(
-            "UPDATE document_convert_jobs SET item_count = item_count + 1, updated_at = ? "
-            "WHERE id = ? AND user_id = ?",
+            "UPDATE document_convert_jobs SET item_count = " + count_sql + ", updated_at = ? "
+            "WHERE id = ? AND user_id = ?" + visible,
             now,
             job_id,
             user_id,
@@ -562,9 +596,10 @@ class D1DocumentConvertStore:
         )
 
     async def get_job(self, user_id: str, job_id: str) -> ConvertJobRecord | None:
+        visible = await self.trash.active(Target.JOB)
         row = await self._first(
             "SELECT id, mode, status, item_count, created_at, updated_at "
-            "FROM document_convert_jobs WHERE id = ? AND user_id = ?",
+            "FROM document_convert_jobs WHERE id = ? AND user_id = ?" + visible,
             job_id,
             user_id,
         )
@@ -573,10 +608,11 @@ class D1DocumentConvertStore:
     async def list_jobs(self, user_id: str, *, limit: int) -> list[ConvertJobRecord]:
         # A ledger the owner never filled is not history: it leaves the list once
         # its last item is gone, and get_job still serves an in-flight job by id.
+        visible = await self.trash.active(Target.JOB)
         rows = await self._all(
             "SELECT id, mode, status, item_count, created_at, updated_at "
             "FROM document_convert_jobs WHERE user_id = ? AND item_count > 0 "
-            "ORDER BY updated_at DESC LIMIT ?",
+            + visible + " ORDER BY updated_at DESC LIMIT ?",
             user_id,
             limit,
         )
@@ -595,9 +631,10 @@ class D1DocumentConvertStore:
             return jobs
         wanted = [job.id for job in jobs]
         marks = ", ".join("?" for _ in wanted)
+        visible = await self.trash.active(Target.ITEM)
         rows = await self._all(
             "SELECT job_id, name, status, updated_at FROM document_convert_items "
-            f"WHERE user_id = ? AND job_id IN ({marks}) ORDER BY rowid",
+            f"WHERE user_id = ? AND job_id IN ({marks})" + visible + " ORDER BY rowid",
             user_id,
             *wanted,
         )
@@ -620,20 +657,22 @@ class D1DocumentConvertStore:
         ]
 
     async def get_item(self, user_id: str, item_id: str) -> ConvertItemRecord | None:
+        visible = await self.trash.active(Target.ITEM)
         row = await self._first(
             "SELECT id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-            "FROM document_convert_items WHERE id = ? AND user_id = ?",
+            "FROM document_convert_items WHERE id = ? AND user_id = ?" + visible,
             item_id,
             user_id,
         )
         return _item_from_row(row) if row is not None else None
 
     async def list_items(self, user_id: str, job_id: str) -> list[ConvertItemRecord]:
+        visible = await self.trash.active(Target.ITEM)
         rows = await self._all(
             "SELECT id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-            "FROM document_convert_items WHERE job_id = ? AND user_id = ? ORDER BY rowid",
+            "FROM document_convert_items WHERE job_id = ? AND user_id = ?" + visible + " ORDER BY rowid",
             job_id,
             user_id,
         )
@@ -672,10 +711,11 @@ class D1DocumentConvertStore:
         the row it replaced.
         """
 
+        visible = await self.trash.active(Target.ITEM)
         row = await self._first(
             "UPDATE document_convert_items SET status = ?, updated_at = ? "
             "WHERE id = ? AND user_id = ? AND markdown_key IS NULL "
-            "AND status = ? AND updated_at = ? "
+            "AND status = ? AND updated_at = ?" + visible + " "
             "RETURNING id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at",
             JOB_STATUS_WORKING,
@@ -725,10 +765,13 @@ class D1DocumentConvertStore:
         if status not in _DOCUMENT_STATUSES:
             raise ValueError("변환 상태 값이 올바르지 않습니다.")
         encoded = _encode_report(report)
-        await self._run(
+        visible = await self.trash.active(Target.ITEM)
+        row = await self._first(
             "UPDATE document_convert_items SET status = ?, page_count = ?, "
             "character_count = ?, markdown_key = ?, report_json = ?, error_code = ?, "
-            "updated_at = ? WHERE id = ? AND user_id = ?",
+            "updated_at = ? WHERE id = ? AND user_id = ?" + visible + " "
+            "RETURNING id, job_id, user_id, name, status, page_count, character_count, "
+            "original_key, markdown_key, report_json, error_code, created_at, updated_at",
             status,
             max(page_count, 0),
             max(character_count, 0),
@@ -739,7 +782,7 @@ class D1DocumentConvertStore:
             item_id,
             user_id,
         )
-        return await self.get_item(user_id, item_id)
+        return _item_from_row(row) if row is not None else None
 
     # -- scan page sub-work (#5568 S3) ----------------------------------
     #
@@ -969,9 +1012,10 @@ class D1DocumentConvertStore:
             status = JOB_STATUS_WORKING
         else:
             status = JOB_STATUS_QUEUED
+        visible = await self.trash.active(Target.JOB)
         await self._run(
             "UPDATE document_convert_jobs SET status = ?, updated_at = ? "
-            "WHERE id = ? AND user_id = ?",
+            "WHERE id = ? AND user_id = ?" + visible,
             status,
             _now_iso(),
             job_id,

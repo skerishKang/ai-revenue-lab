@@ -962,6 +962,37 @@
    ]
   ],
   [
+   "/api/document-conversions/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/document-conversions/{job_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/document-conversions/{job_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/document-conversions/items/{item_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/document-conversions/items/{item_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/document-conversions/{job_id}",
    [
     "GET",
