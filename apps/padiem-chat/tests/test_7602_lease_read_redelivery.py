@@ -24,9 +24,11 @@ from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 
 from app import oracle_mesh_read_return_routes as routes
 from _support.mesh_dispatch import _dispatch_kwargs, fixture
+from _support.pc_owner_crosscheck import active_owner_pairing, attach_owner_identity
 
 EXPIRED = "2000-01-01T00:00:00.000Z"
 OWNER = "usr_owner_4139"
+SUBJECT = "sub_" + "c" * 32
 RUN = "run-original-1"
 WORKSPACE = "ws-1"
 ROOT = "C:/Users/limone/Documents/견적"
@@ -165,16 +167,35 @@ def test_a_request_that_says_read_cannot_turn_a_write_into_a_read(monkeypatch):
     async def _target(request, mesh_source, *, account_ref, owner_id, device_id):
         return {"node_ref": "node-1", "device_id": "device-1"}
 
-    monkeypatch.setattr(
-        routes, "_channel_source",
-        lambda request: SimpleNamespace(execution_mode=routes.EXECUTION_MODE_MESH),
-    )
-    monkeypatch.setattr(mesh_dispatch, '_channel_source', lambda request: SimpleNamespace(execution_mode=routes.EXECUTION_MODE_MESH))
+    class _Channel:
+        """The deployment map binding one account to one PC and its node."""
+
+        execution_mode = routes.EXECUTION_MODE_MESH
+
+        def command_target(self, *, account_ref, device_id):
+            return {"account_ref": "acct-1", "device_id": "device-1",
+                    "node_ref": "node-1", "command_exec": True}
+
+        def mesh_node_ref_for_device(self, *, device_id):
+            return "node-1"
+
+        def device_scope(self, *, device_id):
+            return {"account_ref": "acct-1", "device_id": "device-1"}
+
+    monkeypatch.setattr(routes, "_channel_source", lambda request: _Channel())
+    monkeypatch.setattr(mesh_dispatch, "_channel_source", lambda request: _Channel())
     monkeypatch.setattr(routes, "_owner_command_target", _target)
     monkeypatch.setattr(mesh_dispatch, "_owner_command_target", _target)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+    state = SimpleNamespace(
         control_plane_identity_authority=_Identity(), history_store=_History(),
-    )))
+        # #9976: the command lane re-reads the owner's active link before staging.
+        pc_device_pairing_store=active_owner_pairing(OWNER, "device-1"),
+    )
+    # #9976: the strict owner cross-check re-reads both canonical sessions.
+    attach_owner_identity(
+        state, owner=OWNER, subject=SUBJECT, tenant=WORKSPACE, session_id="sess-7602",
+    )
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
     response = asyncio.run(routes.dispatch_oracle_mesh_command_intent(
         request,
         command="Remove-Item -LiteralPath 'C:/a.txt'",
