@@ -29,6 +29,8 @@ import time
 from types import SimpleNamespace
 
 from app import oracle_mesh_read_return_routes as routes
+from _support.pc_owner_crosscheck import attach_owner_identity
+from _support.pc_recovery_pairing import active_owner_pairing
 
 OWNER = "usr_" + "a" * 32
 SUBJECT = "sub_" + "b" * 32
@@ -168,9 +170,19 @@ def _session(*, tenant_id=WORKSPACE):
 def _state(monkeypatch, session, history, memory_workspace):
     import padiem_control_plane.b54_identity_bridge as bridge
 
+    effective_tenant = (
+        memory_workspace if isinstance(memory_workspace, str) and memory_workspace
+        else session.tenant_id
+    )
+    bridge_session = SimpleNamespace(
+        session_id=session.session_id, product_id=session.product_id,
+        subject=session.subject, tenant_id=effective_tenant,
+        is_active=session.is_active,
+    )
+
     async def fake_bridge(_identity, uid):
         assert uid == OWNER
-        return SimpleNamespace(auth_session=session)
+        return SimpleNamespace(auth_session=bridge_session)
 
     async def memory(request, uid):
         if isinstance(memory_workspace, Exception):
@@ -184,12 +196,17 @@ def _state(monkeypatch, session, history, memory_workspace):
         _mapping(), CHANNEL_SECRET, routes.EXECUTION_MODE_MESH,
     )
     assert source is not None
-    return SimpleNamespace(
+    identity = _Identity(session)
+    state = SimpleNamespace(
         oracle_mesh_return_source=source,
-        control_plane_identity_authority=_Identity(session),
+        control_plane_identity_authority=identity,
         history_store=history,
         claw_engine_desktop_secret=SECRET,
-        pc_device_pairing_store=None,
+        pc_device_pairing_store=active_owner_pairing(OWNER, DEVICE),
+    )
+    return attach_owner_identity(
+        state, owner=OWNER, subject=SUBJECT, tenant=effective_tenant,
+        session_id=session.session_id, authority=identity,
     )
 
 
