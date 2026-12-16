@@ -33,6 +33,7 @@ from _support.chat_pc_drive import (
     _B14, _Bridge, _CHAT_ACCOUNT, _CHAT_CHANNEL_SECRET, _CHAT_CONVERSATION,
     _CHAT_OWNER, _CHAT_RUN, _CHAT_SECRET, _CHAT_SUBJECT, _CHAT_WORKSPACE,
     _History, _chat_mapping, _request)
+from _support.pc_owner_crosscheck import active_owner_pairing, attach_owner_identity
 
 
 def test_model_tool_names_select_the_canonical_plans():
@@ -503,7 +504,14 @@ def test_chat_drive_dispatch_uses_connector_session_with_history_only_run(monkey
         assert connection.execute("SELECT COUNT(*) FROM claw_runs").fetchone()[0] == 0
         state, _ = _chat_state()
         state.history_store = db._store(connection)
-        state.control_plane_identity_authority = Identity()
+        # #9976: the strict cross-check re-reads the owner's canonical sessions
+        # and active link, and this connector authority accepts only its own B54
+        # session. This history fixture lives under its own owner id.
+        state.pc_device_pairing_store = active_owner_pairing(db.OWNER, "chat-device-1")
+        attach_owner_identity(
+            state, owner=db.OWNER, subject=_CHAT_SUBJECT, tenant=db.WORKSPACE,
+            session_id="session.b62", authority=Identity(),
+        )
         monkeypatch.setattr(routes, "_resolve_memory_workspace", workspace)
         monkeypatch.setattr(mesh_dispatch, "_resolve_memory_workspace", workspace)
         monkeypatch.setattr(lane, "promote_chat_pc_stream_run", no_promotion)
@@ -514,7 +522,10 @@ def test_chat_drive_dispatch_uses_connector_session_with_history_only_run(monkey
         assert status == 200, {"response": body, "connector_sessions": seen}
         row = connection.execute("SELECT run_id,kind,state FROM oracle_mesh_dispatch").fetchone()
         assert tuple(row) == (db.RUN, "command", "pending")
-        assert seen == ["session.b54-padiem-claw"]
+        # #9976: the command lane reads the connector scope once for the
+        # dispatch and once for the strict subject/tenant cross-check; every
+        # read still carries the connector's own B54 session, never the B62 one.
+        assert seen == ["session.b54-padiem-claw", "session.b54-padiem-claw"]
         # The file tools and the Claw recovery view resolve the very same
         # history origin, without manufacturing a scheduled automation run.
         for op, path in (("list", "."), ("read", "notes.txt")):
@@ -664,13 +675,21 @@ def _chat_state():
     source = routes.build_oracle_mesh_return_source(
         _chat_mapping(), _CHAT_CHANNEL_SECRET, routes.EXECUTION_MODE_MESH)
     assert source is not None
-    return SimpleNamespace(
+    state = SimpleNamespace(
         oracle_mesh_return_source=source,
         control_plane_identity_authority=_ChatIdentity(),
         history_store=_ChatHistory(),
         connector_txt_read_source=None,
         claw_engine_desktop_secret=_CHAT_SECRET,
-    ), routes
+        # #9976: the command lane re-reads the owner's active link before staging.
+        pc_device_pairing_store=active_owner_pairing(_CHAT_OWNER, "chat-device-1"),
+    )
+    # #9976: the strict owner cross-check needs the canonical sessions too.
+    attach_owner_identity(
+        state, owner=_CHAT_OWNER, subject=_CHAT_SUBJECT, tenant=_CHAT_WORKSPACE,
+        session_id="sess-b62",
+    )
+    return state, routes
 
 
 def _signed_chat_call(state, routes, payload):
