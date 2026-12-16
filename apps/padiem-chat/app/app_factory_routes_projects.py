@@ -15,15 +15,17 @@ from .tus_project_upload import project_file_tus_collection, project_file_tus_it
 
 from .document_convert_page_image import convert_item_original_page
 
+from .document_convert_trash_routes import (
+    convert_item_delete, convert_job_delete, convert_trash_list,
+    convert_trash_permanent, convert_trash_restore,
+)
 from .document_convert_routes import (
     convert_item_detail,
-    convert_item_delete,
     convert_item_markdown,
     convert_item_original,
     convert_item_review,
     convert_item_run,
     convert_job_archive,
-    convert_job_delete,
     convert_job_detail,
     convert_job_files,
     convert_jobs_collection,
@@ -75,6 +77,11 @@ def register_project_document_routes(routes: list) -> None:
         # #5568 PDF→Markdown utility: a work ledger per upload session, one conversion
         # per item, and owner-scoped reads of both the original and the result.
         Route("/api/document-conversions", convert_jobs_collection, methods=["GET", "POST"]),
+        Route("/api/document-conversions/trash", convert_trash_list, methods=["GET"]),
+        Route("/api/document-conversions/{job_id}/restore", convert_trash_restore, methods=["POST"]),
+        Route("/api/document-conversions/{job_id}/permanent", convert_trash_permanent, methods=["DELETE"]),
+        Route("/api/document-conversions/items/{item_id}/restore", convert_trash_restore, methods=["POST"]),
+        Route("/api/document-conversions/items/{item_id}/permanent", convert_trash_permanent, methods=["DELETE"]),
         Route("/api/document-conversions/{job_id}", convert_job_detail, methods=["GET"]),
         Route("/api/document-conversions/{job_id}", convert_job_delete, methods=["DELETE"]),
         Route("/api/document-conversions/{job_id}/files", convert_job_files, methods=["POST"]),

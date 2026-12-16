@@ -244,6 +244,10 @@ def _page_report(rows: list[ScanPageRecord], total: int, page_count: int) -> dic
     }
 
 
+class ScanPublicationUncertain(Exception):
+    """The Markdown is durable but publishing its pointer may have failed."""
+
+
 class _ScanRun:
     """One document's page loop. Holds no state beyond this run."""
 
@@ -315,17 +319,23 @@ class _ScanRun:
         markdown = await self.store_draft()
         rows = sorted(self.rows.values(), key=lambda row: row.page_number)
         report = _page_report(rows, len(self.scan_pages), self.plan.page_count)
-        await self.ledger.complete_item(
-            self.user_id,
-            self.item.id,
-            status=JOB_STATUS_FAILED if failed else JOB_STATUS_REVIEWED,
-            page_count=self.plan.page_count,
-            character_count=len(markdown),
-            markdown_key=self.markdown_key,
-            report=report,
-            error_code=error_code,
-        )
-        await self.ledger.refresh_job(self.user_id, self.job.id)
+        try:
+            await self.ledger.complete_item(
+                self.user_id,
+                self.item.id,
+                status=JOB_STATUS_FAILED if failed else JOB_STATUS_REVIEWED,
+                page_count=self.plan.page_count,
+                character_count=len(markdown),
+                markdown_key=self.markdown_key,
+                report=report,
+                error_code=error_code,
+            )
+        except Exception as error:
+            raise ScanPublicationUncertain from error
+        try:
+            await self.ledger.refresh_job(self.user_id, self.job.id)
+        except Exception:
+            pass
         # The whole Markdown now holds every read page, so the per-page copies
         # are only cleanup. A failed delete must not change the item's state.
         for row in rows:

@@ -1242,6 +1242,47 @@
  },
  {
   "type": "Route",
+  "path": "/api/document-conversions/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "convert_trash_list"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/{job_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "convert_trash_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/{job_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "convert_trash_permanent"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/items/{item_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "convert_trash_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/items/{item_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "convert_trash_permanent"
+ },
+ {
+  "type": "Route",
   "path": "/api/document-conversions/{job_id}",
   "methods": [
    "GET",

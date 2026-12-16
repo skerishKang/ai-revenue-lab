@@ -79,7 +79,7 @@ def _app_surface(app: object) -> dict:
 def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
-    assert len(golden["routes"]) == 379  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 캘린더 휴지통 restore/permanent route 4개
+    assert len(golden["routes"]) == 384  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개
     assert len(golden["state"]) == 152
 
 
@@ -250,7 +250,7 @@ def _binding_kinds(app: object) -> dict:
 
 def test_bindings_golden_is_the_pre_refactor_table():
     golden = bindings_golden()
-    assert len(golden["routes"]) == 379  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 캘린더 휴지통 restore/permanent route 4개
+    assert len(golden["routes"]) == 384  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개
     assert set(golden["bindings"]) == {"base", *BINDING_TOGGLES}
     assert set(golden["states"]) == {"base", *BINDING_TOGGLES}
     # The voice lane is the only pair that changes the app.state NAME list.
@@ -317,7 +317,7 @@ def _record_state_order(monkeypatch: pytest.MonkeyPatch) -> list:
 def test_state_order_golden_is_the_pre_refactor_order():
     golden = state_order_golden()
     # Re-assignment is part of the contract, so the raw list keeps duplicates.
-    assert len(golden["base"]["order"]) == 157
+    assert len(golden["base"]["order"]) == 158
     assert len(set(golden["base"]["order"])) == 152
     assert golden["base"]["order"] == golden["identity_on"]["order"]
 
