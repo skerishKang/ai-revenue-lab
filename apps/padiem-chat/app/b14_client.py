@@ -482,7 +482,7 @@ def _owner_product_tier(profile: str) -> str:
 def _agent_profile(
     *,
     skill: TaskMode,
-    model: str,
+    model: str | None,
     required_capabilities: tuple[str, ...],
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
     max_retries: int | None = None,
@@ -508,6 +508,8 @@ def _agent_profile(
         system_instruction = f"{product_identity} {skill_instruction}"
     else:
         system_instruction = product_identity or skill_instruction
+    if not model and product_tier is None:
+        raise ValueError("model or product_tier is required")
 
     return AgentProfile(
         id=f"b62-{skill.id}",
@@ -519,7 +521,9 @@ def _agent_profile(
         max_tokens=skill.max_tokens,
         required_capabilities=required_capabilities,
         model_policy={
-            "model": model,
+            # An omitted model means "follow the declared product tier's
+            # registry order"; B14 resolves the current grade primary itself.
+            **({"model": model} if model else {}),
             **({"conversation_options": turn_options.to_dict()} if turn_options is not None else {}),
             # Keep unchosen sampling absent: B14 honours provider native defaults.
             # B14 offers no external fallback knob at all now: a manual route
@@ -547,7 +551,7 @@ def _execution_request(
     messages: list[dict[str, str]],
     *,
     skill: TaskMode,
-    model: str,
+    model: str | None,
     required_capabilities: tuple[str, ...],
     additional_system_context: str | None,
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
@@ -950,7 +954,7 @@ class B14Client:
         request = _execution_request(
             policy.messages,
             skill=resolved_skill,
-            model=policy.model_id,
+            model=policy.model_id if getattr(policy, "model_selected", True) else None,
             required_capabilities=("chat",),
             additional_system_context=bounded_context,
             product_tier=tier,
@@ -976,7 +980,7 @@ class B14Client:
         messages: list[dict[str, str]],
         *,
         skill: TaskMode,
-        model: str,
+        model: str | None,
         additional_system_context: str | None,
         max_retries: int | None = None,
         before_dispatch: Callable[[], Awaitable[None]] | None = None,
@@ -1352,7 +1356,7 @@ class B14Client:
         return await self._complete_text(
             policy.messages,
             skill=resolved_skill,
-            model=policy.model_id,
+            model=policy.model_id if getattr(policy, "model_selected", True) else None,
             additional_system_context=bounded_context,
             product_tier=_owner_product_tier(policy.profile),
             product=product,

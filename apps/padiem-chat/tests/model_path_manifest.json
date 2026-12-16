@@ -13,6 +13,7 @@
     "MOCK": "mock"
   },
   "modules": {
+        "test_b14_omitted_default_model.py": "B14_MANAGED",
     "test_2550_stream_fail_taxonomy.py": "B14_MANAGED",
     "test_3930_b54_live_sse_relay.py": "MOCK",
     "test_3936_b54_p01_conversation_authority_seam.py": "MOCK",

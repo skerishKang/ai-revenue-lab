@@ -745,7 +745,8 @@ async def _user_credential_stream_preview(
         )
         ledger = LedgerDraft(
             log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
-            protocol=protocol, streaming=True, requested_model_id=body["model"],
+            protocol=protocol, streaming=True,
+            requested_model_id=body.get("requested_model_id", body["model"]),
             started_at=utc_now_iso(), origin=origin,
         )
     except Exception as ledger_exc:
@@ -907,7 +908,11 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
             skipped(request_id, ledger_exc)
 
         # Validate the exact manual ID before synchronous route admission.
-        if isinstance(raw, dict) and isinstance(raw.get("model"), str):
+        if (
+            isinstance(raw, dict)
+            and isinstance(raw.get("model"), str)
+            and raw["model"].strip()
+        ):
             from app.pilot.platform_secrets import ensure_route_secrets
             _raw_b14 = raw.get("business14")
             _raw_tier = _raw_b14.get("product_tier") if isinstance(_raw_b14, dict) else None
@@ -916,6 +921,14 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 product_tier=_raw_tier if isinstance(_raw_tier, str) else "free",
             )
         body, decision = _validate_preview_body(raw)
+        if "requested_model_id" in body:
+            # An omitted model resolves through the registry tier primary;
+            # load that resolved route's platform secrets before dispatch.
+            from app.pilot.platform_secrets import ensure_route_secrets
+            await ensure_route_secrets(
+                body["model"],
+                product_tier=body.get("business14", {}).get("product_tier", "free"),
+            )
 
         # Tests may inject MockTransport through app.state. Production has no
         # injected transport and therefore uses the provider's normal client.
@@ -956,7 +969,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 protocol=_protocol_for(decision.platform_provider_id,
                                        decision.selected_upstream_model,
                                        tools_declared=tools_declared),
-                streaming=True, requested_model_id=body["model"],
+                streaming=True,
+                requested_model_id=body.get("requested_model_id", body["model"]),
                 started_at=utc_now_iso(), origin=origin,
             )
         except Exception as ledger_exc:

@@ -273,11 +273,33 @@ def _validate_body(raw: Any) -> dict:
     # a fixed message that never repeat what was sent.
     credential = credential_from_body(raw)
 
-    # model
-    if not isinstance(raw.get("model"), str) or not raw["model"].strip():
+    # model. An omitted model is accepted only with an explicit validated
+    # product tier: B14 resolves that grade's current registry primary and
+    # walks its owner-pinned roster. The retired automatic route still has no
+    # special case anywhere; every other unknown id keeps its ordinary refusal.
+    b14_opts = _validate_b14_options(raw.get("business14"))
+    raw_model = raw.get("model")
+    omitted_model = raw_model is None or (
+        isinstance(raw_model, str) and not raw_model.strip()
+    )
+    if omitted_model:
+        if credential is not None:
+            raise _InvalidBody("model must be a non-empty string")
+        tier = b14_opts.get("product_tier")
+        if not tier:
+            raise _InvalidBody("model must be a non-empty string")
+        from . import tier_fallback
+        primary_for = getattr(tier_fallback, "tier_primary_for_grade", None)
+        model = (
+            primary_for(tier) if callable(primary_for)
+            else tier_fallback.effective_tier_primaries().get(tier, "")
+        )
+        if not model:
+            raise _InvalidBody("model must be a non-empty string")
+    elif isinstance(raw_model, str):
+        model = raw_model.strip()
+    else:
         raise _InvalidBody("model must be a non-empty string")
-
-    model = raw["model"].strip()
     # The retired automatic route has no special case anywhere: an id that is
     # not a registered catalog model is refused by the ordinary unknown-model
     # handling like any other string.
@@ -357,8 +379,13 @@ def _validate_body(raw: Any) -> dict:
         "model_parameters": native_options,
         "tools": declared_tools,
         "tool_choice": tool_choice,
-        "business14": _validate_b14_options(raw.get("business14")),
+        "business14": b14_opts,
     }
+    if omitted_model:
+        # Internal ledger marker only: the caller named no model, so the ledger
+        # requested_model_id stays empty while body["model"] holds the resolved
+        # execution winner's route primary.
+        body["requested_model_id"] = None
     # Absent, not None: a request that carried no credential keeps the exact
     # body shape it had before this field existed.
     if credential is not None:
@@ -1085,8 +1112,8 @@ async def _handle_alpha_chat(
             log_id=new_log_id(), request_id=request_id,
             endpoint="/api/pilot/v1/chat/completions",
             protocol=_protocol_for(decision.platform_provider_id, candidate.upstream_model),
-            streaming=False, requested_model_id=model_id, started_at=utc_now_iso(),
-            origin=origin,
+            streaming=False, requested_model_id=body.get("requested_model_id", model_id),
+            started_at=utc_now_iso(), origin=origin,
         )
     except Exception as ledger_exc:
         skipped(request_id, ledger_exc)
@@ -1943,11 +1970,16 @@ async def pilot_chat_completions(
         # schema/route/secret checks, including no-fallback single-attempt.
         # No automatic stream=false upgrade or BYOK/b14-auto promotion.
         # This is a streaming wire opt-in, never an in-memory JSON cap bypass.
-        if (
-            isinstance(raw_body, dict)
-            and raw_body.get("stream") is True
-            and isinstance(raw_body.get("model"), str)
-            and _is_alpha_model(raw_body["model"])
+        stream_body = isinstance(raw_body, dict) and raw_body.get("stream") is True
+        raw_model_value = raw_body.get("model") if isinstance(raw_body, dict) else None
+        raw_b14 = raw_body.get("business14") if isinstance(raw_body, dict) else None
+        raw_tier_value = raw_b14.get("product_tier") if isinstance(raw_b14, dict) else None
+        omitted_raw_model = raw_model_value is None or (
+            isinstance(raw_model_value, str) and not raw_model_value.strip()
+        )
+        if stream_body and (
+            (isinstance(raw_model_value, str) and _is_alpha_model(raw_model_value))
+            or (omitted_raw_model and isinstance(raw_tier_value, str))
         ):
             from .stream_gateway import pilot_stream_preview
 
