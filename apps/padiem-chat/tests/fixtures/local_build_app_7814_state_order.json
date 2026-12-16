@@ -948,24 +948,24 @@
      "PUT"
     ]
    ],
+   [
+    "/internal/email-confirmation/persona-key-status",
     [
-     "/internal/email-confirmation/persona-key-status",
-     [
-      "DELETE",
-      "GET",
-      "HEAD",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-     ]
-    ],
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "PATCH",
+     "POST",
+     "PUT"
+    ]
+   ],
+   [
+    "/internal/account-delete",
     [
-     "/internal/account-delete",
-     [
-      "POST"
-     ]
-    ],
+     "POST"
+    ]
+   ],
    [
     "/api/auth/password/change",
     [
@@ -2614,6 +2614,30 @@
     "/api/calendar/work-logs/{log_id}/completion",
     [
      "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -3755,24 +3779,24 @@
      "PUT"
     ]
    ],
+   [
+    "/internal/email-confirmation/persona-key-status",
     [
-     "/internal/email-confirmation/persona-key-status",
-     [
-      "DELETE",
-      "GET",
-      "HEAD",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-     ]
-    ],
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "PATCH",
+     "POST",
+     "PUT"
+    ]
+   ],
+   [
+    "/internal/account-delete",
     [
-     "/internal/account-delete",
-     [
-      "POST"
-     ]
-    ],
+     "POST"
+    ]
+   ],
    [
     "/api/auth/password/change",
     [
@@ -5421,6 +5445,30 @@
     "/api/calendar/work-logs/{log_id}/completion",
     [
      "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [

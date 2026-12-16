@@ -118,6 +118,14 @@
     "calendar-appointment-invalid": "Check the appointment details.",
     "calendar-appointment-unauthorized": "Please sign in and try again.",
     "calendar-appointment-unavailable": "Could not save the appointment. Please try again shortly.",
+    "calendar-trash-confirm-title": "Delete item",
+    "calendar-trash-confirm-message": "Move “{name}” to the trash?",
+    "calendar-trash-cancel": "Cancel",
+    "calendar-trash-confirm": "Move to trash",
+    "calendar-trash-done": "Moved to the trash. It will be deleted automatically after 30 days.",
+    "calendar-trash-undo": "Undo",
+    "calendar-trash-restored": "Restored.",
+    "calendar-trash-failed": "Could not complete the trash action.",
     "calendar-detail-open": "Details",
     "calendar-detail-close": "Close detail",
     "calendar-detail-loading": "Loading details…",
@@ -658,6 +666,7 @@
     const appointmentDescription = document.getElementById("calendarAppointmentDescription");
     const appointmentSubmit = document.getElementById("calendarAppointmentSubmit");
     const appointmentStatus = document.getElementById("calendarAppointmentStatus");
+    const trashNotice = document.getElementById("calendarTrashNotice");
     const appointmentTimezoneField = document.getElementById("calendarAppointmentTimeZoneField");
     const appointmentStartField = document.getElementById("calendarAppointmentStartField");
     const appointmentEndField = document.getElementById("calendarAppointmentEndField");
@@ -676,6 +685,7 @@
     let activeDetailPanel = null;
     let lastRecordStatus = null;
     let lastAppointmentStatus = null;
+    let pendingTrashUndo = null;
 
     let editingEntry = null;
     const recordBox = document.getElementById("calendarRecord");
@@ -713,7 +723,10 @@
       const idPrefix = log ? "item_log_" : "item_apt_";
       const rawId = item && typeof item.calendar_item_id === "string" && item.calendar_item_id.startsWith(idPrefix)
         ? item.calendar_item_id.slice(idPrefix.length) : "";
-      editingEntry = rawId && isCalendarItemId(rawId) ? { kind: kind, id: rawId } : null;
+      editingEntry = rawId && isCalendarItemId(rawId) ? {
+        kind: kind, id: rawId,
+        title: item && typeof item.title === "string" ? item.title.trim() : "",
+      } : null;
       ensureEditorButtons(box, kind);
       const del = box.querySelector ? box.querySelector("[data-calendar-delete]") : null;
       if (del) del.hidden = !editingEntry;
@@ -741,9 +754,50 @@
       const focusTarget = log ? recordTitle : appointmentTitle;
       if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
     }
+    function clearTrashNotice() {
+      pendingTrashUndo = null;
+      if (!trashNotice) return;
+      trashNotice.hidden = true;
+      trashNotice.replaceChildren();
+    }
+    function showTrashNotice(key, endpoint, title) {
+      if (!trashNotice) return;
+      pendingTrashUndo = endpoint ? { endpoint: endpoint, title: title || "" } : null;
+      trashNotice.replaceChildren(el("span", "", text(key, endpoint ? { name: title } : undefined)));
+      if (endpoint) {
+        const undo = el("button", "calendar-retry-button", text("calendar-trash-undo"));
+        undo.type = "button";
+        undo.addEventListener("click", () => restoreTrash(endpoint, undo));
+        trashNotice.append(undo);
+      }
+      trashNotice.dataset.recordStatus = "created";
+      trashNotice.hidden = false;
+    }
+    async function restoreTrash(endpoint, button) {
+      button.disabled = true;
+      try {
+        const response = await fetch(endpoint + "/restore", {method: "POST", cache: "no-store", credentials: "same-origin", headers: {Accept: "application/json"}});
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body || body.ok !== true || body.restored !== true) throw new Error("restore_failed");
+        showTrashNotice("calendar-trash-restored");
+        await load();
+      } catch (_) {
+        showTrashNotice("calendar-trash-failed");
+      }
+    }
     async function deleteEntry(kind, button) {
       if (!editingEntry || editingEntry.kind !== kind) return;
-      if (!window.confirm(korean() ? "이 항목을 삭제할까요?" : "Delete this event?")) return;
+      const title = editingEntry.title || ((kind === "work_log" ? recordTitle : appointmentTitle) || {}).value?.trim() || text("calendar-item-untitled");
+      const localizedMessage = text("calendar-trash-confirm-message", { name: title });
+      const message = localizedMessage.includes(title) ? localizedMessage : `“${title}” ${localizedMessage}`;
+      const dialog = window.PadiemConfirmDialog;
+      const confirmed = dialog && typeof dialog.confirm === "function"
+        ? await dialog.confirm({
+          title: text("calendar-trash-confirm-title"), message: message,
+          cancelLabel: text("calendar-trash-cancel"), confirmLabel: text("calendar-trash-confirm"),
+        })
+        : (typeof window.confirm === "function" ? window.confirm(message) : false);
+      if (!confirmed) return;
       const prefix = kind === "work_log" ? WORK_LOG_ROUTE : APPOINTMENT_ROUTE;
       const endpoint = prefix + "/" + encodeURIComponent(editingEntry.id);
       button.disabled = true;
@@ -753,6 +807,8 @@
         if (!response.ok || !body || body.ok !== true || body.deleted !== true) throw new Error("delete_failed");
         closeEditor();
         await load();
+        if (body.trashed === true) showTrashNotice("calendar-trash-done", endpoint, title);
+        else clearTrashNotice();
       } catch (_) {
         if (kind === "work_log") showRecordStatus("unavailable");
         else showAppointmentStatus("unavailable");
@@ -1556,6 +1612,7 @@
       list.replaceChildren();
       renderCalendarVisual([]);
       closeEditor();
+      clearTrashNotice();
       setStatus("empty");
       if (next.authenticated && shell.dataset.state === "calendar") load();
     });
