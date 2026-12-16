@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse
 from .auth_routes import current_user_id
 from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
 from .mcp_connector_address import request_connector
-from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, canonical_resource
+from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource
 from .same_origin_guard import expected_browser_origin
 
 
@@ -82,8 +82,11 @@ async def authenticate_mcp_request(request) -> dict | None:
             return None
         if identity.get("kind") == "oauth":
             # #9124: a token is good for the address it was issued for and no other.
-            expected_resource = canonical_resource(
-                getattr(request.app.state, "settings", None), request_connector(request))
+            # An alias address is one address: its own token, and nobody else's.
+            expected_resource = request_resource(
+                getattr(request.app.state, "settings", None),
+                getattr(getattr(request, "url", None), "path", None),
+                request_connector(request))
             if (not expected_resource or identity.get("resource") != expected_resource
                     or identity.get("scope") != MCP_OAUTH_SCOPE):
                 return None

@@ -30,9 +30,11 @@ from .mcp_oauth_metadata import (
     AUTHORIZE_PATH,
     MCP_OAUTH_SCOPE,
     PROTECTED_RESOURCE_METADATA_PATH,
+    PROTECTED_RESOURCE_METADATA_RESOURCE_PATH,
     REGISTER_PATH,
     REVOKE_PATH,
     TOKEN_PATH,
+    alias_of,
     canonical_resource,
     issuer,
     issuer_for,
@@ -373,6 +375,18 @@ def _consent_page():
 async def protected_resource_metadata(request):
     settings = _settings(request)
     document = _prm_document(settings, request_connector(request))
+    if not document.get("resource") or not all(document.get("authorization_servers") or [None]):
+        return _oauth_error(503, "temporarily_unavailable")
+    return _json(document)
+
+
+async def protected_resource_metadata_alias(request):
+    """The protected-resource document for one alias address, naming that address."""
+    found = alias_of(request.url.path)
+    if found is None or found[0] != PROTECTED_RESOURCE_METADATA_RESOURCE_PATH:
+        return _oauth_error(404, "not_found")
+    settings = _settings(request)
+    document = _prm_document(settings, request_connector(request), found[1])
     if not document.get("resource") or not all(document.get("authorization_servers") or [None]):
         return _oauth_error(503, "temporarily_unavailable")
     return _json(document)
@@ -835,6 +849,7 @@ async def revoke(request):
 
 def mcp_oauth_routes():
     metadata = _cors_endpoint(protected_resource_metadata, methods={"GET"})
+    metadata_alias = _cors_endpoint(protected_resource_metadata_alias, methods={"GET"})
     server_metadata = _cors_endpoint(authorization_server_metadata, methods={"GET"})
     token_endpoint = _cors_endpoint(token, methods={"POST"})
     register_endpoint = _cors_endpoint(register_client, methods={"POST"})
@@ -842,6 +857,8 @@ def mcp_oauth_routes():
     return [
         Route(PROTECTED_RESOURCE_METADATA_PATH, metadata, methods=["GET", "OPTIONS"]),
         Route(PROTECTED_RESOURCE_METADATA_PATH + "/api/mcp", metadata, methods=["GET", "OPTIONS"]),
+        Route(PROTECTED_RESOURCE_METADATA_RESOURCE_PATH + "/{alias:path}", metadata_alias,
+              methods=["GET", "OPTIONS"]),
         Route(AUTHORIZATION_SERVER_METADATA_PATH, server_metadata, methods=["GET", "OPTIONS"]),
         Route(AUTHORIZE_INFO_PATH, authorize_info, methods=["GET"]),
         Route(SWITCH_ACCOUNT_PATH, switch_account, methods=["POST"]),
@@ -858,5 +875,6 @@ __all__ = [
     "PROTECTED_RESOURCE_METADATA_PATH", "REGISTER_PATH", "REVOKE_PATH", "TOKEN_PATH",
     "SWITCH_ACCOUNT_PATH", "authorize_get", "authorize_info", "authorize_post",
     "mcp_oauth_routes", "switch_account",
-    "protected_resource_metadata", "register_client", "revoke", "token",
+    "protected_resource_metadata", "protected_resource_metadata_alias", "register_client",
+    "revoke", "token",
 ]

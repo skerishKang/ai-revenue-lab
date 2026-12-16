@@ -14,7 +14,9 @@ const BASE = "https://chat.padiem.net";
 const OAUTH_REQUESTS = [
   ["GET", "/.well-known/oauth-protected-resource"],
   ["GET", "/.well-known/oauth-protected-resource/api/mcp"],
+  ["GET", "/.well-known/oauth-protected-resource/api/mcp/alpha-1"],
   ["GET", "/.well-known/oauth-authorization-server"],
+  ["POST", "/api/mcp/alpha-1"],
   ["GET", "/oauth/authorize?response_type=code&client_id=mcpc_x"],
   ["GET", "/oauth/authorize/info?response_type=code&client_id=mcpc_x"],
   ["POST", "/oauth/authorize"],
@@ -153,6 +155,22 @@ test("OAuth uses the API read budget, not the generic 8s write/read deadline", a
     method: "POST", body: "a=1", headers: { "content-type": "application/x-www-form-urlencoded" },
   }), env);
   assert.equal(postResponse.status, 200);
+});
+
+test("an alias MCP address keeps the MCP budget and other suffixes do not", async () => {
+  const env = baseEnv({ UPSTREAM_TIMEOUT_MS: "8000", MCP_TIMEOUT_MS: "40" });
+  const post = (path) => new Request(BASE + path, {
+    method: "POST", body: "{}", headers: { "content-type": "application/json" },
+  });
+  const slow = () => createFront({
+    fetchImpl: delayed(120, new Response('{"ok":true}', { status: 200 })),
+  });
+  assert.equal((await slow()(post("/api/mcp"), env)).status, 504);
+  assert.equal((await slow()(post("/api/mcp/alpha-1"), env)).status, 504);
+  // Anything that is not one lowercase word after the path is not the MCP address.
+  for (const path of ("/api/mcp/alpha-1/extra", "/api/mcp/Upper", "/api/mcp/has_underscore")) {
+    assert.equal((await slow()(post(path), env)).status, 200, path);
+  }
 });
 
 test("other /.well-known paths are not broadened into the OAuth budget", async () => {
