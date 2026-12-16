@@ -1331,7 +1331,7 @@
        </div>
        <section class="meeting-records" aria-labelledby="meetingRecordsTitle">
         <h3 id="meetingRecordsTitle" data-locale-key="meeting-records-title">회의 기록</h3>
-        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button></div>
+        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button><button type="button" id="meetingTrashToggle" aria-pressed="false">휴지통 보기</button></div>
         <div class="meeting-records-list" id="meetingRecordsList"></div>
         <p class="meeting-records-empty" id="meetingRecordsEmpty" hidden data-locale-key="meeting-records-empty">저장된 회의 기록이 없습니다.</p>
         <p class="meeting-records-status" id="meetingRecordsStatus" role="status" aria-live="polite"></p>
@@ -1539,6 +1539,7 @@
        routing, no network; the surface CSS is mobile-header-collapse.css. -->
   <script src="./mobile-header-collapse.js"></script>
   <script src="./meeting-drive-upload.js"></script>
+  <script src="./meeting-trash.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
   <script src="./chat-wide-view.js"></script>
