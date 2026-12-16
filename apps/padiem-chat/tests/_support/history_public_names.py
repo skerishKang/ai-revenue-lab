@@ -14,6 +14,10 @@ PUBLIC_NAMES = {
     'delete_project_conversations', 'get_trashed_project', 'list_trashed_projects',
     'mark_project_purging', 'purge_project', 'restore_project',
     'trash_project', 'unmark_project_purging',
+    # #9911: conversation-trash store surface added by the conversation trash flow.
+    'get_trashed_conversation', 'list_trashed_conversations',
+    'mark_conversation_purging', 'purge_conversation', 'restore_conversation',
+    'trash_conversation', 'unmark_conversation_purging',
     'ensure_claw_automation_conversation',
     'expire_stale_confirmation_cards', 'finalize_claw_approval_claim',
     'find_pass' 'word_credential', 'find_pass' 'word_credential_by_user_id',

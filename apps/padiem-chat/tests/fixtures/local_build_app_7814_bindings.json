@@ -1156,6 +1156,18 @@
    ]
   ],
   [
+   "/api/conversations/{conversation_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/conversations/{conversation_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/desktop/conversations",
    [
     "GET",

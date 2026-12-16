@@ -40,6 +40,8 @@ from .byok_routes import (
 
 from .conversation_routes import (
     api_conversation_detail,
+    api_conversation_permanent_delete,
+    api_conversation_restore,
     api_conversation_search,
     api_conversation_update,
     api_conversations,
@@ -68,6 +70,9 @@ def register_chat_routes(routes: list) -> None:
         Route("/api/conversations/{conversation_id}", api_conversation_detail, methods=["GET", "DELETE"]),
         # #7175: owner-scoped rename/pin. Same path, mutating method only.
         Route("/api/conversations/{conversation_id}", api_conversation_update, methods=["PATCH"]),
+        # #9911: owner-scoped conversation trash restore/permanent delete.
+        Route("/api/conversations/{conversation_id}/restore", api_conversation_restore, methods=["POST"]),
+        Route("/api/conversations/{conversation_id}/permanent", api_conversation_permanent_delete, methods=["DELETE"]),
         # #3436 B2c: the GET-only canonical conversation surface for the paired
         # Desktop. Identity is the canonical broker device session, derived
         # server-side; it creates, deletes and writes nothing, and no browser
