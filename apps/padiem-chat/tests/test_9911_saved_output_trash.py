@@ -19,7 +19,7 @@ from app import saved_output_routes
 from app.account_deletion import _USER_KEYED_TABLES, _delete_batch
 from app.d1_sqlite import SqliteD1
 from app.saved_output_purge import purge_expired_saved_outputs
-from app.saved_outputs import D1SavedOutputStore
+from app.saved_outputs import D1SavedOutputStore, SavedOutputRecord
 from _support.migrated_db_template import migrated_connection
 
 OWNER = "usr_" + "a" * 32
@@ -222,6 +222,55 @@ async def test_trashed_output_leaves_list_and_conversation_stays(store, db):
     # conversation or project it came from.
     assert _scalar(db, "SELECT COUNT(*) FROM conversations WHERE id=?", CONVERSATION) == 1
     assert _scalar(db, "SELECT COUNT(*) FROM projects WHERE id=?", PROJECT) == 1
+
+
+class _NoTrashStore:
+    def __init__(self, record):
+        self.record = record
+        self.delete_calls = 0
+
+    async def list_outputs(self, user_id, limit=100):
+        return [self.record] if user_id == OWNER else []
+
+    async def get_output(self, user_id, output_id):
+        if user_id == OWNER and output_id == self.record.id:
+            return self.record
+        return None
+
+    async def delete_output(self, user_id, output_id):
+        self.delete_calls += 1
+        return True
+
+
+async def test_store_without_trash_methods_refuses_and_keeps_row():
+    record = SavedOutputRecord(
+        id="out_" + "e" * 32, title="휴지통 없는 저장소", content_text="본문",
+        created_at="2026-01-01T00:00:00Z", updated_at="2026-01-01T00:00:00Z",
+    )
+    fake = _NoTrashStore(record)
+
+    deleted = await saved_output_routes.output_detail(
+        _request(fake, method="DELETE", output_id=record.id))
+    assert deleted.status_code == 503
+    assert _json(deleted)["error"]["code"] == "saved_output_trash_unavailable"
+    assert fake.delete_calls == 0
+    assert await fake.get_output(OWNER, record.id) is record
+
+    trashed = await saved_output_routes.outputs_collection(
+        _request(fake, query=b"trashed=1"))
+    assert trashed.status_code == 503
+    assert _json(trashed)["error"]["code"] == "saved_output_trash_unavailable"
+
+    restored = await saved_output_routes.output_restore(
+        _request(fake, method="POST", output_id=record.id))
+    assert restored.status_code == 503
+    assert _json(restored)["error"]["code"] == "saved_output_trash_unavailable"
+
+    purged = await saved_output_routes.output_permanent_delete(
+        _request(fake, method="DELETE", output_id=record.id, body={"name": record.title}))
+    assert purged.status_code == 503
+    assert _json(purged)["error"]["code"] == "saved_output_trash_unavailable"
+    assert await fake.get_output(OWNER, record.id) is record
 
 
 async def test_account_deletion_removes_trashed_outputs(store, db):

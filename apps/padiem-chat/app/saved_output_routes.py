@@ -32,6 +32,13 @@ def _unavailable() -> JSONResponse:
     )
 
 
+def _trash_unavailable() -> JSONResponse:
+    return JSONResponse(
+        {"error": {"code": "saved_output_trash_unavailable", "message": "저장한 답변 휴지통을 현재 사용할 수 없습니다."}},
+        status_code=503,
+    )
+
+
 def _unauthorized() -> JSONResponse:
     return JSONResponse(
         {"error": {"code": "unauthorized", "message": "저장한 답변을 사용하려면 로그인이 필요합니다."}},
@@ -114,7 +121,7 @@ async def outputs_collection(request: Request) -> JSONResponse:
         # #9911: the owner's trashed saved outputs, newest first.
         list_trashed = getattr(output_store, "list_trashed_outputs", None)
         if not callable(list_trashed):
-            return _unavailable()
+            return _trash_unavailable()
         try:
             trashed = await list_trashed(uid)
         except Exception:
@@ -237,21 +244,16 @@ async def output_detail(request: Request) -> JSONResponse:
         return JSONResponse({"output": saved.detail_dict()})
 
     trash_fn = getattr(output_store, "trash_output", None)
-    delete_fn = getattr(output_store, "delete_output", None)
-    if not callable(trash_fn) and not callable(delete_fn):
-        return _unavailable()
+    if not callable(trash_fn):
+        # #9911: never fall back to a hard delete when the store cannot trash.
+        return _trash_unavailable()
     try:
-        # Stores without the trash method keep the old hard-delete contract.
-        action = trash_fn if callable(trash_fn) else delete_fn
-        deleted = await action(uid, output_id)
+        deleted = await trash_fn(uid, output_id)
     except Exception:
         return _unavailable()
     if not deleted:
         return _not_found()
-    payload = {"deleted": True, "id": output_id}
-    if callable(trash_fn):
-        payload["trashed"] = True
-    return JSONResponse(payload)
+    return JSONResponse({"deleted": True, "id": output_id, "trashed": True})
 
 
 async def _trashed_output(request: Request, uid: str, output_id: str):
@@ -259,7 +261,7 @@ async def _trashed_output(request: Request, uid: str, output_id: str):
     _, output_store = _stores(request)
     get_trashed = getattr(output_store, "get_trashed_output", None) if output_store is not None else None
     if output_store is None or not callable(get_trashed):
-        return None, _unavailable()
+        return None, _trash_unavailable()
     try:
         record = await get_trashed(uid, output_id)
     except Exception:
@@ -291,7 +293,7 @@ async def output_restore(request: Request) -> JSONResponse:
         return _conflict("saved_output_trash_expired", "휴지통 보관 기간이 지났습니다.")
     restore = getattr(output_store, "restore_output", None)
     if not callable(restore):
-        return _unavailable()
+        return _trash_unavailable()
     try:
         if not await restore(uid, output_id):
             return _not_found()
@@ -334,8 +336,8 @@ async def output_permanent_delete(request: Request) -> JSONResponse:
     mark = getattr(output_store, "mark_output_purging", None)
     unmark = getattr(output_store, "unmark_output_purging", None)
     purge = getattr(output_store, "purge_output", None)
-    if not callable(mark) or not callable(purge):
-        return _unavailable()
+    if not callable(mark) or not callable(unmark) or not callable(purge):
+        return _trash_unavailable()
     marked = False
     try:
         if not await mark(uid, output_id):
