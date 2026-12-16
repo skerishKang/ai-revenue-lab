@@ -340,6 +340,50 @@ async def test_account_deletion_removes_trashed_calendar_rows(store, db):
                    other.appointment_id) == 1
 
 
+async def test_store_without_trash_methods_answers_503_and_never_hard_deletes(
+    store, db, monkeypatch
+):
+    apt = await _appointment(store, "남을 일정")
+    log = await _work_log(store, "남을 기록")
+    hard_deleted = []
+
+    class LegacyStore:
+        """A store that still offers the pre-#9911 hard delete and no trash move."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            if name in ("delete_appointment", "delete_work_log"):
+                async def _record(*args):
+                    hard_deleted.append((name, args))
+                return _record
+            if name in ("trash_appointment", "trash_work_log"):
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(calendar_routes, "_get_calendar_store", lambda _request: LegacyStore(store))
+
+    apt_response = await calendar_routes.calendar_appointment_manage(
+        _request(method="DELETE", path_params={"appointment_id": apt.appointment_id}))
+    assert apt_response.status_code == 503
+    assert _json(apt_response)["error"]["code"] == "calendar_trash_unavailable"
+    log_response = await calendar_routes.calendar_work_log_manage(
+        _request(method="DELETE", path_params={"log_id": log.log_id}))
+    assert log_response.status_code == 503
+    assert _json(log_response)["error"]["code"] == "calendar_trash_unavailable"
+
+    assert hard_deleted == []
+    assert _scalar(db, "SELECT COUNT(*) FROM padiem_calendar_appointment WHERE id=?",
+                   apt.appointment_id) == 1
+    assert _scalar(db, "SELECT deleted_at FROM padiem_calendar_appointment WHERE id=?",
+                   apt.appointment_id) is None
+    assert _scalar(db, "SELECT COUNT(*) FROM padiem_calendar_work_log WHERE id=?",
+                   log.log_id) == 1
+    assert _scalar(db, "SELECT deleted_at FROM padiem_calendar_work_log WHERE id=?",
+                   log.log_id) is None
+
+
 async def test_in_memory_store_parity_for_trash_restore_and_purge():
     store = InMemoryCalendarStore()
     apt = await _appointment(store, "메모리 일정", day="2026-12-20")
