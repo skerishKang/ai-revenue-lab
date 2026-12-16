@@ -285,8 +285,11 @@ class ParallelB62JobsContract(unittest.TestCase):
         keys = ("CONTRACT_RESULT", "MIXED_RESULT", "TESTS_RESULT", "SOURCE_READ_RESULT",
                 "CHAT_RESULT", "PARSER_RESULT", "ATTEMPT_RESULT", "FULL_RESULT",
                 "WORKER_RESULT", "MM_RESULT", "UI_RESULT", "QUICK_RESULT")
+        # #9991: the date-dependent golden lane runs on every non-draft event,
+        # main push included, so the light aggregate must see it succeed.
         env = dict(os.environ, MAIN_PUSH="true", PLAN_RESULT="success", LANE="full",
-                   SCOPE="full", **dict.fromkeys(keys, "skipped"))
+                   SCOPE="full", DATE_GOLDEN_RESULT="success",
+                   **dict.fromkeys(keys, "skipped"))
         def run(**changes):
             return subprocess.run(["bash", "-c", script], env=dict(env, **changes),
                                   capture_output=True, text=True, timeout=10).returncode
@@ -294,6 +297,8 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertEqual(run(SCOPE="static_only", UI_RESULT="success"), 0)
         self.assertEqual(run(LANE="model_registration_only", QUICK_RESULT="success"), 0)
         self.assertNotEqual(run(PLAN_RESULT="failure"), 0)
+        self.assertNotEqual(run(DATE_GOLDEN_RESULT="failure"), 0)
+        self.assertNotEqual(run(DATE_GOLDEN_RESULT="skipped"), 0)
         self.assertNotEqual(run(CHAT_RESULT="success"), 0)
         self.assertNotEqual(run(SCOPE="static_only", UI_RESULT="failure"), 0)
 
