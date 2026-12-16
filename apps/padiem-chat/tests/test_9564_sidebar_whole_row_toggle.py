@@ -218,7 +218,8 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
             self.assertTrue(scroll["morePresent"], scroll)
             self.assertTrue(scroll["listInsideSection"], scroll)
             self.assertTrue(scroll["sectionAboveTools"], scroll)
-            self.assertEqual(scroll["sectionOverflow"], "hidden")
+            # 한 줄기 스크롤: 최근 대화 칸은 스스로 자르지 않고 .sidebar-upper 통로 안에서 흐른다.
+            self.assertEqual(scroll["sectionOverflow"], "visible")
         finally:
             ctx.close()
 

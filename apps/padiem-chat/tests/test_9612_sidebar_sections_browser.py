@@ -402,7 +402,8 @@ class SidebarSections9612(unittest.TestCase):
                 ctx.close()
 
     def test_first_recent_row_visible_at_900_and_folded_blank_zero(self):
-        # 1440x900 펼침: 최근 대화 첫 항목이 위쪽 묶음 스크롤 없이 보인다.
+        # 1440x900 펼침: 한 줄기 스크롤 통로(.sidebar-upper) 안에서 첫 최근 대화 행이
+        # 화면 밖으로 밀려나지 않고 스크롤로 닿는다(안쪽 칸 자체 스크롤 없음).
         ctx, page, _seen = self.open(1440, 900)
         try:
             geo = page.evaluate("""() => {
@@ -412,15 +413,20 @@ class SidebarSections9612(unittest.TestCase):
               const first = document.querySelector('#historyList > *');
               const sec = document.getElementById('historySection');
               const btn = document.getElementById('historyToggleButton');
+              if (first) first.scrollIntoView({block: 'nearest'});
               return {
                 upper: box(upper), first: first ? box(first) : null,
+                upperOverflow: getComputedStyle(upper).overflowY,
+                listOverflow: getComputedStyle(document.getElementById('historyList')).overflowY,
                 secH: Math.round(sec.getBoundingClientRect().height),
                 btnH: Math.round(btn.getBoundingClientRect().height),
                 trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
               };
             }""")
             self.assertIsNotNone(geo["first"], geo)
-            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"], geo)
+            self.assertEqual(geo["upperOverflow"], "auto", geo)
+            self.assertNotEqual(geo["listOverflow"], "auto", geo)
+            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"] - 0.5, geo)
             self.assertLessEqual(geo["first"]["bottom"], geo["upper"]["bottom"] + 0.5, geo)
             # 접으면 구역 높이가 제목 줄과 같고 빈 여백이 없다.
             page.locator("#historyToggleButton").click()

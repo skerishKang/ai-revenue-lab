@@ -161,8 +161,9 @@
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
     <aside class="sidebar" id="sidebar" data-locale-aria-label="main-menu" aria-label="주요 메뉴">
-      <!-- #9612: 위쪽 묶음은 스크롤 통로이고, 고정 칸(머리·하단)은 스크롤 밖이다. -->
-      <div class="sidebar-upper">
+      <!-- 위 고정부(머리): 스크롤 밖에 두어 목록을 굴려도 새 채팅이 제자리에 남는다.
+           가운데(.sidebar-upper)가 유일한 스크롤 통로다. -->
+      <div class="sidebar-head">
       <div class="brand-row">
         <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" data-locale-title="close-menu" aria-label="메뉴 닫기" title="메뉴 닫기">×</button>
         <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
@@ -180,6 +181,8 @@
           <button class="side-item" id="clawNavButton" type="button"><span class="side-icon" aria-hidden="true">◆</span><span data-locale-key="nav-claw">Claw</span></button>
         </nav>
       </div>
+      </div>
+      <div class="sidebar-upper">
       <!-- #7365 대표 결정(2026-11-10): the sidebar groups into 대화 / 도구·일정 /
            내 자료 / 아래 계정. Tools order: Util · Calendar · Automation ·
            Library. The meeting entry lives in the Util tab's meeting tool
