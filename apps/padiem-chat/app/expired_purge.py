@@ -391,6 +391,15 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             batch_size=CONVERSATION_BATCH,
             dry_run=dry_run,
         )
+        # #9911: expired trashed calendar items go in the same pass.
+        from .calendar_trash_purge import purge_expired_calendar_items
+
+        calendar_trash_purged = await purge_expired_calendar_items(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
         from .document_convert_store import D1DocumentConvertStore
 
         pdfmd_purged = await D1DocumentConvertStore(binding).trash.expire(
@@ -447,6 +456,8 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["failed_project_purge_keys"] = project_trash_purged.get("failed_keys", 0)
     counts["deleted_trashed_memories"] = memory_trash_purged["memories"]
     counts["failed_memory_purge_keys"] = memory_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_calendar_items"] = calendar_trash_purged["calendar_items"]
+    counts["failed_calendar_purge_keys"] = calendar_trash_purged.get("failed_keys", 0)
     counts["deleted_pdfmd_jobs"] = pdfmd_purged["jobs"]
     counts["deleted_pdfmd_items"] = pdfmd_purged["items"]
     counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]

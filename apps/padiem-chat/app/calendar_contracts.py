@@ -245,6 +245,8 @@ class CalendarWorkLog:
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None = None
+    deleted_at: datetime | None = None
+    purging_at: datetime | None = None
 
     @classmethod
     def create(
@@ -311,6 +313,8 @@ class CalendarAppointment:
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None = None
+    deleted_at: datetime | None = None
+    purging_at: datetime | None = None
 
     @classmethod
     def create(

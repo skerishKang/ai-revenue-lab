@@ -48,6 +48,7 @@ from .calendar_projection import (
 from .calendar_store import CalendarStore
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace
+from .project_files import project_file_trash_expired
 
 MAX_CALENDAR_BODY_BYTES = 64 * 1024  # 64 KiB
 _MAX_HTTP_LIMIT = 100
@@ -82,6 +83,23 @@ def _error(status_code: int, code: str, message: str) -> JSONResponse:
 
 def _get_calendar_store(request: Request) -> CalendarStore | None:
     return getattr(request.app.state, "calendar_store", None)
+
+
+def _trash_iso_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return str(value)
+
+
+def _trashed_item(projected: dict[str, Any], record: Any) -> dict[str, Any]:
+    projected["deleted_at"] = _trash_iso_text(getattr(record, "deleted_at", None))
+    if getattr(record, "purging_at", None) is not None:
+        projected["purging_at"] = _trash_iso_text(record.purging_at)
+    return projected
 
 
 def _bounded_limit(request: Request, default: int = 20) -> int | JSONResponse:
@@ -411,6 +429,22 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
     if isinstance(limit_val, JSONResponse):
         return limit_val
 
+    if request.query_params.get("trashed") == "1":
+        list_trashed = getattr(store, "list_trashed_work_logs", None)
+        if not callable(list_trashed):
+            return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
+        try:
+            trashed_logs = await list_trashed(workspace_id, owner_id=uid, limit=limit_val)
+        except Exception:
+            return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
+        return JSONResponse(
+            {"ok": True, "trashed": True, "items": [
+                _trashed_item(project_work_log(entry).safe_dict(), entry)
+                for entry in trashed_logs
+            ]},
+            status_code=200,
+            headers=_NO_STORE_HEADERS,
+        )
     try:
         # #2952: the caller is the owner of every row this returns. The workspace
         # is the tenant, so it alone must never be the read scope.
@@ -501,6 +535,22 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
     if isinstance(limit_val, JSONResponse):
         return limit_val
 
+    if request.query_params.get("trashed") == "1":
+        list_trashed = getattr(store, "list_trashed_appointments", None)
+        if not callable(list_trashed):
+            return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
+        try:
+            trashed_apts = await list_trashed(workspace_id, owner_id=uid, limit=limit_val)
+        except Exception:
+            return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
+        return JSONResponse(
+            {"ok": True, "trashed": True, "items": [
+                _trashed_item(project_appointment(entry).safe_dict(), entry)
+                for entry in trashed_apts
+            ]},
+            status_code=200,
+            headers=_NO_STORE_HEADERS,
+        )
     try:
         apts = await store.list_appointments(
             workspace_id,
@@ -535,8 +585,18 @@ async def calendar_appointment_manage(request: Request) -> JSONResponse:
         if existing is None or existing.owner_id != uid:
             return _error(404, "appointment_not_found", "Appointment not found")
         if request.method == "DELETE":
+            trash_fn = getattr(store, "trash_appointment", None)
+            if callable(trash_fn):
+                await trash_fn(workspace_id, uid, appointment_id)
+                return JSONResponse(
+                    {"ok": True, "deleted": True, "appointment_id": appointment_id, "trashed": True},
+                    headers=_NO_STORE_HEADERS,
+                )
             await store.delete_appointment(workspace_id, uid, appointment_id)
-            return JSONResponse({"ok": True, "deleted": True}, headers=_NO_STORE_HEADERS)
+            return JSONResponse(
+                {"ok": True, "deleted": True, "appointment_id": appointment_id},
+                headers=_NO_STORE_HEADERS,
+            )
         body = await _read_json_body(request)
         if isinstance(body, JSONResponse):
             return body
@@ -578,8 +638,18 @@ async def calendar_work_log_manage(request: Request) -> JSONResponse:
         if existing is None or existing.owner_id != uid:
             return _error(404, "work_log_not_found", "Work log not found")
         if request.method == "DELETE":
+            trash_fn = getattr(store, "trash_work_log", None)
+            if callable(trash_fn):
+                await trash_fn(workspace_id, uid, log_id)
+                return JSONResponse(
+                    {"ok": True, "deleted": True, "log_id": log_id, "trashed": True},
+                    headers=_NO_STORE_HEADERS,
+                )
             await store.delete_work_log(workspace_id, uid, log_id)
-            return JSONResponse({"ok": True, "deleted": True}, headers=_NO_STORE_HEADERS)
+            return JSONResponse(
+                {"ok": True, "deleted": True, "log_id": log_id},
+                headers=_NO_STORE_HEADERS,
+            )
         body = await _read_json_body(request)
         if isinstance(body, JSONResponse):
             return body
@@ -651,6 +721,202 @@ async def _calendar_completion(request: Request, *, kind: str) -> JSONResponse:
     else:
         payload = {"ok": True, "work_log": project_work_log(saved).safe_dict()}
     return JSONResponse(payload, headers=_NO_STORE_HEADERS)
+
+
+async def calendar_appointment_restore(request: Request) -> JSONResponse:
+    """POST /api/calendar/appointments/{appointment_id}/restore — undo one trash move."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "Authentication required")
+    store = _get_calendar_store(request)
+    if store is None:
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    appointment_id = request.path_params.get("appointment_id", "")
+    get_trashed = getattr(store, "get_trashed_appointment", None)
+    restore_fn = getattr(store, "restore_appointment", None)
+    if not callable(get_trashed) or not callable(restore_fn):
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    try:
+        record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
+    except CalendarContractError as exc:
+        return _error(400, exc.code, exc.message)
+    except Exception:
+        return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
+    if record is None:
+        return _error(404, "appointment_not_found", "Appointment not found")
+    if getattr(record, "purging_at", None) is not None:
+        return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
+    if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
+        return _error(409, "appointment_trash_expired", "Trash retention has ended")
+    try:
+        restored = await restore_fn(workspace_id, uid, appointment_id)
+        saved = await store.get_appointment(workspace_id, appointment_id, owner_id=uid) if restored else None
+    except Exception:
+        return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
+    if restored is not True or saved is None:
+        return _error(404, "appointment_not_found", "Appointment not found")
+    return JSONResponse(
+        {"ok": True, "restored": True, "appointment_id": appointment_id,
+         "appointment": project_appointment(saved).safe_dict()},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+async def calendar_appointment_permanent_delete(request: Request) -> JSONResponse:
+    """DELETE /api/calendar/appointments/{appointment_id}/permanent — erase one trashed item."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "Authentication required")
+    store = _get_calendar_store(request)
+    if store is None:
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    appointment_id = request.path_params.get("appointment_id", "")
+    get_trashed = getattr(store, "get_trashed_appointment", None)
+    mark_fn = getattr(store, "mark_appointment_purging", None)
+    unmark_fn = getattr(store, "unmark_appointment_purging", None)
+    purge_fn = getattr(store, "purge_appointment", None)
+    if not callable(get_trashed) or not callable(mark_fn) or not callable(purge_fn):
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    try:
+        record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
+    except CalendarContractError as exc:
+        return _error(400, exc.code, exc.message)
+    except Exception:
+        return _error(500, "appointment_mutation_failed", "Unable to delete appointment")
+    if record is None:
+        return _error(404, "appointment_not_found", "Appointment not found")
+    if getattr(record, "purging_at", None) is not None:
+        return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
+    body = await _read_json_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    if not isinstance(body.get("name"), str) or body["name"] != record.title:
+        return _error(400, "appointment_name_confirmation_failed", "Appointment title does not match")
+    marked = False
+    try:
+        claimed = await mark_fn(workspace_id, uid, appointment_id)
+        if claimed is not True:
+            return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
+        marked = True
+        purged = await purge_fn(workspace_id, uid, appointment_id)
+    except Exception:
+        if marked and callable(unmark_fn):
+            try:
+                await unmark_fn(workspace_id, uid, appointment_id)
+            except Exception:
+                pass
+        return _error(503, "appointment_mutation_failed", "Unable to delete appointment")
+    if purged is not True:
+        if callable(unmark_fn):
+            try:
+                await unmark_fn(workspace_id, uid, appointment_id)
+            except Exception:
+                pass
+        return _error(404, "appointment_not_found", "Appointment not found")
+    return JSONResponse(
+        {"ok": True, "purged": True, "appointment_id": appointment_id},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+async def calendar_work_log_restore(request: Request) -> JSONResponse:
+    """POST /api/calendar/work-logs/{log_id}/restore — undo one trash move."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "Authentication required")
+    store = _get_calendar_store(request)
+    if store is None:
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    log_id = request.path_params.get("log_id", "")
+    get_trashed = getattr(store, "get_trashed_work_log", None)
+    restore_fn = getattr(store, "restore_work_log", None)
+    if not callable(get_trashed) or not callable(restore_fn):
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    try:
+        record = await get_trashed(workspace_id, log_id, owner_id=uid)
+    except CalendarContractError as exc:
+        return _error(400, exc.code, exc.message)
+    except Exception:
+        return _error(500, "work_log_mutation_failed", "Unable to restore work log")
+    if record is None:
+        return _error(404, "work_log_not_found", "Work log not found")
+    if getattr(record, "purging_at", None) is not None:
+        return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
+    if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
+        return _error(409, "work_log_trash_expired", "Trash retention has ended")
+    try:
+        restored = await restore_fn(workspace_id, uid, log_id)
+        saved = await store.get_work_log(workspace_id, log_id, owner_id=uid) if restored else None
+    except Exception:
+        return _error(500, "work_log_mutation_failed", "Unable to restore work log")
+    if restored is not True or saved is None:
+        return _error(404, "work_log_not_found", "Work log not found")
+    return JSONResponse(
+        {"ok": True, "restored": True, "log_id": log_id,
+         "work_log": project_work_log(saved).safe_dict()},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
+    """DELETE /api/calendar/work-logs/{log_id}/permanent — erase one trashed item."""
+    uid = _require_owner(request)
+    if uid is None:
+        return _error(401, "unauthorized", "Authentication required")
+    store = _get_calendar_store(request)
+    if store is None:
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    workspace_id = await _resolve_memory_workspace(request, uid)
+    log_id = request.path_params.get("log_id", "")
+    get_trashed = getattr(store, "get_trashed_work_log", None)
+    mark_fn = getattr(store, "mark_work_log_purging", None)
+    unmark_fn = getattr(store, "unmark_work_log_purging", None)
+    purge_fn = getattr(store, "purge_work_log", None)
+    if not callable(get_trashed) or not callable(mark_fn) or not callable(purge_fn):
+        return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
+    try:
+        record = await get_trashed(workspace_id, log_id, owner_id=uid)
+    except CalendarContractError as exc:
+        return _error(400, exc.code, exc.message)
+    except Exception:
+        return _error(500, "work_log_mutation_failed", "Unable to delete work log")
+    if record is None:
+        return _error(404, "work_log_not_found", "Work log not found")
+    if getattr(record, "purging_at", None) is not None:
+        return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
+    body = await _read_json_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    if not isinstance(body.get("name"), str) or body["name"] != record.title:
+        return _error(400, "work_log_name_confirmation_failed", "Work log title does not match")
+    marked = False
+    try:
+        claimed = await mark_fn(workspace_id, uid, log_id)
+        if claimed is not True:
+            return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
+        marked = True
+        purged = await purge_fn(workspace_id, uid, log_id)
+    except Exception:
+        if marked and callable(unmark_fn):
+            try:
+                await unmark_fn(workspace_id, uid, log_id)
+            except Exception:
+                pass
+        return _error(503, "work_log_mutation_failed", "Unable to delete work log")
+    if purged is not True:
+        if callable(unmark_fn):
+            try:
+                await unmark_fn(workspace_id, uid, log_id)
+            except Exception:
+                pass
+        return _error(404, "work_log_not_found", "Work log not found")
+    return JSONResponse(
+        {"ok": True, "purged": True, "log_id": log_id},
+        headers=_NO_STORE_HEADERS,
+    )
 
 
 async def calendar_appointment_completion(request: Request) -> JSONResponse:

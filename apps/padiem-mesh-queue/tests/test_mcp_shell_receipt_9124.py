@@ -5,6 +5,7 @@ import asyncio
 import base64
 import base64
 from contextlib import ExitStack, closing
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ from app import mcp_gateway_execution as execution
 from app import member_grade_access, pc_work_context
 from app import oracle_mesh_read_return_routes as mesh
 from app.claw_local_task_result_projection import result_message_id
+from app.control_plane_identity_shadow import IdentityShadowRecord
 from app.d1_sqlite import SqliteD1, connect
 from app.history import D1HistoryStore
 from app.local_r2 import LocalDiskR2
@@ -38,6 +40,8 @@ from app.mcp_gateway_transport import LEGACY_PROTOCOL_VERSION, MCP_GATEWAY_PATH,
 from app.oracle_mesh_lease_renew_routes import ORACLE_MESH_READ_RENEW_PATH
 from app.oracle_mesh_shell_input import SHELL_INPUT_PATH, fetch_shell_input, shell_input_ref
 from app.queue_store_proxy import QueueForwardingHistoryStore, QueueStoreClient
+from padiem_control_plane.auth_sessions import AuthSessionSnapshot
+from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
 OWNER = "usr_" + "a" * 32
 OTHER = "usr_" + "b" * 32
@@ -49,6 +53,12 @@ COMMAND = "Start-Sleep -Seconds 130; Write-Output 'receipt-complete'"
 EXPECTED_OUTPUT = "receipt-complete"
 
 
+SUBJECT = "sub_" + "c" * 32
+SESSION = "fixture-session"
+B54_SESSION = "fixture-b54-session"
+B54_PRODUCT = "b54-padiem-claw"
+
+
 class _Pairing:
     async def is_managed_link(self, *, user_id, mesh_node_id):
         return user_id == OWNER and mesh_node_id == DEVICE
@@ -58,11 +68,70 @@ class _Pairing:
             return {"mesh_node_id": DEVICE}
         return None
 
+    async def list_helper_update_preferences(self, *, user_id):
+        """#9976: the owner's active PC link, read the way the strict check reads it."""
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "fixture-link", "mesh_node_id": DEVICE}]
+
 
 class _Identity:
+    """Canonical identity authority with the owner's active session per product."""
+
     async def resolve_connector_owner_scope(self, *, session_id):
-        assert session_id == "fixture-session"
+        assert session_id in {SESSION, B54_SESSION}
         return {"account_ref": OWNER, "workspace_ref": WORKSPACE}
+
+    async def resolve_current_auth_session(self, *, product_id, product_user_id):
+        assert product_user_id == OWNER
+        return _owner_snapshot(
+            product_id=product_id,
+            session_id=SESSION if product_id == "b62" else B54_SESSION,
+        )
+
+    async def resolve_auth_session(self, *, session_id):
+        assert session_id in {SESSION, B54_SESSION}
+        return _owner_snapshot(
+            product_id="b62" if session_id == SESSION else B54_PRODUCT,
+            session_id=session_id,
+        )
+
+
+def _owner_snapshot(*, product_id, session_id):
+    now = datetime.now(timezone.utc)
+    return AuthSessionSnapshot(
+        session_id=session_id, product_id=product_id,
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=SUBJECT),
+        issued_at=now - timedelta(minutes=1), expires_at=now + timedelta(hours=1),
+        tenant_id=WORKSPACE,
+    )
+
+
+class _IdentityShadowStore:
+    """In-memory projection of the owner's active canonical session pointer."""
+
+    def __init__(self):
+        now = datetime.now(timezone.utc)
+        self.record = IdentityShadowRecord(
+            product_user_id=OWNER, canonical_subject_id=SUBJECT,
+            auth_session_id=SESSION, session_revision=1, session_state="active",
+            session_expires_at=now + timedelta(hours=1), observed_at=now,
+        )
+
+    async def save_projection(self, bridged):
+        session = bridged.auth_session
+        self.record = IdentityShadowRecord(
+            product_user_id=bridged.product_user_id,
+            canonical_subject_id=bridged.canonical_subject.subject_id,
+            auth_session_id=session.session_id, session_revision=session.revision,
+            session_state=session.state.value, session_expires_at=session.expires_at,
+            observed_at=datetime.now(timezone.utc),
+        )
+
+    async def load_projection(self, product_user_id):
+        if self.record.product_user_id == product_user_id:
+            return self.record
+        return None
 
 
 @pytest.fixture
@@ -144,6 +213,8 @@ def receipt_system(tmp_path, monkeypatch):
         chat.state.pc_device_pairing_store = _Pairing()
         chat.state.central_model_admin_authorizer = SimpleNamespace(is_global_model_admin=system_admin)
         chat.state.control_plane_identity_authority = _Identity()
+        # #9976: the strict owner cross-check re-reads both canonical sessions.
+        chat.state.identity_shadow_store = _IdentityShadowStore()
         chat.state.oracle_mesh_return_source = queue.state.oracle_mesh_return_source
         system = SimpleNamespace(chat=chat, queue=queue, chat_db=chat_db, queue_db=queue_db, history=history)
 
