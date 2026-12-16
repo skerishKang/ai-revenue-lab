@@ -110,6 +110,7 @@ B62_CHAT_EXPECTED_JOBS = {
     "registry-ci-plan",
     "b62-registry-contract",
     "b62-test",
+    "chat-merge-gate",  # merge gate: fails if any Chat PR test job failed or was cancelled
     "b62-full-suite",
     "b62-worker-suite",
     "b62-static-ui",

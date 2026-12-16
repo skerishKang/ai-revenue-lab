@@ -171,6 +171,7 @@ jobs:
               {"check_id": "b62-chat-pytest", "selected": ${{ toJSON(steps.classify.outputs.lane != 'model_registration_only' && steps.classify-b62.outputs.scope != 'css_token_only' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.classify-b62.outputs.chat_source_changed == 'true'))) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}, "expected_instances": ["0", "1", "2", "3"]},
               {"check_id": "b62-date-golden-contract", "selected": ${{ toJSON(github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-test", "selected": ${{ toJSON(github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
+              {"check_id": "chat-merge-gate", "selected": ${{ toJSON(github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-core-parser-focused", "selected": ${{ toJSON(github.event_name != 'push' && steps.classify.outputs.lane != 'model_registration_only' && (steps.classify-b62.outputs.scope == 'core_focused_only' || steps.classify-b62.outputs.core_tests != '')) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-b14-attempt-focused", "selected": ${{ toJSON(github.event_name != 'push' && steps.classify-b62.outputs.scope == 'b14_attempt_only') }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
               {"check_id": "b62-full-suite", "selected": ${{ toJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.classify.outcome == 'success' && steps.classify-b62.outcome == 'success')) }}, "reason": ${{ toJSON(format('event={0}; lane={1}; scope={2}; source={3}; ui={4}; read={5}; core={6}; draft={7}; ref={8}', github.event_name, steps.classify.outputs.lane, steps.classify-b62.outputs.scope, steps.classify-b62.outputs.chat_source_changed, steps.classify-b62.outputs.ui_contract != '', steps.classify-b62.outputs.source_read_tests != '', steps.classify-b62.outputs.core_tests != '', github.event.pull_request.draft, github.ref)) }}},
@@ -1267,3 +1268,52 @@ jobs:
         # 검증된 호출자 경로(/api/pilot/admin/models)에서 읽는다. 실제 호출은 기존처럼
         # 등급 경로로 1회 돌고, 경로를 읽지 못하면 분명한 코드로 실패한다(조용한 통과 금지).
         run: python3 .github/scripts/b14_real_model_call_smoke.py --tier "${{ matrix.tier }}" --report
+
+  # Merge gate for Chat PRs. b62-test checks that the classifier picked the
+  # right lanes; this job only answers "did any Chat test job in this run fail
+  # or get cancelled?". It needs every test job a PR can run (including the
+  # date-dependent golden contract and b62-test itself), so it ends only after
+  # all of them have finished. A job skipped by its own `if` counts as passed;
+  # a run where nothing ran passes. Existing jobs and needs lists are untouched.
+  chat-merge-gate:
+    name: Chat merge gate
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    needs:
+      - registry-ci-plan
+      - b62-static-ui
+      - b62-registry-contract
+      - b62-ui-contract-tests
+      - b62-ui-mixed-tests
+      - b62-tests-only-tests
+      - b62-source-read-tests
+      - b62-chat-pytest
+      - b62-date-golden-contract
+      - b62-core-parser-focused
+      - b62-b14-attempt-focused
+      - b62-worker-suite
+      - b14-multimodal-test
+      - b62-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail when any needed Chat test job failed or was cancelled
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          bad = []
+          for job, info in sorted(needs.items()):
+              result = (info or {}).get("result", "")
+              print(f"CHAT_MERGE_GATE job={job} result={result}")
+              if result not in ("success", "skipped"):
+                  bad.append(f"{job}={result}")
+          if bad:
+              print("CHAT_MERGE_GATE=FAIL " + " ".join(bad))
+              sys.exit(1)
+          print("CHAT_MERGE_GATE=PASS")
+          PY

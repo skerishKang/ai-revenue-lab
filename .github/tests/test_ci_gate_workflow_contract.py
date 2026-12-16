@@ -37,6 +37,7 @@ BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'db4f3063d57cf49e512
                             'b62-chat-pytest': '0e520c529c41083dc2a1c42b4ca48e3f7e3e11361c5c8cc3074b222d51530c0b',
                             'b62-date-golden-contract': 'b194a77eb79dd8482b94159ba928f1fa1171b93c3b96a766e2a2f0667af84a15',
                             'b62-test': 'ceea9df83264bdbccd842f68fab48d9fd6bf0d0d5e17bc0c6b8900fa41a67fac',
+                            'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',
                             'b62-core-parser-focused': '9f04297abfd8b8709f039b7720c3dee851df8b7dcadb5c176cae61f763e9d4e7',
                             'b62-b14-attempt-focused': 'f0742e3eccaaa7ebb18b7811b4ccbfb525c9dc1c2685fe7bd835438c21efb811',
                             'b62-full-suite': 'bc56dcddd3e5e5e49a6a600d335e06a36489b38deb4a9ab523b594fd3502027e',
@@ -94,7 +95,7 @@ class WorkflowEvidenceTest(unittest.TestCase):
                         expected = expected.replace("needs.registry-ci-plan.outputs.lane", "steps.classify.outputs.lane")
                         expected = expected.replace("needs.registry-ci-plan.outputs.", "steps.classify-b62.outputs.")
                         expected = expected.replace("needs.registry-ci-plan.result == 'success'", "(steps.classify.outcome == 'success' && steps.classify-b62.outcome == 'success')")
-                        if job_id == "b62-test":
+                        if job_id in ("b62-test", "chat-merge-gate"):
                             self.assertTrue(expected.startswith("always() && (") and expected.endswith(")"))
                             expected = expected[len("always() && ("):-1]
                         actual = actual.strip()
