@@ -49,6 +49,15 @@ html body .app-shell .sidebar .sidebar-bottom-tools {
   overflow: visible;
 }
 
+html body .app-shell .sidebar .sidebar-tail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-top: auto;
+}
+
 html body .app-shell .sidebar .sidebar-bottom {
   display: flex;
   flex-direction: column;
@@ -154,10 +163,4 @@ html body .app-shell .sidebar .sidebar-bottom-divider {
   }
 }
 
-/* 짧은 데스크톱 화면: 아래 도구 묶음(새 소식·의견 보내기·사용 안내)을 접어
- * 가운데 한 줄기 스크롤에 높이를 내준다. 계정 줄과 약관 줄은 제자리에 남는다. */
-@media (min-width: 921px) and (max-height: 740px) {
-  html body .app-shell .sidebar .sidebar-bottom-tools {
-    display: none;
-  }
-}
+

@@ -120,8 +120,25 @@ MEASURE = """() => {
   }
   const newChat = box(document.getElementById('newChatButton'));
   const account = box(document.querySelector('.sidebar-account'));
+  const buttons = {};
+  for (const id of ['newsButton', 'feedbackButton', 'helpNavLink']) {
+    const el = document.getElementById(id);
+    if (!el) { buttons[id] = null; continue; }
+    const cs = getComputedStyle(el);
+    const r = box(el);
+    const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const inView = r.top >= -0.5 && r.bottom <= innerHeight + 0.5
+      && r.left >= -0.5 && r.right <= innerWidth + 0.5;
+    const hitEl = inView ? document.elementFromPoint(cx, cy) : null;
+    buttons[id] = {
+      display: cs.display, visibility: cs.visibility, w: r.w, h: r.h,
+      top: r.top, bottom: r.bottom, inView,
+      clickable: !!(hitEl && (hitEl === el || el.contains(hitEl))),
+    };
+  }
   return {scrollers, overlaps, newChatTop: newChat.top, newChatBottom: newChat.bottom,
-          accountTop: account.top, accountBottom: account.bottom, viewportHeight: innerHeight};
+          accountTop: account.top, accountBottom: account.bottom, viewportHeight: innerHeight,
+          buttons};
 }"""
 
 SCROLL_TO_END = """() => {
@@ -161,6 +178,12 @@ def test_sidebar_has_one_scrollport_and_no_overlaps(browser, local_url, width, h
         top = page.evaluate(MEASURE)
         assert top["overlaps"] == [], top["overlaps"]
         assert len(top["scrollers"]) == 1, top["scrollers"]
+        # 새 소식·의견 보내기·사용 안내는 어떤 크기에서도 숨겨지지 않고 자리를 가진다.
+        for bid in ("newsButton", "feedbackButton", "helpNavLink"):
+            info = top["buttons"][bid]
+            assert info is not None, bid
+            assert info["display"] != "none" and info["visibility"] == "visible", (bid, info)
+            assert info["w"] > 0 and info["h"] > 0, (bid, info)
         if width > 920:
             # Top (new chat) and bottom (account) stay put while the middle scrolls.
             assert top["newChatBottom"] <= top["viewportHeight"], top
@@ -180,5 +203,10 @@ def test_sidebar_has_one_scrollport_and_no_overlaps(browser, local_url, width, h
             assert bottom["overlaps"] == [], bottom["overlaps"]
             assert len(bottom["scrollers"]) == 1, bottom["scrollers"]
             assert bottom["accountBottom"] <= bottom["viewportHeight"] + 0.5, bottom
+        # 스크롤을 끝까지 내리면 세 단추가 화면 안에 들어오고 그 자리를 누를 수 있다.
+        for bid in ("newsButton", "feedbackButton", "helpNavLink"):
+            info = bottom["buttons"][bid]
+            assert info["inView"], (bid, info)
+            assert info["clickable"], (bid, info)
     finally:
         page.close()

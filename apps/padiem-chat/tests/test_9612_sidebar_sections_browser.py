@@ -252,12 +252,15 @@ class SidebarSections9612(unittest.TestCase):
     def test_bottom_tools_inside_profile_bundle_above_profile(self):
         ctx, page, _seen = self.open()
         try:
+            page.evaluate("""() => { const upper=document.querySelector('.sidebar-upper');
+              if (upper) upper.scrollTop = upper.scrollHeight; }""")
+            page.wait_for_timeout(150)
             placement = page.evaluate("""() => {
-              const bottom = document.querySelector('.sidebar-bottom');
+              const tail = document.querySelector('.sidebar-tail');
               const account = document.querySelector('.sidebar-account');
               const ids = ['newsButton', 'feedbackButton', 'helpNavLink'];
               return {
-                inside: ids.map(id => !!bottom.querySelector('#' + id)),
+                inside: ids.map(id => !!tail && !!tail.querySelector('#' + id)),
                 aboveProfile: ids.every(id => {
                   const el = document.getElementById(id);
                   return el && account && el.getBoundingClientRect().bottom <= account.getBoundingClientRect().top + 1;
@@ -372,6 +375,7 @@ class SidebarSections9612(unittest.TestCase):
                 page.wait_for_timeout(300)
                 geo = page.evaluate("""() => {
                   const hist = document.getElementById('historySection');
+                  const tail = document.querySelector('.sidebar-tail');
                   const bottom = document.querySelector('.sidebar-bottom');
                   const trailing = document.querySelector('.sidebar-trailing-space');
                   const upper = document.querySelector('.sidebar-upper');
@@ -379,14 +383,19 @@ class SidebarSections9612(unittest.TestCase):
                     expanded: document.getElementById('historyToggleButton')
                       .getAttribute('aria-expanded'),
                     gap: Math.round(
-                      (bottom.getBoundingClientRect().top
+                      (tail.getBoundingClientRect().top
                        - hist.getBoundingClientRect().bottom) * 10) / 10,
+                    tailToBottom: Math.round(
+                      (bottom.getBoundingClientRect().top
+                       - tail.getBoundingClientRect().bottom) * 10) / 10,
                     upperGrow: getComputedStyle(upper).flexGrow,
                     trailingGrow: getComputedStyle(trailing).flexGrow,
                   };
                 }""")
                 self.assertEqual(geo["expanded"], "false", (width, geo))
+                # 접히면 남는 공간 없이 최근 대화 아래 도구 묶음이 바로 붙는다.
                 self.assertLessEqual(geo["gap"], 24.5, (width, geo))
+                self.assertLessEqual(geo["tailToBottom"], 24.5, (width, geo))
                 self.assertEqual(geo["upperGrow"], "0", (width, geo))
                 self.assertEqual(geo["trailingGrow"], "0", (width, geo))
                 page.locator("#historyToggleButton").click()
