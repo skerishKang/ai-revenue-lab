@@ -2,7 +2,8 @@
 
 No Google Drive call, no Engine call, no model call and no production database.
 Migrations 055-057 are applied in their documented order, twice, to prove the
-additive-only claim the COM2 migration owner needs.
+additive-only claim the COM2 migration owner needs. Migration 181 adds the
+trash markers once, following the other additive trash migrations.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from app.claw_meeting_store import D1ClawMeetingStore, MeetingRecordError
 
 MIGRATIONS = ("055_claw_meetings.sql", "056_claw_meeting_artifacts.sql",
               "057_claw_meeting_actions.sql")
+TRASH_MIGRATION = "181_claw_meeting_trash.sql"
 MIGRATION_DIR = Path(__file__).resolve().parents[1] / "migrations"
 ORIGIN = "https://chat.example.test"
 OWNER = "usr_" + "a" * 32
@@ -66,6 +68,9 @@ def apply_meeting_schema(conn, *, twice=False):
     for _ in range(2 if twice else 1):
         for name in MIGRATIONS:
             conn.executescript((MIGRATION_DIR / name).read_text(encoding="utf-8"))
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(claw_meetings)")}
+    if "deleted_at" not in columns:
+        conn.executescript((MIGRATION_DIR / TRASH_MIGRATION).read_text(encoding="utf-8"))
 
 
 def connection():
@@ -143,7 +148,8 @@ def test_migrations_apply_in_documented_order_and_are_idempotent():
 def test_schema_rejects_states_that_code_must_not_have_to_guard_alone():
     conn = connection()
     meeting = "mtg_" + "1" * 32
-    conn.execute("INSERT INTO claw_meetings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    conn.execute("INSERT INTO claw_meetings (meeting_ref,user_id,workspace_id,title,mode,status,"
+                 "started_at,ended_at,created_at,updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                  (meeting, OWNER, WORKSPACE, "t", "both", "active",
                   "2026-10-18T00:00:00+00:00", None,
                   "2026-10-18T00:00:00+00:00", "2026-10-18T00:00:00+00:00"))
@@ -152,7 +158,8 @@ def test_schema_rejects_states_that_code_must_not_have_to_guard_alone():
                      ("mfa_" + "1" * 32, meeting, OWNER, WORKSPACE, "audio", "drive_saved",
                       None, "a.webm", "audio/webm", 10, "now", "now"))
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO claw_meetings VALUES (?,?,?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO claw_meetings (meeting_ref,user_id,workspace_id,title,mode,status,"
+                     "started_at,ended_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                      ("mtg_" + "2" * 32, OWNER, WORKSPACE, "t", "streaming", "active",
                       None, None, "now", "now"))
     conn.close()
@@ -178,7 +185,15 @@ async def test_artifact_rows_replace_per_kind_and_go_with_the_meeting():
         "drive_file_id": "Dr1vF1leId0000000", "filename": "a.webm",
         "mime_type": "audio/webm", "byte_size": 1234,
         "created_at": rows[0]["created_at"], "updated_at": rows[0]["updated_at"]}]
-    assert await ledger.delete(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref) is True
+    assert await ledger.trash(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref) is True
+    assert await ledger.load(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref) is None
+    assert conn.execute("SELECT COUNT(*) FROM claw_meeting_artifacts").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM claw_meetings").fetchone()[0] == 1
+    claimed = await ledger.mark_meeting_purging(owner_id=OWNER, workspace_id=WORKSPACE,
+                                                meeting_ref=ref)
+    assert claimed
+    assert await ledger.purge_meeting(owner_id=OWNER, workspace_id=WORKSPACE,
+                                      meeting_ref=ref, purging_at=claimed) is True
     assert conn.execute("SELECT COUNT(*) FROM claw_meeting_artifacts").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM claw_meetings").fetchone()[0] == 0
     conn.close()
@@ -293,6 +308,10 @@ async def test_action_candidates_move_only_between_human_states():
                                       action_ref=action["action_ref"]) is True
     assert await ledger.list_actions(owner_id=OWNER, workspace_id=WORKSPACE,
                                      meeting_ref=ref) == []
+    assert await ledger.restore_action(owner_id=OWNER, workspace_id=WORKSPACE,
+                                       action_ref=action["action_ref"]) is True
+    assert len(await ledger.list_actions(owner_id=OWNER, workspace_id=WORKSPACE,
+                                         meeting_ref=ref)) == 1
     conn.close()
 
 
@@ -316,9 +335,13 @@ async def test_api_creates_lists_and_deletes_without_claiming_drive_deletion(pat
                                       meeting_store=ledger, signed=ref))
     body = json.loads(removed.body)
     assert removed.status_code == 200
-    assert body["record_deleted"] is True
+    assert body["record_trashed"] is True
     assert body["drive_files_deleted"] is False
     assert "Google Drive 파일은 사용자 Drive에 남아 있습니다" in body["drive_note"]
+    assert await ledger.load(owner_id=OWNER, workspace_id=WORKSPACE, meeting_ref=ref) is None
+    assert (await call(api.claw_meeting_detail,
+                       make_request(method="GET", path=api.MEETING_PATH,
+                                    meeting_store=ledger, signed=ref))).status_code == 404
     conn.close()
 
 
@@ -432,9 +455,10 @@ def test_create_app_registers_each_ledger_route_once_and_wires_the_ledger():
     conn = connection()
     app = create_app(settings=settings, d1_binding=D1Sqlite(conn))
     paths = [route.path for route in app.routes]
-    for path in (api.MEETINGS_PATH, api.MEETING_PATH, api.MEETING_END_PATH,
+    for path in (api.MEETINGS_PATH, api.MEETING_PATH, api.MEETING_RESTORE_PATH,
+                 api.MEETING_PERMANENT_PATH, api.MEETING_END_PATH,
                  api.MEETING_ARTIFACT_PATH, api.MEETING_ACTIONS_PATH,
-                 api.MEETING_ACTION_PATH):
+                 api.MEETING_ACTION_PATH, api.MEETING_ACTION_RESTORE_PATH):
         assert paths.count(path) == 1, path
     assert isinstance(app.state.claw_meeting_store, D1ClawMeetingStore)
     # No D1 binding means the route returns its bounded 503, never a memory fallback.
