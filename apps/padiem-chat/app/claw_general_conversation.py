@@ -13,6 +13,7 @@ from typing import Any
 from starlette.requests import Request
 
 from .auth_routes import auth_ready, current_user_id
+from .chat_attachment_links import link_saved_turn
 from .history_text import _is_bounded_preview
 from .history import (
     HistoryContextIncomplete,
@@ -269,6 +270,12 @@ async def _record_completed_claw_result(
     await complete_first_turn_grant(
         request, first_turn_grant, run_ref=run_id,
         saved_conversation_id=saved_conversation_id,
+    )
+    # #10018: the turn's stored uploads follow the conversation it was saved in.
+    await link_saved_turn(
+        getattr(getattr(getattr(request, "app", None), "state", None), "history_store", None),
+        saved_conversation_id,
+        getattr(getattr(request, "state", None), "chat_attachments", None),
     )
     if staged_conversation_id is not None:
         if not staged_answer_saved:

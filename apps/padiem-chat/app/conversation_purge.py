@@ -20,6 +20,12 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
+from .chat_attachment_links import (
+    attachment_row_delete_statements,
+    link_delete_statement,
+    released_attachments,
+    released_object_keys,
+)
 from .history_store_core import _original_key_message_id
 
 DEFAULT_RETENTION_DAYS = 30
@@ -195,6 +201,9 @@ async def purge_deleted_conversations(
         ).bind(conversation_id).all()
         message_rows = list(messages)
         full_keys = full_context_keys_for_rows(conversation_id, message_rows)
+        # #10018: attachments no other conversation links go with this one.
+        released = await released_attachments(binding, [conversation_id])
+        full_keys.extend(released_object_keys(released))
         if dry_run:
             result["conversations"] += 1
             result["messages"] += len(message_rows)
@@ -228,6 +237,18 @@ async def purge_deleted_conversations(
         if use_claims:
             marker += " AND purging_at = ?"
             marker_values.append(marked_at)
+        # #10018: links and released rows go at the end of the batch, so the
+        # message and conversation results keep their places. The links only
+        # go once this batch has removed the conversation row.
+        attachment_rows: list[tuple[str, tuple]] = []
+        if released is not None:
+            attachment_rows.append(link_delete_statement(
+                conversation_id,
+                " AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=?)",
+                (conversation_id,),
+            ))
+            if delete_full_keys is not None:
+                attachment_rows.extend(attachment_row_delete_statements(released))
         try:
             outcome = await binding.batch([
                 binding.prepare(
@@ -237,6 +258,7 @@ async def purge_deleted_conversations(
                 binding.prepare(
                     "DELETE FROM conversations WHERE id=? AND " + marker
                 ).bind(conversation_id, *marker_values),
+                *(binding.prepare(sql).bind(*values) for sql, values in attachment_rows),
             ])
         except Exception:
             if use_claims:

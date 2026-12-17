@@ -133,6 +133,8 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | shared_session_revoke_pending | 106 | FK 없음 → 명시 삭제(계정이 사라진 뒤 의미 없는 재시도 표식) |
 | external_token_revoke_pending | 107 | FK 없음 → 명시 삭제(같은 형태의 재시도 표식, 계정이 사라지면 폐기할 토큰이 없다) |
 | claw_execute_receipts | 108 | FK 없음 → 명시 삭제(Claw 실행 중복 방지 영수증, 60초 뒤 만료되는 응답 사본) |
+| chat_attachment_links | 184 | FK 없음 → 명시 삭제(첨부와 대화를 잇는 표, #10018) |
+| chat_attachments | 184 | FK 없음 → 명시 삭제(첨부 하나당 한 행. 저장소의 body·meta는 사용자 접두사 삭제로 함께 지워짐, #10018) |
 
 ### 2.2 다른 키로 지우는 표
 

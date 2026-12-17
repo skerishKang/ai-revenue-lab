@@ -496,6 +496,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         return intake_error
     turn_started = intake["turn_started"]
     data = intake["data"]
+    request.state.chat_attachments = data.get("attachments") if isinstance(data, dict) else None  # #10018: linked when the turn is saved
     user_text = intake["user_text"]
     document_context = intake["document_context"]
     attachment_conflict = intake["attachment_conflict"]
