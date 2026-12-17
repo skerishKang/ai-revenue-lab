@@ -9,7 +9,7 @@ LOVETREE_SCREEN_TAG_LIMIT = 20  # tier-limit-keep: 3 agreed visible tag count
 LOVETREE_SCREEN_TAG_MAX_CHARS = 24  # tier-limit-keep: 3 agreed visible tag length
 LOVETREE_ASSIST_PROFILE = "lovetree.assist"
 LOVETREE_ASSIST_PROFILE_VERSION = "lovetree.assist.v1"
-_SCREENS = frozenset({"home", "explore", "shelf", "tree", "board", "book", "map", "moment", "settings"})
+_SCREENS = frozenset({"home", "explore", "shelf", "tree", "board", "book", "map", "moment", "settings", "quickadd", "translate"})
 
 
 def _screen_alias(value: Any, *, field: str) -> str:
