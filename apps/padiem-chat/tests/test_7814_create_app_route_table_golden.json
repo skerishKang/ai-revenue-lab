@@ -1778,6 +1778,18 @@
  },
  {
   "type": "Route",
+  "path": "/api/mcp/{alias:path}",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "POST"
+  ],
+  "endpoint": "mcp_gateway_alias_endpoint"
+ },
+ {
+  "type": "Route",
   "path": "/.well-known/oauth-protected-resource",
   "methods": [
    "GET",
@@ -1789,6 +1801,16 @@
  {
   "type": "Route",
   "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "methods": [
+   "GET",
+   "HEAD",
+   "OPTIONS"
+  ],
+  "endpoint": "endpoint"
+ },
+ {
+  "type": "Route",
+  "path": "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
   "methods": [
    "GET",
    "HEAD",

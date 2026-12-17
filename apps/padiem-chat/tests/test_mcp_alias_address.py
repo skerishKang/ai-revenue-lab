@@ -27,7 +27,8 @@ from _support.mcp_oauth_flow import (
 from app.direct_door import DirectDoorMiddleware
 from app.mcp_connector_address import ConnectorAddress
 from app.mcp_oauth_metadata import (
-    canonical_resource, normalize_resource, protected_resource_metadata, request_resource,
+    alias_of, canonical_resource, normalize_resource, protected_resource_metadata,
+    request_resource, served_alias, served_path,
 )
 
 CONNECTOR = "https://mcp.padiem.test"
@@ -42,6 +43,8 @@ BETA = "beta-2"
 BASE_ALPHA = BASE + "/api/mcp/" + ALPHA
 CONNECTOR_ALPHA = CONNECTOR_RESOURCE + "/" + ALPHA
 BAD_ALIASES = ("Upper", "has_underscore", "alpha-1/extra", "a" * 33, "alpha.1", "alpha%20one")
+#: Percent-encoded control characters after an otherwise valid alias word.
+CONTROL_SUFFIXES = tuple("%%%02X" % code for code in (*range(0x00, 0x20), 0x7F)) + ("%0D%0A",)
 
 
 class _TwoAccountPairing:
@@ -329,3 +332,54 @@ async def test_an_alias_token_sees_only_its_own_accounts_pcs():
                                    {"device": other_id6, "path": "."}, path="/api/mcp/" + ALPHA)
         outcome = target.json()["result"]["structuredContent"]
         assert outcome["status"] == "denied" and outcome["code"] == "device_not_linked", outcome
+
+
+# -- the door and the app judge an alias with one function -------------------
+# Both read the path routing matched (the ASGI scope's own path), so anything
+# after the alias word - a line break, a tab or any other control character,
+# raw or percent-encoded - is not an alias address at the door or in the app.
+
+
+def test_one_function_reads_the_served_path_for_the_door_and_the_app():
+    assert served_path({"path": "/api/mcp/" + ALPHA}) == "/api/mcp/" + ALPHA
+    assert served_path({}) is None
+    assert served_path({"path": b"/api/mcp"}) is None
+    assert served_alias({"path": "/api/mcp/" + ALPHA}) == ("/api/mcp", ALPHA)
+    for code in (*range(0x00, 0x20), 0x7F):
+        path = "/api/mcp/" + ALPHA + chr(code)
+        assert served_alias({"path": path}) is None, code
+        assert alias_of(path) is None, code
+        assert alias_of(PRM + path) is None, code
+        assert request_resource(None, path) is None, code
+
+
+@pytest.mark.asyncio
+async def test_a_control_character_after_an_alias_is_not_found_in_the_app():
+    app, owner, _other, _store = _system(connector=False, door=False)
+    async with client_for(app) as usual:
+        tokens, _ = await _grant(app, owner, register_on=usual, token_on=usual, resource=BASE_ALPHA)
+        assert (await _tools_list(usual, tokens["access_token"], path="/api/mcp/" + ALPHA)).status_code == 200
+        for suffix in CONTROL_SUFFIXES:
+            path = "/api/mcp/" + ALPHA + suffix
+            assert (await _tools_list(usual, tokens["access_token"], path=path)).status_code == 404, suffix
+            assert (await _tools_list(usual, path=path)).status_code == 404, suffix
+            assert (await usual.get(PRM + path)).status_code == 404, suffix
+        # The plain address and the real alias still answer as before.
+        assert (await _tools_list(usual)).status_code == 401
+        assert (await _tools_list(usual, path="/api/mcp/" + ALPHA)).status_code == 401
+        assert (await usual.get(PRM + "/api/mcp/" + ALPHA)).json()["resource"] == BASE_ALPHA
+        assert (await usual.get(PRM)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_control_character_after_an_alias_is_not_found_at_the_door():
+    app, owner, _other, _store = _system()
+    async with door_client(app) as door:
+        tokens, _ = await _grant(app, owner, register_on=door, token_on=door, resource=CONNECTOR_ALPHA)
+        assert (await _tools_list(door, tokens["access_token"], path="/api/mcp/" + ALPHA)).status_code == 200
+        for suffix in CONTROL_SUFFIXES:
+            path = "/api/mcp/" + ALPHA + suffix
+            assert (await _tools_list(door, tokens["access_token"], path=path)).status_code == 404, suffix
+            assert (await door.get(PRM + path)).status_code == 404, suffix
+        assert (await _tools_list(door)).status_code == 401
+        assert (await door.get(PRM + "/api/mcp/" + ALPHA)).json()["resource"] == CONNECTOR_ALPHA

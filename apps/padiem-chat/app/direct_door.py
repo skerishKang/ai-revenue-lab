@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .mcp_oauth_metadata import alias_of
+from .mcp_oauth_metadata import served_alias, served_path
 
 DOOR_SCOPE_KEY = "padiem.direct_door"
 #: What the operator sets: the port the launcher should open.
@@ -100,11 +100,11 @@ class DirectDoorMiddleware:
             scope.pop(DOOR_SCOPE_KEY, None)
             return await self.app(scope, receive, send)
         host = _requested_host(scope)
-        path = scope.get("path")
+        path = served_path(scope)
         allowed = self.doors.get(host, ())
         # One alias word after a path this host already serves is that same path:
         # /api/mcp/<alias> is the MCP endpoint and its document, nothing more.
-        alias = alias_of(path)
+        alias = served_alias(scope)
         if path in allowed or (alias is not None and alias[0] in allowed):
             scope[DOOR_SCOPE_KEY] = host
             return await self.app(scope, receive, send)

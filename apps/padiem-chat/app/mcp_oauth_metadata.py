@@ -45,6 +45,23 @@ def alias_of(path) -> tuple[str, str] | None:
     return None
 
 
+def served_path(scope) -> str | None:
+    """The path routing matched, read from the ASGI scope (or a Request over it).
+
+    Every alias decision reads this one value - the direct door and the app alike.
+    A URL rebuilt from the scope is never used for it: rebuilding drops some
+    control characters, so a path the door refuses could look like an alias there.
+    """
+    getter = getattr(scope, "get", None)
+    path = getter("path") if callable(getter) else None
+    return path if isinstance(path, str) else None
+
+
+def served_alias(scope) -> tuple[str, str] | None:
+    """(base path, alias) when the served path is one alias address, else None."""
+    return alias_of(served_path(scope))
+
+
 def resource_alias(path) -> str | None:
     """The alias one MCP address path names; None for the plain address or anything else."""
     return _alias_under(path, MCP_RESOURCE_PATH)

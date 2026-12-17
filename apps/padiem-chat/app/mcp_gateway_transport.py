@@ -34,7 +34,7 @@ from .mcp_gateway_session import (
     validate_pc_session_input_arguments,
 )
 from .mcp_connector_address import request_connector, response_deadline
-from .mcp_oauth_metadata import authorization_challenge, resource_alias
+from .mcp_oauth_metadata import authorization_challenge, resource_alias, served_path
 from .oracle_mesh_engine_output import _pc_image_matches_mime
 from .same_origin_guard import expected_browser_origin
 from padiem_ai_core.pc_file_receipts import (
@@ -763,7 +763,7 @@ async def mcp_gateway_endpoint(request):
 
 async def mcp_gateway_alias_endpoint(request):
     """One alias address is the same MCP endpoint; any other alias is not here."""
-    if resource_alias(request.url.path) is None:
+    if resource_alias(served_path(request)) is None:
         return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE)
     return await mcp_gateway_endpoint(request)
 
@@ -785,7 +785,7 @@ async def _gateway_reply(request):
             getattr(request.app.state, "settings", None),
             invalid_token=bool(request.headers.get("authorization")),
             connector=request_connector(request),
-            alias=resource_alias(request.url.path),
+            alias=resource_alias(served_path(request)),
         ) or 'Bearer realm="padiem-mcp"'
         return _error(-32600, "Bearer token required", status=401,
                       headers={"WWW-Authenticate": challenge})

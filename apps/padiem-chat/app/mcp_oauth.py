@@ -34,11 +34,11 @@ from .mcp_oauth_metadata import (
     REGISTER_PATH,
     REVOKE_PATH,
     TOKEN_PATH,
-    alias_of,
     canonical_resource,
     issuer,
     issuer_for,
     normalize_resource,
+    served_alias,
 )
 from .mcp_oauth_metadata import (
     authorization_server_metadata as _as_metadata_document,
@@ -382,7 +382,7 @@ async def protected_resource_metadata(request):
 
 async def protected_resource_metadata_alias(request):
     """The protected-resource document for one alias address, naming that address."""
-    found = alias_of(request.url.path)
+    found = served_alias(request)
     if found is None or found[0] != PROTECTED_RESOURCE_METADATA_RESOURCE_PATH:
         return _oauth_error(404, "not_found")
     settings = _settings(request)

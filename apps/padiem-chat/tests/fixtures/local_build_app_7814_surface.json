@@ -1374,6 +1374,16 @@
    ]
   ],
   [
+   "/api/mcp/{alias:path}",
+   [
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "POST"
+   ]
+  ],
+  [
    "/.well-known/oauth-protected-resource",
    [
     "GET",
@@ -1383,6 +1393,14 @@
   ],
   [
    "/.well-known/oauth-protected-resource/api/mcp",
+   [
+    "GET",
+    "HEAD",
+    "OPTIONS"
+   ]
+  ],
+  [
+   "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
    [
     "GET",
     "HEAD",

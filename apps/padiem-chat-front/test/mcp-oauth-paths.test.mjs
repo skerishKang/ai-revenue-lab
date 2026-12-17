@@ -168,7 +168,7 @@ test("an alias MCP address keeps the MCP budget and other suffixes do not", asyn
   assert.equal((await slow()(post("/api/mcp"), env)).status, 504);
   assert.equal((await slow()(post("/api/mcp/alpha-1"), env)).status, 504);
   // Anything that is not one lowercase word after the path is not the MCP address.
-  for (const path of ("/api/mcp/alpha-1/extra", "/api/mcp/Upper", "/api/mcp/has_underscore")) {
+  for (const path of ["/api/mcp/alpha-1/extra", "/api/mcp/Upper", "/api/mcp/has_underscore"]) {
     assert.equal((await slow()(post(path), env)).status, 200, path);
   }
 });
