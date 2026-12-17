@@ -228,10 +228,23 @@ def check_screen_stamp(opener, screen_sha: str):
     return PASS, f"?v={expected}"
 
 
-def check_api_stamp():
-    # The public /health body is {"status","app"} only; the deployed SHA of the
-    # API host is visible only inside that host. Nothing public to compare yet.
-    return SKIP, "공개 응답에 API 버전 도장 없음 — 호스트 안에서만 확인"
+def check_api_stamp(opener, api_sha: str):
+    # The public /health names the release the Chat process loaded ("sha": a
+    # full commit or "unknown"). A deploy that leaves Chat unchanged keeps the
+    # previous release running, so the expected value is an input (api_sha).
+    reply = send(opener, "GET", CHAT_ORIGIN + "/health")
+    sha = (reply.json() or {}).get("sha")
+    if reply.status != 200:
+        return FAIL, f"http_{reply.status}"
+    if sha == api_sha:
+        return PASS, f"sha={api_sha[:12]}"
+    if sha is None:
+        return FAIL, "공개 /health에 sha 없음"
+    if sha == "unknown":
+        return FAIL, "sha=unknown"
+    if isinstance(sha, str) and _SHA.fullmatch(sha):
+        return FAIL, f"sha {sha[:12]} ≠ {api_sha[:12]}"
+    return FAIL, "sha 모양 다름"
 
 
 def check_health(opener):
@@ -339,10 +352,10 @@ class Report:
         self.add(name, result, reason)
 
 
-def run_checks(opener, *, sha: str, screen_sha: str) -> Report:
+def run_checks(opener, *, sha: str, screen_sha: str, api_sha: str) -> Report:
     report = Report()
     report.run("화면 버전 도장", lambda: check_screen_stamp(opener, screen_sha))
-    report.run("API 버전 도장", check_api_stamp)
+    report.run("API 버전 도장", lambda: check_api_stamp(opener, api_sha))
     for name, check in (
         ("Chat /health", check_health),
         ("Chat /privacy", check_privacy),
@@ -362,13 +375,14 @@ def _cell(text: str) -> str:
     return " ".join(str(text).replace("|", "/").split())[:160]
 
 
-def render(report: Report, *, sha: str, screen_sha: str, request_count: int) -> str:
+def render(report: Report, *, sha: str, screen_sha: str, api_sha: str, request_count: int) -> str:
     counts = {key: sum(1 for row in report.rows if row.result == key) for key in (PASS, FAIL, SKIP)}
     lines = [
         "## 배포 뒤 공개 주소 점검",
         "",
         f"- 배포 SHA: `{sha}`",
         f"- 화면 도장 기대값: `{screen_sha[:8]}`",
+        f"- API 도장 기대값: `{api_sha[:12]}`",
         f"- 보낸 요청 수: {request_count} (상한 {MAX_REQUESTS}, 간격 {MIN_INTERVAL_SECONDS:g}초)",
         f"- 결과: PASS {counts[PASS]} / FAIL {counts[FAIL]} / SKIP {counts[SKIP]}",
         "",
@@ -389,13 +403,15 @@ def main(argv=None, *, opener=None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sha", required=True, type=_sha)
     parser.add_argument("--screen-sha", type=_sha, default=None)
+    parser.add_argument("--api-sha", type=_sha, default=None)
     parser.add_argument("--summary", default=None)
     args = parser.parse_args(argv)
     environ = os.environ if environ is None else environ
     opener = opener if opener is not None else GuardedOpener()
     screen_sha = args.screen_sha or args.sha
-    report = run_checks(opener, sha=args.sha, screen_sha=screen_sha)
-    text = render(report, sha=args.sha, screen_sha=screen_sha,
+    api_sha = args.api_sha or args.sha
+    report = run_checks(opener, sha=args.sha, screen_sha=screen_sha, api_sha=api_sha)
+    text = render(report, sha=args.sha, screen_sha=screen_sha, api_sha=api_sha,
                   request_count=len(getattr(opener, "sent", ())))
     print(text)
     summary = args.summary or environ.get("GITHUB_STEP_SUMMARY")
