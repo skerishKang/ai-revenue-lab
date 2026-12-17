@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import ExitStack, nullcontext
 
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_mesh_silent_release import run_with_silent_retry, turn_released_cleanup
 from .local_agent_session_request import session_material
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _console(executor, node_ref):
@@ -45,7 +49,10 @@ def _stop_reader(probe):
             return False
         try:
             return probe() is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_agent_oracle_background_shell",
+                stage="stop_reader", exc=exc)
             return False
 
     return stopped

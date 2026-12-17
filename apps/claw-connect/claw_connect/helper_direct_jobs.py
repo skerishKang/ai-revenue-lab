@@ -49,6 +49,7 @@ from .helper_door_client import (
     DoorAnswer, HelperDoorClient, Post,
 )
 from .phone_files import build_phone_request
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
@@ -178,7 +179,9 @@ class JobsDoor:
         try:
             payload = self._cancel_answer(job, strict=False)
             return type(payload) is dict and payload.get("ok") is True and payload.get("cancelled") is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="helper_direct_jobs", stage="cancel_flag", exc=exc)
             return False
 
     def cancel_state(self, job: dict) -> str:
@@ -386,7 +389,9 @@ class JobRun:
     def _is_cancelled(self) -> bool:
         try:
             return self._jobs.cancel(self._cancel_job) is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="helper_direct_jobs", stage="cancel_check", exc=exc)
             return False
 
     def _watch_cancel(self, done: threading.Event) -> None:

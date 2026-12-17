@@ -20,6 +20,7 @@ an operator opts in.
 """
 from __future__ import annotations
 
+import logging
 import os
 from contextlib import nullcontext
 import re
@@ -44,6 +45,9 @@ from .local_agent_oracle_mesh_executor import (
     OracleMeshChannelRefused,
     channel_refusal_line,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Opt-in switch. 0 (the default) is the serial loop every deployment runs today.
 CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
@@ -74,7 +78,9 @@ def _owner_stopped(stopped) -> bool:
         return False
     try:
         return stopped() is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_agent_mesh_concurrency", stage="owner_stopped", exc=exc)
         return False
 
 

@@ -43,6 +43,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sys
@@ -111,6 +112,9 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_meshcentral_terminal_handoff import (
     HANDOFF_CAPTURE_LIMIT, _TerminalHandoff, _terminal_payload,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: #4139: a command is ordinary text. Korean, quotes, tabs and several lines are
 #: allowed, and there is no product length rule — the former 512- and
@@ -1221,10 +1225,13 @@ class MeshCentralCliCommandPort:
                 return False
             try:
                 return cancel_probe() is True
-            except Exception:
+            except Exception as exc:
                 # A probe that cannot be read is not an owner's stop. Refusing to
                 # cancel on a transport problem is the only safe answer: the other
                 # side of this choice ends a real command on a real PC.
+                log_swallowed_failure(
+                    _LOG, event="local_agent_meshcentral_command_port",
+                    stage="cancel_probe", exc=exc)
                 return False
 
         if cancel_probe is not None and not callable(cancel_probe):
