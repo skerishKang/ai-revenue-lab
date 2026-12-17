@@ -11,6 +11,12 @@ import inspect
 import logging
 from typing import Any
 
+from .chat_attachment_links import (
+    attachment_row_delete_statements,
+    link_delete_statement,
+    released_attachments,
+    released_object_keys,
+)
 from .conversation_purge import full_context_keys_for_rows
 from .history_constants import _require_product_scope
 from .history_errors import HistoryError
@@ -162,13 +168,25 @@ async def purge_conversation(
         "SELECT id, content FROM messages WHERE conversation_id=?", conversation_id,
     )
     keys = full_context_keys_for_rows(conversation_id, messages)
+    # #10018: attachments no other conversation links go with this one.
+    released = await released_attachments(getattr(store, "db", None), [conversation_id])
+    keys.extend(released_object_keys(released))
     try:
         await _delete_full_keys(store, keys)
     except Exception:
         _LOG.warning("conversation original delete failed keys=%d", len(keys))
         return False
+    claimed = (
+        " AND EXISTS (SELECT 1 FROM conversations WHERE id=? AND user_id=? AND product_scope=? "
+        "AND deleted_at IS NOT NULL AND purging_at=?)"
+    )
+    attachment_rows = [] if released is None else [
+        link_delete_statement(conversation_id, claimed, (conversation_id, user_id, scope, claim)),
+        *attachment_row_delete_statements(released),
+    ]
     try:
         await store._batch_run([
+            *attachment_rows,
             (
                 "DELETE FROM messages WHERE conversation_id=? AND EXISTS ("
                 "SELECT 1 FROM conversations WHERE id=? AND user_id=? AND product_scope=? "
@@ -201,15 +219,22 @@ async def delete_project_conversations(store: Any, user_id: str, project_id: str
             "SELECT id, content FROM messages WHERE conversation_id=?", cid,
         )
         keys.extend(full_context_keys_for_rows(cid, messages))
+    conversation_ids = [str(row.get("id") or "") for row in rows]
+    released = await released_attachments(getattr(store, "db", None), conversation_ids)
+    keys.extend(released_object_keys(released))
     try:
         await _delete_full_keys(store, keys)
     except Exception as exc:
         _LOG.warning("project conversation original delete failed keys=%d", len(keys))
         raise HistoryError("project conversation originals could not be deleted") from exc
-    statements: list[tuple[str, tuple[Any, ...]]] = [
+    statements: list[tuple[str, tuple[Any, ...]]] = []
+    if released is not None:
+        statements.extend(link_delete_statement(cid) for cid in conversation_ids)
+        statements.extend(attachment_row_delete_statements(released))
+    statements.extend(
         ("DELETE FROM messages WHERE conversation_id=?", (str(row.get("id")),))
         for row in rows
-    ]
+    )
     statements.append(
         ("DELETE FROM conversations WHERE user_id=? AND project_id=?", (user_id, project_id))
     )

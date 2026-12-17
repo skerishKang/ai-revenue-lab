@@ -31,6 +31,7 @@ from .chat_key_intake import chat_key_card_turn
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
+from .chat_attachment_links import keep_saved_turn
 from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failure_copy_for
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
@@ -1638,7 +1639,7 @@ async def api_chat(request: Request) -> JSONResponse:
             except Exception:
                 saved_id = None
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
@@ -1732,8 +1733,7 @@ async def api_chat(request: Request) -> JSONResponse:
                     saved_id = None
             else:
                 saved_id = None
-            if saved_id is not None:
-                result["conversation_id"] = saved_id
+            await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     await record_util_for_request(request, util_scope)
     reference_context = join_system_context(reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "")
@@ -1829,7 +1829,7 @@ async def api_chat(request: Request) -> JSONResponse:
             except Exception:
                 saved_id = None
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
                     result["project"] = {"id": project.id, "name": project.name} if project is not None else None

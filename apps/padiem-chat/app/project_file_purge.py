@@ -15,6 +15,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
+from .chat_attachment_links import (
+    attachment_row_delete_statements,
+    link_delete_statement,
+    released_attachments,
+    released_object_keys,
+)
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS, full_context_keys_for_rows, retention_days_from_env
 from .project_files import original_object_missing, project_file_trash_expired
@@ -201,6 +207,11 @@ async def purge_expired_trashed_projects(
                 "SELECT id, content FROM messages WHERE conversation_id=?"
             ).bind(conversation.get("id")).run())
             conversation_keys.extend(full_context_keys_for_rows(str(conversation.get("id")), message_rows))
+        # #10018: attachments only these conversations link go with the project.
+        conversation_ids = [str(conversation.get("id") or "") for conversation in conversations]
+        released = await released_attachments(binding, conversation_ids)
+        if delete_object_keys is not None:
+            conversation_keys.extend(released_object_keys(released))
         failed = False
         if delete_object_keys is not None:
             for key in conversation_keys:
@@ -245,6 +256,12 @@ async def purge_expired_trashed_projects(
                 "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? AND purging_at=?"
             ).bind(project_id, user_id, marked_at).run()
             continue
+        if released is not None:
+            cleanup = [link_delete_statement(cid) for cid in conversation_ids]
+            if delete_object_keys is not None:
+                cleanup.extend(attachment_row_delete_statements(released))
+            for sql, values in cleanup:
+                await binding.prepare(sql).bind(*values).run()
         for conversation in conversations:
             await binding.prepare(
                 "DELETE FROM messages WHERE conversation_id=?"

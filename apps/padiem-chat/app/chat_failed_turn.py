@@ -14,6 +14,7 @@ import logging
 
 from starlette.background import BackgroundTask
 
+from .chat_attachment_links import link_saved_turn
 from .harness_tool_rules import strip_turn_status_footer
 from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
@@ -306,8 +307,10 @@ class TurnSaveGuard:
     """
 
     def __init__(self, store, uid, conversation_id, user_text, project_id=None,
-                 assistant_sources=None) -> None:
+                 assistant_sources=None, attachments=None) -> None:
         self.store = store
+        # #10018: 저장한 턴(성공·실패·부분 답)의 첨부를 그 대화에 잇는다.
+        self.attachments = attachments
         self.uid = uid
         self.conversation_id = conversation_id
         self.user_text = user_text
@@ -331,6 +334,7 @@ class TurnSaveGuard:
                 project_id=self.project_id,
             )
         self.settled = True
+        await link_saved_turn(self.store, saved, self.attachments)
         return saved
 
     async def success(self, answer: str, assistant_sources=None) -> str | None:
@@ -346,6 +350,7 @@ class TurnSaveGuard:
             self.settled = True
             raise
         self.settled = True
+        await link_saved_turn(self.store, saved, self.attachments)
         return saved
 
     async def interrupt(self, exc: BaseException, partial: str = "") -> None:

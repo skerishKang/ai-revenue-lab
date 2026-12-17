@@ -488,6 +488,9 @@ async def _account_link_subjects(db, user_id: str) -> list[str]:
 _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     # Children that only the parent row ties to the account.
     ("messages", "conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)"),
+    # #10018: attachment links and rows; the objects go with the user prefix.
+    ("chat_attachment_links", "user_id = ?"),
+    ("chat_attachments", "user_id = ?"),
     ("conversations", "user_id = ?"),
     ("projects", "user_id = ?"),
     ("project_files", "user_id = ?"),

@@ -44,6 +44,7 @@ from starlette.responses import Response
 
 from .attachments import AttachmentValidationError
 from .binary_documents import BinaryDocumentValidationError, parse_binary_document_item_async
+from .chat_attachment_links import attachment_object_keys, record_attachment
 from .documents import DocumentAttachment, _validate_text
 from .file_lane import KINDS, owner
 from .local_r2 import put_stream
@@ -264,6 +265,22 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
             "code": "invalid_document", "message": INVALID_TYPE_MESSAGE}}}
     except Exception:
         return _unavailable()
+    # #10018: the row lets a later conversation delete find this upload. A row
+    # that cannot be written leaves no object behind it.
+    binding = getattr(getattr(request.app.state, "history_store", None), "db", None)
+    if binding is not None:
+        try:
+            await record_attachment(
+                binding, attachment_id=saved["attachment_id"],
+                user_id=saved["user_id"], size_bytes=saved["size_bytes"],
+            )
+        except Exception:
+            for key in attachment_object_keys(saved["user_id"], saved["attachment_id"]):
+                try:
+                    await _awaitable(store.r2_bucket.delete(key))
+                except Exception:
+                    pass
+            return _unavailable()
     return {"status": 201, "body": {"ok": True, "file": {
         "file_id": saved["attachment_id"],
         "name": saved["name"],
