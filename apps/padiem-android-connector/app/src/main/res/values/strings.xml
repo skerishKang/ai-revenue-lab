@@ -5,8 +5,57 @@
 
     <string name="server_section_title">서버 연결 상태</string>
     <string name="server_status_not_connected">아직 연결되지 않음</string>
-    <string name="server_status_note">기기 등록과 Chat·Claw 연결은 다음 단계에서 진행합니다.</string>
-    <string name="server_badge">다음 단계</string>
+    <string name="server_status_note">Chat 계정으로 로그인한 뒤 이 휴대폰을 등록합니다. 로그인은 브라우저에서 하고, 이 앱에는 비밀번호를 저장하지 않습니다.</string>
+
+    <!-- #9758: Chat 로그인과 이 휴대폰 등록. 로그인은 기존 안드로이드 로그인 넘겨받기(/auth/android/handoff)를 쓴다. -->
+    <string name="connection_badge_signed_out">로그인 필요</string>
+    <string name="connection_badge_login">로그인 중</string>
+    <string name="connection_badge_signed_in">등록 전</string>
+    <string name="connection_badge_connected">연결됨</string>
+    <string name="connection_status_login">브라우저에서 로그인하는 중</string>
+    <string name="connection_status_signed_in">로그인됨 · 아직 등록 전</string>
+    <string name="connection_status_connected">연결됨</string>
+    <string name="connection_account">Chat 계정: %1$s</string>
+    <string name="connection_account_unconfirmed">Chat 계정: 서버에 확인하지 못함</string>
+    <string name="connection_device">이 휴대폰: %1$s</string>
+    <string name="connection_login_button">Chat 로그인</string>
+    <string name="connection_reopen_browser">브라우저 다시 열기</string>
+    <string name="connection_cancel_login">로그인 취소</string>
+    <string name="connection_register_button">이 휴대폰 등록</string>
+    <string name="connection_disconnect_button">연결 해제</string>
+    <string name="connection_logout_button">로그아웃</string>
+    <string name="connection_disconnect_title">이 휴대폰의 연결을 해제할까요?</string>
+    <string name="connection_disconnect_body">이 휴대폰에 저장된 등록 정보와 기기 자격 증명을 지웁니다. 서버 쪽 연결 해제는 아직 앱에서 할 수 없습니다.</string>
+    <string name="connection_disconnect_confirm">연결 해제</string>
+    <string name="connection_dialog_cancel">취소</string>
+    <string name="connection_with_code">%1$s (%2$s)</string>
+
+    <!-- 단계별 안내. 이름은 ConnectionNotice 값과 1:1이다(ConnectionNoticeStringsTest). -->
+    <string name="connection_notice_login_required">먼저 ‘Chat 로그인’을 해 주세요.</string>
+    <string name="connection_notice_login_waiting">브라우저에서 Google 로그인을 마친 뒤, 브라우저에 나온 칸에 위 코드를 입력하세요. 입력이 끝나면 이 앱이 자동으로 로그인합니다.</string>
+    <string name="connection_notice_login_expired">로그인 시간이 지났습니다. ‘Chat 로그인’을 다시 눌러 주세요.</string>
+    <string name="connection_notice_login_already_used">이미 사용된 로그인입니다. ‘Chat 로그인’을 다시 눌러 주세요.</string>
+    <string name="connection_notice_login_not_found">로그인 요청을 찾을 수 없습니다. ‘Chat 로그인’을 다시 눌러 주세요.</string>
+    <string name="connection_notice_login_not_accepted">서버가 이 로그인을 받지 않았습니다. 다시 로그인해 주세요.</string>
+    <string name="connection_notice_secure_store_failed">이 휴대폰의 보안 저장소에 로그인을 저장하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="connection_notice_browser_unavailable">브라우저를 열 수 없습니다. 기본 브라우저 앱을 확인해 주세요.</string>
+    <string name="connection_notice_signed_in">로그인되었습니다. ‘이 휴대폰 등록’을 눌러 동의 화면을 확인해 주세요.</string>
+    <string name="connection_notice_session_expired">로그인이 만료되었습니다. 다시 로그인해 주세요.</string>
+    <string name="connection_notice_not_consented">동의하지 않아 등록 요청을 보내지 않았습니다.</string>
+    <string name="connection_notice_consent_version_changed">동의 문구가 바뀌었습니다. 앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요.</string>
+    <string name="connection_notice_invalid_request">서버가 등록 요청의 형식을 받지 않았습니다. 앱을 최신 판으로 업데이트해 주세요.</string>
+    <string name="connection_notice_origin_rejected">서버가 이 앱의 요청 출처를 확인하지 못했습니다. 앱을 최신 판으로 업데이트해 주세요.</string>
+    <string name="connection_notice_route_unavailable">서버에 휴대폰 로그인·등록 기능이 아직 열려 있지 않습니다. 열린 뒤 다시 시도해 주세요.</string>
+    <string name="connection_notice_already_registered">서버에 이 휴대폰의 이전 연결이 남아 있어 등록하지 못했습니다.</string>
+    <string name="connection_notice_confirmation_unavailable">동의와 등록 요청은 서버에 전달됐지만, 서버 확인 단계가 아직 열려 있지 않아 연결을 마치지 못했습니다.</string>
+    <string name="connection_notice_confirmation_failed">등록 요청은 서버에 전달됐지만 서버 확인을 받지 못했습니다. 잠시 후 다시 시도해 주세요.</string>
+    <string name="connection_notice_server_unavailable">서버를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.</string>
+    <string name="connection_notice_offline">서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</string>
+    <string name="connection_notice_refused">서버가 요청을 거절했습니다.</string>
+    <string name="connection_notice_connected">이 휴대폰이 서버에 등록되었습니다.</string>
+    <string name="connection_notice_disconnected_local_only">이 휴대폰의 등록 정보를 지웠습니다. 서버 쪽 연결 해제는 아직 앱에서 할 수 없습니다. 다시 등록하려면 ‘이 휴대폰 등록’을 누르세요.</string>
+    <string name="connection_notice_signed_out">로그아웃했습니다.</string>
+    <string name="connection_notice_signed_out_local_only">이 휴대폰에서 로그인을 지웠습니다. 서버 로그아웃은 확인하지 못했습니다.</string>
 
     <!-- #7732: 기기 등록 동의 화면 문구. 이 문구의 판은 AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION
          이고, 서버의 허용 목록(CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS)에 같은 값이 있어야 한다.

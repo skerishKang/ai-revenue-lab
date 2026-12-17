@@ -61,6 +61,21 @@ object AndroidConnectorContract {
     const val ENROLLMENT_CHALLENGE_PATH = "/api/claw/connector/android-enrollment/challenge"
     const val ENROLLMENT_CONSENT_REQUIRED = "connector_enrollment_explicit_consent_required"
 
+    /**
+     * #9758: the Chat origin this app signs in to and enrolls through, and the existing Android
+     * sign-in handoff it uses (`apps/padiem-chat/app/android_auth_routes.py`). The app keeps the
+     * one-time claim secret in memory, the owner confirms the app-shown code in the browser that
+     * finished Google, and the claim returns the ordinary `padiem_session` cookie. Every
+     * session-carrying POST sends [CHAT_ORIGIN] as its Origin, which is what the server's
+     * same-origin guard compares (`same_origin_guard.py`).
+     */
+    const val CHAT_ORIGIN = "https://chat.padiem.net"
+    const val LOGIN_HANDOFF_PATH = "/auth/android/handoff"
+    const val LOGIN_HANDOFF_SECRET_HEADER = "X-Padiem-Handoff-Secret"
+    const val AUTH_STATUS_PATH = "/api/auth/status"
+    const val LOGOUT_PATH = "/api/auth/logout"
+    const val SESSION_COOKIE = "padiem_session"
+
     /** Canonical broker route set for this device class; anything else fails closed. */
     val DEVICE_ROUTES = setOf(
         ROUTE_SESSION, ROUTE_POLL, ROUTE_MATERIAL, ROUTE_HEARTBEAT,
