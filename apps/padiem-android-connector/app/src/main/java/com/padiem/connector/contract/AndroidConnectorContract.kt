@@ -50,6 +50,17 @@ object AndroidConnectorContract {
     const val INSTALL_ACK_TRANSCRIPT_VERSION = "padiem.connector-device-install-ack.v1"
     const val INSTALL_PROOF_KIND = "protected_store_save_readback"
 
+    /**
+     * #7732: the version of the enrollment consent this app shows (strings.xml
+     * `enrollment_consent_*`), sent with that consent. The server owns the value: it is
+     * `padiem_connector_enrollment.CONNECTOR_ENROLLMENT_ANDROID_UI_CONSENT_VERSION`, a member of
+     * the server's single accepted list, and a contract test fails when the two differ. New
+     * consent wording means a new version here AND in that server list, in the same change.
+     */
+    const val ENROLLMENT_CONSENT_VERSION = "android-enrollment-consent-v1"
+    const val ENROLLMENT_CHALLENGE_PATH = "/api/claw/connector/android-enrollment/challenge"
+    const val ENROLLMENT_CONSENT_REQUIRED = "connector_enrollment_explicit_consent_required"
+
     /** Canonical broker route set for this device class; anything else fails closed. */
     val DEVICE_ROUTES = setOf(
         ROUTE_SESSION, ROUTE_POLL, ROUTE_MATERIAL, ROUTE_HEARTBEAT,

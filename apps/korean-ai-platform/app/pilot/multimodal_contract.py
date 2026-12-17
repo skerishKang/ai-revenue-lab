@@ -6,7 +6,7 @@ from copy import deepcopy
 from typing import Any, Callable
 
 from app.pilot.catalog import get_catalog_by_id
-from app.pilot.errors import NoSafeRoute
+from app.pilot.errors import ImageModelUnassigned, NoSafeRoute
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 # #4379: a pilot image carries no PADIEM byte total. The media type, the
@@ -142,6 +142,49 @@ def _prepare_multimodal_raw(raw: Any) -> tuple[Any, dict[int, list[dict[str, Any
     return surrogate, normalized_by_index, has_image
 
 
+def _image_route_surrogate(gateway_module: Any, surrogate: Any) -> tuple[Any, bool, str | None]:
+    """Choose the model an image request runs on, before the body is validated.
+
+    Owner decision 2026-12-17: a request that carries an image follows its
+    grade's own image order. A request that names no model takes the order's
+    first model. A request that names a model able to read an image keeps it;
+    one that names a model unable to read an image is moved to the order's first
+    model. An empty order then refuses with ``image_model_unassigned``.
+
+    Returns the surrogate to validate, whether the model was moved, and the
+    caller's own model (``None`` when it named none) for the call record.
+    A caller credential, an unknown id and a malformed body keep their existing
+    answers: the canonical validator reaches them unchanged.
+    """
+    if not isinstance(surrogate, dict):
+        return surrogate, False, None
+    from app.pilot.user_credential import has_credential
+
+    if has_credential(surrogate):
+        return surrogate, False, None
+    raw_model = surrogate.get("model")
+    omitted = raw_model is None or (isinstance(raw_model, str) and not raw_model.strip())
+    if not omitted and not isinstance(raw_model, str):
+        return surrogate, False, None
+    b14_opts = gateway_module._validate_b14_options(surrogate.get("business14"))
+    declared_tier = b14_opts.get("product_tier")
+    if omitted and not declared_tier:
+        return surrogate, False, None
+    if not omitted:
+        named = get_catalog_by_id(raw_model.strip())
+        if named is None or "image" in named.capabilities:
+            return surrogate, False, None
+    from app.pilot.tier_fallback import tier_image_order
+
+    # The same default grade the router and the call record apply.
+    image_order = tier_image_order(declared_tier or "free")
+    if not image_order:
+        raise ImageModelUnassigned()
+    moved = dict(surrogate)
+    moved["model"] = image_order[0]
+    return moved, True, None if omitted else raw_model.strip()
+
+
 def install_gateway_multimodal_contract(gateway_module: Any) -> None:
     """Wrap the existing gateway validator once, preserving text behavior exactly."""
     if getattr(gateway_module, "_multimodal_contract_installed", False):
@@ -156,9 +199,18 @@ def install_gateway_multimodal_contract(gateway_module: Any) -> None:
         except MultimodalContractError as exc:
             raise invalid_body_cls(str(exc)) from exc
 
-        body = base_validate(surrogate)
         if not has_image:
-            return body
+            return base_validate(surrogate)
+
+        surrogate, moved, requested = _image_route_surrogate(gateway_module, surrogate)
+        body = base_validate(surrogate)
+        if moved:
+            # The call record keeps what the caller asked for; body["model"]
+            # holds the image model the request now runs on.
+            body["requested_model_id"] = requested
+        # Internal marker for the router: this request walks the grade's image
+        # order, never its text roster.
+        body["image_input"] = True
 
         for index, normalized in normalized_by_index.items():
             body["messages"][index] = {
@@ -175,6 +227,15 @@ def install_gateway_multimodal_contract(gateway_module: Any) -> None:
 
         model_id = body["model"]
         catalog_model = get_catalog_by_id(model_id)
+        if moved and (catalog_model is None or "image" not in catalog_model.capabilities):
+            # The registry refuses an order that names a model unable to read
+            # an image; a catalog that no longer serves the first one still
+            # answers before any Provider request.
+            raise NoSafeRoute(
+                reason_code="image_order_model_unavailable",
+                message="사진을 읽을 AI 모델을 지금 사용할 수 없습니다.",
+                upstream_called=False,
+            )
         if catalog_model is None:
             raise invalid_body_cls(
                 "multimodal image input is supported only by Business 14 catalog routing"

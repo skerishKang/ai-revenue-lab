@@ -32,13 +32,21 @@ from .connector_account_shadow import mode_grant_consent
 from .control_plane_identity import AuthSessionSnapshot, IdentityBridgeError
 
 ANDROID_ENROLLMENT_CHALLENGE_PATH = "/api/claw/connector/android-enrollment/challenge"
-# This route serves ONE UI (the Android device) and exact-compares its own
-# version. The authority does NOT accept this version yet (#7732): the app
-# has no consent screen or reviewed text, so the grant refuses at the
-# Chat-side gate with connector_enrollment_explicit_consent_required before
-# any authority RPC. Once that screen ships and is reviewed, the version
-# joins CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS.
+# #7732: this route serves ONE UI (the Android app) and exact-compares that
+# UI's version, taken from the server's single accepted list
+# (padiem_connector_enrollment.CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS). The
+# app sends AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION; a contract
+# test keeps the two equal. Another Android consent version (an app built for
+# different wording) is refused with the explicit-consent code and a re-consent
+# message before any authority call; a value that is not an Android consent
+# version at all is a malformed request.
 ANDROID_ENROLLMENT_CONFIRMATION_VERSION = CONNECTOR_ENROLLMENT_ANDROID_UI_CONSENT_VERSION
+_ANDROID_CONSENT_VERSION_FAMILY = re.compile(
+    "^" + re.escape(ANDROID_ENROLLMENT_CONFIRMATION_VERSION.rsplit("-v", 1)[0]) + r"-v(?:0|[1-9][0-9]*)$"
+)
+ANDROID_CONSENT_VERSION_MISMATCH_MESSAGE = (
+    "동의 문구가 바뀌었습니다. 앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요."
+)
 
 MAX_BODY_BYTES = 4096
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+\-]{0,255}$")
@@ -51,6 +59,16 @@ def _json(body: dict[str, Any], status: int) -> JSONResponse:
 
 def _error(status: int, code: str) -> JSONResponse:
     return _json({"ok": False, "error": {"code": code}}, status)
+
+
+def _version_refusal(version: str) -> JSONResponse:
+    """Another Android consent version: re-consent on the current app; else malformed."""
+    if _ANDROID_CONSENT_VERSION_FAMILY.fullmatch(version) is None:
+        return _error(400, "connector_enrollment_invalid_request")
+    return _json({"ok": False, "error": {
+        "code": "connector_enrollment_explicit_consent_required",
+        "message": ANDROID_CONSENT_VERSION_MISMATCH_MESSAGE,
+    }}, 403)
 
 
 def _reject_duplicate_json_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -133,7 +151,7 @@ async def android_enrollment_challenge(request: Request) -> JSONResponse:
         if fields is None:
             return _error(400, "connector_enrollment_invalid_request")
         if fields["confirmation_version"] != ANDROID_ENROLLMENT_CONFIRMATION_VERSION:
-            return _error(400, "connector_enrollment_invalid_request")
+            return _version_refusal(fields["confirmation_version"])
         device_id = fields["device_id"]
         # The explicit owner consent for THIS device, through the canonical
         # Identity DO. The client never supplies an account, workspace,

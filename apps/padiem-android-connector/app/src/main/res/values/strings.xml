@@ -8,6 +8,18 @@
     <string name="server_status_note">기기 등록과 Chat·Claw 연결은 다음 단계에서 진행합니다.</string>
     <string name="server_badge">다음 단계</string>
 
+    <!-- #7732: 기기 등록 동의 화면 문구. 이 문구의 판은 AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION
+         이고, 서버의 허용 목록(CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS)에 같은 값이 있어야 한다.
+         문구를 바꾸면 판 숫자를 올리고 서버 목록을 함께 고친다. -->
+    <string name="enrollment_consent_title">이 휴대폰을 Padiem에 연결</string>
+    <string name="enrollment_consent_allowed_title">연결하면 허용되는 것</string>
+    <string name="enrollment_consent_allowed_body">서버가 이 휴대폰의 연결 상태를 확인하고, 승인된 작업 요청을 이 휴대폰으로 전달할 수 있습니다.</string>
+    <string name="enrollment_consent_denied_title">연결해도 허용되지 않는 것</string>
+    <string name="enrollment_consent_denied_body">파일 읽기·수정, 프로그램 실행, 화면 제어는 이 동의만으로는 허용되지 않습니다.</string>
+    <string name="enrollment_consent_ack">위 내용을 확인했고, 이 휴대폰을 Padiem Claw에 연결하는 데 동의합니다.</string>
+    <string name="enrollment_consent_confirm">동의하고 등록</string>
+    <string name="enrollment_consent_cancel">취소</string>
+
     <string name="folder_section_title">허용 폴더</string>
     <string name="folder_none_title">선택된 폴더 없음</string>
     <string name="folder_none_hint">스마트폰에서 폴더를 선택하면 이 앱은 그 폴더의 파일만 읽을 수 있습니다.</string>

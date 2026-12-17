@@ -12,10 +12,11 @@ PUBLIC_NAMES = {
     'create_web_xlsx_p01_run', 'delete_conversation', 'delete_project',
     # #9911: project-trash store surface added by the project trash flow.
     'delete_project_conversations', 'get_trashed_project', 'list_trashed_projects',
+    'list_trashed_projects_page',
     'mark_project_purging', 'purge_project', 'restore_project',
     'trash_project', 'unmark_project_purging',
     # #9911: conversation-trash store surface added by the conversation trash flow.
-    'get_trashed_conversation', 'list_trashed_conversations',
+    'get_trashed_conversation', 'list_trashed_conversations', 'list_trashed_conversations_page',
     'mark_conversation_purging', 'purge_conversation', 'restore_conversation',
     'trash_conversation', 'unmark_conversation_purging',
     'ensure_claw_automation_conversation',

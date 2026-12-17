@@ -528,9 +528,14 @@ def private_document_from_install(data: dict) -> dict:
     tiers = {}
     load = private_registry_snapshot()
     if load is not None:
-        tiers = {name: {"primary": tier["primary"],
-                        "fallback": list(tier["fallback"])}
-                 for name, tier in load.registry.tiers.items()}
+        image_key = _private_module().TIER_IMAGE_ORDER_KEY
+        for name, tier in load.registry.tiers.items():
+            entry = {"primary": tier["primary"], "fallback": list(tier["fallback"])}
+            # The grade's image order travels with its roster: an owner-console
+            # write must not silently drop it (Owner decision 2026-12-17).
+            if image_key in tier:
+                entry[image_key] = list(tier[image_key])
+            tiers[name] = entry
     providers = {}
     for provider_id, entry in data["providers"].items():
         if entry["credential_source"] != CredentialSource.PLATFORM_SECRET.value:

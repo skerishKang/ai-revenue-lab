@@ -32,6 +32,62 @@ class ConnectorEnrollmentClient(
         data class Offline(val reason: String) : Outcome
     }
 
+    sealed interface ChallengeOutcome {
+        /** The one-time pairing code for THIS device; it is redeemed through [redeem]. */
+        data class Issued(val challengeId: String, val pairingCode: String, val expiresAt: String?) : ChallengeOutcome
+
+        data class Refused(val status: Int, val code: String, val message: String?) : ChallengeOutcome {
+            /**
+             * The server does not take the consent version this app showed: the owner updates
+             * the app and reads the consent screen again. [message] is the server's own guidance.
+             */
+            val needsReconsent: Boolean
+                get() = status == 403 && code == AndroidConnectorContract.ENROLLMENT_CONSENT_REQUIRED
+        }
+
+        /** Transport failure: nothing was granted, so a retry is safe. */
+        data class Offline(val reason: String) : ChallengeOutcome
+
+        /** The owner did not accept the consent screen, so nothing was sent. */
+        data object NotConsented : ChallengeOutcome
+    }
+
+    /**
+     * #7732: the owner's explicit consent for THIS device and the one-time challenge, on the
+     * server's Android enrollment route. Only a consent the owner accepted on the screen worded
+     * by `enrollment_consent_*` is sent, always with [AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION].
+     * The owner's Chat session travels with the transport, never in this body.
+     */
+    fun requestChallenge(consentAccepted: Boolean): ChallengeOutcome {
+        if (!consentAccepted) return ChallengeOutcome.NotConsented
+        val body = linkedMapOf<String, Any?>(
+            "device_id" to deviceId,
+            "confirmed" to true,
+            "confirmation_version" to AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION,
+        )
+        val response = try {
+            client.post(AndroidConnectorContract.ENROLLMENT_CHALLENGE_PATH, Json.encode(body))
+        } catch (error: DeviceOfflineException) {
+            return ChallengeOutcome.Offline("enrollment endpoint unreachable")
+        }
+        val payload = Json.parseObject(response.body)
+            ?: return ChallengeOutcome.Refused(response.status, "invalid_json", null)
+        if (response.status != 200 || payload["ok"] != true) {
+            val error = payload["error"] as? Map<*, *>
+            return ChallengeOutcome.Refused(
+                response.status,
+                error?.get("code") as? String ?: "enrollment_refused",
+                error?.get("message") as? String,
+            )
+        }
+        val challengeId = payload["challenge_id"] as? String
+        val pairingCode = payload["pairing_code"] as? String
+        if (challengeId == null || !AndroidConnectorContract.isOpaqueRef(challengeId) || pairingCode.isNullOrEmpty()) {
+            return ChallengeOutcome.Refused(response.status, "enrollment_challenge_refused", null)
+        }
+        return ChallengeOutcome.Issued(challengeId, pairingCode, payload["expires_at"] as? String)
+    }
+
     fun redeem(challengeId: String, proofRef: String): Outcome {
         val body = linkedMapOf<String, Any?>(
             "challenge_id" to challengeId,
