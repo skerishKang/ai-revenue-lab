@@ -203,7 +203,7 @@ async def ensure_all_platform_secrets() -> None:
 
 
 async def ensure_route_secrets(
-    model_id: str, *, product_tier: str = "free",
+    model_id: str, *, product_tier: str = "free", image_input: bool = False,
 ) -> None:
     """Load only the permitted candidates' keys ahead of synchronous routing.
 
@@ -211,10 +211,16 @@ async def ensure_route_secrets(
     Preparing the actual candidate set retains that fail-closed contract and
     prevents unrelated Provider bindings from being fetched for one model.
     """
-    from .catalog import get_catalog_by_id
-    from .worker_env import load_request_secret
-
-    from .tier_fallback import effective_tier_fallback, tier_primary_for_grade
+    from .tier_fallback import effective_tier_fallback, tier_image_order, tier_primary_for_grade
+    if image_input:
+        # Owner decision 2026-12-17: an image request walks its grade's image
+        # order, so those are the candidates whose keys this request may read.
+        image_order = tier_image_order(product_tier)
+        if image_order:
+            candidates = list(image_order) if model_id == image_order[0] else [model_id]
+            await _load_candidate_secrets(candidates)
+            return
+        # No image order assigned: the request keeps the route it always had.
     tier_primary = tier_primary_for_grade(product_tier)
     tier_rosters = effective_tier_fallback()
     # The router attaches a grade's roster whenever the selected model is
@@ -229,6 +235,13 @@ async def ensure_route_secrets(
         candidates = [model_id, *tier_rosters[product_tier]]
     else:
         candidates = [model_id]
+    await _load_candidate_secrets(candidates)
+
+
+async def _load_candidate_secrets(candidates: list[str]) -> None:
+    """Load each candidate Provider's platform key once, by binding name."""
+    from .catalog import get_catalog_by_id
+    from .worker_env import load_request_secret
 
     seen: set[str] = set()
     for candidate in candidates:

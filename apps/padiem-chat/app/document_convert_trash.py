@@ -4,6 +4,7 @@ from enum import Enum
 import inspect
 
 from .conversation_purge import DEFAULT_RETENTION_DAYS
+from .trash_cursor import trash_after_sql, trash_page
 
 
 class Target(Enum):
@@ -89,6 +90,22 @@ class DocumentConvertTrash:
             owner, limit,
         )
         return {"jobs": jobs, "items": items}
+
+    async def page(self, target: Target, owner: str, limit: int, cursor=None):
+        """One kind's trash, newest deletion first, and the next (deleted_at, id) cursor.
+
+        The caller passes the ledger's own page bound, as it does for ``list``.
+        """
+        after, values = trash_after_sql(cursor)
+        if target is Target.JOB:
+            sql = f"SELECT id, mode, item_count, deleted_at, purging_at FROM {JOBS} WHERE user_id=? AND deleted_at IS NOT NULL"
+        else:
+            sql = (f"SELECT id, job_id, name, deleted_at, purging_at FROM {ITEMS} "
+                   "WHERE user_id=? AND deleted_at IS NOT NULL AND " + PARENT_ACTIVE + NOT_PENDING)
+        rows = await self.ledger._all(
+            sql + after + " ORDER BY deleted_at DESC, id DESC LIMIT ?", owner, *values, limit + 1,
+        )
+        return trash_page(rows, limit)
 
     async def restore(self, target: Target, owner: str, id_: str):
         parent = " AND " + PARENT_ACTIVE + NOT_PENDING if target is Target.ITEM else ""

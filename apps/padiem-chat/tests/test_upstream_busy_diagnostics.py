@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 import httpx
 import pytest
@@ -204,6 +205,8 @@ async def test_health_endpoint_metadata_is_non_secret_booleans_and_statuses():
         allowed_keys = {
             "status",
             "app",
+            # #10039 follow-up: the running release, a full commit or "unknown".
+            "sha",
             "runtime",
             "b14_configured",
             "web_tools_ready",
@@ -229,6 +232,7 @@ async def test_health_endpoint_metadata_is_non_secret_booleans_and_statuses():
             "voice_stt_available",
         }
         assert set(payload.keys()) == allowed_keys
+        assert re.fullmatch(r"[0-9a-f]{40}|unknown", payload["sha"])
         assert payload["voice_stt_available"] is False
 
         raw_text = response.text

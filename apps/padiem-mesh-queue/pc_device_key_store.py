@@ -376,6 +376,8 @@ class PcDeviceKeyStore:
         nonce_sha256 = _hash(fingerprint + nonce)
         # The signed job's owner and actual target are from the queue. The
         # caller supplies neither. The insert and the live-scope check are one write.
+        # #105: a console-mode job only while its claim is this link's own helper attempt
+        # (a browser step that helper took); any other console-mode job is never reported.
         cleanup = self.db.prepare(
             "DELETE FROM pc_device_key_nonces WHERE expires_at<?"
         ).bind(epoch)
@@ -385,7 +387,10 @@ class PcDeviceKeyStore:
             FROM oracle_mesh_dispatch AS d
             JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
             JOIN pc_device_keys AS k ON k.link_id=l.link_id
-            WHERE d.dispatch_id=? AND d.kind='command' AND d.user_mode=1 AND d.nonce_sha256 IS NOT NULL
+            WHERE d.dispatch_id=? AND d.kind='command' AND d.nonce_sha256 IS NOT NULL
+              AND (d.user_mode=1 OR EXISTS (
+                  SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=d.dispatch_id
+                    AND h.link_id=l.link_id AND h.nonce_sha256=d.nonce_sha256))
               AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
               AND (k.current_sha256=? OR (k.previous_sha256=? AND k.previous_until>?))
             ON CONFLICT(nonce_sha256) DO NOTHING RETURNING link_id

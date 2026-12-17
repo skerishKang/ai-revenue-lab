@@ -21,10 +21,6 @@ from _registry_values import (
     requires_owner_document,
 )
 
-from _registry_values import require_owner_document
-
-require_owner_document()
-
 
 def _load_adapter(module_name: str):
     """The provider adapter module, imported from the app's own package."""
@@ -78,7 +74,42 @@ class _DelayedChunkStream(httpx.AsyncByteStream):
 
 
 @pytest.fixture(autouse=True)
-def _synthetic_catalog_stream_route(monkeypatch):
+def _native_wire_registry(tmp_path, monkeypatch):
+    """The registry document this suite runs against, installed per test.
+
+    The placeholder document carries placeholder Providers only, so the native
+    tool wire's Provider row and its models are absent from it and every test
+    that drives that wire would refuse the route. The document built here adds
+    that one Provider row (its origin, host, binding NAME and model roster come
+    off the adapter module itself) to the placeholder rows, and the process is
+    put back as it was afterwards.
+    """
+    from _native_wire_registry import native_wire_document
+    from _registry_values import process_catalog_restored
+    from app.pilot import model_registry_file
+
+    target = tmp_path / "native-wire-registry.json"
+    target.write_text(json.dumps(native_wire_document()), encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+    with process_catalog_restored():
+        with monkeypatch.context() as chosen:
+            chosen.setenv("PADIEM_MODELS_REGISTRY", str(target))
+            chosen.delenv("PADIEM_MODELS_REGISTRY_OVERRIDE", raising=False)
+            chosen.setenv(
+                "B14_REGISTRY_OVERLAY_PATH",
+                str(tmp_path / "native-wire-registry.overrides.json"),
+            )
+            chosen.setattr(model_registry_file, "_PRIVATE_SNAPSHOT", None)
+            model_registry_file.install_models()
+            assert model_registry_file.private_registry_snapshot() is not None
+            yield
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_catalog_stream_route(monkeypatch, _native_wire_registry):
     """Isolated synthetic keyless fixture; NEVER restore owner-deleted Kilo IDs."""
     from dataclasses import replace
     import app.pilot.catalog as cat
@@ -204,7 +235,16 @@ def _tool_capable_native_model() -> str:
     raise RuntimeError("effective registry declares no Google model with tools")
 
 
-GOOGLE_TOOL_MODEL = _tool_capable_native_model()
+def _native_tool_model() -> str:
+    """The native-wire registry model this suite drives, resolved per call.
+
+    The document that installs the native Provider row is installed by this
+    suite's own fixture, after the module is imported, so the identity is read
+    from the effective registry each time instead of at import.
+    """
+    return _tool_capable_native_model()
+
+
 #: The far-side wire method the native adapter's own decoder answers on.
 STREAM_METHOD = ":stream" + "Generate" + "Content"
 
@@ -245,7 +285,7 @@ def _native_frame(parts=None, *, finish=None, usage=None):
     candidate = {"index": 0, "content": {"role": "model", "parts": parts or []}}
     if finish is not None:
         candidate["finishReason"] = finish
-    upstream = get_catalog_by_id(GOOGLE_TOOL_MODEL).upstream_model
+    upstream = get_catalog_by_id(_native_tool_model()).upstream_model
     payload = {"responseId": "native_response", "modelVersion": upstream, "candidates": [candidate]}
     if usage is not None:
         payload["usageMetadata"] = usage
@@ -260,7 +300,7 @@ def test_tools_absent_preserves_native_stream_bytes(monkeypatch, extra, url):
         sent.append(request)
         return httpx.Response(200, stream=_ChunkStream(_valid_sse_chunks("안녕")))
     response = _client(httpx.MockTransport(handler)).post(
-        url, json=_payload(model=GOOGLE_TOOL_MODEL, **extra),
+        url, json=_payload(model=_native_tool_model(), **extra),
     )
     assert response.status_code == 200, response.text
     assert len(sent) == 1
@@ -268,7 +308,7 @@ def test_tools_absent_preserves_native_stream_bytes(monkeypatch, extra, url):
     # #6812 stage 2 adds the usage request to every streamed body, so the wire
     # snapshot carries that one key and nothing else new.
     from app.pilot.catalog import get_catalog_by_id
-    upstream = get_catalog_by_id(GOOGLE_TOOL_MODEL).upstream_model
+    upstream = get_catalog_by_id(_native_tool_model()).upstream_model
     assert sent[0].content == b'{"model":"' + upstream.encode() + b'","messages":[{"role":"user","content":"' + "안녕하세요".encode() + b'"}],"stream":true,"stream_options":{"include_usage":true}}'
     # Exact legacy wire snapshot; request ID is fixed, no event names or new keys.
     assert response.content == _native_stream_bytes()
@@ -293,12 +333,12 @@ def test_google_tools_emit_tool_call_event(monkeypatch, choice, config, url):
         sent.append(request)
         return httpx.Response(200, stream=stream)
     response = _client(httpx.MockTransport(handler)).post(
-        url, json=_payload(model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL], tool_choice=choice),
+        url, json=_payload(model=_native_tool_model(), tools=[PC_TOOL], tool_choice=choice),
     )
     assert response.status_code == 200, response.text
     assert len(sent) == 1 and stream.closed
     from app.pilot.catalog import get_catalog_by_id
-    upstream = get_catalog_by_id(GOOGLE_TOOL_MODEL).upstream_model
+    upstream = get_catalog_by_id(_native_tool_model()).upstream_model
     assert str(sent[0].url) == (
         f"{_native_endpoint_prefix()}{upstream}{STREAM_METHOD}?alt=sse"
     )
@@ -376,7 +416,7 @@ def test_a_declaring_model_reaches_the_native_tool_wire(monkeypatch):
         calls.append(request)
         return httpx.Response(200, stream=stream)
     response = _client(httpx.MockTransport(handler)).post(
-        STREAM_URL, json=_payload(model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL]),
+        STREAM_URL, json=_payload(model=_native_tool_model(), tools=[PC_TOOL]),
     )
     assert response.status_code == 200
     assert response.text.startswith("event: tool_call\n")
@@ -393,7 +433,7 @@ def test_google_tool_call_commits_stream_and_failure_never_falls_back(monkeypatc
         calls.append(request)
         return httpx.Response(200, stream=stream)
     response = _client(httpx.MockTransport(handler)).post(
-        STREAM_URL, json=_payload(model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL]),
+        STREAM_URL, json=_payload(model=_native_tool_model(), tools=[PC_TOOL]),
     )
     assert response.status_code == 200
     assert response.text.startswith("event: tool_call\n")
@@ -413,7 +453,7 @@ def test_google_invalid_tool_response_is_an_upstream_error(monkeypatch, parts):
     _native_live(monkeypatch)
     stream = _ChunkStream([_native_frame(parts, finish="STOP")])
     response = _client(httpx.MockTransport(lambda req: httpx.Response(200, stream=stream))).post(
-        STREAM_URL, json=_payload(model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL], business14={"product_tier": "plus"}),
+        STREAM_URL, json=_payload(model=_native_tool_model(), tools=[PC_TOOL], business14={"product_tier": "plus"}),
     )
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "malformed_upstream_response"
@@ -429,7 +469,7 @@ def test_google_tool_stream_preserves_text_and_explicit_parameters(monkeypatch):
         sent.append(json.loads(request.content))
         return httpx.Response(200, stream=stream)
     response = _client(httpx.MockTransport(handler)).post(STREAM_URL, json=_payload(
-        model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL], tool_choice="none",
+        model=_native_tool_model(), tools=[PC_TOOL], tool_choice="none",
         messages=[{"role": "system", "content": "System instruction"},
                   {"role": "user", "content": "Question"}, {"role": "assistant", "content": "Prior answer"},
                   {"role": "user", "content": "Next question"}],
@@ -439,8 +479,9 @@ def test_google_tool_stream_preserves_text_and_explicit_parameters(monkeypatch):
     assert sent[0]["systemInstruction"] == {"parts": [{"text": "System instruction"}]}
     assert [item["role"] for item in sent[0]["contents"]] == ["user", "model", "user"]
     # #6838: the platform lane no longer forwards a caller's reasoning value.
-    # This model declares no reasoning support in the public registry, so the
-    # option is omitted rather than passed through.
+    # B14's own per-model reasoning policy decides it, and the effective
+    # document declares none for this route, so the option is omitted rather
+    # than passed through.
     assert sent[0]["generationConfig"] == {"temperature": 0.3, "maxOutputTokens": 100}
     assert sent[0]["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
     frames = _json_data_frames(response.text)
@@ -454,7 +495,7 @@ def test_google_missing_finish_is_not_successful_done(monkeypatch):
     _native_live(monkeypatch)
     stream = _ChunkStream([_native_frame([{"functionCall": {"name": "pc_files", "args": {}}}])])
     response = _client(httpx.MockTransport(lambda req: httpx.Response(200, stream=stream))).post(
-        STREAM_URL, json=_payload(model=GOOGLE_TOOL_MODEL, tools=[PC_TOOL]),
+        STREAM_URL, json=_payload(model=_native_tool_model(), tools=[PC_TOOL]),
     )
     assert response.status_code == 200
     assert "event: tool_call" in response.text and "event: error" in response.text
@@ -469,17 +510,19 @@ def _native_stream_bytes() -> bytes:
     asserted here (frame order, business14 keys, no reasoning pass-through) is
     unchanged while no deployment value is written in the test file.
     """
-    from app.pilot.catalog import get_catalog_by_id
+    from app.pilot import stream_gateway
 
-    model = get_catalog_by_id(GOOGLE_TOOL_MODEL)
+    model_id = _native_tool_model()
+    # #6828: the metadata a caller reads names no Provider and no upstream
+    # model. Whether the declared grade roster may fall back is the routing
+    # authority's own answer for this route on this host.
+    fallback_allowed = stream_gateway.rcore.resolve_route(model_id, {}).fallback_allowed
     metadata = {
         "request_id": "b14stream_fixed",
         "route_mode": "manual",
-        "selected_provider": model.provider,
-        "selected_model": GOOGLE_TOOL_MODEL,
-        "selected_upstream_model": model.upstream_model,
-        "selected_route_id": f"platform:{GOOGLE_TOOL_MODEL}",
-        "fallback_allowed": True,
+        "selected_model": model_id,
+        "selected_route_id": f"platform:{model_id}",
+        "fallback_allowed": bool(fallback_allowed),
         "fallback_used": False,
         "attempt_count": 1,
         "provider_mode": "live",
@@ -494,7 +537,7 @@ def _native_stream_bytes() -> bytes:
         chunk = {
             "id": "upstream_stream_1",
             "object": "chat.completion.chunk",
-            "model": MODEL,
+            "model": model_id,
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
             "business14": metadata,
         }
@@ -716,11 +759,16 @@ def test_owner_tier_fallback_is_tried_before_first_visible_token(monkeypatch, ti
     monkeypatch.setattr(stream_gateway.rcore, "_credential_status_for",
         lambda cm: (True, "key_available", "platform_secret", fallback["platform_provider_id"])
         if cm.model_id == fallback["model_id"] else original_credential(cm))
-    monkeypatch.setenv("BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS", "0.02")
-    monkeypatch.setenv("BUSINESS14_ATTEMPT_TIMEOUT_SECONDS", "0.08")
-    monkeypatch.setenv("BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS", "0.03")
+    # One order of magnitude above the 15.6 ms timer tick a Windows host
+    # answers on: a chain budget that the host's own tick could swallow would
+    # cancel the first attempt before the budget is spent and let the next
+    # candidate answer (#10036 review). The attempt budget stays above the
+    # chain budget so the cut is the chain's.
+    monkeypatch.setenv("BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS", "0.05")
+    monkeypatch.setenv("BUSINESS14_ATTEMPT_TIMEOUT_SECONDS", "0.4")
+    monkeypatch.setenv("BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS", "0.05")
     monkeypatch.setenv("BUSINESS14_CHAIN_BUDGET_SECONDS",
-                       "0.02" if timeout_case == "chain_budget" else "0.3")
+                       "0.2" if timeout_case == "chain_budget" else "0.9")
     attempts = []
     records = []
     monkeypatch.setattr(stream_gateway, "_enqueue_ledger", records.append)
@@ -729,7 +777,7 @@ def test_owner_tier_fallback_is_tried_before_first_visible_token(monkeypatch, ti
         attempts.append(kwargs["model_id"])
         if kwargs["model_id"] == MODEL:
             if timeout_case == "chain_budget":
-                await asyncio.sleep(0.06)
+                await asyncio.sleep(0.6)
                 raise AssertionError("chain timeout should cancel before the first event")
             raise UpstreamTimeout(timeout_reason=timeout_case)
         yield StreamEvent(delta_content="backup token", model=kwargs["upstream_model"])
@@ -967,7 +1015,8 @@ def test_pre_start_unexpected_error_logs_traceback_and_keeps_generic_response(
     def fail_validation(_raw):
         raise RuntimeError("synthetic pre-start failure")
 
-    monkeypatch.setattr(stream_gateway, "_validate_preview_body", fail_validation)
+    # The handler's first pre-start step is the credential-free body check.
+    monkeypatch.setattr(stream_gateway, "_validate_preview_request", fail_validation)
     with caplog.at_level("ERROR", logger=stream_gateway.logger.name):
         response = _client().post(STREAM_URL, json=_payload())
 

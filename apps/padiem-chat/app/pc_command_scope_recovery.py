@@ -2,11 +2,40 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os.path
+import traceback
 from typing import Any
 
 from padiem_control_plane.b54_identity_bridge import resolve_current_b54_canonical_session
 
 from .pc_work_context import _resolve_connector_scope_crosscheck, _resolve_owner_session
+
+_LOG = logging.getLogger(__name__)
+#: Denials callers already expect from a stored row of the wrong shape; the refusal
+#: stands for these without a log line. Anything else escaping a source call is a fault
+#: and is logged by kind and place only (#10021). A TypeError or AttributeError is what a
+#: code fault raises - a call whose arguments no longer match, a renamed method - so it is
+#: logged too: one such TypeError was hidden behind "pc_connection_required" (409).
+_EXPECTED_ALIAS_ERRORS = (KeyError, ValueError)
+
+
+def _alias_failure_at(exc: BaseException) -> str:
+    """Where an exception was raised: source file, line and function, never its text."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return "unknown"
+    last = frames[-1]
+    return "%s:%s:%s" % (os.path.basename(last.filename), last.lineno, last.name)
+
+
+def _log_alias_failure(exc: BaseException) -> None:
+    # #10021: the kind and place only — never the message, an account, a device or a SID.
+    _LOG.warning(json.dumps({
+        "event": "pc_command_scope_recovery", "stage": "verified_alias",
+        "exception": type(exc).__name__, "at": _alias_failure_at(exc),
+    }, separators=(",", ":")))
 
 
 async def active_owner_link(request: Any, *, owner_id: str, device_id: str | None) -> str:
@@ -90,7 +119,9 @@ def _verified_alias(source: Any, *, owner_id: str, account_ref: str | None,
                     and isinstance(scope, dict) and scope.get("account_ref") == ref
                     and scope.get("device_id") == device_id):
                 return True
-    except Exception:
+    except Exception as exc:
+        if not isinstance(exc, _EXPECTED_ALIAS_ERRORS):
+            _log_alias_failure(exc)
         return False
     return False
 

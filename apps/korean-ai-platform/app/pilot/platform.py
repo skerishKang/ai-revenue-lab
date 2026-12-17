@@ -310,6 +310,41 @@ def _carry_retry_after(exc: PilotError, headers: Any) -> PilotError:
     return exc
 
 
+# #10054: machine error codes an upstream uses to say the account cannot pay
+# now. Only these bounded code fields are read, never the free-form message.
+_INSUFFICIENT_QUOTA_CODES = frozenset({
+    "insufficient_quota",
+    "insufficient_balance",
+    "insufficient_credits",
+    "quota_exceeded",
+})
+
+
+def _declares_insufficient_quota(body_text: str) -> bool:
+    """Whether an upstream error body declares the account cannot serve now.
+
+    Reads the machine code fields only: ``error.type`` and ``error.code`` on
+    the usual error envelope, else the top-level ``type`` / ``code``.
+    """
+    if not body_text:
+        return False
+    try:
+        payload = json.loads(body_text)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    error = payload.get("error")
+    candidates: list[Any] = []
+    if isinstance(error, dict):
+        candidates.extend((error.get("type"), error.get("code")))
+    candidates.extend((payload.get("type"), payload.get("code")))
+    return any(
+        isinstance(value, str) and value.strip().casefold() in _INSUFFICIENT_QUOTA_CODES
+        for value in candidates
+    )
+
+
 def _raise_upstream_error(
     status: int, provider_id: str = "", body_text: str = "", *, model_id: str = "unknown",
     headers: Any = None,
@@ -336,6 +371,16 @@ def _raise_upstream_error(
         if provider_id == "sensenova" and is_transient_busy_429(body_text):
             raise _carry_retry_after(UpstreamBusyRateLimited(), headers)
         raise _carry_retry_after(UpstreamRateLimited(), headers)
+    # #10054: HTTP 402, and any other 4xx whose body declares insufficient
+    # quota, means this provider cannot serve the request right now (its
+    # account balance/quota is exhausted), not that the request is invalid.
+    # It travels as an UpstreamClientError reason the fallback policy allows,
+    # the same way 429 already advances, while the public code and status stay
+    # the existing 502 upstream_client_error mapping.
+    quota_declared = 400 <= status < 500 and _declares_insufficient_quota(body_text)
+    if status == 402 or quota_declared:
+        reason = "upstream_insufficient_quota" if quota_declared else f"upstream_http_{status}"
+        raise _carry_retry_after(UpstreamClientError(status, reason=reason), headers)
     if status == 400:
         raise _carry_retry_after(malformed("upstream_http_400", provider=provider_id, model=model_id, path="http_status"), headers)
     if 500 <= status < 600:
