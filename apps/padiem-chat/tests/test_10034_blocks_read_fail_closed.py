@@ -224,7 +224,7 @@ def scene(monkeypatch):
 
     db = setup_database()
     migration = Path(__file__).resolve().parents[1] / "migrations/159_conversation_model_options.sql"
-    db.executescript(migration.read_text(encoding="utf-8"))
+    db.executescript(migration.read_bytes().decode("utf-8"))
     settings = Settings.from_values(
         runtime_mode="mock", auth_mode="password", public_base_url=ORIGIN,
         session_secret="test-conversation-session-signing-key",
