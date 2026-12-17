@@ -297,25 +297,15 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const staticDir = process.argv[2];
 const serverCopy = process.argv[3];
-const sandbox = { document: { documentElement: { lang: "ko" } } };
+const sandbox = {};
 sandbox.window = sandbox;
-vm.runInNewContext(fs.readFileSync(path.join(staticDir, "locale-chat.js"), "utf8"), sandbox);
 vm.runInNewContext(fs.readFileSync(path.join(staticDir, "chat-transport.js"), "utf8"), sandbox);
 const transport = sandbox.PadiemChatTransport;
-const chat = sandbox.PadiemLocaleGroups.chat;
-assert.equal(chat.ko["model-route-not-ready"], serverCopy);
 assert.equal(transport.streamErrorMessage({error: {code: "provider_server_error", message: serverCopy}}, 502), serverCopy);
-sandbox.document.documentElement.lang = "en";
-assert.equal(transport.streamErrorMessage({error: {code: "provider_server_error", message: serverCopy}}, 502), chat.en["model-route-not-ready"]);
-sandbox.document.documentElement.lang = "ja";
-assert.equal(transport.streamErrorMessage({error: {code: "provider_route_error", message: serverCopy}}, 502), chat.en["model-route-not-ready"]);
-sandbox.document.documentElement.lang = "ko";
+assert.equal(transport.streamErrorMessage({error: {code: "provider_route_error", message: serverCopy}}, 502), serverCopy);
 assert.equal(transport.streamErrorMessage({error: {code: "provider_server_error", message: "AI 모델 제공자 측에서 일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}}, 502), "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 assert.equal(transport.streamErrorMessage({error: {code: "provider_route_error", message: "현재 AI 모델이 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."}}, 502), "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-const bare = { document: { documentElement: { lang: "ko" } } };
-bare.window = bare;
-vm.runInNewContext(fs.readFileSync(path.join(staticDir, "chat-transport.js"), "utf8"), bare);
-assert.equal(bare.PadiemChatTransport.streamErrorMessage({error: {code: "provider_server_error", message: serverCopy}}, 502), serverCopy);
+assert.equal(transport.streamErrorMessage({error: {code: "something_else", message: serverCopy}}, 502), "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
 console.log("b14 refusal copy verified");
 """
     handle = tempfile.NamedTemporaryFile(

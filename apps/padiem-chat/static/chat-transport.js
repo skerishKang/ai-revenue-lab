@@ -50,26 +50,9 @@
 
   // #10045: a B14 refusal that proves the route or model itself is missing
   // keeps the existing error shape and code. Its fixed sentence is the only
-  // signal, so it is matched exactly and shown in the reader's language;
-  // Korean only for Korean, every other language reads English.
+  // signal, so it is matched exactly and returned like the other fixed copies
+  // in this network-only module.
   const MODEL_ROUTE_NOT_READY_SERVER_COPY = "지금 이 요청을 처리할 수 있는 모델이 준비되어 있지 않습니다. 관리자에게 알려졌습니다.";
-  const MODEL_ROUTE_NOT_READY_COPY = Object.freeze({
-    ko: MODEL_ROUTE_NOT_READY_SERVER_COPY,
-    en: "No model is ready to handle this request right now. The administrator has been notified.",
-  });
-  function modelRouteNotReadyCopy() {
-    let lang = "en";
-    try {
-      if (typeof document !== "undefined" && document.documentElement
-          && String(document.documentElement.lang || "").toLowerCase().startsWith("ko")) lang = "ko";
-    } catch (_) { /* keep English */ }
-    try {
-      const group = window.PadiemLocaleGroups && window.PadiemLocaleGroups.chat;
-      const copy = group && group[lang] && group[lang]["model-route-not-ready"];
-      if (typeof copy === "string" && copy) return copy;
-    } catch (_) { /* use the built-in copy */ }
-    return MODEL_ROUTE_NOT_READY_COPY[lang];
-  }
 
   function streamErrorMessage(data, status) {
     const code = data?.error?.code;
@@ -136,7 +119,7 @@
         // #10045: the server splits only the fixed sentence; a transient
         // provider failure keeps the copy this code already had.
         if (data?.error?.message === MODEL_ROUTE_NOT_READY_SERVER_COPY) {
-          return modelRouteNotReadyCopy();
+          return MODEL_ROUTE_NOT_READY_SERVER_COPY;
         }
         return code === "provider_server_error"
           ? "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요."
