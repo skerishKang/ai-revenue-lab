@@ -30,8 +30,12 @@ ingress:
   # The AI connector: the MCP endpoint and what its clients call server to server.
   # The consent page is a browser page and stays on the browser origin. The two PC helper
   # paths come right after api/mcp; pairing and every other helper path stay on the front.
+  # An alias address is one lowercase word after the MCP path: /api/mcp/<alias> is
+  # the same MCP endpoint, and its protected-resource document is under
+  # /.well-known/oauth-protected-resource/api/mcp/<alias>. Any other suffix falls
+  # through to the final 404, and the app refuses it again.
   - hostname: mcp.padiem.net
-    path: '^/(api/mcp|api/pc/helper/(connect|jobs/take)|oauth/(token|register|revoke)|\.well-known/oauth-authorization-server|\.well-known/oauth-protected-resource(/api/mcp)?)$'
+    path: '^/(api/mcp(/[a-z0-9-]{1,32})?|api/pc/helper/(connect|jobs/take)|oauth/(token|register|revoke)|\.well-known/oauth-authorization-server|\.well-known/oauth-protected-resource(/api/mcp(/[a-z0-9-]{1,32})?)?)$'
     service: http://127.0.0.1:8805
     originRequest:
       connectTimeout: 15s

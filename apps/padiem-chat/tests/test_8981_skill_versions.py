@@ -188,7 +188,18 @@ def test_skill_deletion_removes_all_versions_and_usage(world):
     draft = world.request("POST", "/proposals", {"skill_id": sid}).json()["proposal"]
     second = _approve_edited(world, draft, name="Later")
     assert second["version"] == 2
-    assert world.request("DELETE", "/" + sid).status_code == 200
+    deleted = world.request("DELETE", "/" + sid)
+    assert deleted.status_code == 200 and deleted.json()["trashed"] is True
+    # Trash keeps versions and usage for restore; the skill disappears from live reads.
+    assert world.request("GET", "/" + sid).status_code == 404
+    assert world.conn.execute(
+        "SELECT count(*) FROM claw_account_skill_usage WHERE user_id=?", (OWNER,),
+    ).fetchone()[0] == 1
+    assert world.conn.execute(
+        "SELECT count(*) FROM claw_account_skill_versions WHERE user_id=?", (OWNER,),
+    ).fetchone()[0] == 2
+    purged = world.request("DELETE", "/" + sid + "/permanent", {"name": second["name"]})
+    assert purged.status_code == 200 and purged.json()["purged"] is True
     assert world.conn.execute(
         "SELECT count(*) FROM claw_account_skill_usage WHERE user_id=?", (OWNER,),
     ).fetchone()[0] == 0

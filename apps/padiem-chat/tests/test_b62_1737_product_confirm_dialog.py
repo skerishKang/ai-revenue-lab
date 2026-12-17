@@ -31,8 +31,9 @@ def test_native_destructive_confirm_is_removed() -> None:
     confirm = "PadiemConfirmDialog.confirm({"
     # #9911: 프로젝트 자체 영구 삭제 확인 1개와 메모 영구 삭제 확인 1개가
     # chat-project-module.js에 추가됐다.
-    # app.js 0 + history 1 + project 5 (기존 파일 확인 포함).
-    assert app.count(confirm) + module.count(confirm) + project.count(confirm) == 6
+    # #9911: 대화 휴지통의 완전 삭제 확인 1개가 chat-history-module.js에 추가됐다.
+    # app.js 0 + history 2 + project 5 (기존 파일 확인 포함).
+    assert app.count(confirm) + module.count(confirm) + project.count(confirm) == 7
     assert outputs.count("PadiemConfirmDialog.confirm({") == 1
 
 

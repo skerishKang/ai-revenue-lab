@@ -116,7 +116,9 @@ def test_history_is_usable_before_optional_run_labels_and_discards_old_auth_repl
     helpers = "".join(function(name, history_module) for name in (
         "isToolRequestTitle", "historyCollapsed", "historyAccountKey", "buildConversationRow", "stopWatchingMore",
         "drawMoreRow", "insertListRow", "drawConversationPage", "buildToolGroup",
-        "buildLazyToolGroup", "loadMoreConversations", "enrichClawLabels"))
+        "buildLazyToolGroup", "loadMoreConversations", "enrichClawLabels",
+        # #9911: the first page also resets the trash toggle's label.
+        "historyTrashToggle", "syncTrashToggle"))
     result = run_node(PRELUDE + STRICT + """
 const HISTORY_PAGE_SIZE=20,TOOL_REQUEST_PREFIX='tool-request:',CONNECTOR_CONVERSATION_PREFIX='connector-work';
 const historyButtons=new Map();

@@ -11,11 +11,13 @@
   const list = document.getElementById("accountSkillList");
   const libraryPanel = document.getElementById("librarySkillsPanel");
   const libraryStatus = document.getElementById("accountSkillLibraryStatus");
+  const trashToggle = document.getElementById("accountSkillTrashToggle");
   let ownerIdentity = "";
   let listGeneration = 0;
   let rows = [];
   let nextCursor = null;
   let loading = false;
+  let trashMode = false;
 
   function text(key, vars) {
     return window.__padiemLocale?.text?.(key, vars) || key;
@@ -46,6 +48,13 @@
     if (!session || session.authenticated !== true) return "";
     return typeof session.ownerKey === "string" && session.ownerKey ? session.ownerKey : "";
   }
+  function syncTrashToggle() {
+    if (!trashToggle) return;
+    trashToggle.setAttribute("aria-pressed", trashMode ? "true" : "false");
+    const key = trashMode ? "skill-library-trash-toggle-off" : "skill-library-trash-toggle";
+    trashToggle.dataset.skillLocale = key;
+    trashToggle.textContent = text(key);
+  }
   function resetOwner() {
     const key = currentOwner();
     if (key === ownerIdentity) return;
@@ -55,6 +64,8 @@
     revisionsOffered.clear();
     rows = [];
     nextCursor = null;
+    trashMode = false;
+    syncTrashToggle();
     listGeneration += 1;
     if (list) list.replaceChildren();
     if (libraryPanel && !libraryPanel.hidden) {
@@ -276,11 +287,79 @@
   function libraryMessage(key) {
     message(libraryStatus, key, key === "skill-library-error");
   }
+  function libraryMessageWithUndo(key, skillId) {
+    libraryMessage(key);
+    if (!libraryStatus) return;
+    libraryStatus.appendChild(button("skill-library-undo", false, () => {
+      void restoreSkill(skillId, true);
+    }, "account-skill-library-action"));
+  }
+  async function restoreSkill(skillId, undo) {
+    if (!SKILL.test(skillId || "") || currentOwner() !== ownerIdentity) return;
+    try {
+      const result = await api("/" + encodeURIComponent(skillId) + "/restore", "POST");
+      if (result.restored !== true) throw new Error("skill_restore_failed");
+      if (currentOwner() !== ownerIdentity) return;
+      await loadLibrary();
+      libraryMessage("skill-library-restored");
+    } catch (_) {
+      libraryMessage(undo ? "skill-library-restore-error" : "skill-library-restore-error");
+    }
+  }
+  async function permanentSkill(row) {
+    if (!window.PadiemConfirmDialog?.confirm || !SKILL.test(row?.skill_id || "")) return;
+    const accepted = await window.PadiemConfirmDialog.confirm({
+      title: text("skill-library-permanent-title"),
+      message: text("skill-library-permanent-note", { name: row.name || "" }),
+      cancelLabel: text("skill-library-cancel"),
+      confirmLabel: text("skill-library-permanent-confirm"),
+    });
+    if (!accepted || !libraryVisible() || currentOwner() !== ownerIdentity) return;
+    try {
+      const result = await api("/" + encodeURIComponent(row.skill_id) + "/permanent",
+        "DELETE", { name: row.name || "" });
+      if (result.purged !== true) throw new Error("skill_purge_failed");
+      rows = rows.filter(item => item.skill_id !== row.skill_id);
+      drawLibrary();
+      libraryMessage("skill-library-permanent-done");
+    } catch (_) {
+      libraryMessage("skill-library-permanent-error");
+    }
+  }
+  function drawTrash() {
+    libraryMessage(rows.length ? "skill-library-trash-help" : "skill-library-trash-empty");
+    rows.forEach(row => {
+      if (!SKILL.test(row.skill_id || "")) return;
+      const card = element("article", "account-skill-library-item");
+      const title = element("h3");
+      title.textContent = row.name || "";
+      const description = element("p");
+      description.textContent = row.description || "";
+      const actions = element("div", "account-skill-actions");
+      actions.append(
+        button("skill-library-restore", false, () => { void restoreSkill(row.skill_id, false); },
+          "account-skill-library-action"),
+        button("skill-library-permanent", false, () => { void permanentSkill(row); },
+          "account-skill-library-action"),
+      );
+      card.append(title, description, actions);
+      list.appendChild(card);
+    });
+    if (nextCursor) {
+      list.appendChild(button("skill-library-more", false, () => {
+        void loadLibrary(true);
+      }, "account-skill-library-action"));
+    }
+  }
   function drawLibrary() {
     if (!list) return;
     list.replaceChildren();
     if (!ownerIdentity) {
       libraryMessage("skill-library-signin");
+      return;
+    }
+    if (trashMode) {
+      drawTrash();
       return;
     }
     libraryMessage(rows.length ? "skill-library-help" : "skill-library-empty");
@@ -336,7 +415,7 @@
           if (result.deleted !== true) throw new Error("skill_delete_failed");
           rows = rows.filter(item => item.skill_id !== row.skill_id);
           drawLibrary();
-          libraryMessage("skill-library-deleted");
+          libraryMessageWithUndo("skill-library-deleted", row.skill_id);
         } catch (_) {
           libraryMessage("skill-library-delete-error");
         }
@@ -381,7 +460,10 @@
     loading = true;
     libraryMessage("skill-library-loading");
     try {
-      const url = more && nextCursor ? "?cursor=" + encodeURIComponent(nextCursor) : "";
+      const params = [];
+      if (trashMode) params.push("trashed=1");
+      if (more && nextCursor) params.push("cursor=" + encodeURIComponent(nextCursor));
+      const url = params.length ? "?" + params.join("&") : "";
       const data = await api(url);
       if (generation !== listGeneration || currentOwner() !== owner || !libraryVisible()) return;
       if (!Array.isArray(data.skills)) throw new Error("invalid_list");
@@ -402,8 +484,26 @@
     revisionsOffered.clear();
     rows = [];
     nextCursor = null;
+    trashMode = false;
+    syncTrashToggle();
     listGeneration++;
     if (list) list.replaceChildren();
+  }
+  function toggleTrash() {
+    resetOwner();
+    if (!ownerIdentity) {
+      drawLibrary();
+      return;
+    }
+    trashMode = !trashMode;
+    rows = [];
+    nextCursor = null;
+    syncTrashToggle();
+    void loadLibrary();
+  }
+  if (trashToggle) {
+    trashToggle.setAttribute("aria-pressed", "false");
+    trashToggle.addEventListener("click", toggleTrash);
   }
   window.addEventListener("padiem:account-changed", reset);
   window.addEventListener("padiem:auth-state", resetOwner);

@@ -8,6 +8,11 @@ const testsDir = dirname(fileURLToPath(import.meta.url));
 const staticDir = resolve(testsDir, "../static");
 const moduleSource = readFileSync(resolve(staticDir, "chat-history-module.js"), "utf8");
 const localeSource = readFileSync(resolve(staticDir, "locale-chat.js"), "utf8");
+const indexSource = readFileSync(resolve(staticDir, "index.html"), "utf8");
+const toggleTag = indexSource.match(/<button[^>]*id="historyTrashToggleButton"[^>]*>/);
+assert.ok(toggleTag, "trash toggle button is shipped in index.html");
+assert.match(toggleTag[0], /data-locale-key="conversation-trash-toggle"/);
+assert.match(toggleTag[0], /aria-pressed="false"/);
 const localeWindow = {};
 vm.runInNewContext(localeSource, { window: localeWindow });
 const chatLocale = localeWindow.PadiemLocaleGroups.chat;
@@ -22,7 +27,7 @@ for (const key of [
   assert.ok(chatLocale.en[key], "missing en " + key);
 }
 assert.match(chatLocale.ko["conversation-delete-message"], /휴지통으로 옮겨요\. 30일 뒤 완전히 지워져요\./);
-assert.match(chatLocale.en["conversation-delete-message"], /30 days/);
+assert.match(chatLocale.en["conversation-delete-message"], /to trash\? It will be permanently deleted in 30 days\./);
 
 class Node {
   constructor(tag) {

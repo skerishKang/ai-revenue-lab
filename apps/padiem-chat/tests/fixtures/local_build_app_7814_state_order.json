@@ -1719,6 +1719,16 @@
     ]
    ],
    [
+    "/api/mcp/{alias:path}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "POST"
+    ]
+   ],
+   [
     "/.well-known/oauth-protected-resource",
     [
      "GET",
@@ -1728,6 +1738,14 @@
    ],
    [
     "/.well-known/oauth-protected-resource/api/mcp",
+    [
+     "GET",
+     "HEAD",
+     "OPTIONS"
+    ]
+   ],
+   [
+    "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
     [
      "GET",
      "HEAD",
@@ -2479,6 +2497,18 @@
      "GET",
      "HEAD",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -4624,6 +4654,16 @@
     ]
    ],
    [
+    "/api/mcp/{alias:path}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "POST"
+    ]
+   ],
+   [
     "/.well-known/oauth-protected-resource",
     [
      "GET",
@@ -4633,6 +4673,14 @@
    ],
    [
     "/.well-known/oauth-protected-resource/api/mcp",
+    [
+     "GET",
+     "HEAD",
+     "OPTIONS"
+    ]
+   ],
+   [
+    "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
     [
      "GET",
      "HEAD",
@@ -5384,6 +5432,18 @@
      "GET",
      "HEAD",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [

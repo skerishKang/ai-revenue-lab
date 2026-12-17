@@ -18,7 +18,9 @@ from .mcp_gateway_account_routes import (
     mcp_oauth_clients_get, mcp_oauth_client_delete,
 )
 
-from .mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
+from .mcp_gateway_transport import (
+    MCP_GATEWAY_PATH, mcp_gateway_alias_endpoint, mcp_gateway_endpoint,
+)
 
 from .mcp_oauth import mcp_oauth_routes
 
@@ -123,6 +125,10 @@ def register_chat_routes(routes: list) -> None:
         Route(MCP_APPROVALS_PATH, mcp_approvals_get, methods=["GET"]),
         Route(MCP_APPROVAL_PATH, mcp_approval_post, methods=["POST"]),
         Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST", "GET", "DELETE", "OPTIONS"]),
+        # One alias word after the path is the same MCP; anything else under it
+        # is answered by that same handler with a plain 404.
+        Route(MCP_GATEWAY_PATH + "/{alias:path}", mcp_gateway_alias_endpoint,
+              methods=["POST", "GET", "DELETE", "OPTIONS"]),
         *mcp_oauth_routes(),
     ])
     # #9591 2단계: 끊긴 마지막 턴 이어서 받기(분리 모듈).

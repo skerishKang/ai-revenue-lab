@@ -112,7 +112,11 @@ def test_staged_file_forwards_a_line_before_the_helper_reply(tmp_path):
         encoding="utf-8-sig",
     )
     staged = _file_dispatch_console_script("$null", "dsp_" + "0" * 32, None, pid_token=TOKEN)
-    invocation, = (line for line in staged.splitlines() if "-File $__fp" in line)
+    # The wrapper now carries its invocation inside the single guarded statement line.
+    start = staged.index("$env:PADIEM_USER_HELPER_HEARTBEAT_TOKEN=")
+    end_marker = "} catch { $__o=($_ | Out-String) }"
+    invocation = staged[start:staged.index(end_marker, start) + len(end_marker)]
+    assert "-File $__fp" in invocation
     client_ps = str(client).replace("'", "''")
     script = f"$__fp='{client_ps}'; {invocation}; [Console]::WriteLine($__o.Trim())"
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")

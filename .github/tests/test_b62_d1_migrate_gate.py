@@ -609,16 +609,17 @@ def test_the_read_only_surface_selects_metadata_and_counts_only(tmp_path, capsys
     # Migration 178 adds document_convert_jobs as a column representative, raising the PRAGMA-only bound from 25 to 26
     # Migration 180 adds saved_outputs as a column representative, raising the PRAGMA-only bound from 26 to 27
     # Migration 181 adds claw_meeting_actions as a column representative (sorted first of its two altered tables), raising the PRAGMA-only bound from 27 to 28
+    # Migration 182 adds claw_account_skills as a column representative, raising the PRAGMA-only bound from 28 to 29
     assert "padiem_calendar_appointment" in tables
-    assert tables and len(tables) <= 28
+    assert tables and len(tables) <= 29
     # When migration 139 is explicitly included for its row-count evidence,
-    # the detail scope gains exactly one table and remains bounded at 29.
+    # the detail scope gains exactly one table and remains bounded at 30.
     maintenance_tables = gate.detail_tables(
         inventory, up_to, schema["tables"],
         extra_names=("139_pc_helper_maintenance_jobs.sql",),
     )
     assert set(maintenance_tables) == set(tables) | {"pc_helper_maintenance_jobs"}
-    assert len(maintenance_tables) <= 29
+    assert len(maintenance_tables) <= 30
     columns, counts = gate.detail_rows(detail_payload(schema, tables), tables)
     assert set(counts) == set(tables)
     assert all(value == 7 for value in counts.values())
@@ -763,6 +764,7 @@ def test_a_freshly_created_empty_ledger_still_plans_the_first_apply_window(tmp_p
         "064_chat_custom_provider_endpoints.sql",
         "080a_claw_document_metadata_user_id_backfill.sql",
         "181_claw_meeting_trash.sql",
+        "182_account_skill_trash.sql",
     }
     db = sqlite3.connect(":memory:")
     try:
@@ -938,6 +940,7 @@ def test_the_apply_order_runs_end_to_end_on_a_database_one_window_behind(tmp_pat
         "064_chat_custom_provider_endpoints.sql",
         "080a_claw_document_metadata_user_id_backfill.sql",
         "181_claw_meeting_trash.sql",
+        "182_account_skill_trash.sql",
     }
     db = sqlite3.connect(":memory:")
     try:
