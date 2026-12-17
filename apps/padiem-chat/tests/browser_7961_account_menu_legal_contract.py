@@ -277,9 +277,11 @@ class AccountMenuAndLegalContract(unittest.TestCase):
                             self.assertEqual(rect["backgroundAlpha"], 0, f"{label}: {rect}")
                         else:
                             self.assertEqual(rect["backgroundAlpha"], 1, f"{label}: {rect}")
-                        # #9612: 새 소식·의견·사용 안내 도구는 프로필 묶음 안 맨 위에 있다.
+                        # PR #10009(전: #9612): 새 소식·의견·사용 안내 도구는 고정
+                        # 영역에서 스크롤 통로 끝(.sidebar-tail)으로 옮겼다. 고정
+                        # 영역에는 계정·약관만 남는다.
                         self.assertEqual(
-                            rect["pinnedChildren"], ["sidebar-bottom-tools", "sidebar-account", "sidebar-legal"],
+                            rect["pinnedChildren"], ["sidebar-account", "sidebar-legal"],
                             f"{label}: 고정 영역 구성이 바뀌었다",
                         )
                         self.assertEqual(rect["toolsPosition"], "static", f"{label}: {rect}")

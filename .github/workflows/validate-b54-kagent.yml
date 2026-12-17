@@ -136,23 +136,6 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python -I .github/tests/test_ci_reverse_dependency_paths.py
 
-      # In the pre-split job the unittest contract tests ran Node subprocesses
-      # first, so the runtime was warm when the pytest-style suite started.
-      # Keep that preparation in the pytest-style job: its first Node-backed
-      # browser send boundary test compares poll probes that would see extra
-      # one-second waits if the very first Node start were left cold.
-      - name: Warm Node runtime for Node-backed contract tests
-        if: ${{ matrix.suite == 'pytest-style' }}
-        working-directory: apps/korean-ai-code-agent
-        shell: bash
-        run: |
-          set -euo pipefail
-          if command -v node >/dev/null 2>&1; then
-            node -e "require('node:fs'); require('node:path'); require('node:crypto'); require('node:module'); require('node:events');"
-          else
-            echo "node is not installed; Node-backed tests keep their existing skip"
-          fi
-
       # unittest discovery collects TestCase cases only, so a pytest-style
       # module in this package contributed zero cases and its assertions ran
       # nowhere in CI. This step derives the exact complementary set from the

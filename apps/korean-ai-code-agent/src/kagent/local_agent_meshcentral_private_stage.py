@@ -5,10 +5,36 @@ file therefore lives under the executing account's LocalApplicationData in a
 directory whose protected DACL grants only that account, and every entry is
 checked top-down before it is trusted.  Browser staging and the dispatch file
 lane both build their PowerShell from this module.
+
+One PC may be shared by more than one local account of the same person, and that
+other account then carries the profile's own rights.  ``PADIEM_MESH_TRUSTED_ACCOUNTS``
+names those accounts by SID only, comma separated.  The setting is read on the server
+and applies to every PC, so an account name (which could only resolve on the server)
+and any SID outside the user-account shape - a well-known group such as Everyone,
+Authenticated Users or Users, or a built-in account below RID 1000 - is ignored.
+Without it nothing changes, and no other check is loosened: a permission of an account
+not named there is refused exactly as before (#10020).
 """
 from __future__ import annotations
 
 import hashlib
+import os
+import re
+import sys
+
+#: The deployment setting naming the same person's other local accounts: SIDs only, comma
+#: separated. Empty or absent keeps the check exactly as it was.
+TRUSTED_ACCOUNTS_ENV = "PADIEM_MESH_TRUSTED_ACCOUNTS"
+#: The one SID shape a trusted entry may have: a local or domain user account,
+#: S-1-5-21-<three sub-authorities>-<RID>. Well-known and built-in group SIDs (Everyone,
+#: Authenticated Users, Users ...) never have it. A group an administrator created later
+#: does have it and cannot be told apart here, so the setting must name accounts only.
+#: ASCII digits only, so a full-width or Arabic-Indic digit is never read as a number.
+#: Only text of this shape reaches the policy.
+_USER_SID_TEXT = re.compile(r"S-1-5-21-\d+-\d+-\d+-(\d+)", re.ASCII)
+#: RIDs below this are a machine's or domain's built-in accounts and groups
+#: (500 Administrator, 501 Guest, 513 Domain Users ...); ordinary accounts start here.
+_FIRST_ORDINARY_RID = 1000
 
 # No TEMP or install-folder fallback and no redirected LocalAppData. Both an ordinary user and
 # SYSTEM use their own provisioned profile's LocalAppData on the Windows volume, or fail closed.
@@ -24,10 +50,15 @@ PRIVATE_BASE = (
 # Ignore inherit-only ACEs, as each child is checked in turn or created with a protected DACL.
 # Mask: generic all/write, DELETE, WRITE_DAC/OWNER/ATTRIBUTES/EA, DELETE_CHILD and ADD_FILE.
 # Deny ADD_SUBDIRECTORY too, except on the volume root (Windows grants it to AU on C:\).
-PRIVATE_POLICY = (
-    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+# The principals every PC already trusts; the executing account is added by the script itself.
+# A configured trusted account joins this list by SID only (#10020).
+_ALWAYS_TRUSTED = (
     "$trusted=@($sid,'S-1-5-18','S-1-5-32-544',"
-    "'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');"
+    "'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'"
+)
+_POLICY_OPEN = "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+_POLICY_BODY = (
+    ");"
     "function pstAttr($p){try{[IO.File]::GetAttributes($p)}"
     "catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{}};"
     "function pstAcl($p,$dir,$private){"
@@ -52,6 +83,64 @@ PRIVATE_POLICY = (
     "$v=[IO.DriveInfo]::new($drive);if($v.DriveType -ne 'Fixed' -or $v.DriveFormat -ne 'NTFS'){throw};"
     "pstAncestors ([IO.DirectoryInfo]$base);"
 )
+#: The policy with no account trusted beyond the executing one and the OS principals.
+PRIVATE_POLICY = _POLICY_OPEN + _ALWAYS_TRUSTED + _POLICY_BODY
+
+
+def _ordinary_user_sid(text) -> bool:
+    """Whether one entry is a user-account SID a deployment may trust (RID 1000 or above)."""
+    if not isinstance(text, str):
+        return False
+    match = _USER_SID_TEXT.fullmatch(text)
+    return match is not None and int(match.group(1)) >= _FIRST_ORDINARY_RID
+
+
+def private_policy(trusted_sids: tuple[str, ...] = ()) -> str:
+    """The one private-scope policy; named SIDs join the principals already trusted.
+
+    Only an ordinary user-account SID is embedded: any other text is dropped here as
+    well, so nothing can reach the PowerShell from a caller that did not check it
+    first. With no entry the text is exactly ``PRIVATE_POLICY``.
+    """
+    extra = "".join(",'" + sid + "'" for sid in trusted_sids if _ordinary_user_sid(sid))
+    return _POLICY_OPEN + _ALWAYS_TRUSTED + extra + _POLICY_BODY
+
+
+def _log_ignored(position: int) -> None:
+    """Log one entry that could not be read, by its position: the value itself is never written."""
+    try:
+        print(f"oracle-mesh-private-stage trusted_account_ignored position={position}",
+              file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def trusted_accounts(environ=None) -> tuple[str, ...]:
+    """The SIDs this deployment names as the same person's accounts, in order, without repeats.
+
+    Only ordinary user-account SIDs are read. Any other entry - an account name, a group
+    or well-known SID, a built-in account below RID 1000 - is ignored, and only its
+    position is logged.
+    """
+    source = os.environ if environ is None else environ
+    raw = source.get(TRUSTED_ACCOUNTS_ENV, "")
+    resolved: list[str] = []
+    for position, item in enumerate(str(raw or "").split(",")):
+        entry = item.strip()
+        if not entry:
+            continue
+        if not _ordinary_user_sid(entry):
+            _log_ignored(position)
+            continue
+        if entry not in resolved:
+            resolved.append(entry)
+    return tuple(resolved)
+
+
+def private_policy_for_deployment(environ=None) -> str:
+    """The policy both the dispatch file lane and the browser staging lane use."""
+    return private_policy(trusted_accounts(environ))
+
 
 PRIVATE_SDDL = "$acl.SetSecurityDescriptorSddlForm('O:'+$sid+'D:P(A;;FA;;;'+$sid+')');"
 PRIVATE_CREATE = (
@@ -95,6 +184,6 @@ def private_scope(
     name = private_scope_name(token)
     return (
         (PRIVATE_BASE if base is None else base)
-        + (PRIVATE_POLICY if policy is None else policy)
+        + (private_policy_for_deployment() if policy is None else policy)
         + f"$d=$base+'\\{directory_prefix}{name}';$seal=$d+'\\{seal_prefix}{token}';"
     )

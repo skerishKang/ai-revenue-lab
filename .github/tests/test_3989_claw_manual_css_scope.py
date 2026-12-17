@@ -109,7 +109,8 @@ class ClawManualCSSScopeContract(unittest.TestCase):
         master = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("test_3989_claw_manual_css_scope.py", master)
         self.assertIn('".github/tests/test_3989_claw_manual_css_scope.py"', SCRIPT.read_text(encoding="utf-8"))
-        self.assertIn('      - "apps/padiem-chat/**"', CHAT.read_text(encoding="utf-8"))
+        self.assertIn("  pull_request:", CHAT.read_text(encoding="utf-8"))
+        self.assertIn('    "apps/padiem-chat/**",', (ROOT / ".github/scripts/b62_chat_pr_paths.py").read_text(encoding="utf-8"))
         audits = AUDITS.read_text(encoding="utf-8")
         self.assertIn("'apps/padiem-chat/static/**'", audits)
         for script in (
