@@ -21,6 +21,7 @@ PATHS.extend([
 HIDDEN_IMPORTS = [] if SYSTEM_BUILD else [
     "kagent.pc_browser_child",
     "kagent.pc_browser_tools",
+    "claw_connect.helper_browser_step",
     "claw_connect.user_helper_service",
     "claw_connect.user_helper_share_candidates",
     "claw_connect.user_session_helper",
