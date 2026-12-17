@@ -926,6 +926,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_meeting_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/meetings/{meeting_ref}/end",
   "methods": [
    "POST"
@@ -956,6 +972,14 @@
    "PATCH"
   ],
   "endpoint": "claw_meeting_action"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meeting-actions/{action_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_action_restore"
  },
  {
   "type": "Route",
