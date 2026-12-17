@@ -2793,6 +2793,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "skill_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/automation/rules",
   "methods": [
    "GET",
