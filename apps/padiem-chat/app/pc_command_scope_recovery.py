@@ -79,10 +79,11 @@ def _verified_alias(source: Any, *, owner_id: str, account_ref: str | None,
         for ref in (account_ref, owner_id):
             if not isinstance(ref, str) or not ref:
                 continue
-            mapped = target_for(
-                account_ref=ref, device_id=device_id,
-                require_command_exec=require_command_exec,
-            )
+            # Command lanes call the source exactly as before; only a read lane
+            # passes the read-grant switch, so a command source never sees it.
+            mapped = (target_for(account_ref=ref, device_id=device_id)
+                      if require_command_exec else
+                      target_for(account_ref=ref, device_id=device_id, require_command_exec=False))
             if (isinstance(mapped, dict) and mapped.get("device_id") == device_id
                     and mapped.get("node_ref") == node_id
                     and (not require_command_exec or mapped.get("command_exec") is True)
