@@ -22,6 +22,7 @@ import pytest
 
 from _support.app_factory_modules import factory_area_source
 from _support.mesh_dispatch import fixture as mesh_store
+from _support.pc_owner_crosscheck import attach_owner_identity, verified_4139_owner  # noqa: F401
 from app import oracle_mesh_read_return_routes as routes
 from app.history import HistoryError, HistoryForbidden
 from app.claw_local_task_result_projection import result_message_id
@@ -294,16 +295,36 @@ class History:
         })
 
 
-def state(*, mesh=None, history=None, identity=None, secret=SECRET,
-            presence=None, watch_secret=None):
+def _active_links(*devices):
+    async def rows_for(*, user_id):
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "link-" + device, "mesh_node_id": device} for device in devices]
+
     return SimpleNamespace(
+        list_helper_update_preferences=rows_for, links_for_owner=rows_for,
+    )
+
+
+def state(*, mesh=None, history=None, identity=None, secret=SECRET,
+            presence=None, watch_secret=None, links=None):
+    authority = identity or Identity(consent())
+    result = SimpleNamespace(
         mesh_device_presence_store=presence,
-oracle_mesh_return_source=routes.build_oracle_mesh_return_source(
+        oracle_mesh_return_source=routes.build_oracle_mesh_return_source(
             mesh if mesh is not None else _mapping(), secret,
             routes.EXECUTION_MODE_MESH, watch_secret,
         ),
-        control_plane_identity_authority=identity or Identity(consent()),
+        control_plane_identity_authority=authority,
         history_store=history or History(),
+        pc_device_pairing_store=(
+            links if links is not None else _active_links(DEVICE, NODE)
+        ),
+    )
+    return attach_owner_identity(
+        result, owner=OWNER, subject="subject.canonical.owner.1",
+        tenant=TENANT_WS, session_id="session.canonical.owner.1",
+        authority=authority,
     )
 
 
@@ -1677,3 +1698,76 @@ def test_source_extraction_preserves_class_and_instance_state():
     assert all(getattr(source, key) is value for key, value in zip(
         ("_rows", "_secret", "_watch_secret", "_mode"), before,
     ))
+
+
+class _MutableOwnerLinks:
+    def __init__(self, devices, *, fail=False):
+        self.devices = list(devices)
+        self.fail = fail
+
+    async def list_helper_update_preferences(self, *, user_id):
+        if self.fail:
+            raise OSError("synthetic link store failure")
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "link-" + d, "mesh_node_id": d} for d in self.devices]
+
+
+def test_read_intent_foreign_pc_link_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    history = History()
+    links = _MutableOwnerLinks([DEVICE, NODE])
+    st = state(
+        mesh=_mapping(device="device-2", node="node-2"),
+        history=history,
+        identity=Identity(consent(device="device-2")),
+        links=links,
+    )
+    status, result, _ = call(
+        routes.oracle_mesh_read_request,
+        Request(intent_body(device_id="device-2"), st),
+    )
+    assert status == 409
+    assert result["error"]["code"] == "pc_connection_required"
+    assert history.rows == {}
+
+
+def test_read_intent_link_paused_after_strict_scope_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    history = History()
+    links = _MutableOwnerLinks([DEVICE, NODE])
+
+    class _BreakingIdentity(Identity):
+        def __init__(self):
+            super().__init__(consent())
+            self.scope_reads = 0
+
+        async def resolve_connector_owner_scope(self, *, session_id):
+            value = await super().resolve_connector_owner_scope(session_id=session_id)
+            self.scope_reads += 1
+            if self.scope_reads >= 2:
+                links.devices = []
+            return value
+
+    st = state(history=history, identity=_BreakingIdentity(), links=links)
+    status, result, _ = call(
+        routes.oracle_mesh_read_request, Request(intent_body(), st),
+    )
+    assert status == 409
+    assert result["error"]["code"] == "pc_connection_required"
+    assert history.rows == {}
+
+
+def test_read_intent_link_store_failure_is_503_not_missing_link(monkeypatch):
+    setup_auth(monkeypatch)
+    history = History()
+    st = state(
+        history=history,
+        links=_MutableOwnerLinks([DEVICE, NODE], fail=True),
+    )
+    status, result, _ = call(
+        routes.oracle_mesh_read_request, Request(intent_body(), st),
+    )
+    assert status == 503
+    assert result["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert history.rows == {}
