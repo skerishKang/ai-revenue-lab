@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -78,12 +79,45 @@ def _build_jinja_env() -> Environment:
     return env
 
 
+#: A deployed commit, as the host deploy names a release directory.
+_RELEASE_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def release_sha_of(module_file) -> str:
+    """The commit whose release tree holds ``module_file``, or ``"unknown"``.
+
+    The host deploy runs B14 from a link it points at
+    ``<release root>/<sha>/apps/korean-ai-platform`` and proves what runs by
+    that link's real path (deploy/host-com2/deploy_from_main.sh,
+    ``b14_matches_previous_release``). So the real path of this module names
+    the commit the process loaded. Only a 40-hex directory name in exactly that
+    position counts; a plain checkout, a Worker bundle or an unreadable path is
+    "unknown", and no other part of the path leaves this function.
+    """
+    try:
+        package = Path(module_file).resolve().parent
+        project = package.parent
+        apps = project.parent
+        candidate = apps.parent.name
+    except Exception:
+        return "unknown"
+    if (package.name, project.name, apps.name) != ("app", "korean-ai-platform", "apps"):
+        return "unknown"
+    return candidate if _RELEASE_SHA.fullmatch(candidate) else "unknown"
+
+
+#: Read once at import: the tree this process loaded.
+RUNNING_RELEASE_SHA = release_sha_of(__file__)
+
+
 async def _health(request: Request) -> JSONResponse:
     return JSONResponse({
         "status": "ok",
         "app": "korean-ai-platform",
         "phase": "api-provider-phase0",
         "demo_mode": settings.demo_mode,
+        # #10039 follow-up: the running release, so a mixed deploy is visible.
+        "sha": RUNNING_RELEASE_SHA,
     })
 
 

@@ -841,10 +841,10 @@ async def test_off_pc_scope_answers_the_crosscheck_and_records_nothing(capsys):
     assert "method=pc_scope" not in out
 
 
-async def test_the_android_ui_version_refuses_in_all_three_modes():
-    """#7732: the Android app has no consent screen or reviewed text yet, so
-    its version is outside the reviewed set — every switch mode refuses the
-    revoke before any RPC."""
+async def test_an_android_ui_version_outside_the_list_refuses_in_all_three_modes():
+    """#7732: an Android version that is not in the server's accepted list
+    (here an older one) is refused before any revoke RPC in every switch
+    mode."""
     for enabled, key_mode in ((False, False), (True, False), (True, True)):
         binding = Binding()
 
@@ -852,7 +852,7 @@ async def test_the_android_ui_version_refuses_in_all_three_modes():
             with pytest.raises(IdentityBridgeError) as caught:
                 await shadow.mode_revoke_consent(
                     authority, session_id=SID, consent_id=CONSENT_ID,
-                    confirmed=True, confirmation_version="android-enrollment-consent-v1")
+                    confirmed=True, confirmation_version="android-enrollment-consent-v0")
             assert caught.value.code == "connector_enrollment_explicit_consent_required"
             assert caught.value.status_code == 403
 

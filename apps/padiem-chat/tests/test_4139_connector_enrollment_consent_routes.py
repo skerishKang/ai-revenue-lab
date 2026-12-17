@@ -116,6 +116,20 @@ def test_grant_requires_csrf_and_explicit_exact_confirmation(monkeypatch):
     assert authority.calls == []
 
 
+@pytest.mark.parametrize("version", ["android-enrollment-consent-v1", "pc-enrollment-consent-v0"])
+def test_the_pc_routes_take_only_the_pc_dialog_version(monkeypatch, version):
+    """#7732: the server's accepted list also holds the Android app's version,
+    but the PC web routes still compare only the PC dialog's own version."""
+    authority = ConsentAuthority()
+    setup_auth(monkeypatch)
+    state = app_state(authority=authority)
+    assert run(routes.connector_enrollment_consent_grant,
+               Request({**body(), "confirmation_version": version}, state))[0] == 400
+    revoke = {"consent_id": "consent.owner.1", "confirmed": True, "confirmation_version": version}
+    assert run(routes.connector_enrollment_consent_revoke, Request(revoke, state))[0] == 400
+    assert authority.calls == []
+
+
 @pytest.mark.parametrize("bridge", [
     SimpleNamespace(product_user_id=None, auth_session=None),
     SimpleNamespace(product_user_id="another-product-user", auth_session=canonical_session()),

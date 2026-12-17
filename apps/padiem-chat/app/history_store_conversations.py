@@ -16,6 +16,7 @@ from .conversation_trash_store import (
     delete_project_conversations as _delete_project_conversations_impl,
     get_trashed_conversation as _get_trashed_conversation_impl,
     list_trashed_conversations as _list_trashed_conversations_impl,
+    list_trashed_conversations_page as _trashed_conversations_page, list_trashed_projects_page as _trashed_projects_page,
     mark_conversation_purging as _mark_conversation_purging_impl,
     purge_conversation as _purge_conversation_impl,
     restore_conversation as _restore_conversation_impl,
@@ -441,6 +442,10 @@ class ConversationStore(StoreCore):
             self, user_id, product_scope=product_scope, limit=limit,
         )
 
+    async def list_trashed_conversations_page(self, user_id: str, *, product_scope: str, limit: int | None = None,
+                                              cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]:
+        return await _trashed_conversations_page(self, user_id, product_scope=product_scope, limit=limit, cursor=cursor)
+
     async def get_trashed_conversation(
         self, user_id: str, conversation_id: str, *, product_scope: str,
     ) -> dict[str, Any] | None:
@@ -558,10 +563,14 @@ class ConversationStore(StoreCore):
     async def list_trashed_projects(self, user_id: str) -> list[ProjectProfile]:
         rows = await self._all(
             "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
-            "WHERE user_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+            "WHERE user_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC",
             user_id,
         )
         return [_project_from_row(row) for row in rows]
+
+    async def list_trashed_projects_page(self, user_id: str, *, limit: int = MAX_PROJECTS,
+                                         cursor: str | None = None) -> tuple[list[ProjectProfile], str | None]:
+        return await _trashed_projects_page(self, user_id, limit=limit, cursor=cursor)
 
     async def trash_project(self, user_id: str, project_id: str) -> bool:
         """#9911: move a live project to the 30-day trash (rows stay put)."""

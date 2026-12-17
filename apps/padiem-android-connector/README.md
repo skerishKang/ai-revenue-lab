@@ -116,6 +116,19 @@ adb install -r PadiemConnector-0.1.0-test.apk
   보유자만 호출 가능)로 재현했습니다. 릴리스 APK에는 포함되지 않습니다.
 - 실기기 검증: 연결된 테스트폰이 `unauthorized` 상태여서 미완료입니다.
 
+## 기기 등록 동의 버전 (#7732)
+
+- 이 앱이 보내는 동의 버전은 `AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION`
+  (`android-enrollment-consent-v1`)입니다. 기준은 서버의 허용 목록
+  `CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS`(`packages/padiem-control-plane/padiem_control_plane/padiem_connector_enrollment.py`)이고,
+  앱 값은 그 목록을 따릅니다. `apps/padiem-chat/tests/test_7732_consent_version_single_source.py`가 둘이 같은지 확인합니다.
+- 동의 화면은 `EnrollmentConsentDialog`, 문구는 `strings.xml`의 `enrollment_consent_*`입니다.
+  확인란을 직접 체크해야 `동의하고 등록`이 켜지고, 그때만 `ConnectorEnrollmentClient.requestChallenge`가 요청을 보냅니다.
+- 문구를 바꾸면 버전 숫자를 올리고, 서버 목록과 이 앱 값을 한 변경에서 함께 고칩니다.
+  서버가 받지 않는 버전을 보내면 `403 connector_enrollment_explicit_consent_required`와
+  "앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요" 안내가 옵니다.
+- 아직 화면에 등록 버튼과 Chat 로그인 연결이 없어서, 이 동의 화면은 앱에서 열리지 않습니다(#9758 2단계).
+
 ## 다음 단계
 
 서버 연동 단계에서는 기존 PADIEM 계정·기기 소유권·권한·작업 전달·결과 반환 계약을

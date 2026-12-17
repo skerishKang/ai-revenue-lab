@@ -36,6 +36,9 @@ class MockBrokerSurface(
     var workspaceRef = "workspace.android.1"
     var sessionId = "session.android.1"
     var enrollmentGatewayTrusts = true
+
+    /** The server's accepted Android consent version (#7732), restated as the server literal. */
+    var acceptedConsentVersion = "android-enrollment-consent-v1"
     var lastAndroidProfile: Map<String, Any?>? = null
     var lastTextResult: Map<String, Any?>? = null
     var admissionDenied = false
@@ -147,6 +150,7 @@ class MockBrokerSurface(
     ): DeviceHttpResponse {
         val (status, payload) = when {
             path == ENROLL_REDEEM -> enrollmentRedeem(body)
+            path == ENROLL_CHALLENGE -> enrollmentChallenge(body)
             ROUTES.contains(path) -> deviceRoute(path, method, contentType, body)
             else -> 404 to errorBody("local_agent_http_route_not_found")
         }
@@ -184,6 +188,33 @@ class MockBrokerSurface(
                 "grants_read" to false,
                 "grants_write" to false,
             ),
+        )
+    }
+
+    // #7732: the Android enrollment challenge route — closed body, exact JSON `true`, and the
+    // consent version the server takes; another version is refused with the re-consent code.
+    private fun enrollmentChallenge(body: String): Pair<Int, Map<String, Any?>> {
+        calls.add(ENROLL_CHALLENGE)
+        val payload = Json.parseObject(body) ?: return 400 to errorBody("connector_enrollment_invalid_request")
+        requestBodies.add(payload)
+        if (payload.keys != setOf("device_id", "confirmed", "confirmation_version") || payload["confirmed"] != true) {
+            return 400 to errorBody("connector_enrollment_invalid_request")
+        }
+        if (payload["device_id"] != deviceId) return 400 to errorBody("connector_enrollment_invalid_request")
+        if (payload["confirmation_version"] != acceptedConsentVersion) {
+            return 403 to linkedMapOf(
+                "ok" to false,
+                "error" to linkedMapOf<String, Any?>(
+                    "code" to "connector_enrollment_explicit_consent_required",
+                    "message" to "동의 문구가 바뀌었습니다. 앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요.",
+                ),
+            )
+        }
+        return 200 to linkedMapOf(
+            "ok" to true,
+            "challenge_id" to "challenge.android.1",
+            "pairing_code" to "0123456789abcdef0123456789abcdef",
+            "expires_at" to FAR_FUTURE,
         )
     }
 
@@ -505,6 +536,7 @@ class MockBrokerSurface(
 
     private companion object {
         const val ENROLL_REDEEM = "/api/claw/connector/enrollments/redeem"
+        const val ENROLL_CHALLENGE = "/api/claw/connector/android-enrollment/challenge"
         const val MAX_BODY = 262_144
         const val FAR_FUTURE = "2099-01-01T00:00:00Z"
         const val STATE_QUEUED = "queued"

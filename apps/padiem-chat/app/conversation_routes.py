@@ -14,6 +14,7 @@ from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
 from .project_files import project_file_trash_expired
+from .trash_cursor import TrashCursorError
 from .history_conversation_page import (
     CONVERSATION_KINDS, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, ConversationCursorError,
     TOOL_PEEK_ROWS,
@@ -48,14 +49,20 @@ async def api_conversations(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     params = request.query_params
     if params.get("trashed") == "1":
-        list_trashed = getattr(store, "list_trashed_conversations", None)
-        if not callable(list_trashed):
+        # #9911: one trash page, newest deletion first; ``cursor`` is the shared
+        # (deleted_at, id) trash cursor and ``next_cursor`` the next page's.
+        page_fn = getattr(store, "list_trashed_conversations_page", None)
+        if not callable(page_fn):
             return _trash_unavailable()
         try:
-            trashed = await list_trashed(uid, product_scope=PRODUCT_SCOPE_CHAT)
+            trashed, next_cursor = await page_fn(
+                uid, product_scope=PRODUCT_SCOPE_CHAT, cursor=(params.get("cursor") or "").strip() or None,
+            )
+        except TrashCursorError:
+            return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
         except Exception:
             return _history_unavailable()
-        return JSONResponse({"conversations": trashed})
+        return JSONResponse({"conversations": trashed, "next_cursor": next_cursor})
     page_fn = getattr(store, "list_conversations_page", None)
     if callable(page_fn) and any(name in params for name in ("limit", "cursor", "kind")):
         return await _conversation_page(store, page_fn, uid, params)

@@ -364,19 +364,37 @@ async def test_falsy_confirmation_is_refused_before_any_rpc(confirmed, version):
         assert not grants(binding)
 
 
-async def test_the_android_ui_version_refuses_in_all_three_modes():
-    """#7732: the Android app has no consent screen or reviewed text yet, so
-    its version is outside the reviewed set — every switch mode refuses the
-    grant before any RPC, exactly as an unknown version does."""
+async def test_an_android_ui_version_outside_the_list_refuses_in_all_three_modes():
+    """#7732: an Android version that is not in the server's accepted list
+    (here an older one) is refused before any RPC in every switch mode."""
     for enabled, key_mode in ((False, False), (True, False), (True, True)):
         binding = Binding()
 
         async def call(authority, _request):
             with pytest.raises(IdentityBridgeError) as caught:
-                await grant(authority, version="android-enrollment-consent-v1")
+                await grant(authority, version="android-enrollment-consent-v0")
             assert caught.value.code == "connector_enrollment_explicit_consent_required"
             assert caught.value.status_code == 403
 
         await in_request(binding, call, enabled=enabled, key_mode=key_mode)
         await settled()
         assert not grants(binding)
+
+
+async def test_the_android_ui_version_is_granted_once_in_all_three_modes():
+    """#7732: the Android app's version is in the accepted list, so every
+    switch mode sends exactly one grant, carrying that version as sent."""
+    for enabled, key_mode, rpc in ((False, False, SESSION_GRANT_RPC), (True, False, SESSION_GRANT_RPC),
+                                   (True, True, ACCOUNT_GRANT_RPC)):
+        binding = Binding()
+        answers = []
+
+        async def call(authority, _request):
+            answers.append(await grant(authority, version="android-enrollment-consent-v1"))
+
+        await in_request(binding, call, enabled=enabled, key_mode=key_mode)
+        await settled()
+        assert answers == [GRANT]
+        (name, payload), = grants(binding)
+        assert name == rpc
+        assert payload["confirmation_version"] == "android-enrollment-consent-v1"
