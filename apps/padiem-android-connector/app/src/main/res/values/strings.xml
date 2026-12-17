@@ -25,7 +25,7 @@
     <string name="connection_disconnect_button">연결 해제</string>
     <string name="connection_logout_button">로그아웃</string>
     <string name="connection_disconnect_title">이 휴대폰의 연결을 해제할까요?</string>
-    <string name="connection_disconnect_body">이 휴대폰에 저장된 등록 정보와 기기 자격 증명을 지웁니다. 서버 쪽 연결 해제는 아직 앱에서 할 수 없습니다.</string>
+    <string name="connection_disconnect_body">이 휴대폰에 저장된 등록 정보와 기기 자격 증명을 지우고, 서버에서도 이 휴대폰의 연결과 동의를 끊습니다.</string>
     <string name="connection_disconnect_confirm">연결 해제</string>
     <string name="connection_dialog_cancel">취소</string>
     <string name="connection_with_code">%1$s (%2$s)</string>
@@ -49,11 +49,17 @@
     <string name="connection_notice_already_registered">서버에 이 휴대폰의 이전 연결이 남아 있어 등록하지 못했습니다.</string>
     <string name="connection_notice_confirmation_unavailable">동의와 등록 요청은 서버에 전달됐지만, 서버 확인 단계가 아직 열려 있지 않아 연결을 마치지 못했습니다.</string>
     <string name="connection_notice_confirmation_failed">등록 요청은 서버에 전달됐지만 서버 확인을 받지 못했습니다. 잠시 후 다시 시도해 주세요.</string>
+    <string name="connection_notice_challenge_expired">등록 확인 시간이 지났습니다. ‘이 휴대폰 등록’을 눌러 동의 화면부터 다시 진행해 주세요.</string>
+    <string name="connection_notice_confirmation_already_used">이미 확인이 끝난 등록 요청입니다. 이 휴대폰의 연결 상태를 확인한 뒤 필요하면 다시 등록해 주세요.</string>
+    <string name="connection_notice_pairing_proof_refused">서버가 이 휴대폰의 등록 확인 값을 받아들이지 않았습니다. ‘이 휴대폰 등록’을 눌러 다시 진행해 주세요.</string>
+    <string name="connection_notice_consent_withdrawn">서버에 남아 있던 이 휴대폰의 등록 동의가 이미 철회되었습니다. ‘이 휴대폰 등록’을 눌러 다시 동의해 주세요.</string>
+    <string name="connection_notice_device_credential_unsaved">서버 확인은 받았지만 이 휴대폰의 보안 저장소에 기기 자격 증명을 저장하고 다시 읽어 확인하지 못해 연결을 마치지 않았습니다. 잠시 후 ‘이 휴대폰 등록’을 다시 시도해 주세요.</string>
     <string name="connection_notice_server_unavailable">서버를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.</string>
     <string name="connection_notice_offline">서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</string>
     <string name="connection_notice_refused">서버가 요청을 거절했습니다.</string>
     <string name="connection_notice_connected">이 휴대폰이 서버에 등록되었습니다.</string>
-    <string name="connection_notice_disconnected_local_only">이 휴대폰의 등록 정보를 지웠습니다. 서버 쪽 연결 해제는 아직 앱에서 할 수 없습니다. 다시 등록하려면 ‘이 휴대폰 등록’을 누르세요.</string>
+    <string name="connection_notice_disconnected">이 휴대폰의 연결을 해제했습니다. 서버에서도 이 휴대폰의 기기 자격 증명과 등록 동의를 끊었습니다. 다시 등록하려면 ‘이 휴대폰 등록’을 누르세요.</string>
+    <string name="connection_notice_disconnect_failed">서버에서 이 휴대폰의 연결을 끊지 못했습니다. 이 휴대폰의 등록 정보와 기기 자격 증명은 그대로 두었습니다. 잠시 후 다시 시도해 주세요.</string>
     <string name="connection_notice_signed_out">로그아웃했습니다.</string>
     <string name="connection_notice_signed_out_local_only">이 휴대폰에서 로그인을 지웠습니다. 서버 로그아웃은 확인하지 못했습니다.</string>
 

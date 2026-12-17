@@ -37,6 +37,18 @@ class MockBrokerSurface(
     var sessionId = "session.android.1"
     var enrollmentGatewayTrusts = true
 
+    /**
+     * #10050: the redeem answer carries this device's own credential once, beside the secret-free
+     * receipt. `null` stands for a server that omitted it; the app must then refuse to connect.
+     */
+    var deviceCredentialB64: String? = credentialB64()
+
+    /** Disconnect state: the server revokes the binding and withdraws the consent for this device. */
+    var disconnectRefused = false
+    val disconnectCalls = mutableListOf<String>()
+    var bindingRevoked = false
+    var consentWithdrawn = false
+
     /** The server's accepted Android consent version (#7732), restated as the server literal. */
     var acceptedConsentVersion = "android-enrollment-consent-v1"
     var lastAndroidProfile: Map<String, Any?>? = null
@@ -170,8 +182,9 @@ class MockBrokerSurface(
         val proof = payload["proof_ref"] as? String
         if (proof == null || !PROOF_REF.matches(proof)) return 400 to errorBody("invalid_pairing_proof")
         if (payload["device_id"] != deviceId) return 403 to errorBody("enrollment_device_swap_denied")
-        // The public receipt is secret-free by construction: no raw credential is ever returned.
-        return 200 to linkedMapOf(
+        // The public receipt stays secret-free by construction; the credential rides beside it,
+        // once, as the server's own #10050 answer does.
+        val answer = linkedMapOf<String, Any?>(
             "ok" to true,
             "enrollment" to linkedMapOf<String, Any?>(
                 "binding_ref" to bindingRef,
@@ -189,7 +202,21 @@ class MockBrokerSurface(
                 "grants_write" to false,
             ),
         )
+        deviceCredentialB64?.let { answer["device_credential_b64"] = it }
+        return 200 to answer
     }
+
+    /** #10050 disconnect mock: only this mock device's credential and consent can be revoked. */
+    fun disconnect(deviceId: String): Boolean {
+        disconnectCalls.add(deviceId)
+        if (disconnectRefused || deviceId != this.deviceId) return false
+        bindingRevoked = true
+        consentWithdrawn = true
+        return true
+    }
+
+    /** The exact bytes the app is expected to store in its credential vault after redeem. */
+    fun credentialBytes(): ByteArray = credential.copyOf()
 
     // #7732: the Android enrollment challenge route — closed body, exact JSON `true`, and the
     // consent version the server takes; another version is refused with the re-consent code.
