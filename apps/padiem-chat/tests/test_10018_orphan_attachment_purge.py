@@ -255,3 +255,42 @@ async def test_grace_below_one_day_is_refused(db, bucket):
     with pytest.raises(ValueError):
         await purge_orphan_attachments(
             SqliteD1(db), mode="count", grace_days=0, batch_size=100, now=NOW)
+
+
+async def test_claimed_attachment_is_refused_as_expired_with_a_clear_code(db, bucket, monkeypatch):
+    """A turn naming an upload the cleanup has claimed gets attachment_expired."""
+
+    from types import SimpleNamespace
+
+    import app.file_lane as file_lane
+    from app.attachments import ATTACHMENT_EXPIRED_MESSAGE, AttachmentExpiredError
+    from app.request_contract import _validate_payload_async
+
+    _attachment(db, bucket, OLD, age_days=30)
+    db.execute("UPDATE chat_attachments SET purging_at=? WHERE id=?", (_stamp(NOW), OLD))
+
+    class NeverRead:
+        async def resolve(self, user_id, attachment_id):
+            raise AssertionError("a claimed attachment must not be read")
+
+    async def signed_in(request):
+        return OWNER
+
+    monkeypatch.setattr(file_lane, "owner", signed_in)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        history_store=SimpleNamespace(db=SqliteD1(db)),
+        chat_attachment_store=NeverRead(),
+        file_lane_client=None,
+    )))
+    resolver = file_lane.file_resolver(request)
+    with pytest.raises(AttachmentExpiredError):
+        await resolver({"type": "file", "file_id": OLD})
+
+    with pytest.raises(ValueError) as refused:
+        await _validate_payload_async(
+            {"messages": [{"role": "user", "content": "읽어줘"}],
+             "attachments": [{"type": "file", "file_id": OLD}]},
+            file_resolver=resolver,
+        )
+    assert refused.value.code == "attachment_expired"
+    assert str(refused.value) == ATTACHMENT_EXPIRED_MESSAGE

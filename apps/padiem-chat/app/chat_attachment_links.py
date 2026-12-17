@@ -147,6 +147,27 @@ async def link_conversation_attachments(
     return linked
 
 
+async def attachment_claimed(binding: Any, user_id: Any, attachment_id: Any) -> bool:
+    """True when the orphan cleanup has claimed this owner's attachment.
+
+    Such an attachment takes no new link and its stored objects are going, so
+    a turn that names it is refused as expired. Never raises: an older schema
+    or any read failure answers False and the normal path decides.
+    """
+
+    if binding is None or not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
+        return False
+    try:
+        rows = _rows(await _run(
+            binding,
+            "SELECT 1 AS claimed FROM chat_attachments WHERE id=? AND user_id=? AND purging_at IS NOT NULL",
+            attachment_id, str(user_id or ""),
+        ))
+    except Exception:
+        return False
+    return bool(rows)
+
+
 async def link_saved_turn(store: Any, conversation_id: Any, attachments: Any) -> int:
     """``link_conversation_attachments`` against a history store's binding."""
 
@@ -243,6 +264,7 @@ __all__ = [
     "attachment_object_keys",
     "attachment_row_delete_statements",
     "keep_saved_turn",
+    "attachment_claimed",
     "link_conversation_attachments",
     "link_delete_statement",
     "link_saved_turn",

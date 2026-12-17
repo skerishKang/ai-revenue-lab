@@ -54,6 +54,18 @@ class BrowserRequestError(ValueError):
             self.reason = reason
 
 
+class AttachmentExpiredRequestError(BrowserRequestError):
+    """#10018 (다): a named upload was cleaned up; the browser asks for it again."""
+    code = "attachment_expired"
+    reason = "attachment_expired"
+
+
+def _attachment_refusal(exc: Exception) -> BrowserRequestError:
+    if getattr(exc, "code", None) == AttachmentExpiredRequestError.code:
+        return AttachmentExpiredRequestError(str(exc))
+    return BrowserRequestError(str(exc), reason="attachment_invalid")
+
+
 class StaleChatClientError(BrowserRequestError):
     """A removed browser contract needs a page refresh."""
     code = "stale_chat_client"
@@ -334,7 +346,7 @@ def _validate_payload(
     try:
         attachments = parse_attachments(raw.get("attachments"))
     except AttachmentValidationError as exc:
-        raise BrowserRequestError(str(exc), reason="attachment_invalid") from exc
+        raise _attachment_refusal(exc) from exc
     return _finish_payload(
         raw,
         messages=messages,
@@ -353,7 +365,7 @@ async def _validate_payload_async(
     try:
         attachments = await parse_attachments_async(raw.get("attachments"), file_resolver=file_resolver)
     except AttachmentValidationError as exc:
-        raise BrowserRequestError(str(exc), reason="attachment_invalid") from exc
+        raise _attachment_refusal(exc) from exc
     return _finish_payload(
         raw,
         messages=messages,
