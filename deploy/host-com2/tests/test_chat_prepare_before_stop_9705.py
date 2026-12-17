@@ -103,17 +103,26 @@ class PrepareBeforeStopTest(_PrepareHarness):
 
 
 class PrepareEndsRunTest(_PrepareHarness):
-    # packages/padiem-ai-core is read by Chat and by the Engine: the release changes both.
-    scenario = "shared_runtime"
+    # The restart-policy change selects all four services: Chat is restarted third
+    # (b14 -> p01 -> chat -> queue), so the run has services both ahead of the failing
+    # Chat and behind it. Chat used to be first and the engine second.
+    scenario = "common_unit_policy"
 
-    def test_the_second_service_is_not_attempted_after_an_untouched_failure(self) -> None:
+    def test_the_services_after_the_untouched_failure_are_not_attempted(self) -> None:
         self._fail_install("prepare")
         result = self._run_apply(timeout=TIMEOUT)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("COM2_DEPLOY_SUMMARY=chat:PREPARE_FAILED p01:NOT_ATTEMPTED", result.stdout)
+        self.assertIn(
+            "COM2_DEPLOY_SUMMARY=chat:PREPARE_FAILED p01:PASS b14:PASS queue:NOT_ATTEMPTED",
+            result.stdout,
+        )
         calls = self._calls()
-        self.assertFalse([call for call in calls if call.startswith("install p01")], calls)
-        self.assertNotIn("systemctl stop padiem-p01.service", calls)
+        # B14 and the engine are ahead of Chat in the restart order and are done.
+        self.assertTrue([call for call in calls if call.startswith("install b14")], calls)
+        self.assertTrue([call for call in calls if call.startswith("install p01")], calls)
+        # The queue is behind Chat: an untouched failure ends the run before it.
+        self.assertFalse([call for call in calls if call.startswith("install mesh-queue-backup")], calls)
+        self.assertNotIn("systemctl stop padiem-mesh-queue.service", calls)
 
 
 @unittest.skipIf(_HARNESS.BASH_BIN is None, _HARNESS.BASH_BIN_SKIP_REASON)

@@ -191,10 +191,17 @@ def test_previous_version_cas_and_delete_all(world):
     assert asyncio.run(AccountSkillStore(world.db).approve(OWNER, "owner:" + OWNER, initial)) == first
     assert world.request("GET", "/" + sid).json()["skill"]["version"] == 2
     assert "steps" not in world.request("GET").json()["skills"][0]
-    assert world.request("DELETE", "/" + sid).status_code == 200
-    assert count(world, "claw_account_skill_versions") == 0
+    deleted = world.request("DELETE", "/" + sid)
+    assert deleted.status_code == 200 and deleted.json()["trashed"] is True
+    assert world.request("GET", "/" + sid).status_code == 404
+    assert world.request("GET").json()["skills"] == []
+    assert count(world, "claw_account_skill_versions") == 2
     assert count(world, "claw_account_skill_proposals") == 0
     assert world.request("POST", "/approve", decision(drafts[0])).status_code == 404
+    purged = world.request("DELETE", "/" + sid + "/permanent", {"name": second["name"]})
+    assert purged.status_code == 200 and purged.json()["purged"] is True
+    assert count(world, "claw_account_skill_versions") == 0
+    assert count(world, "claw_account_skill_proposals") == 0
 
 
 def test_redaction_before_preview_and_storage(world):
