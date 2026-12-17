@@ -128,21 +128,14 @@ def test_guard_context_contains_only_the_selected_owners_pc_roots(monkeypatch):
 
 # -- no link is a refusal, never a fallthrough ------------------------------
 
-def test_no_link_falls_back_to_the_map_only_while_the_owner_has_not_claimed_yet(monkeypatch):
-    """#5906 hotfix (b), transitional on purpose.
-
-    An account with no link uses the deployment map row it already had, so
-    production devices keep working until the Owner claims them through the
-    pairing flow. This is NOT a widening: the map still only answers for the
-    account the map itself pins.
-    """
+def test_no_link_is_refused_instead_of_falling_back_to_the_map(monkeypatch):
+    """#9976: a deployment map row alone no longer authorizes queueing a command."""
     empty = pairing.store()
     state = _state(monkeypatch, pairing_store=empty)
 
     status, body = lane._dispatch(state, lane._base_payload())
-    assert status == 200, body
-    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
-    assert row["node_ref"] == lane.NODE and lane.ROOT in _carried(row["command_text"])
+    assert status == 409 and body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
 
 
 def test_an_account_with_nothing_to_use_gets_no_pc_tools_and_no_failure(monkeypatch):
@@ -171,22 +164,13 @@ def test_an_account_with_nothing_to_use_gets_no_pc_tools_and_no_failure(monkeypa
     assert state.history_store.rows == {}
 
 
-def test_revoking_the_link_leaves_only_what_the_map_still_pins(monkeypatch):
-    """R5 with the transitional fallback, stated exactly.
-
-    Revoking kills the link's own authority — its folders and its node. What
-    survives is the *separate* deployment map row for the same account, which is
-    the thing scheduled for deletion once the Owner claims their PCs (TODO in the
-    route). The revoked node and its folder never come back: the dispatch below
-    runs on the map's device and the map's folder, not the link's.
-    """
+def test_revoking_the_link_refuses_the_command_even_with_a_map_row(monkeypatch):
+    """#9976: a revoked link is no authority, and the map row cannot replace it."""
     state = _state(monkeypatch, revoke=True)
 
     status, body = lane._dispatch(state, lane._base_payload())
-    assert status == 200, body
-    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
-    assert row["node_ref"] == lane.NODE != LINK_NODE
-    assert QUOTATION not in _carried(row["command_text"]) and lane.ROOT in _carried(row["command_text"])
+    assert status == 409 and body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
 
 
 # -- a write needs an authority of its own, and nothing else supplies one ----
@@ -394,7 +378,7 @@ def test_absolute_unicode_path_within_granted_drive_reaches_dispatch(monkeypatch
     assert state.history_store.rows == {}
 
 
-def test_an_unapplied_migration_falls_back_to_the_map_unchanged(monkeypatch):
+def test_an_unapplied_migration_refuses_the_command_and_keeps_context(monkeypatch):
     state = lane._state(monkeypatch)
 
     class Unapplied:
@@ -404,10 +388,8 @@ def test_an_unapplied_migration_falls_back_to_the_map_unchanged(monkeypatch):
     state.pc_device_pairing_store = Unapplied()
 
     status, body = lane._dispatch(state, lane._base_payload())
-    assert status == 200, body
-    row = state.history_store.rows[body["dispatch"]["dispatch_id"]]
-    assert row["node_ref"] == lane.NODE
-    assert lane.ROOT in _carried(row["command_text"])
+    assert status == 503 and body["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert state.history_store.rows == {}
 
     context_status, context_body = lane._dispatch(state, lane._context_payload())
     assert context_status == 200, context_body

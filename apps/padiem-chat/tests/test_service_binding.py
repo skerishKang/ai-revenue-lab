@@ -41,7 +41,7 @@ class FakeServiceTransport:
 
 
 @pytest.mark.asyncio
-async def test_service_binding_transport_wins_and_preserves_explicit_agnes_payload():
+async def test_service_binding_transport_wins_and_preserves_tier_dispatch_payload():
     public_http_calls = 0
 
     async def public_handler(request):
@@ -63,7 +63,8 @@ async def test_service_binding_transport_wins_and_preserves_explicit_agnes_paylo
     assert len(service.calls) == 1
     url, payload = service.calls[0]
     assert url == "https://b14.internal/api/pilot/v1/chat/completions"
-    assert payload["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in payload
+    assert payload["business14"]["product_tier"] == "free"
     assert payload["business14"]["required_capabilities"] == ["chat"]
     assert "allow_external_fallback" not in payload["business14"]
     assert "max_attempts" not in payload["business14"]

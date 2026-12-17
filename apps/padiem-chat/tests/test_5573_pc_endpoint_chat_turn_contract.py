@@ -20,7 +20,9 @@ from padiem_control_plane.auth_sessions import AuthSessionSnapshot
 from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
 from _support import multi_tool_result_storage as db
+from _support.pc_owner_crosscheck import attach_owner_identity
 from _support.pc_read_dispatch import _SignedRequest
+from _support.pc_recovery_pairing import active_owner_pairing
 from _support.chat_pc_drive import (
     _CHAT_ACCOUNT, _CHAT_CHANNEL_SECRET, _CHAT_SECRET, _CHAT_SUBJECT,
     _CHAT_WORKSPACE, _chat_mapping,
@@ -86,6 +88,12 @@ def test_every_pc_endpoint_accepts_a_pending_chat_tool_turn(
         app.state.oracle_mesh_return_source = source
         app.state.claw_engine_desktop_secret = _CHAT_SECRET
         app.state.connector_txt_read_source = None
+        app.state.pc_device_pairing_store = active_owner_pairing(db.OWNER, DEVICE)
+        attach_owner_identity(
+            app.state, owner=db.OWNER, subject=_CHAT_SUBJECT,
+            tenant=db.WORKSPACE, session_id="session.b62",
+            authority=app.state.control_plane_identity_authority,
+        )
         monkeypatch.setattr(routes, "_resolve_memory_workspace", workspace)
         monkeypatch.setattr(mesh_dispatch, "_resolve_memory_workspace", workspace)
         payload = {"subject_id": _CHAT_SUBJECT, "run_id": db.RUN,

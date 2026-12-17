@@ -84,6 +84,7 @@ class MemoryHistory:
 class MemorySavedOutputStore:
     def __init__(self):
         self.rows = {}
+        self.trashed = {}
         self.counter = 0
         self.create_calls = 0
 
@@ -126,6 +127,54 @@ class MemorySavedOutputStore:
         if current is None:
             return False
         del self.rows[output_id]
+        return True
+
+    async def trash_output(self, user_id, output_id):
+        current = await self.get_output(user_id, output_id)
+        if current is None:
+            return False
+        self.trashed[output_id] = {
+            "user_id": user_id,
+            "record": replace(current, deleted_at="2026-08-25T07:30:00Z"),
+        }
+        del self.rows[output_id]
+        return True
+
+    async def get_trashed_output(self, user_id, output_id):
+        row = self.trashed.get(output_id)
+        return row["record"] if row and row["user_id"] == user_id else None
+
+    async def list_trashed_outputs(self, user_id, limit=100):
+        rows = [row["record"] for row in self.trashed.values() if row["user_id"] == user_id]
+        return rows[:limit]
+
+    async def restore_output(self, user_id, output_id):
+        row = self.trashed.get(output_id)
+        if not row or row["user_id"] != user_id:
+            return False
+        self.rows[output_id] = {"user_id": user_id, "record": replace(row["record"], deleted_at=None)}
+        del self.trashed[output_id]
+        return True
+
+    async def mark_output_purging(self, user_id, output_id):
+        row = self.trashed.get(output_id)
+        if not row or row["user_id"] != user_id or row["record"].purging_at:
+            return False
+        row["record"] = replace(row["record"], purging_at="2026-08-25T07:40:00Z")
+        return True
+
+    async def unmark_output_purging(self, user_id, output_id):
+        row = self.trashed.get(output_id)
+        if not row or row["user_id"] != user_id:
+            return False
+        row["record"] = replace(row["record"], purging_at=None)
+        return True
+
+    async def purge_output(self, user_id, output_id):
+        row = self.trashed.get(output_id)
+        if not row or row["user_id"] != user_id:
+            return False
+        del self.trashed[output_id]
         return True
 
 

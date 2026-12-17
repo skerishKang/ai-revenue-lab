@@ -400,8 +400,12 @@ class B14RoutingOptions:
     def __post_init__(self) -> None:
         if self.conversation_options is not None and not isinstance(self.conversation_options, ConversationTurnOptions):
             raise ValueError("conversation_options must be validated turn options")
-        if self.product_tier is not None and self.product_tier not in ("free", "plus", "pro", "max"):
-            raise ValueError("product_tier must be free, plus, pro or max")
+        # ``admin`` is the verified administrator grade the product resolves
+        # server-side; the B14 gateway accepts it only from a proven caller.
+        if self.product_tier is not None and self.product_tier not in (
+            "free", "plus", "pro", "max", "admin"
+        ):
+            raise ValueError("product_tier must be free, plus, pro, max or admin")
 
         object.__setattr__(
             self,
@@ -509,10 +513,11 @@ def _normalize_model_parameters(
 @dataclass(frozen=True, slots=True)
 class B14ChatRequest:
     messages: tuple[Mapping[str, Any], ...]
-    # #2101: `model` is required. The old automatic default let an omitted
-    # route silently widen into Router auto execution, and no automatic route
-    # exists at all now.
-    model: str
+    # #2101: an explicit model is required unless the trusted product tier is
+    # declared, in which case B14 resolves the grade's current primary from its
+    # own registry and walks that grade's owner-pinned roster. An omitted model
+    # never widens into any automatic route: the tier is always explicit.
+    model: str | None
     # Unspecified sampling must reach the exact provider as omission.
     temperature: float | None = None
     max_tokens: int | None = None
@@ -531,12 +536,23 @@ class B14ChatRequest:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "messages", _normalize_messages(self.messages))
-        if not isinstance(self.model, str) or not self.model.strip():
+        if not isinstance(self.routing, B14RoutingOptions):
+            raise ValueError("routing must be B14RoutingOptions")
+        if self.model is None or (
+            isinstance(self.model, str) and not self.model.strip()
+        ):
+            # An omitted model is valid only as "follow the explicit product
+            # tier's registry order"; without a tier it still fails closed.
+            if self.routing.product_tier is None:
+                raise ValueError("model must be a non-empty string")
+            object.__setattr__(self, "model", None)
+        elif not isinstance(self.model, str):
             raise ValueError("model must be a non-empty string")
-        model = self.model.strip()
-        if len(model) > MAX_B14_MODEL_CHARS:
-            raise ValueError(f"model must not exceed {MAX_B14_MODEL_CHARS} characters")
-        object.__setattr__(self, "model", model)
+        else:
+            model = self.model.strip()
+            if len(model) > MAX_B14_MODEL_CHARS:
+                raise ValueError(f"model must not exceed {MAX_B14_MODEL_CHARS} characters")
+            object.__setattr__(self, "model", model)
 
         if self.temperature is not None and (
             isinstance(self.temperature, bool)
@@ -557,8 +573,6 @@ class B14ChatRequest:
             or self.max_tokens < 1
         ):
             raise ValueError("max_tokens must be a positive integer or None")
-        if not isinstance(self.routing, B14RoutingOptions):
-            raise ValueError("routing must be B14RoutingOptions")
 
         object.__setattr__(
             self, "model_parameters", _normalize_model_parameters(self.model_parameters)
@@ -579,10 +593,11 @@ class B14ChatRequest:
         )
 
     def to_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": [dict(message) for message in self.messages],
-        }
+        messages = [dict(message) for message in self.messages]
+        if self.model is None:
+            payload: dict[str, Any] = {"messages": messages}
+        else:
+            payload = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             payload["temperature"] = self.temperature
         if self.max_tokens is not None:

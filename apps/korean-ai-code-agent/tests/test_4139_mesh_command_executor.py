@@ -809,20 +809,27 @@ class TestTheExecutorProbesTheChannel(unittest.TestCase):
         self.assertEqual(calls[0][0], "/api/claw/connector/mesh-reads/cancel")
         self.assertEqual(calls[0][1], {"dispatch_id": "dsp-1"})
 
-    def test_a_channel_that_does_not_answer_yes_leaves_the_command_running(self):
+    def test_a_channel_that_does_not_answer_yes_is_unconfirmed_and_leaves_the_command_running(self):
+        # #105: an unreadable stop answer is neither a stop nor a confirmed
+        # "not cancelled". The probe raises that third answer; the command
+        # port's own wrapper still reads any raise as "no stop", so an
+        # ordinary running command is left alone.
         from kagent.local_agent_meshcentral_command_port import (
             MeshCentralCommandOutcome,
         )
+        from kagent.local_agent_oracle_mesh_executor import CancelQueryUnavailable
 
         class _ProbingPort:
             def __init__(self, transport):
                 self.answer = None
-                self._transport = transport
 
             def run_command(self, *, node_ref, command, timeout_seconds,
                             phase_observer=None, cancel_probe=None, dispatch_id=None,
                             keep_dispatch_ids=(), line_guard=None):
-                self.answer = cancel_probe()
+                try:
+                    self.answer = cancel_probe()
+                except CancelQueryUnavailable:
+                    self.answer = "unconfirmed"
                 return MeshCentralCommandOutcome(
                     termination="no_reply", exit_code=None, output=b"",
                 )
@@ -837,7 +844,7 @@ class TestTheExecutorProbesTheChannel(unittest.TestCase):
                 read_port=_ReadPort(), command_port=port, transport=transport,
             )
             outcome = executor.execute(_dispatch(command="Get-ChildItem C:/x"))
-            self.assertIs(port.answer, False, (status, body))
+            self.assertEqual(port.answer, "unconfirmed", (status, body))
             self.assertEqual(outcome.termination, "no_reply", (status, body))
 
 

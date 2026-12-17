@@ -25,8 +25,11 @@ import pytest
 from app import claw_general_routes as general
 from app import oracle_mesh_read_return_routes as routes
 from _support.claw_general_modules import patch_bound
+from _support.pc_owner_crosscheck import attach_owner_identity
+from _support.pc_recovery_pairing import active_owner_pairing
 
 OWNER = "usr_" + "a" * 32
+SUBJECT = "sub_" + "a" * 32
 ACCOUNT = "account-oracle-1"
 CONNECTOR_WS = "connector-ws-1"
 TENANT_WS = "tenant-ws-1"
@@ -100,11 +103,16 @@ def _state(*, command_exec: bool = True, staged_owner: str = OWNER):
     source = routes.build_oracle_mesh_return_source(
         _mapping(command_exec), SECRET, routes.EXECUTION_MODE_MESH)
     assert source is not None
-    return SimpleNamespace(
+    state = SimpleNamespace(
         oracle_mesh_return_source=source,
         control_plane_identity_authority=Identity(),
         history_store=History(staged_owner=staged_owner),
         connector_txt_read_source=None,
+        pc_device_pairing_store=active_owner_pairing(OWNER, DEVICE),
+    )
+    return attach_owner_identity(
+        state, owner=OWNER, subject=SUBJECT, tenant=TENANT_WS,
+        session_id="session.canonical.owner.1",
     )
 
 

@@ -49,9 +49,11 @@ class ParallelB62JobsContract(unittest.TestCase):
             self.aggregate,
         )
         self.assertIn(
-            "needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract]",
+            "needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract, b62-date-golden-contract]",
             self.aggregate,
         )
+        self.assertIn("DATE_GOLDEN_RESULT: ${{ needs.b62-date-golden-contract.result }}", self.aggregate)
+        self.assertIn('test "$DATE_GOLDEN_RESULT" = success', self.aggregate)
         self.assertIn("WORKER_RESULT: ${{ needs.b62-worker-suite.result }}", self.aggregate)
         self.assertIn('test "$WORKER_RESULT" = success', self.aggregate)
         self.assertIn('test "$WORKER_RESULT" = skipped', self.aggregate)
@@ -210,14 +212,12 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('if [ "$STATIC_CHANGED" = true ]; then', self.aggregate)
 
     def test_tests_only_runner_gate_and_cross_workflow_paths(self):
+        # The self-hosted runner pool is retired: every event and attempt runs on
+        # the hosted image, and no guard may route this job to a self-hosted label.
         focused = job("b62-tests-only-tests", self.source)
-        for guard in ("github.event_name == 'pull_request'",
-                      "github.event.pull_request.head.repo.full_name == github.repository",
-                      "github.run_attempt == 1", "outputs.scope == 'tests_only'",
-                      "outputs.chat_source_changed == 'false'",
-                      "outputs.tests_only_runner == 'self-hosted'",
-                      'fromJSON(\'["self-hosted","padiem-com2-ci"]\')', "'ubuntu-24.04'"):
-            self.assertIn(guard, focused)
+        self.assertIn("runs-on: ubuntu-24.04", focused)
+        for retired in ("padiem-com2-ci", "fromJSON", "run_attempt", "tests_only_runner"):
+            self.assertNotIn(retired, focused)
         for marker in ("actions/setup-python", "actions/setup-node", "setup-uv",
                        "playwright install --only-shell chromium", "actions/cache/restore",
                        "actions/cache/save", "if: always()", "persist-credentials: false"):
@@ -283,8 +283,11 @@ class ParallelB62JobsContract(unittest.TestCase):
         keys = ("CONTRACT_RESULT", "MIXED_RESULT", "TESTS_RESULT", "SOURCE_READ_RESULT",
                 "CHAT_RESULT", "PARSER_RESULT", "ATTEMPT_RESULT", "FULL_RESULT",
                 "WORKER_RESULT", "MM_RESULT", "UI_RESULT", "QUICK_RESULT")
+        # #9991: the date-dependent golden lane runs on every non-draft event,
+        # main push included, so the light aggregate must see it succeed.
         env = dict(os.environ, MAIN_PUSH="true", PLAN_RESULT="success", LANE="full",
-                   SCOPE="full", **dict.fromkeys(keys, "skipped"))
+                   SCOPE="full", DATE_GOLDEN_RESULT="success",
+                   **dict.fromkeys(keys, "skipped"))
         def run(**changes):
             return subprocess.run(["bash", "-c", script], env=dict(env, **changes),
                                   capture_output=True, text=True, timeout=10).returncode
@@ -292,6 +295,8 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertEqual(run(SCOPE="static_only", UI_RESULT="success"), 0)
         self.assertEqual(run(LANE="model_registration_only", QUICK_RESULT="success"), 0)
         self.assertNotEqual(run(PLAN_RESULT="failure"), 0)
+        self.assertNotEqual(run(DATE_GOLDEN_RESULT="failure"), 0)
+        self.assertNotEqual(run(DATE_GOLDEN_RESULT="skipped"), 0)
         self.assertNotEqual(run(CHAT_RESULT="success"), 0)
         self.assertNotEqual(run(SCOPE="static_only", UI_RESULT="failure"), 0)
 
@@ -422,7 +427,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         # #4318 instead of being repeated per product.
         self.assertIn(
             "needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, "
-            "b62-worker-suite, b14-multimodal-test, b62-registry-contract]",
+            "b62-worker-suite, b14-multimodal-test, b62-registry-contract, b62-date-golden-contract]",
             self.aggregate,
         )
         self.assertIn('case "$MM_RESULT" in', self.aggregate)
@@ -529,6 +534,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         for nightly in (False, True):
             for lane, scope, selected in cases:
                 env = dict(os.environ, LANE=lane, SCOPE=scope, PLAN_RESULT="success",
+                           DATE_GOLDEN_RESULT="success",
                            NIGHTLY=str(nightly).lower(),
                            STATIC_CHANGED="false", CONTRACT_RESULT="skipped",
                            CHAT_SOURCE_CHANGED="false", CHAT_RESULT="skipped",
@@ -542,7 +548,7 @@ class ParallelB62JobsContract(unittest.TestCase):
                                               capture_output=True, text=True, encoding="utf-8", timeout=10)
                         self.assertEqual(proc.returncode == 0, result == expected_full, proc.stderr)
                 # The nightly exception cannot waive an unrelated required lane failure.
-                required_results = ("PLAN_RESULT", *selected)
+                required_results = ("PLAN_RESULT", "DATE_GOLDEN_RESULT", *selected)
                 if scope == "full" and lane == "full":
                     # #5002: the independent B14 failure is not a product gate.
                     required_results = tuple(key for key in required_results if key != "MM_RESULT")
@@ -557,6 +563,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         # #6783: a static change must prove the discovered contract suite ran.
         base_static = dict(
             os.environ, LANE="full", SCOPE="static_only", PLAN_RESULT="success",
+            DATE_GOLDEN_RESULT="success",
             NIGHTLY="false", FULL_RESULT="skipped", UI_RESULT="success",
             MIXED_RESULT="skipped", PARSER_RESULT="skipped", ATTEMPT_RESULT="skipped",
             WORKER_RESULT="skipped", MM_RESULT="skipped", QUICK_RESULT="skipped",
@@ -579,6 +586,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         # any other change set must prove the lane did not run.
         base_chat = dict(
             os.environ, LANE="full", SCOPE="chat_only", PLAN_RESULT="success",
+            DATE_GOLDEN_RESULT="success",
             NIGHTLY="false", FULL_RESULT="skipped", UI_RESULT="skipped",
             MIXED_RESULT="skipped", PARSER_RESULT="skipped", ATTEMPT_RESULT="skipped",
             WORKER_RESULT="success", MM_RESULT="success", QUICK_RESULT="skipped",
