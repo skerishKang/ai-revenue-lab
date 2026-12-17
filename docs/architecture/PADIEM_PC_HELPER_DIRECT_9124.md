@@ -210,7 +210,9 @@
 | 실행할 스크립트를 임시 파일로 쓰지 않음(메모리 로더, #9994) | 도우미: 명령을 임시 `.ps1`로 쓰지 않고 표준 입력으로 넘긴다 | 도우미 PR |
 | PC당 브라우저 단계 하나(콘솔 줄) | 큐: 받은 단계가 콘솔 줄을 놓지 않는다 | 서버 |
 
-### 도우미 쪽 남은 일(다음 PR)
+### 도우미 쪽(구현됨: `helper_browser_step.py`, `helper_direct_jobs.py`)
+
+아래 1~5가 구현이다. 실행기는 고정 로더 한 줄(`-EncodedCommand`, 약 0.8KB)만 명령줄에 싣고 서버 명령은 표준 입력으로 넘긴다. 빌드 명세(`padiem-user-helper.spec`)의 필수 hidden import에 `claw_connect.helper_browser_step`을 더했다. 도우미 EXE가 바뀌므로 배포에는 도우미 버전 올리기가 따로 필요하다(#9979 방식의 출시 후보 PR).
 
 1. 받기 요청에 `X-Padiem-Device-Browser: 1`을 취소 표시와 함께 보낸다. 서버 스위치가 꺼져 있으면 효과가 없다.
 2. `JobsDoor.take`가 `browser_op`이 있는 답을 받아들인다(지금은 필드 집합이 다르면 받기를 거절로 읽는다).
