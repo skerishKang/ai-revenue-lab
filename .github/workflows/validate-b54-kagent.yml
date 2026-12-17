@@ -44,7 +44,9 @@ on:
       # #6265: the reverse-dependency trigger contract lives here so a
       # future partial-list regression fails on the same PR.
       - '.github/tests/test_ci_reverse_dependency_paths.py'
+      - '.github/tests/test_kagent_workflow_split.py'
       - '.github/scripts/kagent_pytest_style_contract_tests.py'
+      - '.github/scripts/kagent_test_partition_proof.py'
   workflow_dispatch:
 
 permissions:
@@ -56,11 +58,12 @@ concurrency:
 
 jobs:
   test:
-    name: KAgent ${{ matrix.os }}
+    name: KAgent ${{ matrix.os }} (${{ matrix.suite }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        suite: [unittest, pytest-style]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -84,6 +87,7 @@ jobs:
       # has already proved and installed the exact approved wheel, so run both
       # focused groups here and fail if the helper group is globally skipped.
       - name: Run focused Core receipt and image-helper tests
+        if: ${{ matrix.suite == 'unittest' }}
         shell: bash
         env:
           PYTHONPATH: packages/padiem-ai-core
@@ -101,6 +105,7 @@ jobs:
           fi
 
       - name: Compile source and tests
+        if: ${{ matrix.suite == 'unittest' }}
         working-directory: apps/korean-ai-code-agent
         shell: bash
         run: |
@@ -108,11 +113,12 @@ jobs:
           python -m compileall -q src tests
 
       # The runner discovers the exact original unittest suite, proves a
-      # disjoint complete partition by test IDs, then runs both groups in two
+      # disjoint complete partition by test IDs, then runs the groups in
       # isolated Python processes on this single Linux/Windows GitHub runner.
       # Each child independently re-discovers and checks the test-ID digest,
       # preserves all failures and skips, and reports the slowest 50 durations.
       - name: Run KAgent contract tests
+        if: ${{ matrix.suite == 'unittest' }}
         working-directory: apps/korean-ai-code-agent
         shell: bash
         env:
@@ -124,6 +130,7 @@ jobs:
       # trigger on that package's whole source tree. This contract is the
       # mechanical proof; the incident it encodes is documented in the test.
       - name: Test the reverse-dependency trigger contract
+        if: ${{ matrix.suite == 'pytest-style' }}
         # -I + direct file run: the repo checkout is not an importable
         # package, and isolated mode keeps the runner environment minimal.
         working-directory: ${{ github.workspace }}
@@ -137,6 +144,7 @@ jobs:
       # suite is deliberately not added here: that would re-run the unittest
       # cases and turn this lane into a second full-suite job.
       - name: Run KAgent pytest-style contract tests
+        if: ${{ matrix.suite == 'pytest-style' }}
         working-directory: apps/korean-ai-code-agent
         shell: bash
         env:
@@ -145,6 +153,39 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check "pytest>=8,<10" "openpyxl>=3.1,<4"
           python "$GITHUB_WORKSPACE/.github/scripts/kagent_pytest_style_contract_tests.py"
+
+  test-partition-proof:
+    name: KAgent test partition proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out reviewed revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install shared Python dependencies
+        uses: ./.github/actions/shared-python-install
+        with:
+          lane: kagent
+
+      # The split only stays safe while the two suites are exact complements:
+      # unittest discovery covers every TestCase exactly once across its
+      # internal groups, and pytest receives exactly the declared functions
+      # unittest cannot collect. This read-only proof fails closed on any
+      # missing, overlapping or duplicated test before either result is read.
+      - name: Prove the split suites cover every test exactly once
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I .github/tests/test_kagent_workflow_split.py
+          python "$GITHUB_WORKSPACE/.github/scripts/kagent_test_partition_proof.py"
 
   file-size-guard:
     name: KAgent file size guard
