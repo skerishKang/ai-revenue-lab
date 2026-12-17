@@ -1,5 +1,6 @@
 package com.padiem.connector.account
 
+import com.padiem.connector.contract.AndroidConnectorContract
 import com.padiem.connector.contract.Json
 import com.padiem.connector.data.DeviceCredentialVault
 import com.padiem.connector.data.LocalStateStore
@@ -9,6 +10,7 @@ import com.padiem.connector.enrollment.ConnectorEnrollmentClient.Outcome
 import com.padiem.connector.enrollment.EnrollmentReceipt
 import com.padiem.connector.enrollment.PairingProof
 import com.padiem.connector.net.DeviceHttpResponse
+import com.padiem.connector.net.DeviceOfflineException
 import com.padiem.connector.net.DeviceProtocolException
 import com.padiem.connector.net.HttpExchange
 import com.padiem.connector.net.JsonClient
@@ -16,12 +18,16 @@ import com.padiem.connector.net.JsonClient
 /**
  * #9758: registers THIS phone for the signed-in owner on the existing connector enrollment
  * contract — consent and challenge on the Android route with the owner's session, then the
- * redeem with the possession proof and no session. Only a verified, secret-free receipt makes
- * the phone "connected"; what is kept of it is opaque references, never a credential.
+ * redeem with the possession proof and no session. The phone is "connected" only after the
+ * redeem's one-time `device_credential_b64` (#10050) was saved in the protected credential vault
+ * AND read back from it byte for byte, and the verified, secret-free receipt was recorded; the
+ * record itself keeps opaque references only, never a credential.
  *
  * [register] with `consentAccepted = false` sends nothing: the challenge client refuses before
- * any request. Disconnect forgets this phone's registration and device credential locally; the
- * server keeps its binding until an owner route for the phone exists.
+ * any request. [disconnect] asks the server, with this owner's session, to revoke the Broker
+ * binding and withdraw the enrollment consent for this device; only a 200 answer lets the app
+ * forget the local record and credential. A 401 keeps them and reports the expired session,
+ * every other failure keeps them and reports a failed disconnect.
  */
 class PhoneRegistration(
     private val login: ChatLoginClient,
@@ -58,8 +64,12 @@ class PhoneRegistration(
         }
         return when (redeemed) {
             is Outcome.Redeemed -> {
-                records.save(redeemed.receipt)
-                FlowResult(ConnectionNotice.CONNECTED)
+                if (!storeCredential(redeemed.deviceCredential)) {
+                    FlowResult(ConnectionNotice.DEVICE_CREDENTIAL_UNSAVED)
+                } else {
+                    records.save(redeemed.receipt)
+                    FlowResult(ConnectionNotice.CONNECTED)
+                }
             }
             is Outcome.Offline -> FlowResult(ConnectionNotice.OFFLINE)
             is Outcome.Refused -> confirmationRefusal(redeemed)
@@ -67,9 +77,51 @@ class PhoneRegistration(
     }
 
     fun disconnect(): FlowResult {
+        val session = login.session() ?: return FlowResult(ConnectionNotice.SESSION_EXPIRED)
+        val device = deviceId()
+        val body = Json.encode(linkedMapOf<String, Any?>("device_id" to device, "confirmed" to true))
+        val reply = try {
+            http.send(
+                "POST",
+                AndroidConnectorContract.ENROLLMENT_DISCONNECT_PATH,
+                session.requestHeaders(),
+                body,
+            )
+        } catch (error: DeviceOfflineException) {
+            return FlowResult(ConnectionNotice.DISCONNECT_FAILED)
+        } catch (error: DeviceProtocolException) {
+            return FlowResult(ConnectionNotice.DISCONNECT_FAILED, REPLY_UNREADABLE)
+        }
+        val payload = Json.parseObject(reply.body)
+        val code = (payload?.get("error") as? Map<*, *>)?.get("code") as? String
+        if (reply.status == 401) {
+            login.forget()
+            return FlowResult(ConnectionNotice.SESSION_EXPIRED, code)
+        }
+        val disconnected = payload?.get("disconnected") as? Map<*, *>
+        if (reply.status != 200 || payload?.get("ok") != true || disconnected?.get("device_id") != device) {
+            val failure = code ?: if (reply.status == 200) REPLY_UNREADABLE else reply.status.toString()
+            return FlowResult(ConnectionNotice.DISCONNECT_FAILED, failure)
+        }
         records.clear()
         credentials.clear()
-        return FlowResult(ConnectionNotice.DISCONNECTED_LOCAL_ONLY)
+        return FlowResult(ConnectionNotice.DISCONNECTED)
+    }
+
+    /**
+     * Saves the phone's credential into the protected vault, then reads it back through the
+     * vault: only a byte-identical readback counts as stored. On any failure the vault is cleared
+     * so a half-installed or stale value is never left behind, and the caller must not connect.
+     */
+    private fun storeCredential(credential: ByteArray): Boolean {
+        if (credential.isEmpty()) return false
+        val saved = credentials.saveAndConfirm(credential)
+        val reopened = if (saved) credentials.read() else null
+        if (reopened == null || !reopened.contentEquals(credential)) {
+            credentials.clear()
+            return false
+        }
+        return true
     }
 
     private fun challengeRefusal(refused: ChallengeOutcome.Refused): FlowResult {
@@ -91,6 +143,11 @@ class PhoneRegistration(
 
     private fun confirmationRefusal(refused: Outcome.Refused): FlowResult {
         val notice = when {
+            refused.code == PAIRING_CHALLENGE_EXPIRED -> ConnectionNotice.CHALLENGE_EXPIRED
+            refused.code == PAIRING_CHALLENGE_ALREADY_REDEEMED ->
+                ConnectionNotice.CONFIRMATION_ALREADY_USED
+            refused.code == INVALID_PAIRING_PROOF -> ConnectionNotice.PAIRING_PROOF_REFUSED
+            refused.code == ENROLLMENT_CONSENT_WITHDRAWN -> ConnectionNotice.CONSENT_WITHDRAWN
             refused.code in ALREADY_REGISTERED_CODES -> ConnectionNotice.ALREADY_REGISTERED
             refused.status == 404 || refused.status == 405 || refused.status == 503 ->
                 ConnectionNotice.CONFIRMATION_UNAVAILABLE
@@ -102,6 +159,10 @@ class PhoneRegistration(
     private companion object {
         const val REPLY_UNREADABLE = "reply_unreadable"
         const val ORIGIN_REJECTED = "origin_rejected"
+        const val PAIRING_CHALLENGE_EXPIRED = "pairing_challenge_expired"
+        const val PAIRING_CHALLENGE_ALREADY_REDEEMED = "pairing_challenge_already_redeemed"
+        const val INVALID_PAIRING_PROOF = "invalid_pairing_proof"
+        const val ENROLLMENT_CONSENT_WITHDRAWN = "enrollment_consent_withdrawn"
         val ALREADY_REGISTERED_CODES = setOf(
             "enrollment_duplicate_device_denied",
             "enrollment_binding_revoked_denied",

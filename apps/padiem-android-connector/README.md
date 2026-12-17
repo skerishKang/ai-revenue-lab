@@ -139,10 +139,17 @@ adb install -r PadiemConnector-0.2.0-test.apk
   기기 자격 증명과 같은 봉인 방식(`KeystoreSealedFile`)이고 키와 파일은 따로입니다. 일회용 받기 비밀값은 메모리에만 둡니다.
   shared preferences에는 기기 핸들과 등록 기록(불투명 참조)만 들어갑니다.
 - 등록: 동의 화면 → `/api/claw/connector/android-enrollment/challenge`(세션 쿠키와 `Origin: https://chat.padiem.net`)
-  → `/api/claw/connector/enrollments/redeem`(세션 없이 소유 증명만) → 검증된 영수증이 오면 `연결됨`.
+  → `/api/claw/connector/enrollments/redeem`(세션 없이 소유 증명만) → 영수증과 함께 온 `device_credential_b64`를
+  AndroidKeyStore로 봉인한 기기 자격 증명 저장소에 `saveAndConfirm`하고 다시 읽어 바이트까지 같은지 확인한
+  뒤에만 등록 기록을 남기고 `연결됨`으로 표시합니다. 저장이나 되읽기가 실패하면 연결된 것으로 표시하지 않습니다.
 - 실패 안내: 로그인 만료(401), 동의 문구 판 다름(403, 서버 안내 그대로), 요청 형식(400), 요청 출처(403),
   서버에 기능 미개통(404/405), 서버 확인 단계 미개통, 서버 사용 불가(503), 네트워크가 각각 다른 문구로 나옵니다.
-- 연결 해제: 앱의 등록 기록과 기기 자격 증명을 지웁니다. 앱에서 서버의 연결을 끊는 경로는 아직 없습니다.
+  서버 확인 거부 코드 `pairing_challenge_expired`, `pairing_challenge_already_redeemed`, `invalid_pairing_proof`,
+  `enrollment_consent_withdrawn`에도 각각 구분되는 안내가 나옵니다.
+- 연결 해제: `/api/claw/connector/android-enrollment/disconnect`에 세션 쿠키와 `Origin: https://chat.padiem.net`,
+  본문 `{device_id, confirmed: true}`를 보내 서버에서 그 기기의 결합·자격 증명과 등록 동의를 끊습니다.
+  서버가 200을 준 때에만 앱의 등록 기록과 기기 자격 증명을 지웁니다. 401이면 세션 만료를 안내하고,
+  그 밖의 실패는 일반 실패를 안내하며 둘 다 로컬 기록과 자격 증명은 그대로 둡니다.
 - 로그아웃: `/api/auth/logout`으로 서버의 그 세션 하나를 끊고, 서버 응답과 관계없이 앱의 세션을 지웁니다.
 
 ## 다음 단계

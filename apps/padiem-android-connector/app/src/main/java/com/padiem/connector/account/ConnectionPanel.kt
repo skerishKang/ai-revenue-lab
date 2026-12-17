@@ -105,7 +105,7 @@ class ConnectionPanel(
         val waiting = pending
         when {
             waiting != null -> openBrowser(waiting.authorizationUrl)
-            record != null -> confirmDisconnect()
+            record != null && signedIn -> confirmDisconnect()
             signedIn -> EnrollmentConsentDialog.show(
                 activity,
                 onAccepted = { register(consentAccepted = true) },
@@ -194,9 +194,15 @@ class ConnectionPanel(
             .setTitle(R.string.connection_disconnect_title)
             .setMessage(R.string.connection_disconnect_body)
             .setPositiveButton(R.string.connection_disconnect_confirm) { _, _ ->
-                background({ registration.disconnect() }) { outcome ->
+                background({ registration.disconnect() to registration.record() }) { (outcome, stored) ->
                     result = outcome
-                    record = null
+                    record = stored
+                    if (outcome.notice == ConnectionNotice.SESSION_EXPIRED ||
+                        outcome.notice == ConnectionNotice.LOGIN_REQUIRED
+                    ) {
+                        signedIn = false
+                        account = null
+                    }
                 }
             }
             .setNegativeButton(R.string.connection_dialog_cancel, null)
@@ -268,7 +274,7 @@ class ConnectionPanel(
         binding.connectionPrimaryButton.setText(
             when {
                 waiting != null -> R.string.connection_reopen_browser
-                stored != null -> R.string.connection_disconnect_button
+                stored != null && signedIn -> R.string.connection_disconnect_button
                 signedIn -> R.string.connection_register_button
                 else -> R.string.connection_login_button
             },
@@ -321,11 +327,17 @@ class ConnectionPanel(
             ConnectionNotice.ALREADY_REGISTERED -> R.string.connection_notice_already_registered
             ConnectionNotice.CONFIRMATION_UNAVAILABLE -> R.string.connection_notice_confirmation_unavailable
             ConnectionNotice.CONFIRMATION_FAILED -> R.string.connection_notice_confirmation_failed
+            ConnectionNotice.CHALLENGE_EXPIRED -> R.string.connection_notice_challenge_expired
+            ConnectionNotice.CONFIRMATION_ALREADY_USED -> R.string.connection_notice_confirmation_already_used
+            ConnectionNotice.PAIRING_PROOF_REFUSED -> R.string.connection_notice_pairing_proof_refused
+            ConnectionNotice.CONSENT_WITHDRAWN -> R.string.connection_notice_consent_withdrawn
+            ConnectionNotice.DEVICE_CREDENTIAL_UNSAVED -> R.string.connection_notice_device_credential_unsaved
             ConnectionNotice.SERVER_UNAVAILABLE -> R.string.connection_notice_server_unavailable
             ConnectionNotice.OFFLINE -> R.string.connection_notice_offline
             ConnectionNotice.REFUSED -> R.string.connection_notice_refused
             ConnectionNotice.CONNECTED -> R.string.connection_notice_connected
-            ConnectionNotice.DISCONNECTED_LOCAL_ONLY -> R.string.connection_notice_disconnected_local_only
+            ConnectionNotice.DISCONNECTED -> R.string.connection_notice_disconnected
+            ConnectionNotice.DISCONNECT_FAILED -> R.string.connection_notice_disconnect_failed
             ConnectionNotice.SIGNED_OUT -> R.string.connection_notice_signed_out
             ConnectionNotice.SIGNED_OUT_LOCAL_ONLY -> R.string.connection_notice_signed_out_local_only
         }

@@ -62,6 +62,14 @@ object AndroidConnectorContract {
     const val ENROLLMENT_CONSENT_REQUIRED = "connector_enrollment_explicit_consent_required"
 
     /**
+     * #9758/#10050: the app-session disconnect route on the Chat origin. The request carries the
+     * owner's `padiem_session` cookie and [CHAT_ORIGIN], and the closed body `{device_id,
+     * confirmed: true}`. On 200 the server has revoked this device's canonical Broker binding and
+     * credential and withdrawn its enrollment consent; only then does the app forget them.
+     */
+    const val ENROLLMENT_DISCONNECT_PATH = "/api/claw/connector/android-enrollment/disconnect"
+
+    /**
      * #9758: the Chat origin this app signs in to and enrolls through, and the existing Android
      * sign-in handoff it uses (`apps/padiem-chat/app/android_auth_routes.py`). The app keeps the
      * one-time claim secret in memory, the owner confirms the app-shown code in the browser that

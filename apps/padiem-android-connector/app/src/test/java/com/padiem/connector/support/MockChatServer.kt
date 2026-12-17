@@ -11,10 +11,10 @@ import com.padiem.connector.net.HttpReply
 
 /**
  * A JVM stand-in for the Chat origin the phone talks to (#9758): the existing Android sign-in
- * handoff (`android_auth_routes.py`), `/api/auth/status`, `/api/auth/logout`, and the two
- * enrollment routes, which it hands to [MockBrokerSurface] after the checks the Chat server makes
- * first — the one-time claim secret on the handoff, the same-origin guard on a cookie-carrying
- * POST, and the owner session on the Android challenge.
+ * handoff (`android_auth_routes.py`), `/api/auth/status`, `/api/auth/logout`, the enrollment
+ * challenge/redeem routes, and the #10050 disconnect route, which it checks the way the Chat server
+ * does first — the one-time claim secret on the handoff, the same-origin guard on a
+ * cookie-carrying POST, and the owner session on the Android challenge and disconnect.
  */
 class MockChatServer(val broker: MockBrokerSurface = MockBrokerSurface()) : HttpExchange {
 
@@ -38,6 +38,7 @@ class MockChatServer(val broker: MockBrokerSurface = MockBrokerSurface()) : Http
 
     var challengeReply: HttpReply? = null
     var redeemReply: HttpReply? = null
+    var disconnectReply: HttpReply? = null
 
     override fun send(method: String, path: String, headers: Map<String, String>, bodyJson: String?): HttpReply {
         requests.add(Recorded(method, path, headers, bodyJson))
@@ -53,6 +54,8 @@ class MockChatServer(val broker: MockBrokerSurface = MockBrokerSurface()) : Http
                 sameOrigin(headers) { challenge(headers, bodyJson.orEmpty()) }
             method == "POST" && path == ConnectorEnrollmentClient.REDEEM_PATH ->
                 sameOrigin(headers) { redeemReply ?: broker.handle(path, "POST", "application/json", bodyJson.orEmpty()).let { HttpReply(it.status, it.body) } }
+            method == "POST" && path == AndroidConnectorContract.ENROLLMENT_DISCONNECT_PATH ->
+                sameOrigin(headers) { disconnect(headers, bodyJson.orEmpty()) }
             else -> HttpReply(404, "Not Found")
         }
     }
@@ -111,6 +114,29 @@ class MockChatServer(val broker: MockBrokerSurface = MockBrokerSurface()) : Http
         challengeReply?.let { return it }
         val reply = broker.handle(AndroidConnectorContract.ENROLLMENT_CHALLENGE_PATH, "POST", "application/json", body)
         return HttpReply(reply.status, reply.body)
+    }
+
+    /** #10050: session, closed body, exact JSON true; then the broker revoke and consent withdrawal. */
+    private fun disconnect(headers: Map<String, String>, body: String): HttpReply {
+        if (sessionRevoked || headers["Cookie"] != sessionCookie()) {
+            return error(401, "canonical_session_required")
+        }
+        disconnectReply?.let { return it }
+        val payload = Json.parseObject(body)
+        if (payload == null || payload.keys != setOf("device_id", "confirmed") || payload["confirmed"] != true) {
+            return error(400, "connector_enrollment_invalid_request")
+        }
+        val device = payload["device_id"] as? String ?: return error(400, "connector_enrollment_invalid_request")
+        if (!broker.disconnect(device)) return error(403, "enrollment_consent_required")
+        return json(
+            200,
+            "ok" to true,
+            "disconnected" to linkedMapOf<String, Any?>(
+                "device_id" to device,
+                "binding_revoked" to true,
+                "consent_withdrawn" to true,
+            ),
+        )
     }
 
     private fun withSecret(headers: Map<String, String>, reply: () -> HttpReply): HttpReply =
