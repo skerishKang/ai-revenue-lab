@@ -1473,6 +1473,13 @@
     ]
    ],
    [
+    "/api/trash",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/api/conversations",
     [
      "GET",
@@ -4363,6 +4370,13 @@
     "/api/outputs/{output_id}/permanent",
     [
      "DELETE"
+    ]
+   ],
+   [
+    "/api/trash",
+    [
+     "GET",
+     "HEAD"
     ]
    ],
    [

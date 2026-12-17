@@ -1158,6 +1158,13 @@
    ]
   ],
   [
+   "/api/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/conversations",
    [
     "GET",
