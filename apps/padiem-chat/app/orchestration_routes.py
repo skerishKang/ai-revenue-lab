@@ -25,13 +25,9 @@ from .b14_client import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .conversation_model_options import (
-    fallback_turn_options, prepare_conversation_turn, turn_dispatch_kwargs,
+    prepare_conversation_turn, turn_dispatch_kwargs,
 )
-from padiem_ai_core.conversation_bounds import conversation_turn_scope
-from .central_model_route_runtime import (
-    chat_request_tier_context,
-    resolve_chat_fallback_model_id,
-)
+from .central_model_route_runtime import chat_request_tier_context
 from .grounding import GroundingError, grounding_fallback_fields
 from .history import HistoryForbidden, HistoryStore
 from .history import PRODUCT_SCOPE_CHAT
@@ -39,7 +35,6 @@ from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .model_policy import (
     ResolvedModelPolicy,
     ModelPolicyError,
-    request_tier_context,
     resolve_model_policy,
     resolve_request_model_policy,
 )
@@ -1233,64 +1228,6 @@ async def _model_first_open_stream(
     )
 
 
-def _is_model_first_retryable(exc: BaseException) -> bool:
-    from .central_model_final_dispatch_guard import FinalDispatchDenied
-
-    if isinstance(exc, (FinalDispatchDenied, ModelPolicyError)):
-        return False
-    if isinstance(exc, ChatRuntimeError):
-        return (
-            exc.status_code == 429
-            or exc.status_code >= 500
-            or exc.code
-            in {
-                "provider_auth_error",
-                "provider_route_error",
-                "provider_server_error",
-                "upstream_execution_failed",
-                "upstream_error",
-            }
-        )
-    return isinstance(exc, Exception)
-
-
-async def _model_first_next_candidate(
-    request: Request,
-    *,
-    raw: dict[str, Any],
-    policy: ResolvedModelPolicy,
-    tools: tuple[Any, ...],
-) -> tuple[str, ResolvedModelPolicy, tuple[Any, ...]] | None:
-    tier_raw = raw.get("tier", "free")
-    if not isinstance(tier_raw, str):
-        return None
-    normalized_tier = tier_raw.strip().lower()
-    fallback_model_id = await resolve_chat_fallback_model_id(
-        request,
-        normalized_tier,
-        failed_model_id=policy.model_id,
-    )
-    if not fallback_model_id:
-        return None
-    fallback_tools = tools
-    if tools:
-        from .chat_pc_drive import chat_pc_route_declares_tools
-
-        if not model_supports_pc_tools(fallback_model_id) or not await chat_pc_route_declares_tools(
-            request, fallback_model_id
-        ):
-            fallback_tools = ()
-    return (
-        normalized_tier,
-        ResolvedModelPolicy(
-            model_id=fallback_model_id,
-            messages=policy.messages,
-            profile=policy.profile,
-        ),
-        fallback_tools,
-    )
-
-
 #: #7841: the provider keyword that makes a clear PC turn call a tool.
 FORCED_REQUIRED = "required"
 
@@ -1457,35 +1394,18 @@ async def _model_first_json(
             await _close_model_first_stream(stream)
 
     try:
-        needs_fallback = False
-        pending_exc: Exception | None = None
-        try:
-            async with chat_request_tier_context(request, raw.get("tier", "free")):
-                await _consume_json_stream(policy, tools)
-        except Exception as first_exc:
-            if parts or tool_call is not None or not _is_model_first_retryable(first_exc):
-                raise
-            needs_fallback = True
-            pending_exc = first_exc
-        else:
-            if tool_call is None and not "".join(parts).strip():
-                needs_fallback = True
-        if needs_fallback:
-            next_candidate = await _model_first_next_candidate(
-                request, raw=raw, policy=policy, tools=tools
+        # The declared product tier order is B14's roster: B14 walks every
+        # candidate before it returns an error. Chat never substitutes another
+        # model after that; one B14 dispatch is the whole attempt.
+        async with chat_request_tier_context(request, raw.get("tier", "free")):
+            await _consume_json_stream(policy, tools)
+        if tool_call is None and not "".join(parts).strip():
+            await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
+            return _error(
+                "model_first_empty",
+                "AI가 표시할 답변을 만들지 못했습니다.",
+                502,
             )
-            if next_candidate is None:
-                if pending_exc is not None:
-                    raise pending_exc
-                await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
-                return _error(
-                    "model_first_empty",
-                    "AI가 표시할 답변을 만들지 못했습니다.",
-                    502,
-                )
-            normalized_tier, policy, tools = next_candidate
-            with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
-                await _consume_json_stream(policy, tools)
     except asyncio.CancelledError as exc:
         await guard.interrupt(exc, "".join(parts))
         raise
@@ -1711,42 +1631,15 @@ async def _model_first_ndjson(
             web_completed = progress.frame("tool_completed", tool_name="web_search")
             if web_completed is not None:
                 yield line(web_completed)
-        needs_fallback = False
-        pending_exc: Exception | None = None
-        try:
-            async with chat_request_tier_context(request, raw.get("tier", "free")):
-                async for chunk in _iter_ndjson_attempt(policy, tools):
-                    yield chunk
-        except Exception as first_exc:
-            if parts or tool_call is not None or not _is_model_first_retryable(first_exc):
-                raise
-            needs_fallback = True
-            pending_exc = first_exc
-        else:
-            if tool_call is None and not "".join(parts).strip():
-                needs_fallback = True
-        if needs_fallback:
-            next_candidate = await _model_first_next_candidate(
-                request, raw=raw, policy=policy, tools=tools
-            )
-            if next_candidate is None:
-                if pending_exc is not None:
-                    raise pending_exc
-                await _guard_fail_code(guard, "empty_upstream_answer", False)
-                yield line({"type": "error", "code": "model_first_empty"})
-                return
-            if thought_emitted:
-                yield line({"type": "thought_reset"})
-            normalized_tier, policy, tools = next_candidate
-            retry_started = progress.frame("retry_started")
-            if retry_started is not None:
-                yield line(retry_started)
-            with request_tier_context(normalized_tier, model_id=policy.model_id), conversation_turn_scope(fallback_turn_options(request)):
-                async for chunk in _iter_ndjson_attempt(policy, tools):
-                    yield chunk
-            retry_completed = progress.frame("retry_completed")
-            if retry_completed is not None:
-                yield line(retry_completed)
+        # B14 owns the declared tier roster and walks it in order before an
+        # error reaches Chat; never retry a second model here.
+        async with chat_request_tier_context(request, raw.get("tier", "free")):
+            async for chunk in _iter_ndjson_attempt(policy, tools):
+                yield chunk
+        if tool_call is None and not "".join(parts).strip():
+            await _guard_fail_code(guard, "empty_upstream_answer", False)
+            yield line({"type": "error", "code": "model_first_empty"})
+            return
 
         if tool_call is not None:
             timing.set_tool_called(1)

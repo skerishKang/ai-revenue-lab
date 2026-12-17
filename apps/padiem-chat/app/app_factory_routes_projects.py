@@ -52,7 +52,9 @@ from .project_routes import (
     projects_collection,
 )
 
-from .saved_output_routes import output_detail, outputs_collection
+from .saved_output_routes import (
+    output_detail, output_permanent_delete, output_restore, outputs_collection,
+)
 
 def register_project_document_routes(routes: list) -> None:
     routes.extend([
@@ -134,4 +136,6 @@ def register_project_document_routes(routes: list) -> None:
         ),
         Route("/api/outputs", outputs_collection, methods=["GET", "POST"]),
         Route("/api/outputs/{output_id}", output_detail, methods=["GET", "PATCH", "DELETE"]),
+        Route("/api/outputs/{output_id}/restore", output_restore, methods=["POST"]),
+        Route("/api/outputs/{output_id}/permanent", output_permanent_delete, methods=["DELETE"]),
     ])

@@ -252,12 +252,15 @@ class SidebarSections9612(unittest.TestCase):
     def test_bottom_tools_inside_profile_bundle_above_profile(self):
         ctx, page, _seen = self.open()
         try:
+            page.evaluate("""() => { const upper=document.querySelector('.sidebar-upper');
+              if (upper) upper.scrollTop = upper.scrollHeight; }""")
+            page.wait_for_timeout(150)
             placement = page.evaluate("""() => {
-              const bottom = document.querySelector('.sidebar-bottom');
+              const tail = document.querySelector('.sidebar-tail');
               const account = document.querySelector('.sidebar-account');
               const ids = ['newsButton', 'feedbackButton', 'helpNavLink'];
               return {
-                inside: ids.map(id => !!bottom.querySelector('#' + id)),
+                inside: ids.map(id => !!tail && !!tail.querySelector('#' + id)),
                 aboveProfile: ids.every(id => {
                   const el = document.getElementById(id);
                   return el && account && el.getBoundingClientRect().bottom <= account.getBoundingClientRect().top + 1;
@@ -372,6 +375,7 @@ class SidebarSections9612(unittest.TestCase):
                 page.wait_for_timeout(300)
                 geo = page.evaluate("""() => {
                   const hist = document.getElementById('historySection');
+                  const tail = document.querySelector('.sidebar-tail');
                   const bottom = document.querySelector('.sidebar-bottom');
                   const trailing = document.querySelector('.sidebar-trailing-space');
                   const upper = document.querySelector('.sidebar-upper');
@@ -379,14 +383,19 @@ class SidebarSections9612(unittest.TestCase):
                     expanded: document.getElementById('historyToggleButton')
                       .getAttribute('aria-expanded'),
                     gap: Math.round(
-                      (bottom.getBoundingClientRect().top
+                      (tail.getBoundingClientRect().top
                        - hist.getBoundingClientRect().bottom) * 10) / 10,
+                    tailToBottom: Math.round(
+                      (bottom.getBoundingClientRect().top
+                       - tail.getBoundingClientRect().bottom) * 10) / 10,
                     upperGrow: getComputedStyle(upper).flexGrow,
                     trailingGrow: getComputedStyle(trailing).flexGrow,
                   };
                 }""")
                 self.assertEqual(geo["expanded"], "false", (width, geo))
+                # 접히면 남는 공간 없이 최근 대화 아래 도구 묶음이 바로 붙는다.
                 self.assertLessEqual(geo["gap"], 24.5, (width, geo))
+                self.assertLessEqual(geo["tailToBottom"], 24.5, (width, geo))
                 self.assertEqual(geo["upperGrow"], "0", (width, geo))
                 self.assertEqual(geo["trailingGrow"], "0", (width, geo))
                 page.locator("#historyToggleButton").click()
@@ -402,7 +411,8 @@ class SidebarSections9612(unittest.TestCase):
                 ctx.close()
 
     def test_first_recent_row_visible_at_900_and_folded_blank_zero(self):
-        # 1440x900 펼침: 최근 대화 첫 항목이 위쪽 묶음 스크롤 없이 보인다.
+        # 1440x900 펼침: 한 줄기 스크롤 통로(.sidebar-upper) 안에서 첫 최근 대화 행이
+        # 화면 밖으로 밀려나지 않고 스크롤로 닿는다(안쪽 칸 자체 스크롤 없음).
         ctx, page, _seen = self.open(1440, 900)
         try:
             geo = page.evaluate("""() => {
@@ -412,15 +422,20 @@ class SidebarSections9612(unittest.TestCase):
               const first = document.querySelector('#historyList > *');
               const sec = document.getElementById('historySection');
               const btn = document.getElementById('historyToggleButton');
+              if (first) first.scrollIntoView({block: 'nearest'});
               return {
                 upper: box(upper), first: first ? box(first) : null,
+                upperOverflow: getComputedStyle(upper).overflowY,
+                listOverflow: getComputedStyle(document.getElementById('historyList')).overflowY,
                 secH: Math.round(sec.getBoundingClientRect().height),
                 btnH: Math.round(btn.getBoundingClientRect().height),
                 trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
               };
             }""")
             self.assertIsNotNone(geo["first"], geo)
-            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"], geo)
+            self.assertEqual(geo["upperOverflow"], "auto", geo)
+            self.assertNotEqual(geo["listOverflow"], "auto", geo)
+            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"] - 0.5, geo)
             self.assertLessEqual(geo["first"]["bottom"], geo["upper"]["bottom"] + 0.5, geo)
             # 접으면 구역 높이가 제목 줄과 같고 빈 여백이 없다.
             page.locator("#historyToggleButton").click()

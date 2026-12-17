@@ -6,8 +6,9 @@ alone changes which provider Chat sends users to. `B62 Padiem Chat CI` used to l
 `apps/padiem-chat/**`, `apps/korean-ai-platform/**` and `packages/padiem-ai-core/**`, so that
 edit ran no Chat test at all.
 
-The workflow lists its own file under `pull_request.paths`, which makes this test
-self-guarding: deleting the trigger is the change that runs the suite which then fails.
+The workflow lists its own file in the Chat PR path list (.github/scripts/b62_chat_pr_paths.py,
+the classifier's filter since the Chat merge gate), which makes this test self-guarding:
+deleting the entry is the change that runs the suite which then fails.
 
 Text parsing only — no YAML dependency is added to the B62 lockfile.
 """
@@ -37,32 +38,27 @@ WORKFLOW = REPO_ROOT / ".github/workflows/b62-padiem-chat-ci.yml"
 CONTRACT_PATH = "packages/padiem-control-plane/padiem_control_plane/product_tier_routes.py"
 
 
+PR_PATHS = REPO_ROOT / ".github/scripts/b62_chat_pr_paths.py"
+
+
 def _pull_request_path_filters(text: str) -> list[str]:
-    """Return the literal entries of on.pull_request.paths, in file order."""
+    """Return the Chat PR path list, in file order.
+
+    Chat merge gate: the workflow runs on every ready PR (no `paths:` filter)
+    and its classifier skips the Chat lanes for a PR outside CHAT_PR_PATHS,
+    so that list is the trigger this test guards. `text` is the workflow.
+    """
     lines = text.splitlines()
     start = next(
         (index for index, line in enumerate(lines) if re.match(r"^  pull_request:\s*$", line)),
         None,
     )
     assert start is not None, "workflow has no pull_request trigger"
-    paths_index = next(
-        (
-            index
-            for index in range(start + 1, len(lines))
-            if re.match(r"^\s{4}paths:\s*$", lines[index])
-        ),
-        None,
-    )
-    assert paths_index is not None, "pull_request trigger has no paths filter"
-    filters: list[str] = []
-    for line in lines[paths_index + 1 :]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        entry = re.match(r"^\s{6}-\s*(.+?)\s*$", line)
-        if entry is None:
-            break
-        filters.append(entry.group(1).strip("'\""))
-    return filters
+    assert "b62_chat_pr_paths.py" in text, "workflow no longer names its PR path list"
+    source = PR_PATHS.read_text(encoding="utf-8")
+    block = source[source.index("CHAT_PR_PATHS = (") :]
+    block = block[: block.index("\n)\n")]
+    return [match.group(1) for match in re.finditer(r'^    "([^"]+)",\s*$', block, re.M)]
 
 
 def test_chat_ci_runs_when_the_shared_tier_declaration_changes() -> None:

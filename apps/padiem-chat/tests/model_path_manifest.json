@@ -13,6 +13,7 @@
     "MOCK": "mock"
   },
   "modules": {
+        "test_b14_omitted_default_model.py": "B14_MANAGED",
     "test_2550_stream_fail_taxonomy.py": "B14_MANAGED",
     "test_3930_b54_live_sse_relay.py": "MOCK",
     "test_3936_b54_p01_conversation_authority_seam.py": "MOCK",
@@ -48,6 +49,7 @@
     "test_9679_feature_usage_daily.py": "B14_MANAGED",
 "test_9615_all_paths_and_continuation.py": "B14_MANAGED",
     "test_admin_model_select_261018.py": "B14_MANAGED",
+    "test_admin_b14_product_tier_passthrough.py": "B14_MANAGED",
     "test_attachments.py": "B14_MANAGED",
     "test_auto_grounding.py": "B14_MANAGED",
     "test_b54_claw_general_hold_quota_and_evidence.py": "MOCK",

@@ -555,7 +555,9 @@ class B62EngineOrchestrationBridge:
                 )
             request["execution_context"]["timeout_seconds"] = min(3600.0, max(1.0, bounded))
         if conversation_options is not None and byok_selection is None:
-            transport_grade = "free" if conversation_options.grade == "admin" else conversation_options.grade
+            # The verified administrator grade keeps ``admin`` on the way to B14;
+            # every other grade travels as its own product grade.
+            transport_grade = conversation_options.grade
             request["agent"]["model_policy"].update(
                 product_tier=transport_grade, conversation_options=conversation_options.to_dict(),
             )

@@ -248,7 +248,7 @@ def _compose_system_instruction(
 
 def _normalize_model_policy(
     agent: AgentProfile,
-) -> tuple[str, float | None, B14RoutingOptions]:
+) -> tuple[str | None, float | None, B14RoutingOptions]:
     policy = agent.model_policy
     unknown = set(policy) - _MODEL_POLICY_FIELDS
     if unknown:
@@ -256,10 +256,21 @@ def _normalize_model_policy(
             "unsupported model_policy fields: " + ", ".join(sorted(unknown))
         )
 
-    # #2101: omitted model must fail closed. There is no implicit default in
-    # any product-facing contract, and no automatic route exists at all.
+    # #2101: omitted model must fail closed unless the caller also declared
+    # the trusted product tier. In that one case B14 resolves the grade's
+    # current primary from its registry and walks that grade's roster; there
+    # is no implicit default and no automatic route otherwise.
     model = policy.get("model")
-    if not isinstance(model, str) or not model.strip():
+    product_tier = policy.get("product_tier")
+    if model is None or (isinstance(model, str) and not model.strip()):
+        if not isinstance(product_tier, str) or product_tier not in (
+            "free", "plus", "pro", "max", "admin"
+        ):
+            raise ValueError(
+                "model_policy.model is required and must be an explicit non-empty model route"
+            )
+        model = None
+    elif not isinstance(model, str):
         raise ValueError(
             "model_policy.model is required and must be an explicit non-empty model route"
         )
@@ -290,10 +301,10 @@ def _normalize_model_policy(
             agent.required_capabilities if agent.required_capabilities else None
         ),
         max_retries=max_retries,
-        product_tier=policy.get("product_tier"),
+        product_tier=product_tier,
         continuation=continuation,
     )
-    return model.strip(), (float(temperature) if temperature is not None else None), routing
+    return (model.strip() if isinstance(model, str) else None), (float(temperature) if temperature is not None else None), routing
 
 
 def _native_model_parameters(agent: AgentProfile) -> Mapping[str, Any]:

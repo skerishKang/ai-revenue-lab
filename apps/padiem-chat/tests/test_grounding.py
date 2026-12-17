@@ -182,7 +182,8 @@ async def test_mock_web_search_plus_b14_produces_grounded_envelope_and_one_syste
     assert "웹 근거 사용 규칙" not in json.dumps(body, ensure_ascii=False)
 
     upstream = seen["body"]
-    assert upstream["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in upstream
+    assert upstream["business14"]["product_tier"] == "free"
     # B5: the retired fallback knob no longer travels on the wire.
     assert "allow_external_fallback" not in upstream["business14"]
     assert "max_attempts" not in upstream["business14"]

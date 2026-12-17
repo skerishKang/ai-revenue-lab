@@ -46,7 +46,8 @@ async def record_used_skill(request, selected, run_id, direct_request):
             "JOIN claw_account_skill_versions v "
             "ON v.skill_id=s.id AND v.user_id=s.user_id "
             "AND v.version=s.current_version "
-            "WHERE s.id=? AND s.user_id=? AND s.enabled=1 AND v.version=? "
+            "WHERE s.id=? AND s.user_id=? AND s.enabled=1 AND s.deleted_at IS NULL "
+            "AND v.version=? "
             "AND NOT EXISTS(SELECT 1 FROM claw_account_skill_usage "
             "WHERE user_id=? AND run_id=?)",
             uid, run_id, int(is_correction), _now_iso(),

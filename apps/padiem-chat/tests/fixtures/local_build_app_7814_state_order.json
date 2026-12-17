@@ -949,24 +949,24 @@
      "PUT"
     ]
    ],
+   [
+    "/internal/email-confirmation/persona-key-status",
     [
-     "/internal/email-confirmation/persona-key-status",
-     [
-      "DELETE",
-      "GET",
-      "HEAD",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-     ]
-    ],
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "PATCH",
+     "POST",
+     "PUT"
+    ]
+   ],
+   [
+    "/internal/account-delete",
     [
-     "/internal/account-delete",
-     [
-      "POST"
-     ]
-    ],
+     "POST"
+    ]
+   ],
    [
     "/api/auth/password/change",
     [
@@ -1033,6 +1033,18 @@
     ]
    ],
    [
+    "/api/claw/meetings/{meeting_ref}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/meetings/{meeting_ref}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/meetings/{meeting_ref}/end",
     [
      "POST"
@@ -1055,6 +1067,12 @@
     [
      "DELETE",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/meeting-actions/{action_ref}/restore",
+    [
+     "POST"
     ]
    ],
    [
@@ -1443,6 +1461,18 @@
     ]
    ],
    [
+    "/api/outputs/{output_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/conversations",
     [
      "GET",
@@ -1468,6 +1498,18 @@
     "/api/conversations/{conversation_id}",
     [
      "PATCH"
+    ]
+   ],
+   [
+    "/api/conversations/{conversation_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/conversations/{conversation_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -1677,6 +1719,16 @@
     ]
    ],
    [
+    "/api/mcp/{alias:path}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "POST"
+    ]
+   ],
+   [
     "/.well-known/oauth-protected-resource",
     [
      "GET",
@@ -1686,6 +1738,14 @@
    ],
    [
     "/.well-known/oauth-protected-resource/api/mcp",
+    [
+     "GET",
+     "HEAD",
+     "OPTIONS"
+    ]
+   ],
+   [
+    "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
     [
      "GET",
      "HEAD",
@@ -2440,6 +2500,18 @@
     ]
    ],
    [
+    "/api/claw/skills/{skill_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/automation/rules",
     [
      "GET",
@@ -2646,6 +2718,30 @@
     "/api/calendar/work-logs/{log_id}/completion",
     [
      "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -3788,24 +3884,24 @@
      "PUT"
     ]
    ],
+   [
+    "/internal/email-confirmation/persona-key-status",
     [
-     "/internal/email-confirmation/persona-key-status",
-     [
-      "DELETE",
-      "GET",
-      "HEAD",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-     ]
-    ],
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "PATCH",
+     "POST",
+     "PUT"
+    ]
+   ],
+   [
+    "/internal/account-delete",
     [
-     "/internal/account-delete",
-     [
-      "POST"
-     ]
-    ],
+     "POST"
+    ]
+   ],
    [
     "/api/auth/password/change",
     [
@@ -3872,6 +3968,18 @@
     ]
    ],
    [
+    "/api/claw/meetings/{meeting_ref}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/meetings/{meeting_ref}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/meetings/{meeting_ref}/end",
     [
      "POST"
@@ -3894,6 +4002,12 @@
     [
      "DELETE",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/meeting-actions/{action_ref}/restore",
+    [
+     "POST"
     ]
    ],
    [
@@ -4282,6 +4396,18 @@
     ]
    ],
    [
+    "/api/outputs/{output_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/conversations",
     [
      "GET",
@@ -4307,6 +4433,18 @@
     "/api/conversations/{conversation_id}",
     [
      "PATCH"
+    ]
+   ],
+   [
+    "/api/conversations/{conversation_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/conversations/{conversation_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -4516,6 +4654,16 @@
     ]
    ],
    [
+    "/api/mcp/{alias:path}",
+    [
+     "DELETE",
+     "GET",
+     "HEAD",
+     "OPTIONS",
+     "POST"
+    ]
+   ],
+   [
     "/.well-known/oauth-protected-resource",
     [
      "GET",
@@ -4525,6 +4673,14 @@
    ],
    [
     "/.well-known/oauth-protected-resource/api/mcp",
+    [
+     "GET",
+     "HEAD",
+     "OPTIONS"
+    ]
+   ],
+   [
+    "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
     [
      "GET",
      "HEAD",
@@ -5279,6 +5435,18 @@
     ]
    ],
    [
+    "/api/claw/skills/{skill_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/skills/{skill_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/automation/rules",
     [
      "GET",
@@ -5485,6 +5653,30 @@
     "/api/calendar/work-logs/{log_id}/completion",
     [
      "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/appointments/{appointment_id}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/calendar/work-logs/{log_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [

@@ -225,8 +225,8 @@ def resolve_manual_route(
 
     route_id = f"platform:{cm.model_id}"
 
-    from .tier_fallback import effective_tier_fallback, effective_tier_primaries
-    tier_primary = effective_tier_primaries().get(product_tier, "")
+    from .tier_fallback import effective_tier_fallback, tier_primary_for_grade
+    tier_primary = tier_primary_for_grade(product_tier)
     owner_tier_pair = bool(tier_primary) and model_id == tier_primary
     fallback_candidates: list[dict[str, str]] = []
     if owner_tier_pair:

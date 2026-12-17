@@ -223,3 +223,36 @@ async def test_routes_refuse_restore_while_purging_and_foreign_trash(store, db, 
     foreign = await claw_memory_routes.claw_memory_delete(
         _request(store, method="DELETE", memory_id=memory_id))
     assert foreign.status_code == 404
+
+async def test_store_without_trash_method_answers_503_and_never_hard_deletes(store, db, monkeypatch):
+    monkeypatch.setattr(claw_memory_routes, "_resolve_memory_workspace",
+                        lambda request, uid: _ws())
+    memory_id = await _memory(store)
+    hard_deleted = []
+
+    class LegacyStore:
+        """A store that still offers the pre-#9911 hard delete and no trash move."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            if name == "delete_approved_memory":
+                async def _record(**kwargs):
+                    hard_deleted.append(kwargs)
+                    return True
+                return _record
+            if name in ("trash_approved_memory", "list_trashed_approved_memories",
+                        "get_trashed_approved_memory", "restore_approved_memory",
+                        "mark_approved_memory_purging", "unmark_approved_memory_purging",
+                        "purge_approved_memory"):
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+    response = await claw_memory_routes.claw_memory_delete(
+        _request(LegacyStore(store), method="DELETE", memory_id=memory_id))
+    assert response.status_code == 503
+    assert _json(response)["error"]["code"] == "memory_trash_unavailable"
+    assert hard_deleted == []
+    assert _scalar(db, "SELECT COUNT(*) FROM claw_approved_memory WHERE id=?", memory_id) == 1
+    assert _scalar(db, "SELECT deleted_at FROM claw_approved_memory WHERE id=?", memory_id) is None
