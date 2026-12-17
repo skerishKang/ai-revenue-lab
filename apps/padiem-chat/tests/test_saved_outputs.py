@@ -505,6 +505,41 @@ def test_saved_outputs_ui_is_additive_and_truthful():
     assert (root / "static/outputs.css").is_file()
 
 
+def test_saved_outputs_are_reachable_from_library_tab_without_sidebar_entry():
+    root = Path(__file__).resolve().parents[1]
+    html = index_html()
+    js = outputs_js()
+    library = (root / "static/library.js").read_text(encoding="utf-8")
+
+    # #4462 menu simplification stays: no sidebar saved-answers entry or section.
+    sidebar = html.split('<aside class="sidebar"', 1)[1].split("</aside>", 1)[0]
+    assert 'id="outputsNavButton"' not in sidebar
+    assert 'id="outputsSection"' not in sidebar
+    assert 'id="outputsList"' not in sidebar
+
+    # The Library has a real '저장한 답변' tab and panel wired to the existing list.
+    library_view = html.split('id="libraryView"', 1)[1].split('id="conversation"', 1)[0]
+    assert 'id="libraryOutputsTab"' in library_view
+    assert 'role="tab"' in library_view.split('id="libraryOutputsTab"', 1)[0].split("<button", 1)[-1]
+    assert 'aria-controls="libraryOutputsPanel"' in library_view
+    assert 'id="libraryOutputsPanel"' in library_view
+    assert 'role="tabpanel"' in library_view.split('id="libraryOutputsPanel"', 1)[0].split("<div", 1)[-1]
+    assert 'id="librarySavedSection"' in library_view
+    assert 'id="librarySavedList"' in library_view
+    assert 'id="librarySavedEmpty"' in library_view
+    assert 'id="savedOutputDialog"' in html
+
+    # outputs.js targets the Library tab DOM and reloads when the tab opens.
+    assert 'getElementById("librarySavedList")' in js
+    assert 'getElementById("librarySavedSection")' in js
+    assert 'getElementById("librarySavedEmpty")' in js
+    assert 'padiem:library-saved-open' in js
+    # library.js selects the tab, shows its panel, and tells outputs.js to load.
+    assert 'getElementById("libraryOutputsTab")' in library
+    assert 'getElementById("libraryOutputsPanel")' in library
+    assert 'padiem:library-saved-open' in library
+
+
 def test_migration_is_plain_text_owner_scoped_storage_only():
     migration = saved_outputs_migration()
     assert "CREATE TABLE IF NOT EXISTS saved_outputs" in migration
