@@ -65,17 +65,6 @@ async def projects_collection(request: Request) -> JSONResponse:
         return _unauthorized()
     store: HistoryStore = request.app.state.history_store
 
-    if request.method == "GET" and request.query_params.get("trashed") == "1":
-        # #9911: the owner's trashed projects, newest first.
-        list_trashed = getattr(store, "list_trashed_projects", None)
-        if not callable(list_trashed):
-            return _unavailable()
-        try:
-            trashed = await list_trashed(uid)
-        except Exception:
-            return _unavailable()
-        return JSONResponse({"projects": [item.public_dict() for item in trashed]})
-
     if request.method == "GET":
         # #5882: the project list is paged, not truncated. A caller that sends no
         # cursor gets exactly what it got before (the first page), so every
@@ -100,9 +89,21 @@ async def projects_collection(request: Request) -> JSONResponse:
         cursor = raw_cursor.strip() if isinstance(raw_cursor, str) else None
         if not cursor:
             cursor = None
-        page_fn = getattr(store, "list_projects_page", None)
+        trashed = request.query_params.get("trashed") == "1"
+        page_fn = getattr(store, "list_trashed_projects_page" if trashed else "list_projects_page", None)
         try:
-            if callable(page_fn):
+            if trashed:
+                # #9911: the owner's trashed projects, newest deletion first. Without
+                # ``limit``/``cursor`` the whole trash list answers as before; with
+                # either, one page and the shared (deleted_at, id) trash cursor.
+                whole = getattr(store, "list_trashed_projects", None)
+                if raw_limit is None and cursor is None and callable(whole):
+                    projects, next_cursor = await whole(uid), None
+                elif (raw_limit is not None or cursor is not None) and callable(page_fn):
+                    projects, next_cursor = await page_fn(uid, limit=limit, cursor=cursor)
+                else:
+                    return _unavailable()
+            elif callable(page_fn):
                 projects, next_cursor = await page_fn(uid, limit=limit, cursor=cursor)
             else:
                 # A store that predates paging still answers the first page.

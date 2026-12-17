@@ -26,6 +26,7 @@ from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
 
 from .model_request_tier import current_model_limits
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
+from .trash_cursor import trash_after_sql, trash_page
 
 BYOK_MASK_VISIBLE_CHARS = 4  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
 MIN_CUSTOM_KEY_CHARS = 16
@@ -710,6 +711,44 @@ class D1CustomProviderCredentialStore:
                 }
             )
         return result
+
+    async def trashed_status_page(
+        self, user_id: str, *, limit: int | None = None, cursor: str | None = None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Trashed keys newest deletion first, one page at a time.
+
+        An owner holds at most one row per provider, so the provider list is the
+        store's own page bound; the cursor is the shared (deleted_at, provider) one.
+        """
+        if not isinstance(user_id, str) or not user_id:
+            return [], None
+        if not await self._has_trash_columns():
+            return [], None
+        everyone = len(CUSTOM_PROVIDERS)
+        size = everyone if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, everyone)
+        after, values = trash_after_sql(cursor, key="provider_id")
+        supports_first4 = await self._has_first4_column()
+        columns = "provider_id,key_last4,deleted_at"
+        if supports_first4:
+            columns += ",key_first4"
+        raw = await self.db.prepare(
+            f"SELECT {columns} FROM chat_custom_provider_credentials "
+            "WHERE user_id=? AND deleted_at IS NOT NULL" + after
+            + " ORDER BY deleted_at DESC, provider_id DESC LIMIT ?"
+        ).bind(user_id, *values, size + 1).all()
+        rows = [row for row in (_row(value) for value in raw or []) if row is not None]
+        page, next_cursor = trash_page(rows, size, lambda row: (row["deleted_at"], row["provider_id"]))
+        result = []
+        for row in page:
+            if row.get("provider_id") not in CUSTOM_PROVIDERS:
+                continue
+            first4 = (row.get("key_first4") or None) if supports_first4 else None
+            result.append({
+                "provider": row["provider_id"], "key_first4": first4,
+                "key_last4": row["key_last4"], "key_masked": mask_custom_key(first4, row["key_last4"]),
+                "deleted_at": row["deleted_at"],
+            })
+        return result, next_cursor
 
     async def delete(self, user_id: str, provider_id: str) -> bool:
         """Move the owner's key to trash (hard-delete only pre-175)."""
