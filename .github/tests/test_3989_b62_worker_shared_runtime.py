@@ -97,7 +97,10 @@ class SharedWorkerSourceProof(unittest.TestCase):
             self.assertIn("trap cleanup EXIT", old)
 
     def test_ci_retains_lock_vendor_prewarm_and_bundle_checks(self):
-        source = WORKFLOW.read_text(encoding="utf-8")
+        # Chat merge gate: the PR path list moved from the trigger into the
+        # classifier's b62_chat_pr_paths.py; both still name these files.
+        source = WORKFLOW.read_text(encoding="utf-8") + (
+            SCRIPTS / "b62_chat_pr_paths.py").read_text(encoding="utf-8")
         self.assertIn("four assertions, one Workerd, fail-closed", source)
         self.assertIn("run: bash ../../.github/scripts/b62_worker_probe_parallel.sh", source)
         self.assertIn('b62_worker_probe_shared_assertions.py', source)

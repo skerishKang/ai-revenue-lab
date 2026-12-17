@@ -27,6 +27,18 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
+# Chat merge gate: B62 Chat CI runs on every PR, but its classifier skips the
+# Chat lanes for a PR outside this list, so the list is its effective filter.
+CLASSIFIER_PR_PATHS = {"b62-padiem-chat-ci.yml": ROOT / ".github" / "scripts" / "b62_chat_pr_paths.py"}
+
+
+def _classifier_pr_paths(name: str) -> list[str] | None:
+    source = CLASSIFIER_PR_PATHS.get(name)
+    if source is None:
+        return None
+    namespace: dict = {}
+    exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), namespace)
+    return [str(p) for p in namespace["CHAT_PR_PATHS"]]
 
 READ_CALL = re.compile(
     r"\b(read_text|read_bytes|readFileSync|readFile|open|spec_from_file_location|"
@@ -165,7 +177,7 @@ def load_workflows() -> list[dict]:
                 suites.add(group)
         result.append({
             "file": path.name,
-            "paths": pull_request_paths(data),
+            "paths": _classifier_pr_paths(path.name) or pull_request_paths(data),
             "suites": suites,
             "commands": commands,
         })
