@@ -462,7 +462,10 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
     // 11.2s worst case on 2026-11-03). The default is the CTO's 60s ceiling; a
     // configured ORCHESTRATION_TIMEOUT_MS still wins.
     const answerRequest = request.method === "POST" && ANSWER_GENERATION_PATHS.has(url.pathname);
-    const mcpRequest = request.method === "POST" && url.pathname === "/api/mcp";
+    // An alias address (/api/mcp/<alias>, one lowercase word) is the same MCP
+    // endpoint and keeps the same MCP budget, not the generic proxy deadline.
+    const mcpRequest = request.method === "POST" &&
+      (url.pathname === "/api/mcp" || /^\/api\/mcp\/[a-z0-9-]{1,32}$/.test(url.pathname));
     const timeoutMs = oauthRequest
       ? numeric(env.API_READ_TIMEOUT_MS, DEFAULT_API_READ_TIMEOUT_MS)
       : answerRequest

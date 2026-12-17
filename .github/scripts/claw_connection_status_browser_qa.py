@@ -22,6 +22,11 @@ def setup(context,dr,pc):
  def disconnect(route):
   state["drive"]="not_connected"
   route.fulfill(status=200,content_type="application/json",body=json.dumps({"ok":True,"state":"off","revoked":True}))
+ # The page also pulls third-party font assets at boot. Their latency decides when the
+ # window "load" fires, and the app paints its own session presentation on that event.
+ # A public CDN must not decide when this QA's owner gesture becomes clickable.
+ for third_party in ("https://fonts.googleapis.com/**","https://fonts.gstatic.com/**","https://cdn.jsdelivr.net/**"):
+  context.route(third_party,lambda r:r.abort())
  context.route("**/api/connectors/status",status)
  context.route("**/api/connectors/google/drive/disconnect",disconnect)
  context.route("**/api/claw/local-access/devices",devices)
@@ -31,8 +36,17 @@ def setup(context,dr,pc):
  return writes
 def check(page,expected):
  page.goto(URL,wait_until="domcontentloaded",timeout=20000)
+ page.wait_for_load_state("load",timeout=20000)
  page.wait_for_timeout(2200)
  page.evaluate("document.getElementById('clawNavButton').click()")
+ # data-account-state is the app's own projection: the boot and load/pageshow
+ # reconciliation writes the session the server verified. Wait for that paint and
+ # only then set the signed-in flag this owner gesture is certified for, so a late
+ # reconciliation cannot overwrite it after the QA set it.
+ page.wait_for_function("""() => {
+    const state=document.querySelector('.sidebar-account')?.dataset.accountState;
+    return typeof state==='string' && state!=='pending';
+   }""",timeout=8000)
  page.evaluate("document.querySelector('.sidebar-account').dataset.accountState='signed_in'")
  page.wait_for_function("""expected => ['pc','drive','github'].every(k =>
     document.querySelector('[data-claw-connection="'+k+'"]')?.dataset.connectionState===expected[k])""",arg=expected,timeout=8000)
@@ -91,7 +105,9 @@ with sync_playwright() as p:
  # missed, and a slow shell transition can no longer eat the click.
  page.wait_for_function("""() => document.querySelector('.app-shell')?.dataset.state==='claw'
     && document.getElementById('clawWorkspace')?.dataset.view==='general'
-    && document.querySelector('.sidebar-account')?.dataset.accountState==='signed_in'""",timeout=8000)
+    && document.querySelector('.sidebar-account')?.dataset.accountState==='signed_in'
+    && document.querySelector('[data-claw-connection="drive"]')?.dataset.connectionState==='off'
+    && !document.querySelector('[data-claw-connection="drive"]')?.dataset.connectionStale""",timeout=8000)
  page.evaluate("""() => {
    window.__driveQuickConnects = 0;
    document.addEventListener("padiem:drive-quick-connect",

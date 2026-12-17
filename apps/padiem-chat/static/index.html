@@ -1016,6 +1016,7 @@
           <button class="library-tab tool-tab" id="libraryFilesTab" type="button" role="tab" aria-selected="true" aria-controls="libraryFilesPanel"></button>
           <button class="library-tab tool-tab" id="libraryImagesTab" type="button" role="tab" aria-selected="false" aria-controls="libraryImagesPanel"></button>
           <button class="library-tab tool-tab" id="librarySkillsTab" type="button" role="tab" aria-selected="false" aria-controls="librarySkillsPanel">내 스킬</button>
+          <button class="library-tab tool-tab" id="libraryOutputsTab" type="button" role="tab" aria-selected="false" aria-controls="libraryOutputsPanel">저장한 답변</button>
         </div>
         <p class="library-note" id="libraryNote" role="status" aria-live="polite" hidden></p>
         <div class="library-panel" id="libraryFilesPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryFilesTab">
@@ -1030,6 +1031,13 @@
             <button type="button" id="accountSkillTrashToggle" class="account-skill-library-action" data-skill-locale="skill-library-trash-toggle" aria-pressed="false">휴지통 보기</button>
             <p id="accountSkillLibraryStatus" class="account-skill-status" role="status" aria-live="polite"></p>
             <div id="accountSkillList" class="account-skill-library-list" role="list"></div>
+          </section>
+        </div>
+        <div class="library-panel" id="libraryOutputsPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryOutputsTab" hidden>
+          <section class="library-list" id="librarySavedSection" aria-labelledby="librarySavedTitle" hidden>
+            <h3 class="library-item-title" id="librarySavedTitle">저장한 답변</h3>
+            <div class="library-file-list" id="librarySavedList" role="list"></div>
+            <p class="history-empty" id="librarySavedEmpty" hidden>저장한 답변이 없습니다.</p>
           </section>
         </div>
         <!-- #9658: 최근 작업 기록 (was the Claw start-screen disclosure) -->
