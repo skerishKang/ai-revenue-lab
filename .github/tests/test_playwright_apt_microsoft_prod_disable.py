@@ -24,6 +24,25 @@ SCRIPT_NAME = SCRIPT.name
 APT_STEP = re.compile(r"install-deps|--with-deps|apt-get update|apt update")
 
 
+def _runs(target: str) -> re.Pattern[str]:
+    # A line runs `target` when it is the command itself or the operand of
+    # bash/sh/source/. -- not when the step only assigns, copies or tests it.
+    return re.compile(
+        r"""(?:^|[;&|(]\s*|(?:^|\s)(?:bash|sh|source|\.)\s+(?:-\S+\s+)*)["']?[^\s"'=;&|]*"""
+        + target
+    )
+
+
+RUNS_SCRIPT = _runs(re.escape(SCRIPT_NAME))
+NAMES_SCRIPT = re.compile(r"""\b(\w+)=["']?[^\s"']*""" + re.escape(SCRIPT_NAME))
+
+
+def script_runs(run: str) -> list[str]:
+    """Lines that execute the shared script, directly or through a variable naming it."""
+    runners = [RUNS_SCRIPT] + [_runs(r"\$\{?" + name + r"\b") for name in NAMES_SCRIPT.findall(run)]
+    return [line.strip() for line in run.splitlines() if any(p.search(line.strip()) for p in runners)]
+
+
 def host_apt_jobs():
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -56,21 +75,37 @@ def test_every_host_apt_job_disables_microsoft_prod_before_first_apt_step():
     jobs = host_apt_jobs()
     assert len(jobs) >= 36, jobs
     for file_name, job_name, steps, first_apt in jobs:
-        called = any(
-            SCRIPT_NAME in str(step.get("run", ""))
-            for step in steps[:first_apt]
-            if isinstance(step, dict)
-        )
-        assert called, (file_name, job_name, "shared disable step missing before first apt step")
-        for step in steps[:first_apt]:
-            if isinstance(step, dict) and SCRIPT_NAME in str(step.get("run", "")):
-                # Workspace-absolute path only: jobs differ in working-directory,
-                # and a relative ../../ prefix resolves wrongly in some of them.
-                assert '$GITHUB_WORKSPACE/.github/scripts/' + SCRIPT_NAME in str(step.get("run", "")), (
-                    file_name, job_name, "shared disable step must use the $GITHUB_WORKSPACE path")
-        for step in steps[:first_apt]:
-            if isinstance(step, dict) and SCRIPT_NAME in str(step.get("run", "")):
+        before = [step for step in steps[:first_apt] if isinstance(step, dict)]
+        # Only lines that execute the script count; a step that merely names it
+        # (the nightly baseline step copies it into an older checkout) does not.
+        runs = [line for step in before for line in script_runs(str(step.get("run", "")))]
+        assert runs, (file_name, job_name, "shared disable step missing before first apt step")
+        for line in runs:
+            # Workspace-absolute path only: jobs differ in working-directory,
+            # and a relative ../../ prefix resolves wrongly in some of them.
+            assert '$GITHUB_WORKSPACE/.github/scripts/' + SCRIPT_NAME in line, (
+                file_name, job_name, line, "shared disable step must use the $GITHUB_WORKSPACE path")
+        for step in before:
+            if SCRIPT_NAME in str(step.get("run", "")):
                 assert "|| true" not in str(step.get("run", "")), (file_name, job_name)
+
+
+@pytest.mark.parametrize(("run", "executes"), [
+    ('bash "$GITHUB_WORKSPACE/.github/scripts/NAME"', True),
+    ("bash ../../.github/scripts/NAME", True),
+    ("sudo bash -e .github/scripts/NAME", True),
+    ("./.github/scripts/NAME", True),
+    ("set -e && . .github/scripts/NAME", True),
+    ('helper=.github/scripts/NAME\nbash "$helper"', True),
+    ('helper=.github/scripts/NAME\n"$GITHUB_WORKSPACE/${helper}"', True),
+    ('helper=.github/scripts/NAME\n'
+     'if [[ ! -f "$GITHUB_WORKSPACE/$helper" ]]; then\n'
+     '  cp "$GITHUB_WORKSPACE/.tools/$helper" "$GITHUB_WORKSPACE/$helper"\nfi', False),
+    ("test -f .github/scripts/NAME || cp a.sh .github/scripts/NAME", False),
+    ("echo .github/scripts/NAME", False),
+])
+def test_script_runs_tells_executing_lines_from_lines_that_only_name_it(run, executes):
+    assert bool(script_runs(run.replace("NAME", SCRIPT_NAME))) is executes
 
 
 def _run_disable_script(root: Path) -> subprocess.CompletedProcess:
