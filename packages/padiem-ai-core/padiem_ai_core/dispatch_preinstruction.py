@@ -91,6 +91,18 @@ CONFIRM_CARD_GUIDE = (
     "```"
 )
 
+CHOICE_CARD_GUIDE = (
+    "선택지 카드 안내: 사용자가 여러 갈래 중 하나를 고를 때(예: 'A·B·C 중 무엇으로 할까요?')는 "
+    "확인 카드와 같은 Card/Column/Text/Row/Button 구조로 선택지 단추를 2개 이상 6개 이하로 만드세요. "
+    "선택지마다 Text 라벨과 Button action.event를 두고, 각 선택지 글자는 한 줄에 40자 이하로 쓰며 "
+    "HTML 태그를 넣지 마세요. "
+    "event.userMessage 에는 누르면 다음 사용자 메시지로 보낼 선택지 글자를 단추 글자와 같게 넣으세요. "
+    "이 카드는 고른 답을 사용자 메시지로 돌려줄 뿐이므로, 삭제·발송·결제 같은 동작을 이 카드로 바로 실행하라고 "
+    "지시하거나 카드가 대신 실행한다고 말하지 마세요. "
+    "확인 카드 예시와 같은 모양에서 actions Row의 단추를 선택지 수만큼 늘리고, "
+    "dataModel에 질문과 선택지 글자를 담으세요."
+)
+
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
     "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이나 일정·할 일 질문이면 "
@@ -169,7 +181,7 @@ MAIL_CARD_GUIDE = (
     '    "dataModel": {}\n'
     "  }\n"
     "}\n"
-    "```\n" + CONFIRM_CARD_GUIDE
+    "```\n" + CHOICE_CARD_GUIDE + CONFIRM_CARD_GUIDE
 )
 
 
@@ -241,6 +253,7 @@ def render_product_identity_instruction(product: str, verified_tier: str | None)
 __all__ = [
     "ANSWER_STYLE_RULES",
     "ASIA_SEOUL",
+    "CHOICE_CARD_GUIDE",
     "CONFIRM_CARD_GUIDE",
     "MAIL_CARD_GUIDE",
     "PREINSTRUCTION_VERSION",
