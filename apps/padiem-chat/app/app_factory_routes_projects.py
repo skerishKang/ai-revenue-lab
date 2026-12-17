@@ -56,6 +56,8 @@ from .saved_output_routes import (
     output_detail, output_permanent_delete, output_restore, outputs_collection,
 )
 
+from .trash_routes import trash_collection
+
 def register_project_document_routes(routes: list) -> None:
     routes.extend([
         Route("/api/projects", projects_collection, methods=["GET", "POST"]),
@@ -138,4 +140,7 @@ def register_project_document_routes(routes: list) -> None:
         Route("/api/outputs/{output_id}", output_detail, methods=["GET", "PATCH", "DELETE"]),
         Route("/api/outputs/{output_id}/restore", output_restore, methods=["POST"]),
         Route("/api/outputs/{output_id}/permanent", output_permanent_delete, methods=["DELETE"]),
+        # One owner-scoped list over every 30-day trash kind. Restore and
+        # permanent delete stay on each kind's existing route.
+        Route("/api/trash", trash_collection, methods=["GET"]),
     ])

@@ -1474,6 +1474,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "trash_collection"
+ },
+ {
+  "type": "Route",
   "path": "/api/conversations",
   "methods": [
    "GET",
