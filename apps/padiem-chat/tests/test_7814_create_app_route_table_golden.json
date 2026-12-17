@@ -1458,6 +1458,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/outputs/{output_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "output_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/outputs/{output_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "output_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/conversations",
   "methods": [
    "GET",

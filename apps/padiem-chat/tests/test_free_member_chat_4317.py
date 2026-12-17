@@ -80,8 +80,8 @@ def test_free_selection_stays_independent_of_the_google_paid_primary() -> None:
     assert free.model_id != paid_primary_model_id()
 
 @pytest.mark.asyncio
-async def test_signed_in_free_dispatches_exact_model_through_existing_b14_client() -> None:
-    """No real provider or secrets. Proves the full Free API -> exact-model seam."""
+async def test_signed_in_free_dispatches_omitted_model_with_free_tier_through_existing_b14_client() -> None:
+    """No real provider or secrets. Proves the Free API -> B14 tier-order seam."""
     store = MemoryHistoryStore()
     profile = await add_test_user(store)
     settings = Settings.from_values(
@@ -105,7 +105,7 @@ async def test_signed_in_free_dispatches_exact_model_through_existing_b14_client
                 "business14": {
                     "request_id": "b14req_free_test",
                     "route_mode": "manual",
-                    "selected_model": body["model"],
+                    "selected_model": body.get("model", FREE_B14_MODEL_ID),
                     "selected_provider": "Google AI Studio",
                 },
             },
@@ -135,4 +135,5 @@ async def test_signed_in_free_dispatches_exact_model_through_existing_b14_client
     assert response.status_code == 200, response.text
     assert response.json()["answer"] == "Hello from Free"
     assert len(captured) == 1  # one dispatch only, no retries or fallback
-    assert captured[0]["model"] == FREE_B14_MODEL_ID
+    assert "model" not in captured[0]
+    assert captured[0]["business14"]["product_tier"] == "free"

@@ -295,7 +295,9 @@ async def test_current_question_streams_after_search_and_done_exposes_safe_evide
     assert "provider" not in done["evidence"][0]
     assert provider.search_calls == [(CURRENT[0]["content"], 5)]
     assert len(seen) == 1
-    assert seen[0]["model"] == DEFAULT_B14_MODEL_ID
+    # A default turn omits the model so B14 follows the free grade order.
+    assert "model" not in seen[0]
+    assert seen[0]["business14"]["product_tier"] == "free"
     # B5: the retired fallback knob no longer travels on the wire.
     assert "allow_external_fallback" not in seen[0]["business14"]
     assert "max_attempts" not in seen[0]["business14"]

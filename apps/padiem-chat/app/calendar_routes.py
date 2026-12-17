@@ -586,15 +586,12 @@ async def calendar_appointment_manage(request: Request) -> JSONResponse:
             return _error(404, "appointment_not_found", "Appointment not found")
         if request.method == "DELETE":
             trash_fn = getattr(store, "trash_appointment", None)
-            if callable(trash_fn):
-                await trash_fn(workspace_id, uid, appointment_id)
-                return JSONResponse(
-                    {"ok": True, "deleted": True, "appointment_id": appointment_id, "trashed": True},
-                    headers=_NO_STORE_HEADERS,
-                )
-            await store.delete_appointment(workspace_id, uid, appointment_id)
+            if not callable(trash_fn):
+                # #9911: a store without the trash move answers 503; never fall back to a hard delete.
+                return _error(503, "calendar_trash_unavailable", "휴지통을 사용할 수 없습니다.")
+            await trash_fn(workspace_id, uid, appointment_id)
             return JSONResponse(
-                {"ok": True, "deleted": True, "appointment_id": appointment_id},
+                {"ok": True, "deleted": True, "appointment_id": appointment_id, "trashed": True},
                 headers=_NO_STORE_HEADERS,
             )
         body = await _read_json_body(request)
@@ -639,15 +636,12 @@ async def calendar_work_log_manage(request: Request) -> JSONResponse:
             return _error(404, "work_log_not_found", "Work log not found")
         if request.method == "DELETE":
             trash_fn = getattr(store, "trash_work_log", None)
-            if callable(trash_fn):
-                await trash_fn(workspace_id, uid, log_id)
-                return JSONResponse(
-                    {"ok": True, "deleted": True, "log_id": log_id, "trashed": True},
-                    headers=_NO_STORE_HEADERS,
-                )
-            await store.delete_work_log(workspace_id, uid, log_id)
+            if not callable(trash_fn):
+                # #9911: a store without the trash move answers 503; never fall back to a hard delete.
+                return _error(503, "calendar_trash_unavailable", "휴지통을 사용할 수 없습니다.")
+            await trash_fn(workspace_id, uid, log_id)
             return JSONResponse(
-                {"ok": True, "deleted": True, "log_id": log_id},
+                {"ok": True, "deleted": True, "log_id": log_id, "trashed": True},
                 headers=_NO_STORE_HEADERS,
             )
         body = await _read_json_body(request)

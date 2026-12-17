@@ -481,9 +481,10 @@ def test_fallback_keeps_the_conversation_and_the_model_grade() -> None:
     assert user_id == OWNER
     assert user_text == BARE_FRESHNESS
     assert answer
-    # One model call, with the request-scoped grade still bound.
+    # One model call: the default turn omits the model and sends the grade.
     assert len(seen) == 1
-    assert seen[0]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[0]
+    assert seen[0]["business14"]["product_tier"] == "free"
 
 
 @pytest.mark.parametrize("status,code", [(403, "web_grounding_auth_error"), (502, "web_grounding_unavailable"), (404, "web_grounding_no_evidence")])
@@ -529,7 +530,8 @@ def test_web_failure_keeps_the_same_model_turn_with_notice(status, code, explici
     assert "private-provider-response" not in response.text
     assert len(provider.search_calls) == 1
     assert len(seen) == 1
-    assert seen[0]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[0]
+    assert seen[0]["business14"]["product_tier"] == "free"
 
 
 def test_model_auth_error_after_successful_search_is_not_a_web_error():

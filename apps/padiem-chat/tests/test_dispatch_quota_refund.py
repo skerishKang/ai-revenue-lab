@@ -95,7 +95,8 @@ class FakeServiceTransport:
     async def post_json(self, url, payload):
         self.calls += 1
         assert url.endswith("/api/pilot/v1/chat/completions")
-        assert payload["model"] == DEFAULT_B14_MODEL_ID
+        assert "model" not in payload
+        assert payload["business14"]["product_tier"] == "free"
         assert payload["business14"]["required_capabilities"] == ["chat"]
         # B5: the retired fallback knob no longer travels on the wire.
         assert "allow_external_fallback" not in payload["business14"]

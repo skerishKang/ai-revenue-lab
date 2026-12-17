@@ -1304,6 +1304,61 @@ def validate_ask_model_answer(raw: Any, request: dict[str, Any]) -> dict[str, An
             "next_action": action}
 
 
+def partial_ask_text(raw: Any) -> str:
+    """Salvage the bounded answer text from a model JSON stream cut early."""
+    if not isinstance(raw, str):
+        return ""
+    candidate = extract_first_json_object(raw)
+    if candidate is not None:
+        try:
+            parsed = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("text"), str):
+            return parsed["text"].strip()[:LOVETREE_ANSWER_MAX_CHARS]
+    match = re.search(r'"text"\s*:\s*"', raw)
+    if match is not None:
+        start = match.end()
+        out: list[str] = []
+        index = start
+        length = len(raw)
+        while index < length:
+            char = raw[index]
+            if char == '"':
+                break
+            if char == "\\":
+                if index + 1 >= length:
+                    break
+                nxt = raw[index + 1]
+                if nxt == "u":
+                    hex_match = re.match(r"\\u([0-9a-fA-F]{4})", raw[index:])
+                    if hex_match is None:
+                        break
+                    out.append(hex_match.group(0))
+                    index += len(hex_match.group(0))
+                    continue
+                out.append("\\" + nxt)
+                index += 2
+                continue
+            if ord(char) < 0x20:
+                break
+            out.append(char)
+            index += 1
+        fragment = "".join(out)
+        try:
+            decoded = json.loads('"' + fragment + '"')
+        except (json.JSONDecodeError, TypeError):
+            decoded = (fragment.replace('\\"', '"').replace("\\\\", "\\")
+                       .replace("\\n", "\n"))
+        if isinstance(decoded, str) and decoded.strip():
+            return decoded.strip()[:LOVETREE_ANSWER_MAX_CHARS]
+        return ""
+    plain = raw.strip()
+    if plain and not plain.startswith("{"):
+        return plain[:LOVETREE_ANSWER_MAX_CHARS]
+    return ""
+
+
 _ASK_SCHEMA_VALUE_KEYS = frozenset({
     "type", "properties", "required", "additionalProperties", "minimum", "maximum",
     "minLength", "maxLength", "pattern", "enum", "items", "minItems", "maxItems",
@@ -2060,7 +2115,9 @@ class RankedAssistantText(str):
     """A JSON string carrying request-local rank evidence to the model facade."""
 
     def __new__(cls, value: str, *, rank: int, attempts: list[dict[str, Any]],
-                tool_calls: Any = (), tools_supported: bool | None = None):
+                tool_calls: Any = (), tools_supported: bool | None = None,
+                partial: bool = False, end_reason: str | None = None,
+                timeout_kind: str | None = None):
         instance = super().__new__(cls, value)
         instance.rank = rank
         instance.attempts = [dict(row) for row in attempts]
@@ -2068,6 +2125,9 @@ class RankedAssistantText(str):
             dict(call) for call in tool_calls if isinstance(call, dict)
         ] if isinstance(tool_calls, list) else []
         instance.tools_supported = tools_supported
+        instance.partial = bool(partial)
+        instance.end_reason = end_reason
+        instance.timeout_kind = timeout_kind
         return instance
 
 
@@ -2176,6 +2236,21 @@ class LovetreeAssistantModel:
             elif rank_source is not None:
                 self.last_rank = getattr(rank_source, "last_rank", None)
                 self.last_attempts = list(getattr(rank_source, "last_attempts", []))
+        if mode == "ask" and getattr(text, "partial", False):
+            answer = {
+                "text": partial_ask_text(text),
+                "status": "partial",
+                "proposals": {},
+                "next_action": None,
+                "_end_reason": getattr(text, "end_reason", None),
+                "_timeout_kind": getattr(text, "timeout_kind", None),
+            }
+            if request.get("tools"):
+                answer["tool_call"] = None
+                answer["tools_supported"] = getattr(text, "tools_supported", None) is True
+            answer["_rank"] = self.last_rank
+            answer["_attempts"] = [dict(row) for row in self.last_attempts]
+            return answer
         if mode == "ask" and request.get("tools") and not str(text).strip():
             call_only = select_ask_tool_call(
                 getattr(text, "tool_calls", None), request["tools"])
@@ -2326,6 +2401,10 @@ class LovetreeAssistantService:
                 }
                 if mode == "ask":
                     result["next_action"] = answer.get("next_action")
+                    if answer.get("_end_reason"):
+                        result["end_reason"] = answer["_end_reason"]
+                    if answer.get("_timeout_kind"):
+                        result["timeout_kind"] = answer["_timeout_kind"]
                     if "tools" in request:
                         result["tool_call"] = answer.get("tool_call")
                         result["tools_supported"] = answer.get("tools_supported") is True

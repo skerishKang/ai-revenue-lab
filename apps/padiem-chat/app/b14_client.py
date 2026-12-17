@@ -479,10 +479,24 @@ def _owner_product_tier(profile: str) -> str:
     return {"free": "free", "low": "plus", "medium": "pro", "high": "max"}[profile]
 
 
+def _request_product_tier(profile: str) -> str:
+    """The product tier one dispatch carries: the verified administrator grade keeps ``admin``.
+
+    The administrator grade is decided on the server (the turn wire grade and
+    the bound request tier, never browser input). It travels to B14 as
+    ``admin`` so the registry's administrator roster and limits apply; every
+    other grade keeps the existing transport profile mapping.
+    """
+    turn = current_turn_options()
+    if (turn is not None and turn.grade == "admin") or current_request_tier_id() == "admin":
+        return "admin"
+    return _owner_product_tier(profile)
+
+
 def _agent_profile(
     *,
     skill: TaskMode,
-    model: str,
+    model: str | None,
     required_capabilities: tuple[str, ...],
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
     max_retries: int | None = None,
@@ -502,12 +516,14 @@ def _agent_profile(
         product_identity = _chat_product_identity_instruction()
     turn_options = current_turn_options()
     if turn_options is not None and product_tier is None:
-        product_tier = "free" if turn_options.grade == "admin" else turn_options.grade
+        product_tier = turn_options.grade
     skill_instruction = skill.system_instruction
     if product_identity is not None and skill_instruction:
         system_instruction = f"{product_identity} {skill_instruction}"
     else:
         system_instruction = product_identity or skill_instruction
+    if not model and product_tier is None:
+        raise ValueError("model or product_tier is required")
 
     return AgentProfile(
         id=f"b62-{skill.id}",
@@ -519,7 +535,9 @@ def _agent_profile(
         max_tokens=skill.max_tokens,
         required_capabilities=required_capabilities,
         model_policy={
-            "model": model,
+            # An omitted model means "follow the declared product tier's
+            # registry order"; B14 resolves the current grade primary itself.
+            **({"model": model} if model else {}),
             **({"conversation_options": turn_options.to_dict()} if turn_options is not None else {}),
             # Keep unchosen sampling absent: B14 honours provider native defaults.
             # B14 offers no external fallback knob at all now: a manual route
@@ -547,7 +565,7 @@ def _execution_request(
     messages: list[dict[str, str]],
     *,
     skill: TaskMode,
-    model: str,
+    model: str | None,
     required_capabilities: tuple[str, ...],
     additional_system_context: str | None,
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
@@ -946,11 +964,11 @@ class B14Client:
         # excluded from execution candidates) is no longer named here: no
         # current Chat or Claw policy selects such a model, and a hardcoded
         # identity for one would silently change the streaming shape.
-        tier = _owner_product_tier(policy.profile)
+        tier = _request_product_tier(policy.profile)
         request = _execution_request(
             policy.messages,
             skill=resolved_skill,
-            model=policy.model_id,
+            model=policy.model_id if getattr(policy, "model_selected", True) else None,
             required_capabilities=("chat",),
             additional_system_context=bounded_context,
             product_tier=tier,
@@ -976,7 +994,7 @@ class B14Client:
         messages: list[dict[str, str]],
         *,
         skill: TaskMode,
-        model: str,
+        model: str | None,
         additional_system_context: str | None,
         max_retries: int | None = None,
         before_dispatch: Callable[[], Awaitable[None]] | None = None,
@@ -1352,8 +1370,8 @@ class B14Client:
         return await self._complete_text(
             policy.messages,
             skill=resolved_skill,
-            model=policy.model_id,
+            model=policy.model_id if getattr(policy, "model_selected", True) else None,
             additional_system_context=bounded_context,
-            product_tier=_owner_product_tier(policy.profile),
+            product_tier=_request_product_tier(policy.profile),
             product=product,
         )
