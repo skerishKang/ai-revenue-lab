@@ -21,7 +21,7 @@ from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kagent import local_agent_meshcentral_command_port as port
 from kagent import local_agent_meshcentral_staged_command as staged
-from tests._powershell_console import acquire_console_worker, release_console_worker
+from _powershell_console import acquire_console_worker, release_console_worker
 from kagent.local_agent_meshcentral_dispatch_job import job_name
 from kagent.local_agent_oracle_mesh_executor import OracleMeshExecutor
 

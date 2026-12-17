@@ -15,7 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kagent import local_agent_meshcentral_command_port as port
 from kagent import local_agent_meshcentral_private_stage as private_stage
-from tests._powershell_console import run_console
+from _powershell_console import run_console
 
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell and NTFS ACLs")
 DID = "dsp_" + "ab12" * 6
