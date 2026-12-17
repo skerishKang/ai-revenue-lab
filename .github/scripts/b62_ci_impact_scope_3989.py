@@ -65,7 +65,9 @@ UI_MIXED_MAX_FILES = 25
 # real UI-contract scanner reached 401 valid modules with #7865's new test.
 # Raised 520 -> 640 when main reached the old cap exactly (#8742/#8749).
 # Raised 640 -> 800 when main reached 90% (577 modules, 11-28)
-UI_CONTRACT_MAX_MODULES = 800
+# Raised 800 -> 900 when main reached 720/800 (90%) and #9758's phone device-list
+# test (executes static/claw-local-handoff.js) brought it to 721 (12-18).
+UI_CONTRACT_MAX_MODULES = 900
 _UI_MIXED_STATIC = re.compile(
     r"apps/padiem-chat/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:css|html|js)"
 )

@@ -73,6 +73,13 @@ _SAFE_CLIENT_VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+\-]{0,31}$")
 _NOTICE_WORTHY_COMPATIBILITY = frozenset({"update_available", "update_required"})
 
 
+def _is_phone_platform(value: Any) -> bool:
+    """True for an Android phone row; PC rows keep their existing platform."""
+    return isinstance(value, str) and value.strip().lower() in {
+        "android", "phone", "휴대폰",
+    }
+
+
 def _client_version(value: Any) -> str | None:
     """One bounded, shape-checked client version, or ``None`` (drop, not fail)."""
 
@@ -411,6 +418,10 @@ async def _read_device_directory(
     # separately proves liveness. Neither a grant alone nor a browser flag
     # can claim ONLINE. Never mint an alias for a raw node reference.
     mesh_ids = {execution.device_id} if execution.ready else set()
+    phone_node_refs = ({
+        link.get("mesh_node_id") for link in linked
+        if isinstance(link, Mapping) and link.get("device_kind") == "phone"
+    } if isinstance(linked, list) else set())
     mesh_source = getattr(request.app.state, "oracle_mesh_return_source", None)
     enumerate_devices = getattr(mesh_source, "command_device_ids", None)
     if connector.ready and callable(enumerate_devices):
@@ -430,7 +441,7 @@ async def _read_device_directory(
             if target.ready:
                 mesh_ids.add(target.device_id)
     for mesh_id in sorted(mesh_ids):
-        if not is_pc_device_id(mesh_id) or paused is True:
+        if not is_pc_device_id(mesh_id) or paused is True or mesh_id in phone_node_refs:
             continue
         mesh_row = next((row for row in safe if row["deviceId"] == mesh_id), None)
         # Requirement 6: Broker registration is not a Mesh prerequisite.
@@ -453,7 +464,7 @@ async def _read_device_directory(
                 "revoked": False, "expired": False,
                 "executable": True, "selectable": True,
             })
-        elif mesh_row is not None:
+        elif mesh_row is not None and not _is_phone_platform(mesh_row.get("platform")):
             mesh_row["executable"] = True
             if online and not mesh_row["revoked"] and not mesh_row["expired"]:
                 mesh_row.update(state="CONNECTED", usable=True)
@@ -491,13 +502,14 @@ async def _read_device_directory(
                 online = mesh_presence_connected(
                     receipt, device_id=node_ref, now=datetime.now(timezone.utc),
                 )
+                phone_link = link.get("device_kind") == "phone"
                 safe.append({
                     "deviceId": node_ref,
                     "deviceName": label if isinstance(label, str) and label else None,
-                    "platform": None,
+                    "platform": "android" if phone_link else None,
                     "state": "CONNECTED" if online else "ACTION_REQUIRED",
                     "usable": online, "revoked": False, "expired": False,
-                    "executable": True, "selectable": True,
+                    "executable": not phone_link, "selectable": not phone_link,
                 })
     if broker_reason and not safe:
         return _response({
@@ -541,6 +553,7 @@ async def _read_device_directory(
         pending = [
             device for device in safe
             if not device["revoked"] and not device["expired"]
+            and not _is_phone_platform(device.get("platform"))
         ]
 
         async def _drives(device_id: str) -> Any:
@@ -742,6 +755,9 @@ async def claw_pc_select(request: Request) -> JSONResponse:
     )
     if selected_row is None:
         return _error(403, "pc_selection_not_owned")
+    if _is_phone_platform(selected_row.get("platform")):
+        # A phone is a device row, never a PC work target for command/browser/profile lanes.
+        return _error(409, "pc_selection_not_online")
     if (
         selected_row.get("revoked") is True
         or selected_row.get("selectable", selected_row.get("usable")) is not True

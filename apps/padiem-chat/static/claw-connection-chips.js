@@ -108,8 +108,12 @@ async function refresh({force=false}={}){
     set("pc","off");
     pcTruth("unregistered",vocabStatus("disconnected","C5F0-ACB0-D558-C138-C694"),vocabStatus("disconnected","Connect your computer"));
    }else{
-    const records=d.devices.map(x=>x?.projection&&typeof x.projection==="object"?x.projection:x);
-    if(records.some(x=>x?.state==="CONNECTED"&&x.usable===true&&x.revoked!==true&&x.expired!==true)){
+    const isPhone=x=>{const p=typeof x?.platform==="string"?x.platform.trim().toLowerCase():"";return p==="android"||p==="phone"||p==="휴대폰";};
+    const records=d.devices.map(x=>x?.projection&&typeof x.projection==="object"?x.projection:x).filter(x=>!isPhone(x));
+    if(!records.length){
+     set("pc","off");
+     pcTruth("unregistered",vocabStatus("disconnected","C5F0-ACB0-D558-C138-C694"),vocabStatus("disconnected","Connect your computer"));
+    }else if(records.some(x=>x?.state==="CONNECTED"&&x.usable===true&&x.revoked!==true&&x.expired!==true)){
      set("pc","on");
      pcTruth("online",vocabStatus("connected","C5F0-ACB0-B418-C5C8-C2B5-B2C8-B2E4"),vocabStatus("connected","Connected"));
     }else if(records.every(x=>x&&["PAIRING","OFFLINE","REVOKED","ACTION_REQUIRED"].includes(x.state))){

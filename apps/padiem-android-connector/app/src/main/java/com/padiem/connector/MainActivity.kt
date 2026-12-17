@@ -12,6 +12,7 @@ import android.provider.DocumentsContract
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Toast
+import com.padiem.connector.account.ConnectionPanel
 import com.padiem.connector.core.FileRules
 import com.padiem.connector.core.TextContent
 import com.padiem.connector.core.TextContentLoader
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: SafRepository
     private lateinit var store: FolderSelectionStore
+    private lateinit var connection: ConnectionPanel
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -50,10 +52,13 @@ class MainActivity : Activity() {
         bindActions()
         renderEmptyState()
         restoreSavedFolder()
+        connection = ConnectionPanel(this, binding, mainHandler)
+        connection.start()
     }
 
     override fun onResume() {
         super.onResume()
+        connection.onResume()
         val saved = currentFolder ?: return
         val uri = parseUri(saved.uri) ?: return
         if (!repository.hasPersistedReadPermission(uri)) {
@@ -61,7 +66,13 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        connection.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        connection.onDestroy()
         folderLoadGeneration++
         previewLoadGeneration++
         mainHandler.removeCallbacksAndMessages(null)

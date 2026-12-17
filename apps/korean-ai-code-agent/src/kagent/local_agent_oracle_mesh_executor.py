@@ -3133,14 +3133,23 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     about its helper and drives. Unset, it asks
                                     nothing on its own and fetches a drive list
                                     only for a PC the queue lists as requested
-      PADIEM_MESH_TRUSTED_ACCOUNTS  optional; SIDs only, comma separated, of the
-                                    same person's other local accounts on a PC,
-                                    which the private staging checks then do not
-                                    count as another account (#10020). Only
+      PADIEM_MESH_TRUSTED_ACCOUNTS  optional; comma separated <node_ref>=<SID>
+                                    entries, each naming the same person's other
+                                    local account on that one PC, which the
+                                    private staging checks then do not count as
+                                    another account (#10020). node_ref is the
+                                    node id this executor sends the PC's commands
+                                    to (--id); an entry counts on that PC only.
+                                    A bare SID (first format) counts on every PC
+                                    and is reported once by position. Only
                                     S-1-5-21-<a>-<b>-<c>-<RID> with RID 1000 or
                                     above is read; names, group and built-in SIDs
-                                    are ignored. Unset or empty keeps today's
-                                    refusal unchanged
+                                    and node ids outside the PC identity grammar
+                                    (#5172, bare or node/<domain>/<id>) are
+                                    ignored. A job the PC helper takes on the
+                                    direct path (#9124) never reaches these
+                                    checks. Unset or empty keeps today's refusal
+                                    unchanged
     Secrets are read from files at call time; they never appear on argv.
     """
     import os

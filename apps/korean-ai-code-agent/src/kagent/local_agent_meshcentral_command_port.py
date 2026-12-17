@@ -916,8 +916,12 @@ def _file_dispatch_console_script(
     envelope_tag: str | None = None,
     pid_token: str | None = None,
     *, browser_job_required: bool = False,
+    node_ref: str | None = None,
 ) -> str:
     """The console lines that stage ``inner`` in a private file and run it with ``-File``.
+
+    ``node_ref`` is the PC these lines are sent to; only its trusted accounts (#10020)
+    join the private-scope policy.
 
     The script lives under the executing account's LocalApplicationData in a
     fresh protected-DACL scope, is created exclusively, is read back and
@@ -945,6 +949,7 @@ def _file_dispatch_console_script(
     marker = _pid_file_literal(checked)
     scope = private_stage.private_scope(
         checked, directory_prefix=private_stage.DISPATCH_SCOPE_PREFIX, seal_prefix="owner-",
+        node_ref=node_ref,
     )
     ps1 = (
         "$d+'" + "\\" + PC_CANCEL_PID_FILE_PREFIX + checked
@@ -1262,7 +1267,7 @@ class MeshCentralCliCommandPort:
             wrapped = _file_dispatch_console_script(
                 body, checked_dispatch, self._host_tag,
                 chunk_size=(console_chunk_chars or CONSOLE_CHUNK_CHARS),
-                envelope_tag=envelope_tag, pid_token=pid_token,
+                envelope_tag=envelope_tag, pid_token=pid_token, node_ref=node_ref,
             )
         else:
             wrapped = _wrap(
