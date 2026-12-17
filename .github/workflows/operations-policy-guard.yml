@@ -37,12 +37,12 @@ concurrency:
 
 jobs:
   policy-consistency:
-    # COM2 is primary for same-repository PRs; keep hosted for fork PRs and manual recovery.
+    # Hosted for every event: the self-hosted runner pool is retired.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository
     name: Operating policy consistency
-    # Keep untrusted pull_request runs on GitHub-hosted isolation.
-    # Trusted owner-triggered main dispatch executes on COM2.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'skerishKang' && fromJSON('["self-hosted","linux","x64","padiem-com2-ci"]') || 'ubuntu-latest' }}
+    # pull_request runs stay on GitHub-hosted isolation, and so does the main
+    # dispatch now that no self-hosted runner is part of the CI pool.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Check out reviewed revision
@@ -115,7 +115,7 @@ jobs:
 
   pr-contract:
     name: Pull request contract report
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       # #3989: reporting is a single stdlib-only Python script. The always-on
