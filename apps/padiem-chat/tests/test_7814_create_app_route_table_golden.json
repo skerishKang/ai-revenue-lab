@@ -1534,6 +1534,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/conversations/{conversation_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "api_conversation_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/conversations/{conversation_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "api_conversation_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/desktop/conversations",
   "methods": [
    "GET",

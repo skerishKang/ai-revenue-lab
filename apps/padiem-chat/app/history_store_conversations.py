@@ -12,6 +12,16 @@ import logging
 from typing import Any
 
 from .chat_failed_turn import FAILED_CONTENTS
+from .conversation_trash_store import (
+    delete_project_conversations as _delete_project_conversations_impl,
+    get_trashed_conversation as _get_trashed_conversation_impl,
+    list_trashed_conversations as _list_trashed_conversations_impl,
+    mark_conversation_purging as _mark_conversation_purging_impl,
+    purge_conversation as _purge_conversation_impl,
+    restore_conversation as _restore_conversation_impl,
+    trash_conversation as _trash_conversation_impl,
+    unmark_conversation_purging as _unmark_conversation_purging_impl,
+)
 from .history_conversation_page import (
     CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, conversation_public,
     decode_conversation_cursor, encode_conversation_cursor, kind_clause,
@@ -412,36 +422,61 @@ class ConversationStore(StoreCore):
     async def delete_conversation(
         self, user_id: str, conversation_id: str, *, product_scope: str,
     ) -> bool:
-        """#7388: deletion is a marker, not a row delete.
-
-        The conversation leaves every product surface immediately (list, search,
-        project, detail, pin, turn append, artifact access), while the row and
-        its messages stay for the retention window so an operator can restore it
-        server-side. `app.conversation_purge` deletes messages, the row and the
-        R2 originals together once the window has passed. No browser API exposes
-        a restore.
-
-        The marker is idempotent: deleting an already-marked conversation is
-        still `True`, and a retried request never moves the retention deadline.
-        """
-
-        scope = _require_product_scope(product_scope)
-        owned = await self._first(
-            "SELECT id, deleted_at FROM conversations WHERE id=? AND user_id=? AND product_scope=?",
-            conversation_id, user_id, scope,
+        """#7388/#9911: deletion is a trash marker; kept for old callers."""
+        return await _trash_conversation_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
         )
-        if not owned:
-            return False
-        if owned.get("deleted_at") is None:
-            await self._run(
-                "UPDATE conversations SET deleted_at=? "
-                "WHERE id=? AND user_id=? AND product_scope=? AND deleted_at IS NULL",
-                _now_iso(), conversation_id, user_id, scope,
-            )
-        # The R2 originals deliberately outlive the marker: they are part of
-        # what the retention window keeps, and the purge pass deletes them with
-        # the rows. Every product read above is closed in the meantime.
-        return True
+
+    async def trash_conversation(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> bool:
+        return await _trash_conversation_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+        )
+
+    async def list_trashed_conversations(
+        self, user_id: str, *, product_scope: str, limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        return await _list_trashed_conversations_impl(
+            self, user_id, product_scope=product_scope, limit=limit,
+        )
+
+    async def get_trashed_conversation(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> dict[str, Any] | None:
+        return await _get_trashed_conversation_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+        )
+
+    async def restore_conversation(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> bool:
+        return await _restore_conversation_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+        )
+
+    async def mark_conversation_purging(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> str | None:
+        return await _mark_conversation_purging_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+        )
+
+    async def unmark_conversation_purging(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+    ) -> bool:
+        return await _unmark_conversation_purging_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+        )
+
+    async def purge_conversation(
+        self, user_id: str, conversation_id: str, *, product_scope: str,
+        marked_at: str | None = None,
+    ) -> bool:
+        return await _purge_conversation_impl(
+            self, user_id, conversation_id, product_scope=product_scope,
+            marked_at=marked_at,
+        )
 
     async def list_projects(self, user_id: str) -> list[ProjectProfile]:
         """첫 페이지. 예전 호출자(커서를 모르는 쪽)는 이대로 50개를 받는다."""
@@ -588,20 +623,8 @@ class ConversationStore(StoreCore):
         return await self._project_including_trashed(user_id, project_id) is None
 
     async def delete_project_conversations(self, user_id: str, project_id: str) -> int:
-        """Delete a project's conversations and their messages; returns the count."""
-        rows = await self._all(
-            "SELECT id FROM conversations WHERE user_id=? AND project_id=?",
-            user_id, project_id,
-        )
-        for row in rows:
-            await self._run(
-                "DELETE FROM messages WHERE conversation_id=?", str(row["id"]),
-            )
-        await self._run(
-            "DELETE FROM conversations WHERE user_id=? AND project_id=?",
-            user_id, project_id,
-        )
-        return len(rows)
+        """Delete a project's conversations, messages and full-context keys."""
+        return await _delete_project_conversations_impl(self, user_id, project_id)
 
     async def create_project(self, user_id: str, name: str, instructions: str) -> ProjectProfile:
         clean_name, clean_instructions = validate_project_fields(name, instructions)
