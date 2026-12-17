@@ -183,22 +183,22 @@ def test_readable_request_fingerprint_stays_silent(caplog):
 # --- 4. admission: the loose-run bypass check -------------------------------------------
 
 
-def test_loose_run_check_failure_still_returns_false_and_is_logged(monkeypatch, caplog):
+def test_loose_run_check_failure_returns_true_and_is_logged(monkeypatch, caplog):
     def broken(*_args, **_kwargs):
         raise RuntimeError(SECRET)
 
     monkeypatch.setattr(admission, "build_execution_request", broken)
     with caplog.at_level(logging.WARNING, logger=admission.__name__):
-        assert admission._loose_run_would_execute(_payload()) is False
+        assert admission._loose_run_would_execute(_payload()) is True
     entry = _only_entry(caplog, admission.__name__, event="execution_admission_service",
                         stage="loose_run_check", exception="RuntimeError")
     assert entry["at"].endswith(":broken")
 
 
-def test_loose_run_check_argument_mismatch_is_logged_as_a_type_error(monkeypatch, caplog):
+def test_loose_run_check_argument_mismatch_returns_true_and_is_logged(monkeypatch, caplog):
     monkeypatch.setattr(admission, "_parse_agent_plan", lambda: None)
     with caplog.at_level(logging.WARNING, logger=admission.__name__):
-        assert admission._loose_run_would_execute(_payload()) is False
+        assert admission._loose_run_would_execute(_payload()) is True
     entry = _only_entry(caplog, admission.__name__, event="execution_admission_service",
                         stage="loose_run_check", exception="TypeError")
     assert entry["at"].startswith("execution_admission_service.py:")
@@ -208,6 +208,70 @@ def test_loose_run_check_argument_mismatch_is_logged_as_a_type_error(monkeypatch
 def test_loose_run_check_that_works_stays_silent(caplog):
     with caplog.at_level(logging.WARNING, logger=admission.__name__):
         assert admission._loose_run_would_execute(_payload()) is True
+    assert _records(caplog, admission.__name__) == []
+
+
+# --- 4b. admission: orchestrate_payload fails closed on a check error -------------------
+
+
+class _NeverRuntime:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def run(self, _request):
+        self.calls += 1
+        raise AssertionError("Core must not run for this request")
+
+
+def _admission_service():
+    runtime = _NeverRuntime()
+    service = admission.AdmissionBoundOrchestrationEngineService(
+        runtime_factory=lambda _app_id: runtime,
+        b14_service_bound=True,
+        admission_adapter=None,
+    )
+    return service, runtime
+
+
+async def test_loose_run_check_error_refuses_with_403_and_logs_one_line(monkeypatch, caplog):
+    def broken(_payload):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(admission, "_validated_pc_tool_arguments", broken)
+    payload = _payload()
+    payload["require_evidence"] = "yes"  # strict binding fails before the loose check
+    service, runtime = _admission_service()
+    with caplog.at_level(logging.WARNING, logger=admission.__name__):
+        response = await service.orchestrate_payload(payload)
+    assert response.status_code == 403
+    assert response.body["error"]["code"] == "entitlement_request_mismatch"
+    assert runtime.calls == 0
+    entry = _only_entry(caplog, admission.__name__, event="execution_admission_service",
+                        stage="loose_run_check", exception="RuntimeError")
+    assert entry["at"].endswith(":broken")
+
+
+async def test_loose_run_check_true_refuses_with_403_and_stays_silent(caplog):
+    payload = _payload()
+    payload["require_evidence"] = "yes"  # strict binding fails, loose parse would run
+    service, runtime = _admission_service()
+    with caplog.at_level(logging.WARNING, logger=admission.__name__):
+        response = await service.orchestrate_payload(payload)
+    assert response.status_code == 403
+    assert response.body["error"]["code"] == "entitlement_request_mismatch"
+    assert runtime.calls == 0
+    assert _records(caplog, admission.__name__) == []
+
+
+async def test_loose_run_check_false_continues_to_next_step(caplog):
+    payload = _payload()
+    payload["app_id"] = ""  # neither strict nor loose sees an executable run
+    service, runtime = _admission_service()
+    with caplog.at_level(logging.WARNING, logger=admission.__name__):
+        response = await service.orchestrate_payload(payload)
+    assert response.status_code == 400
+    assert response.body["error"]["code"] != "entitlement_request_mismatch"
+    assert runtime.calls == 0
     assert _records(caplog, admission.__name__) == []
 
 
