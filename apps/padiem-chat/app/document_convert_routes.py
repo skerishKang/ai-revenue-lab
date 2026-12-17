@@ -39,7 +39,7 @@ from .bounded_request_body import (
     open_bounded_spooled_request,
     read_bounded_request_body,
 )
-from .b66_grade_models import b66_grade_model_id_for_request
+from .b66_grade_models import b66_grade_image_model_ids, b66_grade_model_id_for_request
 from .document_convert_scan import (
     run_scan_pages,
     ScanPublicationUncertain,
@@ -611,6 +611,7 @@ async def _run_conversion(
     page_limit: int | None = None,
     scan_model_id: str | None = None,
     scan_limits: TierLimits = MEMBER_LIMITS,
+    scan_grade: str | None = None,
 ) -> None:
     """Convert, store, record failure and roll the job up — the request-free
     half of convert_item_run. Every state change is the same ledger path the
@@ -644,9 +645,14 @@ async def _run_conversion(
                     if page_limit is not None and result.page_count > page_limit:
                         await _fail(ledger, uid, item, job, "document_page_limit", 422)
                         return
+                    # Owner decision 2026-12-17: the page names its grade so B14
+                    # reads that grade's image order, and an answer from a model
+                    # in that order is this page's answer.
                     reader = scan_page_reader(
                         model=scan_model_id,
                         proof_secret=os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
+                        accepted_models=b66_grade_image_model_ids(scan_grade),
+                        product_tier=scan_grade,
                     )
                     await run_scan_pages(
                         ledger=ledger,
@@ -894,7 +900,7 @@ async def convert_item_run(request: Request):
     task = asyncio.create_task(
         _run_conversion(
             ledger, bucket, uid, working, job, page_limit, scan_model_id,
-            scan_limits,
+            scan_limits, grade if scan_model_id else None,
         )
     )
 

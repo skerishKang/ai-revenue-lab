@@ -18,6 +18,7 @@ from typing import Any
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .project_files import project_file_trash_expired
+from .trash_cursor import trash_after_sql, trash_page
 from .workspace_storage import _row_to_dict
 
 _MEETING_REF = re.compile(r"^mtg_[0-9a-f]{32}$")
@@ -229,15 +230,26 @@ class D1ClawMeetingStore:
 
     async def list_trashed(self, *, owner_id: str, workspace_id: str,
                            limit: int | None = None) -> list[dict[str, object]]:
+        rows, _ = await self.list_trashed_page(owner_id=owner_id, workspace_id=workspace_id,
+                                               limit=limit)
+        return rows
+
+    async def list_trashed_page(self, *, owner_id: str, workspace_id: str,
+                                limit: int | None = None, cursor: str | None = None,
+                                ) -> tuple[list[dict[str, object]], str | None]:
+        """One trash page, newest deletion first, and the next (deleted_at, ref) cursor."""
         owner, workspace = _owner(owner_id), _workspace(workspace_id)
         size = limit if isinstance(limit, int) and 1 <= limit <= _MAX_LIST else 20
+        after, values = trash_after_sql(cursor, key="meeting_ref")
         rows = await self._all(
             "SELECT meeting_ref,title,mode,status,started_at,ended_at,created_at,updated_at,"
             "deleted_at FROM claw_meetings WHERE user_id=? AND workspace_id=? "
-            "AND deleted_at IS NOT NULL AND status<>'discarded' "
-            "ORDER BY deleted_at DESC,meeting_ref DESC LIMIT ?",
-            owner, workspace, size)
-        return [self._public(row) for row in rows]
+            "AND deleted_at IS NOT NULL AND status<>'discarded'" + after
+            + " ORDER BY deleted_at DESC,meeting_ref DESC LIMIT ?",
+            owner, workspace, *values, size + 1)
+        page, next_cursor = trash_page(
+            rows, size, lambda row: (row["deleted_at"], row["meeting_ref"]))
+        return [self._public(row) for row in page], next_cursor
 
     async def get_trashed(self, *, owner_id: str, workspace_id: str,
                           meeting_ref: str) -> dict[str, object] | None:

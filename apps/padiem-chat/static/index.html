@@ -464,6 +464,17 @@
           <section class="settings-section" id="byokSettingsSection" aria-labelledby="modeCustomTitle">
             <div id="byokSettingsHost"></div>
           </section>
+          <section class="settings-section" id="trashSettingsSection" aria-labelledby="trashSettingsTitle" hidden>
+            <h3 id="trashSettingsTitle" data-locale-key="trash-title">휴지통</h3>
+            <p class="claw-push-status" data-locale-key="trash-note">삭제한 항목은 30일 동안 보관된 뒤 자동으로 지워집니다.</p>
+            <p class="claw-approved-loading" id="trashStatus" role="status" aria-live="polite" hidden></p>
+            <p class="claw-approved-error" id="trashError" role="alert" hidden></p>
+            <div class="claw-approved-list" id="trashList" hidden></div>
+            <p class="claw-approved-empty" id="trashEmpty" data-locale-key="trash-empty" hidden>휴지통이 비어 있습니다.</p>
+            <div class="settings-actions">
+              <button type="button" class="settings-action settings-action-secondary" id="trashMore" data-locale-key="trash-more" hidden>더 보기</button>
+            </div>
+          </section>
           <section class="settings-section" aria-labelledby="adminSettingsTitle" id="adminSettingsSection" hidden>
             <h3 id="adminSettingsTitle" data-locale-key="admin-settings-title">관리자</h3>
             <a class="settings-action settings-action-secondary settings-link" id="adminHubLink" href="./admin" data-locale-aria-label="admin-hub-aria" data-locale-title="admin-hub-aria" aria-label="총관리자 페이지" title="총관리자 페이지" hidden><span aria-hidden="true">◈</span><span data-locale-key="admin-hub">총관리자</span></a>
@@ -1617,6 +1628,7 @@
   <script src="./pc-connect-flow.js"></script>
   <script src="./pc-delegation-settings.js"></script>
   <script src="./mcp-gateway-settings.js"></script>
+  <script src="./trash-settings.js"></script>
   <!-- The composer computer connection status. It is a view over the snapshot
        the existing device directory module published and it opens the existing
        management panel; it adds no endpoint, no pairing and no polling loop. -->

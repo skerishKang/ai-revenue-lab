@@ -102,6 +102,12 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string" }
+        },
+        "image_order": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" },
+          "description": "Optional. Ordered models for a request that carries an image; the first serves it and the rest are its recovery list. Every identity must exist in models and declare the image capability. Absent or empty: no image model assigned."
         }
       }
     }

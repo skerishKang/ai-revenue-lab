@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 import secrets
 import sys
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -35,6 +36,8 @@ from schema import open_queue  # noqa: E402
 from service import create_app  # noqa: E402
 
 import pc_helper_command_store  # noqa: E402
+from app.claw_pc_browser_command import pc_browser_command  # noqa: E402
+from app.claw_pc_browser_routes import public_browser_receipt  # noqa: E402
 from app.d1_sqlite import SqliteD1, connect  # noqa: E402
 from app.direct_door import DirectDoorMiddleware  # noqa: E402
 from app.history import D1HistoryStore  # noqa: E402
@@ -42,6 +45,7 @@ from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS  # noqa: E402
 from app.local_r2 import LocalDiskR2  # noqa: E402
 from app.oracle_mesh_contract import ORACLE_MESH_CHANNEL_HEADER, ORACLE_MESH_READ_RESULT_PATH  # noqa: E402
 from app.oracle_mesh_helper_report import oracle_mesh_helper_report  # noqa: E402
+from app.oracle_mesh_poll import ORACLE_MESH_READ_CANCEL_POLL_PATH, oracle_mesh_read_cancel_poll  # noqa: E402
 from app.oracle_mesh_result_routes import oracle_mesh_read_result  # noqa: E402
 from app.pc_device_key_wire import CONNECT_PATH, jobs_message, report_message  # noqa: E402
 from app.pc_device_pairing_routes import pc_pairing_claim  # noqa: E402
@@ -51,6 +55,7 @@ from app.queue_store_proxy import (  # noqa: E402
     QueueBackedPairingStore, QueueForwardingHistoryStore, QueueStoreClient,
 )
 from helper_inbox_routes import HELPER_FINALS_PATH  # noqa: E402
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX  # noqa: E402
 from kagent.local_agent_helper_results import completed_helper_job  # noqa: E402
 from kagent.local_agent_oracle_mesh_executor import RESULT_PATH, OracleMeshExecutor  # noqa: E402
 from pc_helper_job_store import attempt_nonce  # noqa: E402
@@ -62,11 +67,17 @@ DOOR_HOST, DOOR_PORT = "door.invalid", 9443
 OWNER, OTHER = "usr_" + "1" * 32, "usr_" + "4" * 32
 CONV, RUN = "chat_" + "2" * 32, "run_" + "3" * 32
 NODE = "node//helper-direct-alpha"
+SECOND_NODE = "node//helper-direct-beta"
 FUTURE = "2099-01-01T00:00:00Z"
 STAMP = "2026-01-01T00:00:00Z"
 #: What the helper's own console printed: Korean text, as a Korean Windows profile has it.
 OUTPUT = "홍길동 계정의 한글 폴더\r\n".encode("utf-8")
 SWITCHES = {"MESH_QUEUE_PC_HELPER_DOOR": "on", "MESH_QUEUE_PC_HELPER_JOBS": "on"}
+#: #105: what a helper that runs browser steps says at every ask.
+BROWSER = {"X-Padiem-Device-Cancel": "1", "X-Padiem-Device-Browser": "1"}
+JOB_FIELDS = {"dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
+              "read_only", "expires_at"}
+CANCEL_FIELDS = {"cancel_poll_url", "cancel_token"}
 
 
 def _run(coro):
@@ -78,8 +89,19 @@ def _material(command="Write-Output '한글 출력'", shell="powershell"):
                        "distro": None})
 
 
+def _step(op="browser_open"):
+    """One browser step exactly as the server's builder makes it (#105)."""
+    if op == "browser_open":
+        return pc_browser_command(op, arguments={"url": "https://example.com/"})
+    if op == "browser_act":
+        return pc_browser_command(op, page_url="https://example.com/",
+                                  arguments={"action": "click", "text": "확인"})
+    return pc_browser_command(op, page_url="https://example.com/")
+
+
 class Loop:
-    def __init__(self, tmp_path, queue_db, chat_db, *, commands=True, jobs=True, report=True):
+    def __init__(self, tmp_path, queue_db, chat_db, *, commands=True, jobs=True, report=True,
+                 cancel_poll=False, browser=False, chat_browser=None):
         self.queue_db, self.chat_db = queue_db, chat_db
         self.now = datetime.now(timezone.utc).replace(microsecond=0)
         self.channel = secrets.token_hex(32)
@@ -88,6 +110,7 @@ class Loop:
             connection=queue_db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service, pc_device_keys=True, pc_helper_door=True,
             pc_helper_jobs=jobs, helper_report=report, pc_helper_commands=commands,
+            cancel_poll=cancel_poll, pc_helper_browser=browser,
             public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),
@@ -108,6 +131,7 @@ class Loop:
             Route(REGISTER, pc_pairing_claim, methods=["POST"]),
             Route(REPORT, oracle_mesh_helper_report, methods=["POST"]),
             Route(ORACLE_MESH_READ_RESULT_PATH, oracle_mesh_read_result, methods=["POST"]),
+            Route(ORACLE_MESH_READ_CANCEL_POLL_PATH, oracle_mesh_read_cancel_poll, methods=["POST"]),
         ])
         self.chat.state.pc_device_keys_enabled = True
         self.chat.state.oracle_mesh_return_source = state.oracle_mesh_return_source
@@ -116,7 +140,9 @@ class Loop:
         self.pairing = QueueBackedPairingStore(self.client)
         self.chat.state.pc_device_pairing_store = self.pairing
         install_pc_helper_door(self.chat, SWITCHES)
-        install_pc_helper_jobs(self.chat, SWITCHES)
+        chat_browser = browser if chat_browser is None else chat_browser
+        install_pc_helper_jobs(self.chat, {**SWITCHES, **(
+            {"MESH_QUEUE_PC_HELPER_BROWSER": "on"} if chat_browser else {})})
         self.door = DirectDoorMiddleware(
             self.chat, port=DOOR_PORT, doors={DOOR_HOST: {CONNECT_PATH, PC_HELPER_JOBS_TAKE_PATH}})
         self.asked: list[str] = []
@@ -159,12 +185,13 @@ class Loop:
             "X-Padiem-Device-Proof": key.sign(text).hex(),
         }
 
-    async def take(self, key, node=NODE):
+    async def take(self, key, node=NODE, headers=None):
         body = json.dumps({"node": node}).encode("utf-8")
         sent_at, nonce = str(int(self.now.timestamp())), secrets.token_hex(16)
         headers = {**self._proof(key, jobs_message(sent_at, nonce, hashlib.sha256(body).hexdigest()),
                                  nonce, sent_at),
-                   "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7"}
+                   "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7",
+                   **(headers or {})}
         answer = await self._post(self.door, f"https://{DOOR_HOST}:{DOOR_PORT}",
                                   PC_HELPER_JOBS_TAKE_PATH, peer="127.0.0.1",
                                   headers=headers, content=body)
@@ -197,7 +224,7 @@ class Loop:
 
     # -- Chat's side and the executor's -------------------------------------------
     async def stage(self, *, owner=OWNER, node=NODE, text=None, user_mode=True, read_only=False,
-                    background=False, operation=None, run=RUN):
+                    background=False, operation=None, run=RUN, tool_ref=None):
         if owner == OWNER and run not in self.recorded:
             # The run the result is written into; the queue itself trusts the forwarded owner.
             await self.history.record_claw_run(owner, run, "test", "terminal", "Test", "running",
@@ -206,12 +233,13 @@ class Loop:
         tag = secrets.token_hex(8)
         row = await self.authority.create_oracle_mesh_dispatch(
             user_id=owner, run_id=run, command_id="cmd-" + tag, request_id="request-" + tag,
-            tool_request_ref="tool-" + tag, revision_ref="revision-1", evidence_ref=None,
+            tool_request_ref=tool_ref or "tool-" + tag, revision_ref="revision-1", evidence_ref=None,
             request_fingerprint="fixture-" + tag, account_ref=owner, workspace_ref="workspace",
             device_id=node, binding_ref=None, node_ref=node, root_ref="mesh_terminal",
             path_relative="command", file_path="command", expires_at=FUTURE, kind="command",
             command_text=_material() if text is None else text, user_mode=user_mode,
-            read_only=read_only, background=background, job_operation=operation)
+            read_only=read_only, background=background, job_operation=operation,
+            **({"tool_call_ref": tool_ref} if tool_ref else {}))
         return row["dispatch_id"]
 
     def executor(self, aloop, *, helper_results=True):
@@ -530,3 +558,389 @@ def test_the_command_rule_is_the_helpers_own_request_shape():
     assert not pc_helper_command_store.direct_command({**base, "command_text": extra}, None)
     assert not pc_helper_command_store.direct_command({**base, "command_text": _material(command="")}, None)
     assert not pc_helper_command_store.direct_command({**base, "kind": "read"}, None)
+
+
+# -- browser steps on the helper's own path (#105) ---------------------------------------------
+#: The browser child's own answer, the one document the step prints.
+REPLY = json.dumps({"ok": True, "result": {"state": "clicked"}}, separators=(",", ":")).encode("utf-8")
+
+
+def _new_run():
+    return "run_" + secrets.token_hex(16)
+
+
+async def stage_step(loop, op="browser_open", **options):
+    """A browser step as Chat's browser route stages it: console mode, its own reference."""
+    return await loop.stage(text=_step(op), user_mode=False,
+                            tool_ref="pc_browser:%s:call-%s" % (op, secrets.token_hex(4)), **options)
+
+
+def _console_released(loop, dispatch_id):
+    row = loop.queue_db.execute(
+        "SELECT console_released FROM queue_background_dispatch WHERE dispatch_id=?",
+        (dispatch_id,)).fetchone()
+    return bool(row[0]) if row is not None and row[0] is not None else False
+
+
+def test_a_browser_step_goes_to_a_helper_that_runs_them_and_its_result_lands_once(make_loop):
+    async def run():
+        aloop = asyncio.get_running_loop()
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        assert await loop.take(key, headers=BROWSER) is None
+        dispatch_id = await stage_step(loop, "browser_act")
+        assert loop.helper_row(dispatch_id)[:2] == ("assigned", 0)
+        # The executor neither polls nor claims it while it is the helper's.
+        assert await loop.authority.oldest_pending_oracle_mesh_dispatch() is None
+        assert not await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        job = await loop.take(key, headers=BROWSER)
+        assert set(job) == JOB_FIELDS | CANCEL_FIELDS | {"browser_op"}
+        assert (job["dispatch_id"], job["attempt"], job["browser_op"]) == (dispatch_id, 1, "browser_act")
+        assert (job["kind"], job["read_only"], job["operation"]) == ("command", False, None)
+        # The builder's own bytes: the bundle check, the pinned hash and the broker Job ride along.
+        assert job["command_text"] == _step("browser_act")
+        assert job["command_text"].startswith(BROWSER_COMMAND_PREFIX)
+        # A step keeps the PC's console line: one browser step per PC at a time, as on the console.
+        assert _console_released(loop, dispatch_id) is False
+        answers, seq, final = await loop.run_job(key, dispatch_id, stdout=REPLY)
+        assert [answer.json()["received"] for answer in answers] == ["accepted"] * len(answers)
+        executor = loop.executor(aloop)
+        report = await asyncio.to_thread(executor.run_once)
+        assert report["ok"] is True, report
+        assert loop.asked == [HELPER_FINALS_PATH, RESULT_PATH]
+        assert loop.dispatch(dispatch_id)[:2] == ("done", "exited")
+        # The browser route reads the stored original exactly as for a console step.
+        owned = await loop.chat.state.history_store.get_oracle_mesh_dispatch_for_owner(
+            user_id=OWNER, dispatch_id=dispatch_id)
+        assert await public_browser_receipt(loop.chat.state.history_store, OWNER, owned,
+                                            "browser_act") == json.loads(REPLY)
+        again = await loop.report(key, dispatch_id, seq, final)
+        assert again.json() == {"ok": True, "released": True}
+        assert await asyncio.to_thread(executor.run_once) is None
+        assert loop.asked[-1] != RESULT_PATH
+        await loop.client.aclose()
+
+    _run(run())
+
+
+@pytest.mark.parametrize("op", ["browser_open", "browser_read", "browser_screenshot", "browser_act"])
+def test_each_browser_op_is_handed_over_and_named(make_loop, op):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        operation = {"op": "browser_act", "action": "click"} if op == "browser_act" else None
+        dispatch_id = await stage_step(loop, op, operation=operation)
+        job = await loop.take(key, headers=BROWSER)
+        assert (job["dispatch_id"], job["browser_op"], job["command_text"]) == (dispatch_id, op, _step(op))
+        assert job["operation"] == operation
+        await loop.client.aclose()
+
+    _run(run())
+
+
+@pytest.mark.parametrize("queue_on, chat_on", [(False, False), (True, False), (False, True)])
+def test_with_either_browser_switch_off_a_browser_step_stays_with_the_executor(make_loop, queue_on, chat_on):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=queue_on, chat_browser=chat_on)
+        key = await loop.enrolled()
+        assert await loop.take(key, headers=BROWSER) is None
+        dispatch_id = await stage_step(loop)
+        assert loop.helper_row(dispatch_id) is None
+        assert await loop.take(key, headers=BROWSER) is None
+        found = await loop.authority.oldest_pending_oracle_mesh_dispatch()
+        assert (found["dispatch_id"], found["user_mode"]) == (dispatch_id, 0)
+        # A command still goes to the helper, and its answer has exactly today's fields.
+        command = await loop.stage(run=_new_run())
+        job = await loop.take(key, headers=BROWSER)
+        assert job["dispatch_id"] == command and set(job) == JOB_FIELDS | CANCEL_FIELDS
+        assert await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        await loop.client.aclose()
+
+    _run(run())
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Padiem-Device-Cancel": "1"}, {"X-Padiem-Device-Browser": "1"}])
+def test_a_helper_that_did_not_say_it_runs_browser_steps_never_gets_one(make_loop, headers):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        assert await loop.take(key, headers=headers) is None
+        dispatch_id = await stage_step(loop)
+        assert loop.helper_row(dispatch_id) is None
+        assert await loop.take(key, headers=headers) is None
+        assert (await loop.authority.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_the_browser_word_counts_only_with_the_queues_stop_read(make_loop, capsys):
+    async def run():
+        loop = make_loop(browser=True)                 # no public stop read: no browser steps
+        assert loop.queue.state.pc_helper_job_store.browser_jobs is False
+        assert "pc_helper_browser=off reason=cancel_poll_off" in capsys.readouterr().out
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        assert loop.helper_row(dispatch_id) is None
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_a_waiting_browser_step_goes_back_when_its_helper_stops_saying_so(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        assert loop.helper_row(dispatch_id)[0] == "assigned"
+        # An older helper asks now, without the browser word: it is not handed the step, and
+        # the step goes back to the executor untouched.
+        assert await loop.take(key, headers={"X-Padiem-Device-Cancel": "1"}) is None
+        assert loop.helper_row(dispatch_id)[:2] == ("ended", 0)
+        assert loop.dispatch(dispatch_id)[2] is None
+        assert (await loop.authority.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
+        assert await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=dispatch_id, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_a_waiting_browser_step_goes_back_when_its_helper_stops_asking(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        assert await loop.authority.oldest_pending_oracle_mesh_dispatch() is None
+        assert loop.helper_row(dispatch_id)[0] == "assigned"
+        loop.now += timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS + 1)
+        # The executor's own poll sweeps it back after one lease without an ask.
+        assert (await loop.authority.oldest_pending_oracle_mesh_dispatch())["dispatch_id"] == dispatch_id
+        assert loop.helper_row(dispatch_id)[0] == "ended"
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_a_taken_browser_step_is_never_sent_twice(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        assert (await loop.take(key, headers=BROWSER))["dispatch_id"] == dispatch_id
+        past = "2026-01-01T00:00:00.000Z"
+        loop.queue_db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?",
+                              (past, dispatch_id))
+        loop.queue_db.execute("UPDATE queue_helper_jobs SET lease_until=? WHERE dispatch_id=?",
+                              (past, dispatch_id))
+        # No answer within the lease is "result unknown", never a second send (#7562, #9994).
+        assert await loop.take(key, headers=BROWSER) is None
+        assert loop.dispatch(dispatch_id)[:2] == ("failed", "no_reply")
+        assert await loop.authority.oldest_pending_oracle_mesh_dispatch() is None
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_with_the_browser_switch_on_commands_are_handed_over_exactly_as_before(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        first = await loop.stage()
+        assert loop.helper_row(first)[:2] == ("assigned", 0)
+        job = await loop.take(key, headers=BROWSER)
+        assert job["dispatch_id"] == first and set(job) == JOB_FIELDS | CANCEL_FIELDS
+        assert _console_released(loop, first) is True
+        # A helper that never heard of browser steps keeps taking commands.
+        await loop.take(key)
+        second = await loop.stage(run=_new_run())
+        assert loop.helper_row(second)[:2] == ("assigned", 0)
+        job = await loop.take(key)
+        assert job["dispatch_id"] == second and set(job) == JOB_FIELDS
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_a_browser_step_never_goes_to_another_accounts_or_another_pcs_helper(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        mine = await loop.enrolled()
+        theirs = await loop.enrolled(owner=OTHER, node=SECOND_NODE)
+        my_other_pc = await loop.enrolled(node=SECOND_NODE)
+        for key, node in ((mine, NODE), (theirs, SECOND_NODE), (my_other_pc, SECOND_NODE)):
+            assert await loop.take(key, node=node, headers=BROWSER) is None
+        dispatch_id = await stage_step(loop)                          # this account, this PC
+        assert await loop.take(theirs, node=SECOND_NODE, headers=BROWSER) is None
+        assert await loop.take(my_other_pc, node=SECOND_NODE, headers=BROWSER) is None
+        assert (await loop.take(mine, headers=BROWSER))["dispatch_id"] == dispatch_id
+        # Another account's step for a PC this account's helper asks for is never assigned to it.
+        foreign = await stage_step(loop, owner=OTHER, node=NODE)
+        assert loop.helper_row(foreign) is None
+        assert await loop.take(mine, headers=BROWSER) is None
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_only_the_helper_holding_a_browser_step_may_report_for_it(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        mine = await loop.enrolled()
+        theirs = await loop.enrolled(owner=OTHER, node=SECOND_NODE)
+        my_other_pc = await loop.enrolled(node=SECOND_NODE)
+        await loop.take(mine, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        assert (await loop.take(mine, headers=BROWSER))["dispatch_id"] == dispatch_id
+        for key in (theirs, my_other_pc):
+            assert (await loop.report(key, dispatch_id, 1, {"kind": "started"})).status_code == 404
+        answer = await loop.report(mine, dispatch_id, 1, {"kind": "started"})
+        assert answer.status_code == 200 and answer.json()["received"] == "accepted"
+        # Let that step lapse, then: a console step the executor holds is never reported into,
+        # not even by this PC's own helper.
+        past = "2026-01-01T00:00:00.000Z"
+        loop.queue_db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?",
+                              (past, dispatch_id))
+        assert await loop.take(mine, headers=BROWSER) is None
+        loop.now += timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS + 1)
+        console = await stage_step(loop, run=_new_run())
+        assert loop.helper_row(console) is None
+        assert await loop.authority.claim_oracle_mesh_dispatch(
+            dispatch_id=console, nonce_sha256=hashlib.sha256(b"executor").hexdigest())
+        nonces = "SELECT COUNT(*) FROM pc_device_key_nonces"
+        before = loop.queue_db.execute(nonces).fetchone()[0]
+        assert (await loop.report(mine, console, 1, {"kind": "started"})).status_code == 404
+        # Refused at the signature check itself (no nonce spent), and by the inbox on its own.
+        assert loop.queue_db.execute(nonces).fetchone()[0] == before
+        inbox = loop.queue.state.pc_helper_report_store
+        assert await inbox._accept(console, 1, "0" * 64, "started", b"", None) == {"outcome": "unknown"}
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_the_queue_counts_the_browser_word_only_with_the_stop_opt_in_and_its_switch(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        jobs = loop.queue.state.pc_helper_job_store
+        epoch = int(loop.now.timestamp())
+
+        async def verified(*, work, **_):
+            return (await work("link-under-test", epoch))[0]
+
+        async def nothing_waiting(link_id):
+            return None
+
+        jobs.door.guarded, jobs._take = verified, nothing_waiting
+
+        async def says(**options):
+            await jobs.take_pc_helper_job(node=NODE, body_sha256="0" * 64, device_proof={}, **options)
+            return jobs.present("link-under-test", browser=True)
+
+        assert await says(cancel_opt_in=True, browser_opt_in=True) is True
+        assert await says(cancel_opt_in=False, browser_opt_in=True) is False
+        assert await says(cancel_opt_in=True) is False
+        fields, jobs.cancel_fields = jobs.cancel_fields, None
+        assert await says(cancel_opt_in=True, browser_opt_in=True) is False
+        jobs.cancel_fields, jobs.browser_jobs = fields, False
+        assert await says(cancel_opt_in=True, browser_opt_in=True) is False
+        assert await jobs.take_pc_helper_job(node=NODE, body_sha256="0" * 64, device_proof={},
+                                             browser_opt_in="1") == {"outcome": "unknown"}
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_only_a_step_the_browser_builder_made_is_handed_over(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        step = _step("browser_read")
+        forged = (step + ";whoami", step.replace("browser_child_bundle_invalid", "x", 1),
+                  BROWSER_COMMAND_PREFIX + "'e30='));whoami")
+        for number, text in enumerate(forged):
+            dispatch_id = await loop.stage(text=text, user_mode=False,
+                                           tool_ref="pc_browser:browser_read:f%d" % number)
+            assert loop.helper_row(dispatch_id) is None
+        # The right bytes under another op's reference, or a user-mode copy, are not a step either.
+        assert loop.helper_row(await loop.stage(
+            text=step, user_mode=False, tool_ref="pc_browser:browser_open:c2")) is None
+        assert loop.helper_row(await loop.stage(
+            text=step, user_mode=True, tool_ref="pc_browser:browser_read:c3")) is None
+        assert loop.helper_row(await loop.stage(
+            text=step, user_mode=False, tool_ref="pc_browser:browser_read:c4", read_only=True)) is None
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_the_browser_rule_is_the_builders_own_bytes():
+    step = _step("browser_act")
+    base = {"kind": "command", "user_mode": False, "read_only": False,
+            "tool_request_ref": "pc_browser:browser_act:call-1", "command_text": step}
+    assert pc_helper_command_store.browser_job(base, None, False)
+    assert pc_helper_command_store.browser_job(base, {"op": "browser_act", "action": "click"}, False)
+    assert not pc_helper_command_store.browser_job(base, None, True)
+    assert not pc_helper_command_store.browser_job(base, {"op": "shell", "detached": False}, False)
+    for change in ({"user_mode": True}, {"read_only": True}, {"kind": "read"},
+                   {"tool_request_ref": "pc_browser:browser_read:call-1"},
+                   {"tool_request_ref": "tool-1"}, {"tool_request_ref": "pc_browser:browser_act:a b"},
+                   {"command_text": step + " "}, {"command_text": None}):
+        assert not pc_helper_command_store.browser_job({**base, **change}, None, False), change
+
+
+def test_the_stop_read_before_a_browser_step_is_a_confirmed_answer(make_loop):
+    async def run():
+        loop = make_loop(cancel_poll=True, browser=True)
+        key = await loop.enrolled()
+        await loop.take(key, headers=BROWSER)
+        dispatch_id = await stage_step(loop)
+        job = await loop.take(key, headers=BROWSER)
+        path = urlsplit(job["cancel_poll_url"]).path
+        ask = {"dispatch_id": dispatch_id, "token": job["cancel_token"]}
+        for body in (ask, {**ask, "strict": True}):
+            answer = await loop.front(path, json_body=body)
+            assert answer.status_code == 200 and answer.json() == {"ok": True, "cancelled": False}
+
+        class Unreadable:
+            async def oracle_mesh_dispatch_cancellation(self, **_):
+                raise RuntimeError("the store cannot be read")
+
+        class Unclear:
+            async def oracle_mesh_dispatch_cancellation(self, **_):
+                return "maybe"
+
+        for store in (Unreadable(), Unclear(), object()):
+            loop.chat.state.history_store = store
+            plain = await loop.front(path, json_body=ask)
+            assert plain.status_code == 200 and plain.json() == {"ok": True, "cancelled": False}
+            strict = await loop.front(path, json_body={**ask, "strict": True})
+            assert strict.status_code == 503
+            assert strict.json() == {"ok": False, "error": {"code": "oracle_mesh_cancel_unavailable"}}
+        wrong = await loop.front(path, json_body={**ask, "token": "0" * 64, "strict": True})
+        assert wrong.status_code == 404
+        await loop.client.aclose()
+
+    _run(run())
+
+
+def test_without_the_commands_the_browser_switch_says_one_line_and_stays_off(make_loop, capsys):
+    loop = make_loop(commands=False, cancel_poll=True, browser=True)
+    assert loop.queue.state.pc_helper_job_store.browser_jobs is False
+    assert "pc_helper_browser=off reason=helper_commands_off" in capsys.readouterr().out
+
+
+def test_the_installer_keeps_a_prior_browser_value_and_writes_off_for_a_new_install():
+    script = (QUEUE / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert "PC_HELPER_BROWSER=$(grep -s '^MESH_QUEUE_PC_HELPER_BROWSER=' \"$ROOT/queue.env\"" in script
+    assert "PC_HELPER_BROWSER=${PC_HELPER_BROWSER:-off}" in script
+    assert "MESH_QUEUE_PC_HELPER_BROWSER=$PC_HELPER_BROWSER" in script
