@@ -884,6 +884,11 @@ REMOVED_MANUAL_PREVIEW = frozenset({"/api/claw/manual-intake/preview"})
 # is not part of the #3084 slice, so it is reconciled here explicitly rather
 # than by weakening the historical baseline.
 ALLOWED_APP_ENDPOINTS = BASE_APP_ENDPOINTS | frozenset({
+    # #9911: the owner's conversation trash list. The same existing
+    # owner-scoped GET /api/conversations route, read with trashed=1; no new
+    # server route. Restore and permanent delete use the conversation's own
+    # template-literal paths.
+    "/api/conversations?trashed=1",
     "/api/connectors/status",
     "/api/connectors/google/ticket",
     "/api/connectors/google/calendar/activate-read",

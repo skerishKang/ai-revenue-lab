@@ -293,7 +293,7 @@ async def _run_view(page: Page, *, name: str, width: int, height: int, mobile: b
 
     # Confirming another row deletes only that row and preserves active chat/project context.
     await other_row.locator(".history-more").click()
-    await open_product_confirm(page, other_delete, title_contains="대화를 삭제할까요?", message_contains="복구할 수 없습니다")
+    await open_product_confirm(page, other_delete, title_contains="대화를 삭제할까요?", message_contains="휴지통으로 옮겨요. 30일 뒤 완전히 지워져요.")
     await accept_product_confirm(page)
     await page.wait_for_function(
         "expected => !Array.from(document.querySelectorAll('#historyList .history-row')).some(node => node.textContent.includes(expected))",
