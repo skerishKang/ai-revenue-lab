@@ -2,11 +2,40 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os.path
+import traceback
 from typing import Any
 
 from padiem_control_plane.b54_identity_bridge import resolve_current_b54_canonical_session
 
 from .pc_work_context import _resolve_connector_scope_crosscheck, _resolve_owner_session
+
+_LOG = logging.getLogger(__name__)
+#: Denials callers already expect from a stored row of the wrong shape; the refusal
+#: stands for these without a log line. Anything else escaping a source call is a fault
+#: and is logged by kind and place only (#10021). A TypeError or AttributeError is what a
+#: code fault raises - a call whose arguments no longer match, a renamed method - so it is
+#: logged too: one such TypeError was hidden behind "pc_connection_required" (409).
+_EXPECTED_ALIAS_ERRORS = (KeyError, ValueError)
+
+
+def _alias_failure_at(exc: BaseException) -> str:
+    """Where an exception was raised: source file, line and function, never its text."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return "unknown"
+    last = frames[-1]
+    return "%s:%s:%s" % (os.path.basename(last.filename), last.lineno, last.name)
+
+
+def _log_alias_failure(exc: BaseException) -> None:
+    # #10021: the kind and place only — never the message, an account, a device or a SID.
+    _LOG.warning(json.dumps({
+        "event": "pc_command_scope_recovery", "stage": "verified_alias",
+        "exception": type(exc).__name__, "at": _alias_failure_at(exc),
+    }, separators=(",", ":")))
 
 
 async def active_owner_link(request: Any, *, owner_id: str, device_id: str | None) -> str:
@@ -64,8 +93,9 @@ async def missing_target_denial(request: Any, *, owner_id: str, device_id: str |
 
 
 def _verified_alias(source: Any, *, owner_id: str, account_ref: str | None,
-                    device_id: str, node_id: str) -> bool:
-    """A unique command grant must bind this owner's linked identity to this node."""
+                    device_id: str, node_id: str,
+                    require_command_exec: bool = True) -> bool:
+    """A unique grant must bind this owner's linked identity to this node."""
     target_for = getattr(source, "command_target", None)
     node_for = getattr(source, "mesh_node_ref_for_device", None)
     device_scope = getattr(source, "device_scope", None)
@@ -78,13 +108,20 @@ def _verified_alias(source: Any, *, owner_id: str, account_ref: str | None,
         for ref in (account_ref, owner_id):
             if not isinstance(ref, str) or not ref:
                 continue
-            mapped = target_for(account_ref=ref, device_id=device_id)
+            # Command lanes call the source exactly as before; only a read lane
+            # passes the read-grant switch, so a command source never sees it.
+            mapped = (target_for(account_ref=ref, device_id=device_id)
+                      if require_command_exec else
+                      target_for(account_ref=ref, device_id=device_id, require_command_exec=False))
             if (isinstance(mapped, dict) and mapped.get("device_id") == device_id
-                    and mapped.get("node_ref") == node_id and mapped.get("command_exec") is True
+                    and mapped.get("node_ref") == node_id
+                    and (not require_command_exec or mapped.get("command_exec") is True)
                     and isinstance(scope, dict) and scope.get("account_ref") == ref
                     and scope.get("device_id") == device_id):
                 return True
-    except Exception:
+    except Exception as exc:
+        if not isinstance(exc, _EXPECTED_ALIAS_ERRORS):
+            _log_alias_failure(exc)
         return False
     return False
 
@@ -92,6 +129,7 @@ def _verified_alias(source: Any, *, owner_id: str, account_ref: str | None,
 async def final_link_denial(
     request: Any, *, owner_id: str, target: dict, required: bool,
     source: Any = None, account_ref: str | None = None,
+    require_command_exec: bool = True,
 ):
     """Reread the linked execution node; require an explicit grant for aliases."""
     if not required:
@@ -108,6 +146,7 @@ async def final_link_denial(
             return None
         if isinstance(device, str) and device and _verified_alias(
             source, owner_id=owner_id, account_ref=account_ref, device_id=device, node_id=node,
+            require_command_exec=require_command_exec,
         ):
             return None
         return 409, "pc_connection_required"
@@ -117,6 +156,7 @@ async def final_link_denial(
             return 503, "oracle_mesh_device_directory_unavailable"
         if link == "active" and _verified_alias(
             source, owner_id=owner_id, account_ref=account_ref, device_id=device, node_id=node,
+            require_command_exec=require_command_exec,
         ):
             return None
     return 409, "pc_connection_required"
@@ -203,3 +243,64 @@ async def recover_command_scope(
     except Exception:
         return None, "unavailable"
     return (scope, None) if scope.ready else (None, "unavailable")
+
+
+class CommandScopeRecoveryError(Exception):
+    """A closed reason the strict owner-scope gate refused a PC lane."""
+
+
+async def command_owner_scope(
+    request: Any, *, identity: Any, session: Any, owner_id: str,
+    workspace_id: str, device_id: str | None,
+    files_target: dict[str, Any] | None = None,
+    stage: str = "mesh.command_owner_scope",
+) -> tuple[str, str, bool]:
+    """Resolve canonical owner scope with the strict B62/B54 gate (#9976/#9986).
+
+    Every PC command/read lane calls this one helper so the ready, recovered and
+    refused paths stay identical: validate_established_scope for a ready scope,
+    recover_command_scope only for canonical_scope_not_established.
+    """
+    from .connector_account_shadow import mode_connector_read
+    from .connector_account_subject import remember_connector_session
+    from .control_plane_identity import IdentityBridgeError
+    from .request_telemetry import emit_stage_event
+
+    remember_connector_session(session)
+    recovered_path = False
+    try:
+        scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
+    except Exception as exc:
+        emit_stage_event(
+            stage=stage, outcome="error", duration_ms=0,  # tier-limit-keep: 3 실패 단계 기록용 0ms, 상한 아님
+            code=getattr(exc, "code", None),
+        )
+        if not isinstance(exc, IdentityBridgeError) or exc.code != "canonical_scope_not_established":
+            reason = await owner_scope_failure(
+                request, owner_id=owner_id, workspace_id=workspace_id,
+                code=getattr(exc, "code", None),
+            )
+            raise CommandScopeRecoveryError(reason) from exc
+        recovered, failure = await recover_command_scope(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            device_id=device_id if device_id is not None else (
+                files_target.get("node_ref") if isinstance(files_target, dict) else None
+            ),
+        )
+        if failure is not None or recovered is None:
+            raise CommandScopeRecoveryError(failure or "unavailable")
+        scope = {"account_ref": recovered.account_ref, "workspace_ref": recovered.workspace_ref}
+        recovered_path = True
+    account = scope.get("account_ref") if isinstance(scope, dict) else None
+    workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
+    if (not isinstance(account, str) or not account
+            or not isinstance(workspace, str) or not workspace):
+        raise CommandScopeRecoveryError("unavailable")
+    if not recovered_path:
+        failure = await validate_established_scope(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            account_ref=account, connector_workspace=workspace,
+        )
+        if failure is not None:
+            raise CommandScopeRecoveryError(failure)
+    return account, workspace, recovered_path

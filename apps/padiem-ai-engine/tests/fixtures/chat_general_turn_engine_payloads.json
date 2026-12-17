@@ -1,0 +1,374 @@
+{
+  "_provenance": {
+    "app_id": "padiem-chat",
+    "chat_builders": [
+      "app.task_modes.get_task_mode('auto')",
+      "B62EngineOrchestrationBridge.build_engine_request",
+      "PadiemAiEngineClient.orchestrate"
+    ],
+    "consumers": [
+      "apps/padiem-ai-engine/tests/test_chat_general_turn_engine_contract.py",
+      "apps/korean-ai-platform/tests/test_engine_b14_execute_contract.py"
+    ],
+    "engine_path": "/internal/v1/orchestrate",
+    "pinned_inputs": [
+      "user_id",
+      "messages",
+      "model_id",
+      "conversation_id",
+      "additional_system_context",
+      "product_identity",
+      "timeout_seconds",
+      "conversation_options"
+    ],
+    "producer": "apps/padiem-chat/tests/test_chat_engine_general_turn_wire_contract.py"
+  },
+  "admin_grade_verified_administrator": {
+    "body": {
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "conversation_options": {
+            "administrator": true,
+            "depth": null,
+            "grade": "admin",
+            "input_chars": null,
+            "model_override": false,
+            "text_length": 11
+          },
+          "max_retries": 1,
+          "model": "padiem-profile/admin-hold",
+          "product_tier": "admin"
+        },
+        "optimize_for": "korean",
+        "system_instruction": null,
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {
+        "timeout_seconds": 52.0
+      },
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "session_id": "conv_contract_0001",
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "conversation_id": "conv_contract_0001",
+      "conversation_options": {
+        "administrator": true,
+        "depth": null,
+        "grade": "admin",
+        "input_chars": null,
+        "model_override": false,
+        "text_length": 11
+      },
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/admin-hold",
+      "timeout_seconds": 52.0,
+      "user_id": "user_contract_01"
+    }
+  },
+  "free_grade_member_route": {
+    "body": {
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "conversation_options": {
+            "administrator": false,
+            "depth": null,
+            "grade": "free",
+            "input_chars": null,
+            "model_override": false,
+            "text_length": 11
+          },
+          "max_retries": 1,
+          "model": "padiem-profile/free-hold",
+          "product_tier": "free"
+        },
+        "optimize_for": "korean",
+        "system_instruction": null,
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {
+        "timeout_seconds": 52.0
+      },
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "session_id": "conv_contract_0001",
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "conversation_id": "conv_contract_0001",
+      "conversation_options": {
+        "administrator": false,
+        "depth": null,
+        "grade": "free",
+        "input_chars": null,
+        "model_override": false,
+        "text_length": 11
+      },
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/free-hold",
+      "timeout_seconds": 52.0,
+      "user_id": "user_contract_01"
+    }
+  },
+  "legacy_turn_without_options": {
+    "body": {
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "max_retries": 1,
+          "model": "padiem-profile/plus-hold"
+        },
+        "optimize_for": "korean",
+        "system_instruction": null,
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {},
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "conversation_id": null,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/plus-hold",
+      "user_id": "user_contract_01"
+    }
+  },
+  "max_grade_deep_with_context": {
+    "body": {
+      "additional_system_context": "검색 근거: 회의록 2건",
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "conversation_options": {
+            "administrator": false,
+            "depth": "deep",
+            "grade": "max",
+            "input_chars": null,
+            "model_override": false,
+            "text_length": 11
+          },
+          "max_retries": 1,
+          "model": "padiem-profile/max-hold",
+          "product_tier": "max"
+        },
+        "optimize_for": "korean",
+        "system_instruction": "당신은 파디엠 AI입니다.",
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {
+        "timeout_seconds": 52.0
+      },
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "session_id": "conv_contract_0001",
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "additional_system_context": "검색 근거: 회의록 2건",
+      "conversation_id": "conv_contract_0001",
+      "conversation_options": {
+        "administrator": false,
+        "depth": "deep",
+        "grade": "max",
+        "input_chars": null,
+        "model_override": false,
+        "text_length": 11
+      },
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/max-hold",
+      "product_identity": "당신은 파디엠 AI입니다.",
+      "timeout_seconds": 52.0,
+      "user_id": "user_contract_01"
+    }
+  },
+  "plus_grade_normal_depth": {
+    "body": {
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "conversation_options": {
+            "administrator": false,
+            "depth": "normal",
+            "grade": "plus",
+            "input_chars": null,
+            "model_override": false,
+            "text_length": 11
+          },
+          "max_retries": 1,
+          "model": "padiem-profile/plus-hold",
+          "product_tier": "plus"
+        },
+        "optimize_for": "korean",
+        "system_instruction": null,
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {
+        "timeout_seconds": 52.0
+      },
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "session_id": "conv_contract_0001",
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "conversation_id": "conv_contract_0001",
+      "conversation_options": {
+        "administrator": false,
+        "depth": "normal",
+        "grade": "plus",
+        "input_chars": null,
+        "model_override": false,
+        "text_length": 11
+      },
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/plus-hold",
+      "timeout_seconds": 52.0,
+      "user_id": "user_contract_01"
+    }
+  },
+  "pro_grade_member_model_override": {
+    "body": {
+      "agent": {
+        "description": "일반 질문에 자연스럽게 답합니다.",
+        "id": "b62_auto",
+        "max_tokens": null,
+        "model_policy": {
+          "conversation_options": {
+            "administrator": false,
+            "depth": null,
+            "grade": "pro",
+            "input_chars": 300,
+            "model_override": true,
+            "text_length": 11
+          },
+          "max_retries": 1,
+          "model": "padiem-profile/pro-hold",
+          "product_tier": "pro"
+        },
+        "optimize_for": "korean",
+        "system_instruction": null,
+        "task_type": "general",
+        "title": "자동 추천"
+      },
+      "app_id": "padiem-chat",
+      "execution_context": {
+        "timeout_seconds": 52.0
+      },
+      "max_retries": 3,
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "require_evidence": false,
+      "require_verification": false,
+      "session_id": "conv_contract_0001",
+      "subject_id": "user_contract_01"
+    },
+    "inputs": {
+      "conversation_id": "conv_contract_0001",
+      "conversation_options": {
+        "administrator": false,
+        "depth": null,
+        "grade": "pro",
+        "input_chars": 300,
+        "model_override": true,
+        "text_length": 11
+      },
+      "messages": [
+        {
+          "content": "이번 주 일정 정리해 줘",
+          "role": "user"
+        }
+      ],
+      "model_id": "padiem-profile/pro-hold",
+      "timeout_seconds": 52.0,
+      "user_id": "user_contract_01"
+    }
+  }
+}

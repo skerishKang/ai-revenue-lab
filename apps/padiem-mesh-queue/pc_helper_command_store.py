@@ -29,7 +29,15 @@ the helper's part and comes separately.
   route like any other result: a result still has exactly one way in. A job handed out is not
   handed out again within one lease, so a result the route keeps refusing is asked about once a
   lease, not every round.
+* Browser steps (#105), only while MESH_QUEUE_PC_HELPER_BROWSER=on as well, on top of the
+  commands and the public stop read. A step is handed over only when it is byte for byte one
+  the server's browser builder made (``browser_step_op``), so the verified-bundle preamble
+  (#9907), the pinned helper hash (#9994) and the broker's own Job ride with it unchanged, and
+  only to a helper whose last ask said it runs browser steps and takes the per-job stop read.
+  The row keeps its console mode, so a step that comes back is run by the executor exactly as
+  today, under its dispatch Job (#9980) and its confirmed stop read before the send (#9994).
 """
+
 
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ import json
 
 from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
+from app.claw_pc_browser_command import browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
 from pc_helper_job_store import attempt_nonce
 from pc_helper_report_store import _RECORDED
@@ -90,7 +99,21 @@ def direct_command(arguments, job_operation) -> bool:
             and isinstance(material["command"], str) and bool(material["command"]))
 
 
+def browser_job(arguments, job_operation, background) -> bool:
+    """Whether a staged command is one browser step exactly as the server built it (#105)."""
+    if (background is not False or arguments.get("kind") != "command"
+            or arguments.get("user_mode") is True or arguments.get("read_only") is True):
+        return False
+    op = browser_step_op(arguments.get("tool_request_ref"), arguments.get("command_text"))
+    if op is None:
+        return False
+    return job_operation is None or (op == "browser_act" and job_operation.get("op") == op)
+
+
 class PcHelperCommandStore:
+    #: #105: browser steps go to the helper too. Set only while the helper browser switch is on.
+    browser = False
+
     def __init__(self, db, history, jobs, reports, *, now=None):
         self.db = db
         self.history = history
@@ -99,15 +122,21 @@ class PcHelperCommandStore:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._offered: dict[str, int] = {}
 
-    async def offer(self, row, arguments, job_operation) -> bool:
+    async def offer(self, row, arguments, job_operation, *, background=False) -> bool:
         """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
-        if row.get("nonce_sha256") is not None or not direct_command(arguments, job_operation):
+        if row.get("nonce_sha256") is not None:
+            return False
+        if direct_command(arguments, job_operation):
+            browser, assign = False, self.jobs.assign_pc_helper_job
+        elif self.browser and browser_job(arguments, job_operation, background):
+            browser, assign = True, self.jobs.assign_browser_job
+        else:
             return False
         link = await self.db.prepare(_LINK).bind(
             arguments.get("user_id"), arguments.get("node_ref")).first()
-        if link is None or not self.jobs.present(link["link_id"]):
+        if link is None or not self.jobs.present(link["link_id"], browser=browser):
             return False
-        answer = await self.jobs.assign_pc_helper_job(dispatch_id=row["dispatch_id"])
+        answer = await assign(dispatch_id=row["dispatch_id"])
         return answer.get("outcome") == "assigned"
 
     async def renew(self, dispatch_id) -> str | None:

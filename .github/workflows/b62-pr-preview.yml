@@ -35,6 +35,9 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Base wait before the single 8000072 retry; up to 15 s of jitter is added
+      # so PRs that were refused together do not retry together.
+      PAGES_RATE_LIMIT_WAIT_SECONDS: "30"
       PROJECT_NAME: padiem-chat-pr-preview
       PREVIEW_BRANCH: pr-${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -74,12 +77,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4 pages deploy apps/padiem-chat/static \
-            --project-name "${PROJECT_NAME}" \
-            --branch "${PREVIEW_BRANCH}" \
-            --commit-hash "${HEAD_SHA}" \
-            --commit-message "B62 PR #${{ github.event.pull_request.number }} exact-head visual preview" \
-            --commit-dirty=false 2>&1 | tee /tmp/pages-deploy.log
+          deploy_once() {
+            npx --yes wrangler@4 pages deploy apps/padiem-chat/static \
+              --project-name "${PROJECT_NAME}" \
+              --branch "${PREVIEW_BRANCH}" \
+              --commit-hash "${HEAD_SHA}" \
+              --commit-message "B62 PR #${{ github.event.pull_request.number }} exact-head visual preview" \
+              --commit-dirty=false 2>&1 | tee /tmp/pages-deploy.log
+          }
+          # Several PRs updated at once can hit Cloudflare's account-level
+          # deployment rate limit (code 8000072, "creating deployments too
+          # quickly"). Only that code waits briefly and retries exactly once;
+          # any other error, or a second refusal, fails the step as before.
+          rc=0
+          deploy_once || rc=$?
+          if [ "${rc}" -ne 0 ]; then
+            if ! grep -Eq '(^|[^0-9])8000072([^0-9]|$)' /tmp/pages-deploy.log; then
+              exit "${rc}"
+            fi
+            wait_seconds=$(( PAGES_RATE_LIMIT_WAIT_SECONDS + RANDOM % 16 ))
+            echo "PAGES_DEPLOY_RATE_LIMITED=8000072 retry_in=${wait_seconds}s attempt=2/2"
+            sleep "${wait_seconds}"
+            deploy_once
+          fi
 
           immutable_url="$(grep -Eo 'https://[0-9a-f]+\.'"${PROJECT_NAME}"'\.pages\.dev' /tmp/pages-deploy.log | head -n 1)"
           alias_url="https://${PREVIEW_BRANCH}.${PROJECT_NAME}.pages.dev"

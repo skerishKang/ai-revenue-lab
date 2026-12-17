@@ -258,11 +258,17 @@ def _state(command_exec: bool = True):
     source = routes.build_oracle_mesh_return_source(
         _mapping(command_exec), SECRET, routes.EXECUTION_MODE_MESH)
     assert source is not None
-    return SimpleNamespace(
+    identity = Identity()
+    state = SimpleNamespace(
         oracle_mesh_return_source=source,
-        control_plane_identity_authority=Identity(),
+        control_plane_identity_authority=identity,
         history_store=History(),
         connector_txt_read_source=None,
+        pc_device_pairing_store=active_owner_pairing(OWNER, DEVICE),
+    )
+    return attach_owner_identity(
+        state, owner=OWNER, subject=SUBJECT, tenant=TENANT_WS,
+        session_id="session.canonical.owner.1", authority=identity,
     )
 
 
@@ -681,12 +687,12 @@ class EngineIdentity(Identity):
         from padiem_control_plane.auth_sessions import AuthSessionSnapshot
         from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
-        assert product_id == "b54-padiem-claw"
+        assert product_id in ("b62", "b54-padiem-claw")
         assert product_user_id == OWNER
         now = datetime.now(timezone.utc)
         return AuthSessionSnapshot(
             session_id="s_verified",
-            product_id="b54-padiem-claw",
+            product_id=product_id,
             subject=CanonicalSubjectRef(
                 subject_type=SubjectType.USER, subject_id="sub_verified",
             ),
@@ -696,9 +702,18 @@ class EngineIdentity(Identity):
         )
 
 
+def _attach_engine_identity(state):
+    identity = EngineIdentity()
+    state.control_plane_identity_authority = identity
+    attach_owner_identity(
+        state, owner=OWNER, subject="sub_verified", tenant=TENANT_WS,
+        session_id="s_verified", authority=identity,
+    )
+
+
 def test_signed_engine_desktop_dispatch_reuses_real_owner_checks():
     state = _state()
-    state.control_plane_identity_authority = EngineIdentity()
+    _attach_engine_identity(state)
     response = asyncio.run(routes.oracle_mesh_engine_desktop_call(
         _signed_engine_request(state)
     ))
@@ -733,7 +748,7 @@ def test_signed_engine_desktop_tampered_proof_rejected():
 
 def test_signed_engine_desktop_command_grant_off_rejected():
     state = _state(command_exec=False)
-    state.control_plane_identity_authority = EngineIdentity()
+    _attach_engine_identity(state)
     response = asyncio.run(routes.oracle_mesh_engine_desktop_call(
         _signed_engine_request(state)
     ))
@@ -746,7 +761,7 @@ def test_signed_engine_status_returns_owner_pinned_result():
     import hmac
     import time
     state = _state()
-    state.control_plane_identity_authority = EngineIdentity()
+    _attach_engine_identity(state)
     posted = asyncio.run(routes.oracle_mesh_engine_desktop_call(
         _signed_engine_request(state)
     ))
@@ -780,7 +795,7 @@ def test_signed_engine_image_fetch_returns_actual_pinned_jpeg():
     import time
 
     state = _state()
-    state.control_plane_identity_authority = EngineIdentity()
+    _attach_engine_identity(state)
     dispatched = asyncio.run(routes.oracle_mesh_engine_desktop_call(
         _signed_engine_request(state)
     ))
@@ -813,3 +828,55 @@ def test_signed_engine_image_fetch_returns_actual_pinned_jpeg():
     assert original.headers["X-Oracle-Mesh-Content-SHA256"] == digest
     assert signed_image("sub_foreign").status_code == 401
     assert signed_image("sub_verified", "run_foreign").status_code == 404
+
+
+class _DesktopLinkStore:
+    def __init__(self, devices, *, fail=False):
+        self.devices = list(devices)
+        self.fail = fail
+
+    async def list_helper_update_preferences(self, *, user_id):
+        if self.fail:
+            raise OSError("synthetic link store failure")
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "link-" + d, "mesh_node_id": d} for d in self.devices]
+
+
+def test_desktop_foreign_pc_link_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    state.pc_device_pairing_store = _DesktopLinkStore(["device-other"])
+    status, body, _ = _dispatch(state)
+    assert status == 409
+    assert body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
+
+
+def test_desktop_link_paused_after_strict_scope_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    links = _DesktopLinkStore([DEVICE])
+    state.pc_device_pairing_store = links
+    original = state.history_store.get_claw_run
+
+    async def get_run(user_id, run_id):
+        value = await original(user_id, run_id)
+        links.devices = []
+        return value
+
+    state.history_store.get_claw_run = get_run
+    status, body, _ = _dispatch(state)
+    assert status == 409
+    assert body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
+
+
+def test_desktop_link_store_failure_is_503_not_missing_link(monkeypatch):
+    setup_auth(monkeypatch)
+    state = _state()
+    state.pc_device_pairing_store = _DesktopLinkStore([DEVICE], fail=True)
+    status, body, _ = _dispatch(state)
+    assert status == 503
+    assert body["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert state.history_store.rows == {}

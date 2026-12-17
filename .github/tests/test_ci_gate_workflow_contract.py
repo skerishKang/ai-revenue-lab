@@ -29,6 +29,8 @@ def normalize(value):
 # 1b55e866ea85036c0b872127c37cedbef6c86dcb. Embedded so shallow clones work.
 # Refreshed for the seven b62-padiem-chat-ci jobs whose runs-on moved to the
 # GitHub-hosted image when the self-hosted runner pool was retired.
+# b62-chat-pytest refreshed when its shard step moved from round-robin to the
+# measured-time split (b62_chat_pytest_shards.py); its `if` is unchanged.
 BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a116446454012652a62970a3bb2266d38189929bbfc11a09',
                             'b62-static-ui': 'e19bfebcb8ee97aff3ca174aaadf02ba88305bd1fefd42a7195f97618ffb2733',
                             'b62-registry-contract': '0039f69427e2cd28bb4e9c1813a47c7ab2c5f6a4227838cb17d356b93b66165a',
@@ -36,7 +38,7 @@ BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a11
                             'b62-ui-mixed-tests': '9cf9e9b4b0366423bf63e851495d9523ceebf79065f89065b113b84b26735c1c',
                             'b62-tests-only-tests': '3120c2cfc12ca88f8b79d15398b67f32506a1d382c6cd4a179e09c067084abc8',
                             'b62-source-read-tests': '658140345ea826eca9c7a9bdaf1789c65741035640edd1c0135899fc43b5d3cf',
-                            'b62-chat-pytest': '0e520c529c41083dc2a1c42b4ca48e3f7e3e11361c5c8cc3074b222d51530c0b',
+                            'b62-chat-pytest': 'b0942d131fb0bb0a9ecff82f80d8ae7196d273d8ab914bf0ac77582ac237d023',
                             'b62-date-golden-contract': 'b194a77eb79dd8482b94159ba928f1fa1171b93c3b96a766e2a2f0667af84a15',
                             'b62-test': 'ad9b18910832a2a36d45495ab1946acbfe07def64f60c53d28ba01ad114c3b7c',
                             'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',

@@ -2,7 +2,8 @@
 
 Deleting a conversation marks ``deleted_at`` (30-day retention). These helpers
 add the user-facing trash list, restore, permanent delete with full-context R2
-cleanup, and the project hard-delete cleanup. The public methods on
+cleanup, and the project hard-delete cleanup. The trashed-project page lives
+here too, next to the conversation page that shares its cursor. The public methods on
 ``ConversationStore`` are thin forwarders kept for the D1 store contract.
 """
 from __future__ import annotations
@@ -19,9 +20,12 @@ from .chat_attachment_links import (
 )
 from .conversation_purge import full_context_keys_for_rows
 from .history_constants import _require_product_scope
+from .history_constants import MAX_PROJECTS
 from .history_errors import HistoryError
+from .history_rows import _project_from_row
 from .history_text import _now_iso
 from .project_files import _changed_row_count, original_object_missing, project_file_trash_expired
+from .trash_cursor import trash_after_sql, trash_page
 
 _LOG = logging.getLogger(__name__)
 
@@ -48,15 +52,44 @@ async def _trashed_row(store: Any, user_id: str, conversation_id: str, *, scope:
 async def list_trashed_conversations(
     store: Any, user_id: str, *, product_scope: str, limit: int | None = None,
 ) -> list[dict[str, Any]]:
+    rows, _ = await list_trashed_conversations_page(
+        store, user_id, product_scope=product_scope, limit=limit,
+    )
+    return rows
+
+
+async def list_trashed_conversations_page(
+    store: Any, user_id: str, *, product_scope: str,
+    limit: int | None = None, cursor: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """One trash page, newest deletion first, and the next (deleted_at, id) cursor."""
     scope = _require_product_scope(product_scope)
     bounded = 50 if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50 else limit
+    after, values = trash_after_sql(cursor)
     rows = await store._all(
         "SELECT id, title, project_id, created_at, updated_at, deleted_at FROM conversations "
-        "WHERE user_id=? AND product_scope=? AND deleted_at IS NOT NULL "
-        "ORDER BY deleted_at DESC, id DESC LIMIT ?",
-        user_id, scope, bounded,
+        "WHERE user_id=? AND product_scope=? AND deleted_at IS NOT NULL" + after
+        + " ORDER BY deleted_at DESC, id DESC LIMIT ?",
+        user_id, scope, *values, bounded + 1,
     )
-    return [_public_row(row) for row in rows]
+    page, next_cursor = trash_page(rows, bounded)
+    return [_public_row(row) for row in page], next_cursor
+
+
+async def list_trashed_projects_page(
+    store: Any, user_id: str, *, limit: int = MAX_PROJECTS, cursor: str | None = None,
+) -> tuple[list[Any], str | None]:
+    """Trashed projects one page at a time, on the project list's own page size."""
+    size = MAX_PROJECTS if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_PROJECTS)
+    after, values = trash_after_sql(cursor)
+    rows = await store._all(
+        "SELECT id, name, instructions, created_at, updated_at, deleted_at, purging_at FROM projects "
+        "WHERE user_id=? AND deleted_at IS NOT NULL" + after
+        + " ORDER BY deleted_at DESC, id DESC LIMIT ?",
+        user_id, *values, size + 1,
+    )
+    page, next_cursor = trash_page(rows, size)
+    return [_project_from_row(row) for row in page], next_cursor
 
 
 async def get_trashed_conversation(

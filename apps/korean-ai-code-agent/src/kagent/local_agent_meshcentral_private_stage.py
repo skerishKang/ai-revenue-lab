@@ -168,6 +168,73 @@ def private_scope_name(token: str) -> str:
     return hashlib.sha256(token.encode("ascii")).hexdigest()[:32]  # tier-limit-keep: 1 128-bit scope identity
 
 
+#: The dispatch file lane's own scope prefix (#10013); only folders with it are swept.
+DISPATCH_SCOPE_PREFIX = "padiem-dispatch-"
+#: A scope a stopped dispatch left behind is swept by the next dispatch of the same
+#: account once it is at least this old (#10021). The work on the PC has no ceiling, so
+#: no age can tell a long run from a stopped one: a live dispatch's scope is kept by its
+#: marker naming a live process (below) and by its script held open without delete
+#: sharing. The age only keeps one console from touching a scope another console on the
+#: same PC has just created.
+STALE_DISPATCH_SCOPE_MIN_AGE_SECONDS = 900  # tier-limit-keep: 4 물리 보호: 방금 만든 전용 폴더를 다른 콘솔이 청소하지 않게 한다
+
+
+def stale_dispatch_scope_sweep_ps(marker_prefix: str) -> str:
+    """PowerShell that removes old dispatch scopes a stopped run left behind (#10021).
+
+    A dispatch ended by a stop (``taskkill``) never reaches its own ``finally``, so its
+    scope folder and staged script stay. The next dispatch of the same account runs this
+    on its own console line once it made its own scope, so ``$base``, ``$d``, ``$sid`` and
+    ``pstAcl`` come from a policy that already checked the base. Only a folder this lane
+    made is removed: the exact name, a real directory, the private DACL of the executing
+    account, older than the age above, and no live dispatch's marker names it.
+
+    A dispatch writes its marker (``<temp>\\<marker_prefix><dispatch id>.pid``: pid, host
+    tag, start time) before it creates its scope and removes it only after its scope is
+    gone, so while the dispatch lives its marker names its scope by the same hash
+    ``private_scope_name`` gives. A scope stays when that marker names a process that is
+    still running with the recorded start time (#7564), or names a pid with no recorded
+    start time, or cannot be read. A marker can only keep a folder, never remove one, so
+    its owner is not checked here. Every failure is swallowed and keeps the folder, so the
+    sweep can never fail or delay the dispatch that runs it.
+    """
+    if re.fullmatch(r"[a-z-]+", marker_prefix) is None:
+        raise ValueError("the marker prefix is not the dispatch lane's")
+    width = str(len(private_scope_name(DISPATCH_SCOPE_PREFIX)))
+    name = "^" + DISPATCH_SCOPE_PREFIX + "[0-9a-f]{" + width + "}$"
+    age = str(STALE_DISPATCH_SCOPE_MIN_AGE_SECONDS)
+    return (
+        "try{"
+        "$__swn=$null;"
+        "$__sws=@([IO.Directory]::EnumerateDirectories($base,'" + DISPATCH_SCOPE_PREFIX + "*'));"
+        "foreach($__swp in $__sws){try{"
+        "if($__swp -ieq $d){continue};"
+        "if([IO.Path]::GetFileName($__swp) -cnotmatch '" + name + "'){continue};"
+        "$__swo=[IO.DirectoryInfo]::new($__swp);"
+        "if(([int]$__swo.Attributes -band 1040) -ne 16){continue};"
+        "if($__swo.LastWriteTimeUtc -ge [DateTime]::UtcNow.AddSeconds(-" + age + ")){continue};"
+        # The markers are read once per sweep, keyed by the scope name each one names.
+        "if($null -eq $__swn){$__swt=@{};$__swa=[Security.Cryptography.SHA256]::Create();"
+        "foreach($__swf in @([IO.Directory]::EnumerateFiles([IO.Path]::GetTempPath(),'"
+        + marker_prefix + "*.pid'))){"
+        "if([IO.Path]::GetFileName($__swf) -cmatch '^" + marker_prefix + "(.+)[.]pid$'){"
+        "$__swt['" + DISPATCH_SCOPE_PREFIX + "'+[BitConverter]::ToString($__swa.ComputeHash("
+        "[Text.Encoding]::ASCII.GetBytes($Matches[1]))).Replace('-','').Substring(0," + width
+        + ").ToLower()]=$__swf}};"
+        "$__swn=$__swt};"
+        "$__swm=$__swn[[IO.Path]::GetFileName($__swp)];"
+        "if($__swm){$__swk=$true;try{$__swv=@(Get-Content -LiteralPath $__swm -TotalCount 3);"
+        "$__swr=Get-CimInstance Win32_Process -Filter ('ProcessId='+[uint32]$__swv[0]);"
+        "if(-not $__swr -or ($__swv[2] -and [string]$__swr.CreationDate.ToFileTime() -ne $__swv[2]))"
+        "{$__swk=$false}}catch{};"
+        "if($__swk){continue}};"
+        "pstAcl $__swp 16 $true;"
+        "[IO.Directory]::Delete($__swp,$true)"
+        "}catch{}}"
+        "}catch{}"
+    )
+
+
 def private_scope(
     token: str,
     *,
