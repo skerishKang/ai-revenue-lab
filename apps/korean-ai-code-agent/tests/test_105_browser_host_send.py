@@ -183,7 +183,13 @@ def test_cancel_during_auth_does_not_write_final_browser_request(tmp_path, monke
     outcome = _run(command_port, cancel_probe, session_lane=False)
     assert (tmp_path / "auth-release").exists()
     assert not (tmp_path / "wire").exists(), "the final request reached WebSocket.send"
-    assert probes == [(False, False), (True, True)]
+    # #10024: how many probes see the auth wait depends on how long the first
+    # Node start takes, so the count is not part of the property. What the gate
+    # guarantees: the cancel is observed only together with the client having
+    # entered the send path, and every probe before it saw neither.
+    assert len(probes) >= 2, "the auth wait must be observed before the cancel"
+    assert probes[-1] == (True, True)
+    assert probes[:-1] == [(False, False)] * (len(probes) - 1)
     assert outcome.termination == "cancelled"
     assert outcome.exit_code is None and outcome.output == b""
     assert stops == [], "pre-send refusal must not stop anything on the PC"
