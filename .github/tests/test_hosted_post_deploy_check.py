@@ -56,7 +56,7 @@ def test_trigger_is_workflow_dispatch_only() -> None:
     assert set(triggers) == {"workflow_dispatch"}
     inputs = triggers["workflow_dispatch"]["inputs"]
     assert inputs["sha"]["required"] is True
-    assert set(inputs) == {"sha", "screen_sha"}
+    assert set(inputs) == {"sha", "screen_sha", "api_sha"}
 
 
 def test_every_job_runs_on_a_github_hosted_image() -> None:
@@ -207,7 +207,7 @@ class FakeProduction:
     def __init__(self, *, index=INDEX, health=None):
         self.requests = []
         self.index = index
-        self.health = health if health is not None else {"status": "ok", "app": "padiem-chat"}
+        self.health = health if health is not None else {"status": "ok", "app": "padiem-chat", "sha": SHA}
 
     def open(self, request, timeout=None):
         parts = urlsplit(request.full_url)
@@ -271,8 +271,9 @@ def test_full_run_passes_and_prints_nothing_from_the_environment(tmp_path, capsy
     out = capsys.readouterr().out
     rows = _rows(summary)
     assert code == 0, summary
-    assert [name for name, (result, _) in rows.items() if result != "PASS"] == ["API 버전 도장"]
+    assert [name for name, (result, _) in rows.items() if result != "PASS"] == []
     assert rows["화면 버전 도장"] == ("PASS", "?v=01234567")
+    assert rows["API 버전 도장"] == ("PASS", "sha=" + SHA[:12])
     for text in (out, summary):
         assert FAKE_TOKEN not in text
     assert "HOSTED_POST_DEPLOY_CHECK=PASS" in out
@@ -299,9 +300,33 @@ def test_screen_stamp_can_name_the_previous_front_release(tmp_path) -> None:
     assert _rows(summary)["화면 버전 도장"] == ("PASS", "?v=01234567")
 
 
+@pytest.mark.parametrize("health,reason", [
+    ({"status": "ok", "app": "padiem-chat", "sha": "unknown"}, "sha=unknown"),
+    ({"status": "ok", "app": "padiem-chat"}, "공개 /health에 sha 없음"),
+    ({"status": "ok", "app": "padiem-chat", "sha": "f" * 40}, "sha ffffffffffff ≠ 0123456789ab"),
+    ({"status": "ok", "app": "padiem-chat", "sha": "/srv/release"}, "sha 모양 다름"),
+])
+def test_the_api_stamp_must_name_the_expected_release(tmp_path, health, reason) -> None:
+    fake = FakeProduction(health=health)
+    code, summary, _ = _run(fake, tmp_path)
+    rows = _rows(summary)
+    assert code == 1
+    assert rows["API 버전 도장"] == ("FAIL", reason)
+    assert rows["Chat /health"] == ("SKIP", "앞 단계 실패로 멈춤")
+
+
+def test_the_api_stamp_can_name_the_release_a_skipped_chat_kept(tmp_path) -> None:
+    previous = "f" * 40
+    fake = FakeProduction(health={"status": "ok", "app": "padiem-chat", "sha": previous})
+    code, summary, _ = _run(fake, tmp_path, extra=("--api-sha", previous))
+    assert code == 0
+    assert _rows(summary)["API 버전 도장"] == ("PASS", "sha=" + previous[:12])
+
+
 @pytest.mark.parametrize("argv", [
     ["--sha", "ABC"],
     ["--sha", SHA, "--screen-sha", "123"],
+    ["--sha", SHA, "--api-sha", "unknown"],
     ["--sha", SHA, "--tiers", "free"],
 ])
 def test_invalid_inputs_stop_before_any_request(argv) -> None:

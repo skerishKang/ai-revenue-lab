@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: ""
+      api_sha:
+        description: Expected /health sha when the release kept the previous Chat service (blank = sha)
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -45,10 +50,12 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           SCREEN_SHA: ${{ inputs.screen_sha }}
+          API_SHA: ${{ inputs.api_sha }}
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INPUT_SHA=INVALID"; exit 1; }
           [[ -z "$SCREEN_SHA" || "$SCREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INPUT_SCREEN_SHA=INVALID"; exit 1; }
+          [[ -z "$API_SHA" || "$API_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INPUT_API_SHA=INVALID"; exit 1; }
           echo "INPUTS=VALID"
 
       - name: Run the public origin checks
@@ -56,9 +63,11 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
           SCREEN_SHA: ${{ inputs.screen_sha }}
+          API_SHA: ${{ inputs.api_sha }}
         run: |
           set -euo pipefail
           python3 -I .github/scripts/hosted_post_deploy_check.py \
             --sha "$SHA" \
             --screen-sha "${SCREEN_SHA:-$SHA}" \
+            --api-sha "${API_SHA:-$SHA}" \
             --summary "$GITHUB_STEP_SUMMARY"
