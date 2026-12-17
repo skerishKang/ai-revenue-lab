@@ -274,6 +274,10 @@ class ResolvedModelPolicy:
     model_id: str
     messages: list[dict[str, str]]
     profile: str = DEFAULT_CHAT_PROFILE
+    #: True only when the user explicitly chose this exact model. A default
+    #: tier route is False: the B14 request then omits the model so B14 follows
+    #: its own registry order for the declared product tier.
+    model_selected: bool = True
 
 
 class ModelPolicyError(ValueError):
@@ -307,6 +311,7 @@ def resolve_tier_policy(
     if not isinstance(tier_id, str):
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
     normalized = tier_id.strip().lower()
+    selected = _user_selected_model()
     if normalized == "free":
         # No paid-member entitlement needed: caller authentication and usage
         # controls are enforced by the actual Chat route before provider dispatch.
@@ -315,6 +320,7 @@ def resolve_tier_policy(
             model_id=override or FREE_B14_MODEL_ID,
             messages=out,
             profile="free",
+            model_selected=selected,
         )
     if normalized == "admin":
         # Verified global model admins only; entitlement is proven by the
@@ -327,6 +333,7 @@ def resolve_tier_policy(
             model_id=model_id,
             messages=out,
             profile="free" if model_id == FREE_B14_MODEL_ID else "high",
+            model_selected=selected,
         )
     label = TIER_ID_TO_LABEL.get(normalized)
     if label is None:
@@ -340,6 +347,7 @@ def resolve_tier_policy(
             model_id=override,
             messages=out,
             profile=TIER_ID_TO_PROFILE[normalized],
+            model_selected=selected,
         )
 
     try:
@@ -371,6 +379,7 @@ def resolve_tier_policy(
         model_id=model_id,
         messages=out,
         profile=TIER_ID_TO_PROFILE[normalized],
+        model_selected=False,
     )
 
 
@@ -442,7 +451,22 @@ def resolve_model_policy(
     return ResolvedModelPolicy(
         DEFAULT_B14_MODEL_ID,
         [dict(message) for message in messages],
+        model_selected=False,
     )
+
+
+def _user_selected_model() -> bool:
+    """Whether this turn carries the user's explicit model choice.
+
+    ``ConversationTurnOptions.model_override`` is set by the server-built
+    conversation plan only when the selected model differs from the grade
+    default. Requests without that plan (central route, legacy default) keep
+    the default tier order, so the model is not pinned.
+    """
+    from padiem_ai_core.conversation_bounds import current_turn_options
+
+    turn = current_turn_options()
+    return bool(turn is not None and turn.model_override)
 
 
 def model_supports(model_id: str, capability: str) -> bool:
