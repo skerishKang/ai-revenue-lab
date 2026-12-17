@@ -149,19 +149,13 @@ def _install_session_stubs(route_module: Any, monkeypatch: Any) -> None:
     monkeypatch.setattr(route_module, "AuthSessionSnapshot", _Session)
 
 
-def test_the_route_keeps_refusing_until_the_android_consent_screen_is_reviewed(monkeypatch: Any) -> None:
-    """#7732: the Android app has no consent screen or reviewed text yet, so
-    its UI version is outside the reviewed set. The grant refuses at the
-    Chat-side gate (403) before any authority RPC, and nothing is released.
-    """
-    import app.android_device_enrollment_routes as route_module
-
+def _recording_app() -> tuple[Any, dict[str, Any], dict[str, Any]]:
     granted: dict[str, Any] = {}
     issued: dict[str, Any] = {}
 
     class _Identity:
         async def grant_connector_enrollment_consent(self, **kwargs: Any) -> dict[str, Any]:
-            granted.update(kwargs)  # must never be reached while unreviewed
+            granted.update(kwargs)
             return {"device_id": kwargs.get("device_id"), "withdrawn_at": None}
 
     class _Host:
@@ -182,22 +176,98 @@ def test_the_route_keeps_refusing_until_the_android_consent_screen_is_reviewed(m
     class _App:
         state = _State()
 
+    return _App(), granted, issued
+
+
+def test_the_current_android_consent_version_is_granted_and_the_challenge_released(monkeypatch: Any) -> None:
+    """#7732: the Android app's version is in the server's single accepted
+    list, so the consent is granted with that version as sent and the one-time
+    pairing code is released to the device."""
+    import app.android_device_enrollment_routes as route_module
+
+    app, granted, issued = _recording_app()
     _install_session_stubs(route_module, monkeypatch)
     response = asyncio.run(
-        route_module.android_enrollment_challenge(_request(_valid_body(), app=_App()))
+        route_module.android_enrollment_challenge(_request(_valid_body(), app=app))
     )
     body = json.loads(response.body)
 
-    assert response.status_code == 403
-    assert body["error"]["code"] == "connector_enrollment_explicit_consent_required"
-    # Neither the grant nor the pairing-code release happens past the gate, and
-    # the credential/binding/scope never leave in the refusal either.
-    assert granted == {}
-    assert issued == {}
+    assert response.status_code == 200
+    assert body == {
+        "ok": True,
+        "challenge_id": "challenge.android.1",
+        "pairing_code": "a" * 32,
+        "expires_at": "2026-10-20T00:10:00Z",
+    }
+    assert granted == {
+        "session_id": "session.android.1",
+        "device_id": "device.android.1",
+        "confirmed": True,
+        "confirmation_version": "android-enrollment-consent-v1",
+    }
+    assert issued == {"canonical_session_id": "session.android.1", "device_id": "device.android.1"}
     rendered = json.dumps(body)
     assert "credential" not in rendered
     assert "binding_ref" not in rendered
-    assert "pairing_code" not in rendered
+
+
+@pytest.mark.parametrize("version", [
+    "android-enrollment-consent-v0",
+    "android-enrollment-consent-v2",
+])
+def test_another_android_consent_version_asks_for_re_consent_before_any_grant(
+    monkeypatch: Any, version: str,
+) -> None:
+    """#7732: an app built for other consent wording is refused with the
+    explicit-consent code and a re-consent message; nothing is granted and no
+    pairing code leaves."""
+    import app.android_device_enrollment_routes as route_module
+
+    app, granted, issued = _recording_app()
+    _install_session_stubs(route_module, monkeypatch)
+    response = asyncio.run(route_module.android_enrollment_challenge(
+        _request(_valid_body(confirmation_version=version), app=app)
+    ))
+    body = json.loads(response.body)
+
+    assert response.status_code == 403
+    assert body == {"ok": False, "error": {
+        "code": "connector_enrollment_explicit_consent_required",
+        "message": "동의 문구가 바뀌었습니다. 앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요.",
+    }}
+    assert granted == {}
+    assert issued == {}
+
+
+@pytest.mark.parametrize("version", [
+    "Android-Enrollment-Consent-V1",
+    "android-enrollment-consent-1",
+    "android_enrollment_consent_v1",
+    "android-enrollment-consent-v01",
+    "android-enrollment-consent-v1.0",
+    "android-enrollment-consent-v1x",
+    " android-enrollment-consent-v1",
+    "android-enrollment-consent-v1\n",
+    "",
+    1,
+    None,
+    True,
+])
+def test_a_differently_formed_version_is_a_malformed_request(monkeypatch: Any, version: Any) -> None:
+    """#7732: a value that is not an Android consent version is refused as a
+    malformed request (400), before any grant."""
+    import app.android_device_enrollment_routes as route_module
+
+    app, granted, issued = _recording_app()
+    _install_session_stubs(route_module, monkeypatch)
+    response = asyncio.run(route_module.android_enrollment_challenge(
+        _request(_valid_body(confirmation_version=version), app=app)
+    ))
+
+    assert response.status_code == 400
+    assert json.loads(response.body) == {"ok": False, "error": {"code": "connector_enrollment_invalid_request"}}
+    assert granted == {}
+    assert issued == {}
 
 
 def test_an_unreviewed_confirmation_version_is_refused_before_any_grant(monkeypatch: Any) -> None:
