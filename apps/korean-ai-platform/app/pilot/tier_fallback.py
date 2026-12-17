@@ -122,6 +122,22 @@ def tier_primary_for_grade(grade: str) -> str:
     return model_id if isinstance(model_id, str) else ""
 
 
+def tier_image_order(grade: str) -> tuple[str, ...]:
+    """The grade's ordered image models (Owner decision 2026-12-17), or ``()``.
+
+    Read from the private registry document only, through the same loader the
+    text rosters use. No switch, an unusable document, a grade the document does
+    not name and a grade without the field all answer empty: the gateway then
+    refuses an image request it would have to move, instead of guessing a model.
+    """
+    registry = _private_registry()
+    if registry is None:
+        return ()
+    from .model_registry_file import _private_module
+
+    return tuple(_private_module().tier_image_order(registry, grade))
+
+
 def effective_tier_primaries() -> dict[str, str]:
     """The exact model id serving each product grade, or ``{}`` without a usable document.
 

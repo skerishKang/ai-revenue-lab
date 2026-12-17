@@ -157,6 +157,8 @@ def _platform_secret_present(cm) -> bool:
 def resolve_manual_route(
     model_id: str,
     product_tier: str = "free",
+    *,
+    image_input: bool = False,
 ) -> RouteDecision:
     """Resolve a manual route for a specific model ID.
 
@@ -225,6 +227,17 @@ def resolve_manual_route(
 
     route_id = f"platform:{cm.model_id}"
 
+    if image_input:
+        from .tier_fallback import tier_image_order
+        image_order = tier_image_order(product_tier)
+        # A grade with no image order keeps the route it always had; the order
+        # changes nothing until the registry assigns one.
+        if image_order:
+            return _image_order_route(cm, product_tier, image_order, request_id=request_id,
+                                      route_id=route_id, cred_ok=cred_ok,
+                                      cred_status=cred_status, cred_source=cred_source,
+                                      plat_pid=plat_pid)
+
     from .tier_fallback import effective_tier_fallback, tier_primary_for_grade
     tier_primary = tier_primary_for_grade(product_tier)
     owner_tier_pair = bool(tier_primary) and model_id == tier_primary
@@ -277,12 +290,67 @@ def resolve_manual_route(
 
 
 
-def resolve_route(model_id: str, business14_options: dict[str, Any] | None = None) -> RouteDecision:
+def _image_order_route(cm, product_tier: str, image_order: tuple[str, ...], *,
+                       request_id: str, route_id: str,
+                       cred_ok, cred_status, cred_source, plat_pid) -> RouteDecision:
+    """The route of a request that carries an image (Owner decision 2026-12-17).
+
+    Such a request walks only its grade's image order, never the text roster:
+    a text-only model in that roster could not read the image. When the selected
+    model is the order's first model the rest of the order is its recovery list,
+    filtered like every other roster and also by the image capability. Any other
+    image-capable model stays pinned, exactly like a manual text route.
+    """
+    fallback_candidates: list[dict[str, str]] = []
+    reason_codes = ["manual_selection"]
+    if cm.model_id == image_order[0]:
+        reason_codes.append("owner_selected_image_order:" + product_tier)
+        for candidate_id in image_order[1:]:
+            target = get_catalog_by_id(candidate_id)
+            if (target is not None and target.enabled and "image" in target.capabilities
+                    and not excluded_from_owner_customer_selection(target.model_id)
+                    and not free_candidate_excluded_from_execution(target.model_id)
+                    and _platform_secret_present(target)):
+                fallback_candidates.append({
+                    "model_id": target.model_id,
+                    "upstream_model": target.upstream_model,
+                    "provider": target.provider,
+                    "platform_provider_id": target.platform_provider_id,
+                    "route_id": f"platform:{target.model_id}",
+                    "reason": "owner_selected_image_order",
+                })
+    return RouteDecision(
+        route_mode=RouteMode.MANUAL.value,
+        selected_provider=cm.provider,
+        selected_model=cm.model_id,
+        selected_upstream_model=cm.upstream_model,
+        selected_route_id=route_id,
+        reason_codes=reason_codes,
+        fallback_allowed=bool(fallback_candidates),
+        eligible_fallback=fallback_candidates,
+        excluded_candidates=[],
+        credential_available=cred_ok,
+        credential_status=cred_status,
+        evidence_status=EvidenceStatus.RESOLVED_NOT_CALLED.value,
+        request_id=request_id,
+        provider_mode=runtime_config.provider_mode,
+        credential_source=cred_source,
+        platform_provider_id=plat_pid,
+    )
+
+
+def resolve_route(
+    model_id: str,
+    business14_options: dict[str, Any] | None = None,
+    *,
+    image_input: bool = False,
+) -> RouteDecision:
     """Resolve a manual route without making upstream calls.
 
     There is no automatic route of any kind: every resolved route is manual,
     and an id outside the registered catalog is refused by the ordinary
-    unknown-model handling.
+    unknown-model handling. ``image_input`` marks a request that carries an
+    image: it follows the grade's image order instead of the text roster.
 
     Returns RouteDecision. Raises NoSafeRoute if routing fails.
     """
@@ -291,6 +359,7 @@ def resolve_route(model_id: str, business14_options: dict[str, Any] | None = Non
     return resolve_manual_route(
         model_id,
         product_tier=opts.get("product_tier", "free"),
+        **({"image_input": True} if image_input else {}),
     )
 
 

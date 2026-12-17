@@ -52,6 +52,7 @@ from .model_policy import (
     current_verified_member_grade,
     model_supports,
     resolve_request_model_policy,
+    tier_image_model_ids,
 )
 from .task_modes import TaskMode, get_task_mode, task_mode_public_metadata
 
@@ -792,6 +793,7 @@ def _multimodal_execution_request(
     model: str,
     additional_system_context: str | None,
     product_identity: str | None = PADIEM_IDENTITY_INSTRUCTION,
+    product_tier: str | None = None,
 ) -> MultimodalExecutionRequest:
     # Same model-native rule as the text lane: no PADIEM history total.
     context = _bounded_context(additional_system_context)
@@ -801,6 +803,9 @@ def _multimodal_execution_request(
             model=model,
             required_capabilities=("chat", "image"),
             product_identity=product_identity,
+            # Owner decision 2026-12-17: the grade names the image order B14
+            # moves this turn to. Absent keeps the request as it was.
+            **({"product_tier": product_tier} if product_tier is not None else {}),
         ),
         messages=_messages_for_b14(messages),
         additional_system_context=context,
@@ -1254,10 +1259,13 @@ class B14Client:
         attachment: ImageAttachment,
         additional_system_context: str | None,
         product: str | None = None,
+        product_tier: str | None = None,
     ) -> dict[str, Any]:
         """Run the existing single-image product path through the shared Core facade."""
 
-        if not model_supports(model, "image"):
+        # Owner decision 2026-12-17: a grade with an image order is served by
+        # B14 whatever its text model is; without one the model check decides.
+        if not model_supports(model, "image") and not tier_image_model_ids(current_request_tier_id()):
             raise ChatRuntimeError(
                 503,
                 "image_model_unavailable",
@@ -1269,6 +1277,7 @@ class B14Client:
             skill=skill,
             model=model,
             additional_system_context=additional_system_context,
+            product_tier=product_tier,
         )
         refusal = _B14RefusalObservation()
         core_client = B14ExecutionClient(
@@ -1562,6 +1571,7 @@ class B14Client:
                 attachment=attachment,
                 additional_system_context=bounded_context,
                 product=product,
+                product_tier=_request_product_tier(policy.profile),
             )
 
         return await self._complete_text(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from starlette.requests import Request
@@ -23,6 +24,39 @@ async def councillor_redirect(request: Request) -> RedirectResponse:
     return RedirectResponse("/apps/council/", status_code=302)
 
 
+#: A deployed commit, as the host deploy names a release directory.
+_RELEASE_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def release_sha_of(module_file) -> str:
+    """The commit whose release tree holds ``module_file``, or ``"unknown"``.
+
+    The host deploy runs Chat through a link it points at
+    ``<release root>/<sha>/apps/padiem-chat/app`` and proves what runs by that
+    link's real path (deploy/host-com2/deploy_from_main.sh,
+    ``chat_matches_previous_release``: the link is the deployment). So the real
+    path of this module names the commit the process loaded. Only a 40-hex
+    directory name in exactly that position counts; a plain checkout, a Worker
+    bundle or an unreadable path is "unknown", and no other part of the path
+    leaves this function.
+    """
+    try:
+        app_dir = Path(module_file).resolve().parent
+        project = app_dir.parent
+        apps = project.parent
+        candidate = apps.parent.name
+    except Exception:
+        return "unknown"
+    if (app_dir.name, project.name, apps.name) != ("app", "padiem-chat", "apps"):
+        return "unknown"
+    return candidate if _RELEASE_SHA.fullmatch(candidate) else "unknown"
+
+
+#: Read once at import: the tree this process loaded. The deploy swaps the link
+#: only while the service is stopped (install.sh --switch), so it cannot drift.
+RUNNING_RELEASE_SHA = release_sha_of(__file__)
+
+
 async def health(request: Request) -> JSONResponse:
     """The public health answer carries no configuration detail.
 
@@ -35,7 +69,9 @@ async def health(request: Request) -> JSONResponse:
     edge.
     """
     if not await _health_detail_allowed(request):
-        return JSONResponse({"status": "ok", "app": "padiem-chat"})
+        # #10039 follow-up: the running release is the one fact the public may
+        # read, so a mixed deploy (one service new, another old) is visible.
+        return JSONResponse({"status": "ok", "app": "padiem-chat", "sha": RUNNING_RELEASE_SHA})
     return JSONResponse(_health_detail(request))
 
 
@@ -73,7 +109,8 @@ def _health_detail(request: Request) -> dict:
     research_ready = settings.runtime_mode == "b14" and settings.web_provider in {"mock", "firecrawl"}
     abuse_ready = usage_gate.ready
     return {
-        "status": "ok", "app": "padiem-chat", "runtime": settings.runtime_mode,
+        "status": "ok", "app": "padiem-chat", "sha": RUNNING_RELEASE_SHA,
+        "runtime": settings.runtime_mode,
         "b14_configured": bool(settings.b14_base_url),
         "web_tools_ready": web_ready,
         "deep_research_ready": research_ready,

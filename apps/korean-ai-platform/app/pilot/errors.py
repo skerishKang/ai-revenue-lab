@@ -353,6 +353,25 @@ class NoSafeRoute(PilotError):
         self.credential_reason = credential_reason
 
 
+class ImageModelUnassigned(PilotError):
+    """An image request whose grade has no image model order to move it to.
+
+    Owner decision 2026-12-17: a request that carries an image follows its
+    grade's own image order. When that order is empty and the request would
+    need it, the refusal names the missing assignment instead of the generic
+    no-route answer. Raised while the body is validated, so no credential is
+    read and no Provider request is built.
+    """
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(
+            code="image_model_unassigned",
+            message=message or "이 등급에는 사진을 읽을 AI 모델이 지정되지 않았습니다.",
+            status_code=503,
+        )
+        self.upstream_called = False
+
+
 class RoutingError(PilotError):
     """Raised when the routing policy configuration itself is invalid.
 

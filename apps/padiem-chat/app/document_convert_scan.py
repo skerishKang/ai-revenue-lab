@@ -100,11 +100,16 @@ _PAGE_ANCHOR = re.compile(r"(?m)^<!-- padiem:page (\d+) -->[ \t]*\r?\n?")
 
 def scan_page_reader(
     *, model: str, proof_secret: str | None, environ: Mapping[str, str] | None = None,
+    accepted_models: tuple[str, ...] = (), product_tier: str | None = None,
 ) -> B14PageReader:
     """Select one destination for this conversion, after the existing OCR gate.
 
     The ordinary router keeps its own deadlines. Never retry a page on the
     other path: a timed-out read may already have incurred a charge.
+
+    ``accepted_models`` is the grade's image order and ``product_tier`` the
+    grade itself (Owner decision 2026-12-17): B14 reads that grade's order and
+    may answer with any model in it.
     """
     source = os.environ if environ is None else environ
     value = source.get(CHAT_SCAN_READ_ENABLED_ENV, "")
@@ -115,6 +120,8 @@ def scan_page_reader(
         path=B14_CHAT_PATH if use_chat else B14_SCAN_READ_PATH,
         check_scan_request=use_chat,
         timeout_seconds=SCAN_PAGE_TIMEOUT_SECONDS,
+        accepted_models=accepted_models,
+        product_tier=product_tier,
     )
 
 
