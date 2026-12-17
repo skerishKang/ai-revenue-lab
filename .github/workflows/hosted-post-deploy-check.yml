@@ -1,0 +1,64 @@
+name: Hosted Post-Deploy Check (public origin)
+
+# After a deploy, run the checks that only need the public https origin on a
+# GitHub-hosted runner, so a release can be checked while the operational
+# canary runner host is offline. Manual dispatch only: never on push,
+# pull_request or a schedule. No sign-in: the signed-in answer check stays with
+# the deploy script's required AI check and the daily persona use. The request
+# plan, the forbidden paths, the pacing and the request cap live in
+# .github/scripts/hosted_post_deploy_check.py and are pinned by
+# .github/tests/test_hosted_post_deploy_check.py.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Deployed main SHA (40 lowercase hex)
+        required: true
+        type: string
+      screen_sha:
+        description: Expected screen stamp SHA when the release kept the previous front (blank = sha)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-post-deploy-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Public origin post-deploy check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the check script only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Validate inputs
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+          SCREEN_SHA: ${{ inputs.screen_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INPUT_SHA=INVALID"; exit 1; }
+          [[ -z "$SCREEN_SHA" || "$SCREEN_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INPUT_SCREEN_SHA=INVALID"; exit 1; }
+          echo "INPUTS=VALID"
+
+      - name: Run the public origin checks
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+          SCREEN_SHA: ${{ inputs.screen_sha }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/hosted_post_deploy_check.py \
+            --sha "$SHA" \
+            --screen-sha "${SCREEN_SHA:-$SHA}" \
+            --summary "$GITHUB_STEP_SUMMARY"
