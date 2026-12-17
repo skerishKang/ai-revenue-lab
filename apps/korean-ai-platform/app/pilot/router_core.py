@@ -390,11 +390,16 @@ _FALLBACK_ALLOWED_CODES = frozenset({
 #: HTTP statuses that mean "this candidate cannot serve" rather than "this
 #: request is invalid". They travel as UpstreamClientError reasons so the
 #: 404 case can advance while 409/413/422 cannot.
+# #10054: 402 and an upstream body declaring insufficient_quota mean this
+#: provider's account cannot serve now, so the walk moves to the next
+#: candidate. The public error code (502 upstream_client_error) is unchanged.
 _FALLBACK_ALLOWED_STATUS_REASONS = frozenset({
     "upstream_http_401",
+    "upstream_http_402",
     "upstream_http_403",
     "upstream_http_404",
     "upstream_http_429",
+    "upstream_insufficient_quota",
 })
 
 # Fallback-prohibited error codes:
