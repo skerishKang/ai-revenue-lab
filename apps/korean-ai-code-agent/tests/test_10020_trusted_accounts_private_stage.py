@@ -48,6 +48,9 @@ DEVICE = "fixture$pc$A1"
 OTHER_DEVICE = "fixture$pc$B2"
 #: One entry per PC: the account named for one PC must never reach the other.
 PER_DEVICE = DEVICE + "=" + OTHER_ACCOUNT + "," + OTHER_DEVICE + "=" + NOT_NAMED
+#: A PC as a pairing link may name it (#5172 composed form, default domain): the direct path
+#: (#9124) finds the PC by this link text, and the dispatch's node_ref is the same text.
+DIRECT_NODE = "node//" + "Fx$9@" * 12 + "Abcd"
 DISPATCH = "dsp_" + "ef56" * 8
 
 
@@ -346,12 +349,13 @@ def test_entries_with_a_node_id_are_not_reported_as_the_first_format(monkeypatch
     "fixture pc",        # a space
     "fixture'pc",        # a quote that would close a PowerShell literal
     "fixture);pc",       # statement separators
-    "node//fixture",     # a slash
-    "-fixture",          # a leading separator
+    "fixture/pc",        # a path separator outside the composed node/<domain>/<id> form
+    "node/a/b/c",        # a second path separator inside it
+    "fixture#pc",        # a character outside the PC identity grammar
     "fixture\u0661",     # an Arabic-Indic digit
     "fixture\uff21",     # a full-width letter
     "fixture=pc",        # a second separator
-    "a" * 257,           # longer than any node id
+    "a" * 129,           # longer than a bare PC id
 ])
 def test_a_node_id_with_other_characters_is_ignored(device, capsys):
     raw = device + "=" + OTHER_ACCOUNT
@@ -360,6 +364,18 @@ def test_a_node_id_with_other_characters_is_ignored(device, capsys):
     logged = capsys.readouterr().err
     assert "trusted_account_ignored position=0" in logged
     assert OTHER_ACCOUNT not in logged and device not in logged
+
+
+@pytest.mark.parametrize("node, expected", [
+    (DIRECT_NODE, (OTHER_ACCOUNT,)),
+    (DIRECT_NODE[len("node//"):], (NOT_NAMED,)),  # the bare spelling is another entry
+    ("node/other/" + DIRECT_NODE[len("node//"):], ()),
+])
+def test_a_composed_node_id_names_exactly_its_own_pc(node, expected):
+    # A pairing link may hold the composed form, so a dispatch's node_ref may too (#5172).
+    raw = DIRECT_NODE + "=" + OTHER_ACCOUNT + "," + DIRECT_NODE[len("node//"):] + "=" + NOT_NAMED
+    assert private_stage.trusted_accounts({SETTING: raw}, node) == expected
+    assert private_stage.private_policy_for_deployment({SETTING: raw}, node) == private_stage.private_policy(expected)
 
 
 @pytest.mark.parametrize("sid", [
@@ -432,6 +448,31 @@ def test_the_command_port_sends_the_policy_of_the_pc_it_addresses(monkeypatch):
     assert OTHER_ACCOUNT not in wrapped
 
 
+def test_a_direct_path_pc_keeps_its_entry_when_its_job_runs_on_the_mesh_path(monkeypatch):
+    """#9124: the job the helper does not take runs on the Mesh path under the same node_ref.
+
+    The queue gives the helper a job only where the link's mesh_node_id equals the dispatch's
+    node_ref, so the PC the direct path knows is named by that text. The helper runs its own
+    jobs without these checks; a user-mode job it leaves to the Mesh executor goes out as the
+    file delivery below (the user-mode runner's call), and that PC's entry is the one applied.
+    """
+    monkeypatch.setenv(SETTING, DIRECT_NODE + "=" + OTHER_ACCOUNT + "," + DEVICE + "=" + NOT_NAMED)
+    sent = []
+
+    def run(argv, **_):
+        sent.append(argv)
+        return SimpleNamespace(returncode=0, stdout=b"")
+
+    _fixture_port(run).run_command(
+        node_ref=DIRECT_NODE, command="whoami", timeout_seconds=None, dispatch_id=DISPATCH,
+        deliver_as_file=True)
+    (argv,) = sent
+    assert argv[argv.index("--id") + 1] == DIRECT_NODE
+    wrapped = argv[argv.index("--run") + 1]
+    assert private_stage.private_policy((OTHER_ACCOUNT,)) in wrapped
+    assert NOT_NAMED not in wrapped
+
+
 def test_every_browser_staging_round_carries_the_policy_of_the_pc_it_addresses(monkeypatch):
     monkeypatch.setenv(SETTING, PER_DEVICE)
     fixture = _fixture_port(lambda *_, **__: pytest.fail("a staged round reached the official client"))
@@ -479,6 +520,8 @@ def test_both_lanes_reach_the_same_verdict(
     (DEVICE + "=" + OTHER_ACCOUNT, OTHER_DEVICE, "refused"),  # 다른 기기에서는 거부
     (OTHER_DEVICE + "=" + OTHER_ACCOUNT, DEVICE, "refused"),  # 다른 기기 항목은 섞이지 않는다
     (OTHER_ACCOUNT, OTHER_DEVICE, "allowed"),                 # 옛 형식은 모든 기기에 적용
+    (DIRECT_NODE + "=" + OTHER_ACCOUNT, DIRECT_NODE, "allowed"),                # node//<id> 링크 형식
+    (DIRECT_NODE + "=" + OTHER_ACCOUNT, DIRECT_NODE[len("node//"):], "refused"),  # 다른 글자는 다른 PC
 ])
 def test_both_lanes_trust_an_account_only_on_its_own_device(
     other_account_profile, tmp_path, monkeypatch, setting, node, expected,

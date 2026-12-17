@@ -16,7 +16,9 @@ still counts on every PC and is reported once, by position, so a node id can be 
 The setting is read on the server, so an account name (which could only resolve on the
 server) and any SID outside the user-account shape - a well-known group such as Everyone,
 Authenticated Users or Users, or a built-in account below RID 1000 - is ignored, and so
-is a node id outside the shared node-reference alphabet.  Without it nothing changes,
+is a node id outside the canonical PC identity grammar (#5172: the bare id or the composed
+``node/<domain>/<id>``, the forms a pairing link and so a dispatch's ``node_ref`` can
+carry).  Without it nothing changes,
 and no other check is loosened: a permission of an account not named there is refused
 exactly as before (#10020).
 """
@@ -28,7 +30,7 @@ import re
 import sys
 import threading
 
-from .node_ref import is_node_ref
+from padiem_ai_core.pc_device_identity import is_pc_device_id
 
 #: The deployment setting naming the same person's other local accounts per PC: comma
 #: separated ``<node_ref>=<SID>``. A bare ``<SID>`` is the first format and counts on
@@ -150,7 +152,7 @@ def trusted_accounts(environ=None, node_ref=None) -> tuple[str, ...]:
     as ``--id``, so it is compared stripped. A ``<node_ref>=<SID>`` entry counts only
     when its node id is exactly that one, and without a node id none does. A bare
     ``<SID>`` counts on every PC and is reported once. Only ordinary user-account SIDs
-    and node ids of the shared node-reference alphabet are read. Any other entry - an
+    and node ids of the canonical PC identity grammar are read. Any other entry - an
     account name, a group or well-known SID, a built-in account below RID 1000, a node
     id with any other character - is ignored, and only its position is logged.
     """
@@ -164,7 +166,7 @@ def trusted_accounts(environ=None, node_ref=None) -> tuple[str, ...]:
         if not entry:
             continue
         device, separator, sid = (part.strip() for part in entry.rpartition("="))
-        if not _ordinary_user_sid(sid) or (separator and not is_node_ref(device)):
+        if not _ordinary_user_sid(sid) or (separator and not is_pc_device_id(device)):
             _log_ignored(position)
             continue
         if not separator:

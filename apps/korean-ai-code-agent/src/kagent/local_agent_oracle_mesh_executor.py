@@ -3144,8 +3144,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     and is reported once by position. Only
                                     S-1-5-21-<a>-<b>-<c>-<RID> with RID 1000 or
                                     above is read; names, group and built-in SIDs
-                                    and other node id characters are ignored.
-                                    Unset or empty keeps today's refusal unchanged
+                                    and node ids outside the PC identity grammar
+                                    (#5172, bare or node/<domain>/<id>) are
+                                    ignored. A job the PC helper takes on the
+                                    direct path (#9124) never reaches these
+                                    checks. Unset or empty keeps today's refusal
+                                    unchanged
     Secrets are read from files at call time; they never appear on argv.
     """
     import os
