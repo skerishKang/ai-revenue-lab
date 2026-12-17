@@ -11,6 +11,7 @@ user's session.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -31,7 +32,9 @@ from .central_model_pre_dispatch_advice import (
 )
 from .member_grade_access import verified_member_grade
 from .model_policy import current_request_tier_id
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 _CANONICAL_USER = re.compile(r"usr_[a-f0-9]{32}\Z")
 
 # Guard tiers are the product tier labels from the control-plane contract
@@ -137,6 +140,13 @@ async def create_guard_from_request(
     rule for this product yet (staged rollout is still OFF); callers then fall
     back to the unguarded client (existing behaviour preserved).
 
+    #10034: a policy read that raises is none of those. "No rule for this
+    product" is an answer the ledger gave; a read that failed gave no answer, so
+    the two are told apart by where the read ended. The first returns ``None``
+    from inside the ``try``. The second builds the guard with no authorized
+    revision, and that guard denies the dispatch with its own
+    ``missing_authorized_revision`` instead of letting it leave unguarded.
+
     ``requested_tier`` is for routes that validate a browser-selected lower
     grade against the verified membership themselves (B66): the guard then
     authorizes that grade and the live session must still entitle it.  Routes
@@ -182,15 +192,20 @@ async def create_guard_from_request(
     # Read the current policy revision from the store so the guard can detect
     # drift between the revision captured at guard-creation time and the
     # revision in effect at dispatch time.
+    authorized_revision: int | None
     try:
         snapshot = await store.snapshot(GLOBAL_WORKSPACE)
         if not isinstance(snapshot, ModelPolicySnapshot):
             return None
         if not _product_is_configured(snapshot, product_id):
+            # The ledger answered and holds no rule for this product.
             return None
         authorized_revision = snapshot.revision
-    except Exception:
-        return None
+    except Exception as exc:
+        # The ledger did not answer: whether this product is armed is unknown.
+        log_swallowed_failure(
+            _LOG, event="final_dispatch_guard_wiring", stage="policy_snapshot", exc=exc)
+        authorized_revision = None
 
     async def session_reader() -> DispatchSessionContext | None:
         uid = current_user_id(request)

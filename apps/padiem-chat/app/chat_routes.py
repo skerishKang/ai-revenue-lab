@@ -44,8 +44,8 @@ from .grounding import GroundedChatService, GroundingError, grounding_fallback_f
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
 from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
-from .central_model_route_runtime import chat_request_tier_context
-from .conversation_model_options import prepare_conversation_turn, turn_options_for_request
+from .central_model_route_runtime import CentralRouteUnavailable, chat_request_tier_context
+from .conversation_model_options import options_unavailable, prepare_conversation_turn, turn_options_for_request
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
@@ -597,6 +597,9 @@ async def api_chat_stream(request: Request):
             # this request got. A streaming response logs from its own body.
             timing.emit()
         return response
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        timing.emit()
+        return options_unavailable()
     except Exception:
         timing.emit()
         raise
@@ -1800,6 +1803,8 @@ async def api_chat(request: Request) -> JSONResponse:
 
     except (ChatRuntimeError, GroundingError, WebToolError) as exc:
         return JSONResponse({"error": {"code": exc.code, "message": exc.user_message}}, status_code=exc.status_code)
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        return options_unavailable()
 
     if drive_sources:
         result["evidence"] = [

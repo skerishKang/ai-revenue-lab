@@ -5,6 +5,8 @@ catalog/credential/execution authority. Failure policy is deliberate:
 
 * no store configured, no row, or a D1 read failure -> the historical static
   product contract, never a wider model set;
+* a block policy that cannot be read -> the grade resolves to nothing (#10034):
+  unknown blocks are never treated as no blocks;
 * an explicit disabled row -> fail closed;
 * an explicit primary/fallback -> only those two exact models are candidates.
 
@@ -13,6 +15,7 @@ No provider connection, credential or B14 registry mutation happens here.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from contextlib import asynccontextmanager
 
@@ -46,8 +49,13 @@ from .model_policy import (
     ModelPolicyError,
     request_tier_context,
 )
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 WORKSPACE = "padiem-global"
+#: The reason of a route whose blocks could not be read. It is the reason the
+#: pre-dispatch advice already gives for a policy store that does not answer.
+POLICY_UNREADABLE = "model_policy_evaluation_unavailable"
 _TIER_BY_ID = {
     "free": "FREE",
     "plus": "PLUS",
@@ -69,6 +77,10 @@ class CentralRouteUnavailable(Exception):
         super().__init__(message)
 
 
+class PolicyBlocksUnreadable(Exception):
+    """The block policy was asked and did not answer. Never the same as no blocks."""
+
+
 def _store(request: Request):
     return getattr(request.app.state, "central_model_route_store", None)
 
@@ -79,8 +91,12 @@ async def _blocked_models_from_store(
     """Existing allow/block rows stay advisory except for explicit blocks.
 
     Runtime route selection reads blocks so an operator's explicit block is
-    never silently routed around. A policy read failure imposes no extra
-    restriction: only the already validated central route remains in force.
+    never silently routed around. Three answers are kept apart (#10034):
+
+    * no store, or a store with no reader: nothing is configured, so no blocks;
+    * the store answered: its block rows for this grade, which may be none;
+    * the read raised: ``PolicyBlocksUnreadable``. The blocks are unknown, and
+      the caller must not route as if there were none.
 
     #2505: the Chat and Claw surfaces share one grade setting, so a block on
     either screen of the shared product blocks the shared setting for both.
@@ -91,8 +107,10 @@ async def _blocked_models_from_store(
     try:
         value = read(WORKSPACE)
         snapshot = await value if hasattr(value, "__await__") else value
-    except Exception:
-        return frozenset()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_route_runtime", stage="blocked_models", exc=exc)
+        raise PolicyBlocksUnreadable() from None
     if not isinstance(snapshot, ModelPolicySnapshot) or snapshot.workspace_id != WORKSPACE:
         return frozenset()
     blocked_scope = frozenset({"central"}) | product_scope_set(product)
@@ -100,6 +118,14 @@ async def _blocked_models_from_store(
         rule.model_id for rule in snapshot.rules
         if rule.action == "block" and rule.tier == tier and rule.product in blocked_scope
     )
+
+
+async def _blocks_or_none(store: object, product: str, tier: str) -> frozenset[str] | None:
+    """The blocks, or ``None`` when they could not be read (never an empty set)."""
+    try:
+        return await _blocked_models_from_store(store, product, tier)
+    except PolicyBlocksUnreadable:
+        return None
 
 
 async def _read_route_snapshot(route_store: object) -> object | None:
@@ -146,13 +172,16 @@ async def resolve_tier_route_view_from_stores(
     # The policy ledger is independent of the route ledger. A route read
     # outage must not silently remove a policy block that remains readable.
     # #4317 perf: the two stores are unrelated, so the two reads are issued
-    # together instead of one after the other. Each helper already fails closed
-    # on its own errors, so the outcome is identical and one store round trip
-    # leaves the chat TTFT path.
+    # together instead of one after the other, and one store round trip leaves
+    # the chat TTFT path.
     blocked_model_ids, snapshot = await asyncio.gather(
-        _blocked_models_from_store(policy_store, product, tier),
+        _blocks_or_none(policy_store, product, tier),
         _read_route_snapshot(route_store),
     )
+    if blocked_model_ids is None:
+        # #10034: no candidate can be shown to be unblocked, so the grade
+        # resolves to nothing, the closed answer a disabled row already gives.
+        return TierRouteResolution(False, None, None, "policy", POLICY_UNREADABLE), 0
     if snapshot is None:
         return static_tier_route(
             static_primary, static_fallback, blocked_model_ids=blocked_model_ids,
@@ -300,6 +329,9 @@ async def chat_request_tier_context(request: Request, tier_id: str):
     if normalized not in _TIER_BY_ID:
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
     resolution = await resolve_chat_tier_route(request, normalized)
+    if resolution.reason == POLICY_UNREADABLE:
+        # #10034: not a grade on hold. The route answers "try again shortly".
+        raise CentralRouteUnavailable(POLICY_UNREADABLE, "model policy could not be read")
     if not resolution.ok or resolution.model_id is None:
         raise ModelPolicyError(
             "tier_unavailable",
@@ -364,6 +396,8 @@ async def resolve_claw_tier_model(
 
 __all__ = [
     "CentralRouteUnavailable",
+    "POLICY_UNREADABLE",
+    "PolicyBlocksUnreadable",
     "WORKSPACE",
     "chat_request_tier_context",
     "resolve_chat_fallback_model_id",

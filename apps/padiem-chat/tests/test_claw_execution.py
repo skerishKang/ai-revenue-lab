@@ -172,6 +172,9 @@ def _app_with_identity(**overrides) -> MagicMock:
         d1_binding=MagicMock(),
         r2_binding=MagicMock(),
     )
+    # The D1 here is a bare double that cannot answer the block-policy read. A failed
+    # read refuses the turn (#10034), so this app states what it models: no policy ledger.
+    app.state.central_model_policy_store = None
     app.state.identity_shadow_store = _make_identity_shadow_store()
     app.state.control_plane_identity_authority = _make_authority()
     return app
