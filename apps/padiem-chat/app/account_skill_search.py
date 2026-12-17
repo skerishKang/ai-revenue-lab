@@ -57,7 +57,7 @@ async def search_enabled_skills(store: AccountSkillStore, uid: str, query: str, 
         "FROM claw_account_skills s JOIN claw_account_skill_versions v "
         "ON v.skill_id=s.id AND v.user_id=s.user_id "
         "AND v.version=s.current_version "
-        "WHERE s.user_id=? AND s.enabled=1 "
+        "WHERE s.user_id=? AND s.enabled=1 AND s.deleted_at IS NULL "
         "AND (instr(lower(v.name),lower(?))>0 OR instr(lower(?),lower(v.name))>0 "
         "OR instr(lower(v.description),lower(?))>0 "
         "OR instr(lower(?),lower(v.description))>0) "
