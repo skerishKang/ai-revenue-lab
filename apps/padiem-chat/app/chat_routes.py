@@ -42,7 +42,7 @@ from .documents import DocumentAttachment, build_documents_context, build_projec
 from .feature_usage import record_util_for_request
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
-from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
+from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, tier_image_model_ids, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
 from .central_model_route_runtime import CentralRouteUnavailable, chat_request_tier_context
 from .conversation_model_options import options_unavailable, prepare_conversation_turn, turn_options_for_request
@@ -1492,7 +1492,11 @@ async def _api_chat_intake(request: Request):
     if selected_model == FREE_B14_MODEL_ID and any(isinstance(item, ImageAttachment) for item in attachments) and not model_supports(selected_model, "image") and model_supports(FREE_FALLBACK_B14_MODEL_ID, "image"):
         selected_model = FREE_FALLBACK_B14_MODEL_ID
     if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
-        if not model_supports(selected_model, "image"):
+        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
+        # image order, so a grade with an order is served whatever its text
+        # model is. A caller's own model keeps the model check alone.
+        image_grade = raw.get("tier", "free") if custom is None else None
+        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
             return JSONResponse(
                 {
                     "error": {

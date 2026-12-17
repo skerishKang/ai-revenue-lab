@@ -285,7 +285,9 @@ def test_decoded_image_over_the_old_4_mib_bound_is_accepted():
     )
 
 
-def test_manual_text_only_model_fails_before_openrouter_call(client, monkeypatch):
+def test_text_only_model_without_image_order_fails_before_provider_call(client, monkeypatch):
+    """Owner decision 2026-12-17: a text-only model is moved to the grade's image
+    order; with no order assigned the refusal names that, before any call."""
     from app.pilot import platform as plat
 
     calls = 0
@@ -302,8 +304,7 @@ def test_manual_text_only_model_fails_before_openrouter_call(client, monkeypatch
     )
     assert response.status_code == 503
     body = response.json()
-    assert body["error"]["code"] == "no_safe_route"
-    assert body["error"]["upstream_called"] is False
+    assert body["error"]["code"] == "image_model_unassigned"
     assert calls == 0
 
 
