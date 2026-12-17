@@ -1,8 +1,9 @@
 """Real browser check for the saved-output trash notice and undo (#9911).
 
-The shipped sidebar list is hidden (#4462), so this harness injects only the
-existing #outputsList mount point into the served index.html to open the
-real saved-output dialog. All UI code, CSS and API calls are the real ones.
+The saved-answer list lives in the Library's '저장한 답변' tab (#4462 keeps the
+sidebar simplified). The browser opens that real screen path: Library ->
+저장한 답변 -> saved answer -> delete -> undo. All UI code, CSS and API calls
+are the real ones.
 """
 import json
 import threading
@@ -48,12 +49,7 @@ def test_saved_output_delete_shows_name_and_undo_restores():
             return r.abort()
         path = u.path
         if path in ("/", "/index.html"):
-            response = r.fetch()
-            html = response.text()
-            marker = '<script src="./outputs.js"></script>'
-            assert marker in html
-            html = html.replace(marker, '<div id="outputsList"></div>\n  ' + marker, 1)
-            return r.fulfill(response=response, body=html)
+            return r.continue_()
         if not path.startswith("/api/"):
             return r.continue_()
         method = req.method
@@ -102,9 +98,15 @@ def test_saved_output_delete_shows_name_and_undo_restores():
                 context.route("**/*", route)
                 page = context.new_page()
                 page.goto(origin + "/", wait_until="networkidle")
-                item = page.locator("#outputsList .output-item")
+                # Real screen path (mobile 390px): open the menu, Library -> saved-answers tab.
+                page.locator("#mobileMenu").click()
+                page.locator("#filesNavButton").click()
+                expect(page.locator("#libraryView")).to_be_visible()
+                page.locator("#libraryOutputsTab").click()
+                expect(page.locator("#libraryOutputsPanel")).to_be_visible()
+                item = page.locator("#librarySavedList .output-item")
                 expect(item).to_have_count(1, timeout=15000)
-                item.evaluate("el => el.click()")
+                item.click()
                 expect(page.locator("#savedOutputDialog")).to_be_visible()
                 expect(page.locator("#savedOutputTitleInput")).to_have_value("저장 답변 제목")
 
@@ -113,7 +115,7 @@ def test_saved_output_delete_shows_name_and_undo_restores():
                 expect(page.locator("#confirmDialogMessage")).to_contain_text("저장 답변 제목")
                 page.locator("#confirmDialogConfirm").click()
 
-                expect(page.locator("#outputsList .output-item")).to_have_count(0)
+                expect(page.locator("#librarySavedList .output-item")).to_have_count(0)
                 expect(page.locator("#savedOutputDialog")).to_be_visible()
                 status = page.locator("#savedOutputStatus")
                 expect(status).to_contain_text("저장 답변 제목")
@@ -122,7 +124,7 @@ def test_saved_output_delete_shows_name_and_undo_restores():
                 undo.click()
 
                 expect(page.locator("#savedOutputDialog")).not_to_be_visible()
-                expect(page.locator("#outputsList .output-item")).to_have_count(1)
+                expect(page.locator("#librarySavedList .output-item")).to_have_count(1)
                 expect(status).to_have_text("")
                 assert active and not trash
                 assert mutations == [
