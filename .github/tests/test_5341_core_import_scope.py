@@ -243,11 +243,15 @@ class RuntimeLaneTriggers(unittest.TestCase):
         for workflow_path in (B62_WORKFLOW, ENGINE_WORKFLOW):
             with self.subTest(workflow=workflow_path.name):
                 text = workflow_path.read_text(encoding="utf-8")
+                if workflow_path == B62_WORKFLOW:
+                    # Chat merge gate: the PR path list moved to the classifier.
+                    text += (ROOT / ".github/scripts/b62_chat_pr_paths.py").read_text(encoding="utf-8")
                 self.assertNotIn("docs/**", text)
                 self.assertIn("packages/padiem-ai-core/**", text)
 
     def test_core_change_still_triggers_both_runtime_lanes(self):
-        b62 = B62_WORKFLOW.read_text(encoding="utf-8")
+        # Chat merge gate: the B62 PR path list moved to the classifier.
+        b62 = (ROOT / ".github/scripts/b62_chat_pr_paths.py").read_text(encoding="utf-8")
         engine = ENGINE_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("packages/padiem-ai-core/**", b62)
         self.assertIn("packages/padiem-ai-core/**", engine)

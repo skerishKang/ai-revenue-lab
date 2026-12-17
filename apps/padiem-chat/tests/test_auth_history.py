@@ -281,7 +281,7 @@ async def test_conversation_delete_is_owner_scoped_and_bounded():
         deleted = await client.delete(f"/api/conversations/{cid}")
         missing = await client.delete(f"/api/conversations/{cid}")
     assert deleted.status_code == 200
-    assert deleted.json() == {"deleted": True, "conversation_id": cid}
+    assert deleted.json() == {"deleted": True, "conversation_id": cid, "trashed": True}
     assert missing.status_code == 404
     assert cid not in store.conversations
 
@@ -394,7 +394,7 @@ def test_auth_history_frontend_contract_and_phase1_css_unchanged():
     assert 'fetch("/api/auth/status"' in js
     assert 'fetch("/api/conversations"' in js
     assert 'method: "DELETE"' in js
-    assert "삭제한 대화는 복구할 수 없습니다." in locale
+    assert "휴지통으로 옮겨요. 30일 뒤 완전히 지워져요." in locale
     assert 'uiT("conversation-delete-message"' in js
     assert "window.confirm(" not in js
     assert "PadiemConfirmDialog.confirm" in js

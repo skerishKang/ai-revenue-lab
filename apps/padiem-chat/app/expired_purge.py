@@ -223,11 +223,11 @@ async def purge_expired_rows(
 def _full_key_deleter(bucket: Any):
     """Delete stored full originals, tolerating an absent object.
 
-    The rows are already committed at this point, so a failed object delete is a
-    leaked object, never a restored conversation. It is reported by count only
-    when it succeeds; the retention pass never turns a storage hiccup into a
-    red daily unit.
+    A non-missing delete error propagates so each retention pass can release
+    its claim, count the failed keys and retry them on the next run.
     """
+
+    from .project_files import original_object_missing
 
     async def delete(keys: list[str]) -> None:
         for key in keys:
@@ -235,8 +235,9 @@ def _full_key_deleter(bucket: Any):
                 result = bucket.delete(key)
                 if hasattr(result, "__await__"):
                     await result
-            except Exception:
-                pass
+            except Exception as exc:
+                if not original_object_missing(exc):
+                    raise
 
     return delete
 
@@ -410,6 +411,16 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             batch_size=CONVERSATION_BATCH,
             dry_run=dry_run,
         )
+        # #9911: expired trashed account skills go usage -> proposals ->
+        # versions -> skill; no other pass reads this table.
+        from .account_skill_trash_purge import purge_expired_account_skills
+
+        skill_trash_purged = await purge_expired_account_skills(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
         from .document_convert_store import D1DocumentConvertStore
 
         pdfmd_purged = await D1DocumentConvertStore(binding).trash.expire(
@@ -457,6 +468,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_conversations"] = purged["conversations"]
     counts["deleted_messages"] = purged["messages"]
     counts["deleted_r2_keys"] = purged["r2_keys"]
+    counts["failed_conversation_purge_keys"] = purged.get("failed_keys", 0)
     counts["deleted_project_files"] = project_purged["project_files"]
     counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
     counts["failed_project_r2_keys"] = project_purged.get("failed_keys", 0)
@@ -472,6 +484,11 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_meeting_actions"] = meeting_trash_purged["actions"]
     counts["deleted_meeting_artifacts"] = meeting_trash_purged["artifacts"]
     counts["failed_meeting_purge_keys"] = meeting_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_account_skills"] = skill_trash_purged["skills"]
+    counts["deleted_account_skill_versions"] = skill_trash_purged["versions"]
+    counts["deleted_account_skill_usage"] = skill_trash_purged["usage"]
+    counts["deleted_account_skill_proposals"] = skill_trash_purged["proposals"]
+    counts["failed_account_skill_purge_keys"] = skill_trash_purged.get("failed_keys", 0)
     counts["deleted_pdfmd_jobs"] = pdfmd_purged["jobs"]
     counts["deleted_pdfmd_items"] = pdfmd_purged["items"]
     counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]

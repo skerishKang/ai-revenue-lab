@@ -15,6 +15,7 @@ import sys
 import time
 from typing import Any, Callable
 
+from . import local_agent_meshcentral_private_stage as private_stage
 from .local_agent_mesh_console_minute import console_exchange
 
 #: Base64 characters per round trip. Far below the 131,072-byte argument ceiling, so the PC script
@@ -30,77 +31,28 @@ NOT_EXECUTED_PREFIX = "PADIEM_COMMAND_NOT_EXECUTED="
 
 _PATH = "[IO.Path]::Combine([IO.Path]::GetTempPath(),'padiem-stage-{token}.b64')"
 
-# No TEMP or install-folder fallback and no redirected LocalAppData. Both an ordinary user and
-# SYSTEM use their own provisioned profile's LocalAppData on the Windows volume, or fail closed.
-_BROWSER_BASE = (
-    "$base=[Environment]::GetFolderPath('LocalApplicationData');"
-    "if($base -ine ([Environment]::GetFolderPath('UserProfile')+'\\AppData\\Local')){throw};"
-)
-
-# Check top-down: a safe child DACL doesn't prevent its parent granting FILE_DELETE_CHILD.
-# OS-owned profile ancestors can be controlled by SYSTEM, Administrators or TrustedInstaller
-# (all already fully trusted on the PC); private directories/files permit only the current SID.
-# OWNER RIGHTS names the already-checked owner, not another principal.
-# Ignore inherit-only ACEs, as each child is checked in turn or created with a protected DACL.
-# Mask: generic all/write, DELETE, WRITE_DAC/OWNER/ATTRIBUTES/EA, DELETE_CHILD and ADD_FILE.
-# Deny ADD_SUBDIRECTORY too, except on the volume root (Windows grants it to AU on C:\).
-_BROWSER_POLICY = (
-    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
-    "$trusted=@($sid,'S-1-5-18','S-1-5-32-544',"
-    "'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');"
-    "function pstAttr($p){try{[IO.File]::GetAttributes($p)}"
-    "catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{}};"
-    "function pstAcl($p,$dir,$private){"
-    "if(([int](pstAttr $p) -band 1040) -ne $dir){throw};"
-    "$a=if($dir){[IO.Directory]::GetAccessControl($p,'Owner,Access')}else{"
-    "[IO.File]::GetAccessControl($p,'Owner,Access')};"
-    "$s=[Security.AccessControl.RawSecurityDescriptor]::new($a.GetSecurityDescriptorBinaryForm(),0);"
-    "$r=$s.DiscretionaryAcl;if($null -eq $r){throw};"
-    "if($private){if($s.Owner.Value -ne $sid -or -not ([int]$s.ControlFlags -band 4096) -or "
-    "$r.Count -ne 1 -or [int]$r[0].AceType -ne 0 -or [int]$r[0].AceFlags -ne 0 -or "
-    "$r[0].AccessMask -ne 2032127 -or $r[0].SecurityIdentifier.Value -ne $sid){throw};return};"
-    "if($s.Owner.Value -notin $trusted){throw};"
-    "$mask=0x500D0156;if($p -ieq $drive){$mask=0x500D0152};"
-    "foreach($ace in $r){if([int]$ace.AceType -notin 0,1){throw};"
-    "if([int]$ace.AceType -eq 0 -and -not ([int]$ace.AceFlags -band 8) -and "
-    "($ace.AccessMask -band $mask) -and $ace.SecurityIdentifier.Value -notin $trusted -and "
-    "$ace.SecurityIdentifier.Value -ne 'S-1-3-4'){throw}}};"
-    "function pstAncestors($q){if($q.Parent){pstAncestors $q.Parent};pstAcl $q.FullName 16 $false};"
-    "if($base -notmatch '^[a-z]:\\\\[^:]+$' -or [IO.Path]::GetFullPath($base) -ine $base){throw};"
-    "$drive=[IO.Path]::GetPathRoot($base);"
-    "if($drive -ine [IO.Path]::GetPathRoot([Environment]::GetFolderPath('Windows'))){throw};"
-    "$v=[IO.DriveInfo]::new($drive);if($v.DriveType -ne 'Fixed' -or $v.DriveFormat -ne 'NTFS'){throw};"
-    "pstAncestors ([IO.DirectoryInfo]$base);"
-)
-
+# The private-scope policy lives in the shared module; these names remain the
+# browser module's published seam for existing tests.
+_BROWSER_BASE = private_stage.PRIVATE_BASE
+_BROWSER_POLICY = private_stage.PRIVATE_POLICY
 _BROWSER_PATH = "$d+('\\{0:D10}.b64' -f $i)"
-_BROWSER_SDDL = "$acl.SetSecurityDescriptorSddlForm('O:'+$sid+'D:P(A;;FA;;;'+$sid+')');"
-_BROWSER_CREATE = (
-    "$acl=[Security.AccessControl.FileSecurity]::new();" + _BROWSER_SDDL
-    + "$f=[IO.FileStream]::new($p,'CreateNew','WriteData','None',4096,'None',$acl);"
-)
+_BROWSER_SDDL = private_stage.PRIVATE_SDDL
+_BROWSER_CREATE = private_stage.PRIVATE_CREATE
+_BROWSER_LOCK = private_stage.PRIVATE_LOCK
+_BROWSER_PIECE_OPEN = private_stage.PRIVATE_PIECE_OPEN
+_BROWSER_CLOSE = private_stage.PRIVATE_CLOSE
 
 
 def _browser_scope(token: str) -> str:
     # Hashing the secret keeps the creation seal out of the directory name. A stale directory,
     # even one with our exact ACL, is never sufficient proof for a cleanup attempt.
-    name = hashlib.sha256(token.encode("ascii")).hexdigest()[:32]  # tier-limit-keep: 1 128-bit scope identity
-    return (_BROWSER_BASE + _BROWSER_POLICY + f"$d=$base+'\\padiem-stage-{name}';$seal=$d+'\\owner-{token}';")
-
-
-# All piece I/O and final removal take the same exclusive read lock on the seal. Permit only
-# delete-sharing so the lock holder can unlink the seal before releasing it and closing the scope.
-# An upload delivered late cannot reopen an unsealed or removed directory.
-_BROWSER_LOCK = (
-    "pstAcl $d 16 $true;pstAcl $seal 0 $true;$lock=[IO.File]::Open($seal,'Open','Read','Delete');"
-)
-# Only this account can insert entries under the sealed scope, and the uploader uses CreateNew.
-# Validate each ordinary data entry before opening it; read/unlink on the same exclusive handle.
-_BROWSER_PIECE_OPEN = (
-    "pstAcl $p 0 $true;$r=[IO.FileStream]::new($p,[IO.FileMode]::Open,[IO.FileAccess]::Read,"
-    "[IO.FileShare]::None,4096,[IO.FileOptions]::DeleteOnClose);"
-)
-_BROWSER_CLOSE = "[IO.File]::Delete($seal)}finally{$lock.Dispose()};[IO.Directory]::Delete($d);"
+    # The trusted-account decision is the shared module's, exactly as the dispatch file lane's;
+    # only a test that replaced this seam keeps its own policy text.
+    policy = None if _BROWSER_POLICY is private_stage.PRIVATE_POLICY else _BROWSER_POLICY
+    return private_stage.private_scope(
+        token, directory_prefix="padiem-stage-", seal_prefix="owner-",
+        base=_BROWSER_BASE, policy=policy,
+    )
 
 
 def _browser_prepare(token: str) -> str:

@@ -99,7 +99,9 @@ class TestMergeGroupTriggerSet(unittest.TestCase):
 class TestPullRequestShapesUnchanged(unittest.TestCase):
     def test_chat_ci_pull_request_shape(self):
         review = _triggers(_document("b62-padiem-chat-ci.yml"))["pull_request"]
-        self.assertEqual(set(review), {"paths", "types"})
+        # Chat merge gate: no path filter, so the gate reports on every PR;
+        # the classifier keeps the former list (b62_chat_pr_paths.py).
+        self.assertEqual(set(review), {"types"})
         self.assertEqual(
             review["types"],
             ["opened", "synchronize", "reopened", "ready_for_review"],

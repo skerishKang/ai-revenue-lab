@@ -7,6 +7,8 @@ from pathlib import Path
 from _support.saved_outputs import (
     a11y_js,
     index_html,
+    library_outputs_behavior,
+    library_tab_facts,
     outputs_js,
     saved_outputs_migration,
     worker_py,
@@ -503,6 +505,39 @@ def test_saved_outputs_ui_is_additive_and_truthful():
         repo / "reference/business-62-padiem-chat-v1/styles.css",
     )
     assert (root / "static/outputs.css").is_file()
+
+
+def test_saved_outputs_are_reachable_from_library_tab_without_sidebar_entry():
+    facts = library_tab_facts()
+    # #4462 menu simplification stays: no sidebar saved-answers entry or section.
+    assert facts["sidebar_removed"] is True
+    # The Library has a real '저장한 답변' tab and panel wired to the existing list.
+    assert facts["tab_tag"] == "button"
+    assert facts["tab_role"] == "tab"
+    assert facts["tab_controls"] == "libraryOutputsPanel"
+    assert facts["tab_selected"] == "false"
+    assert "library-tab" in facts["tab_class"]
+    assert facts["panel_role"] == "tabpanel"
+    assert facts["panel_labelledby"] == "libraryOutputsTab"
+    assert facts["panel_hidden"] is True
+    assert facts["section_exists"] is True
+    assert facts["list_exists"] is True
+    assert facts["empty_exists"] is True
+    assert facts["dialog_exists"] is True
+    # The list reuses the Library's own list classes so outputs.css adds no rules.
+    assert "library-file-list" in facts["list_class"]
+    assert "library-list" in facts["section_class"]
+
+
+def test_saved_outputs_library_tab_selects_panel_and_outputs_js_reloads_on_open():
+    checks = library_outputs_behavior()
+    for key in (
+        "startup_fetched", "initial_rendered",
+        "tab_selects_panel", "tab_dispatches_open", "tab_reload_fetches",
+        "event_reload_rendered", "open_library_reloads", "open_library_rendered",
+        "signed_out_event_clears",
+    ):
+        assert checks[key] is True, (key, checks)
 
 
 def test_migration_is_plain_text_owner_scoped_storage_only():
