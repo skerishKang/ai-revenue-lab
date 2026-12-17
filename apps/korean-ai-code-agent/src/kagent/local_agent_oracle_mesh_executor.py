@@ -3133,6 +3133,12 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     about its helper and drives. Unset, it asks
                                     nothing on its own and fetches a drive list
                                     only for a PC the queue lists as requested
+      PADIEM_MESH_TRUSTED_ACCOUNTS  optional; comma-separated account names
+                                    ("<PC name>\\<user>") or SIDs of the same
+                                    person's other local accounts on a PC, which
+                                    the private staging checks then do not count
+                                    as another account (#10020). Unset or empty
+                                    keeps today's refusal unchanged
     Secrets are read from files at call time; they never appear on argv.
     """
     import os

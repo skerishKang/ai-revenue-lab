@@ -5,10 +5,25 @@ file therefore lives under the executing account's LocalApplicationData in a
 directory whose protected DACL grants only that account, and every entry is
 checked top-down before it is trusted.  Browser staging and the dispatch file
 lane both build their PowerShell from this module.
+
+One PC may be shared by more than one local account of the same person, and that
+other account then carries the profile's own rights.  ``PADIEM_MESH_TRUSTED_ACCOUNTS``
+names those accounts (comma separated ``<PC name>\\<user>`` or a SID); without it
+nothing changes, and no other check is loosened: a permission of an account not
+named there is refused exactly as before (#10020).
 """
 from __future__ import annotations
 
 import hashlib
+import os
+import re
+import sys
+
+#: The deployment setting naming the same person's other local accounts. Empty or absent
+#: keeps the check exactly as it was.
+TRUSTED_ACCOUNTS_ENV = "PADIEM_MESH_TRUSTED_ACCOUNTS"
+#: The shape of a SID as Windows prints it. Only text of this shape reaches the policy.
+_SID_TEXT = re.compile(r"^S-1-\d+(?:-\d+)+$")
 
 # No TEMP or install-folder fallback and no redirected LocalAppData. Both an ordinary user and
 # SYSTEM use their own provisioned profile's LocalAppData on the Windows volume, or fail closed.
@@ -24,10 +39,15 @@ PRIVATE_BASE = (
 # Ignore inherit-only ACEs, as each child is checked in turn or created with a protected DACL.
 # Mask: generic all/write, DELETE, WRITE_DAC/OWNER/ATTRIBUTES/EA, DELETE_CHILD and ADD_FILE.
 # Deny ADD_SUBDIRECTORY too, except on the volume root (Windows grants it to AU on C:\).
-PRIVATE_POLICY = (
-    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+# The principals every PC already trusts; the executing account is added by the script itself.
+# A configured trusted account joins this list by SID only (#10020).
+_ALWAYS_TRUSTED = (
     "$trusted=@($sid,'S-1-5-18','S-1-5-32-544',"
-    "'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');"
+    "'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'"
+)
+_POLICY_OPEN = "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+_POLICY_BODY = (
+    ");"
     "function pstAttr($p){try{[IO.File]::GetAttributes($p)}"
     "catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{}};"
     "function pstAcl($p,$dir,$private){"
@@ -52,6 +72,104 @@ PRIVATE_POLICY = (
     "$v=[IO.DriveInfo]::new($drive);if($v.DriveType -ne 'Fixed' -or $v.DriveFormat -ne 'NTFS'){throw};"
     "pstAncestors ([IO.DirectoryInfo]$base);"
 )
+#: The policy with no account trusted beyond the executing one and the OS principals.
+PRIVATE_POLICY = _POLICY_OPEN + _ALWAYS_TRUSTED + _POLICY_BODY
+
+
+def private_policy(trusted_sids: tuple[str, ...] = ()) -> str:
+    """The one private-scope policy; named SIDs join the principals already trusted.
+
+    Only SID text is embedded: any other text is dropped here as well, so nothing
+    can reach the PowerShell from a caller that did not check it first. With no
+    entry the text is exactly ``PRIVATE_POLICY``.
+    """
+    extra = "".join(",'" + sid + "'" for sid in trusted_sids
+                    if isinstance(sid, str) and _SID_TEXT.fullmatch(sid))
+    return _POLICY_OPEN + _ALWAYS_TRUSTED + extra + _POLICY_BODY
+
+
+def _lookup_sid(name: str) -> str | None:
+    """The SID Windows gives one account name, or None when it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        lookup = advapi.LookupAccountNameW
+        lookup.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p,
+                           ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                           ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
+        lookup.restype = wintypes.BOOL
+        convert = advapi.ConvertSidToStringSidW
+        convert.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        convert.restype = wintypes.BOOL
+        release = ctypes.WinDLL("kernel32", use_last_error=True).LocalFree
+        release.argtypes = [ctypes.c_void_p]
+        release.restype = ctypes.c_void_p
+        size, domain_size, use = wintypes.DWORD(0), wintypes.DWORD(0), wintypes.DWORD(0)
+        lookup(None, name, None, ctypes.byref(size), None, ctypes.byref(domain_size),
+               ctypes.byref(use))
+        if not size.value:
+            return None
+        buffer = ctypes.create_string_buffer(size.value)
+        if not lookup(None, name, buffer, ctypes.byref(size),
+                      ctypes.create_unicode_buffer(domain_size.value or 1),
+                      ctypes.byref(domain_size), ctypes.byref(use)):
+            return None
+        text = ctypes.c_void_p()
+        if not convert(ctypes.cast(buffer, ctypes.c_void_p), ctypes.byref(text)):
+            return None
+        try:
+            return ctypes.wstring_at(text.value)
+        finally:
+            release(text)
+    except Exception:
+        return None
+
+
+def _entry_sid(entry: str) -> str | None:
+    """The SID string one configured entry names, None when it names none."""
+    if _SID_TEXT.fullmatch(entry):
+        return entry
+    return _lookup_sid(entry)
+
+
+def _log_ignored(position: int) -> None:
+    """Log one entry that could not be read, by its position: the value itself is never written."""
+    try:
+        print(f"oracle-mesh-private-stage trusted_account_ignored position={position}",
+              file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def trusted_accounts(environ=None) -> tuple[str, ...]:
+    """The SIDs this deployment names as the same person's accounts, in order, without repeats.
+
+    An entry that is not a SID and cannot be resolved to one is ignored and logged.
+    """
+    source = os.environ if environ is None else environ
+    raw = source.get(TRUSTED_ACCOUNTS_ENV, "")
+    resolved: list[str] = []
+    for position, item in enumerate(str(raw or "").split(",")):
+        entry = item.strip()
+        if not entry:
+            continue
+        sid = _entry_sid(entry)
+        if sid is None or _SID_TEXT.fullmatch(sid) is None:
+            _log_ignored(position)
+            continue
+        if sid not in resolved:
+            resolved.append(sid)
+    return tuple(resolved)
+
+
+def private_policy_for_deployment(environ=None) -> str:
+    """The policy both the dispatch file lane and the browser staging lane use."""
+    return private_policy(trusted_accounts(environ))
+
 
 PRIVATE_SDDL = "$acl.SetSecurityDescriptorSddlForm('O:'+$sid+'D:P(A;;FA;;;'+$sid+')');"
 PRIVATE_CREATE = (
@@ -95,6 +213,6 @@ def private_scope(
     name = private_scope_name(token)
     return (
         (PRIVATE_BASE if base is None else base)
-        + (PRIVATE_POLICY if policy is None else policy)
+        + (private_policy_for_deployment() if policy is None else policy)
         + f"$d=$base+'\\{directory_prefix}{name}';$seal=$d+'\\{seal_prefix}{token}';"
     )
