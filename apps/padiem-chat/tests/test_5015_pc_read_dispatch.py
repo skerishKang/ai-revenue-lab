@@ -624,3 +624,65 @@ def test_a_twenty_five_mb_result_is_not_refused_without_a_product_cap():
     }
     assert routes._verified_read_result_text({"root_ref": "other-lane"}, wire) == text
     assert routes._verified_result_text({"root_ref": "other-lane"}, wire) == text
+
+
+class _ReadLinkStore:
+    """Map-target file-read store whose owner links can be observed or fail."""
+
+    def __init__(self, devices, *, fail=False):
+        self.devices = list(devices)
+        self.fail = fail
+
+    async def links_for_owner(self, *, user_id):
+        del user_id
+        return []
+
+    async def list_helper_update_preferences(self, *, user_id):
+        if self.fail:
+            raise OSError("synthetic link store failure")
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "link-" + d, "mesh_node_id": d} for d in self.devices]
+
+
+def test_file_read_foreign_pc_link_is_not_queued(monkeypatch):
+    state = _state(monkeypatch)
+    state.pc_device_pairing_store = _ReadLinkStore([])
+    status, body = _dispatch(state, _base_payload(
+        op="read", path="notes.txt", tool_call_ref=READ_CALL,
+    ))
+    assert status == 409
+    assert body["error"]["code"] == "pc_connection_required"
+    assert state.history_store.rows == {}
+
+
+def test_file_read_link_paused_after_strict_scope_is_not_queued(monkeypatch):
+    history = _History()
+    state = _state(monkeypatch, history=history)
+    links = _ReadLinkStore([DEVICE])
+    state.pc_device_pairing_store = links
+    original = history.get_claw_run
+
+    async def get_run(user_id, run_id):
+        value = await original(user_id, run_id)
+        links.devices = []
+        return value
+
+    history.get_claw_run = get_run
+    status, body = _dispatch(state, _base_payload(
+        op="read", path="notes.txt", tool_call_ref=READ_CALL,
+    ))
+    assert status == 409
+    assert body["error"]["code"] == "pc_connection_required"
+    assert history.rows == {}
+
+
+def test_file_read_link_store_failure_is_503_not_missing_link(monkeypatch):
+    state = _state(monkeypatch)
+    state.pc_device_pairing_store = _ReadLinkStore([], fail=True)
+    status, body = _dispatch(state, _base_payload(
+        op="read", path="notes.txt", tool_call_ref=READ_CALL,
+    ))
+    assert status == 503
+    assert body["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert state.history_store.rows == {}

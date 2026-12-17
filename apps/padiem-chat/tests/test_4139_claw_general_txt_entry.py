@@ -18,6 +18,41 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def _attach_canonical(monkeypatch, state, *, owner, tenant, session_id, device):
+    from app import pc_work_context
+    from padiem_control_plane import b54_identity_bridge
+    from _support.pc_owner_crosscheck import attach_owner_identity
+    from _support.pc_recovery_pairing import active_owner_pairing
+
+    subject = "subject." + owner
+
+    def canonical_session():
+        return SimpleNamespace(
+            session_id=session_id, tenant_id=tenant,
+            subject=SimpleNamespace(subject_id=subject),
+        )
+
+    async def b62(request, owner_id):
+        if owner_id != owner:
+            return None, None
+        return tenant, canonical_session()
+
+    async def b54(authority, owner_id):
+        if owner_id != owner or authority is None:
+            return SimpleNamespace(auth_session=None)
+        return SimpleNamespace(auth_session=canonical_session())
+
+    monkeypatch.setattr(pc_work_context, "_resolve_owner_session", b62)
+    monkeypatch.setattr(b54_identity_bridge, "resolve_current_b54_canonical_session", b54)
+    authority = state.control_plane_identity_authority
+    attached = attach_owner_identity(
+        state, owner=owner, subject=subject, tenant=tenant,
+        session_id=session_id, authority=authority,
+    )
+    attached.pc_device_pairing_store = active_owner_pairing(owner, device)
+    return attached
+
+
 def test_user_pc_txt_intent_is_narrow_and_does_not_use_model():
     wanted, relative = general._requested_local_txt_path("내 PC의 notes/report.txt 읽어줘")
     assert wanted is True and relative == "notes/report.txt"
@@ -200,6 +235,10 @@ def test_real_claw_general_entry_uses_existing_enqueue_without_model(monkeypatch
         control_plane_identity_authority=Identity(),
         connector_txt_read_source=broker, history_store=history,
     ))
+    _attach_canonical(
+        monkeypatch, app.state, owner="owner1", tenant="tenant.ws1",
+        session_id="session.owner", device="pc1",
+    )
     body = json.dumps({"messages": [{"role": "user", "content":
                                   "내 PC notes/report.txt 읽어줘"}]}).encode("utf-8")
     scope = {"type": "http", "method": "POST", "path": "/api/claw/general",
@@ -312,6 +351,10 @@ def test_claw_txt_entry_runs_mesh_mode_without_any_native_registration(monkeypat
         ),
         history_store=history,
     ))
+    _attach_canonical(
+        monkeypatch, app.state, owner="owner1", tenant="tenant.ws1",
+        session_id="session.owner", device="com1.mesh",
+    )
     body = json.dumps({"messages": [{"role": "user", "content":
                                      "내 PC notes/report.txt 읽어줘"}]}).encode("utf-8")
     scope = {"type": "http", "method": "POST", "path": "/api/claw/general",

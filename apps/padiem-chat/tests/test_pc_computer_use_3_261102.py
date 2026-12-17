@@ -87,7 +87,7 @@ class DesktopTaskHistory(desktop.History):
 def _state(**overrides):
     state = desktop._state()
     state.history_store = DesktopTaskHistory()
-    state.control_plane_identity_authority = desktop.EngineIdentity()
+    desktop._attach_engine_identity(state)
     state.claw_engine_desktop_secret = SECRET
     for name, value in overrides.items():
         setattr(state, name, value)

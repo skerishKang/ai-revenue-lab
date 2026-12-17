@@ -43,6 +43,8 @@ from _support.claw_local_task_result import (
     _accounts,
     _conversation_with_run,
 )
+from _support.pc_owner_crosscheck import attach_owner_identity
+from _support.pc_recovery_pairing import active_owner_pairing
 
 BASE = "https://chat.example.test"
 TENANT_WS = "tenant-ws-android-1"
@@ -124,6 +126,12 @@ class FakeIdentity:
         self.calls.append(("workspace", session_id))
         return self.connector_workspace
 
+    async def resolve_connector_owner_scope(self, *, session_id):
+        self.calls.append(("owner_scope", session_id))
+        consent = self.consent or _consent()
+        return {"account_ref": consent["account_ref"],
+                "workspace_ref": consent["workspace_ref"]}
+
 
 _UNSET = object()
 
@@ -194,6 +202,11 @@ def make_env(tmp_path, *, identity=None, source=None, owner=None):
         connector_owner_enrollment=_owner_enrollment_ports(),
     )
     app.state.control_plane_identity_authority = identity
+    attach_owner_identity(
+        app.state, owner=owner, subject=OWNER_SUBJECT, tenant=TENANT_WS,
+        session_id="session.b54.android.1", authority=identity,
+    )
+    app.state.pc_device_pairing_store = active_owner_pairing(owner, DEVICE)
     return SimpleNamespace(
         app=app, settings=settings, source=source, identity=identity,
         history=history, owner=owner, conversation_id=conversation_id,
@@ -545,3 +558,63 @@ def test_directory_ignores_a_profile_that_does_not_match_the_canonical_binding(t
     response = _get_directory(env)
     assert response.status_code == 200
     assert response.json()["devices"][0]["platform"] is None
+
+
+class _AndroidLinkStore:
+    def __init__(self, devices, *, fail=False):
+        self.devices = list(devices)
+        self.fail = fail
+
+    async def list_helper_update_preferences(self, *, user_id):
+        del user_id
+        if self.fail:
+            raise OSError("synthetic link store failure")
+        return [{"link_id": "link-" + d, "mesh_node_id": d} for d in self.devices]
+
+
+def test_android_foreign_phone_link_is_not_queued(patch_owner_session, tmp_path):
+    env = make_env(tmp_path)
+    env.app.state.pc_device_pairing_store = _AndroidLinkStore(["device.android.other"])
+    response = call(env, "POST", routes.CONNECTOR_ANDROID_READ_REQUEST_PATH,
+                    body=read_body())
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "pc_connection_required"
+    assert env.source.enqueues == []
+
+
+def test_android_link_paused_after_strict_scope_is_not_queued(
+    patch_owner_session, tmp_path,
+):
+    links = _AndroidLinkStore([DEVICE])
+
+    class _BreakingIdentity(FakeIdentity):
+        def __init__(self):
+            super().__init__(_consent())
+            self.scope_reads = 0
+
+        async def resolve_connector_owner_scope(self, *, session_id):
+            value = await super().resolve_connector_owner_scope(session_id=session_id)
+            self.scope_reads += 1
+            if self.scope_reads >= 2:
+                links.devices = []
+            return value
+
+    env = make_env(tmp_path, identity=_BreakingIdentity())
+    env.app.state.pc_device_pairing_store = links
+    response = call(env, "POST", routes.CONNECTOR_ANDROID_READ_REQUEST_PATH,
+                    body=read_body())
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "pc_connection_required"
+    assert env.source.enqueues == []
+
+
+def test_android_link_store_failure_is_503_not_missing_link(
+    patch_owner_session, tmp_path,
+):
+    env = make_env(tmp_path)
+    env.app.state.pc_device_pairing_store = _AndroidLinkStore([DEVICE], fail=True)
+    response = call(env, "POST", routes.CONNECTOR_ANDROID_READ_REQUEST_PATH,
+                    body=read_body())
+    assert response.status_code == 503, response.text
+    assert response.json()["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert env.source.enqueues == []

@@ -46,6 +46,9 @@ from .connector_txt_approval_material import (
     mint_txt_read_receipt,
 )
 from .history import HistoryError, HistoryForbidden
+from .pc_command_scope_recovery import (
+    CommandScopeRecoveryError, command_owner_scope, final_link_denial, recovery_error,
+)
 from .control_plane_broker_pairing_client import CloudflareCanonicalBrokerPairingClient
 from .control_plane_identity import IdentityBridgeError
 from .request_telemetry import emit_stage_event
@@ -386,6 +389,24 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         )
     except TxtApprovalMaterialError:
         return _error(400, "txt_read_refused")
+
+    try:
+        strict_account, strict_workspace, _ = await command_owner_scope(
+            request, identity=identity, session=session, owner_id=uid,
+            workspace_id=workspace_id, device_id=wire["device_id"],
+            stage="txt_read.owner_scope",
+        )
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
+    if strict_account != account_ref or strict_workspace != connector_workspace_ref:
+        return _error(*recovery_error("forbidden"))
+    link_denial = await final_link_denial(
+        request, owner_id=uid,
+        target={"device_id": wire["device_id"], "node_ref": wire["device_id"]},
+        required=True, account_ref=account_ref,
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
 
     try:
         receipt = await broker_source.enqueue_txt_read_command(
