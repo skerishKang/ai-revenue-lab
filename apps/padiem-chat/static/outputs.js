@@ -3,12 +3,14 @@
 
   const outputsNavButton = document.getElementById("outputsNavButton");
   const outputsBadge = document.getElementById("outputsBadge");
-  const outputsSection = document.getElementById("outputsSection");
-  const outputsList = document.getElementById("outputsList");
+  // 저장한 답변 목록은 라이브러리의 '저장한 답변' 탭 안에 산다(#4462 메뉴
+  // 단순화는 유지). 예전 사이드바용 id 대신 라이브러리 탭 DOM을 쓴다.
+  const outputsSection = document.getElementById("librarySavedSection");
+  const outputsList = document.getElementById("librarySavedList");
   // #5882: 목록은 페이지로 이어진다. 서버가 준 다음 위치가 있으면 끝에 "더 보기".
   let outputsNextCursor = null;
   let outputsLoadingMore = false;
-  const outputsEmpty = document.getElementById("outputsEmpty");
+  const outputsEmpty = document.getElementById("librarySavedEmpty");
   const outputDialog = document.getElementById("savedOutputDialog");
   const outputDialogClose = document.getElementById("savedOutputClose");
   const outputTitleInput = document.getElementById("savedOutputTitleInput");
@@ -133,6 +135,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "recent-item output-item";
+      button.className += " library-item library-item-openable";
       button.dataset.outputId = item.id;
       button.textContent = item.title;
       button.setAttribute("aria-current", activeOutput && activeOutput.id === item.id ? "true" : "false");
@@ -143,6 +146,7 @@
       const more = document.createElement("button");
       more.type = "button";
       more.className = "recent-item output-more";
+      more.className += " library-item library-item-openable";
       more.id = "outputsMore";
       more.textContent = "더 보기";
       more.disabled = outputsLoadingMore;
@@ -716,6 +720,12 @@
 
   if (outputsNavButton) outputsNavButton.addEventListener("click", () => {
     if (outputsReady && outputsSection) outputsSection.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+  // Library.js publishes this when the '저장한 답변' tab opens. Reload from the
+  // owner-scoped API so a tab opened after a save shows the current list.
+  window.addEventListener("padiem:library-saved-open", () => {
+    if (isAuthenticated()) void loadOutputs();
+    else disableOutputs();
   });
   outputDialogClose.addEventListener("click", closeOutput);
   outputDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeOutput(); });
