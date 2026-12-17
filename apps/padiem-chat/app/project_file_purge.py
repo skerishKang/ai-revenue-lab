@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
-from .conversation_purge import DEFAULT_RETENTION_DAYS, retention_days_from_env
+from .conversation_purge import DEFAULT_RETENTION_DAYS, full_context_keys_for_rows, retention_days_from_env
 from .project_files import original_object_missing, project_file_trash_expired
 
 _ORIGINAL_MEDIA = frozenset({
@@ -192,11 +192,35 @@ async def purge_expired_trashed_projects(
         ).bind(marked_at, project_id, user_id, cutoff, stale_before).run()
         if _changes(claim) < 1:
             continue
+        conversations = _rows(await binding.prepare(
+            "SELECT id FROM conversations WHERE user_id=? AND project_id=?"
+        ).bind(user_id, project_id).run())
+        conversation_keys: list[str] = []
+        for conversation in conversations:
+            message_rows = _rows(await binding.prepare(
+                "SELECT id, content FROM messages WHERE conversation_id=?"
+            ).bind(conversation.get("id")).run())
+            conversation_keys.extend(full_context_keys_for_rows(str(conversation.get("id")), message_rows))
+        failed = False
+        if delete_object_keys is not None:
+            for key in conversation_keys:
+                try:
+                    await delete_object_keys([key])
+                    result["r2_keys"] += 1
+                except Exception as exc:
+                    if not original_object_missing(exc):
+                        result["failed_keys"] += 1
+                        failed = True
+                        break
+        if failed:
+            await binding.prepare(
+                "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? AND purging_at=?"
+            ).bind(project_id, user_id, marked_at).run()
+            continue
         files = _rows(await binding.prepare(
             "SELECT id, media_type FROM project_files WHERE user_id=? AND project_id=? "
             "ORDER BY created_at ASC"
         ).bind(user_id, project_id).run())
-        failed = False
         for item in files:
             if (
                 delete_object_keys is not None
@@ -221,9 +245,6 @@ async def purge_expired_trashed_projects(
                 "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? AND purging_at=?"
             ).bind(project_id, user_id, marked_at).run()
             continue
-        conversations = _rows(await binding.prepare(
-            "SELECT id FROM conversations WHERE user_id=? AND project_id=?"
-        ).bind(user_id, project_id).run())
         for conversation in conversations:
             await binding.prepare(
                 "DELETE FROM messages WHERE conversation_id=?"

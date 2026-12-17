@@ -46,9 +46,12 @@ _BROWSER_CLOSE = private_stage.PRIVATE_CLOSE
 def _browser_scope(token: str) -> str:
     # Hashing the secret keeps the creation seal out of the directory name. A stale directory,
     # even one with our exact ACL, is never sufficient proof for a cleanup attempt.
+    # The trusted-account decision is the shared module's, exactly as the dispatch file lane's;
+    # only a test that replaced this seam keeps its own policy text.
+    policy = None if _BROWSER_POLICY is private_stage.PRIVATE_POLICY else _BROWSER_POLICY
     return private_stage.private_scope(
         token, directory_prefix="padiem-stage-", seal_prefix="owner-",
-        base=_BROWSER_BASE, policy=_BROWSER_POLICY,
+        base=_BROWSER_BASE, policy=policy,
     )
 
 

@@ -104,6 +104,8 @@
 | `ORACLE_MESH_POLL_SECONDS` | 5 | ✕ | 유지(대기 cadence) | `ORACLE_MESH_IDLE_POLL_MAX_SECONDS`(설정됨)와 같은 그룹 |
 | `MESH_FAILOVER_DEVICE_ID` | — | ○ | 유지 | — |
 
+`PADIEM_MESH_TRUSTED_ACCOUNTS`(#10020, 기본 빈 목록)는 SID만 쉼표로 구분해 넣으며(`S-1-5-21-…-RID`, RID 1000 이상만 읽고 이름·그룹·내장 계정은 무시), 모든 PC에 함께 적용되므로 실행 계정과 같은 권한의 같은 사람 계정만 넣는다.
+
 ### 명령 수명·레인 (실행기·포트; 컴2 모두 기본값)
 
 | 이름 | 기본값 | 운영 | 없애도 되는가 | 합칠 대상 |
