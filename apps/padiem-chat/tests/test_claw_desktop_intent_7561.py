@@ -229,7 +229,7 @@ class RunHistory(desktop.History):
 
 def _loop_step(action, payload):
     state = desktop._state()
-    state.control_plane_identity_authority = desktop.EngineIdentity()
+    desktop._attach_engine_identity(state)
     state.claw_engine_desktop_secret = SECRET
     state.history_store = RunHistory(action)
     state.queue_client = typing_lane.QueueClient()

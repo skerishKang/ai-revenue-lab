@@ -52,6 +52,9 @@ from .connector_android_saf_approval_material import (
 )
 from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
+from .pc_command_scope_recovery import (
+    CommandScopeRecoveryError, command_owner_scope, final_link_denial, recovery_error,
+)
 
 CONNECTOR_ANDROID_READ_REQUEST_PATH = "/api/claw/connector/android-text-reads/request"
 CONNECTOR_ANDROID_FOLDERS_PATH = "/api/claw/connector/android-text-reads/folders"
@@ -222,6 +225,7 @@ async def _resolve_android_scope(
     return {
         "uid": uid,
         "workspace_id": workspace_id,
+        "session": session,
         "source": source,
         "account_ref": consent["account_ref"],
         "connector_workspace_ref": consent["workspace_ref"],
@@ -329,6 +333,26 @@ async def connector_android_read_request(request: Request) -> JSONResponse:
         )
     except AndroidTxtApprovalMaterialError:
         return _error(400, "android_read_refused")
+
+    identity = getattr(request.app.state, "control_plane_identity_authority", None)
+    try:
+        strict_account, strict_workspace, _ = await command_owner_scope(
+            request, identity=identity, session=scope["session"],
+            owner_id=scope["uid"], workspace_id=scope["workspace_id"],
+            device_id=wire["device_id"], stage="android_read.owner_scope",
+        )
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
+    if (strict_account != scope["account_ref"]
+            or strict_workspace != scope["connector_workspace_ref"]):
+        return _error(*recovery_error("forbidden"))
+    link_denial = await final_link_denial(
+        request, owner_id=scope["uid"],
+        target={"device_id": wire["device_id"], "node_ref": wire["device_id"]},
+        required=True, account_ref=scope["account_ref"],
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
 
     try:
         receipt = await _await(scope["source"].enqueue_txt_read_command(
