@@ -366,7 +366,11 @@
       // Broker heartbeat. These flags are presentation facts only; execution
       // still re-verifies the owner and target. A revoked/expired row can never
       // be promoted by the flags.
-      const executable = item.executable === true;
+      const phonePlatform = typeof projection.platform === "string" &&
+        ["android", "phone", "휴대폰"].includes(projection.platform.trim().toLowerCase());
+      // A phone row is a device, never a PC work target for command,
+      // execution-profile or browser lanes, even if a future server marks it.
+      const executable = item.executable === true && !phonePlatform;
       const revoked = projection.revoked || projection.state === "REVOKED";
       const meshOnly = item.state === "ACTION_REQUIRED";
       const selectable = executable && item.selectable === true &&
@@ -397,8 +401,11 @@
     const requested = typeof selectedDeviceId === "string" &&
       DEVICE_ID_PATTERN.test(selectedDeviceId) ? selectedDeviceId : null;
     const selected = requested ? devices.find((device) => device.deviceId === requested) : null;
+    const selectedIsPhone = Boolean(selected && typeof selected.platform === "string" &&
+      ["android", "phone", "휴대폰"].includes(selected.platform.trim().toLowerCase()));
     const canTarget = Boolean(
-      selected && (selected.online || (selected.executable && selected.selectable)),
+      selected && !selectedIsPhone &&
+      (selected.online || (selected.executable && selected.selectable)),
     );
     return Object.freeze({
       available: true,

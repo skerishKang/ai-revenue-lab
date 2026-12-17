@@ -4,13 +4,13 @@
 앱 화면에서 확인하는 Android 기초 앱입니다. 이번 단계는 **스마트폰 내부 열람만** 지원합니다.
 
 - 패키지명: `com.padiem.connector`
-- 버전: `0.1.0` (versionCode 1)
+- 버전: `0.2.0` (versionCode 2)
 - 최소 Android: 8.0(API 26)
 - 대상 Android: 16(API 36)
 - 언어: Kotlin, Android Views/XML
 - 저장소 접근: Android Storage Access Framework(SAF)만 사용
-- 서버 연결: **아직 연결되지 않음** (등록·Chat/Claw 연동 코드 없음)
-- 네트워크 권한: 없음
+- 서버 연결: Chat 계정 로그인과 이 휴대폰 등록(#9758). 작업 받기는 다음 단계입니다.
+- 네트워크 권한: `INTERNET` (Chat 로그인·등록)
 
 ## 이번 범위
 
@@ -73,7 +73,7 @@ sdk.dir=C\:/Users/<사용자>/AppData/Local/Android/Sdk
 4. PC에서 아래 명령을 실행합니다.
 
 ```bash
-adb install -r PadiemConnector-0.1.0-test.apk
+adb install -r PadiemConnector-0.2.0-test.apk
 ```
 
 ### 방법 B — APK 파일을 폰으로 옮기기
@@ -115,6 +115,42 @@ adb install -r PadiemConnector-0.1.0-test.apk
 - 권한 취소 상태는 디버그 빌드에만 포함되는 `DebugRevokeReceiver`(`android.permission.DUMP`
   보유자만 호출 가능)로 재현했습니다. 릴리스 APK에는 포함되지 않습니다.
 - 실기기 검증: 연결된 테스트폰이 `unauthorized` 상태여서 미완료입니다.
+
+## 기기 등록 동의 버전 (#7732)
+
+- 이 앱이 보내는 동의 버전은 `AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION`
+  (`android-enrollment-consent-v1`)입니다. 기준은 서버의 허용 목록
+  `CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS`(`packages/padiem-control-plane/padiem_control_plane/padiem_connector_enrollment.py`)이고,
+  앱 값은 그 목록을 따릅니다. `apps/padiem-chat/tests/test_7732_consent_version_single_source.py`가 둘이 같은지 확인합니다.
+- 동의 화면은 `EnrollmentConsentDialog`, 문구는 `strings.xml`의 `enrollment_consent_*`입니다.
+  확인란을 직접 체크해야 `동의하고 등록`이 켜지고, 그때만 `ConnectorEnrollmentClient.requestChallenge`가 요청을 보냅니다.
+- 문구를 바꾸면 버전 숫자를 올리고, 서버 목록과 이 앱 값을 한 변경에서 함께 고칩니다.
+  서버가 받지 않는 버전을 보내면 `403 connector_enrollment_explicit_consent_required`와
+  "앱을 최신 판으로 업데이트한 뒤 동의 화면을 다시 확인해 주세요" 안내가 옵니다.
+- 앱의 `이 휴대폰 등록` 버튼이 이 동의 화면을 엽니다(#9758). 취소하면 아무 요청도 보내지 않습니다.
+
+## Chat 로그인과 휴대폰 등록 (#9758)
+
+- 로그인: 기존 안드로이드 로그인 넘겨받기(`/auth/android/handoff`, `apps/padiem-chat/app/android_auth_routes.py`)를 씁니다.
+  앱이 8자리 코드를 보여 주고 브라우저를 열면, 사용자가 Google 로그인을 마치고 브라우저에 그 코드를 넣습니다.
+  앱은 3초마다 상태를 확인하다가 확인되면 한 번 받아 가고, 서버는 웹과 같은 `padiem_session`을 줍니다.
+  앱에는 비밀번호를 저장하지 않습니다. Google로 로그인하는 Chat 계정만 이 경로를 씁니다.
+- 저장: 세션은 AndroidKeyStore 키로 봉인한 `no_backup` 파일(`KeystoreChatSessionVault`)에만 둡니다.
+  기기 자격 증명과 같은 봉인 방식(`KeystoreSealedFile`)이고 키와 파일은 따로입니다. 일회용 받기 비밀값은 메모리에만 둡니다.
+  shared preferences에는 기기 핸들과 등록 기록(불투명 참조)만 들어갑니다.
+- 등록: 동의 화면 → `/api/claw/connector/android-enrollment/challenge`(세션 쿠키와 `Origin: https://chat.padiem.net`)
+  → `/api/claw/connector/enrollments/redeem`(세션 없이 소유 증명만) → 영수증과 함께 온 `device_credential_b64`를
+  AndroidKeyStore로 봉인한 기기 자격 증명 저장소에 `saveAndConfirm`하고 다시 읽어 바이트까지 같은지 확인한
+  뒤에만 등록 기록을 남기고 `연결됨`으로 표시합니다. 저장이나 되읽기가 실패하면 연결된 것으로 표시하지 않습니다.
+- 실패 안내: 로그인 만료(401), 동의 문구 판 다름(403, 서버 안내 그대로), 요청 형식(400), 요청 출처(403),
+  서버에 기능 미개통(404/405), 서버 확인 단계 미개통, 서버 사용 불가(503), 네트워크가 각각 다른 문구로 나옵니다.
+  서버 확인 거부 코드 `pairing_challenge_expired`, `pairing_challenge_already_redeemed`, `invalid_pairing_proof`,
+  `enrollment_consent_withdrawn`에도 각각 구분되는 안내가 나옵니다.
+- 연결 해제: `/api/claw/connector/android-enrollment/disconnect`에 세션 쿠키와 `Origin: https://chat.padiem.net`,
+  본문 `{device_id, confirmed: true}`를 보내 서버에서 그 기기의 결합·자격 증명과 등록 동의를 끊습니다.
+  서버가 200을 준 때에만 앱의 등록 기록과 기기 자격 증명을 지웁니다. 401이면 세션 만료를 안내하고,
+  그 밖의 실패는 일반 실패를 안내하며 둘 다 로컬 기록과 자격 증명은 그대로 둡니다.
+- 로그아웃: `/api/auth/logout`으로 서버의 그 세션 하나를 끊고, 서버 응답과 관계없이 앱의 세션을 지웁니다.
 
 ## 다음 단계
 

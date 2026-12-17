@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
-import java.security.SecureRandom
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -22,16 +21,44 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
 
-    private val directory: File = context.noBackupFilesDir
-    private val blob = File(directory, FILE_NAME)
+    private val sealed = KeystoreSealedFile(context.noBackupFilesDir, KEY_ALIAS, FILE_NAME, MAX_CREDENTIAL_BYTES)
 
-    override fun saveAndConfirm(credential: ByteArray): Boolean {
-        if (credential.isEmpty() || credential.size > MAX_CREDENTIAL_BYTES) return false
+    override fun saveAndConfirm(credential: ByteArray): Boolean = sealed.saveAndConfirm(credential)
+
+    override fun read(): ByteArray? = sealed.read()
+
+    override fun clear(): Boolean = sealed.clear()
+
+    private companion object {
+        const val KEY_ALIAS = "padiem-connector-device-credential"
+        const val MAX_CREDENTIAL_BYTES = 4096
+        const val FILE_NAME = "device-credential.bin"
+    }
+}
+
+/**
+ * One small secret sealed under its own AndroidKeyStore key into a private `no_backup` file.
+ *
+ * The device credential (#5163) and the owner's Chat session (#9758) each use one, under separate
+ * key aliases and files, so clearing one never touches the other. [saveAndConfirm] is true only
+ * when the sealed value reads back byte-identically.
+ */
+class KeystoreSealedFile(
+    private val directory: File,
+    private val keyAlias: String,
+    private val fileName: String,
+    private val maxBytes: Int? = null,
+) {
+
+    private val blob = File(directory, fileName)
+
+    fun saveAndConfirm(secret: ByteArray): Boolean {
+        if (secret.isEmpty() || (maxBytes != null && secret.size > maxBytes)) return false
         return try {
-            val temporary = File(directory, FILE_NAME + ".writing")
-            temporary.writeBytes(encrypt(credential))
+            val temporary = File(directory, fileName + ".writing")
+            temporary.writeBytes(encrypt(secret))
             val readback = decrypt(temporary.readBytes())
-            val confirmed = readback != null && readback.contentEquals(credential)
+            val confirmed = readback != null && readback.contentEquals(secret)
             if (confirmed) {
                 if (!temporary.renameTo(blob)) {
                     temporary.copyTo(blob, overwrite = true)
@@ -47,7 +74,7 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
         }
     }
 
-    override fun read(): ByteArray? {
+    fun read(): ByteArray? {
         val stored = try {
             if (!blob.isFile) return null else blob.readBytes()
         } catch (error: Exception) {
@@ -60,10 +87,10 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
         }
     }
 
-    override fun clear(): Boolean {
+    fun clear(): Boolean {
         val keyCleared = try {
             val store = keyStore()
-            if (store.isKeyEntry(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+            if (store.isKeyEntry(keyAlias)) store.deleteEntry(keyAlias)
             true
         } catch (error: Exception) {
             false
@@ -71,12 +98,12 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
         return keyCleared && (!blob.exists() || blob.delete())
     }
 
-    private fun encrypt(credential: ByteArray): ByteArray {
+    private fun encrypt(secret: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
         val iv = cipher.iv
         require(iv.size == IV_BYTES) { "unexpected GCM IV length" }
-        return iv + cipher.doFinal(credential)
+        return iv + cipher.doFinal(secret)
     }
 
     private fun decrypt(stored: ByteArray): ByteArray? {
@@ -94,7 +121,7 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
 
     private val existingKey: SecretKey?
         get() = try {
-            keyStore().getKey(KEY_ALIAS, null) as? SecretKey
+            keyStore().getKey(keyAlias, null) as? SecretKey
         } catch (error: Exception) {
             null
         }
@@ -102,7 +129,7 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
     private fun mintKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
-            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
@@ -116,14 +143,8 @@ class KeystoreDeviceCredentialVault(context: Context) : DeviceCredentialVault {
 
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "padiem-connector-device-credential"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TAG_BITS = 128
         const val IV_BYTES = 12
-        const val MAX_CREDENTIAL_BYTES = 4096
-        const val FILE_NAME = "device-credential.bin"
-
-        @Suppress("unused")
-        val RANDOM = SecureRandom()
     }
 }

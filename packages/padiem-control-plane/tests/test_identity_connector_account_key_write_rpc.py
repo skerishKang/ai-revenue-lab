@@ -252,13 +252,23 @@ def test_switch_is_pinned_off_and_private_doors_export_only_reviewed_writes():
     assert CONNECTOR_ACCOUNT_KEY_WRITE_RPC_SWITCH == "CONTROL_PLANE_CONNECTOR_ACCOUNT_KEY_WRITE_RPC_ENABLED"
 
 
-def test_the_android_ui_version_stays_refused_before_any_mutation():
-    """#7732: the reviewed set holds the PC version only; the Android version
-    (the app has no consent screen yet) and any unknown version refuse before
-    the authority judges or mutates anything."""
+@pytest.mark.parametrize("version", [
+    "android-enrollment-consent-v0", "android-enrollment-consent-v2", "pc-enrollment-consent-v0",
+])
+def test_a_version_outside_the_accepted_list_refuses_before_any_mutation(version):
+    """#7732: only versions in the server's single accepted list pass; an
+    older or newer version refuses before the authority judges or mutates
+    anything."""
     do, subject, _tenant, _sid = ready()
     before = snapshot(do)
-    assert code(invoke(do, GRANT, subject, confirmation_version="android-enrollment-consent-v1")) == "connector_enrollment_explicit_consent_required"
-    assert code(invoke(do, REVOKE, subject, consent="consent.none", confirmation_version="android-enrollment-consent-v1")) == "connector_enrollment_explicit_consent_required"
-    assert code(invoke(do, GRANT, subject, confirmation_version="pc-enrollment-consent-v0")) == "connector_enrollment_explicit_consent_required"
+    assert code(invoke(do, GRANT, subject, confirmation_version=version)) == "connector_enrollment_explicit_consent_required"
+    assert code(invoke(do, REVOKE, subject, consent="consent.none", confirmation_version=version)) == "connector_enrollment_explicit_consent_required"
     assert snapshot(do) == before
+
+
+def test_the_android_ui_version_grants_through_the_account_key():
+    """#7732: the Android app's version is in the accepted list."""
+    do, subject, _tenant, _sid = ready()
+    granted = invoke(do, GRANT, subject, confirmation_version="android-enrollment-consent-v1")
+    assert granted["ok"] is True
+    assert granted["consent"]["device_id"] == DEVICE

@@ -118,15 +118,29 @@ async def outputs_collection(request: Request) -> JSONResponse:
         return _unavailable()
 
     if request.method == "GET" and request.query_params.get("trashed") == "1":
-        # #9911: the owner's trashed saved outputs, newest first.
+        # #9911: the owner's trashed saved outputs, newest deletion first, one
+        # page at a time on the shared (deleted_at, id) trash cursor.
+        page_fn = getattr(output_store, "list_trashed_outputs_page", None)
         list_trashed = getattr(output_store, "list_trashed_outputs", None)
-        if not callable(list_trashed):
+        if not callable(page_fn) and not callable(list_trashed):
             return _trash_unavailable()
+        cursor = (request.query_params.get("cursor") or "").strip() or None
         try:
-            trashed = await list_trashed(uid)
+            if callable(page_fn):
+                trashed, next_cursor = await page_fn(uid, cursor=cursor)
+            else:
+                # A store that predates trash paging still answers its first page.
+                trashed, next_cursor = await list_trashed(uid), None
+        except ListCursorError:
+            return JSONResponse(
+                {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
+                status_code=400,
+            )
         except Exception:
             return _unavailable()
-        return JSONResponse({"outputs": [item.summary_dict() for item in trashed]})
+        return JSONResponse({
+            "outputs": [item.summary_dict() for item in trashed], "next_cursor": next_cursor,
+        })
 
     if request.method == "GET":
         # #5882: 목록은 페이지로 이어진다. 커서 없는 호출은 예전 그대로 첫 페이지(100건)를

@@ -3,7 +3,10 @@
 This module connects the CURRENT canonical Identity/Broker private bindings
 to the already existing owner login / consent / challenge handlers. Neither
 browser JSON nor HTTP headers can supply the owner, tenant, workspace, or
-private binding. Device redemption remains EXCLUSIVELY via authenticated WSS.
+private binding. PC redemption remains via authenticated WSS. #9758 adds one
+separate, default-OFF phone switch (`PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED`)
+that composes the phone HTTP redeem + app-session disconnect port over the same
+canonical host; with it off no phone route exists.
 
 The runtime composer is intentionally OFF in checked-in Worker configuration.
 """
@@ -45,6 +48,9 @@ _OWNER_FLAG = "PADIEM_CONNECTOR_OWNER_ENROLLMENT_ENABLED"
 _ONE_CLICK_OWNER_FLAG = "PADIEM_CONNECTOR_OWNER_ONE_CLICK_ENABLED"
 _IDENTITY_PC_PREFLIGHT_FLAG = "PADIEM_CONNECTOR_OWNER_PC_IDENTITY_PREFLIGHT_ENABLED"
 _NATIVE_PC_DELIVERY_FLAG = "PADIEM_CONNECTOR_OWNER_PC_NATIVE_DELIVERY_ENABLED"
+# #9758: phone (Android) HTTP redeem + app-session disconnect. Server-owned
+# Worker switch, default OFF; with it off no phone route is registered.
+_PHONE_ENROLLMENT_FLAG = "PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED"
 _RELEASE_SCOPE = "PADIEM_CONNECTOR_GATEWAY_RELEASE_SCOPE"
 _REVIEW_SCOPE = "isolated-operator-acceptance-4139"
 _LIVE_SCOPE = "owner-controlled-production-4139"
@@ -65,6 +71,7 @@ _BROKER_METHODS = (
     "redeem_enrollment",
     "revoke_binding",
 )
+_PHONE_BROKER_METHODS = ("device_directory",)
 
 
 class ExactOwnerOrigin:
@@ -96,6 +103,9 @@ class OwnerEnrollmentPorts:
     one_click_factory: Any = None
     identity_pc_preflight: Any = None
     native_pc_completion: Any = None
+    # #9758 phone completion port; None (the default) means the phone switch
+    # is off and no phone enrollment route is registered.
+    phone: Any = None
 
 
 def compose_owner_enrollment_from_worker(worker_env: Any) -> OwnerEnrollmentPorts | None:
@@ -161,11 +171,21 @@ def compose_owner_enrollment_from_worker(worker_env: Any) -> OwnerEnrollmentPort
         from .connector_native_pc_gateway_port import _RPC
         if any(not callable(getattr(broker_binding, method, None)) for method in _RPC):
             raise ValueError("canonical same-PC private native gateway unavailable")
+    phone = None
+    if binding_value(worker_env, _PHONE_ENROLLMENT_FLAG) == "enabled":
+        # Explicitly armed: the phone redeem/disconnect port needs the existing
+        # owner-scoped Broker device directory read in addition to the host
+        # methods already checked above. Same canonical ports, no new authority.
+        if any(not callable(getattr(broker_binding, method, None)) for method in _PHONE_BROKER_METHODS):
+            raise ValueError("canonical connector phone enrollment Broker device directory unavailable")
+        from .connector_phone_enrollment import CanonicalPhoneEnrollmentCompletion
+        phone = CanonicalPhoneEnrollmentCompletion(identity=identity, broker=broker)
     return OwnerEnrollmentPorts(
         identity=identity, host=host, csrf=ExactOwnerOrigin(),
         one_click_factory=one_click,
         identity_pc_preflight=identity_pc_preflight,
         native_pc_completion=native_completion,
+        phone=phone,
     )
 
 

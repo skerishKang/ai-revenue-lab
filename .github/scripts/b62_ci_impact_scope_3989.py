@@ -55,6 +55,19 @@ CORE_FOCUSED_ONLY = "core_focused_only"
 # A PR that touches no Chat path gets this scope and every Chat lane skips.
 UNRELATED = "unrelated"
 B14_ATTEMPT_ONLY = "b14_attempt_only"
+# B14 pilot fallback/retry/routing policy sources. A change here (or to the
+# direct B14 test modules) can alter the Chat-side B14 attempt contract, so it
+# selects the existing focused B14 attempt-policy lane.
+B14_ATTEMPT_POLICY_PATHS = frozenset({
+    "apps/korean-ai-platform/app/pilot/router_core.py",
+    "apps/korean-ai-platform/app/pilot/gateway.py",
+    "apps/korean-ai-platform/app/pilot/stream_gateway.py",
+    "apps/korean-ai-platform/app/pilot/prestream_retry.py",
+    "apps/korean-ai-platform/app/pilot/platform.py",
+    "apps/korean-ai-platform/app/pilot/errors.py",
+    "apps/korean-ai-platform/app/pilot/tier_fallback.py",
+})
+_B14_TEST_MODULE = re.compile(r"apps/korean-ai-platform/tests/test_[^/]+\.py")
 
 # #4459: source-invariant static UI and changed pytest modules. Run every
 # changed test in the UI-mixed job; no deploy/auth/Worker/CI script ever qualifies.
@@ -65,7 +78,9 @@ UI_MIXED_MAX_FILES = 25
 # real UI-contract scanner reached 401 valid modules with #7865's new test.
 # Raised 520 -> 640 when main reached the old cap exactly (#8742/#8749).
 # Raised 640 -> 800 when main reached 90% (577 modules, 11-28)
-UI_CONTRACT_MAX_MODULES = 800
+# Raised 800 -> 900 when main reached 720/800 (90%) and #9758's phone device-list
+# test (executes static/claw-local-handoff.js) brought it to 721 (12-18).
+UI_CONTRACT_MAX_MODULES = 900
 _UI_MIXED_STATIC = re.compile(
     r"apps/padiem-chat/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:css|html|js)"
 )
@@ -697,6 +712,11 @@ def impact_scope(files: object, repo_root: Path | None = None) -> str:
         "apps/padiem-chat/tests/test_skills.py",
     }
     if "apps/padiem-chat/app/b14_client.py" in paths and set(paths) <= b14_attempt_paths:
+        return B14_ATTEMPT_ONLY
+    if paths and all(
+        p in B14_ATTEMPT_POLICY_PATHS or _B14_TEST_MODULE.fullmatch(p)
+        for p in paths
+    ):
         return B14_ATTEMPT_ONLY
     # #5341: a shared Core change that no product imports cannot change that
     # product's runtime. The static import-scope proof decides it; anything the

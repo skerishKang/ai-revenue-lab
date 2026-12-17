@@ -30,6 +30,14 @@ from typing import Any, Iterable
 ATTACHMENT_ROOT = "chat-attachments"
 ATTACHMENT_ID = re.compile(r"file_[a-f0-9]{32}\Z")
 _MISSING_TABLE = ("no such table: chat_attachments", "no such table: chat_attachment_links")
+_NO_CLAIM_COLUMN = "no such column: a.purging_at"
+_LINK_SQL = (
+    "INSERT OR IGNORE INTO chat_attachment_links "
+    "(attachment_id, conversation_id, user_id, created_at) "
+    "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
+    "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
+    "WHERE a.id=?"
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -118,17 +126,18 @@ async def link_conversation_attachments(
         return 0
     linked = 0
     created_at = _now()
+    # An attachment the orphan cleanup has claimed takes no new link.
+    claim_guard = " AND a.purging_at IS NULL"
     for attachment_id in ids:
         try:
-            result = await _run(
-                binding,
-                "INSERT OR IGNORE INTO chat_attachment_links "
-                "(attachment_id, conversation_id, user_id, created_at) "
-                "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
-                "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
-                "WHERE a.id=?",
-                created_at, conversation_id, attachment_id,
-            )
+            try:
+                result = await _run(binding, _LINK_SQL + claim_guard,
+                                    created_at, conversation_id, attachment_id)
+            except Exception as exc:
+                if not claim_guard or _NO_CLAIM_COLUMN not in str(exc):
+                    raise
+                claim_guard = ""  # migration 185 not applied yet
+                result = await _run(binding, _LINK_SQL, created_at, conversation_id, attachment_id)
             meta = result.get("meta") if isinstance(result, dict) else None
             linked += int((meta or {}).get("changes") or 0)
         except Exception as exc:
@@ -136,6 +145,27 @@ async def link_conversation_attachments(
                 return 0
             _LOG.warning("chat attachment link failed")
     return linked
+
+
+async def attachment_claimed(binding: Any, user_id: Any, attachment_id: Any) -> bool:
+    """True when the orphan cleanup has claimed this owner's attachment.
+
+    Such an attachment takes no new link and its stored objects are going, so
+    a turn that names it is refused as expired. Never raises: an older schema
+    or any read failure answers False and the normal path decides.
+    """
+
+    if binding is None or not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
+        return False
+    try:
+        rows = _rows(await _run(
+            binding,
+            "SELECT 1 AS claimed FROM chat_attachments WHERE id=? AND user_id=? AND purging_at IS NOT NULL",
+            attachment_id, str(user_id or ""),
+        ))
+    except Exception:
+        return False
+    return bool(rows)
 
 
 async def link_saved_turn(store: Any, conversation_id: Any, attachments: Any) -> int:
@@ -234,6 +264,7 @@ __all__ = [
     "attachment_object_keys",
     "attachment_row_delete_statements",
     "keep_saved_turn",
+    "attachment_claimed",
     "link_conversation_attachments",
     "link_delete_statement",
     "link_saved_turn",

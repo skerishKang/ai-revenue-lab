@@ -23,7 +23,9 @@ request is a closed shape, and anything else is refused before a command exists.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
+import re
 from typing import Any
 
 from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
@@ -42,6 +44,8 @@ PC_BROWSER_OPS = (
     "browser_act",
 )
 PC_BROWSER_CLAIMED_OPS = frozenset(PC_BROWSER_OPS)
+#: The caller's own reference of one browser step: ``pc_browser:<op>:<this>``.
+BROWSER_CALL_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 PC_BROWSER_MAX_URL_CHARS = 2048
 PC_BROWSER_MAX_ARGUMENT_CHARS = 4096
 #: The fallback child is `kagent.pc_browser_child` (the same reviewed import
@@ -214,6 +218,40 @@ def pc_browser_command(op: str, *, page_url: str | None = None,
     )
 
 
+def browser_step_op(tool_request_ref: Any, command_text: Any) -> str | None:
+    """The op of a staged command that is exactly one step ``pc_browser_command`` built, else None.
+
+    The inverse of the builder, for a queue that hands a step to another runner (#105 on the
+    direct path of #9124): the request rides base64 inside the command, so the step is built
+    again from it and must match byte for byte. The verified-bundle preamble (#9907), the
+    pinned helper hash (#9994) and the broker's own Job therefore travel unchanged, or the
+    command is not a browser step. A command that only starts like one, or names another op
+    than its reference, is not one either.
+    """
+    if not isinstance(tool_request_ref, str) or not isinstance(command_text, str):
+        return None
+    op, separator, reference = tool_request_ref.removeprefix("pc_browser:").partition(":")
+    if (not tool_request_ref.startswith("pc_browser:") or not separator
+            or op not in PC_BROWSER_CLAIMED_OPS or BROWSER_CALL_REF.fullmatch(reference) is None):
+        return None
+    head = BROWSER_COMMAND_PREFIX + "'"
+    literal, quote, _ = command_text[len(head):].partition("'")
+    if not command_text.startswith(head) or not quote:
+        return None
+    try:
+        envelope = json.loads(base64.b64decode(literal, validate=True).decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(envelope, dict) or envelope.get("tool_id") != "claw.pc." + op:
+        return None
+    try:
+        rebuilt = pc_browser_command(op, page_url=envelope.get("url"), arguments=envelope.get("arguments"),
+                                     confirmation=envelope.get("confirmation"))
+    except PcBrowserCommandError:
+        return None
+    return op if rebuilt == command_text else None
+
+
 def browser_scope_claim(claim: Any) -> bool:
     """Whether a signed claim admits the browser lane and nothing else.
 
@@ -239,11 +277,13 @@ def browser_scope_claim(claim: Any) -> bool:
 
 
 __all__ = [
+    "BROWSER_CALL_REF",
     "PC_BROWSER_CLAIMED_OPS",
     "PC_BROWSER_OPS",
     "PcBrowserCommandError",
     "browser_arguments",
     "browser_envelope",
     "browser_scope_claim",
+    "browser_step_op",
     "pc_browser_command",
 ]

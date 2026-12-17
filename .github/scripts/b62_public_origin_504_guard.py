@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 PLANES = {"workers": "WORKERS_DEV", "custom": "CUSTOM_DOMAIN"}
 NO_RESPONSE = {"", "000"}
+#: The running release a public /health may name: a full commit or "unknown".
+RELEASE_SHA = re.compile(r"[0-9a-f]{40}|unknown")
 
 
 class OriginProofError(ValueError):
@@ -36,6 +39,9 @@ def health_verdict(plane: str, code: str, body: str) -> None:
 def _exact_health_envelope(body: str) -> bool:
     """The public /health contract since #8909: the bounded two-field liveness
     body and nothing else — exactly ``{"status": "ok", "app": "padiem-chat"}``.
+    The running release follow-up adds one field, ``sha``: a full commit or
+    ``"unknown"``. Both shapes pass, so a deploy gate keeps passing while
+    either build answers; no other field and no other ``sha`` value does.
 
     The readiness detail (``runtime`` and the other configuration booleans)
     stays behind the machine's own view (loopback, the in-process harness and
@@ -49,7 +55,12 @@ def _exact_health_envelope(body: str) -> bool:
         obj = json.loads(body)
     except (TypeError, ValueError):
         return False
-    return obj == {"status": "ok", "app": "padiem-chat"}
+    if not isinstance(obj, dict):
+        return False
+    sha = obj.get("sha")
+    if "sha" in obj and not (isinstance(sha, str) and RELEASE_SHA.fullmatch(sha)):
+        return False
+    return {key: value for key, value in obj.items() if key != "sha"} == {"status": "ok", "app": "padiem-chat"}
 
 
 def _workers_verdict(code: str, body: str, subdomain_enabled: bool | None) -> None:

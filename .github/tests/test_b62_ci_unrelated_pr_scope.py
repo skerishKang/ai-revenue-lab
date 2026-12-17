@@ -101,6 +101,40 @@ class UnrelatedPullRequestScopeTests(unittest.TestCase):
         self.assertTrue(match("apps/padiem-chat/a/b/c.py"))
         self.assertFalse(match("apps/padiem-chat-extra/a.py"))
 
+    def test_b14_pilot_policy_and_tests_select_focused_lane(self):
+        # #10056: each B14 pilot fallback/retry/routing policy source and a
+        # direct B14 test module select the focused B14 attempt-policy lane;
+        # Chat-only and mixed changes keep their previous/fail-closed scope.
+        policy = (
+            "apps/korean-ai-platform/app/pilot/router_core.py",
+            "apps/korean-ai-platform/app/pilot/gateway.py",
+            "apps/korean-ai-platform/app/pilot/stream_gateway.py",
+            "apps/korean-ai-platform/app/pilot/prestream_retry.py",
+            "apps/korean-ai-platform/app/pilot/platform.py",
+            "apps/korean-ai-platform/app/pilot/errors.py",
+            "apps/korean-ai-platform/app/pilot/tier_fallback.py",
+        )
+        for path in policy:
+            with self.subTest(path=path):
+                self.assertEqual(module.impact_scope([file(path)]), module.B14_ATTEMPT_ONLY)
+        self.assertEqual(
+            module.impact_scope([
+                file("apps/korean-ai-platform/tests/test_10054_insufficient_quota_fallback.py", "added"),
+            ]),
+            module.B14_ATTEMPT_ONLY,
+        )
+        self.assertEqual(
+            module.impact_scope([file("apps/padiem-chat/app/chat_routes.py")]),
+            module.CHAT_ONLY,
+        )
+        self.assertEqual(
+            module.impact_scope([
+                file("apps/korean-ai-platform/app/pilot/router_core.py"),
+                file("apps/padiem-chat/app/chat_routes.py"),
+            ]),
+            module.FULL,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,12 +57,15 @@ class B62ScopeTests(unittest.TestCase):
         event["pull_request"]["head"]["repo"]["full_name"] = "fork/repo"
         self.assertEqual(module.tests_only_runner(event, "pull_request", REPO, module.TESTS_ONLY, False, "1"), "hosted")
         self.assertEqual(module.tests_only_runner({}, "pull_request", REPO, module.TESTS_ONLY, False, "1"), "hosted")
-
     def test_b14_attempt_policy_uses_focused_lane(self):
         paths = [file("apps/padiem-chat/app/b14_client.py"), file("apps/padiem-chat/tests/test_owner_tier_fallback_dispatch_261015.py")]
         self.assertEqual(module.impact_scope(paths), module.B14_ATTEMPT_ONLY)
         self.assertEqual(module.impact_scope(paths + [file("apps/padiem-chat/app/chat_routes.py")]), module.CHAT_ONLY)
-
+        issue = [file(f"apps/korean-ai-platform/app/pilot/{n}.py") for n in (
+            "router_core", "gateway", "stream_gateway", "prestream_retry", "platform", "errors", "tier_fallback")]
+        issue.append(file("apps/korean-ai-platform/tests/test_10054_insufficient_quota_fallback.py", "added"))
+        self.assertEqual(module.impact_scope(issue), module.B14_ATTEMPT_ONLY)
+        self.assertEqual(module.impact_scope([file("apps/padiem-chat/app/chat_routes.py")]), module.CHAT_ONLY)
     def test_independent_core_sources_use_focused_ci(self):
         focused = [
             file("packages/padiem-ai-core/padiem_ai_core/pdf_authoring.py"),
@@ -82,7 +85,6 @@ class B62ScopeTests(unittest.TestCase):
             file("packages/padiem-ai-core/tests/test_isolated_parser_client.py"),
         ]
         self.assertEqual(module.impact_scope(parser), module.FULL)
-
     def test_core_module_inside_the_b62_runtime_closure_keeps_the_full_path(self):
         # #5341: a shared Core module that the B62 runtime imports is a product
         # change, so the full B62 regression stays the load-bearing check.
@@ -95,7 +97,6 @@ class B62ScopeTests(unittest.TestCase):
         ):
             with self.subTest(shared=shared):
                 self.assertEqual(module.impact_scope([file(shared)]), module.FULL)
-
     def test_core_module_outside_the_b62_runtime_closure_uses_the_focused_path(self):
         # #5341: an independent Core utility cannot change the B62 runtime.
         for independent in (
@@ -106,7 +107,6 @@ class B62ScopeTests(unittest.TestCase):
                 self.assertEqual(
                     module.impact_scope([file(independent)]), module.CORE_FOCUSED_ONLY
                 )
-
     def test_core_test_only_changes_use_the_focused_path(self):
         # A Core test change cannot change any product runtime byte.
         self.assertEqual(
@@ -115,7 +115,6 @@ class B62ScopeTests(unittest.TestCase):
             ),
             module.CORE_FOCUSED_ONLY,
         )
-
     def test_core_mixed_with_a_product_file_keeps_the_full_path(self):
         self.assertEqual(
             module.impact_scope([
@@ -131,7 +130,6 @@ class B62ScopeTests(unittest.TestCase):
             ]),
             module.FULL,
         )
-
     def test_unknown_core_paths_never_reach_the_focused_path(self):
         for unknown in (
             "packages/padiem-ai-core/padiem_ai_core/__init__.py",
@@ -149,7 +147,6 @@ class B62ScopeTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertEqual(module.impact_scope([invalid]), module.FULL)
-
 
     def test_static_js_and_css_skip_core_and_worker_probes(self):
         self.assertEqual(module.impact_scope([
@@ -798,11 +795,11 @@ class B62ScopeTests(unittest.TestCase):
             "apps/korean-ai-platform/tests/test_b14_native_parameters.py",
         ):
             with self.subTest(path=path):
-                self.assertEqual(module.impact_scope([file(path)]), module.B14_TESTS_ONLY)
+                self.assertEqual(module.impact_scope([file(path)]), module.B14_ATTEMPT_ONLY)
         self.assertEqual(module.impact_scope([
             file("apps/korean-ai-platform/tests/test_multimodal.py"),
             file("apps/korean-ai-platform/tests/test_pilot.py", "added"),
-        ]), module.B14_TESTS_ONLY)
+        ]), module.B14_ATTEMPT_ONLY)
 
         # Mixed B14 source+tests must run B62's existing integration and bundle.
         self.assertEqual(module.impact_scope([
@@ -839,7 +836,7 @@ class B62ScopeTests(unittest.TestCase):
                               return_value=io.BytesIO(json.dumps(data).encode())):
                 self.assertEqual(module.impact_scope(
                     module.changed_files(event, event_type, REPO, "token")
-                ), module.B14_TESTS_ONLY)
+                ), module.B14_ATTEMPT_ONLY)
 
     def test_b14_test_scope_maintains_required_status_and_independent_full_b14(self):
         workflow = (ROOT / ".github/workflows/b62-padiem-chat-ci.yml").read_text(encoding="utf-8")
@@ -956,7 +953,7 @@ class B62ScopeTests(unittest.TestCase):
         # diverged even though the PR changed exactly one Claw CSS stylesheet.
         cases = (
             ([file("apps/padiem-chat/static/claw-focus-layout.css")], module.STATIC_ONLY),
-            ([file("apps/korean-ai-platform/tests/test_pilot.py")], module.B14_TESTS_ONLY),
+            ([file("apps/korean-ai-platform/tests/test_pilot.py")], module.B14_ATTEMPT_ONLY),
             ([file("apps/padiem-chat/app/auth_routes.py")], module.CHAT_ONLY),
         )
         for files, scope in cases:

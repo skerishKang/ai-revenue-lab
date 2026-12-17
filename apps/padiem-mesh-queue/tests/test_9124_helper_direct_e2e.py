@@ -16,6 +16,7 @@ import hashlib
 import json
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 import threading
 
@@ -33,11 +34,16 @@ if str(QUEUE.with_name("claw-connect")) not in sys.path:
 from app import oracle_mesh_helper_report as inbox  # noqa: E402
 from app import pc_device_key_wire as wire  # noqa: E402
 from app.oracle_mesh_contract import ORACLE_MESH_HELPER_REPORT_PATH  # noqa: E402
+from claw_connect import helper_browser_step as browser_step  # noqa: E402
 from claw_connect import helper_direct_jobs as helper  # noqa: E402
 from claw_connect.helper_device_key import DeviceKey  # noqa: E402
 from claw_connect.helper_door_client import DoorAnswer, HelperDoorClient  # noqa: E402
+from app.claw_pc_browser_command import PC_BROWSER_OPS, pc_browser_command  # noqa: E402
+from app.pc_helper_jobs import BROWSER_OPT_IN_HEADER  # noqa: E402
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX  # noqa: E402
 from test_9124_helper_commands import (  # noqa: E402,F401  (make_loop is the fixture)
-    DOOR_HOST, DOOR_PORT, NODE, OUTPUT, Loop, make_loop,
+    DOOR_HOST, DOOR_PORT, NODE, OUTPUT, OWNER, REPLY, Loop, _step, make_loop, public_browser_receipt,
+    stage_step,
 )
 
 SECRET = b"e" * 64
@@ -140,6 +146,111 @@ def test_two_commands_for_one_managed_pc_run_side_by_side_and_both_results_land(
                         "the job workers wrote their last status")
             recorded = json.loads(status.read_text(encoding="utf-8"))
             assert (recorded["limit"], recorded["running"], recorded["taken"], recorded["finished"]) == (2, 0, 2, 2)
+        finally:
+            stop.set()
+            await asyncio.to_thread(thread.join, 30)
+            await loop.client.aclose()
+
+    _run(run())
+
+
+def test_the_helper_speaks_the_browser_steps_in_the_servers_own_words():
+    assert browser_step.BROWSER_OPS == frozenset(PC_BROWSER_OPS)
+    assert browser_step.BROWSER_COMMAND_PREFIX == BROWSER_COMMAND_PREFIX
+    assert helper.BROWSER_OPT_IN_HEADER == BROWSER_OPT_IN_HEADER
+    assert helper.CANCEL_OPT_IN_HEADER == "X-Padiem-Device-Cancel"
+    for op in PC_BROWSER_OPS:
+        step = _step(op)
+        # What the builder makes is what the helper writes to the loader's input: plain ASCII.
+        assert step.isascii() and step.startswith(BROWSER_COMMAND_PREFIX)
+        job = {"dispatch_id": "dsp_" + "1" * 32, "kind": "command", "read_only": False,
+               "command_text": step, "operation": None, "browser_op": op,
+               "cancel_poll_url": "https://chat.invalid/cancel", "cancel_token": "a" * 64}
+        assert browser_step.browser_step(job).command == step
+    korean = pc_browser_command("browser_act", page_url="https://example.com/",
+                                arguments={"action": "type", "text": "검색창", "value": "홍길동"})
+    assert korean.isascii()
+
+
+def test_a_browser_step_is_run_by_the_helper_with_the_servers_exact_bytes_and_lands_once(make_loop, tmp_path):
+    async def run():
+        aloop = asyncio.get_running_loop()
+        loop = make_loop(cancel_poll=True, browser=True)
+        private = await loop.enrolled()
+        key = DeviceKey(node=NODE, seed=private.private_bytes_raw())
+        bridge = Bridge(loop, aloop)
+        door = HelperDoorClient(key=key, post=bridge.door, clock=lambda: loop.now.timestamp(),
+                                spread=lambda: 0.0)
+        jobs = helper.JobsDoor(door=door, key=key, take_post=bridge.door, report_post=bridge.front,
+                               browser=True)
+        received = tmp_path / "받은 단계.bin"
+        script = tmp_path / "fake_step.py"
+        script.write_text(
+            "import sys\n"
+            "data = sys.stdin.buffer.read()\n"
+            "open(sys.argv[1], 'wb').write(data)\n"
+            "sys.stdout.buffer.write(sys.argv[2].encode('utf-8'))\n"
+            "sys.stdout.flush()\n", encoding="utf-8")
+        calls = []
+
+        class FakeJob:
+            def release(self):
+                calls.append("release")
+                return True
+
+            def terminate_tree(self):
+                calls.append("terminate")
+                return True
+
+            def close(self):
+                calls.append("close")
+
+        def launch(argv, **options):
+            calls.append("launch")
+            return subprocess.Popen(argv, **options), FakeJob()
+
+        def execute(step, sink):
+            browser_step.serve_browser_step(
+                step, sink, launch=launch,
+                argv=[sys.executable, "-I", str(script), str(received), REPLY.decode("utf-8")])
+
+        stop = threading.Event()
+        direct = helper.DirectHelper(door=door, jobs=jobs, secret=SECRET, limit=2, execute=lambda *a: None,
+                                     job_wait=lambda seconds: stop.wait(0.2), browser_execute=execute)
+        thread = threading.Thread(target=direct.run, args=(stop,),
+                                  kwargs={"wait": lambda seconds: stop.wait(0.1)}, daemon=True)
+        thread.start()
+        try:
+            async def until(check, what):
+                for _ in range(600):
+                    if check():
+                        return
+                    await asyncio.sleep(0.05)
+                raise AssertionError("never: " + what)
+
+            await until(lambda: loop.queue.state.pc_helper_job_store._asked, "the helper asked for jobs")
+            dispatch_id = await stage_step(loop, "browser_act")
+            assert loop.helper_row(dispatch_id)[0] == "assigned"
+
+            def final_in_inbox():
+                return loop.queue_db.execute(
+                    "SELECT COUNT(*) FROM queue_helper_report_inbox WHERE dispatch_id=? "
+                    "AND final_json IS NOT NULL", (dispatch_id,)).fetchone()[0] == 1
+            await until(final_in_inbox, "the step's final in the inbox")
+            # The helper wrote the server's text to the step's input, not one byte different.
+            assert received.read_bytes() == _step("browser_act").encode("ascii")
+            assert calls[:1] == ["launch"] and calls[-2:] == ["release", "close"]
+            executor = loop.executor(aloop)
+            report = await asyncio.to_thread(executor.run_once)
+            assert report["ok"] is True, report
+            assert loop.dispatch(dispatch_id)[:2] == ("done", "exited")
+            owned = await loop.chat.state.history_store.get_oracle_mesh_dispatch_for_owner(
+                user_id=OWNER, dispatch_id=dispatch_id)
+            assert await public_browser_receipt(loop.chat.state.history_store, OWNER, owned,
+                                                "browser_act") == json.loads(REPLY)
+            await until(lambda: direct.finished == 1, "the step let go")
+            assert received.read_bytes() == _step("browser_act").encode("ascii")
+            assert direct.taken == 1 and calls.count("launch") == 1     # once, never again
         finally:
             stop.set()
             await asyncio.to_thread(thread.join, 30)

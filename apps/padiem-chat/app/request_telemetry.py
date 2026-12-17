@@ -276,6 +276,21 @@ def current_app() -> Any:
     return _CURRENT_APP.get()
 
 
+#: Answers one request reads once and reuses until it ends (#10034). The telemetry
+#: layer opens an empty holder for each HTTP request and drops it when the request
+#: ends, so nothing in it outlives the request or reaches another one. The holder
+#: is created before the route runs: every task the request starts sees the same
+#: object. Outside a request (a scheduled run, a helper called directly) there is
+#: no holder and nothing is reused.
+_CURRENT_REQUEST_VALUES: ContextVar[dict[Any, Any] | None] = ContextVar(
+    "padiem_request_values", default=None
+)
+
+
+def current_request_values() -> dict[Any, Any] | None:
+    return _CURRENT_REQUEST_VALUES.get()
+
+
 def install_export_scheduler(scheduler: Callable[[Awaitable[None]], None]):
     return _CURRENT_EXPORT_SCHEDULER.set(scheduler)
 
@@ -470,6 +485,7 @@ class RequestTelemetryMiddleware:
         app_context_token = _CURRENT_APP.set(scope.get("app"))
         trace_context_token = _CURRENT_REQUEST_ID.set(request_id)
         stage_context_token = _CURRENT_STAGE_EVENTS.set([])
+        request_values_token = _CURRENT_REQUEST_VALUES.set({})
         product_context_token = set_current_product(
             classify_product(resolve_route_template(scope.get("app"), scope))
         )
@@ -573,6 +589,7 @@ class RequestTelemetryMiddleware:
                 pass
             finally:
                 reset_timing(timing_token)
+                _CURRENT_REQUEST_VALUES.reset(request_values_token)
                 _CURRENT_STAGE_EVENTS.reset(stage_context_token)
                 _CURRENT_REQUEST_ID.reset(trace_context_token)
                 _CURRENT_APP.reset(app_context_token)
@@ -603,6 +620,7 @@ __all__ = [
     "current_app",
     "current_product",
     "current_request_id",
+    "current_request_values",
     "reset_current_product",
     "set_current_product",
     "install_export_scheduler",

@@ -230,20 +230,24 @@ async def claw_memory_list(request: Request) -> JSONResponse:
     if workspace_id is None:
         return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
     if request.query_params.get("trashed") == "1":
-        # #9911: the owner's trashed memories, newest first.
-        list_trashed = getattr(store, "list_trashed_approved_memories", None)
+        # #9911: the owner's trashed memories, newest deletion first, one page at
+        # a time on the shared (deleted_at, id) trash cursor.
+        list_trashed = getattr(store, "list_trashed_approved_memories_page", None)
         if list_trashed is None:
             return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
         try:
-            trashed = list_trashed(user_id=uid, workspace_id=workspace_id, limit=limit)
-            if inspect.isawaitable(trashed):
-                trashed = await trashed
+            paged = list_trashed(user_id=uid, workspace_id=workspace_id, limit=limit, cursor=cursor)
+            if inspect.isawaitable(paged):
+                paged = await paged
+            trashed, trash_next = paged
+        except ListCursorError:
+            return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
         except Exception:
             return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
         if not isinstance(trashed, list):
             return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
         return JSONResponse(
-            {"ok": True, "memories": trashed, "next_cursor": None},
+            {"ok": True, "memories": trashed, "next_cursor": trash_next},
             status_code=200, headers=_NO_STORE_HEADERS,
         )
     page_fn = getattr(store, "list_approved_memories_page", None)

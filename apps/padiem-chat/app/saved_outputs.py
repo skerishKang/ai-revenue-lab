@@ -11,6 +11,7 @@ from .history import (
     encode_project_cursor as encode_list_cursor,
 )
 from .project_files import project_file_trash_expired
+from .trash_cursor import trash_after_sql, trash_page
 
 # 목록 한 페이지 크기. 전체 상한이 아니다 — 
 # 더 있으면 응답의 next_cursor 로 이어 받는다 (#5882 · #5895-C). 저장 개수는
@@ -76,6 +77,7 @@ class SavedOutputStore(Protocol):
     async def trash_output(self, user_id: str, output_id: str) -> bool: ...
     async def get_trashed_output(self, user_id: str, output_id: str) -> SavedOutputRecord | None: ...
     async def list_trashed_outputs(self, user_id: str, limit: int = MAX_OUTPUT_LIST) -> list[SavedOutputRecord]: ...
+    async def list_trashed_outputs_page(self, user_id: str, limit: int = MAX_OUTPUT_LIST, cursor: str | None = None) -> tuple[list[SavedOutputRecord], str | None]: ...
     async def restore_output(self, user_id: str, output_id: str) -> bool: ...
     async def mark_output_purging(self, user_id: str, output_id: str) -> bool: ...
     async def unmark_output_purging(self, user_id: str, output_id: str) -> bool: ...
@@ -350,17 +352,26 @@ class D1SavedOutputStore:
         return _from_row(row) if row else None
 
     async def list_trashed_outputs(self, user_id: str, limit: int = MAX_OUTPUT_LIST) -> list[SavedOutputRecord]:
+        page, _ = await self.list_trashed_outputs_page(user_id, limit)
+        return page
+
+    async def list_trashed_outputs_page(
+        self, user_id: str, limit: int = MAX_OUTPUT_LIST, cursor: str | None = None,
+    ) -> tuple[list[SavedOutputRecord], str | None]:
+        """One trash page, newest deletion first, and the next (deleted_at, id) cursor."""
         if not await self._has_trash_columns():
-            return []
+            return [], None
         bounded = MAX_OUTPUT_LIST if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else limit
+        after, values = trash_after_sql(cursor)
         rows = await self._all(
             "SELECT id, title, '' AS content_text, conversation_id, project_id, created_at, updated_at, "
             "deleted_at, purging_at FROM saved_outputs "
-            "WHERE user_id=? AND deleted_at IS NOT NULL "
-            "ORDER BY deleted_at DESC, id DESC LIMIT ?",
-            user_id, bounded,
+            "WHERE user_id=? AND deleted_at IS NOT NULL" + after
+            + " ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            user_id, *values, bounded + 1,
         )
-        return [_from_row(row) for row in rows]
+        page, next_cursor = trash_page(rows, bounded)
+        return [_from_row(row) for row in page], next_cursor
 
     async def restore_output(self, user_id: str, output_id: str) -> bool:
         if not await self._has_trash_columns():

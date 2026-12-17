@@ -172,6 +172,9 @@ def _signed_in_client(history_store=None):
     app.state.central_model_policy_store = None
     app.state.identity_shadow_store = _identity_store()
     app.state.control_plane_identity_authority = _authority()
+    # The route ledger is read through the same bare double. An unread route ledger closes
+    # the grade (#10034), so this app states that too: no route ledger.
+    app.state.central_model_route_store = None
     client = TestClient(app, base_url="https://chat.example.test")
     client.cookies.set(
         SESSION_COOKIE,

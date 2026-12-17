@@ -3,10 +3,12 @@
 The product resolves one exact B14 model before dispatch. B14 remains the final
 catalog/credential/execution authority. Failure policy is deliberate:
 
-* no store configured, no row, or a D1 read failure -> the historical static
-  product contract, never a wider model set;
-* a block policy that cannot be read -> the grade resolves to nothing (#10034):
-  unknown blocks are never treated as no blocks;
+* no store configured, or no row for the grade -> the historical static product
+  contract, never a wider model set;
+* a ledger read that raises (#10034) -> the last answer the same store gave,
+  while that answer is recent enough (``kept_ledger_read``). With no such
+  answer the grade resolves to nothing: unknown blocks are never treated as no
+  blocks, and an unread route ledger is never treated as a ledger with no row;
 * an explicit disabled row -> fail closed;
 * an explicit primary/fallback -> only those two exact models are candidates.
 
@@ -44,18 +46,22 @@ from padiem_control_plane.product_tier_routes_private import (
     tier_fallback_rosters,
 )
 
+from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from .model_policy import (
     FREE_B14_MODEL_ID,
     ModelPolicyError,
     request_tier_context,
 )
-from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 WORKSPACE = "padiem-global"
-#: The reason of a route whose blocks could not be read. It is the reason the
-#: pre-dispatch advice already gives for a policy store that does not answer.
+#: The reason of a route whose blocks or route ledger could not be read. It is
+#: the reason the pre-dispatch advice already gives for a policy store that does
+#: not answer.
 POLICY_UNREADABLE = "model_policy_evaluation_unavailable"
+#: What the route ledger read hands back when the store was asked, did not
+#: answer, and no recent answer is kept. Never the same as ``None`` (no store).
+_ROUTE_LEDGER_UNREAD = object()
 _TIER_BY_ID = {
     "free": "FREE",
     "plus": "PLUS",
@@ -95,8 +101,10 @@ async def _blocked_models_from_store(
 
     * no store, or a store with no reader: nothing is configured, so no blocks;
     * the store answered: its block rows for this grade, which may be none;
-    * the read raised: ``PolicyBlocksUnreadable``. The blocks are unknown, and
-      the caller must not route as if there were none.
+    * the read raised: the block rows of the last answer this store gave, while
+      that answer is recent enough (``kept_ledger_read``). With no such answer,
+      ``PolicyBlocksUnreadable``: the blocks are unknown, and the caller must not
+      route as if there were none.
 
     #2505: the Chat and Claw surfaces share one grade setting, so a block on
     either screen of the shared product blocks the shared setting for both.
@@ -105,12 +113,16 @@ async def _blocked_models_from_store(
     if not callable(read):
         return frozenset()
     try:
-        value = read(WORKSPACE)
-        snapshot = await value if hasattr(value, "__await__") else value
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="central_model_route_runtime", stage="blocked_models", exc=exc)
+        with KeptLedgerRead(
+            store, WORKSPACE, kind=ModelPolicySnapshot, logger=_LOG,
+            event="central_model_route_runtime", stage="blocked_models",
+        ) as ledger:
+            if ledger.unread:
+                value = read(WORKSPACE)
+                ledger.answer = await value if hasattr(value, "__await__") else value
+    except LedgerUnreadable:
         raise PolicyBlocksUnreadable() from None
+    snapshot = ledger.answer
     if not isinstance(snapshot, ModelPolicySnapshot) or snapshot.workspace_id != WORKSPACE:
         return frozenset()
     blocked_scope = frozenset({"central"}) | product_scope_set(product)
@@ -131,18 +143,31 @@ async def _blocks_or_none(store: object, product: str, tier: str) -> frozenset[s
 async def _read_route_snapshot(route_store: object) -> object | None:
     """Read the applied route ledger once.
 
-    ``None`` means "no ledger could be read": no store is configured, the
-    migration is not applied, or D1 is unavailable. The caller then keeps the
-    historical static product contract instead of taking the product offline.
+    Three answers are kept apart (#10034):
+
+    * ``None``: no store is configured. There is no ledger, and the caller keeps
+      the historical static product contract;
+    * the store answered: its snapshot. A ledger with no row for the grade is
+      the static contract too, which ``effective_tier_route`` decides as before;
+    * the read raised: the last answer this store gave, while that answer is
+      recent enough (``kept_ledger_read``). With no such answer,
+      ``_ROUTE_LEDGER_UNREAD``: the ledger may disable this grade or name other
+      models, so the caller must not answer with the static contract.
     """
     read = getattr(route_store, "snapshot", None)
     if not callable(read):
         return None
     try:
-        value = read(WORKSPACE)
-        return await value if hasattr(value, "__await__") else value
-    except Exception:
-        return None
+        with KeptLedgerRead(
+            route_store, WORKSPACE, kind=TierRouteSnapshot, logger=_LOG,
+            event="central_model_route_runtime", stage="route_snapshot",
+        ) as ledger:
+            if ledger.unread:
+                value = read(WORKSPACE)
+                ledger.answer = await value if hasattr(value, "__await__") else value
+    except LedgerUnreadable:
+        return _ROUTE_LEDGER_UNREAD
+    return ledger.answer
 
 
 def _applied_revision(snapshot: object) -> int:
@@ -182,6 +207,11 @@ async def resolve_tier_route_view_from_stores(
         # #10034: no candidate can be shown to be unblocked, so the grade
         # resolves to nothing, the closed answer a disabled row already gives.
         return TierRouteResolution(False, None, None, "policy", POLICY_UNREADABLE), 0
+    if snapshot is _ROUTE_LEDGER_UNREAD:
+        # #10034: an operator may have disabled this grade in the ledger that
+        # did not answer. The grade resolves to nothing instead of the static
+        # contract, the closed answer a disabled row already gives.
+        return TierRouteResolution(False, None, None, "central", POLICY_UNREADABLE), 0
     if snapshot is None:
         return static_tier_route(
             static_primary, static_fallback, blocked_model_ids=blocked_model_ids,

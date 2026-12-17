@@ -17,6 +17,7 @@ grade and its roster cannot disagree between the two products.
 from __future__ import annotations
 
 from .models_registry import load_snapshot, private_switch_enabled
+from .models_registry import tier_image_order as _registry_image_order
 from .product_tier_routes import (
     PRODUCT_TIER_ROUTES,
     ProductCredentialMode,
@@ -164,6 +165,20 @@ def tier_fallback_rosters() -> dict[str, tuple[str, ...]]:
     return rosters
 
 
+def tier_image_order(grade: str) -> tuple[str, ...]:
+    """The grade's ordered image models, from the private registry only.
+
+    Owner decision 2026-12-17: a request that carries an image follows this
+    order instead of the grade's text roster. Without a usable private document,
+    or for a grade without the field, the answer is empty and an image request
+    that needs the order is refused rather than sent to a repository value.
+    """
+    registry = private_registry()
+    if registry is None:
+        return ()
+    return _registry_image_order(registry, grade)
+
+
 __all__ = [
     "effective_active_route_for",
     "effective_product_tier_routes",
@@ -175,6 +190,7 @@ __all__ = [
     "private_registry",
     "routes_from_registry",
     "tier_fallback_rosters",
+    "tier_image_order",
 ]
 
 

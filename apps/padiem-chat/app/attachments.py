@@ -28,6 +28,19 @@ class AttachmentValidationError(ValueError):
     pass
 
 
+ATTACHMENT_EXPIRED_CODE = "attachment_expired"
+ATTACHMENT_EXPIRED_MESSAGE = "첨부 파일 보관 기간이 지나 정리되었습니다. 파일을 다시 올려 주세요."
+
+
+class AttachmentExpiredError(AttachmentValidationError):
+    """#10018 (다): the orphan cleanup has claimed this upload; upload it again."""
+
+    code = ATTACHMENT_EXPIRED_CODE
+
+    def __init__(self, message: str = ATTACHMENT_EXPIRED_MESSAGE) -> None:
+        super().__init__(message)
+
+
 # #261102 다중 첨부: 한 메시지가 운반하는 첨부 항목 개수. 기본 5, 상한 10.
 # 1로 두면 기존 단일 첨부 계약과 정확히 같게 동작한다(같은 안내 문구 포함).
 DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE = MEMBER_LIMITS.attachment_count
