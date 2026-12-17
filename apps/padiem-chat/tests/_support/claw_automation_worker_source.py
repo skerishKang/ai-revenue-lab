@@ -34,6 +34,9 @@ def _route_db():
     db = FakeD1()
     for path in (MIGRATION_PATH, MIGRATION_019_PATH):
         db.conn.executescript(read_text(path))
+    # The worker reads the block policy from this same binding. A missing policy table is
+    # a failed read, not "no blocks" (#10034), so the fixture carries migration 039 too.
+    db.conn.executescript(read_text(_CHAT / "migrations" / "039_central_model_policy.sql"))
     return db
 
 

@@ -25,9 +25,9 @@ from .b14_client import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .conversation_model_options import (
-    prepare_conversation_turn, turn_dispatch_kwargs,
+    options_unavailable, prepare_conversation_turn, turn_dispatch_kwargs,
 )
-from .central_model_route_runtime import chat_request_tier_context
+from .central_model_route_runtime import CentralRouteUnavailable, chat_request_tier_context
 from .grounding import GroundingError, grounding_fallback_fields
 from .history import HistoryForbidden, HistoryStore
 from .history import PRODUCT_SCOPE_CHAT
@@ -636,6 +636,8 @@ async def _answer_orchestration_intake(
         return _error(exc.code, str(exc), 422), {}
     except ModelPolicyError as exc:
         return _error(exc.code, exc.message, 422), {}
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        return options_unavailable(), {}
     except B62OrchestrationError as exc:
         return _error(exc.code, exc.user_message, exc.status_code), {}
 

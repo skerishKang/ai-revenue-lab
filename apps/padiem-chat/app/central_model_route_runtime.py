@@ -3,8 +3,12 @@
 The product resolves one exact B14 model before dispatch. B14 remains the final
 catalog/credential/execution authority. Failure policy is deliberate:
 
-* no store configured, no row, or a D1 read failure -> the historical static
-  product contract, never a wider model set;
+* no store configured, or no row for the grade -> the historical static product
+  contract, never a wider model set;
+* a ledger read that raises (#10034) -> the last answer the same store gave,
+  while that answer is recent enough (``kept_ledger_read``). With no such
+  answer the grade resolves to nothing: unknown blocks are never treated as no
+  blocks, and an unread route ledger is never treated as a ledger with no row;
 * an explicit disabled row -> fail closed;
 * an explicit primary/fallback -> only those two exact models are candidates.
 
@@ -13,6 +17,7 @@ No provider connection, credential or B14 registry mutation happens here.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from contextlib import asynccontextmanager
 
@@ -41,13 +46,22 @@ from padiem_control_plane.product_tier_routes_private import (
     tier_fallback_rosters,
 )
 
+from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from .model_policy import (
     FREE_B14_MODEL_ID,
     ModelPolicyError,
     request_tier_context,
 )
 
+_LOG = logging.getLogger(__name__)
 WORKSPACE = "padiem-global"
+#: The reason of a route whose blocks or route ledger could not be read. It is
+#: the reason the pre-dispatch advice already gives for a policy store that does
+#: not answer.
+POLICY_UNREADABLE = "model_policy_evaluation_unavailable"
+#: What the route ledger read hands back when the store was asked, did not
+#: answer, and no recent answer is kept. Never the same as ``None`` (no store).
+_ROUTE_LEDGER_UNREAD = object()
 _TIER_BY_ID = {
     "free": "FREE",
     "plus": "PLUS",
@@ -69,6 +83,10 @@ class CentralRouteUnavailable(Exception):
         super().__init__(message)
 
 
+class PolicyBlocksUnreadable(Exception):
+    """The block policy was asked and did not answer. Never the same as no blocks."""
+
+
 def _store(request: Request):
     return getattr(request.app.state, "central_model_route_store", None)
 
@@ -79,8 +97,14 @@ async def _blocked_models_from_store(
     """Existing allow/block rows stay advisory except for explicit blocks.
 
     Runtime route selection reads blocks so an operator's explicit block is
-    never silently routed around. A policy read failure imposes no extra
-    restriction: only the already validated central route remains in force.
+    never silently routed around. Three answers are kept apart (#10034):
+
+    * no store, or a store with no reader: nothing is configured, so no blocks;
+    * the store answered: its block rows for this grade, which may be none;
+    * the read raised: the block rows of the last answer this store gave, while
+      that answer is recent enough (``kept_ledger_read``). With no such answer,
+      ``PolicyBlocksUnreadable``: the blocks are unknown, and the caller must not
+      route as if there were none.
 
     #2505: the Chat and Claw surfaces share one grade setting, so a block on
     either screen of the shared product blocks the shared setting for both.
@@ -89,10 +113,16 @@ async def _blocked_models_from_store(
     if not callable(read):
         return frozenset()
     try:
-        value = read(WORKSPACE)
-        snapshot = await value if hasattr(value, "__await__") else value
-    except Exception:
-        return frozenset()
+        with KeptLedgerRead(
+            store, WORKSPACE, kind=ModelPolicySnapshot, logger=_LOG,
+            event="central_model_route_runtime", stage="blocked_models",
+        ) as ledger:
+            if ledger.unread:
+                value = read(WORKSPACE)
+                ledger.answer = await value if hasattr(value, "__await__") else value
+    except LedgerUnreadable:
+        raise PolicyBlocksUnreadable() from None
+    snapshot = ledger.answer
     if not isinstance(snapshot, ModelPolicySnapshot) or snapshot.workspace_id != WORKSPACE:
         return frozenset()
     blocked_scope = frozenset({"central"}) | product_scope_set(product)
@@ -102,21 +132,42 @@ async def _blocked_models_from_store(
     )
 
 
+async def _blocks_or_none(store: object, product: str, tier: str) -> frozenset[str] | None:
+    """The blocks, or ``None`` when they could not be read (never an empty set)."""
+    try:
+        return await _blocked_models_from_store(store, product, tier)
+    except PolicyBlocksUnreadable:
+        return None
+
+
 async def _read_route_snapshot(route_store: object) -> object | None:
     """Read the applied route ledger once.
 
-    ``None`` means "no ledger could be read": no store is configured, the
-    migration is not applied, or D1 is unavailable. The caller then keeps the
-    historical static product contract instead of taking the product offline.
+    Three answers are kept apart (#10034):
+
+    * ``None``: no store is configured. There is no ledger, and the caller keeps
+      the historical static product contract;
+    * the store answered: its snapshot. A ledger with no row for the grade is
+      the static contract too, which ``effective_tier_route`` decides as before;
+    * the read raised: the last answer this store gave, while that answer is
+      recent enough (``kept_ledger_read``). With no such answer,
+      ``_ROUTE_LEDGER_UNREAD``: the ledger may disable this grade or name other
+      models, so the caller must not answer with the static contract.
     """
     read = getattr(route_store, "snapshot", None)
     if not callable(read):
         return None
     try:
-        value = read(WORKSPACE)
-        return await value if hasattr(value, "__await__") else value
-    except Exception:
-        return None
+        with KeptLedgerRead(
+            route_store, WORKSPACE, kind=TierRouteSnapshot, logger=_LOG,
+            event="central_model_route_runtime", stage="route_snapshot",
+        ) as ledger:
+            if ledger.unread:
+                value = read(WORKSPACE)
+                ledger.answer = await value if hasattr(value, "__await__") else value
+    except LedgerUnreadable:
+        return _ROUTE_LEDGER_UNREAD
+    return ledger.answer
 
 
 def _applied_revision(snapshot: object) -> int:
@@ -146,13 +197,21 @@ async def resolve_tier_route_view_from_stores(
     # The policy ledger is independent of the route ledger. A route read
     # outage must not silently remove a policy block that remains readable.
     # #4317 perf: the two stores are unrelated, so the two reads are issued
-    # together instead of one after the other. Each helper already fails closed
-    # on its own errors, so the outcome is identical and one store round trip
-    # leaves the chat TTFT path.
+    # together instead of one after the other, and one store round trip leaves
+    # the chat TTFT path.
     blocked_model_ids, snapshot = await asyncio.gather(
-        _blocked_models_from_store(policy_store, product, tier),
+        _blocks_or_none(policy_store, product, tier),
         _read_route_snapshot(route_store),
     )
+    if blocked_model_ids is None:
+        # #10034: no candidate can be shown to be unblocked, so the grade
+        # resolves to nothing, the closed answer a disabled row already gives.
+        return TierRouteResolution(False, None, None, "policy", POLICY_UNREADABLE), 0
+    if snapshot is _ROUTE_LEDGER_UNREAD:
+        # #10034: an operator may have disabled this grade in the ledger that
+        # did not answer. The grade resolves to nothing instead of the static
+        # contract, the closed answer a disabled row already gives.
+        return TierRouteResolution(False, None, None, "central", POLICY_UNREADABLE), 0
     if snapshot is None:
         return static_tier_route(
             static_primary, static_fallback, blocked_model_ids=blocked_model_ids,
@@ -300,6 +359,9 @@ async def chat_request_tier_context(request: Request, tier_id: str):
     if normalized not in _TIER_BY_ID:
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
     resolution = await resolve_chat_tier_route(request, normalized)
+    if resolution.reason == POLICY_UNREADABLE:
+        # #10034: not a grade on hold. The route answers "try again shortly".
+        raise CentralRouteUnavailable(POLICY_UNREADABLE, "model policy could not be read")
     if not resolution.ok or resolution.model_id is None:
         raise ModelPolicyError(
             "tier_unavailable",
@@ -364,6 +426,8 @@ async def resolve_claw_tier_model(
 
 __all__ = [
     "CentralRouteUnavailable",
+    "POLICY_UNREADABLE",
+    "PolicyBlocksUnreadable",
     "WORKSPACE",
     "chat_request_tier_context",
     "resolve_chat_fallback_model_id",
