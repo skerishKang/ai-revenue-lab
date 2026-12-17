@@ -32,6 +32,7 @@ from .history import (
     encode_project_cursor as encode_list_cursor,
 )
 from .project_files import project_file_trash_expired
+from .trash_cursor import trash_after_sql, trash_page
 
 # 목록 한 페이지 크기. 전체 상한이 아니다 — 더 있으면 next_cursor 로 이어 받는다
 # (#5882). 승인 개수 자체를 이 수로 막지 않는다.
@@ -227,6 +228,7 @@ class ApprovedMemoryStore(Protocol):
     async def restore_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
     async def get_trashed_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> dict[str, Any] | None: ...
     async def list_trashed_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]: ...
+    async def list_trashed_approved_memories_page(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES, cursor: str | None = None) -> tuple[list[dict[str, Any]], str | None]: ...
     async def mark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
     async def unmark_approved_memory_purging(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
     async def purge_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool: ...
@@ -406,14 +408,26 @@ class D1ApprovedMemoryStore:
         return record if record is not None and record.get("deleted_at") else None
 
     async def list_trashed_approved_memories(self, *, user_id: str, workspace_id: str, limit: int = MAX_APPROVED_MEMORIES) -> list[dict[str, Any]]:
+        page, _ = await self.list_trashed_approved_memories_page(
+            user_id=user_id, workspace_id=workspace_id, limit=limit,
+        )
+        return page
+
+    async def list_trashed_approved_memories_page(
+        self, *, user_id: str, workspace_id: str,
+        limit: int = MAX_APPROVED_MEMORIES, cursor: str | None = None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """One trash page, newest deletion first, and the next (deleted_at, id) cursor."""
         bounded = MAX_APPROVED_MEMORIES if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_APPROVED_MEMORIES)
+        after, values = trash_after_sql(cursor)
         rows = await self._all(
             f"SELECT {self._COLUMNS} FROM claw_approved_memory "
-            "WHERE user_id=? AND workspace_id=? AND deleted_at IS NOT NULL "
-            "ORDER BY deleted_at DESC, id DESC LIMIT ?",
-            user_id, workspace_id, bounded,
+            "WHERE user_id=? AND workspace_id=? AND deleted_at IS NOT NULL" + after
+            + " ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            user_id, workspace_id, *values, bounded + 1,
         )
-        return [_public_projection(row) for row in rows]
+        page, next_cursor = trash_page(rows, bounded)
+        return [_public_projection(row) for row in page], next_cursor
 
     async def trash_approved_memory(self, *, user_id: str, workspace_id: str, memory_id: str) -> bool:
         """Move one live owner-scoped row to the 30-day trash."""
