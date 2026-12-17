@@ -241,7 +241,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                cancel_poll: bool = False,
                helper_report_job_bytes: int | None = None,
                pc_device_keys: bool = False, pc_helper_door: bool = False,
-               pc_helper_jobs: bool = False, pc_helper_commands: bool = False) -> Starlette:
+               pc_helper_jobs: bool = False, pc_helper_commands: bool = False,
+               pc_helper_browser: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -254,6 +255,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         raise ValueError(
             "the helper report, cancel poll, device key, helper door, helper jobs and helper "
             "commands switches must be true or false")
+    if type(pc_helper_browser) is not bool:
+        raise ValueError("the helper browser switch must be true or false")
     door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
     if (helper_report or cancel_poll) and public_report_url(door_base) is None:
         # A PC would be handed an address: refuse to start on one that is not ours to name.
@@ -416,6 +419,15 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
 
         helper_jobs.cancel_fields = lambda dispatch_id: cancel_poll_fields(
             door_base, app.state.oracle_mesh_return_source, dispatch_id)
+    # #105: browser steps ride the helper only on top of its commands and the public stop read,
+    # the confirmed "not stopped" a step needs before it is sent.
+    if pc_helper_browser and helper_commands is None:
+        print("pc_helper_browser=off reason=helper_commands_off", flush=True)
+    elif pc_helper_browser and helper_jobs.cancel_fields is None:
+        print("pc_helper_browser=off reason=cancel_poll_off", flush=True)
+    elif pc_helper_browser:
+        helper_commands.browser = True
+        helper_jobs.browser_jobs = True
     if service_secret is not None:
         # Added after the state exists: the handler reads the objects at call time, so
         # an allowlisted name can only ever reach what is wired here.
@@ -559,6 +571,7 @@ def app_from_environment() -> Starlette:
         pc_helper_door=switch("MESH_QUEUE_PC_HELPER_DOOR"),
         pc_helper_jobs=switch("MESH_QUEUE_PC_HELPER_JOBS"),
         pc_helper_commands=switch("MESH_QUEUE_PC_HELPER_COMMANDS"),
+        pc_helper_browser=switch("MESH_QUEUE_PC_HELPER_BROWSER"),
         helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)

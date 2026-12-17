@@ -30,6 +30,7 @@ from .calendar_contracts import (
     parse_date,
 )
 from .project_files import project_file_trash_expired
+from .trash_cursor import trash_after, trash_after_sql, trash_page
 from .workspace_storage import WorkspaceStorageError, _row_to_dict
 
 DOMAIN_CONTRACT_READY = True
@@ -53,6 +54,27 @@ def _trash_iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _trash_page_size(limit: Any) -> int:
+    """The calendar list's own bound; a missing or unusable size is the whole bound."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        return MAX_CALENDAR_LIST_LIMIT
+    return min(limit, MAX_CALENDAR_LIST_LIMIT)
+
+
+def trash_position(entry: Any, key: str) -> tuple[str | None, str]:
+    """The shared (deleted_at, id) trash position of one calendar row."""
+    return _trash_iso(entry.deleted_at), getattr(entry, key)
+
+
+def _memory_trash_page(items: list[Any], key: str, limit: Any, cursor: str | None):
+    size = _trash_page_size(limit)
+    after = trash_after(cursor)
+    ordered = sorted((item for item in items if item.deleted_at is not None),
+                     key=lambda item: trash_position(item, key), reverse=True)
+    rows = [item for item in ordered if after is None or trash_position(item, key) < after]
+    return trash_page(rows, size, lambda item: trash_position(item, key))
 
 
 @runtime_checkable
@@ -120,6 +142,9 @@ class CalendarStore(Protocol):
     async def list_trashed_work_logs(
         self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
     ) -> tuple[CalendarWorkLog, ...]: ...
+    async def list_trashed_work_logs_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarWorkLog], str | None]: ...
     async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
     async def mark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
     async def unmark_work_log_purging(self, workspace_id: str, owner_id: str, log_id: str) -> bool: ...
@@ -133,6 +158,9 @@ class CalendarStore(Protocol):
     async def list_trashed_appointments(
         self, workspace_id: str, *, owner_id: str, limit: int = 100  # tier-limit-keep: 3 기존 캘린더 목록과 같은 조회 상한
     ) -> tuple[CalendarAppointment, ...]: ...
+    async def list_trashed_appointments_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarAppointment], str | None]: ...
     async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
     async def mark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
     async def unmark_appointment_purging(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool: ...
@@ -368,6 +396,14 @@ class InMemoryCalendarStore:
         results.sort(key=lambda x: (x.deleted_at, x.log_id), reverse=True)
         return tuple(results[:bounded_limit])
 
+    async def list_trashed_work_logs_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarWorkLog], str | None]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        owned = [item for item in self._work_logs.get(workspace_id, {}).values() if item.owner_id == owner_id]
+        return _memory_trash_page(owned, "log_id", limit, cursor)
+
     async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
         found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
         if found is None or found.purging_at is not None:
@@ -432,6 +468,14 @@ class InMemoryCalendarStore:
         ]
         results.sort(key=lambda x: (x.deleted_at, x.appointment_id), reverse=True)
         return tuple(results[:bounded_limit])
+
+    async def list_trashed_appointments_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarAppointment], str | None]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        owned = [item for item in self._appointments.get(workspace_id, {}).values() if item.owner_id == owner_id]
+        return _memory_trash_page(owned, "appointment_id", limit, cursor)
 
     async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
         found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)
@@ -887,6 +931,27 @@ class D1CalendarStore:
         )
         return tuple(self._work_log_from_row(row) for row in rows)
 
+    async def list_trashed_work_logs_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarWorkLog], str | None]:
+        rows, next_cursor = await self._trash_page(
+            "padiem_calendar_work_log", "id, workspace_id, owner_id, date, title, content, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at", workspace_id, owner_id, limit, cursor)
+        return [self._work_log_from_row(row) for row in rows], next_cursor
+
+    async def _trash_page(self, table: str, columns: str, workspace_id: str, owner_id: str,
+                          limit: Any, cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
+        _safe_identifier("workspace_id", workspace_id)
+        _safe_identifier("owner_id", owner_id)
+        size = _trash_page_size(limit)
+        after, values = trash_after_sql(cursor)
+        rows = await self._all(
+            f"SELECT {columns} FROM {table} WHERE workspace_id=? AND owner_id=? AND deleted_at IS NOT NULL"
+            + after + " ORDER BY deleted_at DESC, id DESC LIMIT ?",
+            workspace_id, owner_id, *values, size + 1,
+        )
+        return trash_page(rows, size)
+
     async def restore_work_log(self, workspace_id: str, owner_id: str, log_id: str) -> bool:
         found = await self.get_trashed_work_log(workspace_id, log_id, owner_id=owner_id)
         if found is None or found.purging_at is not None:
@@ -980,6 +1045,15 @@ class D1CalendarStore:
             workspace_id, owner_id, bounded_limit,
         )
         return tuple(self._appointment_from_row(row) for row in rows)
+
+    async def list_trashed_appointments_page(
+        self, workspace_id: str, *, owner_id: str, limit: int | None = None, cursor: str | None = None
+    ) -> tuple[list[CalendarAppointment], str | None]:
+        rows, next_cursor = await self._trash_page(
+            "padiem_calendar_appointment", "id, workspace_id, owner_id, appointment_type, title, description, "
+            "date, start_at, end_at, timezone, reminder_minutes, created_at, updated_at, "
+            "completed_at, deleted_at, purging_at", workspace_id, owner_id, limit, cursor)
+        return [self._appointment_from_row(row) for row in rows], next_cursor
 
     async def restore_appointment(self, workspace_id: str, owner_id: str, appointment_id: str) -> bool:
         found = await self.get_trashed_appointment(workspace_id, appointment_id, owner_id=owner_id)

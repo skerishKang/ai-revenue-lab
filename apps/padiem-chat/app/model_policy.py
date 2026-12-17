@@ -15,6 +15,7 @@ from padiem_control_plane.product_tier_routes_private import (
     free_fallback_model_id,
     free_primary_model_id,
     paid_primary_model_id,
+    tier_image_order,
 )
 from padiem_control_plane.product_tier_routes import (
     MAX_HOLD_MODEL_ID as _CONTRACT_MAX_HOLD_MODEL_ID,
@@ -471,6 +472,24 @@ def _user_selected_model() -> bool:
 
 def model_supports(model_id: str, capability: str) -> bool:
     return capability in MODEL_CAPABILITIES.get(model_id, frozenset())
+
+
+_IMAGE_ORDER_GRADES = frozenset({"free", "plus", "pro", "max", ADMIN_TIER_ID})
+
+
+def tier_image_model_ids(tier_id: object) -> tuple[str, ...]:
+    """The grade's ordered image models from the private registry, or ``()``.
+
+    Owner decision 2026-12-17: B14 moves a turn that carries an image to this
+    order, so a grade with one is served whatever its text model is. Without
+    one, the image gates keep deciding on the model alone, exactly as before.
+    """
+    if not isinstance(tier_id, str):
+        return ()
+    normalized = tier_id.strip().lower()
+    if normalized not in _IMAGE_ORDER_GRADES:
+        return ()
+    return tier_image_order(normalized)
 
 
 def model_profile_is_assigned(model_id: str) -> bool:

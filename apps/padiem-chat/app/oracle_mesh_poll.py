@@ -392,6 +392,11 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
     answers 404 with a fixed body, so a caller without it learns nothing — not even
     whether the dispatch exists. An unreadable store answers ``cancelled: false``
     so a read failure never ends a real command; lifecycle then cannot be verified.
+
+    #105: a caller that releases work on this answer (a PC helper about to send a browser
+    step) asks with ``"strict": true``. Then an unreadable store is an error, never
+    ``cancelled: false``, the rule #9994 gave the executor's own stop read. Without it the
+    answer is the one above.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -408,18 +413,20 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
         return _error(404, "not_found")
     if not mesh_source.cancel_check_token_matches(dispatch_id, token):
         return _error(404, "not_found")
+    unconfirmed = (_error(503, "oracle_mesh_cancel_unavailable") if body.get("strict") is True
+                   else _response({"ok": True, "cancelled": False}))
     history_store = getattr(request.app.state, "history_store", None)
     reader = getattr(history_store, "oracle_mesh_dispatch_cancellation", None)
     if not callable(reader):
-        return _response({"ok": True, "cancelled": False})
+        return unconfirmed
     try:
         cancelled = await reader(dispatch_id=dispatch_id, active_only=True)
     except Exception:
-        return _response({"ok": True, "cancelled": False})
+        return unconfirmed
     if cancelled is None:
         return _error(404, "not_found")
     if type(cancelled) is not bool:
-        return _response({"ok": True, "cancelled": False})
+        return unconfirmed
     return _response({"ok": True, "cancelled": cancelled})
 
 

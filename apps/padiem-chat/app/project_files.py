@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 from .conversation_purge import DEFAULT_RETENTION_DAYS as _TRASH_RETENTION_DAYS
 from .documents import validate_document_fields
+from .trash_cursor import trash_after_sql, trash_page
 
 PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -140,6 +141,8 @@ class ProjectFileStore(Protocol):
     async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]: ...
+    async def list_trashed_files_page(self, user_id: str, project_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
+    async def list_trashed_owner_files_page(self, user_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
     async def get_trashed_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None: ...
 
 
@@ -378,6 +381,38 @@ class D1ProjectFileStore:
 
     async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]:
         return await self._list_files(user_id, project_id, trashed=True)
+
+    async def list_trashed_files_page(
+        self, user_id: str, project_id: str, *, limit: int = MAX_OWNER_FILES_PAGE, cursor: str | None = None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        """One project's trashed files, one keyset page at a time (newest deletion first)."""
+        return await self._trashed_page("f.project_id=? AND ", (project_id,), user_id, limit, cursor)
+
+    async def list_trashed_owner_files_page(
+        self, user_id: str, *, limit: int = MAX_OWNER_FILES_PAGE, cursor: str | None = None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        """Every trashed file of this owner's projects, live or trashed, one page at a time.
+
+        Only files deleted on their own are here: a file that went to the trash with
+        its project keeps ``deleted_at`` empty and returns with the project.
+        """
+        return await self._trashed_page("", (), user_id, limit, cursor)
+
+    async def _trashed_page(
+        self, scope: str, scope_values: tuple[str, ...], user_id: str, limit: int, cursor: str | None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        size = MAX_OWNER_FILES_PAGE if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_OWNER_FILES_PAGE)
+        after, values = trash_after_sql(cursor, deleted="f.deleted_at", key="f.id")
+        rows = await self._all(
+            "SELECT f.id, f.project_id, f.name, f.media_type, '' AS content_text, f.content_chars, "
+            "f.created_at, f.updated_at, f.country, f.doc_kind, f.doc_version_of, f.deleted_at "
+            "FROM project_files f JOIN projects p ON p.id=f.project_id AND p.user_id=f.user_id "
+            "WHERE " + scope + "f.user_id=? AND f.deleted_at IS NOT NULL" + after
+            + " ORDER BY f.deleted_at DESC, f.id DESC LIMIT ?",
+            *scope_values, user_id, *values, size + 1,
+        )
+        page, next_cursor = trash_page(rows, size)
+        return [_from_row(row) for row in page], next_cursor
 
     async def _list_files(
         self, user_id: str, project_id: str, *, country: str | None = None, trashed: bool = False,

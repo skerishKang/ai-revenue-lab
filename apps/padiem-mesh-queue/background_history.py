@@ -236,7 +236,8 @@ class QueueHistoryStore(D1HistoryStore):
                 # #9124 step six: in the same savepoint, so no poll claims it in between. A
                 # failure here leaves the command with the executor, never unstaged.
                 try:
-                    await self.helper_commands.offer(row, arguments, job_operation)
+                    await self.helper_commands.offer(row, arguments, job_operation,
+                                                     background=background)
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_assign=deferred")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")

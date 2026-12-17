@@ -212,13 +212,13 @@ def test_completed_body_rejects_business14_session_field(model_id: str) -> None:
 def test_stream_preview_body_rejects_session_id_field() -> None:
     """The SSE preview shares the canonical validator, so a session field
     is rejected with the exact same field-rejection semantic."""
-    from app.pilot.stream_gateway import _validate_preview_body
+    from app.pilot.stream_gateway import _validate_preview_request
 
     raw = _go_body(_first_go_model())
     raw["stream"] = True
     raw["session_id"] = FORGED_SESSION
     with pytest.raises(_InvalidBody, match="Unexpected top-level fields"):
-        _validate_preview_body(raw)
+        _validate_preview_request(raw)
 
 
 # --------------------------------------------------------------------------

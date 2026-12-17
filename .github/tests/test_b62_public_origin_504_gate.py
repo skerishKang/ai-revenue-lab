@@ -19,6 +19,10 @@ HEALTH = json.dumps({"status": "ok", "app": "padiem-chat"})
 #: so serving it on a public plane is a leak — the contrast group below pins
 #: that the gate refuses it by name instead of accepting it.
 RETIRED_HEALTH = json.dumps({"status": "ok", "app": "padiem-chat", "runtime": "b14"})
+#: The running release follow-up: the same envelope plus one ``sha`` field.
+RELEASE_HEALTH = json.dumps({"status": "ok", "app": "padiem-chat",
+                             "sha": "0123456789abcdef0123456789abcdef01234567"})
+UNKNOWN_HEALTH = json.dumps({"status": "ok", "app": "padiem-chat", "sha": "unknown"})
 METADATA = json.dumps({"success": True, "result": {"enabled": True}})
 DISABLED = json.dumps({"success": True, "result": {"enabled": False}})
 
@@ -30,6 +34,26 @@ def refuse(args, expected):
         assert str(exc) == expected
     else:
         raise AssertionError("invalid public-origin proof unexpectedly accepted")
+
+
+def test_the_running_release_field_is_accepted_on_both_planes():
+    for body in (RELEASE_HEALTH, UNKNOWN_HEALTH):
+        assert gate.prove("200", METADATA, "200", body, "200", body) == "CONTROL_AND_DATA_PLANE"
+    # One plane on the old build, the other on the new one during a rollout.
+    assert gate.prove("504", "gateway timeout", "200", HEALTH, "200", RELEASE_HEALTH) == "DATAPLANE_504_FALLBACK"
+
+
+def test_a_malformed_release_field_or_extra_detail_is_refused():
+    for extra in (
+        {"sha": "/opt/padiem/com2-deploy/src"},
+        {"sha": "0123456789abcdef"},
+        {"sha": "0123456789ABCDEF0123456789ABCDEF01234567"},
+        {"sha": None},
+        {"sha": "unknown", "runtime": "b14"},
+        {"sha": "unknown", "env": "production"},
+    ):
+        body = json.dumps({"status": "ok", "app": "padiem-chat", **extra})
+        refuse(("200", METADATA, "200", HEALTH, "200", body), "HEALTH_CUSTOM_DOMAIN_ENVELOPE_MISMATCH")
 
 
 def test_successful_cloudflare_metadata_still_required():

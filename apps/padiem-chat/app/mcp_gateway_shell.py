@@ -41,6 +41,7 @@ from .pc_job_liveness import liveness_fields
 from .pc_queue_line import attach_line_fields, pc_line_fields, wait_answer
 from .pc_running_page import is_detached_shell_operation, read_running_job_page, read_reported_shell_page
 from .stop_notice import server_stopping
+from .swallowed_failure_log import log_swallowed_failure
 
 PC_SHELL_TOOL_NAME = "pc_shell"
 PC_SHELL_START_TOOL_NAME = "pc_shell_start"
@@ -1646,6 +1647,9 @@ async def _cancel_run(request, *, uid, run_id):
         return 0
     try:
         return await cancel(user_id=uid, run_id=run_id)
-    except Exception:
+    except Exception as exc:
+        # #10034: still "nothing was stopped". The failed stop is logged, because the
+        # caller has already told the owner this work did not start.
+        log_swallowed_failure(_LOGGER, event="mcp_gateway_shell", stage="cancel_run", exc=exc)
         return 0
 

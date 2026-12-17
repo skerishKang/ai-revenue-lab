@@ -55,6 +55,13 @@ _RECORDED = (
     "FROM oracle_mesh_dispatch AS current_dispatch "
     "WHERE current_dispatch.dispatch_id=attempt.dispatch_id))"
 )
+#: #105: a console-mode job reports here only while its claim is a PC helper's own attempt (a
+#: browser step the helper took); every other console-mode job is read over the console.
+_HELPER_ATTEMPT = (
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS helper "
+    "WHERE helper.dispatch_id=oracle_mesh_dispatch.dispatch_id "
+    "AND helper.nonce_sha256=oracle_mesh_dispatch.nonce_sha256)"
+)
 _COLUMNS = ("next_seq", "stdout_bytes", "stderr_bytes", "last_kind", "last_sha256",
             "final_json", "refused", "attempt", "first_at", "last_at")
 
@@ -254,13 +261,15 @@ class PcHelperReportStore:
         job = await self.db.prepare(
             "SELECT kind, COALESCE(user_mode,0) AS user_mode, nonce_sha256, "
             + _RECORDED % "oracle_mesh_dispatch.dispatch_id"
-            + " AS recorded FROM oracle_mesh_dispatch WHERE dispatch_id=?"
+            + " AS recorded, " + _HELPER_ATTEMPT
+            + " AS helper_attempt FROM oracle_mesh_dispatch WHERE dispatch_id=?"
         ).bind(dispatch_id).first()
         if job is None or job["recorded"]:
             # Nobody reads this job again, so the helper may drop its copy too.
             await self._forget(dispatch_id)
             return {"outcome": "released"}
-        if job["kind"] != "command" or not job["user_mode"] or not job["nonce_sha256"]:
+        if (job["kind"] != "command" or not (job["user_mode"] or job["helper_attempt"])
+                or not job["nonce_sha256"]):
             return {"outcome": "unknown"}
         row = await self._row(dispatch_id)
         # #9124-11: the jobs table decides which attempt is current. A late

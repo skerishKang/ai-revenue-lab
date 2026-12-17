@@ -1,6 +1,7 @@
 """The /health answer carries no configuration detail for the public lane.
 
-The bounded public body is ``{"status": "ok", "app": "padiem-chat"}``. The
+The bounded public body is ``{"status": "ok", "app": "padiem-chat", "sha": …}``
+(``sha`` is the running release or "unknown", see test_health_running_sha.py). The
 readiness detail stays with the machine's own view — direct loopback callers
 (the local QA and monitor lanes), the in-process test harness and a signed-in
 admin — and never with a request forwarded through the public edge (the front
@@ -12,6 +13,8 @@ the resolver and pin the admin-store boundary of this gate.
 """
 
 from __future__ import annotations
+
+import re
 
 import httpx
 import pytest
@@ -58,7 +61,8 @@ def _assert_detail(body: dict) -> None:
 
 
 def _assert_minimal(body: dict) -> None:
-    assert body == {"status": "ok", "app": "padiem-chat"}
+    assert body == {"status": "ok", "app": "padiem-chat", "sha": body.get("sha")}
+    assert re.fullmatch(r"[0-9a-f]{40}|unknown", body["sha"])
 
 
 def test_the_in_process_test_harness_reads_the_detail_view():
