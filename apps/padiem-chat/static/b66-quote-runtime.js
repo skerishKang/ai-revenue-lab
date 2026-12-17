@@ -31,8 +31,10 @@
       pcEmpty: "현재 계정에 등록된 컴퓨터가 없습니다.",
       pcReady: "확인된 컴퓨터 목록입니다. 이 화면에서는 파일에 접근하거나 작업을 실행하지 않습니다.",
       pcOnline: "온라인 · 바로 작업",
+      pcPhoneOnline: "온라인",
       pcOffline: "오프라인",
       pcRevoked: "연결 해제",
+      pcPhone: "휴대폰",
       pcTxtTitle: "PC 파일 읽기 (TXT)",
       pcConversation: "결과를 반환할 B66 대화",
       pcConversationPlaceholder: "대화를 선택하세요",
@@ -75,8 +77,10 @@
       pcEmpty: "No computers are registered for this account.",
       pcReady: "Server-confirmed computers. This view cannot read files or execute tasks.",
       pcOnline: "Online · approval required",
+      pcPhoneOnline: "Online",
       pcOffline: "Offline",
       pcRevoked: "Disconnected",
+      pcPhone: "Phone",
       pcTxtTitle: "Read a TXT file from the PC",
       pcConversation: "B66 conversation for the result",
       pcConversationPlaceholder: "Select a conversation",
@@ -1265,24 +1269,33 @@
         status.textContent = c.pcFailed;
         return;
       }
-      status.textContent = directory.devices.length ? c.pcReady : c.pcEmpty;
+      const isPhone = (device) => {
+        const platform = typeof device?.platform === "string"
+          ? device.platform.trim().toLowerCase() : "";
+        return platform === "android" || platform === "phone" || platform === "휴대폰";
+      };
+      const pcDevices = directory.devices.filter((device) => !isPhone(device));
+      status.textContent = pcDevices.length > 0 ? c.pcReady : c.pcEmpty;
       for (const device of directory.devices) {
         const item = el("li", "b66-quote-connect-item");
-        const name = el("strong", "", device.deviceName || device.deviceId);
+        const phone = isPhone(device);
+        const baseName = device.deviceName || device.deviceId;
+        const name = el("strong", "", phone ? baseName + " · " + c.pcPhone : baseName);
         const stateKey = device.revoked ? "pcRevoked" :
-          device.online ? "pcOnline" : "pcOffline";
+          device.online ? (phone ? "pcPhoneOnline" : "pcOnline") : "pcOffline";
         const state = el("span", "b66-quote-connect-state", c[stateKey]);
         state.dataset.state = device.online ? "online" : "offline";
         item.append(name, state);
         list.append(item);
       }
-      // The TXT request names only a server-listed, usable device. No device
-      // means no request surface: the panel stays status-only.
-      const usable = directory.devices.find((device) => device && device.online === true &&
+      // The TXT request names only a server-listed, usable PC. A phone row
+      // never becomes the PC execution-profile target; no PC means no request
+      // surface and the panel stays status-only.
+      const usable = pcDevices.find((device) => device && device.online === true &&
         device.revoked !== true && typeof device.deviceId === "string" &&
         device.deviceId.length > 0 && device.deviceId.length <= 128);
       pcOnlineDeviceId = usable ? usable.deviceId : "";
-      if (directory.devices.length > 0) {
+      if (usable) {
         await loadPcConversations(current, isCurrent);
       } else {
         resetPcTxt();

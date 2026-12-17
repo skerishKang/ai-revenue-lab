@@ -992,11 +992,16 @@ def install_platform_state(
         else control_plane_identity_authority
     )
     # B54 signed-session + exact-origin browser handlers use the SAME injected
-    # canonical Identity and Broker issue host; device credential redemption
-    # is absent from the HTTP route table (WSS owns that).
+    # canonical Identity and Broker issue host. PC device credential redemption
+    # is absent from the HTTP route table (WSS owns that); #9758 adds the phone
+    # redeem/disconnect port only when its own switch composed it (else None).
     app.state.connector_enrollment_async_host = (
         connector_owner_enrollment.host if connector_owner_enrollment is not None else None
     )
+    # #9758: only the armed phone switch adds this state name at all, so the
+    # default app state table stays exactly the recorded golden one.
+    if connector_owner_enrollment is not None and getattr(connector_owner_enrollment, "phone", None) is not None:
+        app.state.connector_phone_enrollment = connector_owner_enrollment.phone
     app.state.connector_enrollment_browser_csrf = (
         connector_owner_enrollment.csrf if connector_owner_enrollment is not None else None
     )

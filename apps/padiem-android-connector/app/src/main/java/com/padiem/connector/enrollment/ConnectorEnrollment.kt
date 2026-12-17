@@ -8,16 +8,17 @@ import com.padiem.connector.net.DeviceOfflineException
 import com.padiem.connector.net.JsonClient
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import java.util.Base64
 
 /**
  * The existing connector enrollment API, spoken by the phone (#5163 §3).
  *
- * There is no Android enrollment route: the device redeems the owner-issued challenge through
- * the same canonical endpoint as every other device, and the public response is secret-free by
- * construction — `raw_device_credential` is `false`. The raw credential arrives only through the
- * canonical protected handoff, which is the seam [CanonicalCredentialHandoff] below. A client
- * that invents its own way to receive that secret would be a second credential authority, which
- * this lane is explicitly forbidden to create.
+ * There is no separate Android redeem route: the device redeems the owner-issued challenge
+ * through the same canonical endpoint as every other device, and the public receipt is
+ * secret-free by construction — `raw_device_credential` is `false`. #10050 adds the device's own
+ * credential once, beside that receipt, in `device_credential_b64`; the phone stores it in its
+ * protected credential vault before it counts as connected. The PC keeps its install handshake
+ * seam ([CanonicalCredentialHandoff] below).
  */
 class ConnectorEnrollmentClient(
     private val client: JsonClient,
@@ -25,7 +26,15 @@ class ConnectorEnrollmentClient(
 ) {
 
     sealed interface Outcome {
-        data class Redeemed(val receipt: EnrollmentReceipt) : Outcome
+        /**
+         * [receipt] is the public, secret-free receipt; [deviceCredential] is the one-time
+         * delivery of this device's own credential from the redeem response. Never log or
+         * serialize it: it belongs in the protected credential vault only, and [toString]
+         * leaves it out on purpose.
+         */
+        class Redeemed(val receipt: EnrollmentReceipt, val deviceCredential: ByteArray) : Outcome {
+            override fun toString(): String = "Redeemed(receipt=$receipt)"
+        }
         data class Refused(val status: Int, val code: String) : Outcome
 
         /** Transport failure: the challenge stays unconsumed, so a retry is safe. */
@@ -106,14 +115,23 @@ class ConnectorEnrollmentClient(
         }
         val enrollment = payload["enrollment"] as? Map<*, *>
             ?: return Outcome.Refused(response.status, "enrollment_receipt_missing")
-        return when (val receipt = EnrollmentReceipt.parse(enrollment, expectedDeviceId = deviceId)) {
-            null -> Outcome.Refused(response.status, "enrollment_receipt_refused")
-            else -> Outcome.Redeemed(receipt)
+        val receipt = EnrollmentReceipt.parse(enrollment, expectedDeviceId = deviceId)
+            ?: return Outcome.Refused(response.status, "enrollment_receipt_refused")
+        val declared = payload[DEVICE_CREDENTIAL_FIELD] as? String
+        val credential = if (declared == null) null else try {
+            Base64.getDecoder().decode(declared)
+        } catch (error: IllegalArgumentException) {
+            null
         }
+        if (credential == null || credential.isEmpty()) {
+            return Outcome.Refused(response.status, "device_credential_missing")
+        }
+        return Outcome.Redeemed(receipt, credential)
     }
 
     companion object {
         const val REDEEM_PATH = "/api/claw/connector/enrollments/redeem"
+        const val DEVICE_CREDENTIAL_FIELD = "device_credential_b64"
     }
 }
 

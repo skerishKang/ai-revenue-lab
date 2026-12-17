@@ -77,12 +77,13 @@
                         android:textAppearance="@style/TextAppearance.Padiem.SectionTitle" />
 
                     <TextView
+                        android:id="@+id/connectionBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_badge_pending"
                         android:paddingHorizontal="9dp"
                         android:paddingVertical="4dp"
-                        android:text="@string/server_badge"
+                        android:text="@string/connection_badge_signed_out"
                         android:textColor="@color/amber"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -96,26 +97,86 @@
                     android:orientation="horizontal">
 
                     <View
+                        android:id="@+id/connectionDot"
                         android:layout_width="10dp"
                         android:layout_height="10dp"
                         android:background="@drawable/bg_dot_pending" />
 
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:id="@+id/connectionStatus"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:layout_weight="1"
                         android:text="@string/server_status_not_connected"
                         android:textColor="@color/amber"
                         android:textSize="16sp"
                         android:textStyle="bold" />
+
+                    <ProgressBar
+                        android:id="@+id/connectionProgress"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="8dp"
+                        android:indeterminate="true"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <TextView
+                    android:id="@+id/connectionAccount"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
+                    android:textAppearance="@style/TextAppearance.Padiem.Caption"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/connectionCode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_code"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:letterSpacing="0.12"
+                    android:padding="14dp"
+                    android:textColor="@color/navy"
+                    android:textIsSelectable="true"
+                    android:textSize="28sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/connectionNote"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
                     android:text="@string/server_status_note"
                     android:textAppearance="@style/TextAppearance.Padiem.Body" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/connectionPrimaryButton"
+                        style="@style/Widget.Padiem.Button.Primary"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/connection_login_button" />
+
+                    <Button
+                        android:id="@+id/connectionSecondaryButton"
+                        style="@style/Widget.Padiem.Button.Secondary"
+                        android:layout_width="0dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:text="@string/connection_logout_button"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
             <LinearLayout
