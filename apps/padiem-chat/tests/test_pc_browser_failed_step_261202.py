@@ -8,7 +8,6 @@ child itself printed nothing.
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import hmac
 import json
@@ -149,10 +148,16 @@ def test_job_read_of_a_step_the_pc_never_finished(lane):
     assert result["code"] == "pc_command_skipped_turn_ended" and result["stage"] == "pc_command"
 
 
-def test_job_setup_refusal_reaches_result_and_job_reads(lane):
+@pytest.mark.parametrize("code,answer_part", [
+    ("browser_job_unavailable", "시작하지 않았습니다"),
+    ("browser_child_timeout", "제한 시간"),
+    ("browser_child_bundle_invalid", "검증할 수 없습니다"),
+    ("browser_child_execution_failed", "응답을 읽지 못했습니다"),
+])
+def test_helper_runtime_refusal_reaches_result_and_job_reads(lane, code, answer_part):
     client, state = lane
     opened = signed(client, dispatch())
-    receipt = {"ok": False, "code": "browser_job_unavailable"}
+    receipt = {"ok": False, "code": code}
     query = fail(state, opened, json.dumps(receipt).encode())
     response = signed(client, query)
     assert response.status_code == 200, response.text
@@ -160,8 +165,8 @@ def test_job_setup_refusal_reaches_result_and_job_reads(lane):
 
     result = _read_job(state, state.history_store.rows[query["dispatch_id"]])
     assert result["status"] == "unavailable"
-    assert result["code"] == "browser_job_unavailable" and result["stage"] == "pc_runtime"
-    assert "시작하지 않았습니다" in result["answer"]
+    assert result["code"] == code and result["stage"] == "pc_runtime"
+    assert answer_part in result["answer"]
 
 
 def test_signed_browser_dispatch_keeps_the_reviewed_command_prefix(lane):
@@ -203,48 +208,49 @@ def _fake_python(folder: Path, answer: str | None) -> None:
     if os.name == "nt":
         lines = ["@echo off"]
         if answer is not None:
-            lines.append('if "%2"=="-m" ( echo ' + answer + " & exit /b 1 )")
+            lines.append('if "%2"=="-m" ( echo ' + answer + " & exit /b 17 )")
         lines += ['if "%2"=="-m" exit /b 1', 'if "%2"=="-c" exit /b %PADIEM_FAKE_IMPORT_EXIT%', "exit /b 9"]
         (folder / "python.cmd").write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
         return
     lines = ["#!/bin/sh"]
+    drain = "while IFS= read -r line; do :; done"
     if answer is not None:
-        lines.append('if [ "$2" = "-m" ]; then cat >/dev/null; echo \'' + answer + "'; exit 1; fi")
-    lines += ['if [ "$2" = "-m" ]; then cat >/dev/null; exit 1; fi',
+        lines.append('if [ "$2" = "-m" ]; then ' + drain + "; echo '" + answer + "'; exit 17; fi")
+    lines += ['if [ "$2" = "-m" ]; then ' + drain + '; exit 1; fi',
               'if [ "$2" = "-c" ]; then exit "$PADIEM_FAKE_IMPORT_EXIT"; fi', "exit 9"]
     target = folder / "python"
     target.write_text("\n".join(lines) + "\n", encoding="ascii")
     target.chmod(0o755)
 
 
-@pytest.mark.parametrize("python,import_exit,code", [
-    ("none", 0, "browser_runtime_missing"),
-    ("silent", 1, "browser_child_missing"),
-    ("silent", 0, "browser_child_no_answer"),
-    ("answers", 1, "browser_unavailable"),
+@pytest.mark.parametrize("python,import_exit,code,exit_code", [
+    ("none", 0, "browser_runtime_missing", 1),
+    ("silent", 23, "browser_child_missing", 1),
+    ("silent", 0, "browser_child_no_answer", 1),
+    ("answers", 1, "browser_unavailable", 17),
 ])
-def test_console_command_always_answers_with_a_reason(tmp_path, python, import_exit, code):
+def test_console_command_always_answers_with_a_reason(tmp_path, python, import_exit, code, exit_code):
     shell = _shell()
     if shell is None:
         pytest.skip("PowerShell is not installed on this runner")
-    # #105: the command verifies and runs the installed helper bundle when one
-    # is present. Tests must never execute installed programs, so this
-    # fallback-only integration case runs where no bundle is installed (CI).
-    if os.name == "nt":
-        bundle = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Padiem" / "pc-helper-manifest.json"
-        if bundle.is_file():
-            pytest.skip("installed helper bundle present; refusing to execute installed binaries")
+    assert shell is not None
+
     if python != "none":
         _fake_python(tmp_path, '{"ok": "false", "code": "browser_unavailable"}' if python == "answers" else None)
-    folders = [str(tmp_path)]
-    if os.name == "nt":
-        folders.append(os.path.join(os.environ["SystemRoot"], "System32"))
     command = pc_browser_command("browser_open", arguments={"url": "https://example.com"})
-    encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+    # Isolate the missing-helper branch even on a machine with a real installation.
+    install_root = "Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Padiem'"
+    assert command.count(install_root) == 1
+    command = command.replace(install_root, "$env:PADIEM_FAKE_BUNDLE_ROOT")
+    script = tmp_path / "browser-step.ps1"
+    script.write_text("$global:LASTEXITCODE=0;" + command + "\nexit $LASTEXITCODE\n", encoding="utf-8-sig")
     done = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        capture_output=True, text=True, errors="replace", timeout=120,
-        env={**os.environ, "PATH": os.pathsep.join(folders), "PADIEM_FAKE_IMPORT_EXIT": str(import_exit)},
+        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        cwd=tmp_path, capture_output=True, text=True, errors="replace", timeout=120,
+        env={**os.environ, "PATH": str(tmp_path), "PADIEM_FAKE_IMPORT_EXIT": str(import_exit),
+             "PADIEM_FAKE_BUNDLE_ROOT": str(tmp_path / "absent-bundle")},
     )
+    assert not done.stderr, done.stderr
     answer = json.loads(done.stdout.strip())
     assert answer["ok"] == "false" and answer["code"] == code
+    assert done.returncode == exit_code, done.stderr
