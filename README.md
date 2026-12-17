@@ -74,7 +74,7 @@ Production deploys pin an exact main SHA and ship only what changed. The host pr
 
 ## CI and tests
 
-On Chat app changes, the full B62 Chat pytest suite runs as four fixed shards that together cover every test file exactly once (`.github/workflows/b62-padiem-chat-ci.yml`). Browser tests run nightly over the whole browser-test set in four shards and in observation mode on relevant ready PRs (`.github/workflows/b62-chat-browser-nightly.yml`), and a nightly workflow runs each app suite against latest main (`.github/workflows/nightly-main-full-suite.yml`). Structural guards — the structure ratchet, test/source file-size caps, and the tier-limit guard (`.github/workflows/tier-limit-guard.yml`) — fail closed when numbers grow instead of shrinking.
+On Chat app changes, the full B62 Chat pytest suite runs as four shards split by measured time that together cover every test file exactly once (`.github/workflows/b62-padiem-chat-ci.yml`, `.github/scripts/b62_chat_pytest_shards.py`). Browser tests run nightly over the whole browser-test set in four shards and in observation mode after each relevant main push (`.github/workflows/b62-chat-browser-nightly.yml`), and a nightly workflow runs each app suite against latest main (`.github/workflows/nightly-main-full-suite.yml`). Structural guards — the structure ratchet, test/source file-size caps, and the tier-limit guard (`.github/workflows/tier-limit-guard.yml`) — fail closed when numbers grow instead of shrinking.
 
 ## Working rules
 

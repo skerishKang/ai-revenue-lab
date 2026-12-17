@@ -38,11 +38,16 @@ MESSAGE = 'Chat 정본은 컴2, D1은 보관용입니다.'
 
 
 def repo_drop_migrations() -> set[str]:
+    # Every migration from 080 on, with no upper bound, so a new table-drop
+    # rebuild that is missing from the gate list fails here at once. SQL
+    # comments are stripped with the gate's own rule first: a comment that
+    # names DROP TABLE (175 explains why it is not a rebuild) drops nothing.
     found = set()
     for path in (ROOT / 'apps/padiem-chat/migrations').glob('*.sql'):
-        if not re.match(r'^(0[89][0-9]|1[0-4][0-9])[a-z]?_', path.name):
+        if not re.match(r'^(0[89][0-9]|[1-9][0-9]{2,})[a-z]?_', path.name):
             continue
-        if re.search(r'DROP\s+TABLE', path.read_text(encoding='utf-8'), re.I):
+        executable = gate.strip_comments(path.read_text(encoding='utf-8'))
+        if re.search(r'DROP\s+TABLE', executable, re.I):
             found.add(path.name)
     return found
 
@@ -84,6 +89,17 @@ class D1ArchiveOnlyTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(gate.GateError, 'B62_D1_ARCHIVE_ONLY_DROP_REFUSED'):
             gate.refuse(plan)
+
+    def test_the_drop_scan_has_no_upper_bound_and_ignores_comments(self):
+        pattern = r'^(0[89][0-9]|[1-9][0-9]{2,})[a-z]?_'
+        for name in ('080_a.sql', '149_b.sql', '150_c.sql', '999_d.sql', '1000_e.sql', '080a_f.sql'):
+            self.assertRegex(name, pattern)
+        for name in ('079_a.sql', '001_b.sql', '018_c.sql'):
+            self.assertNotRegex(name, pattern)
+        comment_only = "-- A rebuild needs `DROP TABLE` + RENAME.\nALTER TABLE t ADD COLUMN c TEXT;\n"
+        self.assertIsNone(re.search(r'DROP\s+TABLE', gate.strip_comments(comment_only), re.I))
+        rebuild = "CREATE TABLE t_new (id TEXT);\nDROP TABLE t;\nALTER TABLE t_new RENAME TO t;\n"
+        self.assertIsNotNone(re.search(r'DROP\s+TABLE', gate.strip_comments(rebuild), re.I))
 
     def test_com2_ledger_check_is_surfaced_not_reimplemented(self):
         text = (WORKFLOWS / 'b62-d1-migrate-gate.yml').read_text(encoding='utf-8')

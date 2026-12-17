@@ -524,9 +524,11 @@ jobs:
   # at all. The full suite is the load-bearing check for that change set; the
   # nightly full regression keeps its own copy.
   # The full suite used to run file after file in one job (9-11 min, the
-  # longest check of every Chat PR). The same files now run in four fixed
-  # shards at once; every test file lands in exactly one shard and the
-  # aggregate below still reads one result for the whole matrix.
+  # longest check of every Chat PR). The same files now run in four shards at
+  # once; every test file lands in exactly one shard and the aggregate below
+  # still reads one result for the whole matrix. The files are split by
+  # measured time, not round-robin: a few files hold most of the slow tests
+  # (one alone about 145 s), and round-robin left one shard minutes behind.
   # 전체 시험 샤드는 호스트 실행기에 둔다: 샤드 안의 상당수 시험이 Windows
   # PowerShell 환경을 전제로 해 자체 실행기(WSL)에서는 깨진다. CGI 우선
   # 배정은 브라우저 관찰 샤드(b62-chat-browser-nightly.yml)에만 적용한다.
@@ -570,15 +572,16 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: 4
         run: |
-          # Same collection root as `pytest -q` (testpaths = tests). Files are
-          # sorted and dealt round-robin, so the union of the four shards is
-          # exactly the full list and no file runs twice.
+          # Same collection root as `pytest -q` (testpaths = tests). The sorted
+          # list is split by measured time (b62_chat_pytest_shard_weights.json):
+          # longest file first, each onto the lightest shard. The script checks
+          # that the union of the four shards is exactly the full list and no
+          # file runs twice, and fails closed otherwise.
           mapfile -t all < <(find tests -name 'test_*.py' -type f | LC_ALL=C sort)
           test "${#all[@]}" -gt 0
-          mine=()
-          for i in "${!all[@]}"; do
-            if [ $(( i % SHARDS + 1 )) -eq "$SHARD" ]; then mine+=("${all[$i]}"); fi
-          done
+          printf '%s\n' "${all[@]}" | python3 ../../.github/scripts/b62_chat_pytest_shards.py --shards "$SHARDS" --shard "$SHARD" > "$RUNNER_TEMP/b62-chat-shard-files.txt"
+          mapfile -t mine < "$RUNNER_TEMP/b62-chat-shard-files.txt"
+          test "${#mine[@]}" -gt 0
           echo "B62_CHAT_SHARD=$SHARD/$SHARDS files=${#mine[@]} total=${#all[@]}"
           uv run --locked python -m pytest -q "${mine[@]}"
 

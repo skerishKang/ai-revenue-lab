@@ -1,6 +1,6 @@
 # #9797: every Playwright browser test in apps/padiem-chat/tests runs once a
-# night on main and in observation mode on relevant ready PRs. The unified
-# Browser QA workflow carries curated QA
+# night on main and in observation mode after each relevant main push. The
+# unified Browser QA workflow carries curated QA
 # scenarios (and ignores apps/padiem-chat/tests/**), so this lane stays
 # separate: pytest shards over the whole browser-test file set, exactly once,
 # no retries, failures stay visible.
@@ -13,9 +13,12 @@
 name: B62 Chat Browser Nightly
 
 on:
-  pull_request:
+  # PR updates no longer start this workflow: four 13-19 minute observation shards
+  # on every relevant PR update held the hosted concurrency the PR checks wait
+  # for. A relevant main push runs it once instead (observation, newest push
+  # wins); the nightly run keeps the verdict and the fixed issue.
+  push:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/padiem-chat/**"
       - "packages/padiem-ai-core/**"
@@ -36,8 +39,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: b62-chat-browser-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '' && format('baseline-{0}', github.run_id) || 'nightly') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # main pushes share one group and the newest replaces a running one; the
+  # nightly and baseline runs never cancel each other or a push run.
+  group: b62-chat-browser-${{ github.event_name == 'push' && 'main-push' || (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '' && format('baseline-{0}', github.run_id) || 'nightly') }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   # CGI(Chat 전용 자체 실행기) 우선 배정: 온라인 대수를 세어 이 실행의 샤드를
@@ -70,13 +75,12 @@ jobs:
         run: node .github/scripts/ci_pick_runners.mjs
 
   browser-tests:
-    name: chat browser tests ${{ matrix.shard }}/4${{ github.event_name == 'pull_request' && ' (observation)' || '' }}
+    name: chat browser tests ${{ matrix.shard }}/4${{ github.event_name == 'push' && ' (observation)' || '' }}
     needs: browser-tests-runner
     if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
       github.ref == 'refs/heads/main' ||
       (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '')
-    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    continue-on-error: ${{ github.event_name == 'push' }}
     runs-on: ${{ fromJSON(needs.browser-tests-runner.outputs.labels || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
     permissions:
@@ -198,7 +202,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           TEST_OUTCOME: ${{ steps.pytest.outcome }}
-          MODE: ${{ github.event_name == 'pull_request' && 'observation' || 'main validation' }}
+          MODE: ${{ github.event_name == 'push' && 'observation' || 'main validation' }}
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import html
@@ -239,7 +243,7 @@ jobs:
   nightly-report-issue:
     name: reuse the fixed-title nightly issue
     needs: [browser-tests]
-    if: ${{ always() && github.event_name != 'pull_request' && inputs.baseline_main_sha == '' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'push' && inputs.baseline_main_sha == '' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
