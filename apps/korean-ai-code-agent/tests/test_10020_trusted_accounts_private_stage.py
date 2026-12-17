@@ -26,10 +26,17 @@ from kagent import local_agent_meshcentral_staged_command as staged
 from _powershell_console import run_console
 
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell and NTFS ACLs")
-#: One principal the policy never trusts on its own, standing in for the other local account.
-OTHER_ACCOUNT = "S-1-5-11"
-#: A well-known group that is not the executing account and is not named by the setting.
-NOT_NAMED = "S-1-5-32-546"
+#: The machine part of the synthetic local accounts below. No PC has it, and an ACE may
+#: still name an account of it, so nothing here depends on the accounts of the test PC.
+MACHINE = "S-1-5-21-1111111111-2222222222-3333333333-"
+#: One ordinary account the policy never trusts on its own, standing in for the other
+#: local account of the same person.
+OTHER_ACCOUNT = MACHINE + "1001"
+#: Another ordinary account that is not the one granted on the fixture profile.
+NOT_NAMED = MACHINE + "1002"
+#: Everyone, Authenticated Users and Users: one server line naming any of them would
+#: switch the ancestor check off on every PC, so they are never trusted (#10020 review).
+GROUP_SIDS = ("S-1-1-0", "S-1-5-11", "S-1-5-32-545")
 SETTING = private_stage.TRUSTED_ACCOUNTS_ENV
 UNRESOLVED_NAME = "NO-SUCH-PC\\no-such-user"
 
@@ -63,42 +70,64 @@ class _Profile:
         return self.root / "alias" / "child"
 
 
+def _grant(path: Path, sid: str, tmp_path) -> None:
+    """Give ``sid`` FILE_DELETE_CHILD on ``path`` alone: a write right the policy checks."""
+    grant = (
+        "$ErrorActionPreference='Stop';$p=" + _ps_quote(path) + ";"
+        "$a=[IO.Directory]::GetAccessControl($p);"
+        "$s=[Security.Principal.SecurityIdentifier]::new('" + sid + "');"
+        "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($s,64,'Allow'));"
+        "[IO.Directory]::SetAccessControl($p,$a);'ok'"
+    )
+    assert run_console(grant, tmp_path).stdout.strip() == b"ok"
+
+
 @pytest.fixture
 def other_account_profile(tmp_path):
     """A profile-like tree at the system drive root whose parent names another account.
 
     It is not placed under a real profile: the PC this runs on may already carry
     the second account that #10020 is about, which would refuse there regardless.
+    A new folder at the drive root inherits a modify right for every signed-in user
+    (Authenticated Users), so the root gets a protected DACL holding only the
+    principals the policy already trusts; the one account granted on ``parent`` is
+    then the only difference the policy can see.
     """
     drive = Path(os.environ.get("SystemDrive", "C:") + "\\")
     root = drive / ("padiem-private-stage-" + uuid4().hex[:12])
     parent = root / "parent"
     child = parent / "child"
     try:
-        child.mkdir(parents=True)
+        root.mkdir()
     except OSError as failed:
         pytest.skip(f"no writable directory at the system drive root: {failed}")
-    grant = (
-        "$ErrorActionPreference='Stop';$p=" + _ps_quote(parent) + ";"
-        "$a=[IO.Directory]::GetAccessControl($p);"
-        "$s=[Security.Principal.SecurityIdentifier]::new('" + OTHER_ACCOUNT + "');"
-        "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($s,64,'Allow'));"
-        "[IO.Directory]::SetAccessControl($p,$a);'ok'"
-    )
-    completed = run_console(grant, tmp_path)
-    assert completed.stdout.strip() == b"ok"
-    alias = root / "alias"
-    made = run_console(
-        "$null=New-Item -ItemType Junction -Path " + _ps_quote(alias)
-        + " -Target " + _ps_quote(parent), tmp_path)
-    assert made.stdout.strip() == b""
-    assert os.lstat(root / "alias").st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
-    profile = _Profile(root, parent, child)
-    yield profile
-    junction = root / "alias"
-    if junction.exists():
-        junction.rmdir()  # The junction itself, never its target tree.
-    _remove_tree(root)
+    try:
+        protect = (
+            "$ErrorActionPreference='Stop';$p=" + _ps_quote(root) + ";"
+            "$a=[Security.AccessControl.DirectorySecurity]::new();"
+            "$a.SetAccessRuleProtection($true,$false);"
+            "foreach($s in @([Security.Principal.WindowsIdentity]::GetCurrent().User,"
+            "[Security.Principal.SecurityIdentifier]::new('S-1-5-18'),"
+            "[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){"
+            "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
+            "$s,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))};"
+            "[IO.Directory]::SetAccessControl($p,$a);'ok'"
+        )
+        assert run_console(protect, tmp_path).stdout.strip() == b"ok"
+        child.mkdir(parents=True)
+        _grant(parent, OTHER_ACCOUNT, tmp_path)
+        alias = root / "alias"
+        made = run_console(
+            "$null=New-Item -ItemType Junction -Path " + _ps_quote(alias)
+            + " -Target " + _ps_quote(parent), tmp_path)
+        assert made.stdout.strip() == b""
+        assert os.lstat(root / "alias").st_file_attributes & 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+        yield _Profile(root, parent, child)
+    finally:
+        junction = root / "alias"
+        if os.path.lexists(junction):
+            junction.rmdir()  # The junction itself, never its target tree.
+        _remove_tree(root)
 
 
 def _command_lane(tmp_path, base: Path, monkeypatch) -> str:
@@ -137,12 +166,72 @@ def test_empty_setting_is_the_policy_of_today():
 
 
 @pytest.mark.parametrize("raw, expected", [
-    ("S-1-5-11", ("S-1-5-11",)),
-    (" S-1-5-11 , S-1-5-11 ", ("S-1-5-11",)),
-    ("S-1-5-11,,S-1-5-32-546", ("S-1-5-11", "S-1-5-32-546")),
+    (OTHER_ACCOUNT, (OTHER_ACCOUNT,)),
+    (" " + OTHER_ACCOUNT + " , " + OTHER_ACCOUNT + " ", (OTHER_ACCOUNT,)),
+    (OTHER_ACCOUNT + ",," + NOT_NAMED, (OTHER_ACCOUNT, NOT_NAMED)),
 ])
 def test_named_sids_are_read_in_order_without_repeats(raw, expected):
     assert private_stage.trusted_accounts({SETTING: raw}) == expected
+
+
+def test_group_sids_are_refused_and_only_their_position_is_logged(capsys):
+    raw = ",".join(GROUP_SIDS)
+    assert private_stage.trusted_accounts({SETTING: raw}) == ()
+    assert private_stage.private_policy_for_deployment({SETTING: raw}) == private_stage.PRIVATE_POLICY
+    logged = capsys.readouterr().err
+    for position in range(len(GROUP_SIDS)):
+        assert f"trusted_account_ignored position={position}" in logged
+    assert "S-1-" not in logged
+    # The policy drops them as well, whoever calls it.
+    assert private_stage.private_policy(GROUP_SIDS) == private_stage.PRIVATE_POLICY
+
+
+def test_a_group_next_to_an_account_leaves_only_the_account():
+    raw = ",".join((*GROUP_SIDS, OTHER_ACCOUNT))
+    assert private_stage.trusted_accounts({SETTING: raw}) == (OTHER_ACCOUNT,)
+    policy = private_stage.private_policy_for_deployment({SETTING: raw})
+    assert all("'" + sid + "'" not in policy for sid in ("S-1-1-0", "S-1-5-11", "S-1-5-32-545"))
+    assert policy == private_stage.private_policy((OTHER_ACCOUNT,))
+
+
+@pytest.mark.parametrize("rid", ["500", "501", "503", "513", "999"])
+def test_built_in_account_rids_are_refused(rid):
+    sid = MACHINE + rid
+    assert private_stage.trusted_accounts({SETTING: sid}) == ()
+    assert private_stage.private_policy((sid,)) == private_stage.PRIVATE_POLICY
+
+
+@pytest.mark.parametrize("rid", ["1000", "1001", "4294967295"])
+def test_ordinary_account_rids_are_trusted(rid):
+    sid = MACHINE + rid
+    assert private_stage.trusted_accounts({SETTING: sid}) == (sid,)
+    assert ",'" + sid + "');" in private_stage.private_policy((sid,))
+
+
+@pytest.mark.parametrize("sid", [
+    "S-1-5-21-1111111111-2222222222-1001",                 # two machine parts
+    "S-1-5-21-1111111111-2222222222-3333333333-4-1001",    # four machine parts
+    "S-1-5-80-1111111111-2222222222-3333333333-1001",      # a service SID
+    "S-1-5-32-1001",                                        # a built-in domain alias
+    "s-1-5-21-1111111111-2222222222-3333333333-1001",      # not as Windows prints it
+])
+def test_other_sid_shapes_are_refused(sid):
+    assert private_stage.trusted_accounts({SETTING: sid}) == ()
+    assert private_stage.private_policy((sid,)) == private_stage.PRIVATE_POLICY
+
+
+@pytest.mark.parametrize("sid", [
+    MACHINE + "\uff11\uff10\uff10\uff11",                          # full-width RID 1001
+    MACHINE + "\u0661\u0660\u0660\u0661",                          # Arabic-Indic RID 1001
+    MACHINE + "\u06f1\u06f0\u06f0\u06f1",                          # extended Arabic-Indic
+    "S-1-5-21-\uff11\uff11-2222222222-3333333333-1001",             # full-width machine part
+    "S-1-5-21-1111111111-\u0662\u0662-3333333333-1001",             # Arabic-Indic machine part
+])
+def test_non_ascii_digits_are_refused(sid):
+    # int() reads these digits, so only the ASCII-only pattern keeps them out.
+    assert int("\uff11\uff10\uff10\uff11") == 1001 and int("\u0661\u0660\u0660\u0661") == 1001
+    assert private_stage.trusted_accounts({SETTING: sid}) == ()
+    assert private_stage.private_policy((sid,)) == private_stage.PRIVATE_POLICY
 
 
 def test_named_sid_joins_the_trusted_principals_only():
@@ -155,7 +244,7 @@ def test_named_sid_joins_the_trusted_principals_only():
     assert policy.replace(",'" + OTHER_ACCOUNT + "'", "") == private_stage.PRIVATE_POLICY
 
 
-def test_unresolved_entry_is_ignored_and_logged_without_its_value(capsys):
+def test_name_entry_is_ignored_and_logged_without_its_value(capsys):
     assert private_stage.trusted_accounts({SETTING: UNRESOLVED_NAME + "," + OTHER_ACCOUNT}) == (OTHER_ACCOUNT,)
     logged = capsys.readouterr().err
     assert "trusted_account_ignored position=0" in logged
@@ -169,14 +258,21 @@ def test_text_that_is_no_account_never_reaches_the_policy():
     assert private_stage.private_policy((raw,)) == private_stage.PRIVATE_POLICY
 
 
-@WINDOWS
-def test_account_name_of_this_user_resolves_to_its_sid(tmp_path):
-    name = os.environ["COMPUTERNAME"] + "\\" + os.environ["USERNAME"]
-    resolved = private_stage.trusted_accounts({SETTING: name})
-    current = run_console(
-        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value", tmp_path
-    ).stdout.decode("ascii").strip()
-    assert resolved == (current,)
+@pytest.mark.parametrize("name", [
+    # On Windows this is the account running the test: a name lookup would find it.
+    os.environ.get("COMPUTERNAME", "PADIEM-PC") + "\\" + (os.environ.get("USERNAME") or "padiem"),
+    ".\\Administrator",
+    "padiem-user@example.test",
+    "Everyone",
+])
+def test_account_names_are_ignored_never_resolved(name, capsys):
+    # The setting is read on the server, so a name could only resolve against the server.
+    assert not hasattr(private_stage, "_lookup_sid")
+    assert private_stage.trusted_accounts({SETTING: name}) == ()
+    assert private_stage.private_policy_for_deployment({SETTING: name}) == private_stage.PRIVATE_POLICY
+    logged = capsys.readouterr().err
+    assert "trusted_account_ignored position=0" in logged
+    assert name not in logged
 
 
 def test_both_lanes_embed_the_same_policy(monkeypatch):
@@ -207,6 +303,16 @@ def test_both_lanes_reach_the_same_verdict(
     base = other_account_profile.swapped if swapped else other_account_profile.child
     assert _command_lane(tmp_path, base, monkeypatch) == expected
     assert _browser_lane(tmp_path, base, monkeypatch) == expected
+
+
+@WINDOWS
+def test_a_named_group_does_not_lift_its_own_write_right(other_account_profile, tmp_path, monkeypatch):
+    """Everyone may write on the parent; naming it next to the account changes nothing."""
+    _grant(other_account_profile.parent, "S-1-1-0", tmp_path)
+    monkeypatch.setenv(SETTING, OTHER_ACCOUNT + ",S-1-1-0")
+    base = other_account_profile.child
+    assert _command_lane(tmp_path, base, monkeypatch) == "refused"
+    assert _browser_lane(tmp_path, base, monkeypatch) == "refused"
 
 
 @WINDOWS

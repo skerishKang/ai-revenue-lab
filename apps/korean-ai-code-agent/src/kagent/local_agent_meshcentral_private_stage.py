@@ -8,9 +8,12 @@ lane both build their PowerShell from this module.
 
 One PC may be shared by more than one local account of the same person, and that
 other account then carries the profile's own rights.  ``PADIEM_MESH_TRUSTED_ACCOUNTS``
-names those accounts (comma separated ``<PC name>\\<user>`` or a SID); without it
-nothing changes, and no other check is loosened: a permission of an account not
-named there is refused exactly as before (#10020).
+names those accounts by SID only, comma separated.  The setting is read on the server
+and applies to every PC, so an account name (which could only resolve on the server)
+and any SID outside the user-account shape - a well-known group such as Everyone,
+Authenticated Users or Users, or a built-in account below RID 1000 - is ignored.
+Without it nothing changes, and no other check is loosened: a permission of an account
+not named there is refused exactly as before (#10020).
 """
 from __future__ import annotations
 
@@ -19,11 +22,19 @@ import os
 import re
 import sys
 
-#: The deployment setting naming the same person's other local accounts. Empty or absent
-#: keeps the check exactly as it was.
+#: The deployment setting naming the same person's other local accounts: SIDs only, comma
+#: separated. Empty or absent keeps the check exactly as it was.
 TRUSTED_ACCOUNTS_ENV = "PADIEM_MESH_TRUSTED_ACCOUNTS"
-#: The shape of a SID as Windows prints it. Only text of this shape reaches the policy.
-_SID_TEXT = re.compile(r"^S-1-\d+(?:-\d+)+$")
+#: The one SID shape a trusted entry may have: a local or domain user account,
+#: S-1-5-21-<three sub-authorities>-<RID>. Well-known and built-in group SIDs (Everyone,
+#: Authenticated Users, Users ...) never have it. A group an administrator created later
+#: does have it and cannot be told apart here, so the setting must name accounts only.
+#: ASCII digits only, so a full-width or Arabic-Indic digit is never read as a number.
+#: Only text of this shape reaches the policy.
+_USER_SID_TEXT = re.compile(r"S-1-5-21-\d+-\d+-\d+-(\d+)", re.ASCII)
+#: RIDs below this are a machine's or domain's built-in accounts and groups
+#: (500 Administrator, 501 Guest, 513 Domain Users ...); ordinary accounts start here.
+_FIRST_ORDINARY_RID = 1000
 
 # No TEMP or install-folder fallback and no redirected LocalAppData. Both an ordinary user and
 # SYSTEM use their own provisioned profile's LocalAppData on the Windows volume, or fail closed.
@@ -76,64 +87,23 @@ _POLICY_BODY = (
 PRIVATE_POLICY = _POLICY_OPEN + _ALWAYS_TRUSTED + _POLICY_BODY
 
 
+def _ordinary_user_sid(text) -> bool:
+    """Whether one entry is a user-account SID a deployment may trust (RID 1000 or above)."""
+    if not isinstance(text, str):
+        return False
+    match = _USER_SID_TEXT.fullmatch(text)
+    return match is not None and int(match.group(1)) >= _FIRST_ORDINARY_RID
+
+
 def private_policy(trusted_sids: tuple[str, ...] = ()) -> str:
     """The one private-scope policy; named SIDs join the principals already trusted.
 
-    Only SID text is embedded: any other text is dropped here as well, so nothing
-    can reach the PowerShell from a caller that did not check it first. With no
-    entry the text is exactly ``PRIVATE_POLICY``.
+    Only an ordinary user-account SID is embedded: any other text is dropped here as
+    well, so nothing can reach the PowerShell from a caller that did not check it
+    first. With no entry the text is exactly ``PRIVATE_POLICY``.
     """
-    extra = "".join(",'" + sid + "'" for sid in trusted_sids
-                    if isinstance(sid, str) and _SID_TEXT.fullmatch(sid))
+    extra = "".join(",'" + sid + "'" for sid in trusted_sids if _ordinary_user_sid(sid))
     return _POLICY_OPEN + _ALWAYS_TRUSTED + extra + _POLICY_BODY
-
-
-def _lookup_sid(name: str) -> str | None:
-    """The SID Windows gives one account name, or None when it cannot be read."""
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    try:
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-        lookup = advapi.LookupAccountNameW
-        lookup.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p,
-                           ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
-                           ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
-        lookup.restype = wintypes.BOOL
-        convert = advapi.ConvertSidToStringSidW
-        convert.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-        convert.restype = wintypes.BOOL
-        release = ctypes.WinDLL("kernel32", use_last_error=True).LocalFree
-        release.argtypes = [ctypes.c_void_p]
-        release.restype = ctypes.c_void_p
-        size, domain_size, use = wintypes.DWORD(0), wintypes.DWORD(0), wintypes.DWORD(0)
-        lookup(None, name, None, ctypes.byref(size), None, ctypes.byref(domain_size),
-               ctypes.byref(use))
-        if not size.value:
-            return None
-        buffer = ctypes.create_string_buffer(size.value)
-        if not lookup(None, name, buffer, ctypes.byref(size),
-                      ctypes.create_unicode_buffer(domain_size.value or 1),
-                      ctypes.byref(domain_size), ctypes.byref(use)):
-            return None
-        text = ctypes.c_void_p()
-        if not convert(ctypes.cast(buffer, ctypes.c_void_p), ctypes.byref(text)):
-            return None
-        try:
-            return ctypes.wstring_at(text.value)
-        finally:
-            release(text)
-    except Exception:
-        return None
-
-
-def _entry_sid(entry: str) -> str | None:
-    """The SID string one configured entry names, None when it names none."""
-    if _SID_TEXT.fullmatch(entry):
-        return entry
-    return _lookup_sid(entry)
 
 
 def _log_ignored(position: int) -> None:
@@ -148,7 +118,9 @@ def _log_ignored(position: int) -> None:
 def trusted_accounts(environ=None) -> tuple[str, ...]:
     """The SIDs this deployment names as the same person's accounts, in order, without repeats.
 
-    An entry that is not a SID and cannot be resolved to one is ignored and logged.
+    Only ordinary user-account SIDs are read. Any other entry - an account name, a group
+    or well-known SID, a built-in account below RID 1000 - is ignored, and only its
+    position is logged.
     """
     source = os.environ if environ is None else environ
     raw = source.get(TRUSTED_ACCOUNTS_ENV, "")
@@ -157,12 +129,11 @@ def trusted_accounts(environ=None) -> tuple[str, ...]:
         entry = item.strip()
         if not entry:
             continue
-        sid = _entry_sid(entry)
-        if sid is None or _SID_TEXT.fullmatch(sid) is None:
+        if not _ordinary_user_sid(entry):
             _log_ignored(position)
             continue
-        if sid not in resolved:
-            resolved.append(sid)
+        if entry not in resolved:
+            resolved.append(entry)
     return tuple(resolved)
 
 
