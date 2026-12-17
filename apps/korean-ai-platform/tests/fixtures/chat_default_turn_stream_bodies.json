@@ -1,0 +1,163 @@
+{
+  "_about": [
+    "Contract fixture: the exact body Padiem Chat sends to the B14 streaming endpoint for a default turn",
+    "(no model chosen by the user), one per product grade. Captured from Chat's real B14Client.stream_text_auto",
+    "through an HTTP mock transport; only the system message text is replaced by the placeholder below,",
+    "because it carries the server clock. apps/padiem-chat/tests/test_chat_b14_default_turn_wire_contract.py",
+    "proves Chat still sends exactly these bodies; apps/korean-ai-platform/tests/test_chat_default_turn_stream_contract.py",
+    "feeds them to B14's real streaming endpoint inside a COM2-shaped request scope."
+  ],
+  "system_content_placeholder": "<chat-system-instruction>",
+  "turns": {
+    "free": {
+      "path": "/api/pilot/v1/chat/completions/stream-preview",
+      "body": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "<chat-system-instruction>"
+          },
+          {
+            "role": "user",
+            "content": "안녕하세요"
+          }
+        ],
+        "business14": {
+          "required_capabilities": [
+            "chat"
+          ],
+          "product_tier": "free",
+          "conversation_options": {
+            "grade": "free",
+            "administrator": false,
+            "text_length": 5,
+            "depth": null,
+            "input_chars": null,
+            "model_override": false
+          }
+        },
+        "stream": true
+      }
+    },
+    "plus": {
+      "path": "/api/pilot/v1/chat/completions/stream-preview",
+      "body": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "<chat-system-instruction>"
+          },
+          {
+            "role": "user",
+            "content": "안녕하세요"
+          }
+        ],
+        "business14": {
+          "required_capabilities": [
+            "chat"
+          ],
+          "product_tier": "plus",
+          "conversation_options": {
+            "grade": "plus",
+            "administrator": false,
+            "text_length": 5,
+            "depth": null,
+            "input_chars": null,
+            "model_override": false
+          }
+        },
+        "stream": true
+      }
+    },
+    "pro": {
+      "path": "/api/pilot/v1/chat/completions/stream-preview",
+      "body": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "<chat-system-instruction>"
+          },
+          {
+            "role": "user",
+            "content": "안녕하세요"
+          }
+        ],
+        "business14": {
+          "required_capabilities": [
+            "chat"
+          ],
+          "product_tier": "pro",
+          "conversation_options": {
+            "grade": "pro",
+            "administrator": false,
+            "text_length": 5,
+            "depth": null,
+            "input_chars": null,
+            "model_override": false
+          }
+        },
+        "stream": true
+      }
+    },
+    "max": {
+      "path": "/api/pilot/v1/chat/completions/stream-preview",
+      "body": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "<chat-system-instruction>"
+          },
+          {
+            "role": "user",
+            "content": "안녕하세요"
+          }
+        ],
+        "business14": {
+          "required_capabilities": [
+            "chat"
+          ],
+          "product_tier": "max",
+          "conversation_options": {
+            "grade": "max",
+            "administrator": false,
+            "text_length": 5,
+            "depth": null,
+            "input_chars": null,
+            "model_override": false
+          }
+        },
+        "stream": true
+      }
+    },
+    "admin": {
+      "path": "/api/pilot/v1/chat/completions/stream-preview",
+      "body": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "<chat-system-instruction>"
+          },
+          {
+            "role": "user",
+            "content": "안녕하세요"
+          }
+        ],
+        "business14": {
+          "required_capabilities": [
+            "chat"
+          ],
+          "product_tier": "admin",
+          "conversation_options": {
+            "grade": "admin",
+            "administrator": true,
+            "text_length": 5,
+            "depth": null,
+            "input_chars": null,
+            "model_override": false
+          }
+        },
+        "stream": true
+      }
+    }
+  }
+}

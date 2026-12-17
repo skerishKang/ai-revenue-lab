@@ -967,7 +967,8 @@ def test_pre_start_unexpected_error_logs_traceback_and_keeps_generic_response(
     def fail_validation(_raw):
         raise RuntimeError("synthetic pre-start failure")
 
-    monkeypatch.setattr(stream_gateway, "_validate_preview_body", fail_validation)
+    # The handler's first pre-start step is the credential-free body check.
+    monkeypatch.setattr(stream_gateway, "_validate_preview_request", fail_validation)
     with caplog.at_level("ERROR", logger=stream_gateway.logger.name):
         response = _client().post(STREAM_URL, json=_payload())
 
