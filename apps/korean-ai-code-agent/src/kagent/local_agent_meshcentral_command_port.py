@@ -41,6 +41,7 @@ itself travels as MeshCentral's own UTF-8 JSON, which the server encodes.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -52,6 +53,7 @@ from typing import Any, Callable
 
 from .contracts import ContractError
 from .local_agent_meshcentral_staged_command import refusal_body, run_staged  # noqa: F401 (re-exported for the executor)
+from . import local_agent_meshcentral_private_stage as private_stage
 from .local_agent_mesh_silent_window import (
     SILENT_TIMEOUT_BODY,
     SILENT_TIMEOUT_REASON,
@@ -896,10 +898,14 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
 #: Delivery never depends on console-input parsing again.
 CONSOLE_CHUNK_CHARS = 1000
 BROWSER_CONSOLE_INPUT_LIMIT_BYTES = 8191  # tier-limit-keep: 3 Windows console input ceiling (#7199)
-#: The dispatch's own staged script, beside its ``.pid`` marker, in the agent
-#: account's temp folder. Named by the same dispatch id, so the marker's process
-#: tree (which the stop kills with ``taskkill /T``) contains this ``-File`` child.
+#: The dispatch's own staged script, in a fresh private scope under the executing
+#: account's LocalApplicationData. Named by the same dispatch id, so the marker's
+#: process tree (which the stop kills with ``taskkill /T``) contains this ``-File`` child.
 PC_DISPATCH_PS1_SUFFIX = ".ps1"
+#: Closed error frame of the dispatch-file lane. The envelope and exit sentinel
+#: still travel exactly as a normal reply, so every caller parses one shape.
+FILE_DISPATCH_ERROR = '{"ok":false,"error_code":"dispatch_file_unavailable"}'
+FILE_DISPATCH_CLEANUP_ERROR = '{"ok":false,"error_code":"dispatch_file_cleanup_failed"}'
 
 
 def _file_dispatch_console_script(
@@ -911,11 +917,16 @@ def _file_dispatch_console_script(
     pid_token: str | None = None,
     *, browser_job_required: bool = False,
 ) -> str:
-    """The console lines that stage ``inner`` to a temp file and run it with ``-File``.
+    """The console lines that stage ``inner`` in a private file and run it with ``-File``.
 
-    Keep each statement on one line and each staging chunk below the PowerShell
-    input limit so the agent's appended exit runs. Join reply markers at runtime
-    so an echoed input line cannot be parsed as the reply.
+    The script lives under the executing account's LocalApplicationData in a
+    fresh protected-DACL scope, is created exclusively, is read back and
+    compared with the Python-side size and SHA-256, and stays open read-only
+    (FileShare.Read) while the child runs.  Any failure returns the closed
+    error frame before the child starts.  Keep every statement on one line and
+    each staging chunk below the PowerShell input limit so the agent's appended
+    exit runs; join reply markers at runtime so echoed input cannot be parsed
+    as the reply.
     """
     checked = _checked_dispatch_id(dispatch_id)
     tag = ""
@@ -924,60 +935,87 @@ def _file_dispatch_console_script(
         if not tag.startswith(checked + ":"):
             raise MeshCentralCommandRefused("the envelope tag names another dispatch")
         tag += ":"
-    b64 = base64.b64encode(inner.encode("utf-8")).decode("ascii")
+    raw = inner.encode("utf-8")
+    payload = bytes((0xEF, 0xBB, 0xBF)) + raw
+    expected_size = len(payload)
+    expected_sha256 = hashlib.sha256(payload).hexdigest()
+    b64 = base64.b64encode(raw).decode("ascii")
     size = chunk_size if isinstance(chunk_size, int) and chunk_size > 0 else CONSOLE_CHUNK_CHARS
     chunks = [b64[i:i + size] for i in range(0, len(b64), size)] or [""]
     marker = _pid_file_literal(checked)
+    scope = private_stage.private_scope(
+        checked, directory_prefix="padiem-dispatch-", seal_prefix="owner-",
+    )
     ps1 = (
-        "[IO.Path]::GetTempPath()+'" + PC_CANCEL_PID_FILE_PREFIX + checked
+        "$d+'" + "\\" + PC_CANCEL_PID_FILE_PREFIX + checked
         + PC_DISPATCH_PS1_SUFFIX + "'"
+    )
+    invoke = staged_file_invocation(pid_token)
+    if browser_job_required:
+        invoke = browser_job_gate_ps(invoke, "$__o")
+    marker_lines = (
+        "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii;$__ppMade=$true;"
+    )
+    if host_tag:
+        marker_lines += (
+            "Add-Content -LiteralPath $__pp -Value '"
+            + _checked_host_tag(host_tag) + "' -Encoding ascii;"
+        )
+    marker_lines += (
+        "$__padiem_dt=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").CreationDate;"
+        "if ($__padiem_dt) { Add-Content -LiteralPath $__pp"
+        " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
+    )
+    core = (
+        "try{"
+        + dispatch_job_create_ps(checked)
+        + marker_lines
+        + scope
+        + "$__d=$d;if($null -ne (pstAttr $d)){throw};"
+        + "$acl=[Security.AccessControl.DirectorySecurity]::new();"
+        + private_stage.PRIVATE_SDDL
+        + "$null=[IO.Directory]::CreateDirectory($d,$acl);pstAcl $d 16 $true;"
+        + "if([IO.Directory]::GetFileSystemEntries($d).Length){throw};$__made=$true;"
+        + "$__fp=" + ps1 + ";"
+        + "$__raw=[Convert]::FromBase64String($__s);"
+        + "$p=$__fp;"
+        + private_stage.PRIVATE_CREATE
+        + "try{$__bom=[byte[]](239,187,191);$f.Write($__bom,0,3);$f.Write($__raw,0,$__raw.Length);$f.Flush($true)}finally{$f.Dispose()};"
+        + "pstAcl $__fp 0 $true;"
+        + "$__fh=[IO.FileStream]::new($__fp,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read,4096,[IO.FileOptions]::None);"
+        + "$__ms=[IO.MemoryStream]::new();try{$__fh.CopyTo($__ms);$__seen=$__ms.ToArray()}finally{$__ms.Dispose()};"
+        + "$__fh.Position=0;"
+        + "$__h=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($__seen)).Replace('-','')).ToLower();"
+        + "if($__seen.Length -ne " + str(expected_size) + " -or $__h -ne '" + expected_sha256 + "'){throw};"
+        + "$__o='';$__oldEa=$ErrorActionPreference;$ErrorActionPreference='Continue';"
+        + "try{" + invoke + "}finally{$ErrorActionPreference=$__oldEa};$__ec=$LASTEXITCODE"
+        + "}catch{$__failed=$true;$__o='" + FILE_DISPATCH_ERROR + "';$__ec=1}"
+        + "finally{try{"
+        + "if($null -ne $__fh){$__fh.Dispose();$__fh=$null};"
+        + "if($__made){"
+        + "if($null -ne $__fp -and (Test-Path -LiteralPath $__fp)){Remove-Item -LiteralPath $__fp -Force};"
+        + "if($null -ne $__d -and (Test-Path -LiteralPath $__d)){Remove-Item -LiteralPath $__d -Force}"
+        + "};"
+        + "if($__ppMade -and (Test-Path -LiteralPath $__pp)){Remove-Item -LiteralPath $__pp -Force}"
+        + "}catch{$__cf=$true}}"
+        + "if($__cf -and -not $__failed){$__o='" + FILE_DISPATCH_CLEANUP_ERROR + "';$__ec=1}"
     )
     lines = [
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
         "$ProgressPreference='SilentlyContinue'",
         "$ConfirmPreference='None'",
+        "$ErrorActionPreference='Stop'",
         (pid_handshake_statement(pid_token) if pid_token is not None else "$null"),
-        # #7646: the staged console joins its own kill-on-close job before it starts
-        # the ``-File`` child, so the child and everything it starts are members by
-        # inheritance. A stop then ends the tree by job name, which needs neither the
-        # wrapper nor the parent chain to still exist.
-        dispatch_job_create_ps(checked),
+        # The marker is written exactly as the wrapped lane writes it inside the
+        # guarded block below: process id, host tag, then start time (#7564).
         "$__pp=" + marker,
-        # The marker is written exactly as the wrapped lane writes it: the process id
-        # first (all the stop ever reads), this executor host's tag second (what lets
-        # the reaper tell its own leftover from the failover partner's), and the
-        # process's own start time third (#7564) - so a sweep or a stop can tell a
-        # live dispatch from a stale pid the OS handed to somebody else. The process
-        # is this console PowerShell, and the -File child runs inside its tree, so
-        # the stop's ``taskkill /T`` ends the child with it.
-        "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii",
+        "$__fp=$null;$__fh=$null;$__d=$null;$__made=$false;$__ppMade=$false;$__o='';$__ec=1;$__failed=$false;$__cf=$false",
     ]
-    if host_tag:
-        lines.append(
-            "Add-Content -LiteralPath $__pp -Value '"
-            + _checked_host_tag(host_tag) + "' -Encoding ascii"
-        )
-    lines.append(
-        "$__padiem_dt=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").CreationDate"
-    )
-    lines.append(
-        "if ($__padiem_dt) { Add-Content -LiteralPath $__pp"
-        " -Value $__padiem_dt.ToFileTime() -Encoding ascii }"
-    )
-    lines.append("$__fp=" + ps1)
     lines.append("$__s=''")
     for chunk in chunks:
         lines.append("$__s+='" + chunk + "'")
-    invoke = staged_file_invocation(pid_token)
     lines.extend([
-        "$__enc=New-Object System.Text.UTF8Encoding($true)",
-        "[IO.File]::WriteAllText($__fp,[Text.Encoding]::UTF8.GetString("
-        "[Convert]::FromBase64String($__s)),$__enc)",
-        "$__o=''",
-        browser_job_gate_ps(invoke, "$__o") if browser_job_required else invoke,
-        "$__ec=$LASTEXITCODE",
-        "Remove-Item -LiteralPath $__fp -Force -ErrorAction SilentlyContinue",
-        "Remove-Item -LiteralPath $__pp -Force -ErrorAction SilentlyContinue",
+        core,
         # #7646: the staged child is over, so the limit goes before this console exits.
         # A command that ran to completion leaves what it opened running; a stop ends
         # this process first, with the limit still on, and the tree goes with it.
@@ -989,7 +1027,6 @@ def _file_dispatch_console_script(
         "[Console]::Out.Flush()",
     ])
     return console_script_terminator("\n".join(lines))
-
 
 
 def _read_some(process: Any, timeout_seconds: float) -> bytes:
