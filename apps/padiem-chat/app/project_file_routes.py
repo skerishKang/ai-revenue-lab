@@ -38,6 +38,7 @@ from .project_files import (
     image_media_type_matches,
     validate_file_id,
 )
+from .trash_cursor import TrashCursorError
 
 def _project_original_object_key(user_id: str, project_id: str, file_id: str) -> str:
     # All identifiers originate from an authenticated session and validated IDs.
@@ -375,8 +376,31 @@ async def project_files_collection(request: Request) -> JSONResponse:
             request.url.path.rstrip("/").endswith("/files/trash")
             or trash_value in ("1", "true")
         )
+        # #9911: without ``limit``/``cursor`` the whole trash list answers as before;
+        # with either, one page and the shared (deleted_at, id) trash cursor.
+        raw_limit = request.query_params.get("limit") if wants_trash else None
+        page_cursor = (request.query_params.get("cursor") or "").strip() if wants_trash else ""
+        trash_limit = MAX_OWNER_FILES_PAGE
+        if raw_limit is not None:
+            try:
+                trash_limit = int(raw_limit)
+            except ValueError:
+                trash_limit = None
+            if trash_limit is None or trash_limit < 1:
+                return JSONResponse(
+                    {"error": {"code": "invalid_limit", "message": "limit 은 1 이상의 정수여야 합니다."}},
+                    status_code=400,
+                )
+        next_cursor = None
         try:
-            if wants_trash:
+            if wants_trash and (raw_limit is not None or page_cursor):
+                page_fn = getattr(store, "list_trashed_files_page", None)
+                if not callable(page_fn):
+                    return _unavailable()
+                files, next_cursor = await page_fn(uid, pid, limit=trash_limit, cursor=page_cursor or None)
+                if country_filter is not None:
+                    files = [item for item in files if getattr(item, "country", "kr") == country_filter]
+            elif wants_trash:
                 list_trashed = getattr(store, "list_trashed_files", None)
                 if not callable(list_trashed):
                     return _unavailable()
@@ -388,8 +412,15 @@ async def project_files_collection(request: Request) -> JSONResponse:
                 files = await store.list_files(uid, pid)
             else:
                 files = await store.list_files(uid, pid, country=country_filter)
+        except TrashCursorError:
+            return JSONResponse(
+                {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
+                status_code=400,
+            )
         except Exception:
             return _unavailable()
+        if wants_trash:
+            return JSONResponse({"files": [item.public_dict() for item in files], "next_cursor": next_cursor})
         return JSONResponse({"files": [item.public_dict() for item in files]})
 
     is_binary_upload = request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream"

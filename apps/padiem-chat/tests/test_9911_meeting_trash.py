@@ -417,6 +417,7 @@ class _NoTrashStore(D1ClawMeetingStore):
     trash = None
     delete = None
     list_trashed = None
+    list_trashed_page = None
     get_trashed = None
     restore = None
     mark_meeting_purging = None

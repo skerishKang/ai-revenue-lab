@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import asyncio
 import builtins
+import logging
 import re
 import time
 from dataclasses import replace
@@ -127,6 +128,7 @@ from app.orchestration_stream import orchestration_stream_enabled, orchestration
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
 from app.usage_gate import D1UsageCounterStore, UsageGate
+from app.swallowed_failure_log import log_swallowed_failure
 from app.worker_config import (
     B14_SERVICE_BINDING_NAME,
     B14_SERVICE_PROOF_SECRET_BINDING_NAME,
@@ -180,6 +182,7 @@ CHAT_INIT_TASK_SECONDS = 45
 _worker_app = None
 _worker_app_initialization = None
 _AUTOMATION_SCHEDULER_ENABLED_ENV = "PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED"
+_LOG = logging.getLogger("padiem_chat.worker")
 BACKGROUND_SCHEDULER_SOURCE_READY = True
 CRON_SOURCE_DECLARATION = False
 PRODUCTION_CRON_ACTIVATION = False
@@ -345,7 +348,10 @@ async def run_scheduled_automation_source(
             central_route_model_id=central_route_model_id,
             now=now or datetime.now(timezone.utc),
         )
-    except Exception:
+    except Exception as exc:
+        # #10034: the tick still ends with no receipt. A pass that failed is logged so
+        # it no longer looks like a pass that had nothing to do.
+        log_swallowed_failure(_LOG, event="chat_worker", stage="scheduled_automation", exc=exc)
         return None
 
 
