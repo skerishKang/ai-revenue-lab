@@ -49,6 +49,7 @@ from .calendar_store import CalendarStore
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace
 from .project_files import project_file_trash_expired
+from .trash_cursor import TrashCursorError
 
 MAX_CALENDAR_BODY_BYTES = 64 * 1024  # 64 KiB
 _MAX_HTTP_LIMIT = 100
@@ -100,6 +101,10 @@ def _trashed_item(projected: dict[str, Any], record: Any) -> dict[str, Any]:
     if getattr(record, "purging_at", None) is not None:
         projected["purging_at"] = _trash_iso_text(record.purging_at)
     return projected
+
+
+def _trash_cursor(request: Request) -> str | None:
+    return (request.query_params.get("cursor") or "").strip() or None
 
 
 def _bounded_limit(request: Request, default: int = 20) -> int | JSONResponse:
@@ -430,18 +435,22 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
         return limit_val
 
     if request.query_params.get("trashed") == "1":
-        list_trashed = getattr(store, "list_trashed_work_logs", None)
+        # #9911: one trash page on the shared (deleted_at, id) trash cursor.
+        list_trashed = getattr(store, "list_trashed_work_logs_page", None)
         if not callable(list_trashed):
             return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
         try:
-            trashed_logs = await list_trashed(workspace_id, owner_id=uid, limit=limit_val)
+            trashed_logs, next_cursor = await list_trashed(
+                workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
+        except TrashCursorError:
+            return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
         except Exception:
             return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
                 _trashed_item(project_work_log(entry).safe_dict(), entry)
                 for entry in trashed_logs
-            ]},
+            ], "next_cursor": next_cursor},
             status_code=200,
             headers=_NO_STORE_HEADERS,
         )
@@ -536,18 +545,22 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
         return limit_val
 
     if request.query_params.get("trashed") == "1":
-        list_trashed = getattr(store, "list_trashed_appointments", None)
+        # #9911: one trash page on the shared (deleted_at, id) trash cursor.
+        list_trashed = getattr(store, "list_trashed_appointments_page", None)
         if not callable(list_trashed):
             return _error(503, "calendar_store_unavailable", "캘린더 저장소를 사용할 수 없습니다.")
         try:
-            trashed_apts = await list_trashed(workspace_id, owner_id=uid, limit=limit_val)
+            trashed_apts, next_cursor = await list_trashed(
+                workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
+        except TrashCursorError:
+            return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
         except Exception:
             return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
                 _trashed_item(project_appointment(entry).safe_dict(), entry)
                 for entry in trashed_apts
-            ]},
+            ], "next_cursor": next_cursor},
             status_code=200,
             headers=_NO_STORE_HEADERS,
         )
