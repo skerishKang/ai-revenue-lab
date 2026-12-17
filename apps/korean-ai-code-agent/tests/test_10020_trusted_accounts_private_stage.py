@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import subprocess
 import sys
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from kagent import local_agent_meshcentral_command_port as port
 from kagent import local_agent_meshcentral_private_stage as private_stage
 from kagent import local_agent_meshcentral_staged_command as staged
+import _powershell_console as console
 from _powershell_console import run_console
 
 WINDOWS = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell and NTFS ACLs")
@@ -303,6 +305,20 @@ def test_both_lanes_reach_the_same_verdict(
     base = other_account_profile.swapped if swapped else other_account_profile.child
     assert _command_lane(tmp_path, base, monkeypatch) == expected
     assert _browser_lane(tmp_path, base, monkeypatch) == expected
+
+
+@WINDOWS
+def test_a_console_round_that_timed_out_never_answers_the_next_round(tmp_path, monkeypatch):
+    """#10025 CI: a setup script that outlived its round answered the next test's round.
+
+    The late answer (an exception about the first test's already removed folder) was read
+    as the second test's result. A console whose round timed out is never used again.
+    """
+    monkeypatch.setattr(console, "_ROUND_SECONDS", 1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_console("Start-Sleep -Seconds 3;[Console]::Error.WriteLine('late answer')", tmp_path)
+    monkeypatch.setattr(console, "_ROUND_SECONDS", 30)
+    assert run_console("'next round'", tmp_path).stdout.strip() == b"next round"
 
 
 @WINDOWS

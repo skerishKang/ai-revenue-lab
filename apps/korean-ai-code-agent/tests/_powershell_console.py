@@ -11,10 +11,18 @@ import base64
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 from uuid import uuid4
+
+#: One script round may take this long, as before.
+_ROUND_SECONDS = 30
+#: A new console gets its own, longer start before the first real round (#10025). On a
+#: hosted Windows runner the first powershell.exe of a session took longer than one
+#: round, so the first test that used the console failed on start-up time alone.
+_START_SECONDS = 180
 
 _CONSOLE_SERVER = r"""
 $ProgressPreference = 'SilentlyContinue'
@@ -63,6 +71,9 @@ class _ConsoleWorker:
         self._closed = False
         threading.Thread(target=self._pump, args=(self._proc.stdout, self._out), daemon=True).start()
         threading.Thread(target=self._pump, args=(self._proc.stderr, self._err), daemon=True).start()
+        # An empty round proves the console reads and answers before any real script
+        # is timed against the round deadline.
+        self._round("", tempfile.gettempdir(), _START_SECONDS)
 
     def _pump(self, stream, buffer):
         fd = stream.fileno()
@@ -84,6 +95,9 @@ class _ConsoleWorker:
         return self._proc.poll() is None and not self._closed
 
     def run(self, script, temp):
+        return self._round(script, temp, _ROUND_SECONDS)
+
+    def _round(self, script, temp, seconds):
         nonce = uuid4().hex
         out_marker = ("__PADIEM_CONSOLE_DONE__" + nonce + "\r\n").encode("ascii")
         err_marker = ("__PADIEM_STDERR_DONE__" + nonce + "\r\n").encode("ascii")
@@ -100,7 +114,7 @@ class _ConsoleWorker:
         ]
         self._proc.stdin.write(("\r\n".join(lines) + "\r\n").encode("ascii"))
         self._proc.stdin.flush()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + seconds
         with self._cond:
             while True:
                 oi = self._out.find(out_marker)
@@ -113,8 +127,16 @@ class _ConsoleWorker:
                     break
                 remaining = deadline - time.monotonic()
                 if self._closed or remaining <= 0:
+                    # #10025: a script that outlived its round still answers later. Reusing
+                    # this console would hand that late answer to the next caller's round,
+                    # so it is never pooled again.
+                    self._closed = True
+                    try:
+                        self._proc.kill()
+                    except OSError:
+                        pass
                     raise subprocess.TimeoutExpired(
-                        "fixture console", 30, output=bytes(self._out), stderr=bytes(self._err))
+                        "fixture console", seconds, output=bytes(self._out), stderr=bytes(self._err))
                 self._cond.wait(min(remaining, 0.5))
         assert not stderr, stderr.decode("utf-8", errors="replace")
         return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
