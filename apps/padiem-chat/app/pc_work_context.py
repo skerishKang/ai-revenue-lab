@@ -637,6 +637,14 @@ def _broker_devices(
         device_id = row.get("deviceId")
         state = row.get("state")
         usable = row.get("usable")
+        platform = row.get("platform")
+        if isinstance(platform, str) and platform.strip().lower() in {
+            "android", "phone", "휴대폰",
+        }:
+            # Phones are listed in the device directory, but PC-only work
+            # (shell commands, browser, installed execution profile) has no
+            # phone target. Leave them out of the PC work context.
+            continue
         if (
             not is_pc_device_id(device_id)
             or device_id in seen
