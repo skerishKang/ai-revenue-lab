@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from typing import Any, Protocol
+import json
+import re
 import time
 
 # Core completion transports use real httpx's type family, also on Workers.
@@ -199,6 +201,129 @@ class _BeforeDispatchHTTPTransport(execution_httpx.AsyncBaseTransport):
         await self._transport.aclose()
 
 
+# #10045: the shared Core execution client collapses every B14 4xx/5xx into its
+# own upstream class, so B14's refusal code and request id never reach Chat.
+# Chat therefore reads them from the refusal response here. Only those two
+# bounded identifiers leave this boundary: the body, model keys, tokens and
+# messages are never kept, logged or replayed.
+B14_REFUSAL_UNKNOWN = "unknown"
+_B14_REFUSAL_CODE_RE = re.compile(r"^[a-z0-9_]{1,63}$")
+_B14_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+
+
+class _B14RefusalObservation:
+    """The last B14 4xx/5xx answer of one call: code and request id only."""
+
+    __slots__ = ("code", "request_id")
+
+    def __init__(self) -> None:
+        self.code: str | None = None
+        self.request_id: str | None = None
+
+    def record(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            payload = None
+        self.code = _b14_refusal_code(payload)
+        self.request_id = _b14_refusal_request_id(payload)
+
+
+def _b14_refusal_code(payload: Any) -> str:
+    """B14's refusal code, or ``unknown`` when absent or not a plain code.
+
+    Only lowercase letters, digits and underscores survive; every other value
+    becomes ``unknown`` so nothing else from the response can reach the log.
+    """
+    error = payload.get("error") if isinstance(payload, Mapping) else None
+    if not isinstance(error, Mapping):
+        return B14_REFUSAL_UNKNOWN
+    value = error.get("code")
+    if value is None:
+        value = error.get("reason_code")
+    if isinstance(value, str) and _B14_REFUSAL_CODE_RE.fullmatch(value):
+        return value
+    return B14_REFUSAL_UNKNOWN
+
+
+def _b14_refusal_request_id(payload: Any) -> str | None:
+    error = payload.get("error") if isinstance(payload, Mapping) else None
+    if not isinstance(error, Mapping):
+        return None
+    value = error.get("request_id")
+    if isinstance(value, str) and _B14_REQUEST_ID_RE.fullmatch(value):
+        return value
+    return None
+
+
+async def _refusal_body(response: execution_httpx.Response) -> bytes:
+    """Consume an error response body within the existing Core byte ceiling."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        async for chunk in response.aiter_bytes():
+            if total + len(chunk) > MAX_B14_RESPONSE_BYTES:
+                keep = MAX_B14_RESPONSE_BYTES - total
+                if keep > 0:
+                    chunks.append(chunk[:keep])
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    finally:
+        await response.aclose()
+    return b"".join(chunks)
+
+
+class _B14RefusalObservingTransport(execution_httpx.AsyncBaseTransport):
+    """Record B14's refusal code and request id from 4xx/5xx answers."""
+
+    def __init__(self, transport: Any, observation: _B14RefusalObservation):
+        self._transport = transport
+        self._observation = observation
+
+    async def handle_async_request(
+        self, request: execution_httpx.Request
+    ) -> execution_httpx.Response:
+        response = await self._transport.handle_async_request(request)
+        if not 400 <= response.status_code < 600:
+            return response
+        body = await _refusal_body(response)
+        self._observation.record(body)
+        headers = [
+            (name, value)
+            for name, value in response.headers.items()
+            if name.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+        ]
+        return execution_httpx.Response(
+            response.status_code, headers=headers, content=body, request=request,
+        )
+
+    async def aclose(self) -> None:
+        aclose = getattr(self._transport, "aclose", None)
+        if callable(aclose):
+            await aclose()
+
+
+def _observed_b14_transport(transport: Any, observation: _B14RefusalObservation):
+    """Wrap one B14 call's transport; an absent transport stays absent."""
+    if transport is None:
+        return None
+    return _B14RefusalObservingTransport(transport, observation)
+
+
+def _log_b14_refusal(observation: _B14RefusalObservation, duration_ms: float) -> None:
+    """One bounded log line for a 4xx/5xx B14 refusal (#10045): code + request id."""
+    if observation.code is None:
+        return
+    emit_stage_event(
+        stage="b14.refusal",
+        outcome="error",
+        duration_ms=duration_ms,
+        code=observation.code,
+        b14_request_id=observation.request_id,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ChatToolCall:
     """One model-requested tool call, projected without provider content.
@@ -342,10 +467,46 @@ def _messages_with_attachment(
     return out
 
 
+# #10045: B14's own refusal code decides which of two existing sentences the
+# customer reads. A transient provider failure, a timeout or congestion keeps
+# the existing retry sentence; a refusal that proves the route or model itself
+# is missing gets its own sentence. Any other code keeps the existing copy.
+B14_ROUTE_NOT_READY_MESSAGE = (
+    "지금 이 요청을 처리할 수 있는 모델이 준비되어 있지 않습니다. 관리자에게 알려졌습니다."
+)
+_B14_ROUTE_NOT_READY_CODES = frozenset({
+    "no_safe_route",
+    "provider_secret_missing",
+    "model_not_in_catalog",
+    "model_not_found",
+    "provider_not_found",
+    "model_disabled",
+    "ambiguous_model_route",
+    "registry_invalid",
+    "routing_policy_invalid",
+    "owner_model_excluded",
+    "free_candidate_excluded",
+    "invalid_product_tier",
+    "unsupported_model",
+    "tools_not_supported",
+    "stream_not_supported",
+    "pilot_not_configured",
+    "manual_model_capability_mismatch",
+    "image_model_unassigned",
+})
+
+
+def _upstream_failure_message(default_message: str, b14_refusal_code: str | None) -> str:
+    if b14_refusal_code in _B14_ROUTE_NOT_READY_CODES:
+        return B14_ROUTE_NOT_READY_MESSAGE
+    return default_message
+
+
 def _chat_error(
     code: str,
     *,
     upstream_class: str | None = None,
+    b14_refusal_code: str | None = None,
 ) -> ChatRuntimeError:
     if code == "input_too_long":
         return ChatRuntimeError(422, code, input_too_long_message())
@@ -396,13 +557,19 @@ def _chat_error(
         return ChatRuntimeError(
             502,
             "provider_route_error",
-            "현재 AI 모델이 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+            _upstream_failure_message(
+                "현재 AI 모델이 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+                b14_refusal_code,
+            ),
         )
     if code == "upstream_server_error":
         return ChatRuntimeError(
             502,
             "provider_server_error",
-            "AI 모델 제공자 측에서 일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+            _upstream_failure_message(
+                "AI 모델 제공자 측에서 일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+                b14_refusal_code,
+            ),
         )
     if code == "execution_failed":
         return ChatRuntimeError(
@@ -428,7 +595,11 @@ def _chat_error(
     )
 
 
-def _translate_execution_error(exc: ExecutionRuntimeError) -> ChatRuntimeError:
+def _translate_execution_error(
+    exc: ExecutionRuntimeError,
+    *,
+    b14_refusal_code: str | None = None,
+) -> ChatRuntimeError:
     """Translate the product-neutral Core runtime error into B62 Korean UX copy.
 
     #9585: the provider-congestion fact must survive this hop as a safe code.
@@ -438,8 +609,15 @@ def _translate_execution_error(exc: ExecutionRuntimeError) -> ChatRuntimeError:
     same names via ``orchestration_bridge._engine_error``. Generic transport
     (``upstream_unavailable``), malformed/empty, auth/request errors and
     unknown codes keep their FAIL names — never a congestion alias.
+
+    #10045: the observed B14 refusal code only splits the user sentence of a
+    provider server/request refusal; the public code and status never move.
     """
-    return _chat_error(exc.code, upstream_class=exc.diagnostic_class)
+    return _chat_error(
+        exc.code,
+        upstream_class=exc.diagnostic_class,
+        b14_refusal_code=b14_refusal_code,
+    )
 
 
 def _resolve_b62_policy(
@@ -770,9 +948,12 @@ class B14Client:
         *,
         product: str | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
+        refusal = _B14RefusalObservation()
         core_client = B14StreamingClient(
             self._config(product=product),
-            transport=self.stream_transport or self.transport,
+            transport=_observed_b14_transport(
+                self.stream_transport or self.transport, refusal
+            ),
         )
         runtime = StreamingExecutionRuntime(
             app_id="padiem-chat",
@@ -838,7 +1019,10 @@ class B14Client:
                              duration_ms=(time.perf_counter()-stream_started)*1000,
                              code=exc.code)
             await self._record_ai_error(exc)
-            raise _translate_execution_error(exc) from exc
+            _log_b14_refusal(refusal, (time.perf_counter()-stream_started)*1000)
+            raise _translate_execution_error(
+                exc, b14_refusal_code=refusal.code
+            ) from exc
         finally:
             if stream_completed:
                 emit_stage_event(stage="b14.stream", outcome="ok",
@@ -1015,12 +1199,15 @@ class B14Client:
             model_parameters=model_parameters,
             product_tier=product_tier,
         )
+        refusal = _B14RefusalObservation()
         core_client = B14ExecutionClient(
             self._completion_config(
                 max_response_bytes=completed_response_budget_bytes,
                 product=product,
             ),
-            transport=self._completion_transport(before_dispatch=before_dispatch),
+            transport=_observed_b14_transport(
+                self._completion_transport(before_dispatch=before_dispatch), refusal
+            ),
         )
         runtime = ExecutionRuntime(
             app_id="padiem-chat",
@@ -1035,7 +1222,10 @@ class B14Client:
                              duration_ms=(time.perf_counter()-complete_started)*1000,
                              code=exc.code, model=model)
             await self._record_ai_error(exc)
-            raise _translate_execution_error(exc) from exc
+            _log_b14_refusal(refusal, (time.perf_counter()-complete_started)*1000)
+            raise _translate_execution_error(
+                exc, b14_refusal_code=refusal.code
+            ) from exc
         emit_stage_event(stage="b14.complete", outcome="ok",
                          duration_ms=(time.perf_counter()-complete_started)*1000,
                          model=execution.route.selected_model,
@@ -1080,20 +1270,27 @@ class B14Client:
             model=model,
             additional_system_context=additional_system_context,
         )
+        refusal = _B14RefusalObservation()
         core_client = B14ExecutionClient(
             self._completion_config(product=product),
-            transport=self._completion_transport(),
+            transport=_observed_b14_transport(
+                self._completion_transport(), refusal
+            ),
         )
         runtime = MultimodalExecutionRuntime(
             app_id="padiem-chat",
             b14_client=core_client,
             wall_clock=self._dispatch_wall_clock,
         )
+        image_started = time.perf_counter()
         try:
             execution = await runtime.run(request)
         except ExecutionRuntimeError as exc:
             await self._record_ai_error(exc)
-            raise _translate_execution_error(exc) from exc
+            _log_b14_refusal(refusal, (time.perf_counter()-image_started)*1000)
+            raise _translate_execution_error(
+                exc, b14_refusal_code=refusal.code
+            ) from exc
 
         await self._record_ai_usage(None, product, getattr(execution.metadata, "usage", None))
         route_mode = execution.route.route_mode or "manual"

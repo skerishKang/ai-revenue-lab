@@ -232,6 +232,7 @@
       "stream-incomplete": "AI 스트리밍 답이 완료되지 않았습니다. 다시 시도해 주세요.",
       "answer-cancelled-note": "답변 만들기를 취소했습니다. 받은 부분은 대화에 저장됩니다.",
       "model-unavailable-retrying": "선택한 AI 모델을 사용할 수 없어 기본 모델로 다시 시도하고 있습니다.",
+      "model-route-not-ready": "지금 이 요청을 처리할 수 있는 모델이 준비되어 있지 않습니다. 관리자에게 알려졌습니다.",
     },
     en: {
       "orchestration-thought-summary-label": "Thought summary",
@@ -461,6 +462,7 @@
       "stream-incomplete": "The streaming answer did not complete. Please try again.",
       "answer-cancelled-note": "Answer generation cancelled. The part received so far is saved in the conversation.",
       "model-unavailable-retrying": "The selected AI model is unavailable; retrying with the default model.",
+      "model-route-not-ready": "No model is ready to handle this request right now. The administrator has been notified.",
     }
   };
 })();
