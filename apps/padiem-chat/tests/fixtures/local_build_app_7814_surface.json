@@ -634,24 +634,24 @@
     "PUT"
    ]
   ],
+  [
+   "/internal/email-confirmation/persona-key-status",
    [
-    "/internal/email-confirmation/persona-key-status",
-    [
-     "DELETE",
-     "GET",
-     "HEAD",
-     "OPTIONS",
-     "PATCH",
-     "POST",
-     "PUT"
-    ]
-   ],
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT"
+   ]
+  ],
+  [
+   "/internal/account-delete",
    [
-    "/internal/account-delete",
-    [
-     "POST"
-    ]
-   ],
+    "POST"
+   ]
+  ],
   [
    "/api/auth/password/change",
    [
@@ -718,6 +718,18 @@
    ]
   ],
   [
+   "/api/claw/meetings/{meeting_ref}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/meetings/{meeting_ref}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/claw/meetings/{meeting_ref}/end",
    [
     "POST"
@@ -740,6 +752,12 @@
    [
     "DELETE",
     "PATCH"
+   ]
+  ],
+  [
+   "/api/claw/meeting-actions/{action_ref}/restore",
+   [
+    "POST"
    ]
   ],
   [
@@ -1125,6 +1143,18 @@
     "GET",
     "HEAD",
     "PATCH"
+   ]
+  ],
+  [
+   "/api/outputs/{output_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/outputs/{output_id}/permanent",
+   [
+    "DELETE"
    ]
   ],
   [
@@ -2343,6 +2373,30 @@
    "/api/calendar/work-logs/{log_id}/completion",
    [
     "POST"
+   ]
+  ],
+  [
+   "/api/calendar/appointments/{appointment_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/appointments/{appointment_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/permanent",
+   [
+    "DELETE"
    ]
   ],
   [

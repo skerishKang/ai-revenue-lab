@@ -345,9 +345,11 @@ async def oracle_mesh_read_cancel_check(request: Request) -> JSONResponse:
     client-side deadline, so a command that never answers would otherwise hold that
     PC - and every operation queued behind it - open indefinitely.
 
-    Anything unreadable answers ``cancelled: false``. A transport or store problem
-    is not an owner's stop, and the one thing this must never do is end a real
-    command on a real PC because a read failed.
+    Anything unreadable is an error, never ``cancelled: false``. A transport or
+    store problem is not an owner's stop, and it is also not a confirmed "not
+    cancelled": the caller that releases a held PC command on this answer
+    (#105) must be able to tell the two apart, or it would send work on a read
+    that never happened. A failed read never ends a real command either.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -370,8 +372,10 @@ async def oracle_mesh_read_cancel_check(request: Request) -> JSONResponse:
     try:
         cancelled = await reader(dispatch_id=dispatch_id)
     except Exception:
-        return _response({"ok": True, "cancelled": False})
-    return _response({"ok": True, "cancelled": cancelled is True})
+        return _error(503, "oracle_mesh_cancel_unavailable")
+    if not isinstance(cancelled, bool):
+        return _error(503, "oracle_mesh_cancel_unavailable")
+    return _response({"ok": True, "cancelled": cancelled})
 
 
 async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:

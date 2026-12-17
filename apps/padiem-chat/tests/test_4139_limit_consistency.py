@@ -29,6 +29,7 @@ from test_4139_mesh_command import (
     ACCOUNT, CONVERSATION, DEVICE, NODE, OWNER, RUN, SECRET, TENANT_WS, WORKSPACE,
     Request, _dispatch, _state, _submit, setup_auth,
 )
+from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
 from _support.mesh_dispatch import (
     CONVERSATION as STORE_CONVERSATION,
     OWNER as STORE_OWNER,
