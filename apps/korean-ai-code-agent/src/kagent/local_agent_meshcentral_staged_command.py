@@ -43,21 +43,21 @@ _BROWSER_PIECE_OPEN = private_stage.PRIVATE_PIECE_OPEN
 _BROWSER_CLOSE = private_stage.PRIVATE_CLOSE
 
 
-def _browser_scope(token: str) -> str:
+def _browser_scope(token: str, node_ref: str | None = None) -> str:
     # Hashing the secret keeps the creation seal out of the directory name. A stale directory,
     # even one with our exact ACL, is never sufficient proof for a cleanup attempt.
-    # The trusted-account decision is the shared module's, exactly as the dispatch file lane's;
-    # only a test that replaced this seam keeps its own policy text.
+    # The trusted-account decision is the shared module's, exactly as the dispatch file lane's,
+    # for the PC ``node_ref`` names; only a test that replaced this seam keeps its own policy text.
     policy = None if _BROWSER_POLICY is private_stage.PRIVATE_POLICY else _BROWSER_POLICY
     return private_stage.private_scope(
         token, directory_prefix="padiem-stage-", seal_prefix="owner-",
-        base=_BROWSER_BASE, policy=policy,
+        base=_BROWSER_BASE, policy=policy, node_ref=node_ref,
     )
 
 
-def _browser_prepare(token: str) -> str:
+def _browser_prepare(token: str, node_ref: str | None = None) -> str:
     return (
-        "$ErrorActionPreference='Stop';try{" + _browser_scope(token)
+        "$ErrorActionPreference='Stop';try{" + _browser_scope(token, node_ref)
         + "if($null -ne (pstAttr $d)){throw};$acl=[Security.AccessControl.DirectorySecurity]::new();"
         + _BROWSER_SDDL + "$null=[IO.Directory]::CreateDirectory($d,$acl);pstAcl $d 16 $true;"
         # CreateDirectory can return an existing directory. Don't seal a preexisting namespace;
@@ -68,9 +68,9 @@ def _browser_prepare(token: str) -> str:
     )
 
 
-def _browser_put(token: str, index: int, piece: str, offset: int) -> str:
+def _browser_put(token: str, index: int, piece: str, offset: int, node_ref: str | None = None) -> str:
     return (
-        "$ErrorActionPreference='Stop';try{" + _browser_scope(token) + _BROWSER_LOCK
+        "$ErrorActionPreference='Stop';try{" + _browser_scope(token, node_ref) + _BROWSER_LOCK
         + f"try{{$i={index};$p={_BROWSER_PATH};" + _BROWSER_CREATE
         + "try{$x=[Text.Encoding]::ASCII.GetBytes('" + piece + "');$f.Write($x,0,$x.Length)}finally{$f.Dispose()};"
         "pstAcl $p 0 $true}finally{$lock.Dispose()};'" + STAGE_OK + str(offset + len(piece))
@@ -78,9 +78,9 @@ def _browser_put(token: str, index: int, piece: str, offset: int) -> str:
     )
 
 
-def _browser_remove(token: str, count: int) -> str:
+def _browser_remove(token: str, count: int, node_ref: str | None = None) -> str:
     return (
-        "$ErrorActionPreference='Stop';try{" + _browser_scope(token)
+        "$ErrorActionPreference='Stop';try{" + _browser_scope(token, node_ref)
         + "if($null -eq (pstAttr $d)){$global:LASTEXITCODE=0;'" + STAGE_OK + "absent';return};" + _BROWSER_LOCK
         + f"try{{$failed=$false;for($i=0;$i -lt {count};$i++){{$p={_BROWSER_PATH};"
         "try{if($null -ne (pstAttr $p)){" + _BROWSER_PIECE_OPEN + "$r.Dispose()}}catch{$failed=$true}};"
@@ -128,10 +128,11 @@ def _digest_condition(sha256: str, comparison: str) -> str:
     return f"if($h -{comparison} '{sha256}')"
 
 
-def _browser_loader(token: str, count: int, stride: int, total_chars: int, raw_size: int, sha256: str) -> str:
+def _browser_loader(token: str, count: int, stride: int, total_chars: int, raw_size: int, sha256: str,
+                    node_ref: str | None = None) -> str:
     return (
         "$oldEa=$ErrorActionPreference;$ErrorActionPreference='Stop';$e='incomplete';try{"
-        + _browser_scope(token) + _BROWSER_LOCK
+        + _browser_scope(token, node_ref) + _BROWSER_LOCK
         + f"try{{$s=[Text.StringBuilder]::new();for($i=0;$i -lt {count};$i++){{$p={_BROWSER_PATH};"
         + _BROWSER_PIECE_OPEN
         + f"try{{$x=[IO.BinaryReader]::new($r).ReadBytes({stride + 1});if($x.Length -gt {stride}){{throw}};"
@@ -189,12 +190,14 @@ def _presend_stopped(cancelled: Callable[[], bool] | None, *, strict: bool) -> b
 
 def stage_command(run_round: Callable[[str], Any], command: str, *,
                   cancelled: Callable[[], bool] | None = None,
-                  piece_chars: int | None = None, browser_cleanup: Callable[[str], Any] | None = None) -> tuple[str, str]:
+                  piece_chars: int | None = None, browser_cleanup: Callable[[str], Any] | None = None,
+                  node_ref: str | None = None) -> tuple[str, str]:
     """Send every piece with ``run_round(script) -> outcome``; return the loader and its token.
 
     A round counts only when the PC printed the matching ``PADIEM_STAGE_OK`` line. On failure we
     attempt cleanup and raise ``StagedDeliveryFailed`` with a closed code. Disconnection can lose
     both acknowledgements; browser cleanup reports separately whether removal was confirmed.
+    ``node_ref`` is the PC every round goes to; browser rounds carry only its trusted accounts.
     """
     browser = browser_cleanup is not None
     token = secrets.token_urlsafe(16) if browser else new_token()
@@ -206,7 +209,8 @@ def stage_command(run_round: Callable[[str], Any], command: str, *,
     def clean():
         if browser_cleanup is not None:
             if attempted is not None:
-                _cleanup_browser(browser_cleanup, token, attempted, scope_confirmed=scope_confirmed)
+                _cleanup_browser(browser_cleanup, token, attempted, scope_confirmed=scope_confirmed,
+                                 node_ref=node_ref)
         else:
             _quiet(run_round, remove_script(token))
 
@@ -215,7 +219,7 @@ def stage_command(run_round: Callable[[str], Any], command: str, *,
             if _presend_stopped(cancelled, strict=True):
                 raise StagedDeliveryFailed("cancelled")
             attempted = 0
-            prepared = run_round(_browser_prepare(token))
+            prepared = run_round(_browser_prepare(token, node_ref))
             if getattr(prepared, "termination", None) not in ("exited", "no_exit_code") or \
                     bytes(getattr(prepared, "output", b"") or b"").strip() != (STAGE_OK + "scope").encode("ascii"):
                 raise StagedDeliveryFailed("piece_unconfirmed")
@@ -225,7 +229,8 @@ def stage_command(run_round: Callable[[str], Any], command: str, *,
                 raise StagedDeliveryFailed("cancelled")
             if browser:
                 attempted = index + 1  # The PC can write the bytes without returning its acknowledgement.
-            outcome = run_round(_browser_put(token, index, part, offset) if browser else append_script(token, offset, part))
+            outcome = run_round(_browser_put(token, index, part, offset, node_ref) if browser
+                                else append_script(token, offset, part))
             offset += len(part)
             output = getattr(outcome, "output", b"")
             ack = (STAGE_OK + str(offset)).encode("ascii")
@@ -243,7 +248,7 @@ def stage_command(run_round: Callable[[str], Any], command: str, *,
         raise StagedDeliveryFailed("round_failed") from None
     if browser:
         return _browser_loader(token, confirmed, len(parts[0]) if parts else 0, offset,
-                               len(command.encode("utf-8")), digest), token
+                               len(command.encode("utf-8")), digest, node_ref), token
     return loader_script(token, offset, digest), token
 
 
@@ -254,8 +259,9 @@ def _quiet(run_round: Callable[[str], Any], script: str) -> None:
         pass
 
 
-def _cleanup_browser(run_round: Callable[[str], Any], token: str, count: int, *, scope_confirmed: bool) -> None:
-    script = _browser_remove(token, count)
+def _cleanup_browser(run_round: Callable[[str], Any], token: str, count: int, *, scope_confirmed: bool,
+                     node_ref: str | None = None) -> None:
+    script = _browser_remove(token, count, node_ref)
     status = "unknown"
     for retry in (False, True):
         if retry:
@@ -340,7 +346,8 @@ def run_staged(port, body, args):
 
     try:
         loader, token = stage_command(one_round, body, cancelled=common["cancel_probe"], piece_chars=piece_chars,
-                                      browser_cleanup=cleanup_round if browser_job_required else None)
+                                      browser_cleanup=cleanup_round if browser_job_required else None,
+                                      node_ref=common["node_ref"])
     except StagedDeliveryFailed as exc:
         refused = MeshCentralCommandRefused("the command could not be delivered in pieces")
         refused.stage_code = "stage_" + exc.code
@@ -354,11 +361,11 @@ def run_staged(port, body, args):
             outcome = port.run_command(**common, command=loader, stage_oversize=False, **loader_kwargs)
     except Exception:
         if browser_job_required:
-            _cleanup_browser(cleanup_round, token, count, scope_confirmed=True)
+            _cleanup_browser(cleanup_round, token, count, scope_confirmed=True, node_ref=common["node_ref"])
         raise
     if browser_job_required and (
             outcome.termination not in ("exited", "no_exit_code")
             or (outcome.exit_code == 1 and (outcome.output.startswith(STAGE_ERROR.encode("ascii"))
                 or outcome.output == b'{"ok":false,"code":"browser_job_unavailable"}'))):
-        _cleanup_browser(cleanup_round, token, count, scope_confirmed=True)
+        _cleanup_browser(cleanup_round, token, count, scope_confirmed=True, node_ref=common["node_ref"])
     return outcome

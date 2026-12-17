@@ -8,12 +8,19 @@ lane both build their PowerShell from this module.
 
 One PC may be shared by more than one local account of the same person, and that
 other account then carries the profile's own rights.  ``PADIEM_MESH_TRUSTED_ACCOUNTS``
-names those accounts by SID only, comma separated.  The setting is read on the server
-and applies to every PC, so an account name (which could only resolve on the server)
-and any SID outside the user-account shape - a well-known group such as Everyone,
-Authenticated Users or Users, or a built-in account below RID 1000 - is ignored.
-Without it nothing changes, and no other check is loosened: a permission of an account
-not named there is refused exactly as before (#10020).
+names those accounts per PC: comma separated ``<node_ref>=<SID>`` entries, where
+``node_ref`` is the MeshCentral node id the command is sent to (the command port's
+``--id``).  A command trusts only the entries of the PC it addresses, so an account
+named for one PC never joins another PC's policy.  A bare ``<SID>`` (the first format)
+still counts on every PC and is reported once, by position, so a node id can be added.
+The setting is read on the server, so an account name (which could only resolve on the
+server) and any SID outside the user-account shape - a well-known group such as Everyone,
+Authenticated Users or Users, or a built-in account below RID 1000 - is ignored, and so
+is a node id outside the canonical PC identity grammar (#5172: the bare id or the composed
+``node/<domain>/<id>``, the forms a pairing link and so a dispatch's ``node_ref`` can
+carry).  Without it nothing changes,
+and no other check is loosened: a permission of an account not named there is refused
+exactly as before (#10020).
 """
 from __future__ import annotations
 
@@ -21,9 +28,13 @@ import hashlib
 import os
 import re
 import sys
+import threading
 
-#: The deployment setting naming the same person's other local accounts: SIDs only, comma
-#: separated. Empty or absent keeps the check exactly as it was.
+from padiem_ai_core.pc_device_identity import is_pc_device_id
+
+#: The deployment setting naming the same person's other local accounts per PC: comma
+#: separated ``<node_ref>=<SID>``. A bare ``<SID>`` is the first format and counts on
+#: every PC. Empty or absent keeps the check exactly as it was.
 TRUSTED_ACCOUNTS_ENV = "PADIEM_MESH_TRUSTED_ACCOUNTS"
 #: The one SID shape a trusted entry may have: a local or domain user account,
 #: S-1-5-21-<three sub-authorities>-<RID>. Well-known and built-in group SIDs (Everyone,
@@ -115,31 +126,63 @@ def _log_ignored(position: int) -> None:
         pass
 
 
-def trusted_accounts(environ=None) -> tuple[str, ...]:
-    """The SIDs this deployment names as the same person's accounts, in order, without repeats.
+_LEGACY_LOCK = threading.Lock()
+_legacy_reported = False
 
-    Only ordinary user-account SIDs are read. Any other entry - an account name, a group
-    or well-known SID, a built-in account below RID 1000 - is ignored, and only its
-    position is logged.
+
+def _log_legacy(positions: list[int]) -> None:
+    """Report the entries without a node id once per process, by position: never a value."""
+    global _legacy_reported
+    with _LEGACY_LOCK:
+        if _legacy_reported:
+            return
+        _legacy_reported = True
+    try:
+        shown = ",".join(str(position) for position in positions)
+        print(f"oracle-mesh-private-stage trusted_account_legacy_format positions={shown}"
+              " fix=prefix_node_id", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def trusted_accounts(environ=None, node_ref=None) -> tuple[str, ...]:
+    """The SIDs trusted on the PC ``node_ref`` names, in order, without repeats.
+
+    ``node_ref`` is the node id the command goes to; the command port sends it stripped
+    as ``--id``, so it is compared stripped. A ``<node_ref>=<SID>`` entry counts only
+    when its node id is exactly that one, and without a node id none does. A bare
+    ``<SID>`` counts on every PC and is reported once. Only ordinary user-account SIDs
+    and node ids of the canonical PC identity grammar are read. Any other entry - an
+    account name, a group or well-known SID, a built-in account below RID 1000, a node
+    id with any other character - is ignored, and only its position is logged.
     """
     source = os.environ if environ is None else environ
     raw = source.get(TRUSTED_ACCOUNTS_ENV, "")
+    target = node_ref.strip() if isinstance(node_ref, str) else ""
     resolved: list[str] = []
+    legacy: list[int] = []
     for position, item in enumerate(str(raw or "").split(",")):
         entry = item.strip()
         if not entry:
             continue
-        if not _ordinary_user_sid(entry):
+        device, separator, sid = (part.strip() for part in entry.rpartition("="))
+        if not _ordinary_user_sid(sid) or (separator and not is_pc_device_id(device)):
             _log_ignored(position)
             continue
-        if entry not in resolved:
-            resolved.append(entry)
+        if not separator:
+            legacy.append(position)
+        elif device != target:
+            continue
+        if sid not in resolved:
+            resolved.append(sid)
+    if legacy:
+        _log_legacy(legacy)
     return tuple(resolved)
 
 
-def private_policy_for_deployment(environ=None) -> str:
-    """The policy both the dispatch file lane and the browser staging lane use."""
-    return private_policy(trusted_accounts(environ))
+def private_policy_for_deployment(environ=None, node_ref=None) -> str:
+    """The policy both the dispatch file lane and the browser staging lane use on one PC."""
+    return private_policy(trusted_accounts(environ, node_ref))
 
 
 PRIVATE_SDDL = "$acl.SetSecurityDescriptorSddlForm('O:'+$sid+'D:P(A;;FA;;;'+$sid+')');"
@@ -242,15 +285,17 @@ def private_scope(
     seal_prefix: str = "owner-",
     base: str | None = None,
     policy: str | None = None,
+    node_ref: str | None = None,
 ) -> str:
     """PowerShell that validates the account profile and names one private scope.
 
-    ``base`` and ``policy`` stay injectable so the browser module can keep its
+    ``node_ref`` is the PC the script is sent to: only its trusted accounts join the
+    policy. ``base`` and ``policy`` stay injectable so the browser module can keep its
     existing test seam without a second policy implementation.
     """
     name = private_scope_name(token)
     return (
         (PRIVATE_BASE if base is None else base)
-        + (private_policy_for_deployment() if policy is None else policy)
+        + (private_policy_for_deployment(node_ref=node_ref) if policy is None else policy)
         + f"$d=$base+'\\{directory_prefix}{name}';$seal=$d+'\\{seal_prefix}{token}';"
     )
