@@ -49,7 +49,7 @@ def _parse_iso(value: Any) -> datetime | None:
     elif isinstance(value, str) and value.strip():
         text = value.strip()
         if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
+            text = text.removesuffix("Z") + "+00:00"
         try:
             moment = datetime.fromisoformat(text)
         except ValueError:
