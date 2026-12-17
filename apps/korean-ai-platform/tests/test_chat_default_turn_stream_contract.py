@@ -2,7 +2,7 @@
 
 Incident (2026-12-17 COM2 release): with no model chosen, Chat sends
 ``business14.product_tier`` and no ``model`` (#10002). B14 resolved the grade
-primary inside ``_validate_preview_body`` and ran route admission there, but
+primary inside the shared preview validation and ran route admission there, but
 loaded that route's platform secrets only afterwards. On COM2 every request
 binds its credentials as handles that read empty until loaded, so admission
 refused every such turn (503 ``no_safe_route``, ``credential_reason=unresolved``)
@@ -206,3 +206,23 @@ def test_a_tool_turn_on_a_primary_without_tools_is_refused_before_any_provider_c
     assert response.status_code == 400, response.text
     assert response.json()["error"]["code"] == "tools_not_supported"
     assert attempts == []
+
+
+def test_a_grade_only_turn_refused_before_route_keeps_its_grade_in_the_ledger(com2_scope):
+    """The refusal row names the grade the body declared, model or not.
+
+    A default Chat turn sends no model. The row a refusal before route
+    admission leaves behind used to carry neither a model nor a grade, so a
+    refused default turn was invisible to the grade aggregates.
+    """
+    client, attempts, records = com2_scope
+    turn = TOOL_TURNS["pc_read_auto"]["max"]
+    response = client.post(turn["path"], json=turn["body"])
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "tools_not_supported"
+    assert attempts == []
+    record = records[-1]
+    assert record.requested_model_id is None
+    assert record.membership_tier == "max"
+    assert record.outcome == "error"
+    assert record.error_code == "tools_not_supported"

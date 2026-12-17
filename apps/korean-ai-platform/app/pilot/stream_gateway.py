@@ -133,12 +133,6 @@ def _invalid_json_response(request_id: str) -> JSONResponse:
     )
 
 
-def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecision]:
-    """Reuse the canonical validator, then apply preview-only route limits."""
-    body = _validate_preview_request(raw)
-    return body, _preview_route_decision(body)
-
-
 def _validate_preview_request(raw: Any) -> dict[str, Any]:
     """The preview body checks that need no credential: shape, model, content.
 
@@ -912,7 +906,17 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
         # still leaves a terminal row naming the requested model. On the
         # success path the draft below replaces this one wholesale (correct
         # protocol, applied tier); this placeholder never reaches a stream.
+        # A default product turn sends no model at all: the row keeps the
+        # grade the body declared, so a refusal before route admission leaves
+        # neither a model nor a grade blank in that column.
         try:
+            placeholder_origin = origin_from_headers(request.headers)
+            declared_tier = declared_membership_tier(
+                placeholder_origin,
+                raw.get("business14") if isinstance(raw, dict) else None,
+            )
+            if declared_tier is not None:
+                placeholder_origin["membership_tier"] = declared_tier
             ledger = LedgerDraft(
                 log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
                 protocol="chat/completions", streaming=True,
@@ -920,7 +924,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     raw.get("model") if isinstance(raw, dict)
                     and isinstance(raw.get("model"), str) else None
                 ),
-                started_at=utc_now_iso(), origin=origin_from_headers(request.headers),
+                started_at=utc_now_iso(), origin=placeholder_origin,
             )
         except Exception as ledger_exc:
             skipped(request_id, ledger_exc)
