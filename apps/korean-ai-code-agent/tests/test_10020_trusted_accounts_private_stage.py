@@ -12,10 +12,12 @@ from __future__ import annotations
 import base64
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -41,6 +43,12 @@ NOT_NAMED = MACHINE + "1002"
 GROUP_SIDS = ("S-1-1-0", "S-1-5-11", "S-1-5-32-545")
 SETTING = private_stage.TRUSTED_ACCOUNTS_ENV
 UNRESOLVED_NAME = "NO-SUCH-PC\\no-such-user"
+#: Two node ids no PC has, in the shape the command port sends as ``--id``.
+DEVICE = "fixture$pc$A1"
+OTHER_DEVICE = "fixture$pc$B2"
+#: One entry per PC: the account named for one PC must never reach the other.
+PER_DEVICE = DEVICE + "=" + OTHER_ACCOUNT + "," + OTHER_DEVICE + "=" + NOT_NAMED
+DISPATCH = "dsp_" + "ef56" * 8
 
 
 def _ps_quote(value) -> str:
@@ -132,13 +140,13 @@ def other_account_profile(tmp_path):
         _remove_tree(root)
 
 
-def _command_lane(tmp_path, base: Path, monkeypatch) -> str:
+def _command_lane(tmp_path, base: Path, monkeypatch, node_ref=None) -> str:
     """Run the dispatch file lane against ``base``; return its verdict word."""
     monkeypatch.setattr(private_stage, "PRIVATE_BASE", "$base=" + _ps_quote(base) + ";")
     dispatch_id = "dsp_" + uuid4().hex
     tag = dispatch_id + ":" + uuid4().hex[:16]
     script = port._file_dispatch_console_script(
-        "Write-Output 'LANE-RAN'", dispatch_id, "fixture-host", envelope_tag=tag)
+        "Write-Output 'LANE-RAN'", dispatch_id, "fixture-host", envelope_tag=tag, node_ref=node_ref)
     termination, code, body = port.parse_transcript(run_console(script, tmp_path).stdout, tag)
     assert termination == "exited"
     if body == port.FILE_DISPATCH_ERROR.encode("ascii"):
@@ -147,14 +155,14 @@ def _command_lane(tmp_path, base: Path, monkeypatch) -> str:
     return "allowed"
 
 
-def _browser_lane(tmp_path, base: Path, monkeypatch) -> str:
+def _browser_lane(tmp_path, base: Path, monkeypatch, node_ref=None) -> str:
     """Run the browser staging round against ``base``; return its verdict word."""
     monkeypatch.setattr(staged, "_BROWSER_BASE", "$base=" + _ps_quote(base) + ";")
     token = secrets.token_urlsafe(16)
-    prepared = run_console(staged._browser_prepare(token), tmp_path)
+    prepared = run_console(staged._browser_prepare(token, node_ref), tmp_path)
     reply = prepared.stdout.decode("utf-8", "replace").strip()
     if reply == staged.STAGE_OK + "scope":
-        removed = run_console(staged._browser_remove(token, 0), tmp_path)
+        removed = run_console(staged._browser_remove(token, 0, node_ref), tmp_path)
         assert removed.stdout.decode("utf-8", "replace").strip() == staged.STAGE_OK + "removed"
         return "allowed"
     assert reply == staged.STAGE_ERROR + "scope"
@@ -291,6 +299,164 @@ def test_both_lanes_embed_the_same_policy(monkeypatch):
     assert private_stage.PRIVATE_POLICY in staged._browser_prepare(secrets.token_urlsafe(16))
 
 
+@pytest.mark.parametrize("node, expected", [
+    (DEVICE, (OTHER_ACCOUNT,)),
+    (OTHER_DEVICE, (NOT_NAMED,)),
+    (" " + DEVICE + "\n", (OTHER_ACCOUNT,)),  # the command port sends it stripped as --id
+])
+def test_a_device_entry_counts_only_on_its_own_device(node, expected):
+    assert private_stage.trusted_accounts({SETTING: PER_DEVICE}, node) == expected
+    assert private_stage.private_policy_for_deployment({SETTING: PER_DEVICE}, node) == \
+        private_stage.private_policy(expected)
+
+
+@pytest.mark.parametrize("node", [
+    None, "", "fixture$pc$C3", DEVICE.upper(), DEVICE[:-1], DEVICE + "0", DEVICE + "=" + OTHER_ACCOUNT,
+])
+def test_an_entry_for_another_device_leaves_the_policy_of_today(node):
+    # Byte for byte the policy with nothing configured: no other PC's account mixes in.
+    raw = DEVICE + "=" + OTHER_ACCOUNT
+    assert private_stage.trusted_accounts({SETTING: raw}, node) == ()
+    assert private_stage.private_policy_for_deployment({SETTING: raw}, node) == private_stage.PRIVATE_POLICY
+
+
+def test_a_bare_sid_counts_on_every_device_and_is_reported_once(monkeypatch, capsys):
+    monkeypatch.setattr(private_stage, "_legacy_reported", False)
+    raw = OTHER_ACCOUNT + "," + DEVICE + "=" + NOT_NAMED
+    for node in (DEVICE, OTHER_DEVICE, None, DEVICE):
+        expected = (OTHER_ACCOUNT, NOT_NAMED) if node == DEVICE else (OTHER_ACCOUNT,)
+        assert private_stage.trusted_accounts({SETTING: raw}, node) == expected
+        assert private_stage.private_policy_for_deployment({SETTING: raw}, node) == \
+            private_stage.private_policy(expected)
+    logged = capsys.readouterr().err
+    assert logged.count("trusted_account_legacy_format") == 1
+    assert "trusted_account_legacy_format positions=0 fix=prefix_node_id" in logged
+    assert "S-1-" not in logged and DEVICE not in logged
+    assert "trusted_account_ignored" not in logged
+
+
+def test_entries_with_a_node_id_are_not_reported_as_the_first_format(monkeypatch, capsys):
+    monkeypatch.setattr(private_stage, "_legacy_reported", False)
+    assert private_stage.trusted_accounts({SETTING: PER_DEVICE}, DEVICE) == (OTHER_ACCOUNT,)
+    assert private_stage.trusted_accounts({SETTING: PER_DEVICE}, OTHER_DEVICE) == (NOT_NAMED,)
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("device", [
+    "fixture pc",        # a space
+    "fixture'pc",        # a quote that would close a PowerShell literal
+    "fixture);pc",       # statement separators
+    "node//fixture",     # a slash
+    "-fixture",          # a leading separator
+    "fixture\u0661",     # an Arabic-Indic digit
+    "fixture\uff21",     # a full-width letter
+    "fixture=pc",        # a second separator
+    "a" * 257,           # longer than any node id
+])
+def test_a_node_id_with_other_characters_is_ignored(device, capsys):
+    raw = device + "=" + OTHER_ACCOUNT
+    assert private_stage.trusted_accounts({SETTING: raw}, device) == ()
+    assert private_stage.private_policy_for_deployment({SETTING: raw}, device) == private_stage.PRIVATE_POLICY
+    logged = capsys.readouterr().err
+    assert "trusted_account_ignored position=0" in logged
+    assert OTHER_ACCOUNT not in logged and device not in logged
+
+
+@pytest.mark.parametrize("sid", [
+    *GROUP_SIDS, MACHINE + "500", MACHINE + "999", MACHINE + "\uff11\uff10\uff10\uff11",
+    "s-1-5-21-1111111111-2222222222-3333333333-1001", UNRESOLVED_NAME, "", "'); throw 'injected",
+])
+def test_a_device_entry_keeps_every_sid_check(sid, capsys):
+    raw = DEVICE + "=" + sid
+    assert private_stage.trusted_accounts({SETTING: raw}, DEVICE) == ()
+    assert private_stage.private_policy_for_deployment({SETTING: raw}, DEVICE) == private_stage.PRIVATE_POLICY
+    assert "trusted_account_ignored position=0" in capsys.readouterr().err
+
+
+def _lane_scripts(token: str, node_ref=None) -> list[str]:
+    """The dispatch file script and every browser staging script, for one PC."""
+    return [
+        port._file_dispatch_console_script("whoami", DISPATCH, "fixture-host", node_ref=node_ref),
+        staged._browser_prepare(token, node_ref),
+        staged._browser_put(token, 0, "QQ==", 0, node_ref),
+        staged._browser_loader(token, 1, 4, 4, 1, "0" * 64, node_ref),
+        staged._browser_remove(token, 1, node_ref),
+    ]
+
+
+@pytest.mark.parametrize("setting", ["", " , ", OTHER_DEVICE + "=" + OTHER_ACCOUNT])
+def test_without_an_entry_for_the_device_both_lanes_send_the_scripts_of_today(monkeypatch, setting):
+    token = secrets.token_urlsafe(16)
+    monkeypatch.delenv(SETTING, raising=False)
+    today = _lane_scripts(token)
+    monkeypatch.setenv(SETTING, setting)
+    assert _lane_scripts(token, DEVICE) == today
+    assert all(private_stage.PRIVATE_POLICY in script for script in today)
+
+
+@pytest.mark.parametrize("node, expected", [
+    (DEVICE, (OTHER_ACCOUNT,)),
+    (OTHER_DEVICE, (NOT_NAMED,)),
+    (None, ()),
+])
+def test_both_lanes_embed_the_policy_of_the_device_they_address(monkeypatch, node, expected):
+    monkeypatch.setenv(SETTING, PER_DEVICE)
+    policy = private_stage.private_policy(expected)
+    for script in _lane_scripts(secrets.token_urlsafe(16), node):
+        assert policy in script
+        for sid in {OTHER_ACCOUNT, NOT_NAMED} - set(expected):
+            assert sid not in script
+
+
+def _fixture_port(run):
+    return port.MeshCentralCliCommandPort(
+        meshctrl_js="unused.js", url="wss://example.invalid", login_user="fixture",
+        password_provider=lambda: "fixture", command_runner=run, host_tag="test",
+    )
+
+
+def test_the_command_port_sends_the_policy_of_the_pc_it_addresses(monkeypatch):
+    monkeypatch.setenv(SETTING, PER_DEVICE)
+    sent = []
+
+    def run(argv, **_):
+        sent.append(argv)
+        return SimpleNamespace(returncode=0, stdout=b"")
+
+    _fixture_port(run).run_command(
+        node_ref=OTHER_DEVICE, command="whoami", dispatch_id=DISPATCH, deliver_as_file=True)
+    (argv,) = sent
+    assert argv[argv.index("--id") + 1] == OTHER_DEVICE
+    wrapped = argv[argv.index("--run") + 1]
+    assert private_stage.private_policy((NOT_NAMED,)) in wrapped
+    assert OTHER_ACCOUNT not in wrapped
+
+
+def test_every_browser_staging_round_carries_the_policy_of_the_pc_it_addresses(monkeypatch):
+    monkeypatch.setenv(SETTING, PER_DEVICE)
+    fixture = _fixture_port(lambda *_, **__: pytest.fail("a staged round reached the official client"))
+    send = fixture.run_command
+    rounds = []
+
+    def staged_round(**kwargs):
+        script = kwargs["command"]
+        rounds.append((kwargs["node_ref"], script))
+        if kwargs.get("browser_job_required"):  # the loader: a failed load, so the cleanup runs too
+            return SimpleNamespace(termination="exited", exit_code=1, output=b"PADIEM_STAGE_ERROR:digest")
+        ack = "removed" if "removed'" in script else re.search(r"'PADIEM_STAGE_OK:(\w+)'", script)[1]
+        return SimpleNamespace(termination="exited", exit_code=0, output=("PADIEM_STAGE_OK:" + ack).encode("ascii"))
+
+    monkeypatch.setattr(fixture, "run_command", staged_round)
+    send(node_ref=DEVICE, command="Write-Output '" + "x" * 9000 + "'", dispatch_id=DISPATCH,
+         browser_job_required=True, stage_oversize=True, session_lane=False, cancel_probe=lambda: False)
+    policy = private_stage.private_policy((OTHER_ACCOUNT,))
+    assert len(rounds) >= 4  # the scope, at least one piece, the loader and the cleanup
+    assert "STAGE_OK:scope'" in rounds[0][1] and "removed'" in rounds[-1][1]
+    for node, script in rounds:
+        assert node == DEVICE
+        assert policy in script and NOT_NAMED not in script
+
+
 @WINDOWS
 @pytest.mark.parametrize("setting, swapped, expected", [
     ("", False, "refused"),               # 빈 목록이면 거부
@@ -305,6 +471,22 @@ def test_both_lanes_reach_the_same_verdict(
     base = other_account_profile.swapped if swapped else other_account_profile.child
     assert _command_lane(tmp_path, base, monkeypatch) == expected
     assert _browser_lane(tmp_path, base, monkeypatch) == expected
+
+
+@WINDOWS
+@pytest.mark.parametrize("setting, node, expected", [
+    (DEVICE + "=" + OTHER_ACCOUNT, DEVICE, "allowed"),        # 맞는 기기에서만 허용
+    (DEVICE + "=" + OTHER_ACCOUNT, OTHER_DEVICE, "refused"),  # 다른 기기에서는 거부
+    (OTHER_DEVICE + "=" + OTHER_ACCOUNT, DEVICE, "refused"),  # 다른 기기 항목은 섞이지 않는다
+    (OTHER_ACCOUNT, OTHER_DEVICE, "allowed"),                 # 옛 형식은 모든 기기에 적용
+])
+def test_both_lanes_trust_an_account_only_on_its_own_device(
+    other_account_profile, tmp_path, monkeypatch, setting, node, expected,
+):
+    monkeypatch.setenv(SETTING, setting)
+    base = other_account_profile.child
+    assert _command_lane(tmp_path, base, monkeypatch, node) == expected
+    assert _browser_lane(tmp_path, base, monkeypatch, node) == expected
 
 
 @WINDOWS
