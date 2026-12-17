@@ -93,7 +93,8 @@ async def test_skill_maps_routing_hints_without_response_shaping():
     ).complete(USER_MESSAGES, skill=skill)
 
     body = seen["body"]
-    assert body["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in body
+    assert body["business14"]["product_tier"] == "free"
     assert "max_tokens" not in body
     # B4/B5: the scorer-era fields and the fallback knob no longer travel.
     for retired in ("task_type", "optimize_for", "allow_external_fallback", "max_attempts"):

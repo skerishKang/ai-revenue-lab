@@ -140,7 +140,9 @@ def _run_pipe_client(self, dispatch, *, material, req_id, status_scope,
                              "detail": "user mode client unavailable"}, ensure_ascii=True).encode("utf-8"),
         )
 
-    owner_cancel = self._cancel_probe(dispatch)
+    # #105: this lane reads an unconfirmed stop answer as "no stop" (former
+    # meaning); only the browser send decision treats it as a refusal.
+    owner_cancel = self._owner_stop_reader(dispatch)
 
     def cancelled():
         return ((callable(additional_cancel_probe) and additional_cancel_probe()) or owner_cancel())

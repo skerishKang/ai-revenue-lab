@@ -230,10 +230,10 @@
     return paragraph && typeof paragraph.textContent === "string" ? paragraph.textContent.trim() : "";
   }
 
-  function localeText(key, fallback) {
+  function localeText(key, fallback, variables = null) {
     try {
       if (window.__padiemLocale && typeof window.__padiemLocale.text === "function") {
-        const value = window.__padiemLocale.text(key);
+        const value = window.__padiemLocale.text(key, variables);
         if (value && value !== key) return value;
       }
     } catch (_) {}
@@ -581,6 +581,8 @@
       activeOutput = data.output;
       outputTitleInput.value = typeof activeOutput.title === "string" ? activeOutput.title : "저장한 답변";
       outputContent.textContent = activeOutput.content;
+      outputDeleteButton.disabled = false;
+      outputRenameButton.disabled = false;
       setStatus("");
       renderOutputs();
       outputDialog.showModal();
@@ -594,6 +596,8 @@
   function closeOutput() {
     if (outputDialog.open) outputDialog.close();
     activeOutput = null;
+    outputDeleteButton.disabled = false;
+    outputRenameButton.disabled = false;
     setStatus("");
     renderOutputs();
   }
@@ -628,30 +632,85 @@
     }
   }
 
+  function showTrashNotice(outputId, title) {
+    // #9911: the composer note is hidden in the default glass frame, so the
+    // dialog's own status line carries the undo notice while the dialog stays
+    // open on the trashed answer.
+    outputStatus.textContent = localeText(
+      "saved-output-trashed",
+      "‘{name}’ 답변을 휴지통으로 옮겼습니다.",
+      { name: title },
+    );
+    outputStatus.dataset.state = "normal";
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.textContent = localeText("saved-output-undo", "되돌리기");
+    undo.addEventListener("click", async () => {
+      undo.disabled = true;
+      try {
+        const response = await fetch(`/api/outputs/${encodeURIComponent(outputId)}/restore`, {
+          method: "POST",
+          headers: { "Accept": "application/json" },
+          cache: "no-store",
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data || data.restored !== true) {
+          throw new Error(localeText("saved-output-trash-failed", "휴지통 작업을 완료하지 못했습니다. 다시 시도해 주세요."));
+        }
+        closeOutput();
+        await loadOutputs();
+      } catch (error) {
+        outputStatus.textContent = error instanceof Error
+          ? error.message
+          : localeText("saved-output-trash-failed", "휴지통 작업을 완료하지 못했습니다. 다시 시도해 주세요.");
+        outputStatus.dataset.state = "error";
+        undo.disabled = false;
+        outputStatus.appendChild(undo);
+      }
+    });
+    outputStatus.appendChild(undo);
+  }
+
   async function deleteOutput() {
     if (!activeOutput || !outputsReady) return;
     const generation = outputsGeneration;
+    const deletingId = activeOutput.id;
+    const deletingTitle = activeOutput.title;
     const confirmed = await window.PadiemConfirmDialog.confirm({
-      title: "저장한 답변을 삭제할까요?",
-      message: "저장한 답변만 삭제합니다. 원래 대화는 삭제되지 않습니다.",
-      cancelLabel: "취소",
-      confirmLabel: "삭제",
+      title: localeText("saved-output-delete-title", "저장한 답변을 삭제할까요?"),
+      message: localeText(
+        "saved-output-delete-message",
+        "‘{name}’ 답변을 휴지통으로 옮깁니다. 30일 뒤 자동으로 삭제됩니다.",
+        { name: deletingTitle },
+      ),
+      cancelLabel: localeText("cancel", "취소"),
+      confirmLabel: localeText("delete", "삭제"),
     });
     if (!confirmed) return;
     if (generation !== outputsGeneration) return;
     outputDeleteButton.disabled = true;
     try {
-      const response = await fetch(`/api/outputs/${encodeURIComponent(activeOutput.id)}`, { method: "DELETE", headers: { "Accept": "application/json" } });
+      const response = await fetch(`/api/outputs/${encodeURIComponent(deletingId)}`, { method: "DELETE", headers: { "Accept": "application/json" } });
       const data = await response.json().catch(() => null);
       if (generation !== outputsGeneration) return;
-      if (!response.ok || !data || data.deleted !== true) throw new Error("저장한 답변을 삭제하지 못했습니다.");
-      closeOutput();
-      await loadOutputs();
+      if (!response.ok || !data || data.deleted !== true) {
+        throw new Error(localeText("saved-output-delete-failed", "저장한 답변을 삭제하지 못했습니다."));
+      }
+      const trashed = data.trashed === true;
+      if (trashed) {
+        activeOutput = null;
+        await loadOutputs();
+        showTrashNotice(deletingId, deletingTitle);
+      } else {
+        closeOutput();
+        await loadOutputs();
+      }
     } catch (error) {
       if (generation !== outputsGeneration) return;
-      setStatus(error instanceof Error ? error.message : "저장한 답변을 삭제하지 못했습니다.", "error");
+      setStatus(error instanceof Error ? error.message : localeText("saved-output-delete-failed", "저장한 답변을 삭제하지 못했습니다."), "error");
     } finally {
-      outputDeleteButton.disabled = false;
+      outputDeleteButton.disabled = activeOutput === null;
+      outputRenameButton.disabled = activeOutput === null;
     }
   }
 
