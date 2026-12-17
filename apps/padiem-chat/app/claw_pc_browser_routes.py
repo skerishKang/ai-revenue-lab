@@ -15,12 +15,12 @@ from . import oracle_mesh_read_return_routes as mesh
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
 from .connector_account_shadow import mode_connector_read
 from .claw_pc_browser_command import (
-    PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
+    BROWSER_CALL_REF, PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
 )
 from .claw_pc_browser_failure import failed_browser_dispatch
 
 BROWSER_CAPTURE_PATH = "/api/claw/connector/browser-captures/{dispatch_id}"
-_CALL_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+_CALL_REF = BROWSER_CALL_REF
 _CAPTURE_DISPATCH = re.compile(r"^dsp_[0-9a-f]{32}$")
 _PREFIX = "pc_browser:"
 

@@ -45,6 +45,7 @@ from typing import Any, Callable, Mapping
 
 from .errors import (
     MalformedUpstreamResponse,
+    UpstreamClientError,
     UpstreamServerError,
     UpstreamTimeout,
 )
@@ -184,6 +185,11 @@ def is_prestream_retryable(exc: BaseException) -> bool:
         return getattr(exc, "timeout_phase", None) in CONNECT_TIMEOUT_PHASES
     if isinstance(exc, MalformedUpstreamResponse):
         return exc.reason == ERROR_ENVELOPE_REASON
+    # #10054: a 4xx client rejection — including 402 insufficient balance — is
+    # never re-sent to the same provider, even when it named a Retry-After:
+    # the next candidate is the answer, not a second call on this route.
+    if isinstance(exc, UpstreamClientError):
+        return False
     # #9865: a failed answer that names its own wait (429/503 Retry-After)
     # may be retried after that wait even when its class is not retryable.
     # The budget check at the call site still decides whether the wait fits.

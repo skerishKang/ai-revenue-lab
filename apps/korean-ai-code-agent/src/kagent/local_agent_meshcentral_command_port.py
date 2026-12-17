@@ -948,7 +948,8 @@ def _file_dispatch_console_script(
     chunks = [b64[i:i + size] for i in range(0, len(b64), size)] or [""]
     marker = _pid_file_literal(checked)
     scope = private_stage.private_scope(
-        checked, directory_prefix="padiem-dispatch-", seal_prefix="owner-", node_ref=node_ref,
+        checked, directory_prefix=private_stage.DISPATCH_SCOPE_PREFIX, seal_prefix="owner-",
+        node_ref=node_ref,
     )
     ps1 = (
         "$d+'" + "\\" + PC_CANCEL_PID_FILE_PREFIX + checked
@@ -957,6 +958,9 @@ def _file_dispatch_console_script(
     invoke = staged_file_invocation(pid_token)
     if browser_job_required:
         invoke = browser_job_gate_ps(invoke, "$__o")
+    # #10021 (d): the stop and the sweep tell this dispatch from a later process that got
+    # the same pid by the marker's start time (#7564), so a PC that cannot give it refuses
+    # the dispatch before the scope exists rather than running with a weaker marker.
     marker_lines = (
         "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii;$__ppMade=$true;"
     )
@@ -1024,6 +1028,10 @@ def _file_dispatch_console_script(
         # A command that ran to completion leaves what it opened running; a stop ends
         # this process first, with the limit still on, and the tree goes with it.
         dispatch_job_release_ps(),
+        # #10021: scopes stopped runs left behind are swept on their own line, after the
+        # limit is released, and only once this dispatch made its scope (the policy has
+        # checked the base); the staging line above stays clear of the console input limit.
+        "if($__made){" + private_stage.stale_dispatch_scope_sweep_ps(PC_CANCEL_PID_FILE_PREFIX) + "}",
         "Write-Output ('PADIEM_'+'B64='+" + ("'" + tag + "'+" if tag else "")
         + "[Convert]::ToBase64String("
         "[Text.Encoding]::UTF8.GetBytes([string]$__o)))",

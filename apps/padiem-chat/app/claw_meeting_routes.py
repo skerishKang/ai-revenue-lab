@@ -23,6 +23,7 @@ from .claw_meeting_store import (
 from .claw_memory_routes import _resolve_memory_workspace
 from .member_grade_access import verified_pc_tool_limits
 from .same_origin_guard import expected_browser_origin
+from .trash_cursor import TrashCursorError
 from padiem_ai_core.tier_limits import for_pc_limits
 
 MEETINGS_PATH = "/api/claw/meetings"
@@ -117,12 +118,18 @@ async def claw_meetings(request: Request) -> Response:
         trashed = request.query_params.get("trashed") == "1"
         try:
             if trashed:
-                list_trashed = _method(store, "list_trashed")
+                # #9911: one trash page on the shared (deleted_at, ref) trash cursor.
+                list_trashed = _method(store, "list_trashed_page")
                 if list_trashed is None:
                     return _trash_unavailable()
-                rows = await list_trashed(owner_id=owner, workspace_id=workspace)
-            else:
-                rows = await store.list_owner(owner_id=owner, workspace_id=workspace)
+                rows, next_cursor = await list_trashed(
+                    owner_id=owner, workspace_id=workspace,
+                    cursor=(request.query_params.get("cursor") or "").strip() or None)
+                return JSONResponse({"ok": True, "contract_version": _CONTRACT, "meetings": rows,
+                                     "next_cursor": next_cursor}, headers=_NO_STORE)
+            rows = await store.list_owner(owner_id=owner, workspace_id=workspace)
+        except TrashCursorError:
+            return _error(400, "invalid_cursor")
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
         except Exception:
