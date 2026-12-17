@@ -994,7 +994,7 @@ def _file_dispatch_console_script(
         + "if($null -ne $__fh){$__fh.Dispose();$__fh=$null};"
         + "if($__made){"
         + "if($null -ne $__fp -and (Test-Path -LiteralPath $__fp)){Remove-Item -LiteralPath $__fp -Force};"
-        + "if($null -ne $__d -and (Test-Path -LiteralPath $__d)){Remove-Item -LiteralPath $__d -Force}"
+        + "if($null -ne $__d -and (Test-Path -LiteralPath $__d)){[IO.Directory]::Delete($__d,$true)}"
         + "};"
         + "if($__ppMade -and (Test-Path -LiteralPath $__pp)){Remove-Item -LiteralPath $__pp -Force}"
         + "}catch{$__cf=$true}}"

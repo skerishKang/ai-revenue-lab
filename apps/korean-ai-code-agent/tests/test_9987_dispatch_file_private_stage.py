@@ -118,6 +118,24 @@ def test_normal_dispatch_runs_and_cleans_private_scope_and_marker(tmp_path, scop
 
 
 @WINDOWS
+def test_child_left_file_keeps_reply_envelope_and_scope_is_cleaned(tmp_path, scopes):
+    did = _new_did()
+    scope = scopes(did)
+    marker = tmp_path / "child-ran"
+    inner = (
+        "$leftover=Join-Path (Split-Path -Parent $PSCommandPath) 'leftover.txt';"
+        "Set-Content -LiteralPath $leftover -Value extra;"
+        "Set-Content -LiteralPath " + _ps_quote(marker) + " -Value ok;"
+        "Write-Output 'OK-LEFTOVER'"
+    )
+    termination, code, body = _run(inner, did, tmp_path)
+    assert (termination, code) == ("exited", 0)
+    assert body.strip() == b"OK-LEFTOVER"
+    assert marker.exists()
+    assert not scope.exists()
+
+
+@WINDOWS
 def test_execution_holds_the_file_against_write_and_delete(tmp_path, scopes):
     did = _new_did()
     scope = scopes(did)
@@ -242,11 +260,15 @@ def test_cleanup_failure_is_not_reported_as_success(tmp_path, scopes):
     def mutate(script: str) -> str:
         needle = "$__ec=$LASTEXITCODE"
         assert script.count(needle) == 1
-        return script.replace(
+        script = script.replace(
             needle,
-            needle + ";[IO.File]::WriteAllText(($__d+'\\blocker.txt'),'x')",
+            needle + ";$__blocker=[IO.File]::Open(($__d+'\\blocker.txt'),"
+            "[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)",
             1,
         )
+        close_line = "if($__cf -and -not $__failed)"
+        assert script.count(close_line) == 1
+        return script.replace(close_line, "$__blocker.Dispose();" + close_line, 1)
 
     termination, code, body = _run(
         "Set-Content -LiteralPath " + _ps_quote(marker) + " -Value ok;Write-Output 'OK'",
