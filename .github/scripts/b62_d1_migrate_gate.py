@@ -243,6 +243,10 @@ ARCHIVE_ONLY_DROP_MIGRATIONS = frozenset({
     # TABLE messages -> RENAME) to lift the 8000-character CHECK. It landed
     # after #8710 disabled every Chat D1 apply job, so it reached COM2 only.
     "145_messages_content_length_ceiling_release.sql",
+    # #9560 (2026-12-07): rebuilds platform_admin_roles and
+    # platform_admin_role_audit (`*_new` -> DROP TABLE -> RENAME) to add
+    # VIEW_ONLY to their CHECK. Also landed after #8710, so COM2 only.
+    "160_view_only_admin_role.sql",
 })
 
 
