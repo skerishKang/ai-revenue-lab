@@ -37,9 +37,15 @@
     return snapshot && typeof snapshot === "object" ? snapshot : null;
   }
 
+  function isPhoneDevice(device) {
+    const platform = typeof device?.platform === "string"
+      ? device.platform.trim().toLowerCase() : "";
+    return platform === "android" || platform === "phone" || platform === "휴대폰";
+  }
+
   function usableDevice(device) {
     return Boolean(
-      device && device.online === true &&
+      device && !isPhoneDevice(device) && device.online === true &&
       device.revoked !== true && device.expired !== true,
     );
   }
@@ -51,7 +57,7 @@
      Mesh target), and the flag is used only to avoid claiming the PC is
      disconnected. */
   function executableDevice(device) {
-    return Boolean(device && device.executable === true);
+    return Boolean(device && !isPhoneDevice(device) && device.executable === true);
   }
 
   /* The one classification. The saved execution target decides the state when

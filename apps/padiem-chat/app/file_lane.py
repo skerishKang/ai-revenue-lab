@@ -259,6 +259,14 @@ def file_resolver(request):
 
         store = chat_attachment_store(request)
         if store is not None and isinstance(item, dict) and isinstance(item.get("file_id"), str):
+            # #10018 (다): an upload the orphan cleanup has claimed is refused
+            # with a clear "expired, upload again" answer before it is read.
+            from .attachments import AttachmentExpiredError
+            from .chat_attachment_links import attachment_claimed
+
+            history = getattr(request.app.state, "history_store", None)
+            if await attachment_claimed(getattr(history, "db", None), uid, item["file_id"]):
+                raise AttachmentExpiredError()
             local = await store.resolve(uid, item["file_id"])
             if local is not None:
                 return local

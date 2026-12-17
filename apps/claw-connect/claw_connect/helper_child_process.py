@@ -85,6 +85,19 @@ class WindowsKillOnCloseJob:
             return False
         return bool(self._kernel.AssignProcessToJobObject(self._handle, int(process_handle)))
 
+    def release(self) -> bool:
+        """Clear kill-on-close: the members keep running once the last handle closes (#105).
+
+        What the console wrapper does for a command that ran to completion
+        (``dispatch_job_release_ps``): a browser a finished step opened stays open.
+        """
+        if self._handle is None:
+            return False
+        limits = _JobExtendedLimit()
+        return bool(self._kernel.SetInformationJobObject(
+            self._handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+            ctypes.byref(limits), ctypes.sizeof(limits)))
+
     def terminate_tree(self) -> bool:
         if self._handle is None:
             return False

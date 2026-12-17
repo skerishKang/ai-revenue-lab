@@ -436,6 +436,29 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             batch_size=CONVERSATION_BATCH,
             dry_run=dry_run,
         )
+        # #10018 (다): chat attachments no conversation links, past their
+        # grace window. Off unless PADIEM_CHAT_ORPHAN_ATTACHMENT_PURGE names
+        # count or delete; a dry run only counts. A failure here never stops
+        # the other passes.
+        from .orphan_attachment_purge import (
+            grace_days_from_env as orphan_grace_days_from_env,
+            mode_from_env as orphan_mode_from_env,
+            purge_orphan_attachments,
+        )
+
+        orphan_mode = orphan_mode_from_env(environ)
+        try:
+            orphan_purged = await purge_orphan_attachments(
+                binding,
+                mode="count" if dry_run and orphan_mode == "delete" else orphan_mode,
+                grace_days=orphan_grace_days_from_env(environ),
+                batch_size=CONVERSATION_BATCH,
+                delete_object_keys=_full_key_deleter(
+                    ThreadedLocalDiskR2(data_dir / "objects")
+                ),
+            )
+        except Exception:
+            orphan_purged = {}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -494,6 +517,11 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]
     counts["deleted_trashed_outputs"] = output_trash_purged["outputs"]
     counts["failed_output_purge_keys"] = output_trash_purged.get("failed_keys", 0)
+    counts["orphan_attachments_found"] = orphan_purged.get("found", 0)
+    counts["orphan_attachment_bytes_found"] = orphan_purged.get("found_bytes", 0)
+    counts["deleted_orphan_attachments"] = orphan_purged.get("deleted", 0)
+    counts["deleted_orphan_attachment_bytes"] = orphan_purged.get("deleted_bytes", 0)
+    counts["failed_orphan_attachment_keys"] = orphan_purged.get("failed_keys", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"

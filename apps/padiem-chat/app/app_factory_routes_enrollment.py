@@ -23,6 +23,21 @@ def register_connector_enrollment_routes(routes: list, connector_owner_enrollmen
             android_enrollment_challenge,
         )
         routes[-1:-1] = list(reviewed_owner_enrollment_routes(connector_owner_enrollment))
+        phone_routes: list = []
+        if getattr(connector_owner_enrollment, "phone", None) is not None:
+            # #9758: phone (Android) HTTP redeem + app-session disconnect, only
+            # when the server-owned phone switch composed the port. Off (None)
+            # adds no route at all, so the route table stays exactly as before.
+            from .android_device_phone_enrollment_routes import (
+                ANDROID_ENROLLMENT_DISCONNECT_PATH,
+                ANDROID_ENROLLMENT_REDEEM_PATH,
+                android_enrollment_disconnect,
+                android_enrollment_redeem,
+            )
+            phone_routes = [
+                Route(ANDROID_ENROLLMENT_REDEEM_PATH, android_enrollment_redeem, methods=["POST"]),
+                Route(ANDROID_ENROLLMENT_DISCONNECT_PATH, android_enrollment_disconnect, methods=["POST"]),
+            ]
         routes[-1:-1] = [
             Route(CONNECTOR_TXT_READ_REQUEST_PATH, connector_txt_read_request, methods=["POST"]),
             # #5080: the Android device enrollment challenge. Same canonical
@@ -44,4 +59,5 @@ def register_connector_enrollment_routes(routes: list, connector_owner_enrollmen
                 connector_android_read_request,
                 methods=["POST"],
             ),
+            *phone_routes,
         ]

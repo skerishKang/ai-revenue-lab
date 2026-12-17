@@ -516,3 +516,55 @@ def test_error_response_message_is_never_echoed(browser, server):
     assert page.locator("#clawDeviceManagerList li").count() == 0
     assert not errors, errors
     page.close()
+
+
+def phone_online(device_id, name):
+    return {
+        "deviceId": device_id, "deviceName": name, "platform": "android",
+        "state": "CONNECTED", "usable": True,
+        "executable": True, "selectable": True,
+        "capabilities": ["local.filesystem.read"],
+        "readSuffix": ".txt", "folderCount": 2,
+    }
+
+
+def test_phone_row_shows_phone_platform_without_pc_only_controls(browser, server):
+    page, errors = open_claw(browser, server)
+    fixture = {"devices": payload([
+        phone_online("phone-1", "내 휴대폰"),
+        online("home", "집 컴퓨터"),
+    ])}
+    gets, posts = [], []
+    route_directory(page, fixture, gets, posts)
+    open_manager(page)
+    page.locator("#clawDeviceManagerList li").first.wait_for()
+    phone = page.locator("#clawDeviceManagerList li").filter(has_text="내 휴대폰")
+    pc = page.locator("#clawDeviceManagerList li").filter(has_text="집 컴퓨터")
+    assert phone.locator("small").first.inner_text() == "휴대폰"
+    assert phone.locator(".claw-device-manager-state").inner_text() == "온라인"
+    assert phone.locator(".claw-device-manager-drives").count() == 0
+    assert phone.locator(".claw-device-manager-select").count() == 0
+    assert pc.locator("small").first.inner_text() == "Windows"
+    assert pc.locator(".claw-device-manager-drives").count() == 1
+    assert pc.locator(".claw-device-manager-select").count() == 1
+    assert "android" not in page.locator("#clawDeviceManagerPanel").inner_text()
+    assert not errors, errors
+    page.close()
+
+
+def test_phone_only_row_is_listed_without_pc_actions(browser, server):
+    page, errors = open_claw(browser, server)
+    fixture = {"devices": payload([phone_online("phone-1", "내 휴대폰")])}
+    gets, posts = [], []
+    route_directory(page, fixture, gets, posts)
+    open_manager(page)
+    page.locator("#clawDeviceManagerList li").first.wait_for()
+    assert page.locator("#clawDeviceManagerList li").count() == 1
+    phone = page.locator("#clawDeviceManagerList li").first
+    assert phone.locator("small").first.inner_text() == "휴대폰"
+    assert phone.locator(".claw-device-manager-drives").count() == 0
+    assert phone.locator(".claw-device-manager-select").count() == 0
+    panel_text = page.locator("#clawDeviceManagerPanel").inner_text()
+    assert "android" not in panel_text
+    assert not errors, errors
+    page.close()
