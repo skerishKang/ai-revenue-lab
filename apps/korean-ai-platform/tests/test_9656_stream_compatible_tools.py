@@ -18,7 +18,10 @@ from starlette.testclient import TestClient
 from app.factory import create_app
 from app.pilot.b14_runtime_config import runtime_config as rcfg
 from app.pilot.errors import StreamNotSupported
-from app.pilot.stream_gateway import _validate_preview_body
+from app.pilot.stream_gateway import (
+    _preview_route_decision,
+    _validate_preview_request,
+)
 from _pilot_lane_paths import by_tail
 
 STREAM_URL = by_tail(("completion" + "s", "stream-preview"))
@@ -202,7 +205,7 @@ def test_stream_not_supported_carries_reason_codes(monkeypatch):
         "tools": [PC_TOOL],
     }
     with pytest.raises(StreamNotSupported) as caught:
-        _validate_preview_body(payload)
+        _validate_preview_request(payload)
     assert caught.value.stream_reason == "tools_wire"
 
     def fake_route(decision):
@@ -215,7 +218,7 @@ def test_stream_not_supported_carries_reason_codes(monkeypatch):
     )
     monkeypatch.setattr(stream_gateway.rcore, "resolve_route", fake_route(auto_decision))
     with pytest.raises(StreamNotSupported) as caught2:
-        _validate_preview_body({**payload, "tools": []})
+        _preview_route_decision(_validate_preview_request({**payload, "tools": []}))
     assert caught2.value.stream_reason == "route_not_manual"
 
     fallback_decision = SimpleNamespace(
@@ -224,5 +227,5 @@ def test_stream_not_supported_carries_reason_codes(monkeypatch):
     )
     monkeypatch.setattr(stream_gateway.rcore, "resolve_route", fake_route(fallback_decision))
     with pytest.raises(StreamNotSupported) as caught3:
-        _validate_preview_body({**payload, "tools": []})
+        _preview_route_decision(_validate_preview_request({**payload, "tools": []}))
     assert caught3.value.stream_reason == "fallback_eligible_not_owner"

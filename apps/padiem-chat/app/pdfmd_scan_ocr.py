@@ -387,9 +387,17 @@ class B14PageReader:
         prompt: str = SCAN_OCR_PROMPT,
         opener: Callable[[urllib.request.Request, float], tuple[int, bytes]] | None = None,
         check_scan_request: bool = False,
+        accepted_models: tuple[str, ...] = (),
+        product_tier: str | None = None,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ValueError("model is required")
+        if not isinstance(accepted_models, tuple) or not all(
+            isinstance(item, str) and item.strip() for item in accepted_models
+        ):
+            raise ValueError("accepted_models must be a tuple of model ids")
+        if product_tier is not None and (not isinstance(product_tier, str) or not product_tier.strip()):
+            raise ValueError("product_tier must be a grade name")
         if not isinstance(origin, str) or not origin.startswith(("http://", "https://")):
             raise ValueError("origin must be an http(s) URL")
         if not isinstance(path, str) or not path.startswith("/") or ".." in path:
@@ -409,6 +417,11 @@ class B14PageReader:
         self._prompt = prompt
         self._opener = opener or _urlopen
         self._check_scan_request = check_scan_request
+        # Owner decision 2026-12-17: B14 moves an image request to the grade's
+        # image order, so an answer from a model in that order is this page's
+        # answer. The grade travels with the page so B14 reads the right order.
+        self._accepted_models = tuple(item.strip() for item in accepted_models)
+        self._product_tier = product_tier.strip() if product_tier is not None else None
         # The caller chooses the lane's path; the default is the ordinary
         # completions route, so nothing changes for a reader that omits it.
         self._url = self._origin + path
@@ -432,6 +445,8 @@ class B14PageReader:
         }
         if self._reasoning:
             payload["reasoning_effort"] = self._reasoning
+        if self._product_tier is not None:
+            payload["business14"] = {"product_tier": self._product_tier}
         return payload
 
     def read_page(self, image_jpeg: bytes) -> PageReadResult:
@@ -534,7 +549,9 @@ class B14PageReader:
         reasoning_tokens = None
         if None not in (prompt_tokens, completion_tokens, total_tokens):
             reasoning_tokens = max(0, total_tokens - prompt_tokens - completion_tokens)
-        matches = served_model_matches(self._model, served)
+        matches = served_model_matches(self._model, served) or any(
+            served_model_matches(accepted, served) for accepted in self._accepted_models
+        )
         if not matches:
             return PageReadResult(
                 status=READ_STATUS_FAILED,
