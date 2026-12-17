@@ -57,12 +57,17 @@ class DirectDoorTunnelExample(unittest.TestCase):
             self.assertTrue(expression.startswith("^/") and expression.endswith("$"), expression)
             pattern = re.compile(expression)
             for refused in ("/", "/health", "/api/chat", "/oauth/authorize",
-                            "/api/mcp/", "/api/mcp/extra", "/x/api/mcp",
+                            "/api/mcp/", "/api/mcp/extra/path", "/api/mcp/Upper",
+                            "/api/mcp/has_underscore", "/api/mcp/" + "a" * 33, "/x/api/mcp",
                             "/api/account/mcp/tokens", "/internal/store",
                             "/api/pc/helper/connect/extra", "/api/pc/helper", "/api/pc/pairings/claim",
                             "/api/pc/helper/jobs/take/extra", "/api/pc/helper/jobs", "/api/pc/helper/jobs/give",
                             "/api/claw/connector/mesh-reads/helper-report"):
                 self.assertIsNone(pattern.search(refused), refused)
+            # One alias word after the MCP path, and its document, reach the door.
+            for admitted in ("/api/mcp", "/api/mcp/alpha-1",
+                             "/.well-known/oauth-protected-resource/api/mcp/alpha-1"):
+                self.assertIsNotNone(pattern.search(admitted), admitted)
 
     def test_everything_else_falls_to_the_final_404(self):
         entries = rules(EXAMPLE)
