@@ -48,15 +48,16 @@ class ChatSession(val token: String, val expiresAtEpochSeconds: Long?) {
         fun fromSetCookies(values: List<String>, nowEpochSeconds: Long): ChatSession? {
             for (header in values) {
                 val parts = header.split(';').map { it.trim() }
-                val pair = parts.first().split('=', limit = 2)
-                if (pair.size != 2 || pair[0].trim() != AndroidConnectorContract.SESSION_COOKIE) continue
-                val token = pair[1].trim()
+                val pair = parts.first()
+                if ('=' !in pair) continue
+                if (pair.substringBefore('=').trim() != AndroidConnectorContract.SESSION_COOKIE) continue
+                val token = pair.substringAfter('=').trim()
                 if (!COOKIE_VALUE.matches(token)) return null
                 var maxAge: Long? = null
                 for (attribute in parts.drop(1)) {
-                    val item = attribute.split('=', limit = 2)
-                    if (item.size == 2 && item[0].trim().equals("Max-Age", ignoreCase = true)) {
-                        maxAge = item[1].trim().toLongOrNull() ?: return null
+                    if ('=' !in attribute) continue
+                    if (attribute.substringBefore('=').trim().equals("Max-Age", ignoreCase = true)) {
+                        maxAge = attribute.substringAfter('=').trim().toLongOrNull() ?: return null
                     }
                 }
                 if (maxAge != null && maxAge <= 0) return null

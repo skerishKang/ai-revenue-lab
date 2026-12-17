@@ -178,6 +178,19 @@ class ChatLoginTest {
         assertEquals("v1.a.b", ChatSession.decode(session.encode())?.token)
     }
 
+    @Test
+    fun `cookie parsing keeps an equals sign inside the value and skips a cookie without one`() {
+        val session = ChatSession.fromSetCookies(
+            listOf("padiem_session=v1.a=b=c; Max-Age=60; Path=/"),
+            now,
+        )!!
+        assertEquals("v1.a=b=c", session.token)
+        assertEquals(now + 60, session.expiresAtEpochSeconds)
+        assertNull(ChatSession.fromSetCookies(listOf("padiem_session; Path=/"), now))
+        assertNull(ChatSession.fromSetCookies(listOf("padiem_session=v1.a.b; Max-Age; Path=/"), now)!!.expiresAtEpochSeconds)
+        assertNull(ChatSession.fromSetCookies(listOf("padiem_session=v1.a.b; Max-Age=60=1"), now))
+    }
+
     private fun failure(arrange: (MockChatServer, InMemoryChatSessionVault) -> Unit): FlowResult {
         val server = MockChatServer()
         val vault = InMemoryChatSessionVault()
