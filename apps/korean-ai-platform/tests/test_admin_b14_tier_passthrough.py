@@ -117,6 +117,33 @@ def test_verified_admin_tier_advances_on_the_admin_roster(client, monkeypatch):
     assert business["attempt_evidence"][1]["outcome"] == "success"
 
 
+def test_admin_tier_accepts_omitted_model_and_uses_admin_roster(client, monkeypatch):
+    """An omitted model resolves the admin primary and walks the admin roster."""
+    _ready(monkeypatch)
+    calls = _record_platform(monkeypatch, fail_first=True)
+    response = client.post(CHAT_PATH, json={
+        "messages": [{"role": "user", "content": "hi"}],
+        "business14": {"product_tier": "admin"},
+    })
+    assert response.status_code == 200, response.text
+    assert calls == [ADMIN_PRIMARY, ADMIN_ROSTER[0]]
+    assert response.json()["business14"]["selected_model"] == ADMIN_ROSTER[0]
+
+
+@pytest.mark.no_b14_service_proof
+def test_omitted_admin_tier_without_service_proof_is_refused(client, monkeypatch):
+    """An unproven omitted-model admin request never reaches a provider."""
+    _ready(monkeypatch)
+    calls = _record_platform(monkeypatch, fail_first=False)
+    response = client.post(CHAT_PATH, json={
+        "messages": [{"role": "user", "content": "hi"}],
+        "business14": {"product_tier": "admin"},
+    })
+    assert response.status_code == 401, response.text
+    assert response.json()["error"]["code"] == "b14_service_proof_required"
+    assert calls == []
+
+
 def test_admin_grade_does_not_lend_its_roster_to_another_model(client, monkeypatch):
     """(나) Naming the admin grade does not widen a different model's route."""
     _ready(monkeypatch)

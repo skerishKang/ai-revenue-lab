@@ -35,11 +35,11 @@ def _turn(grade: str, administrator: bool) -> ConversationTurnOptions:
     })
 
 
-def _execution_request():
+def _execution_request(model=MODEL_ID):
     return b14_client._execution_request(
         MESSAGES,
         skill=get_task_mode(),
-        model=MODEL_ID,
+        model=model,
         required_capabilities=("chat",),
         additional_system_context=None,
     )
@@ -49,7 +49,17 @@ def test_verified_admin_turn_sends_the_admin_product_tier():
     """(가) A server-built administrator turn carries ``product_tier=admin``."""
     with conversation_turn_scope(_turn("admin", True)):
         request = _execution_request()
+    assert request.agent.model_policy["model"] == MODEL_ID
     assert request.agent.model_policy["product_tier"] == "admin"
+
+
+def test_verified_admin_default_turn_omits_model_and_keeps_admin_tier():
+    """A default admin turn follows B14's admin roster without pinning a model."""
+    with conversation_turn_scope(_turn("admin", True)):
+        request = _execution_request(model=None)
+    policy = request.agent.model_policy
+    assert "model" not in policy
+    assert policy["product_tier"] == "admin"
 
 
 @pytest.mark.parametrize("grade", ["free", "plus", "pro", "max"])
