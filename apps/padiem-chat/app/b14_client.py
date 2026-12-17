@@ -494,6 +494,7 @@ _B14_ROUTE_NOT_READY_CODES = frozenset({
     "pilot_not_configured",
     "manual_model_capability_mismatch",
     "image_model_unassigned",
+    "image_order_model_unavailable",
 })
 
 

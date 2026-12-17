@@ -226,6 +226,21 @@ def test_a_reason_code_field_stands_in_only_when_the_code_is_absent(observed):
     assert [item["code"] for item in observed.refusals] == ["provider_secret_missing"]
 
 
+def test_the_image_order_refusals_get_the_missing_route_sentence(observed):
+    unassigned = _run_stream(_transport(503, _refusal("image_model_unassigned")), observed)
+    assert (unassigned.status_code, unassigned.code) == (502, "provider_server_error")
+    assert unassigned.user_message == B14_ROUTE_NOT_READY_MESSAGE
+
+    order_missing = _run_stream(
+        _transport(503, _refusal(None, status_field="image_order_model_unavailable")),
+        observed,
+    )
+    assert order_missing.user_message == B14_ROUTE_NOT_READY_MESSAGE
+    assert [item["code"] for item in observed.refusals] == [
+        "image_model_unassigned", "image_order_model_unavailable",
+    ]
+
+
 def test_the_log_line_keeps_only_the_code_and_request_id(observed):
     body = _refusal("no_safe_route")
     _run_stream(_transport(503, body), observed)
