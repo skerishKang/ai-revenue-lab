@@ -16,7 +16,7 @@ from starlette.requests import Request
 from app import trash_routes
 from app.approved_memory import D1ApprovedMemoryStore, canonicalize_proposal
 from app.d1_sqlite import SqliteD1
-from app.history import D1HistoryStore
+from app.history import PRODUCT_SCOPE_CHAT, D1HistoryStore
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
 from _support.migrated_db_template import migrated_connection
@@ -27,6 +27,8 @@ PROJECT = "proj_" + "c" * 32
 OTHER_PROJECT = "proj_" + "d" * 32
 TRASHED_PROJECT = "proj_" + "e" * 32
 CONVERSATION = "chat_" + "f" * 32
+TRASHED_CONVERSATION = "chat_" + "1" * 32
+OTHER_CONVERSATION = "chat_" + "2" * 32
 WS = "ws_trash"
 STAMP = "2026-12-01T00:00:00.000Z"
 
@@ -88,6 +90,14 @@ def db(tmp_path):
         connection.execute(
             "INSERT INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?,?,?,?,?)",
             (CONVERSATION, OWNER, "대화", STAMP, STAMP))
+        for conversation_id, owner, title, project_id in (
+            (TRASHED_CONVERSATION, OWNER, "지운 대화", PROJECT),
+            (OTHER_CONVERSATION, OTHER, "남의 대화", OTHER_PROJECT),
+        ):
+            connection.execute(
+                "INSERT INTO conversations (id, user_id, title, project_id, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (conversation_id, owner, title, project_id, STAMP, STAMP))
         yield connection
     finally:
         connection.close()
@@ -188,6 +198,11 @@ async def _seed_all(db, history, files, memories, outputs):
     output_id = await _output(outputs)
     _set_deleted(db, "saved_outputs", "id", output_id, "2026-12-04T00:00:00.000Z")
 
+    for conversation_id, owner in ((TRASHED_CONVERSATION, OWNER), (OTHER_CONVERSATION, OTHER)):
+        assert await history.trash_conversation(
+            owner, conversation_id, product_scope=PRODUCT_SCOPE_CHAT) is True
+    _set_deleted(db, "conversations", "id", TRASHED_CONVERSATION, "2026-12-11T00:00:00.000Z")
+
     other_file = await files.create_file(OTHER, OTHER_PROJECT, "남의 파일.txt", "text/plain", "남의 본문")
     assert await files.trash_file(OTHER, OTHER_PROJECT, other_file.id) is True
     _set_deleted(db, "project_files", "id", other_file.id, "2026-12-05T00:00:00.000Z")
@@ -227,7 +242,7 @@ async def _seed_all(db, history, files, memories, outputs):
         "file": file, "memory": memory_id, "output": output_id,
         "byok": byok, "conversions": conversions, "calendar": calendar,
         "other_ids": {other_file.id, other_project.id, other_memory, other_output,
-                      "job_other", "apt_other", "log_other"},
+                      "job_other", "apt_other", "log_other", OTHER_CONVERSATION},
     }
 
 
@@ -274,6 +289,12 @@ async def test_lists_only_the_owners_trash_in_one_shape_newest_first(
     assert by_type["calendar_work_log"]["confirm_name"] == "작업 기록 제목"
     assert by_type["saved_output"]["project_id"] == PROJECT
     assert by_type["saved_output"]["confirm_name"] == "저장 답변"
+    # #10006: its permanent delete takes the exact title, so the title is the confirm name.
+    assert by_type["conversation"]["id"] == TRASHED_CONVERSATION
+    assert by_type["conversation"]["title"] == "지운 대화"
+    assert by_type["conversation"]["project_id"] == PROJECT
+    assert by_type["conversation"]["confirm_name"] == "지운 대화"
+    assert by_type["conversation"]["expires_at"] == "2027-01-10T00:00:00.000Z"
 
 
 async def test_type_filter_selects_one_or_more_kinds_and_rejects_unknown(
@@ -390,6 +411,26 @@ async def test_one_failing_kind_reports_partial_and_keeps_the_others(
     assert body["partial"] is True
     assert body["failures"] == [{"type": "byok_key", "code": "trash_source_unavailable"}]
     assert {item["type"] for item in body["items"]} == set(trash_routes.TRASH_TYPES) - {"byok_key"}
+
+
+async def test_a_restored_conversation_leaves_the_list_and_a_live_one_never_enters(
+        db, history, files, memories, outputs):
+    assert await history.trash_conversation(
+        OWNER, TRASHED_CONVERSATION, product_scope=PRODUCT_SCOPE_CHAT) is True
+
+    def call():
+        request = _request(b"type=conversation")
+        request.scope["app"] = SimpleNamespace(state=_state(history, files, memories, outputs))
+        return trash_routes.trash_collection(request)
+
+    before = _json(await call())
+    assert [item["id"] for item in before["items"]] == [TRASHED_CONVERSATION]
+    assert CONVERSATION not in {item["id"] for item in before["items"]}
+
+    assert await history.restore_conversation(
+        OWNER, TRASHED_CONVERSATION, product_scope=PRODUCT_SCOPE_CHAT) is True
+    after = _json(await call())
+    assert after["items"] == [] and after["partial"] is False
 
 
 async def test_requires_ready_auth_and_a_signed_in_owner(signed_in):

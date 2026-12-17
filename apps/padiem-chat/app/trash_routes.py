@@ -21,9 +21,10 @@ from .byok_credentials import CUSTOM_PROVIDERS
 from .claw_memory_routes import _resolve_memory_workspace
 from .conversation_purge import DEFAULT_RETENTION_DAYS
 from .document_convert_store import MAX_DOCUMENT_JOBS_PAGE
+from .history import PRODUCT_SCOPE_CHAT
 
-# Kinds that already have a 30-day trash on main. Meeting records (181),
-# account skills (182) and conversations (183) are added after those merge.
+# Kinds with a 30-day trash that this list collects. Meeting records (181) and
+# account skills (182) have their own trash on main but are not collected yet.
 TRASH_TYPES = (
     "project",
     "project_file",
@@ -34,6 +35,7 @@ TRASH_TYPES = (
     "calendar_appointment",
     "calendar_work_log",
     "saved_output",
+    "conversation",
 )
 TRASH_PAGE = 50  # tier-limit-keep: 3 받는 쪽 한계
 TRASH_MAX_PAGE = 100  # tier-limit-keep: 3 받는 쪽 한계
@@ -245,6 +247,22 @@ async def _collect_saved_outputs(request: Request, uid: str) -> list[dict[str, A
     ])
 
 
+async def _collect_conversations(request: Request, uid: str) -> list[dict[str, Any]]:
+    history = getattr(request.app.state, "history_store", None)
+    lister = getattr(history, "list_trashed_conversations", None)
+    if not callable(lister):
+        raise RuntimeError("trash source unavailable")
+    # The store's own page, newest first: the same rows the conversation list's
+    # trash view (GET /api/conversations?trashed=1) shows. Its permanent delete
+    # takes the exact title, so the title is the confirm name.
+    rows = await lister(uid, product_scope=PRODUCT_SCOPE_CHAT)
+    return _positive([
+        _item("conversation", row.get("id"), row.get("title"), row.get("deleted_at"),
+              project_id=row.get("project_id"), confirm_name=row.get("title"))
+        for row in rows
+    ])
+
+
 _COLLECTORS = {
     "project": _collect_projects,
     "project_file": _collect_project_files,
@@ -255,6 +273,7 @@ _COLLECTORS = {
     "calendar_appointment": _collect_calendar_appointments,
     "calendar_work_log": _collect_calendar_work_logs,
     "saved_output": _collect_saved_outputs,
+    "conversation": _collect_conversations,
 }
 
 
