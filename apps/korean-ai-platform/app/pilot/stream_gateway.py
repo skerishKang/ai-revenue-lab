@@ -133,8 +133,14 @@ def _invalid_json_response(request_id: str) -> JSONResponse:
     )
 
 
-def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecision]:
-    """Reuse the canonical validator, then apply preview-only route limits."""
+def _validate_preview_request(raw: Any) -> dict[str, Any]:
+    """The preview body checks that need no credential: shape, model, content.
+
+    Route admission (``_preview_route_decision``) reads the selected route's
+    platform credential, so a caller that has to load that credential first
+    (an omitted model resolved to its grade primary) runs the two halves with
+    the load in between.
+    """
     if not isinstance(raw, dict):
         raise InvalidRequest("Streaming preview request body must be a JSON object.")
     if raw.get("stream") is not True:
@@ -174,6 +180,12 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
         ):
             raise StreamNotSupported(f"content_shape[{index}].content")
 
+    return body
+
+
+def _preview_route_decision(body: dict[str, Any]) -> rcore.RouteDecision:
+    """Route admission plus the preview-only route limits for a validated body."""
+    model_id = body["model"]
     b14_opts = body.get("business14", {})
     decision = rcore.resolve_route(model_id, b14_opts)
     # Only the existing owner-selected tier roster may be traversed. Arbitrary
@@ -192,7 +204,7 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # #4317: there is no attempt budget to validate. The streaming lane walks
     # the candidates the declared product grade allows, in order.
 
-    return body, decision
+    return decision
 
 
 def _usage_dict(usage: StreamUsage) -> dict[str, int | None]:
@@ -894,7 +906,17 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
         # still leaves a terminal row naming the requested model. On the
         # success path the draft below replaces this one wholesale (correct
         # protocol, applied tier); this placeholder never reaches a stream.
+        # A default product turn sends no model at all: the row keeps the
+        # grade the body declared, so a refusal before route admission leaves
+        # neither a model nor a grade blank in that column.
         try:
+            placeholder_origin = origin_from_headers(request.headers)
+            declared_tier = declared_membership_tier(
+                placeholder_origin,
+                raw.get("business14") if isinstance(raw, dict) else None,
+            )
+            if declared_tier is not None:
+                placeholder_origin["membership_tier"] = declared_tier
             ledger = LedgerDraft(
                 log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
                 protocol="chat/completions", streaming=True,
@@ -902,7 +924,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     raw.get("model") if isinstance(raw, dict)
                     and isinstance(raw.get("model"), str) else None
                 ),
-                started_at=utc_now_iso(), origin=origin_from_headers(request.headers),
+                started_at=utc_now_iso(), origin=placeholder_origin,
             )
         except Exception as ledger_exc:
             skipped(request_id, ledger_exc)
@@ -920,15 +942,20 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 raw["model"],
                 product_tier=_raw_tier if isinstance(_raw_tier, str) else "free",
             )
-        body, decision = _validate_preview_body(raw)
+        body = _validate_preview_request(raw)
         if "requested_model_id" in body:
-            # An omitted model resolves through the registry tier primary;
-            # load that resolved route's platform secrets before dispatch.
+            # An omitted model resolves through the registry tier primary.
+            # Route admission below reads that route's platform credential,
+            # so load it first, exactly as the explicit-model branch above
+            # does. Loading it after admission refused every default Chat
+            # turn inside a request-scoped binding (COM2): 503 no_safe_route,
+            # credential_reason=unresolved, before any Provider call.
             from app.pilot.platform_secrets import ensure_route_secrets
             await ensure_route_secrets(
                 body["model"],
                 product_tier=body.get("business14", {}).get("product_tier", "free"),
             )
+        decision = _preview_route_decision(body)
 
         # Tests may inject MockTransport through app.state. Production has no
         # injected transport and therefore uses the provider's normal client.

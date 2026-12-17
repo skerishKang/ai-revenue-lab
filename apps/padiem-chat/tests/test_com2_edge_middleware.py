@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import hmac
+import re
 import sys
 import time
 from pathlib import Path
@@ -155,7 +156,7 @@ def test_health_is_the_only_unsigned_exception_and_uses_public_fields(tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert set(body) == {
-            "status", "app", "runtime", "b14_configured", "web_tools_ready",
+            "status", "app", "sha", "runtime", "b14_configured", "web_tools_ready",
             "deep_research_ready", "image_attachment_ready", "text_document_attachment_ready",
             "binary_document_attachment_ready", "auth_configured", "history_store_bound",
             "projects_code_ready", "project_files_code_ready", "project_file_store_bound",
@@ -165,8 +166,9 @@ def test_health_is_the_only_unsigned_exception_and_uses_public_fields(tmp_path):
         }
         assert body["status"] == "ok" and body["app"] == "padiem-chat"
         assert body["runtime"] == "mock"
+        assert re.fullmatch(r"[0-9a-f]{40}|unknown", body["sha"])
         assert all(isinstance(value, bool) for key, value in body.items()
-                   if key not in {"status", "app", "runtime"})
+                   if key not in {"status", "app", "sha", "runtime"})
         assert SECRET not in response.text
         assert client.get("/health/").status_code == 403
         assert client.get("/health/x").status_code == 403

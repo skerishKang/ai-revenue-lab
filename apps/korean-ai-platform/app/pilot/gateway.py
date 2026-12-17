@@ -818,11 +818,13 @@ async def pilot_router_resolve(
             )
 
         from .platform_secrets import ensure_route_secrets
+        image_route = {"image_input": True} if body.get("image_input") is True else {}
         await ensure_route_secrets(
             model_id,
             product_tier=b14_opts.get("product_tier", "free"),
+            **image_route,
         )
-        decision = rcore.resolve_route(model_id, b14_opts)
+        decision = rcore.resolve_route(model_id, b14_opts, **image_route)
 
         return JSONResponse({
             "request_id": request_id,
@@ -1045,11 +1047,15 @@ async def _handle_alpha_chat(
         require_tool_capability(model_id)
 
     from .platform_secrets import ensure_route_secrets
+    # Owner decision 2026-12-17: a request that carries an image walks its
+    # grade's image order. A text request passes exactly the arguments it did.
+    image_route = {"image_input": True} if body.get("image_input") is True else {}
     await ensure_route_secrets(
         model_id,
         product_tier=b14_opts.get("product_tier", "free"),
+        **image_route,
     )
-    decision = rcore.resolve_route(model_id, b14_opts)
+    decision = rcore.resolve_route(model_id, b14_opts, **image_route)
 
     candidate = rcore.RouteCandidate(
         model_id=decision.selected_model,
@@ -1444,6 +1450,10 @@ async def _handle_alpha_chat(
                         provider=current["provider"], model_id=current["model_id"],
                         upstream_model=current["upstream_model"], route_id=current["route_id"],
                         outcome="error", error_code=error.code, retry_index=retry_index,
+                        # #10054: the failed upstream status is the reason a
+                        # candidate was skipped (402 insufficient balance),
+                        # recorded in the ledger's existing http_status column.
+                        http_status=getattr(error, "upstream_status", None),
                         dispatched=not rejected_before_dispatch,
                         timeout_reason=getattr(error, "timeout_reason", None),
                         elapsed_ms=int((time.perf_counter() - attempt_started) * 1000),

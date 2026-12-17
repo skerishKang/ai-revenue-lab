@@ -1,7 +1,9 @@
 """GET /api/trash — one owner-scoped trash list across every 30-day trash kind.
 
-Real migrated stores cover projects, project files, approved memories and
-saved outputs; small fakes cover the key, PDF→MD and calendar trash sources.
+Real migrated stores cover projects, project files, approved memories, saved
+outputs, meeting records and account skills; small fakes cover the key, PDF→MD
+and calendar trash sources (their cursor paging is tested on the real stores in
+test_trash_cursor_pages.py).
 """
 from __future__ import annotations
 
@@ -15,10 +17,13 @@ from starlette.requests import Request
 
 from app import trash_routes
 from app.approved_memory import D1ApprovedMemoryStore, canonicalize_proposal
+from app.claw_meeting_store import D1ClawMeetingStore
+from app.calendar_store import trash_position
 from app.d1_sqlite import SqliteD1
 from app.history import PRODUCT_SCOPE_CHAT, D1HistoryStore
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
+from app.trash_cursor import trash_after
 from _support.migrated_db_template import migrated_connection
 
 OWNER = "usr_" + "a" * 32
@@ -33,15 +38,22 @@ WS = "ws_trash"
 STAMP = "2026-12-01T00:00:00.000Z"
 
 
+def _after(rows, cursor, position):
+    """What a store page returns after ``cursor``: every later row, newest first."""
+    after = trash_after(cursor)
+    ordered = sorted(rows, key=position, reverse=True)
+    return [row for row in ordered if after is None or position(row) < after], None
+
+
 class FakeByok:
     def __init__(self, rows=None, fail=False):
         self.rows = rows or {}
         self.fail = fail
 
-    async def trashed_status(self, user_id):
+    async def trashed_status_page(self, user_id, *, limit=None, cursor=None):
         if self.fail:
             raise RuntimeError("byok store is down")
-        return list(self.rows.get(user_id, []))
+        return _after(self.rows.get(user_id, []), cursor, lambda row: (row["deleted_at"], row["provider"]))
 
 
 class FakeConversionTrash:
@@ -51,9 +63,10 @@ class FakeConversionTrash:
     async def ready(self):
         return True
 
-    async def list(self, user_id, limit):
+    async def page(self, target, user_id, limit, cursor=None):
         data = self.by_user.get(user_id, {})
-        return {"jobs": list(data.get("jobs", [])), "items": list(data.get("items", []))}
+        rows = data.get("jobs" if target.name == "JOB" else "items", [])
+        return _after(rows, cursor, lambda row: (row["deleted_at"], row["id"]))
 
 
 class FakeCalendarStore:
@@ -61,17 +74,19 @@ class FakeCalendarStore:
         self.appointments = appointments or {}
         self.work_logs = work_logs or {}
 
-    async def list_trashed_appointments(self, workspace_id, *, owner_id):
-        return tuple(
+    async def list_trashed_appointments_page(self, workspace_id, *, owner_id, limit=None, cursor=None):
+        rows = [
             SimpleNamespace(appointment_id=row[0], title=row[1], deleted_at=row[2])
             for row in self.appointments.get((workspace_id, owner_id), [])
-        )
+        ]
+        return _after(rows, cursor, lambda row: trash_position(row, "appointment_id"))
 
-    async def list_trashed_work_logs(self, workspace_id, *, owner_id):
-        return tuple(
+    async def list_trashed_work_logs_page(self, workspace_id, *, owner_id, limit=None, cursor=None):
+        rows = [
             SimpleNamespace(log_id=row[0], title=row[1], deleted_at=row[2])
             for row in self.work_logs.get((workspace_id, owner_id), [])
-        )
+        ]
+        return _after(rows, cursor, lambda row: trash_position(row, "log_id"))
 
 
 @pytest.fixture
@@ -149,7 +164,7 @@ def _request(query=b""):
 
 
 def _state(history=None, files=None, memories=None, outputs=None, byok=None,
-           conversions=None, calendar=None):
+           conversions=None, calendar=None, db=None):
     return SimpleNamespace(
         history_store=history,
         project_file_store=files,
@@ -159,7 +174,29 @@ def _state(history=None, files=None, memories=None, outputs=None, byok=None,
         document_convert_store=SimpleNamespace(
             trash=conversions if conversions is not None else FakeConversionTrash()),
         calendar_store=calendar if calendar is not None else FakeCalendarStore(),
+        claw_meeting_store=D1ClawMeetingStore(SqliteD1(db)) if db is not None else None,
+        account_data_db=SqliteD1(db) if db is not None else None,
     )
+
+
+async def _meeting(db, title, owner=OWNER, deleted_at="2026-12-12T00:00:00.000Z"):
+    store = D1ClawMeetingStore(SqliteD1(db))
+    created = await store.create(owner_id=owner, workspace_id=WS, title=title, mode="record")
+    assert await store.trash(owner_id=owner, workspace_id=WS, meeting_ref=created["meeting_ref"]) is True
+    _set_deleted(db, "claw_meetings", "meeting_ref", created["meeting_ref"], deleted_at)
+    return created["meeting_ref"]
+
+
+def _skill(db, skill_id, name, owner=OWNER, deleted_at="2026-12-13T00:00:00.000Z"):
+    db.execute(
+        "INSERT INTO claw_account_skills (id, user_id, current_version, enabled, created_at, updated_at, deleted_at) "
+        "VALUES (?,?,1,1,?,?,?)", (skill_id, owner, STAMP, STAMP, deleted_at))
+    db.execute(
+        "INSERT INTO claw_account_skill_versions (id, skill_id, user_id, version, name, description, steps_json, "
+        "source_conversation_id, source_run_id, approved_at, approval_receipt_ref, approval_digest) "
+        "VALUES (?,?,?,1,?,'설명','[]','chat_src','run_src',?,?,'digest')",
+        ("skv_" + skill_id[4:], skill_id, owner, name, STAMP, "skp_" + skill_id[4:]))
+    return skill_id
 
 
 async def _memory(memories, name="회의 메모", owner=OWNER):
@@ -234,15 +271,21 @@ async def _seed_all(db, history, files, memories, outputs):
             (WS, OTHER): [("apt_other", "남의 일정", datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc))],
         },
         work_logs={
-            (WS, OWNER): [("log_owner", "작업 기록 제목", "2026-12-10T00:00:00.000Z")],
-            (WS, OTHER): [("log_other", "남의 기록", "2026-12-10T00:00:00.000Z")],
+            (WS, OWNER): [("log_owner", "작업 기록 제목", datetime(2026, 12, 10, tzinfo=timezone.utc))],
+            (WS, OTHER): [("log_other", "남의 기록", datetime(2026, 12, 10, tzinfo=timezone.utc))],
         },
     )
+    meeting = await _meeting(db, "주간 회의")
+    other_meeting = await _meeting(db, "남의 회의", owner=OTHER)
+    skill = _skill(db, "skl_" + "1" * 32, "보고서 스킬")
+    other_skill = _skill(db, "skl_" + "2" * 32, "남의 스킬", owner=OTHER)
     return {
         "file": file, "memory": memory_id, "output": output_id,
         "byok": byok, "conversions": conversions, "calendar": calendar,
+        "meeting": meeting, "skill": skill,
         "other_ids": {other_file.id, other_project.id, other_memory, other_output,
-                      "job_other", "apt_other", "log_other", OTHER_CONVERSATION},
+                      "job_other", "apt_other", "log_other", OTHER_CONVERSATION,
+                      other_meeting, other_skill},
     }
 
 
@@ -251,7 +294,7 @@ async def test_lists_only_the_owners_trash_in_one_shape_newest_first(
     seeded = await _seed_all(db, history, files, memories, outputs)
     request = _request()
     request.scope["app"] = SimpleNamespace(state=_state(
-        history, files, memories, outputs, seeded["byok"], seeded["conversions"], seeded["calendar"]))
+        history, files, memories, outputs, seeded["byok"], seeded["conversions"], seeded["calendar"], db))
     response = await trash_routes.trash_collection(request)
     assert response.status_code == 200
     body = _json(response)
@@ -295,13 +338,20 @@ async def test_lists_only_the_owners_trash_in_one_shape_newest_first(
     assert by_type["conversation"]["project_id"] == PROJECT
     assert by_type["conversation"]["confirm_name"] == "지운 대화"
     assert by_type["conversation"]["expires_at"] == "2027-01-10T00:00:00.000Z"
+    # #9999 / #10000: both permanent deletes take the exact title or name.
+    assert by_type["meeting_record"]["id"] == seeded["meeting"]
+    assert by_type["meeting_record"]["confirm_name"] == "주간 회의"
+    assert by_type["meeting_record"]["deleted_at"] == "2026-12-12T00:00:00.000Z"
+    assert by_type["account_skill"]["id"] == seeded["skill"]
+    assert by_type["account_skill"]["title"] == "보고서 스킬"
+    assert by_type["account_skill"]["confirm_name"] == "보고서 스킬"
 
 
 async def test_type_filter_selects_one_or_more_kinds_and_rejects_unknown(
         db, history, files, memories, outputs):
     seeded = await _seed_all(db, history, files, memories, outputs)
     state = _state(history, files, memories, outputs,
-                   seeded["byok"], seeded["conversions"], seeded["calendar"])
+                   seeded["byok"], seeded["conversions"], seeded["calendar"], db)
 
     def call(query):
         request = _request(query)
@@ -325,7 +375,7 @@ async def test_cursor_pagination_walks_every_item_once(
         db, history, files, memories, outputs):
     seeded = await _seed_all(db, history, files, memories, outputs)
     state = _state(history, files, memories, outputs,
-                   seeded["byok"], seeded["conversions"], seeded["calendar"])
+                   seeded["byok"], seeded["conversions"], seeded["calendar"], db)
 
     def call(query):
         request = _request(query)
@@ -402,7 +452,7 @@ async def test_one_failing_kind_reports_partial_and_keeps_the_others(
         db, history, files, memories, outputs):
     seeded = await _seed_all(db, history, files, memories, outputs)
     state = _state(history, files, memories, outputs,
-                   FakeByok(fail=True), seeded["conversions"], seeded["calendar"])
+                   FakeByok(fail=True), seeded["conversions"], seeded["calendar"], db)
     request = _request()
     request.scope["app"] = SimpleNamespace(state=state)
     response = await trash_routes.trash_collection(request)

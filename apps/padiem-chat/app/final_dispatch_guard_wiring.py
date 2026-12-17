@@ -11,6 +11,7 @@ user's session.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -31,7 +32,9 @@ from .central_model_pre_dispatch_advice import (
 )
 from .member_grade_access import verified_member_grade
 from .model_policy import current_request_tier_id
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 _CANONICAL_USER = re.compile(r"usr_[a-f0-9]{32}\Z")
 
 # Guard tiers are the product tier labels from the control-plane contract
@@ -189,7 +192,12 @@ async def create_guard_from_request(
         if not _product_is_configured(snapshot, product_id):
             return None
         authorized_revision = snapshot.revision
-    except Exception:
+    except Exception as exc:
+        # #10034: the caller still gets no guard. No failure of this read belongs to
+        # normal operation (an unprovisioned store is ``None`` above), so every kind is
+        # logged: a failed read no longer looks like a product with no rule.
+        log_swallowed_failure(
+            _LOG, event="final_dispatch_guard_wiring", stage="policy_snapshot", exc=exc)
         return None
 
     async def session_reader() -> DispatchSessionContext | None:

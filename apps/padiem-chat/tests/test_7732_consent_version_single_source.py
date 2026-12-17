@@ -19,14 +19,17 @@ from padiem_control_plane.padiem_connector_enrollment import (
     CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS,
 )
 
+from _support.consent_version_sources import (
+    android_consent_screen,
+    composition_doc,
+    kotlin_contract,
+    owner_setup_page,
+    pc_dialog,
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 ANDROID_MAIN = ROOT / "apps" / "padiem-android-connector" / "app" / "src" / "main"
-KOTLIN_CONTRACT = ANDROID_MAIN / "java" / "com" / "padiem" / "connector" / "contract" / "AndroidConnectorContract.kt"
 ANDROID_STRINGS = ANDROID_MAIN / "res" / "values" / "strings.xml"
-ANDROID_CONSENT_SCREEN = ANDROID_MAIN / "java" / "com" / "padiem" / "connector" / "enrollment" / "EnrollmentConsentDialog.kt"
-PC_DIALOG = ROOT / "apps" / "padiem-chat" / "static" / "claw-pc-enrollment-consent.js"
-OWNER_SETUP = ROOT / "apps" / "padiem-chat" / "app" / "connector_owner_setup_page.py"
-COMPOSITION_DOC = ROOT / "docs" / "architecture" / "PADIEM_CONNECTOR_CENTRAL_SERVER_COMPOSITION_4139_20261012.md"
 CONSENT_WORDING = (
     "enrollment_consent_title",
     "enrollment_consent_allowed_title",
@@ -40,13 +43,13 @@ CONSENT_WORDING = (
 
 
 def _kotlin_const(name: str) -> str:
-    found = re.findall(rf'^\s*const val {name} = "([^"]*)"\s*$', KOTLIN_CONTRACT.read_text(encoding="utf-8"), re.M)
+    found = re.findall(rf'^\s*const val {name} = "([^"]*)"\s*$', kotlin_contract(), re.M)
     assert len(found) == 1, name
     return found[0]
 
 
 def _pc_dialog_version() -> list[str]:
-    return re.findall(r'const CONSENT_VERSION = "([^"]*)";', PC_DIALOG.read_text(encoding="utf-8"))
+    return re.findall(r'const CONSENT_VERSION = "([^"]*)";', pc_dialog())
 
 
 def test_the_android_app_sends_the_server_android_version() -> None:
@@ -75,14 +78,14 @@ def test_the_accepted_android_version_has_its_consent_screen_and_wording_in_the_
     # Same scope as the PC dialog: what the consent allows, and what it does not.
     assert "휴대폰" in strings["enrollment_consent_allowed_body"]
     assert "허용되지 않습니다" in strings["enrollment_consent_denied_body"]
-    screen = ANDROID_CONSENT_SCREEN.read_text(encoding="utf-8")
+    screen = android_consent_screen()
     for key in CONSENT_WORDING:
         assert f"R.string.{key}" in screen, key
 
 
 def test_the_pc_clients_send_the_server_pc_version() -> None:
     assert _pc_dialog_version() == [CONNECTOR_ENROLLMENT_PC_UI_CONSENT_VERSION]
-    page = OWNER_SETUP.read_text(encoding="utf-8")
+    page = owner_setup_page()
     assert re.findall(r'confirmation_version: "([^"]*)"', page) == [CONNECTOR_ENROLLMENT_PC_UI_CONSENT_VERSION]
 
 
@@ -94,6 +97,6 @@ def test_every_accepted_version_is_sent_by_a_ui_in_this_repository() -> None:
 
 
 def test_the_composition_document_names_the_single_list() -> None:
-    text = COMPOSITION_DOC.read_text(encoding="utf-8")
+    text = composition_doc()
     assert "CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS" in text
     assert "require the exact confirmation version `pc-enrollment-consent-v1`" not in text

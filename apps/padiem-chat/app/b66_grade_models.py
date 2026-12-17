@@ -12,7 +12,10 @@ from __future__ import annotations
 from starlette.requests import Request
 
 from padiem_control_plane.product_tier_routes import ProductTierLabel
-from padiem_control_plane.product_tier_routes_private import effective_active_route_for
+from padiem_control_plane.product_tier_routes_private import (
+    effective_active_route_for,
+    tier_image_order,
+)
 
 B66_GRADES = ("free", "plus", "pro", "max")
 
@@ -41,6 +44,18 @@ def b66_grade_model_id(tier: object) -> str | None:
     if not isinstance(tier, str):
         return None
     return B66_GRADE_MODEL_IDS.get(tier)
+
+
+def b66_grade_image_model_ids(tier: object) -> tuple[str, ...]:
+    """The grade's ordered image models (Owner decision 2026-12-17), or ``()``.
+
+    Read from the private registry with the grade routes above. B14 moves an
+    image request to this order, so a reader that checks which model answered
+    accepts any model in it.
+    """
+    if not isinstance(tier, str) or tier not in B66_GRADES:
+        return ()
+    return tier_image_order(tier)
 
 
 async def b66_grade_model_id_for_request(request: Request, tier: object) -> str | None:
@@ -103,6 +118,7 @@ __all__ = [
     "B66_GRADE_MODEL_IDS",
     "B66_GRADE_NAMES",
     "B66_GRADES",
+    "b66_grade_image_model_ids",
     "b66_grade_model_id",
     "b66_grade_model_id_for_request",
     "b66_tier_grant_permits",

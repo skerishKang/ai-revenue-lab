@@ -21,7 +21,12 @@ def test_b62_no_longer_constructs_low_level_multimodal_b14_contract() -> None:
 
 
 def test_image_capability_fail_closed_gate_remains_product_owned() -> None:
-    assert 'if not model_supports(model, "image"):' in CLIENT_SOURCE
+    # Owner decision 2026-12-17: the product-owned gate also admits a grade
+    # whose image order lets B14 move the turn to an image model.
+    assert (
+        'if not model_supports(model, "image") and not tier_image_model_ids(current_request_tier_id()):'
+        in CLIENT_SOURCE
+    )
     assert '"image_model_unavailable"' in CLIENT_SOURCE
     assert 'required_capabilities=("chat", "image")' in CLIENT_SOURCE
 

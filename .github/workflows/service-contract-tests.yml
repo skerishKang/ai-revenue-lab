@@ -1,0 +1,189 @@
+name: Service Contract Tests
+
+# 2026-12-17: Chat's own tests and B14's own tests each passed while the
+# request Chat really sent was one B14 could not read. Nothing compared one
+# service's real request with the next service's real reader.
+#
+# Each job here joins one boundary. The sender's real builder makes the
+# request; the receiver's real parser reads it. Because every app imports its
+# code as `app`, two apps cannot share one pytest process, so the Python
+# boundaries are joined by recorded fixtures: the sender's test proves the
+# record is what its code produces today, the receiver's test feeds the same
+# record into its own code. Both halves run in the same job, so a change on
+# either side fails here.
+#
+#   chat-engine-b14  Chat -> Engine (/internal/v1/orchestrate) -> B14
+#                    (/api/pilot/v1/chat/completions), the general answer turn
+#   chat-b14-stream  Chat -> B14 streaming endpoint (stream-preview), the default
+#                    turn (no model chosen) for every grade, administrator
+#                    included, and the three tool turns
+#   front-chat       chat-front Worker -> Chat ingress (edge proof, answer
+#                    budget, request id)
+#
+# Path filters name both sides of every boundary, the shared Core and the
+# fixtures. Offline: no network call, no deployed secret.
+
+on:
+  pull_request:
+    paths:
+      # Chat: the Engine request builder, its Engine client, and Chat ingress.
+      - "apps/padiem-chat/app/orchestration_bridge.py"
+      - "apps/padiem-chat/app/b14_client.py"
+      # The stream body: model omission and grade (model_policy) and the tool
+      # sets a turn offers (PC read/write tools, connector tools).
+      - "apps/padiem-chat/app/model_policy.py"
+      - "apps/padiem-chat/app/model_first.py"
+      - "apps/padiem-chat/app/chat_pc_drive.py"
+      - "apps/padiem-chat/app/chat_connector_tools.py"
+      - "apps/padiem-chat/app/task_modes.py"
+      - "apps/padiem-chat/app/orchestration_routes.py"
+      - "apps/padiem-chat/app/com2_edge_middleware.py"
+      - "apps/padiem-chat/app/request_telemetry.py"
+      - "apps/padiem-chat/pyproject.toml"
+      - "apps/padiem-chat/uv.lock"
+      - "apps/padiem-chat/tests/test_chat_engine_general_turn_wire_contract.py"
+      - "apps/padiem-chat/tests/test_chat_b14_default_turn_wire_contract.py"
+      - "apps/padiem-chat/tests/test_front_chat_edge_contract.py"
+      # Engine: its client (used by Chat), its handler and its B14 lane.
+      - "apps/padiem-ai-engine/app/**"
+      - "apps/padiem-ai-engine/clients/python/**"
+      - "apps/padiem-ai-engine/pyproject.toml"
+      - "apps/padiem-ai-engine/uv.lock"
+      - "apps/padiem-ai-engine/tests/test_chat_general_turn_engine_contract.py"
+      - "apps/padiem-ai-engine/tests/fixtures/chat_general_turn_engine_payloads.json"
+      # B14: the route table, the gateway reader and the service proof.
+      - "apps/korean-ai-platform/app/factory.py"
+      # The COM2 request scope that binds each request's credentials, the
+      # gateway, router, stream gateway and secret loading (all under pilot/).
+      - "apps/korean-ai-platform/app/local_runtime.py"
+      - "apps/korean-ai-platform/app/pilot/**"
+      - "apps/korean-ai-platform/pyproject.toml"
+      - "apps/korean-ai-platform/uv.lock"
+      - "apps/korean-ai-platform/tests/test_engine_b14_execute_contract.py"
+      - "apps/korean-ai-platform/tests/fixtures/engine_b14_chat_completion_requests.json"
+      # Chat's recorded stream bodies and the test that runs them through B14,
+      # with the registry fixture and harness that decide the grade primaries.
+      - "apps/korean-ai-platform/tests/test_chat_default_turn_stream_contract.py"
+      - "apps/korean-ai-platform/tests/fixtures/chat_default_turn_stream_bodies.json"
+      - "apps/korean-ai-platform/tests/fixtures/models_private_fixture.json"
+      - "apps/korean-ai-platform/tests/conftest.py"
+      - "apps/korean-ai-platform/tests/_registry_switch_default.py"
+      # Front door: the forwarder and its request signer.
+      - "apps/padiem-chat-front/worker.mjs"
+      - "apps/padiem-chat-front/edge-proof.mjs"
+      # Shared code on both sides: Core builds the B14 request and parses the
+      # conversation options; the control plane verifies the edge proof.
+      - "packages/padiem-ai-core/**"
+      - "packages/padiem-control-plane/com2_edge_proof.py"
+      # The registry loader that gives B14 its grade primaries.
+      - "packages/padiem-control-plane/padiem_control_plane/models_registry.py"
+      - ".github/workflows/service-contract-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-contract-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  chat-engine-b14:
+    name: Chat -> Engine -> B14 answer turn (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            apps/padiem-chat/uv.lock
+            apps/padiem-ai-engine/uv.lock
+            apps/korean-ai-platform/uv.lock
+      - name: Chat sends the recorded Engine request
+        working-directory: apps/padiem-chat
+        run: |
+          uv sync --locked --extra dev
+          uv run --locked python -m pytest -q -p no:cacheprovider \
+            tests/test_chat_engine_general_turn_wire_contract.py
+      - name: Engine accepts it and sends the recorded B14 request
+        working-directory: apps/padiem-ai-engine
+        run: |
+          uv sync --extra dev
+          uv run python -m pytest -q -p no:cacheprovider \
+            tests/test_chat_general_turn_engine_contract.py
+      - name: B14 routes, proves and reads the Engine request
+        working-directory: apps/korean-ai-platform
+        run: |
+          uv sync --group dev --frozen
+          uv run python -m pytest -q -p no:cacheprovider \
+            tests/test_engine_b14_execute_contract.py
+
+  chat-b14-stream:
+    name: Chat -> B14 default and tool turn stream (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            apps/padiem-chat/uv.lock
+            apps/korean-ai-platform/uv.lock
+      - name: Chat sends the recorded stream bodies
+        working-directory: apps/padiem-chat
+        run: |
+          uv sync --locked --extra dev
+          uv run --locked python -m pytest -q -p no:cacheprovider \
+            tests/test_chat_b14_default_turn_wire_contract.py
+      - name: B14 reads them in a request scope shaped like COM2
+        working-directory: apps/korean-ai-platform
+        run: |
+          uv sync --group dev --frozen
+          uv run python -m pytest -q -p no:cacheprovider \
+            tests/test_chat_default_turn_stream_contract.py
+
+  front-chat:
+    name: Front Worker -> Chat ingress (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/padiem-chat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: apps/padiem-chat/uv.lock
+      - name: Front-forwarded requests through Chat's edge proof and readers
+        run: |
+          uv sync --locked --extra dev
+          uv run --locked python -m pytest -q -p no:cacheprovider \
+            tests/test_front_chat_edge_contract.py
