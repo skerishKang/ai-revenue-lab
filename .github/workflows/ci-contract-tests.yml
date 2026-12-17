@@ -65,6 +65,11 @@ jobs:
       - name: CI guard contracts
         run: python -m pytest -q .github/tests/test_ci_guards_9770.py
 
+      # The service-contract workflow's path filter and jobs: both halves of the
+      # Chat -> B14 stream boundary must start together.
+      - name: Service contract workflow wiring
+        run: python -m pytest -q .github/tests/test_service_contract_stream_paths.py
+
       - name: CI concurrency and flake ledger contracts
         run: python -m pytest -q .github/tests/test_ci_concurrency_per_pr.py .github/tests/test_ci_flake_ledger.py .github/tests/test_ci_merge_group_readiness.py
 
