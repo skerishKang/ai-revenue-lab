@@ -655,7 +655,7 @@ class SharedLedger:
     async def snapshot(self, workspace_id):
         if outage.exists():
             raise RuntimeError("the ledger does not answer")
-        stored = json.loads(ledger.read_text(encoding="utf-8"))
+        stored = json.loads(ledger.read_bytes().decode("utf-8"))
         return ModelPolicySnapshot(workspace_id, stored["revision"], tuple(
             ModelChange("chat", "FREE", model_id, "block") for model_id in stored["blocked"]))
 
@@ -698,7 +698,7 @@ class _Worker:
 
     def _line(self):
         line = self._process.stdout.readline()
-        assert line, self._errors_path.read_text(encoding="utf-8")
+        assert line, self._errors_path.read_bytes().decode("utf-8", errors="replace")
         return line.strip()
 
     def started(self):
@@ -709,7 +709,7 @@ class _Worker:
         self._process.stdin.flush()
         return self._line()
 
-    def read(self):
+    def read_result(self):
         return json.loads(self.ask("read"))
 
     def close(self):
@@ -727,22 +727,22 @@ def test_worker_processes_never_mix_their_kept_answers(tmp_path):
         for worker in workers:
             worker.started()
         ledger.write_text(json.dumps({"revision": 1, "blocked": []}), encoding="utf-8")
-        assert first.read() == []
+        assert first.read_result() == []
         # The operator adds a block. Only the second process reads the ledger after it.
         ledger.write_text(json.dumps({"revision": 2, "blocked": [SECOND]}), encoding="utf-8")
-        assert second.read() == [SECOND]
+        assert second.read_result() == [SECOND]
         outage.write_text("", encoding="utf-8")
         # Each process stands on what it read itself.
-        assert first.read() == []            # its own older answer: the late block
-        assert second.read() == [SECOND]     # never the first process's older answer
-        assert third.read() == REFUSED       # it read nothing and borrows nothing
+        assert first.read_result() == []            # its own older answer: the late block
+        assert second.read_result() == [SECOND]     # never the first process's older answer
+        assert third.read_result() == REFUSED       # it read nothing and borrows nothing
         # Each process counts its own keep time.
         assert first.ask(f"wait {KEEP}") == "ok"
-        assert first.read() == REFUSED
-        assert second.read() == [SECOND]
+        assert first.read_result() == REFUSED
+        assert second.read_result() == [SECOND]
         outage.unlink()
-        assert first.read() == [SECOND]
-        assert third.read() == [SECOND]
+        assert first.read_result() == [SECOND]
+        assert third.read_result() == [SECOND]
     finally:
         for worker in workers:
             worker.close()
