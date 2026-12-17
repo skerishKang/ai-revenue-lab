@@ -168,6 +168,44 @@ def private_scope_name(token: str) -> str:
     return hashlib.sha256(token.encode("ascii")).hexdigest()[:32]  # tier-limit-keep: 1 128-bit scope identity
 
 
+#: The dispatch file lane's own scope prefix (#10013); only folders with it are swept.
+DISPATCH_SCOPE_PREFIX = "padiem-dispatch-"
+#: A scope a stopped dispatch left behind is swept by the next dispatch of the same
+#: account once it is at least this old (#10021). A scope a live dispatch uses cannot be
+#: removed anyway (its script is held open without delete sharing); the age only keeps
+#: one console from touching a scope another console on the same PC has just created.
+STALE_DISPATCH_SCOPE_MIN_AGE_SECONDS = 900  # tier-limit-keep: 4 물리 보호: 방금 만든 전용 폴더를 다른 콘솔이 청소하지 않게 한다
+
+
+def stale_dispatch_scope_sweep_ps() -> str:
+    """PowerShell that removes old dispatch scopes a stopped run left behind (#10021).
+
+    A dispatch ended by a stop (``taskkill``) never reaches its own ``finally``, so its
+    scope folder and staged script stay. The next dispatch of the same account runs this
+    before it stages its own scope; it needs ``$base``, ``$d``, ``$sid`` and ``pstAcl``
+    from the policy, so it is emitted after ``private_scope``. Only a folder this lane made
+    is removed: the exact name, a real directory, the private DACL of the executing
+    account, and older than the age above. Every failure is swallowed so the sweep can
+    never fail or delay the dispatch that runs it.
+    """
+    name = "^" + DISPATCH_SCOPE_PREFIX + "[0-9a-f]{32}$"
+    age = str(STALE_DISPATCH_SCOPE_MIN_AGE_SECONDS)
+    return (
+        "try{"
+        "$__sws=@([IO.Directory]::EnumerateDirectories($base,'" + DISPATCH_SCOPE_PREFIX + "*'));"
+        "foreach($__swp in $__sws){try{"
+        "if($__swp -ieq $d){continue};"
+        "if([IO.Path]::GetFileName($__swp) -cnotmatch '" + name + "'){continue};"
+        "$__swo=[IO.DirectoryInfo]::new($__swp);"
+        "if(([int]$__swo.Attributes -band 1040) -ne 16){continue};"
+        "if($__swo.LastWriteTimeUtc -ge [DateTime]::UtcNow.AddSeconds(-" + age + ")){continue};"
+        "pstAcl $__swp 16 $true;"
+        "[IO.Directory]::Delete($__swp,$true)"
+        "}catch{}}"
+        "}catch{}"
+    )
+
+
 def private_scope(
     token: str,
     *,

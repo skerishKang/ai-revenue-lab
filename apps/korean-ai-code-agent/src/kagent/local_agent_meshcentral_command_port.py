@@ -944,7 +944,7 @@ def _file_dispatch_console_script(
     chunks = [b64[i:i + size] for i in range(0, len(b64), size)] or [""]
     marker = _pid_file_literal(checked)
     scope = private_stage.private_scope(
-        checked, directory_prefix="padiem-dispatch-", seal_prefix="owner-",
+        checked, directory_prefix=private_stage.DISPATCH_SCOPE_PREFIX, seal_prefix="owner-",
     )
     ps1 = (
         "$d+'" + "\\" + PC_CANCEL_PID_FILE_PREFIX + checked
@@ -953,6 +953,9 @@ def _file_dispatch_console_script(
     invoke = staged_file_invocation(pid_token)
     if browser_job_required:
         invoke = browser_job_gate_ps(invoke, "$__o")
+    # #10021 (d): the stop and the sweep tell this dispatch from a later process that got
+    # the same pid by the marker's start time (#7564), so a PC that cannot give it refuses
+    # the dispatch before the scope exists rather than running with a weaker marker.
     marker_lines = (
         "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii;$__ppMade=$true;"
     )
@@ -971,6 +974,7 @@ def _file_dispatch_console_script(
         + dispatch_job_create_ps(checked)
         + marker_lines
         + scope
+        + private_stage.stale_dispatch_scope_sweep_ps()
         + "$__d=$d;if($null -ne (pstAttr $d)){throw};"
         + "$acl=[Security.AccessControl.DirectorySecurity]::new();"
         + private_stage.PRIVATE_SDDL
