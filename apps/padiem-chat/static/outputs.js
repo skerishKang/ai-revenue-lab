@@ -135,6 +135,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "recent-item output-item";
+      button.className += " library-item library-item-openable";
       button.dataset.outputId = item.id;
       button.textContent = item.title;
       button.setAttribute("aria-current", activeOutput && activeOutput.id === item.id ? "true" : "false");
@@ -145,6 +146,7 @@
       const more = document.createElement("button");
       more.type = "button";
       more.className = "recent-item output-more";
+      more.className += " library-item library-item-openable";
       more.id = "outputsMore";
       more.textContent = "더 보기";
       more.disabled = outputsLoadingMore;
