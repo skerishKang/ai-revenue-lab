@@ -494,45 +494,38 @@ def test_workflow_and_script_changes_run_the_ci_contract_tests() -> None:
     assert "docs/operations/tests/test_ci_scope_policy.py" in runs
 
 
-# PR-only runner migration: pin the complete expression, not an isolated substring.
-# Keep every non-PR event on its existing hosted image; external PRs use 24.04.
+# The self-hosted runner pool (padiem-com2-ci) is retired. These light PR jobs
+# used to route a same-repository PR to it and fall back to a hosted image for
+# every other event; they now name the hosted image for every event, and no
+# event may point them back at a self-hosted label.
 @pytest.mark.parametrize(
-    "workflow,job_id,original_image",
+    "workflow,job_id,hosted_image",
     [
-        ("b62-padiem-chat-ci.yml", "registry-ci-plan", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-static-ui", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-registry-contract", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-test", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "registry-ci-plan", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "alpha-model-registry-contract", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "alpha", "ubuntu-latest"),
-        ("b62-static-audits.yml", "static-origin-audit", "ubuntu-latest"),
+        ("b62-padiem-chat-ci.yml", "registry-ci-plan", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-static-ui", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-registry-contract", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-ui-contract-tests", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-tests-only-tests", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-test", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "grade-live-smoke", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "registry-ci-plan", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "alpha-model-registry-contract", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "alpha", "ubuntu-24.04"),
+        ("b62-static-audits.yml", "static-origin-audit", "ubuntu-24.04"),
         ("b62-static-audits.yml", "browser-persistence-audit", "ubuntu-24.04"),
-        # 2차 실행기 이전: 이 두 잡은 비밀값·배포 권한이 없고 고정 포트도 없다.
-        # 같은 저장소 PR만 COM2/CGI 실행기에서 돌리고 나머지는 원래 호스티드 이미지를 유지한다.
-        ("b62-static-audits.yml", "dom-sink-audit", "ubuntu-latest"),
-        ("padiem-chat-contract-tests.yml", "chat-contract-tests", "ubuntu-latest"),
-        ("operations-policy-guard.yml", "pr-contract", "ubuntu-latest"),
-        ("ci-contract-tests.yml", "ci-contract-tests", "ubuntu-latest"),
+        ("b62-static-audits.yml", "dom-sink-audit", "ubuntu-24.04"),
+        ("padiem-chat-contract-tests.yml", "chat-contract-tests", "ubuntu-24.04"),
+        ("operations-policy-guard.yml", "pr-contract", "ubuntu-24.04"),
+        ("operations-policy-guard.yml", "policy-consistency", "ubuntu-latest"),
+        ("ci-contract-tests.yml", "ci-contract-tests", "ubuntu-24.04"),
     ],
 )
-def test_light_pr_jobs_route_only_same_repository_to_self_hosted(
-    workflow: str, job_id: str, original_image: str,
+def test_light_pr_jobs_run_on_the_github_hosted_image(
+    workflow: str, job_id: str, hosted_image: str,
 ) -> None:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     job = document["jobs"][job_id]
-    expected_fallback = (
-        "'ubuntu-24.04'" if original_image == "ubuntu-24.04"
-        else "(github.event_name == 'pull_request' && 'ubuntu-24.04' || '"
-        + original_image + "')"
-    )
-    expected = (
-        "${{ github.event_name == 'pull_request' && "
-        "github.event.pull_request.head.repo.full_name == github.repository && "
-        "fromJSON('[\"self-hosted\",\"padiem-com2-ci\"]') || "
-        + expected_fallback + " }}"
-    )
-    assert job["runs-on"] == expected, (workflow, job_id)
+    assert job["runs-on"] == hosted_image, (workflow, job_id)
 
 
 @pytest.mark.parametrize("workflow,job_id,image", [
