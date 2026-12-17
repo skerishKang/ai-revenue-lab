@@ -1,9 +1,10 @@
 """The last answer a policy ledger gave, kept for a short time (#10034).
 
-Three reads decide what a request may dispatch: the block policy, the policy
-revision the final dispatch guard is built on, and the route ledger. A read that
+Four reads decide what a request may dispatch: the block policy, the policy
+revision the final dispatch guard is built on, the route ledger, and the
+final dispatch guard's own policy read at the provider boundary. A read that
 raises is not an answer, so it never passes for "nothing there". It is also no
-reason to stop every product for one failed query, so each of the three stands
+reason to stop every product for one failed query, so each of the four stands
 on the last answer the same store gave:
 
 * the store answers: that answer is used, and kept;
@@ -28,9 +29,8 @@ this process's own monotonic clock.
 
 One request, one read. Inside one HTTP request a store is read once: later reads
 in that request reuse the answer the first one got, while that answer is younger
-than ``KEPT_READ_SECONDS``. The reuse ends with the request. The final dispatch
-guard's own read at the provider boundary does not come through here and stays
-a fresh read every time.
+than ``KEPT_READ_SECONDS``. The reuse ends with the request, including the final
+dispatch guard's own read at the provider boundary.
 """
 from __future__ import annotations
 

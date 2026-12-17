@@ -1,7 +1,8 @@
 """#10034 — a policy ledger that stops answering stands on its last answer for a short time.
 
-Three reads decide what a request may dispatch: the block policy, the policy revision the
-final dispatch guard is built on, and the route ledger. Each one has four outcomes:
+Four reads decide what a request may dispatch: the block policy, the policy revision the
+final dispatch guard is built on, the route ledger, and the final dispatch guard's own
+policy read at the provider boundary. Each one has four outcomes:
 
 * the store answers: the answer is used;
 * the read raises and the same store answered inside the keep time: that answer is used;
@@ -29,6 +30,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from app import central_model_pre_dispatch_advice as advice
 from app import central_model_route_runtime as route_runtime
 from app import final_dispatch_guard_wiring as wiring
 from app import kept_ledger_read as kept
@@ -406,10 +408,13 @@ async def test_the_guard_is_built_on_the_kept_revision_inside_the_keep_time(capl
     (entry,) = _entries(caplog, wiring.__name__)
     assert (entry["event"], entry["stage"], entry["exception"]) == (
         "final_dispatch_guard_wiring", "policy_snapshot_kept", "RuntimeError")
-    # The guard's own read at the provider boundary is not kept: it asks the store
-    # again, and a store that still does not answer denies the dispatch as before.
+    # The guard's own read at the provider boundary uses the same kept answer
+    # while it is recent, so the dispatch still passes on that revision.
     decision = await guard.authorize()
-    assert (decision.allowed, decision.reason) == (False, "model_policy_evaluation_unavailable")
+    assert (decision.allowed, decision.reason, decision.revision) == (True, "allowed", 3)
+    (kept_entry,) = _entries(caplog, advice.__name__)
+    assert (kept_entry["event"], kept_entry["stage"], kept_entry["exception"]) == (
+        "central_model_pre_dispatch_advice", "policy_snapshot_kept", "RuntimeError")
 
 
 async def test_a_kept_answer_with_no_rule_for_the_product_still_builds_no_guard(clock):
@@ -455,6 +460,110 @@ async def test_the_blocks_read_and_the_guard_read_share_one_kept_answer():
     assert await _blocks(store) == []
     store.stop()
     assert (await _guard(store))._authorized_revision == 3
+
+
+# --- the final dispatch guard's own policy read at the provider boundary -------------------
+
+
+async def test_the_dispatch_guard_reads_the_policy_from_the_store_while_it_answers(caplog):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 3, ARMED))
+    with caplog.at_level(logging.WARNING, logger=advice.__name__):
+        guard = await _guard(store)
+        decision = await guard.authorize()
+    assert (decision.allowed, decision.reason, decision.revision) == (True, "allowed", 3)
+    assert store.reads == 2
+    assert _entries(caplog, advice.__name__) == []
+
+
+async def test_the_dispatch_guard_stands_on_the_kept_policy_inside_the_keep_time(caplog, clock):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 3, ARMED))
+    guard = await _guard(store)
+    store.stop()
+    clock[0] += KEEP - 0.001
+    with caplog.at_level(logging.WARNING, logger=advice.__name__):
+        decision = await guard.authorize()
+    assert (decision.allowed, decision.reason, decision.revision) == (True, "allowed", 3)
+    assert store.reads == 2
+    (entry,) = _entries(caplog, advice.__name__)
+    assert (entry["event"], entry["stage"], entry["exception"]) == (
+        "central_model_pre_dispatch_advice", "policy_snapshot_kept", "RuntimeError")
+    assert entry["at"].endswith(":snapshot")
+
+
+@pytest.mark.parametrize("age", [KEEP, KEEP * 100])
+async def test_the_dispatch_guard_denies_when_the_kept_policy_is_too_old(caplog, clock, age):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 3, ARMED))
+    guard = await _guard(store)
+    store.stop()
+    clock[0] += age
+    with caplog.at_level(logging.WARNING, logger=advice.__name__):
+        decision = await guard.authorize()
+    assert (decision.allowed, decision.reason) == (False, "model_policy_evaluation_unavailable")
+    (entry,) = _entries(caplog, advice.__name__)
+    assert (entry["stage"], entry["exception"]) == ("policy_snapshot", "RuntimeError")
+
+
+async def test_the_dispatch_guard_denies_when_no_policy_is_kept(caplog):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 3, ARMED))
+    guard = await _guard(store)
+    kept.forget_kept_reads()
+    store.stop()
+    with caplog.at_level(logging.WARNING, logger=advice.__name__):
+        decision = await guard.authorize()
+    assert (decision.allowed, decision.reason) == (False, "model_policy_evaluation_unavailable")
+    (entry,) = _entries(caplog, advice.__name__)
+    assert (entry["stage"], entry["exception"]) == ("policy_snapshot", "RuntimeError")
+
+
+async def test_the_dispatch_guard_reuses_one_policy_read_inside_a_request(caplog):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 3, ARMED))
+    guard = await _guard(store)
+    seen = []
+
+    async def turn(request):
+        before = await guard.authorize()
+        store.stop()
+        after = await guard.authorize()
+        seen.append((before.allowed, after.allowed, store.reads))
+        return JSONResponse({})
+
+    async def next_turn(request):
+        decision = await guard.authorize()
+        seen.append((decision.allowed, decision.reason, store.reads))
+        return JSONResponse({})
+
+    app = Starlette(
+        routes=[Route("/turn", turn), Route("/again", next_turn)],
+        middleware=[Middleware(RequestTelemetryMiddleware)],
+    )
+    with caplog.at_level(logging.WARNING, logger=advice.__name__):
+        with TestClient(app) as client:
+            assert client.get("/turn").status_code == 200
+            assert _entries(caplog, advice.__name__) == []
+            assert client.get("/again").status_code == 200
+    assert seen == [(True, True, 2), (True, "allowed", 3)]
+    (entry,) = _entries(caplog, advice.__name__)
+    assert (entry["stage"], entry["exception"]) == ("policy_snapshot_kept", "RuntimeError")
+
+
+async def test_a_block_added_after_the_dispatch_guard_read_is_late_by_less_than_the_keep_time(clock):
+    store = _Ledger(ModelPolicySnapshot(WORKSPACE, 2, ARMED))
+    guard = await _guard(store)
+    assert (await guard.authorize()).allowed is True
+    # The operator adds a block, and the store stops answering before this process reads it.
+    store.answer = ModelPolicySnapshot(WORKSPACE, 3, (
+        ModelChange("central", "MAX", MODEL, "block"),
+        ModelChange("chat", "MAX", MODEL, "allow"),
+    ))
+    store.stop()
+    clock[0] += KEEP - 0.001
+    assert (await guard.authorize()).allowed is True   # the kept answer is looser than the ledger
+    clock[0] += 0.001
+    decision = await guard.authorize()
+    assert (decision.allowed, decision.reason) == (False, "model_policy_evaluation_unavailable")
+    store.resume()
+    decision = await guard.authorize()
+    assert (decision.allowed, decision.reason) == (False, "central_blocked")
 
 
 # --- one request reads a store once -------------------------------------------------------
