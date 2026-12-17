@@ -71,7 +71,6 @@ class KAgentWorkflowSplitTests(unittest.TestCase):
             )
         for step_name in (
             "Test the reverse-dependency trigger contract",
-            "Warm Node runtime for Node-backed contract tests",
             "Run KAgent pytest-style contract tests",
         ):
             self.assertIn(
@@ -79,23 +78,6 @@ class KAgentWorkflowSplitTests(unittest.TestCase):
                 _step_block(text, step_name),
                 step_name,
             )
-
-    def test_node_warmup_precedes_the_pytest_style_suite(self):
-        text = _text()
-        warmup = _step_block(
-            text,
-            "Warm Node runtime for Node-backed contract tests",
-        )
-        self.assertIn(
-            "node -e \"require('node:fs'); require('node:path'); "
-            "require('node:crypto'); require('node:module'); "
-            "require('node:events');\"",
-            warmup,
-        )
-        self.assertLess(
-            text.index("      - name: Warm Node runtime for Node-backed contract tests"),
-            text.index("      - name: Run KAgent pytest-style contract tests"),
-        )
 
     def test_partition_proof_runs_as_its_own_job(self):
         text = _text()

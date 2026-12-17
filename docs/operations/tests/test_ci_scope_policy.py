@@ -87,7 +87,9 @@ B62_CHAT_EXPECTED_PATHS = (
     ".github/scripts/b14_model_registration_ci_plan.py",
     # #3989 scoped Chat CI source/guard changes always trigger FULL lane.
     ".github/scripts/b62_ci_impact_scope_3989.py",
+    ".github/scripts/b62_chat_pr_paths.py",
     ".github/tests/test_b62_ci_impact_scope_3989.py",
+    ".github/tests/test_b62_ci_unrelated_pr_scope.py",
     ".github/scripts/b62_run_tests_only_modules.py",
     ".github/tests/test_b62_run_tests_only_modules.py",
     # #5341 shared Core import-scope proof and its contract test.
@@ -110,6 +112,7 @@ B62_CHAT_EXPECTED_JOBS = {
     "registry-ci-plan",
     "b62-registry-contract",
     "b62-test",
+    "chat-merge-gate",  # merge gate: fails if any Chat PR test job failed or was cancelled
     "b62-full-suite",
     "b62-worker-suite",
     "b62-static-ui",
@@ -128,9 +131,31 @@ B62_CHAT_EXPECTED_JOBS = {
 }
 
 
+def _chat_pr_paths_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "b62_chat_pr_paths", REPO / ".github" / "scripts" / "b62_chat_pr_paths.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _b62_chat_ci_document() -> dict:
+    """Workflow YAML plus the classifier's Chat PR path list.
+
+    Chat merge gate: the pull_request trigger carries no path filter, so the
+    gate reports on every ready PR. The former filter lives in
+    .github/scripts/b62_chat_pr_paths.py and decides the classifier's
+    unrelated scope. It is attached here under ``chat_pr_paths`` so every
+    path-scope assertion below keeps checking the exact same list.
+    """
     document = yaml.safe_load(B62_CHAT_CI.read_text(encoding="utf-8"))
     assert isinstance(document, dict)
+    review = _b62_chat_ci_events(document)["pull_request"]
+    assert isinstance(review, dict) and "chat_pr_paths" not in review
+    review["chat_pr_paths"] = list(_chat_pr_paths_module().CHAT_PR_PATHS)
     return document
 
 
@@ -160,12 +185,14 @@ def _assert_b62_chat_ci_scope(document: dict) -> None:
     assert isinstance(push, dict) and isinstance(review, dict)
     assert set(push) == {"branches"}, "main push must have no path/type filter"
     assert push["branches"] == ["main"], "only main may trigger push CI"
-    assert set(review) == {"paths", "types"}, "preserve review trigger semantics"
+    # Chat merge gate: no YAML path filter (the gate must always report); the
+    # exact list moved to the classifier and is attached as chat_pr_paths.
+    assert set(review) == {"chat_pr_paths", "types"}, "preserve review trigger semantics"
     # CTO 2026-12-06: draft PRs skip the heavy lanes; ready_for_review starts
     # the first run for the same head commit, so the action list is pinned too.
     assert review["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
     for name, block in (("pull_request", review),):
-        paths = block["paths"]
+        paths = block["chat_pr_paths"]
         assert isinstance(paths, list)
         assert len(paths) == len(B62_CHAT_EXPECTED_PATHS) == len(set(paths)), name
         assert tuple(paths) == B62_CHAT_EXPECTED_PATHS, (
@@ -322,6 +349,11 @@ def _b62_chat_ci_path_triggers(path: str, event: str, branch: str = "main") -> b
             return False
         if "paths" not in events["push"]:
             return True
+    if event == "pull_request":
+        # The classifier's own matcher must agree with GitHub's glob rule.
+        triggered = any(_b62_chat_segment_glob(p, path) for p in events[event]["chat_pr_paths"])
+        assert _chat_pr_paths_module().matches_chat_pr_path(path) == triggered, path
+        return triggered
     return any(_b62_chat_segment_glob(p, path) for p in events[event]["paths"])
 
 
@@ -334,7 +366,7 @@ def test_b62_chat_ci_main_is_unfiltered_and_pr_keeps_exact_dependency_paths() ->
 @pytest.mark.parametrize("index", range(len(B62_CHAT_EXPECTED_PATHS)))
 def test_b62_chat_ci_deleted_dependency_path_is_rejected(event: str, index: int) -> None:
     document = deepcopy(_b62_chat_ci_document())
-    del _b62_chat_ci_events(document)[event]["paths"][index]
+    del _b62_chat_ci_events(document)[event]["chat_pr_paths"][index]
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
 
@@ -343,7 +375,7 @@ def test_b62_chat_ci_deleted_dependency_path_is_rejected(event: str, index: int)
 @pytest.mark.parametrize("index", range(len(B62_CHAT_EXPECTED_PATHS)))
 def test_b62_chat_ci_modified_dependency_path_is_rejected(event: str, index: int) -> None:
     document = deepcopy(_b62_chat_ci_document())
-    paths = _b62_chat_ci_events(document)[event]["paths"]
+    paths = _b62_chat_ci_events(document)[event]["chat_pr_paths"]
     paths[index] = paths[index] + ".drift"
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
@@ -354,9 +386,9 @@ def test_b62_chat_ci_reintroduced_push_filter_with_matching_pr_drift_is_rejected
     """Matching filters cannot restore the superseded main/PR parity rule."""
     document = deepcopy(_b62_chat_ci_document())
     events = _b62_chat_ci_events(document)
-    events["push"]["paths"] = list(events["pull_request"]["paths"])
-    for event in ("push", "pull_request"):
-        events[event]["paths"][index] = "docs/incorrect-ci-scope/**"
+    events["push"]["paths"] = list(events["pull_request"]["chat_pr_paths"])
+    events["push"]["paths"][index] = "docs/incorrect-ci-scope/**"
+    events["pull_request"]["chat_pr_paths"][index] = "docs/incorrect-ci-scope/**"
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
 
