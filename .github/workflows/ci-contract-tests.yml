@@ -68,6 +68,11 @@ jobs:
       - name: CI concurrency and flake ledger contracts
         run: python -m pytest -q .github/tests/test_ci_concurrency_per_pr.py .github/tests/test_ci_flake_ledger.py .github/tests/test_ci_merge_group_readiness.py
 
+      # The Chat full pytest shard split (script + measured weights) and the
+      # PR preview's single 8000072 retry live under this workflow's paths.
+      - name: Chat shard split and preview retry contracts
+        run: python -m pytest -q .github/tests/test_b62_chat_pytest_shards.py .github/tests/test_b62_pr_preview_rate_limit_retry.py
+
       # Fork operating rule: keep all_external_contributors approval required; CTO must review the fork PR workflow diff before approving any run.
       - name: Repository CI scope policy
         run: python -m pytest -q docs/operations/tests/test_ci_scope_policy.py

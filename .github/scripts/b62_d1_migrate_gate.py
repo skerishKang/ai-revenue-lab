@@ -239,6 +239,10 @@ ARCHIVE_ONLY_DROP_MIGRATIONS = frozenset({
     "097_account_deletion_audit_hash_time_only.sql",
     "113_account_deletion_shared_complete.sql",
     "122_live_usage_conversion_bucket.sql",
+    # #9272 (2026-12-01): rebuilds `messages` (CREATE messages_next -> DROP
+    # TABLE messages -> RENAME) to lift the 8000-character CHECK. It landed
+    # after #8710 disabled every Chat D1 apply job, so it reached COM2 only.
+    "145_messages_content_length_ceiling_release.sql",
 })
 
 

@@ -1,7 +1,8 @@
 """#9797 contract: the nightly Chat browser-test workflow runs every
 Playwright browser test in apps/padiem-chat/tests with four hosted shards.
-Nightly retains its failure verdict and fixed issue; ready PRs observe the
-same tests without blocking the required checks.
+Nightly retains its failure verdict and fixed issue; a relevant main push
+observes the same tests once (PR updates no longer start the four shards,
+which held the hosted concurrency the PR checks wait for).
 """
 import os
 import subprocess
@@ -33,22 +34,33 @@ class NightlyChatBrowserTriggerTest(unittest.TestCase):
     def test_runs_once_a_night_in_the_kst_small_hours(self):
         self.assertEqual(self.triggers["schedule"], [{"cron": "0 19 * * *"}])
 
-    def test_manual_baseline_and_ready_pr_triggers_without_push(self):
+    def test_manual_baseline_and_main_push_triggers_without_pull_request(self):
         self.assertIn("workflow_dispatch", self.triggers)
         baseline = self.triggers["workflow_dispatch"]["inputs"]["baseline_main_sha"]
         self.assertEqual(baseline["type"], "string")
-        pr = self.triggers["pull_request"]
-        self.assertEqual(pr["branches"], ["main"])
-        self.assertEqual(pr["types"], ["opened", "synchronize", "reopened", "ready_for_review"])
-        self.assertIn("apps/padiem-chat/**", pr["paths"])
-        self.assertNotIn("push", self.triggers)
+        self.assertNotIn("pull_request", self.triggers)
+        self.assertNotIn("pull_request_target", self.triggers)
+        push = self.triggers["push"]
+        self.assertEqual(push["branches"], ["main"])
+        self.assertEqual(push["paths"], [
+            "apps/padiem-chat/**",
+            "packages/padiem-ai-core/**",
+            "packages/padiem-ai-engine-client/**",
+            "packages/padiem-control-plane/**",
+            ".github/workflows/b62-chat-browser-nightly.yml",
+            ".github/scripts/playwright_apt_disable_microsoft_prod.sh",
+        ])
 
     def test_nightly_runs_never_cancel_each_other(self):
+        # main pushes share one group (the newest replaces a running one);
+        # the nightly and each baseline run stay in groups a push never joins.
         concurrency = self.data["concurrency"]
-        self.assertIn("'nightly'", concurrency["group"])
-        self.assertIn("github.event.pull_request.number", concurrency["group"])
-        self.assertIn("github.run_id", concurrency["group"])
-        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        group = concurrency["group"]
+        self.assertIn("'nightly'", group)
+        self.assertIn("github.event_name == 'push' && 'main-push'", group)
+        self.assertIn("format('baseline-{0}', github.run_id)", group)
+        self.assertNotIn("pull_request", group)
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'push' }}")
 
 
 class NightlyChatBrowserShardTest(unittest.TestCase):
@@ -57,12 +69,12 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         self.job = self.data["jobs"]["browser-tests"]
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_main_and_ready_prs_pick_the_runner_first(self):
-        # CGI-first assignment: the pick job decides hosted vs CGI labels;
-        # fork PRs stay hosted (the picker gates on the head repo), and a
-        # failed pick falls back to ubuntu-24.04 instead of skipping.
+    def test_main_runs_pick_the_runner_first(self):
+        # CGI-first assignment: the pick job decides hosted vs CGI labels,
+        # and a failed pick falls back to ubuntu-24.04 instead of skipping.
         self.assertIn("refs/heads/main", self.job["if"])
-        self.assertIn("!github.event.pull_request.draft", self.job["if"])
+        self.assertIn("inputs.baseline_main_sha != ''", self.job["if"])
+        self.assertNotIn("pull_request", self.job["if"])
         self.assertEqual(
             self.job["runs-on"],
             "${{ fromJSON(needs.browser-tests-runner.outputs.labels || '[\"ubuntu-24.04\"]') }}",
@@ -114,7 +126,11 @@ class NightlyChatBrowserShardTest(unittest.TestCase):
         for run in pytest_steps:
             self.assertNotIn("|| true", run)
             self.assertNotIn("--reruns", run)
-        self.assertEqual(self.job["continue-on-error"], "${{ github.event_name == 'pull_request' }}")
+        # A main push only observes; the nightly and baseline runs keep the verdict.
+        self.assertEqual(self.job["continue-on-error"], "${{ github.event_name == 'push' }}")
+        self.assertIn("github.event_name == 'push' && ' (observation)'", self.job["name"])
+        summary = next(s for s in self.job["steps"] if s.get("name") == "Summarize browser results")
+        self.assertEqual(summary["env"]["MODE"], "${{ github.event_name == 'push' && 'observation' || 'main validation' }}")
         for step in self.job["steps"]:
             self.assertNotIn("continue-on-error", step, step.get("name"))
 
@@ -157,6 +173,8 @@ class NightlyChatBrowserReportTest(unittest.TestCase):
         self.assertIn("always()", self.job["if"])
         self.assertIn("refs/heads/main", self.job["if"])
         self.assertIn("github.event_name != 'pull_request'", self.job["if"])
+        # A main push observes only; it never comments on the nightly issue.
+        self.assertIn("github.event_name != 'push'", self.job["if"])
         self.assertIn("inputs.baseline_main_sha == ''", self.job["if"])
         self.assertEqual(self.job["permissions"]["issues"], "write")
 
