@@ -112,21 +112,25 @@ _PUBLIC_REDEEM_FIELDS = frozenset({
 })
 
 
-def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSONResponse:
-    """One strict, secret-free HTTP envelope for BOTH canonical host paths."""
+def public_redeem_receipt(receipt: dict[str, Any], *, expected_device_id: str) -> dict[str, Any] | None:
+    """Closed, secret-free public receipt, or None for any mismatch.
+
+    Shared by the canonical HTTP projection and the #9758 phone redeem route so
+    both publish the identical field set and server-side correlation checks.
+    """
     if type(receipt) is not dict or set(receipt) != _PUBLIC_REDEEM_FIELDS:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     for field in ("binding_ref", "device_id", "account_ref", "workspace_ref", "consent_id"):
         if not isinstance(receipt.get(field), str) or _SAFE_VALUE.fullmatch(receipt[field]) is None:
-            return _redeem_error(503, "enrollment_server_dependency_unavailable")
+            return None
     # Correlate the response to the exact authenticated request at this
     # server-owned HTTP boundary; never delegate a device-swap check solely
     # to a downstream client.
     if receipt["device_id"] != expected_device_id:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     generation = receipt.get("credential_generation")
     if type(generation) is not int or generation < 1:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     try:
         expires = receipt["credential_expires_at"]
         if isinstance(expires, str):
@@ -136,7 +140,7 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
                 or expires.astimezone(timezone.utc) <= datetime.now(timezone.utc)):
             raise ValueError("expired or untrusted credential timestamp")
     except (KeyError, TypeError, ValueError, OverflowError):
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     if (
         receipt.get("credential_installed_by_canonical_handoff") is not True
         or receipt.get("raw_device_credential") is not False
@@ -145,7 +149,7 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
         or receipt.get("grants_read") is not False
         or receipt.get("grants_write") is not False
     ):
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     public = {field: receipt[field] for field in (
         "binding_ref", "device_id", "account_ref", "workspace_ref",
         "consent_id", "credential_generation",
@@ -159,6 +163,14 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
         "grants_read": False,
         "grants_write": False,
     })
+    return public
+
+
+def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSONResponse:
+    """One strict, secret-free HTTP envelope for BOTH canonical host paths."""
+    public = public_redeem_receipt(receipt, expected_device_id=expected_device_id)
+    if public is None:
+        return _redeem_error(503, "enrollment_server_dependency_unavailable")
     return _json({"ok": True, "enrollment": public}, 200)
 
 
