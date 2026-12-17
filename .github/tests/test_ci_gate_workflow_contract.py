@@ -27,24 +27,27 @@ def normalize(value):
 
 # SHA-256 of canonical JSON for each YAML job at base commit
 # 1b55e866ea85036c0b872127c37cedbef6c86dcb. Embedded so shallow clones work.
-BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'db4f3063d57cf49e512ed35e3e7642e2bc6070a313e3cdb7ccdfd5eb5ce90df6',
-                            'b62-static-ui': '0a58e591a2732b29af2d633feea4a1b7f3f25826009d97826d2bdbcfe7e1f97e',
-                            'b62-registry-contract': '6fe696fd1ffc6c61137bb57cc9ecb7d78590c4d47a9e62142c8b2527910784c5',
-                            'b62-ui-contract-tests': '3e6727bdfe19bb531e634c57b119459086afe3518a438b468be2d6ad91701574',
+# Refreshed for the seven b62-padiem-chat-ci jobs whose runs-on moved to the
+# GitHub-hosted image when the self-hosted runner pool was retired.
+BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a116446454012652a62970a3bb2266d38189929bbfc11a09',
+                            'b62-static-ui': 'e19bfebcb8ee97aff3ca174aaadf02ba88305bd1fefd42a7195f97618ffb2733',
+                            'b62-registry-contract': '0039f69427e2cd28bb4e9c1813a47c7ab2c5f6a4227838cb17d356b93b66165a',
+                            'b62-ui-contract-tests': '9b5b6284336102f3b469c424ff2b06b5d629de67b5672da2ad7ed2d4f5c1bf1c',
                             'b62-ui-mixed-tests': '9cf9e9b4b0366423bf63e851495d9523ceebf79065f89065b113b84b26735c1c',
-                            'b62-tests-only-tests': '34cc2a1636212df41678cbe8745efcec60fa318178435c8c03fa6864f36de007',
+                            'b62-tests-only-tests': '3120c2cfc12ca88f8b79d15398b67f32506a1d382c6cd4a179e09c067084abc8',
                             'b62-source-read-tests': '658140345ea826eca9c7a9bdaf1789c65741035640edd1c0135899fc43b5d3cf',
                             'b62-chat-pytest': '0e520c529c41083dc2a1c42b4ca48e3f7e3e11361c5c8cc3074b222d51530c0b',
                             'b62-date-golden-contract': 'b194a77eb79dd8482b94159ba928f1fa1171b93c3b96a766e2a2f0667af84a15',
-                            'b62-test': 'ceea9df83264bdbccd842f68fab48d9fd6bf0d0d5e17bc0c6b8900fa41a67fac',
+                            'b62-test': 'ad9b18910832a2a36d45495ab1946acbfe07def64f60c53d28ba01ad114c3b7c',
+                            'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',
                             'b62-core-parser-focused': '9f04297abfd8b8709f039b7720c3dee851df8b7dcadb5c176cae61f763e9d4e7',
                             'b62-b14-attempt-focused': 'f0742e3eccaaa7ebb18b7811b4ccbfb525c9dc1c2685fe7bd835438c21efb811',
                             'b62-full-suite': 'bc56dcddd3e5e5e49a6a600d335e06a36489b38deb4a9ab523b594fd3502027e',
-                            'b62-worker-suite': '3fc7b0882063608e8f5a17181579148c52da43019b1978eb8858d1416a79f81b',
-                            'b14-multimodal-test': '88b1bb7df4cf9dfb261257988b359b71a63857a5a7241c855b449531d953eff8',
+                            'b62-worker-suite': '944c898b73ec9a3c55577f5684a323817760383161482332e127b4cfdfd7ef77',
+                            'b14-multimodal-test': '82f8e609d4c2bfd860c311211c48b1c7fa796be92a781494f1f09a6273158bcc',
                             'engine-full-regression': 'a5658823e436947a6ef35924aee24492333e88c6f68e466498f6286a97db210a',
                             'b14-full-regression': 'd491d6ab37548c5f422c16f9f43193dcfffef4af39c30715f12c0f6ad5588cf2',
-                            'grade-live-smoke': '35b59ac3bb970d72509e4050331bf7c9c601de3a679e47e1b32c519db70d65f0'},
+                            'grade-live-smoke': '74cb9bb29b9dfe5b88eb3ef165ab1f10af7aecb9430a62a4c57805cf2df2353e'},
  'b62-browser-qa-unified.yml': {'plan': '66b3c7dc8aa92ae6f6720027d5a3674f67967a62954a55b889216e1f92c7f3a7',
                                 'qa-shell-visual': '9c4f9d8800ce8fc54231aae82b9bf6176e2f0a2a0c9eb4dbd122322f43354990',
                                 'qa-session-conversation': '39903d45c8d0f1d12793d0e07bb7b6e40e0491a6fd5eceb931230688b4f134f7',
@@ -94,7 +97,7 @@ class WorkflowEvidenceTest(unittest.TestCase):
                         expected = expected.replace("needs.registry-ci-plan.outputs.lane", "steps.classify.outputs.lane")
                         expected = expected.replace("needs.registry-ci-plan.outputs.", "steps.classify-b62.outputs.")
                         expected = expected.replace("needs.registry-ci-plan.result == 'success'", "(steps.classify.outcome == 'success' && steps.classify-b62.outcome == 'success')")
-                        if job_id == "b62-test":
+                        if job_id in ("b62-test", "chat-merge-gate"):
                             self.assertTrue(expected.startswith("always() && (") and expected.endswith(")"))
                             expected = expected[len("always() && ("):-1]
                         actual = actual.strip()

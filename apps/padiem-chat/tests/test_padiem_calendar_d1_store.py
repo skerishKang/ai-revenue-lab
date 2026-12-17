@@ -59,6 +59,9 @@ MIGRATION_PATH = (
 COMPLETED_AT_MIGRATION_PATH = (
     Path(__file__).resolve().parents[1] / "migrations" / "176_calendar_item_completed_at.sql"
 )
+TRASH_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[1] / "migrations" / "179_calendar_item_trash.sql"
+)
 COOKIE_SECRET = "test-session-secret-calendar-d1-32-chars-ok"
 
 
@@ -113,6 +116,7 @@ def d1_db() -> SqliteD1Binding:
     sql_script = MIGRATION_PATH.read_text(encoding="utf-8")
     binding.conn.executescript(sql_script)
     binding.conn.executescript(COMPLETED_AT_MIGRATION_PATH.read_text(encoding="utf-8"))
+    binding.conn.executescript(TRASH_MIGRATION_PATH.read_text(encoding="utf-8"))
     return binding
 
 

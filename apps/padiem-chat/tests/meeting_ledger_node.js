@@ -50,7 +50,7 @@ function harness() {
                     "meetingSaveTextDrive", "meetingExports", "meetingUnsavedNote",
                     "meetingRecordsList", "meetingRecordsEmpty",
                     "meetingRecordsStatus", "meetingRecordsDetail", "meetingTitleInput",
-                    "meetingSaveTitle", "mobileMenu", "sidebarScrim", "clawNavButton",
+                    "meetingSaveTitle", "meetingTrashToggle", "mobileMenu", "sidebarScrim", "clawNavButton",
                     "messageInput", "composerForm"]) make("div", id);
   make("radio", null);
   ids.meetingView.querySelectorAll = () => [];
@@ -206,11 +206,22 @@ async function main() {
   asked = "";
   h4.win.confirm = (message) => { asked = message; return true; };
   h4.respond("DELETE /api/claw/meetings/mtg_" + "c".repeat(32),
-    { ok: true, record_deleted: true, drive_files_deleted: false });
+    { ok: true, record_trashed: true, drive_files_deleted: false });
+  h4.respond("POST /api/claw/meetings/mtg_" + "c".repeat(32) + "/restore",
+    { ok: true, restored: true });
   row.children[1].click();
-  await new Promise((resolve) => setImmediate(resolve));
-  check(h4.requests.some((r) => r.method === "DELETE"), "accepted confirm deletes the record");
-  check(h4.ids.meetingRecordsStatus.textContent.includes("Drive에 남아"), "success note keeps the Drive boundary");
+  await h4.flush();
+  check(h4.requests.some((r) => r.method === "DELETE"), "accepted confirm moves the record to trash");
+  check(h4.ids.meetingRecordsStatus.textContent.includes("휴지통으로 옮겼어요. 30일 뒤 완전히 지워져요."),
+    "trash success states the 30-day window");
+  check(h4.ids.meetingRecordsStatus.textContent.includes("Drive"), "success note keeps the Drive boundary");
+  const undo = h4.ids.meetingRecordsStatus.children.find((node) => node.textContent === "되돌리기");
+  check(Boolean(undo), "trash notice offers an undo control");
+  undo.click();
+  await h4.flush();
+  check(h4.requests.some((r) => r.method === "POST" && r.url.endsWith("/restore")),
+    "undo restores the trashed record");
+  check(h4.ids.meetingRecordsStatus.textContent.includes("되돌렸습니다"), "undo confirms restore");
 
   // A forged "drive deleted" answer must not be presented as success.
   const h5 = harness();
@@ -219,12 +230,12 @@ async function main() {
     { meeting_ref: "mtg_" + "d".repeat(32), title: "조작 응답", mode: "both", status: "ended",
       ended_at: null, created_at: "x", updated_at: "y" }] });
   h5.ids.meetingNavButton.click();
-  await new Promise((resolve) => setImmediate(resolve));
+  await h5.flush();
   h5.win.confirm = () => true;
   h5.respond("DELETE /api/claw/meetings/mtg_" + "d".repeat(32),
-    { ok: true, record_deleted: true, drive_files_deleted: true });
+    { ok: true, record_trashed: true, drive_files_deleted: true });
   h5.ids.meetingRecordsList.children[0].children[1].click();
-  await new Promise((resolve) => setImmediate(resolve));
+  await h5.flush();
   check(h5.ids.meetingRecordsStatus.textContent.includes("삭제하지 못했습니다"),
     "an over-claiming response is refused, not displayed as success");
 
@@ -254,6 +265,51 @@ async function main() {
   check(link.href.includes("drive.google.com/file/d/Dr1vF1leId0000000/view"),
     "saved Drive file is addressed by its real id");
   check(link.rel === "noopener noreferrer" && link.target === "_blank", "external link hardening");
+
+  // 9. Trash list restores and permanently deletes with the Drive boundary.
+  const h7 = harness();
+  h7.signIn();
+  const ref7 = "mtg_" + "f".repeat(32);
+  h7.respond("GET /api/claw/meetings", { ok: true, meetings: [] });
+  h7.respond("GET /api/claw/meetings?trashed=1", { ok: true, meetings: [
+    { meeting_ref: ref7, title: "휴지통 회의", mode: "both", status: "ended",
+      deleted_at: "2026-12-01T00:00:00Z", created_at: "x", updated_at: "y" }] });
+  h7.ids.meetingNavButton.click();
+  await h7.flush();
+  h7.ids.meetingTrashToggle.click();
+  await h7.flush();
+  check(h7.requests.some((r) => r.key === "GET /api/claw/meetings?trashed=1"),
+    "trash toggle reads the trashed list");
+  const trashRow = h7.ids.meetingRecordsList.children[0];
+  check(trashRow && trashRow.children.length === 3, "trashed record shows label, restore and permanent delete");
+  check(trashRow.children[0].textContent.includes("휴지통"), "trashed record is labelled as trash");
+  check(trashRow.children[1].textContent === "되돌리기" && trashRow.children[2].textContent === "완전 삭제",
+    "trash row actions match the contract");
+  h7.respond("POST /api/claw/meetings/" + ref7 + "/restore", { ok: true, restored: true });
+  trashRow.children[1].click();
+  await h7.flush();
+  check(h7.requests.some((r) => r.method === "POST" && r.url.endsWith("/restore")),
+    "trash row restore calls the restore route");
+  h7.respond("GET /api/claw/meetings?trashed=1", { ok: true, meetings: [
+    { meeting_ref: ref7, title: "휴지통 회의", mode: "both", status: "ended",
+      deleted_at: "2026-12-01T00:00:00Z", created_at: "x", updated_at: "y" }] });
+  h7.ids.meetingTrashToggle.click();
+  await h7.flush();
+  h7.ids.meetingTrashToggle.click();
+  await h7.flush();
+  let asked7 = "";
+  h7.win.confirm = (message) => { asked7 = message; return true; };
+  h7.respond("DELETE /api/claw/meetings/" + ref7 + "/permanent",
+    { ok: true, purged: true, drive_files_deleted: false });
+  h7.ids.meetingRecordsList.children[0].children[2].click();
+  await h7.flush();
+  check(asked7.includes("Google Drive") && asked7.includes("지워지지"),
+    "permanent delete confirm keeps the Drive boundary");
+  const purgeRequest = h7.requests.find((r) => r.url.endsWith("/permanent"));
+  check(purgeRequest && purgeRequest.body.title === "휴지통 회의",
+    "permanent delete sends the meeting title for confirmation");
+  check(h7.ids.meetingRecordsStatus.textContent.includes("완전히 지웠습니다"),
+    "permanent delete confirms the purge");
 
   console.log("MEETING_LEDGER_CREATE_END_RECEIPT=PASS");
   console.log("MEETING_LEDGER_NO_CONTENT_OR_SCOPE=PASS");

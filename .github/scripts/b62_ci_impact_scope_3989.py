@@ -12,7 +12,8 @@ Changes to package paths the Chat app imports (padiem-ai-core modules proved
 in its import closure, padiem-control-plane, padiem-auth-verify, the Engine
 client and the kagent adapter) select the full Chat suite and the focused
 Core tests covering the affected modules; docs/test-only edits there do not.
-Unknown event/API/changes => full.
+Pull requests that touch no Chat path (complete, count-proven list) get the
+unrelated scope and run no Chat lane. Unknown event/API/changes => full.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from ci_core_import_scope import (  # noqa: E402
     core_change_touches_product,
     core_focused_plan,
 )
+from b62_chat_pr_paths import chat_pr_unrelated  # noqa: E402
 from b62_css_token_scope import (  # noqa: E402
     css_token_proof,
     is_css_token_evidence_change,
@@ -49,6 +51,9 @@ TESTS_ONLY = "tests_only"
 B14_ONLY = "b14_only"
 B14_TESTS_ONLY = "b14_tests_only"
 CORE_FOCUSED_ONLY = "core_focused_only"
+# The workflow runs on every ready PR so the Chat merge gate always reports.
+# A PR that touches no Chat path gets this scope and every Chat lane skips.
+UNRELATED = "unrelated"
 B14_ATTEMPT_ONLY = "b14_attempt_only"
 
 # #4459: source-invariant static UI and changed pytest modules. Run every
@@ -872,6 +877,10 @@ def tests_only_runner(event, event_name, repository, scope, chat_source, attempt
     return "self-hosted" if head_repo == repository else "hosted"
 
 
+class _UnrelatedPullRequest(Exception):
+    """A complete PR file list that touches no Chat path."""
+
+
 def main() -> None:
     if "--print-ui-contract" in sys.argv[1:]:
         print(" ".join(ui_contract_tests(REPO_ROOT)))
@@ -905,6 +914,16 @@ def main() -> None:
     core_modules: tuple[str, ...] = ()
     try:
         event, event_name, files = _load_event_files()
+        if event_name == "pull_request":
+            pr = event.get("pull_request") if isinstance(event, dict) else None
+            count = pr.get("changed_files") if isinstance(pr, dict) else None
+            # Also require that no Chat-imported source changed and that no
+            # Chat test reads a changed file verbatim (#8212); an incomplete
+            # discovery (None) is never proof, so the normal lanes run.
+            if (chat_pr_unrelated(files, count)
+                    and not chat_source_changed(files)
+                    and source_read_tests(files, REPO_ROOT) == ()):
+                raise _UnrelatedPullRequest
         # An unprovable change set runs the full Chat suite (fail closed).
         chat_source = True if files is None else chat_source_changed(files)
         scope = impact_scope(files)
@@ -1002,6 +1021,9 @@ def main() -> None:
                 scope != CORE_FOCUSED_ONLY and affected_plan is None
             ):
                 chat_source = True
+    except _UnrelatedPullRequest:
+        scope = UNRELATED
+        chat_source = False
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
         scope = FULL
         chat_source = True

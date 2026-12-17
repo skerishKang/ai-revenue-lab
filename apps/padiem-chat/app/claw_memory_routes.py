@@ -361,17 +361,17 @@ async def claw_memory_delete(request: Request) -> JSONResponse:
     except ApprovedMemoryError:
         return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
     store = _approved_store(request)
-    trash_fn = getattr(store, "trash_approved_memory", None) if store is not None else None
-    delete_fn = getattr(store, "delete_approved_memory", None) if store is not None else None
-    if store is None or (trash_fn is None and delete_fn is None):
+    if store is None:
         return _error(503, "approved_memory_unavailable", "승인 메모리를 사용할 수 없습니다.")
+    trash_fn = getattr(store, "trash_approved_memory", None)
+    if not callable(trash_fn):
+        # #9911: a store without the trash move answers 503; never fall back to a hard delete.
+        return _error(503, "memory_trash_unavailable", "휴지통을 사용할 수 없습니다.")
     workspace_id = await _resolve_memory_workspace(request, uid)
     if workspace_id is None:
         return _error(503, "approved_memory_authority_unavailable", "메모리 작업 권한을 확인할 수 없습니다.")
     try:
-        # Stores without the trash method keep the old hard-delete contract.
-        action = trash_fn if callable(trash_fn) else delete_fn
-        deleted = action(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)  # type: ignore[misc]
+        deleted = trash_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
         if inspect.isawaitable(deleted):
             deleted = await deleted
     except ApprovedMemoryError:
@@ -380,10 +380,10 @@ async def claw_memory_delete(request: Request) -> JSONResponse:
         return _error(503, "approved_memory_write_failed", "승인 메모리 지우기에 실패했습니다.")
     if deleted is not True:
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
-    payload = {"ok": True, "deleted": True, "memory_id": memory_id}
-    if callable(trash_fn):
-        payload["trashed"] = True
-    return JSONResponse(payload, status_code=200, headers=_NO_STORE_HEADERS)
+    return JSONResponse(
+        {"ok": True, "deleted": True, "trashed": True, "memory_id": memory_id},
+        status_code=200, headers=_NO_STORE_HEADERS,
+    )
 
 
 async def _trashed_memory_record(request: Request, uid: str, memory_id: str):

@@ -239,11 +239,18 @@ timed_restart() {
     line+=" start_to_ready=$((ended - restart_installed_at))"
   fi
   line+=" status=$status"
-  say "$line"
-  if command -v -- "$logger_bin" >/dev/null 2>&1; then
-    "$logger_bin" -t padiem-restart -- "$line" >/dev/null 2>&1 || true
-  fi
+  say_journal "$line"
   return "$status"
+}
+
+# One result line on stdout (the deploy unit's journal) and, under the padiem-restart tag,
+# in the journal itself, so a run started by hand leaves the record too. A missing or
+# failing logger changes no result.
+say_journal() {
+  say "$1"
+  if command -v -- "$logger_bin" >/dev/null 2>&1; then
+    "$logger_bin" -t padiem-restart -- "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 usage() {
@@ -371,6 +378,68 @@ acquire_deploy_lock() {
 
 # One result line per attempted rollback, next to the SUMMARY tokens.
 report_rollback() { printf 'ROLLBACK=%s service=%s reason=%s\n' "$1" "$2" "$3"; }
+
+# #10022: the restart order b14 -> p01 -> chat -> queue -> executor is a dependency
+# order, so the services on the new release must always be a front part of it: a new
+# B14 under the old Chat is the safe mix, a new Chat on the old B14 is the one the
+# order exists to prevent. The run keeps that shape with two rules:
+#   * forward: the first service that fails ends the run. It is rolled back (or left
+#     untouched, PREPARE_FAILED) and every service behind it stays on its previous
+#     release, NOT_ATTEMPTED. The services in front of it keep the new release.
+#   * back (a failed post-deploy check): this run's services go back in the exact
+#     reverse order, the executor first. A rollback that fails stops the walk: the
+#     services in front of it stay on the new release (HELD), since putting them back
+#     under a service whose state is unknown could make exactly the mix above.
+# Both stops print one HALT line and a "halt:<service>" token in SUMMARY, and a
+# service the script could not put back asks for a person (ROLLBACK_ACTION).
+# These helpers read and set run_deploy's result, was_active and halt_service
+# (bash dynamic scope).
+
+# $1 the reason recorded with each rollback.
+rollback_this_run() {
+  local reason=$1 line held=''
+  for line in executor queue chat p01 b14; do
+    [[ ${result[$line]} == PASS ]] || continue
+    if [[ -n $halt_service ]]; then
+      result[$line]=HELD
+      held+="${held:+,}$line"
+    elif (( ! was_active[$line] )); then
+      # Not running before this run: a rollback would start it, so the code stays
+      # for a person to put back, as before.
+      result[$line]=ROLLBACK_REQUIRED
+    elif timed_restart "$line-rollback" "rollback_$line"; then
+      result[$line]=ROLLBACK
+      report_rollback done "$line" "$reason"
+    else
+      result[$line]=ROLLBACK_FAILED
+      report_rollback failed "$line" "$reason"
+      halt_service=$line
+    fi
+  done
+  if [[ -n $halt_service ]]; then
+    say_journal "HALT=$halt_service result=${result[$halt_service]} stage=rollback held=${held:-none}"
+  fi
+}
+
+# Which release each service runs when the run ends, in the restart order:
+#   new        this run's release (PASS, HELD, ROLLBACK_REQUIRED)
+#   previous   what it ran before this run (ROLLBACK; PREPARE_FAILED and NOT_ATTEMPTED
+#              were never switched)
+#   unknown    its rollback failed part way; only a person can tell
+#   unchanged  not part of this run (SKIP)
+final_state_line() {
+  local line word out=''
+  for line in b14 p01 chat queue executor; do
+    case ${result[$line]} in
+      PASS|HELD|ROLLBACK_REQUIRED) word=new ;;
+      ROLLBACK|PREPARE_FAILED|NOT_ATTEMPTED) word=previous ;;
+      ROLLBACK_FAILED) word=unknown ;;
+      *) word=unchanged ;;
+    esac
+    out+="${out:+ }$line:$word"
+  done
+  printf 'FINAL_STATE=%s new=%s previous=%s' "$out" "$resolved" "$old"
+}
 
 # The script moves the checkout it lives in, and bash keeps reading this file as
 # it runs. Execute an immutable copy from the state directory instead.
@@ -2360,9 +2429,16 @@ run_deploy() {
   # mirror and its permissions must already be proven.
   verify_staged_source
 
-  local failed=0 ai_status=SKIP ai_code=none ai_output deploy_status=0 aborted_untouched=0
+  local failed=0 ai_status=SKIP ai_code=none ai_output deploy_status=0 halt_service='' not_attempted=''
   declare -A was_active=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
-  for line in chat p01 b14 queue executor; do
+  # Restart in the order the services depend on each other: B14, then the engine
+  # (p01), then Chat (#10002, #9998). A Chat release can need the contract the
+  # new B14 speaks (default model from the registry, admin grade) while the new
+  # B14 still takes the old Chat's explicit model requests. Chat must never run
+  # against the old B14, so Chat is not restarted first. queue and executor read
+  # the trees the three above ship, so they stay behind them as before.
+  # #10022: the first service that fails ends this loop, see rollback_this_run.
+  for line in b14 p01 chat queue executor; do
     if (( ! wanted[$line] )); then continue; fi
     case "$line" in
       chat) if unit_running_or_restarting "$CHAT_UNIT"; then was_active[chat]=1; fi ;;
@@ -2378,28 +2454,34 @@ run_deploy() {
     timed_restart "$line" "deploy_$line" || deploy_status=$?
     if (( deploy_status == 0 )); then
       result[$line]=PASS
-    elif (( deploy_status == deploy_untouched_rc )); then
+      continue
+    fi
+    failed=1
+    if (( deploy_status == deploy_untouched_rc )); then
       # #9705: the service was never stopped, so there is nothing to roll back, and a
-      # rollback would stop the one thing that is still serving. End the run as failed
-      # before any other service is touched; the next run redeploys what did not land.
+      # rollback would stop the one thing that is still serving.
       result[$line]=PREPARE_FAILED
-      failed=1
-      aborted_untouched=1
-      break
     elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
       report_rollback done "$line" deploy_failed
-      failed=1
     else
       result[$line]=ROLLBACK_FAILED
       report_rollback failed "$line" deploy_failed
-      failed=1
     fi
+    # #10022: whatever became of this service, the ones behind it would start on a
+    # release the service in front of them does not run. End the run here; the next
+    # run redeploys what did not land.
+    halt_service=$line
+    break
   done
-  if (( aborted_untouched )); then
-    for line in chat p01 b14 queue executor; do
-      if (( wanted[$line] )) && [[ ${result[$line]} == SKIP ]]; then result[$line]=NOT_ATTEMPTED; fi
+  if [[ -n $halt_service ]]; then
+    for line in b14 p01 chat queue executor; do
+      if (( wanted[$line] )) && [[ ${result[$line]} == SKIP ]]; then
+        result[$line]=NOT_ATTEMPTED
+        not_attempted+="${not_attempted:+,}$line"
+      fi
     done
+    say_journal "HALT=$halt_service result=${result[$halt_service]} stage=deploy not_attempted=${not_attempted:-none}"
   fi
 
   tools_serialization=SKIP
@@ -2428,18 +2510,10 @@ run_deploy() {
     # the new code goes back before the run ends, instead of staying live
     # under a failed summary the lock then protects from the next deploy.
     if [[ $tools_serialization == FAIL ]]; then
-      for line in queue b14 p01 chat; do
-        [[ ${result[$line]} == PASS ]] || continue
-        if (( ! was_active[$line] )); then
-          result[$line]=ROLLBACK_REQUIRED
-        elif timed_restart "$line-rollback" "rollback_$line"; then
-          result[$line]=ROLLBACK
-          report_rollback done "$line" tools_serialization_failed
-        else
-          result[$line]=ROLLBACK_FAILED
-          report_rollback failed "$line" tools_serialization_failed
-        fi
-      done
+      # The exact reverse of the forward order: the executor and the queue go back
+      # first, then Chat comes off the new B14 before the engine and B14 go back, so
+      # new Chat never sits on the old B14.
+      rollback_this_run tools_serialization_failed
     fi
   fi
 
@@ -2471,18 +2545,8 @@ run_deploy() {
     fi
     if [[ $ai_status == FAIL && $ai_check == required ]]; then
       failed=1
-      for line in queue b14 p01 chat; do
-        [[ ${result[$line]} == PASS ]] || continue
-        if (( ! was_active[$line] )); then
-          result[$line]=ROLLBACK_REQUIRED
-        elif timed_restart "$line-rollback" "rollback_$line"; then
-          result[$line]=ROLLBACK
-          report_rollback done "$line" ai_check_failed
-        else
-          result[$line]=ROLLBACK_FAILED
-          report_rollback failed "$line" ai_check_failed
-        fi
-      done
+      # Same reverse of the forward order as the rollback above.
+      rollback_this_run ai_check_failed
     fi
   fi
   local ai_word="ai:$ai_status"
@@ -2499,8 +2563,20 @@ run_deploy() {
   end_deploy_maintenance
   # Reported only: an installer this run does not call may be behind the code.
   report_sidecar_drift || true
+  # #10022: one line for what each service runs now, and a person for anything the
+  # script could not put back. Both reach the journal when the run failed.
+  local manual=''
+  for line in b14 p01 chat queue executor; do
+    case ${result[$line]} in
+      ROLLBACK_FAILED|ROLLBACK_REQUIRED) manual+="${manual:+,}$line:${result[$line]}" ;;
+    esac
+  done
+  if [[ -n $manual ]]; then
+    say_journal "ROLLBACK_ACTION=OPERATOR_REQUIRED services=$manual"
+  fi
+  if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
-  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization $ai_word $file_lane_word"
+  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization $ai_word $file_lane_word${halt_service:+ halt:$halt_service}"
   if [[ $file_lane_word == file-lane:FAIL ]] && (( file_lane_changed )); then failed=1; fi
   if (( extended_smoke )); then
     "$python_bin" "$staged/deploy/host-com2/post_deploy_smoke.py" \

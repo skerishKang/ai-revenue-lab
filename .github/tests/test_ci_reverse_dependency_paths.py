@@ -95,6 +95,15 @@ def _on_block(text: str) -> str:
 
 def _pull_request_paths(workflow_path: Path) -> list[str] | None:
     """Extract the pull_request paths entries, or None when absent."""
+    if workflow_path.name == "b62-padiem-chat-ci.yml":
+        # Chat merge gate: the workflow runs on every PR and the classifier
+        # skips the Chat lanes outside this list, its effective PR filter.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "b62_chat_pr_paths", ROOT / ".github/scripts/b62_chat_pr_paths.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return list(module.CHAT_PR_PATHS)
     block = _on_block(workflow_path.read_text(encoding="utf-8"))
     if _PULL_REQUEST_PATHS.search(block) is None:
         return None

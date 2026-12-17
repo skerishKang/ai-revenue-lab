@@ -93,7 +93,7 @@ async def test_mock_mode_makes_zero_network_calls():
 
 
 @pytest.mark.asyncio
-async def test_b14_request_is_fixed_explicit_default_pro_route_and_has_no_provider_key():
+async def test_b14_request_omits_default_model_and_has_no_provider_key():
     seen = {}
 
     async def handler(request):
@@ -108,7 +108,8 @@ async def test_b14_request_is_fixed_explicit_default_pro_route_and_has_no_provid
     ).complete(USER_MESSAGES)
 
     assert seen["url"] == "https://b14.example/api/pilot/v1/chat/completions"
-    assert seen["body"]["model"] == ACTIVE_MODEL
+    assert "model" not in seen["body"]
+    assert seen["body"]["business14"]["product_tier"] == "free"
     assert get_task_mode("auto").system_instruction is None
     assert get_task_mode("auto").max_tokens is None
     system_messages = [item for item in seen["body"]["messages"] if item["role"] == "system"]
@@ -155,7 +156,8 @@ async def test_unauthenticated_plus_text_cannot_upgrade_grade_without_verified_t
     )
     await client.complete([{"role": "user", "content": "/plus test"}])
     assert calls == 1
-    assert seen[-1]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[-1]
+    assert seen[-1]["business14"]["product_tier"] == "free"
     assert seen[-1]["messages"][-1] == {"role": "user", "content": "/plus test"}
 
 @pytest.mark.asyncio
@@ -175,7 +177,8 @@ async def test_dormant_agnes_text_is_ordinary_prompt_before_b14_call():
     )
     await client.complete([{"role": "user", "content": "/agnes 질문"}])
     assert calls == 1
-    assert seen[-1]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[-1]
+    assert seen[-1]["business14"]["product_tier"] == "free"
     assert seen[-1]["messages"][-1] == {"role": "user", "content": "/agnes 질문"}
 
 
@@ -196,7 +199,8 @@ async def test_unknown_slash_text_is_ordinary_prompt_before_b14_call():
     )
     await client.complete([{"role": "user", "content": "/unknown 질문"}])
     assert calls == 1
-    assert seen[-1]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[-1]
+    assert seen[-1]["business14"]["product_tier"] == "free"
     assert seen[-1]["messages"][-1] == {"role": "user", "content": "/unknown 질문"}
 
 
@@ -331,7 +335,8 @@ async def test_api_accepts_unknown_slash_text_as_ordinary_prompt():
         )
     assert response.status_code == 200
     assert calls == 1
-    assert seen[-1]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[-1]
+    assert seen[-1]["business14"]["product_tier"] == "free"
     assert seen[-1]["messages"][-1] == {"role": "user", "content": "/unknown 질문"}
 
 

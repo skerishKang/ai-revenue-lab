@@ -18,6 +18,7 @@ SCRIPT = ROOT / ".github/scripts/b62_ci_impact_scope_3989.py"
 SPEC = importlib.util.spec_from_file_location("b62_ci_impact_scope", SCRIPT)
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
+import b62_chat_pr_paths  # noqa: E402  (on sys.path via the classifier)
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -612,7 +613,6 @@ class B62ScopeTests(unittest.TestCase):
         self.assertFalse(module.chat_source_changed(None))
 
     def test_account_read_authority_dependencies_trigger_the_chat_consumers(self):
-        workflow = (ROOT / ".github/workflows/b62-padiem-chat-ci.yml").read_text(encoding="utf-8")
         for path in (
             "packages/padiem-control-plane/identity_authority_worker.py",
             "packages/padiem-control-plane/canonical_connector_account_rpc.py",
@@ -623,7 +623,7 @@ class B62ScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(module.chat_source_changed([file(path)]))
                 self.assertEqual(module.impact_scope([file(path)]), module.FULL)
-                self.assertEqual(workflow.count(f'      - "{path}"'), 1)
+                self.assertEqual(b62_chat_pr_paths.CHAT_PR_PATHS.count(path), 1)
         # Any other control-plane source is imported by Chat too; only its
         # tests and docs carry no Chat runtime surface.
         self.assertTrue(module.chat_source_changed([
@@ -722,7 +722,8 @@ class B62ScopeTests(unittest.TestCase):
             ([file("apps/padiem-chat/worker.py")], "chat_only", "true"),
             ([file("packages/padiem-control-plane/identity_authority_worker.py")], "full", "true"),
             ([file("tools/identity_rpc_journal_summary.py")], "full", "true"),
-            ([file("tools/unrelated.py")], "full", "false"),
+            # Chat merge gate: a PR outside every Chat path is unrelated.
+            ([file("tools/unrelated.py")], "unrelated", "false"),
             ([file("apps/padiem-chat/app/auth_routes.py"),
               file("apps/padiem-chat/static/app.js")], "chat_only", "true"),
             ([file("apps/padiem-chat/static/app.js")], "static_only", "false"),

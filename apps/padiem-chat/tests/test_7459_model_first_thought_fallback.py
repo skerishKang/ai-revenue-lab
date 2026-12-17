@@ -1,4 +1,8 @@
-"""#7459 6-(1): 생각이 이미 스트리밍된 뒤 모델 단계에서 실패·빈 응답으로 끝나면 생각을 접고 다음 후보 모델로 1회 폴백한다."""
+"""#7459 6-(1): B14 owns the declared tier roster, so Chat never retries a second model.
+
+A thought fragment may still precede a B14 failure or empty answer; the turn
+then ends with the bounded error (or ``model_first_empty``) from the single
+B14 dispatch instead of substituting another model from a Chat-side list."""
 from __future__ import annotations
 
 import asyncio
@@ -162,7 +166,7 @@ def _setup_tier_and_auth(monkeypatch, *, fallback_id=FALLBACK_MODEL):
     )
 
 
-def test_7459_ndjson_retries_next_candidate_once_when_stream_fails_after_thought(monkeypatch):
+def test_7459_ndjson_no_chat_retry_when_stream_fails_after_thought(monkeypatch):
     _setup_tier_and_auth(monkeypatch)
     guarded_models = []
 
@@ -179,8 +183,7 @@ def test_7459_ndjson_retries_next_candidate_once_when_stream_fails_after_thought
                 ChatRuntimeError(502, "provider_server_error", "상류 오류"),
             ],
             [
-                ChatStreamEvent(delta_thought="2차 후보가 확인했습니다."),
-                ChatStreamEvent(delta_content="정상 답변입니다."),
+                ChatStreamEvent(delta_content="절대 호출되면 안 됨"),
                 ChatStreamEvent(done=True),
             ],
         ]
@@ -193,31 +196,14 @@ def test_7459_ndjson_retries_next_candidate_once_when_stream_fails_after_thought
     res = _run_request(req)
     frames = [json.loads(raw) for raw in res.body.splitlines() if raw.strip()]
 
-    # #stage-card (PR1): the fallback boundary is a retry stage, and the
-    # server issues answer_started before the first delta.
-    assert [f["type"] for f in frames] == [
-        "meta",
-        "thought",
-        "thought_reset",
-        "progress",
-        "thought",
-        "progress",
-        "delta",
-        "progress",
-        "done",
-    ]
-    assert frames[3]["kind"] == "retry_started"
-    assert frames[5]["kind"] == "answer_started"
-    assert frames[7]["kind"] == "retry_completed"
+    assert [f["type"] for f in frames] == ["meta", "thought", "error"]
+    assert frames[2]["code"] == "provider_server_error"
     assert frames[1]["text"] == "1차 후보가 생각 중입니다."
-    assert frames[4]["text"] == "2차 후보가 확인했습니다."
-    assert frames[6]["text"] == "정상 답변입니다."
-    assert [c["route_model"] for c in b14.calls] == [PRIMARY_MODEL, FALLBACK_MODEL]
-    assert guarded_models == [PRIMARY_MODEL, FALLBACK_MODEL]
-    assert req.app.state.history_store.saved == [("지금 연결됨?", "정상 답변입니다.")]
+    assert [c["route_model"] for c in b14.calls] == [PRIMARY_MODEL]
+    assert guarded_models == [PRIMARY_MODEL]
 
 
-def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkeypatch):
+def test_7459_ndjson_and_json_no_chat_retry_when_primary_ends_empty_after_thought(monkeypatch):
     _setup_tier_and_auth(monkeypatch)
     monkeypatch.setattr(routes, "create_guard_from_request", lambda *a, **kw: asyncio.sleep(0))
 
@@ -225,7 +211,7 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
     b14_stream = _SequentialB14(
         [
             [ChatStreamEvent(delta_thought="생각만 하고 종료"), ChatStreamEvent(done=True)],
-            [ChatStreamEvent(delta_content="폴백 답변"), ChatStreamEvent(done=True)],
+            [ChatStreamEvent(delta_content="절대 호출되면 안 됨"), ChatStreamEvent(done=True)],
         ]
     )
     stream_res = _run_request(
@@ -236,10 +222,9 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
         )
     )
     frames = [json.loads(raw) for raw in stream_res.body.splitlines() if raw.strip()]
-    assert [f["type"] for f in frames] == ["meta", "thought", "thought_reset", "progress", "progress", "delta", "progress", "done"]
-    assert frames[3]["kind"] == "retry_started"
-    assert frames[5]["text"] == "폴백 답변"
-    assert frames[6]["kind"] == "retry_completed"
+    assert [f["type"] for f in frames] == ["meta", "thought", "error"]
+    assert frames[2]["code"] == "model_first_empty"
+    assert len(b14_stream.calls) == 1
 
     # JSON: 생각만 내보내고 실패한 경우
     b14_json = _SequentialB14(
@@ -248,7 +233,7 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
                 ChatStreamEvent(delta_thought="생각 중"),
                 ChatRuntimeError(502, "upstream_execution_failed", "실패"),
             ],
-            [ChatStreamEvent(delta_content="JSON 폴백 답변"), ChatStreamEvent(done=True)],
+            [ChatStreamEvent(delta_content="절대 호출되면 안 됨"), ChatStreamEvent(done=True)],
         ]
     )
     json_res = _run_request(
@@ -258,8 +243,9 @@ def test_7459_ndjson_and_json_retry_when_primary_ends_empty_after_thought(monkey
             b14=b14_json,
         )
     )
-    assert json_res.status_code == 200
-    assert json.loads(json_res.body)["answer"] == "JSON 폴백 답변"
+    assert json_res.status_code == 502
+    assert json.loads(json_res.body)["error"]["code"] == "upstream_execution_failed"
+    assert len(b14_json.calls) == 1
 
 
 def test_9632_fallback_widens_to_static_grade_default_when_central_pair_is_gone(monkeypatch):

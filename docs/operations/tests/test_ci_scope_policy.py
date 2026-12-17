@@ -87,7 +87,9 @@ B62_CHAT_EXPECTED_PATHS = (
     ".github/scripts/b14_model_registration_ci_plan.py",
     # #3989 scoped Chat CI source/guard changes always trigger FULL lane.
     ".github/scripts/b62_ci_impact_scope_3989.py",
+    ".github/scripts/b62_chat_pr_paths.py",
     ".github/tests/test_b62_ci_impact_scope_3989.py",
+    ".github/tests/test_b62_ci_unrelated_pr_scope.py",
     ".github/scripts/b62_run_tests_only_modules.py",
     ".github/tests/test_b62_run_tests_only_modules.py",
     # #5341 shared Core import-scope proof and its contract test.
@@ -110,6 +112,7 @@ B62_CHAT_EXPECTED_JOBS = {
     "registry-ci-plan",
     "b62-registry-contract",
     "b62-test",
+    "chat-merge-gate",  # merge gate: fails if any Chat PR test job failed or was cancelled
     "b62-full-suite",
     "b62-worker-suite",
     "b62-static-ui",
@@ -128,9 +131,31 @@ B62_CHAT_EXPECTED_JOBS = {
 }
 
 
+def _chat_pr_paths_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "b62_chat_pr_paths", REPO / ".github" / "scripts" / "b62_chat_pr_paths.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _b62_chat_ci_document() -> dict:
+    """Workflow YAML plus the classifier's Chat PR path list.
+
+    Chat merge gate: the pull_request trigger carries no path filter, so the
+    gate reports on every ready PR. The former filter lives in
+    .github/scripts/b62_chat_pr_paths.py and decides the classifier's
+    unrelated scope. It is attached here under ``chat_pr_paths`` so every
+    path-scope assertion below keeps checking the exact same list.
+    """
     document = yaml.safe_load(B62_CHAT_CI.read_text(encoding="utf-8"))
     assert isinstance(document, dict)
+    review = _b62_chat_ci_events(document)["pull_request"]
+    assert isinstance(review, dict) and "chat_pr_paths" not in review
+    review["chat_pr_paths"] = list(_chat_pr_paths_module().CHAT_PR_PATHS)
     return document
 
 
@@ -160,12 +185,14 @@ def _assert_b62_chat_ci_scope(document: dict) -> None:
     assert isinstance(push, dict) and isinstance(review, dict)
     assert set(push) == {"branches"}, "main push must have no path/type filter"
     assert push["branches"] == ["main"], "only main may trigger push CI"
-    assert set(review) == {"paths", "types"}, "preserve review trigger semantics"
+    # Chat merge gate: no YAML path filter (the gate must always report); the
+    # exact list moved to the classifier and is attached as chat_pr_paths.
+    assert set(review) == {"chat_pr_paths", "types"}, "preserve review trigger semantics"
     # CTO 2026-12-06: draft PRs skip the heavy lanes; ready_for_review starts
     # the first run for the same head commit, so the action list is pinned too.
     assert review["types"] == ["opened", "synchronize", "reopened", "ready_for_review"]
     for name, block in (("pull_request", review),):
-        paths = block["paths"]
+        paths = block["chat_pr_paths"]
         assert isinstance(paths, list)
         assert len(paths) == len(B62_CHAT_EXPECTED_PATHS) == len(set(paths)), name
         assert tuple(paths) == B62_CHAT_EXPECTED_PATHS, (
@@ -322,6 +349,11 @@ def _b62_chat_ci_path_triggers(path: str, event: str, branch: str = "main") -> b
             return False
         if "paths" not in events["push"]:
             return True
+    if event == "pull_request":
+        # The classifier's own matcher must agree with GitHub's glob rule.
+        triggered = any(_b62_chat_segment_glob(p, path) for p in events[event]["chat_pr_paths"])
+        assert _chat_pr_paths_module().matches_chat_pr_path(path) == triggered, path
+        return triggered
     return any(_b62_chat_segment_glob(p, path) for p in events[event]["paths"])
 
 
@@ -334,7 +366,7 @@ def test_b62_chat_ci_main_is_unfiltered_and_pr_keeps_exact_dependency_paths() ->
 @pytest.mark.parametrize("index", range(len(B62_CHAT_EXPECTED_PATHS)))
 def test_b62_chat_ci_deleted_dependency_path_is_rejected(event: str, index: int) -> None:
     document = deepcopy(_b62_chat_ci_document())
-    del _b62_chat_ci_events(document)[event]["paths"][index]
+    del _b62_chat_ci_events(document)[event]["chat_pr_paths"][index]
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
 
@@ -343,7 +375,7 @@ def test_b62_chat_ci_deleted_dependency_path_is_rejected(event: str, index: int)
 @pytest.mark.parametrize("index", range(len(B62_CHAT_EXPECTED_PATHS)))
 def test_b62_chat_ci_modified_dependency_path_is_rejected(event: str, index: int) -> None:
     document = deepcopy(_b62_chat_ci_document())
-    paths = _b62_chat_ci_events(document)[event]["paths"]
+    paths = _b62_chat_ci_events(document)[event]["chat_pr_paths"]
     paths[index] = paths[index] + ".drift"
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
@@ -354,9 +386,9 @@ def test_b62_chat_ci_reintroduced_push_filter_with_matching_pr_drift_is_rejected
     """Matching filters cannot restore the superseded main/PR parity rule."""
     document = deepcopy(_b62_chat_ci_document())
     events = _b62_chat_ci_events(document)
-    events["push"]["paths"] = list(events["pull_request"]["paths"])
-    for event in ("push", "pull_request"):
-        events[event]["paths"][index] = "docs/incorrect-ci-scope/**"
+    events["push"]["paths"] = list(events["pull_request"]["chat_pr_paths"])
+    events["push"]["paths"][index] = "docs/incorrect-ci-scope/**"
+    events["pull_request"]["chat_pr_paths"][index] = "docs/incorrect-ci-scope/**"
     with pytest.raises(AssertionError):
         _assert_b62_chat_ci_scope(document)
 
@@ -494,45 +526,38 @@ def test_workflow_and_script_changes_run_the_ci_contract_tests() -> None:
     assert "docs/operations/tests/test_ci_scope_policy.py" in runs
 
 
-# PR-only runner migration: pin the complete expression, not an isolated substring.
-# Keep every non-PR event on its existing hosted image; external PRs use 24.04.
+# The self-hosted runner pool (padiem-com2-ci) is retired. These light PR jobs
+# used to route a same-repository PR to it and fall back to a hosted image for
+# every other event; they now name the hosted image for every event, and no
+# event may point them back at a self-hosted label.
 @pytest.mark.parametrize(
-    "workflow,job_id,original_image",
+    "workflow,job_id,hosted_image",
     [
-        ("b62-padiem-chat-ci.yml", "registry-ci-plan", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-static-ui", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-registry-contract", "ubuntu-latest"),
-        ("b62-padiem-chat-ci.yml", "b62-test", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "registry-ci-plan", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "alpha-model-registry-contract", "ubuntu-latest"),
-        ("validate-b14-alpha.yml", "alpha", "ubuntu-latest"),
-        ("b62-static-audits.yml", "static-origin-audit", "ubuntu-latest"),
+        ("b62-padiem-chat-ci.yml", "registry-ci-plan", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-static-ui", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-registry-contract", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-ui-contract-tests", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-tests-only-tests", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "b62-test", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "grade-live-smoke", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "registry-ci-plan", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "alpha-model-registry-contract", "ubuntu-24.04"),
+        ("validate-b14-alpha.yml", "alpha", "ubuntu-24.04"),
+        ("b62-static-audits.yml", "static-origin-audit", "ubuntu-24.04"),
         ("b62-static-audits.yml", "browser-persistence-audit", "ubuntu-24.04"),
-        # 2차 실행기 이전: 이 두 잡은 비밀값·배포 권한이 없고 고정 포트도 없다.
-        # 같은 저장소 PR만 COM2/CGI 실행기에서 돌리고 나머지는 원래 호스티드 이미지를 유지한다.
-        ("b62-static-audits.yml", "dom-sink-audit", "ubuntu-latest"),
-        ("padiem-chat-contract-tests.yml", "chat-contract-tests", "ubuntu-latest"),
-        ("operations-policy-guard.yml", "pr-contract", "ubuntu-latest"),
-        ("ci-contract-tests.yml", "ci-contract-tests", "ubuntu-latest"),
+        ("b62-static-audits.yml", "dom-sink-audit", "ubuntu-24.04"),
+        ("padiem-chat-contract-tests.yml", "chat-contract-tests", "ubuntu-24.04"),
+        ("operations-policy-guard.yml", "pr-contract", "ubuntu-24.04"),
+        ("operations-policy-guard.yml", "policy-consistency", "ubuntu-latest"),
+        ("ci-contract-tests.yml", "ci-contract-tests", "ubuntu-24.04"),
     ],
 )
-def test_light_pr_jobs_route_only_same_repository_to_self_hosted(
-    workflow: str, job_id: str, original_image: str,
+def test_light_pr_jobs_run_on_the_github_hosted_image(
+    workflow: str, job_id: str, hosted_image: str,
 ) -> None:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     job = document["jobs"][job_id]
-    expected_fallback = (
-        "'ubuntu-24.04'" if original_image == "ubuntu-24.04"
-        else "(github.event_name == 'pull_request' && 'ubuntu-24.04' || '"
-        + original_image + "')"
-    )
-    expected = (
-        "${{ github.event_name == 'pull_request' && "
-        "github.event.pull_request.head.repo.full_name == github.repository && "
-        "fromJSON('[\"self-hosted\",\"padiem-com2-ci\"]') || "
-        + expected_fallback + " }}"
-    )
-    assert job["runs-on"] == expected, (workflow, job_id)
+    assert job["runs-on"] == hosted_image, (workflow, job_id)
 
 
 @pytest.mark.parametrize("workflow,job_id,image", [

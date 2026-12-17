@@ -161,8 +161,9 @@
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
     <aside class="sidebar" id="sidebar" data-locale-aria-label="main-menu" aria-label="주요 메뉴">
-      <!-- #9612: 위쪽 묶음은 스크롤 통로이고, 고정 칸(머리·하단)은 스크롤 밖이다. -->
-      <div class="sidebar-upper">
+      <!-- 위 고정부(머리): 스크롤 밖에 두어 목록을 굴려도 새 채팅이 제자리에 남는다.
+           가운데(.sidebar-upper)가 유일한 스크롤 통로다. -->
+      <div class="sidebar-head">
       <div class="brand-row">
         <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" data-locale-title="close-menu" aria-label="메뉴 닫기" title="메뉴 닫기">×</button>
         <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
@@ -180,6 +181,8 @@
           <button class="side-item" id="clawNavButton" type="button"><span class="side-icon" aria-hidden="true">◆</span><span data-locale-key="nav-claw">Claw</span></button>
         </nav>
       </div>
+      </div>
+      <div class="sidebar-upper">
       <!-- #7365 대표 결정(2026-11-10): the sidebar groups into 대화 / 도구·일정 /
            내 자료 / 아래 계정. Tools order: Util · Calendar · Automation ·
            Library. The meeting entry lives in the Util tab's meeting tool
@@ -208,21 +211,26 @@
       <section class="recent-section" id="historySection" aria-labelledby="historyTitle" hidden>
         <div class="section-heading-row">
           <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="true" aria-label="최근 대화 접기" title="최근 대화 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
+          <button class="side-item" id="historyTrashToggleButton" type="button" data-locale-key="conversation-trash-toggle" aria-pressed="false" aria-label="휴지통 보기">휴지통 보기</button>
         </div>
         <div id="historyList"></div>
         <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
       </section>
-      </div>
+      <!-- 아래 고정부(계정·약관)는 스크롤 밖에 두고, 그 위 도구 묶음은 이 스크롤 통로 끝에 둔다.
+           짧은 화면에서는 스크롤을 내리면 닿고, 높은 화면에서는 tail 이 자동 여백으로 아래에 붙는다. -->
       <div class="sidebar-trailing-space" aria-hidden="true"></div>
+      <div class="sidebar-tail">
       <div class="sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>
-      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
       <div class="sidebar-bottom-tools">
         <button class="side-item" id="newsButton" type="button" aria-haspopup="dialog" aria-controls="newsDialog" aria-expanded="false" hidden><span class="side-icon" aria-hidden="true">✦</span><span data-locale-key="news-entry">새 소식</span><span class="news-dot" id="newsDot" aria-hidden="true" hidden></span><span class="visually-hidden" id="newsDotText" role="status" aria-live="polite" hidden></span></button>
         <button class="side-item" id="feedbackButton" type="button" aria-haspopup="dialog" aria-controls="feedbackDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">✎</span><span data-locale-key="feedback-entry">의견 보내기</span></button>
         <a class="side-item" id="helpNavLink" href="./help.html"><span class="side-icon" aria-hidden="true">?</span><span data-locale-key="nav-help">사용 안내</span></a>
         <hr class="sidebar-bottom-divider" aria-hidden="true">
       </div>
+      </div>
+      </div>
+      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
         <!-- #7780: 설정·앱 연결·Padiem Home·로그아웃은 프로필 메뉴(위로 열림) 안으로 모았다. -->
         <div class="sidebar-account account-controls" data-account-state="pending">
           <span class="account-avatar" id="accountAvatar" aria-hidden="true" hidden></span>
@@ -801,6 +809,7 @@
           <button type="button" class="calendar-range-button" id="calendarNextRange" data-locale-aria-label="calendar-next-aria" aria-label="다음 기간">→</button>
         </div>
         <div class="calendar-panel" id="calendarPanel" role="tabpanel" aria-labelledby="calendarMonthTab">
+          <p class="calendar-record-status" id="calendarTrashNotice" role="status" aria-live="polite" hidden></p>
           <p class="calendar-loading" id="calendarLoading" role="status" aria-live="polite" data-locale-key="calendar-loading" hidden>불러오는 중…</p>
           <div class="calendar-error" id="calendarErrorBox" role="alert" hidden>
             <p class="calendar-error-copy" id="calendarError" data-locale-key="calendar-error">캘린더를 불러오지 못했습니다.</p>
@@ -1015,6 +1024,7 @@
           <button class="library-tab tool-tab" id="libraryFilesTab" type="button" role="tab" aria-selected="true" aria-controls="libraryFilesPanel"></button>
           <button class="library-tab tool-tab" id="libraryImagesTab" type="button" role="tab" aria-selected="false" aria-controls="libraryImagesPanel"></button>
           <button class="library-tab tool-tab" id="librarySkillsTab" type="button" role="tab" aria-selected="false" aria-controls="librarySkillsPanel">내 스킬</button>
+          <button class="library-tab tool-tab" id="libraryOutputsTab" type="button" role="tab" aria-selected="false" aria-controls="libraryOutputsPanel">저장한 답변</button>
         </div>
         <p class="library-note" id="libraryNote" role="status" aria-live="polite" hidden></p>
         <div class="library-panel" id="libraryFilesPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryFilesTab">
@@ -1026,8 +1036,16 @@
         <div class="library-panel" id="librarySkillsPanel" role="tabpanel" tabindex="-1" aria-labelledby="librarySkillsTab" hidden>
           <section class="account-skill-library" aria-labelledby="accountSkillLibraryHeading">
             <h3 id="accountSkillLibraryHeading" data-skill-locale="skill-library-heading">내 스킬</h3>
+            <button type="button" id="accountSkillTrashToggle" class="account-skill-library-action" data-skill-locale="skill-library-trash-toggle" aria-pressed="false">휴지통 보기</button>
             <p id="accountSkillLibraryStatus" class="account-skill-status" role="status" aria-live="polite"></p>
             <div id="accountSkillList" class="account-skill-library-list" role="list"></div>
+          </section>
+        </div>
+        <div class="library-panel" id="libraryOutputsPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryOutputsTab" hidden>
+          <section class="library-list" id="librarySavedSection" aria-labelledby="librarySavedTitle" hidden>
+            <h3 class="library-item-title" id="librarySavedTitle">저장한 답변</h3>
+            <div class="library-file-list" id="librarySavedList" role="list"></div>
+            <p class="history-empty" id="librarySavedEmpty" hidden>저장한 답변이 없습니다.</p>
           </section>
         </div>
         <!-- #9658: 최근 작업 기록 (was the Claw start-screen disclosure) -->
@@ -1331,7 +1349,7 @@
        </div>
        <section class="meeting-records" aria-labelledby="meetingRecordsTitle">
         <h3 id="meetingRecordsTitle" data-locale-key="meeting-records-title">회의 기록</h3>
-        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button></div>
+        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button><button type="button" id="meetingTrashToggle" aria-pressed="false">휴지통 보기</button></div>
         <div class="meeting-records-list" id="meetingRecordsList"></div>
         <p class="meeting-records-empty" id="meetingRecordsEmpty" hidden data-locale-key="meeting-records-empty">저장된 회의 기록이 없습니다.</p>
         <p class="meeting-records-status" id="meetingRecordsStatus" role="status" aria-live="polite"></p>
@@ -1539,6 +1557,7 @@
        routing, no network; the surface CSS is mobile-header-collapse.css. -->
   <script src="./mobile-header-collapse.js"></script>
   <script src="./meeting-drive-upload.js"></script>
+  <script src="./meeting-trash.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
   <script src="./chat-wide-view.js"></script>

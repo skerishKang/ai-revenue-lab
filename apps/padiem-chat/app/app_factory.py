@@ -343,10 +343,12 @@ from .byok_routes import (
 from .connector_ticket_routes import google_connector_ticket
 from .meeting_drive_upload_routes import MEETING_DRIVE_SESSION_PATH, meeting_drive_upload_session
 from .claw_meeting_routes import (
-    MEETING_ACTION_PATH, MEETING_ACTIONS_PATH, MEETING_ARTIFACT_PATH, MEETING_END_PATH,
-    MEETING_PATH, MEETINGS_PATH,
-    claw_meeting_action, claw_meeting_action_create, claw_meeting_artifact,
-    claw_meeting_detail, claw_meeting_end, claw_meetings,
+    MEETING_ACTION_PATH, MEETING_ACTION_RESTORE_PATH, MEETING_ACTIONS_PATH,
+    MEETING_ARTIFACT_PATH, MEETING_END_PATH, MEETING_PATH, MEETING_PERMANENT_PATH,
+    MEETING_RESTORE_PATH, MEETINGS_PATH,
+    claw_meeting_action, claw_meeting_action_create, claw_meeting_action_restore,
+    claw_meeting_artifact, claw_meeting_detail, claw_meeting_end, claw_meeting_permanent_delete,
+    claw_meeting_restore, claw_meetings,
 )
 from .b66_drive_routes import (
     b66_drive_connect,

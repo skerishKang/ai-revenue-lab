@@ -41,6 +41,7 @@ itself travels as MeshCentral's own UTF-8 JSON, which the server encodes.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -52,6 +53,7 @@ from typing import Any, Callable
 
 from .contracts import ContractError
 from .local_agent_meshcentral_staged_command import refusal_body, run_staged  # noqa: F401 (re-exported for the executor)
+from . import local_agent_meshcentral_private_stage as private_stage
 from .local_agent_mesh_silent_window import (
     SILENT_TIMEOUT_BODY,
     SILENT_TIMEOUT_REASON,
@@ -60,6 +62,9 @@ from .local_agent_mesh_silent_window import (
 from . import local_agent_mesh_command_phases as phases
 from .local_agent_mesh_silent_release import reap_deferred, relay_phase, silent_fields, stop_or_defer
 from .local_agent_mesh_console_progress import console_progress_tap
+from .local_agent_meshcentral_browser_send_gate import (
+    BrowserCancelUnconfirmed, BrowserSendCancelled, BrowserSendGate,
+)
 from .local_agent_mesh_user_heartbeat import (
     HELPER_HEARTBEAT, runcommand_heartbeat_bootstrap, staged_file_invocation,
 )
@@ -102,6 +107,9 @@ from .local_agent_meshcentral_private_reader import (
     _MESHCTRL_LOGINKEY_BOOTSTRAP,
     _MESHCTRL_STDIN_BOOTSTRAP,
     _MESHCTRL_STDIN_LINE_BOOTSTRAP,
+)
+from .local_agent_meshcentral_terminal_handoff import (
+    HANDOFF_CAPTURE_LIMIT, _TerminalHandoff, _terminal_payload,
 )
 
 #: #4139: a command is ordinary text. Korean, quotes, tabs and several lines are
@@ -169,6 +177,42 @@ class MeshCentralCommandOutcome:
     #: How many times such a process was actually ended. A detection without a
     #: clearing is reported as it happened, never as a recovery.
     line_cleared: int = 0
+
+
+def _cancelled_outcome(phase: Callable[[str], None]) -> MeshCentralCommandOutcome:
+    phase(phases.CANCEL)
+    return MeshCentralCommandOutcome(termination="cancelled", exit_code=None, output=b"")
+
+
+class _CancelQueryUnconfirmed(Exception):
+    """#105: the stop query gave no confirmed answer; never read as permission to send."""
+
+
+def _cancel_unconfirmed_refusal() -> MeshCentralCommandRefused:
+    """The refusal of a browser send whose cancel query was not answered (#105)."""
+    refused = MeshCentralCommandRefused("the browser cancel check was not confirmed")
+    refused.stage_code = "cancel_query_unconfirmed"
+    return refused
+
+
+def _confirmed_cancel(probe: Callable[[], bool] | None) -> bool:
+    """#105: True = stopped, False = the server confirmed 'not cancelled'.
+
+    Anything else - no probe, a raise, a timeout, a value that is not a bool -
+    raises ``_CancelQueryUnconfirmed``. The browser command leaves the host only
+    on the confirmed False; an unreadable answer is never read as that.
+    """
+    if probe is None:
+        raise _CancelQueryUnconfirmed()
+    try:
+        answer = probe()
+    except Exception as exc:
+        raise _CancelQueryUnconfirmed() from exc
+    if answer is True:
+        return True
+    if answer is False:
+        return False
+    raise _CancelQueryUnconfirmed()
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,16 +349,6 @@ _MARKER_PREFIX_LENGTH = len(PC_CANCEL_PID_FILE_PREFIX)
 #: terminal's echo of the script itself can never read back as an answer.
 SWEEP_SENTINEL = "__PADIEM_SWEEP__"
 _BASE64_BODY = re.compile(rb"[A-Za-z0-9+/=]+")
-#: What one terminal session may accumulate on this host. The answer line is a
-#: few hundred bytes; the limit only bounds a chatty terminal, and a session that
-#: runs past it reports its verdict as unobserved instead of growing without end.
-HANDOFF_CAPTURE_LIMIT = 262_144
-#: How many bytes the terminal device holds for a client that has not attached its
-#: reader yet. This side writes the whole session input before ``meshctrl`` reaches
-#: the point where it installs one (`meshctrl.js:2892`, only after the tunnel says
-#: connected), and Linux fixes that queue at N_TTY_BUF_SIZE = 4096
-#: (`drivers/tty/n_tty.c`) - past it the tail is dropped without a word, which would
-#: deliver half a script to a customer PC. A script that cannot fit is refused here.
 #: #7564: who may author a dispatch marker. A marker in the agent's temp folder
 #: names a process tree SYSTEM will end, so a file a different local account
 #: dropped there must never be read as one. Owners are compared as SIDs, so a
@@ -863,10 +897,15 @@ def _wrap(command: str, dispatch_id: str | None = None, host_tag: str | None = N
 #: SYSTEM lane uses, so ``parse_transcript`` reads a file-delivered reply unchanged.
 #: Delivery never depends on console-input parsing again.
 CONSOLE_CHUNK_CHARS = 1000
-#: The dispatch's own staged script, beside its ``.pid`` marker, in the agent
-#: account's temp folder. Named by the same dispatch id, so the marker's process
-#: tree (which the stop kills with ``taskkill /T``) contains this ``-File`` child.
+BROWSER_CONSOLE_INPUT_LIMIT_BYTES = 8191  # tier-limit-keep: 3 Windows console input ceiling (#7199)
+#: The dispatch's own staged script, in a fresh private scope under the executing
+#: account's LocalApplicationData. Named by the same dispatch id, so the marker's
+#: process tree (which the stop kills with ``taskkill /T``) contains this ``-File`` child.
 PC_DISPATCH_PS1_SUFFIX = ".ps1"
+#: Closed error frame of the dispatch-file lane. The envelope and exit sentinel
+#: still travel exactly as a normal reply, so every caller parses one shape.
+FILE_DISPATCH_ERROR = '{"ok":false,"error_code":"dispatch_file_unavailable"}'
+FILE_DISPATCH_CLEANUP_ERROR = '{"ok":false,"error_code":"dispatch_file_cleanup_failed"}'
 
 
 def _file_dispatch_console_script(
@@ -878,11 +917,16 @@ def _file_dispatch_console_script(
     pid_token: str | None = None,
     *, browser_job_required: bool = False,
 ) -> str:
-    """The console lines that stage ``inner`` to a temp file and run it with ``-File``.
+    """The console lines that stage ``inner`` in a private file and run it with ``-File``.
 
-    Keep each statement on one line and each staging chunk below the PowerShell
-    input limit so the agent's appended exit runs. Join reply markers at runtime
-    so an echoed input line cannot be parsed as the reply.
+    The script lives under the executing account's LocalApplicationData in a
+    fresh protected-DACL scope, is created exclusively, is read back and
+    compared with the Python-side size and SHA-256, and stays open read-only
+    (FileShare.Read) while the child runs.  Any failure returns the closed
+    error frame before the child starts.  Keep every statement on one line and
+    each staging chunk below the PowerShell input limit so the agent's appended
+    exit runs; join reply markers at runtime so echoed input cannot be parsed
+    as the reply.
     """
     checked = _checked_dispatch_id(dispatch_id)
     tag = ""
@@ -891,60 +935,87 @@ def _file_dispatch_console_script(
         if not tag.startswith(checked + ":"):
             raise MeshCentralCommandRefused("the envelope tag names another dispatch")
         tag += ":"
-    b64 = base64.b64encode(inner.encode("utf-8")).decode("ascii")
+    raw = inner.encode("utf-8")
+    payload = bytes((0xEF, 0xBB, 0xBF)) + raw
+    expected_size = len(payload)
+    expected_sha256 = hashlib.sha256(payload).hexdigest()
+    b64 = base64.b64encode(raw).decode("ascii")
     size = chunk_size if isinstance(chunk_size, int) and chunk_size > 0 else CONSOLE_CHUNK_CHARS
     chunks = [b64[i:i + size] for i in range(0, len(b64), size)] or [""]
     marker = _pid_file_literal(checked)
+    scope = private_stage.private_scope(
+        checked, directory_prefix="padiem-dispatch-", seal_prefix="owner-",
+    )
     ps1 = (
-        "[IO.Path]::GetTempPath()+'" + PC_CANCEL_PID_FILE_PREFIX + checked
+        "$d+'" + "\\" + PC_CANCEL_PID_FILE_PREFIX + checked
         + PC_DISPATCH_PS1_SUFFIX + "'"
+    )
+    invoke = staged_file_invocation(pid_token)
+    if browser_job_required:
+        invoke = browser_job_gate_ps(invoke, "$__o")
+    marker_lines = (
+        "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii;$__ppMade=$true;"
+    )
+    if host_tag:
+        marker_lines += (
+            "Add-Content -LiteralPath $__pp -Value '"
+            + _checked_host_tag(host_tag) + "' -Encoding ascii;"
+        )
+    marker_lines += (
+        "$__padiem_dt=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").CreationDate;"
+        "if ($__padiem_dt) { Add-Content -LiteralPath $__pp"
+        " -Value $__padiem_dt.ToFileTime() -Encoding ascii };"
+    )
+    core = (
+        "try{"
+        + dispatch_job_create_ps(checked)
+        + marker_lines
+        + scope
+        + "$__d=$d;if($null -ne (pstAttr $d)){throw};"
+        + "$acl=[Security.AccessControl.DirectorySecurity]::new();"
+        + private_stage.PRIVATE_SDDL
+        + "$null=[IO.Directory]::CreateDirectory($d,$acl);pstAcl $d 16 $true;"
+        + "if([IO.Directory]::GetFileSystemEntries($d).Length){throw};$__made=$true;"
+        + "$__fp=" + ps1 + ";"
+        + "$__raw=[Convert]::FromBase64String($__s);"
+        + "$p=$__fp;"
+        + private_stage.PRIVATE_CREATE
+        + "try{$__bom=[byte[]](239,187,191);$f.Write($__bom,0,3);$f.Write($__raw,0,$__raw.Length);$f.Flush($true)}finally{$f.Dispose()};"
+        + "pstAcl $__fp 0 $true;"
+        + "$__fh=[IO.FileStream]::new($__fp,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read,4096,[IO.FileOptions]::None);"
+        + "$__ms=[IO.MemoryStream]::new();try{$__fh.CopyTo($__ms);$__seen=$__ms.ToArray()}finally{$__ms.Dispose()};"
+        + "$__fh.Position=0;"
+        + "$__h=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($__seen)).Replace('-','')).ToLower();"
+        + "if($__seen.Length -ne " + str(expected_size) + " -or $__h -ne '" + expected_sha256 + "'){throw};"
+        + "$__o='';$__oldEa=$ErrorActionPreference;$ErrorActionPreference='Continue';"
+        + "try{" + invoke + "}finally{$ErrorActionPreference=$__oldEa};$__ec=$LASTEXITCODE"
+        + "}catch{$__failed=$true;$__o='" + FILE_DISPATCH_ERROR + "';$__ec=1}"
+        + "finally{try{"
+        + "if($null -ne $__fh){$__fh.Dispose();$__fh=$null};"
+        + "if($__made){"
+        + "if($null -ne $__fp -and (Test-Path -LiteralPath $__fp)){Remove-Item -LiteralPath $__fp -Force};"
+        + "if($null -ne $__d -and (Test-Path -LiteralPath $__d)){[IO.Directory]::Delete($__d,$true)}"
+        + "};"
+        + "if($__ppMade -and (Test-Path -LiteralPath $__pp)){Remove-Item -LiteralPath $__pp -Force}"
+        + "}catch{$__cf=$true}}"
+        + "if($__cf -and -not $__failed){$__o='" + FILE_DISPATCH_CLEANUP_ERROR + "';$__ec=1}"
     )
     lines = [
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
         "$ProgressPreference='SilentlyContinue'",
         "$ConfirmPreference='None'",
+        "$ErrorActionPreference='Stop'",
         (pid_handshake_statement(pid_token) if pid_token is not None else "$null"),
-        # #7646: the staged console joins its own kill-on-close job before it starts
-        # the ``-File`` child, so the child and everything it starts are members by
-        # inheritance. A stop then ends the tree by job name, which needs neither the
-        # wrapper nor the parent chain to still exist.
-        dispatch_job_create_ps(checked),
+        # The marker is written exactly as the wrapped lane writes it inside the
+        # guarded block below: process id, host tag, then start time (#7564).
         "$__pp=" + marker,
-        # The marker is written exactly as the wrapped lane writes it: the process id
-        # first (all the stop ever reads), this executor host's tag second (what lets
-        # the reaper tell its own leftover from the failover partner's), and the
-        # process's own start time third (#7564) - so a sweep or a stop can tell a
-        # live dispatch from a stale pid the OS handed to somebody else. The process
-        # is this console PowerShell, and the -File child runs inside its tree, so
-        # the stop's ``taskkill /T`` ends the child with it.
-        "Set-Content -LiteralPath $__pp -Value $PID -Encoding ascii",
+        "$__fp=$null;$__fh=$null;$__d=$null;$__made=$false;$__ppMade=$false;$__o='';$__ec=1;$__failed=$false;$__cf=$false",
     ]
-    if host_tag:
-        lines.append(
-            "Add-Content -LiteralPath $__pp -Value '"
-            + _checked_host_tag(host_tag) + "' -Encoding ascii"
-        )
-    lines.append(
-        "$__padiem_dt=(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").CreationDate"
-    )
-    lines.append(
-        "if ($__padiem_dt) { Add-Content -LiteralPath $__pp"
-        " -Value $__padiem_dt.ToFileTime() -Encoding ascii }"
-    )
-    lines.append("$__fp=" + ps1)
     lines.append("$__s=''")
     for chunk in chunks:
         lines.append("$__s+='" + chunk + "'")
-    invoke = staged_file_invocation(pid_token)
     lines.extend([
-        "$__enc=New-Object System.Text.UTF8Encoding($true)",
-        "[IO.File]::WriteAllText($__fp,[Text.Encoding]::UTF8.GetString("
-        "[Convert]::FromBase64String($__s)),$__enc)",
-        "$__o=''",
-        browser_job_gate_ps(invoke, "$__o") if browser_job_required else invoke,
-        "$__ec=$LASTEXITCODE",
-        "Remove-Item -LiteralPath $__fp -Force -ErrorAction SilentlyContinue",
-        "Remove-Item -LiteralPath $__pp -Force -ErrorAction SilentlyContinue",
+        core,
         # #7646: the staged child is over, so the limit goes before this console exits.
         # A command that ran to completion leaves what it opened running; a stop ends
         # this process first, with the limit still on, and the tree goes with it.
@@ -956,7 +1027,6 @@ def _file_dispatch_console_script(
         "[Console]::Out.Flush()",
     ])
     return console_script_terminator("\n".join(lines))
-
 
 
 def _read_some(process: Any, timeout_seconds: float) -> bytes:
@@ -989,129 +1059,6 @@ def _read_some(process: Any, timeout_seconds: float) -> bytes:
     finally:
         selector.close()
 
-
-
-def _still_the_terminal(fd: int) -> None:
-    """Make the terminal device answer only for the PC, not for itself.
-
-    Two termios defaults faked an answer on this lane. ECHO sends every byte written
-    to the master straight back to it, so the bytes this side queued - credential line
-    and script line - came home as a reply that looked like the PC had spoken (the
-    2026-10-29 measurement: a 71-byte mirror, one more byte typed returning two more
-    observed). And ICRNL rewrites the carriage return the PC's console needs to submit
-    a typed line into a line feed, so the far end received a line that never executed.
-    Both are cleared before anything is written. Clearing ECHO also keeps the
-    credential out of the bytes this side can ever report.
-    """
-    import termios
-
-    attrs = termios.tcgetattr(fd)
-    attrs[0] &= ~termios.ICRNL
-    attrs[3] &= ~termios.ECHO
-    termios.tcsetattr(fd, termios.TCSANOW, attrs)
-
-
-def _terminal_payload(password: str | None, script: str) -> bytes:
-    """The credential line, then the script line, submitted the way a console takes it.
-
-    The queue this side writes into is line-oriented: the line feed is what delivers
-    the bytes to the client. The console at the far end submits on a carriage return,
-    and once the client is in raw mode nothing translates either one - so both, in
-    that order, are written down. With key-file login no password line is written.
-    """
-    prefix = "" if not password else password + "\n"
-    return (prefix + script + "\r\n").encode("utf-8")
-
-
-class _TerminalHandoff:
-    """The pty ``meshctrl shell`` insists on, with its input already queued.
-
-    The client reads the credential from standard input and then pipes that same
-    stream into the PC's terminal, so the password is one line and the command is
-    the bytes after it, and closing the handle ends the session. ``setRawMode`` is
-    not a function on a pipe, which is why a terminal device is needed at all.
-
-    The device is quieted before anything is written (see ``_still_the_terminal``),
-    and the client's own output is read from this same handle - it is the only place
-    the PC's answer can appear.
-    """
-
-    def __init__(self, write_bytes: bytes) -> None:
-        import pty
-
-        self._master, self.slave = pty.openpty()
-        if len(write_bytes) >= TERMINAL_PREQUEUE_LIMIT_BYTES:
-            # The queue would drop the tail of it. Refuse instead of sending half a
-            # script to a customer machine and calling the answer the PC never had
-            # a chance to give a verdict about.
-            os.close(self._master)
-            os.close(self.slave)
-            raise MeshCentralCommandRefused(
-                "the terminal queue cannot carry this script"
-            )
-        self.received = bytearray()
-        _still_the_terminal(self.slave)
-        os.write(self._master, write_bytes)
-
-    def _pump(
-        self,
-        seconds: float,
-        done: Callable[[bytes], bool] | None = None,
-    ) -> None:
-        import select
-
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if select.select([self._master], [], [], 0.2)[0]:
-                try:
-                    chunk = os.read(self._master, 65536)
-                except OSError:
-                    break
-                if chunk == b"":
-                    break
-                if len(self.received) < HANDOFF_CAPTURE_LIMIT:
-                    self.received.extend(chunk)
-                if done is not None and done(bytes(self.received)):
-                    break
-        self.close()
-
-    def wait_closed(self, seconds: float) -> None:
-        self._pump(seconds)
-
-    def read(self, timeout: float) -> bytes:
-        """One bounded read from the terminal; empty when nothing arrived."""
-        import select
-
-        try:
-            if not select.select([self._master], [], [], timeout)[0]:
-                return b""
-            return os.read(self._master, 65536)
-        except OSError:
-            return b""
-
-    def wait_for(self, done: Callable[[bytes], bool], seconds: float) -> bytes:
-        """Read the session until the answer is complete, or until the bound ends."""
-        self._pump(seconds, done)
-        return bytes(self.received)
-
-    def close(self) -> None:
-        for handle in (self._master, self.slave):
-            try:
-                os.close(handle)
-            except OSError:
-                pass
-
-    def release_slave(self) -> None:
-        """Drop this process's copy of the device once the client holds it.
-
-        The client owns the terminal from that moment on. Keeping a second handle
-        open here would mean the master never sees the client's exit as the end of
-        the stream, and every session would wait out its whole bound.
-        """
-        try:
-            os.close(self.slave)
-        except OSError:
-            pass
 
 
 class MeshCentralCliCommandPort:
@@ -1253,6 +1200,7 @@ class MeshCentralCliCommandPort:
         stage_oversize: bool = False,
         console_progress: bool = False,
         browser_job_required: bool = False,
+        browser_stage_round: bool = False,
     ) -> MeshCentralCommandOutcome:
         phase = relay_phase(phase_observer)  # never alters execution; fields reach observers taking them
 
@@ -1297,12 +1245,9 @@ class MeshCentralCliCommandPort:
             else "dsp_" + secrets.token_hex(16)
         )
         pid_token = secrets.token_hex(8) if checked_dispatch is not None else None
-        if deliver_as_file:
-            # #7199: a long multi-line client is staged to a temp file and run with
-            # ``-File`` so the agent's console never parses the client body as stdin.
-            # The marker lives inside the staging script, so this lane always needs a
-            # dispatch id (which the user-mode caller always has) and never routes to
-            # the terminal-session lane, whose own wrapping would reopen the block.
+        # #105: browser bodies must not use the legacy executable temp file.
+        file_delivery = deliver_as_file and not browser_job_required
+        if file_delivery:
             if checked_dispatch is None:
                 raise MeshCentralCommandRefused(
                     "file delivery requires a dispatch id for its marker"
@@ -1311,7 +1256,6 @@ class MeshCentralCliCommandPort:
                 body, checked_dispatch, self._host_tag,
                 chunk_size=(console_chunk_chars or CONSOLE_CHUNK_CHARS),
                 envelope_tag=envelope_tag, pid_token=pid_token,
-                browser_job_required=browser_job_required,
             )
         else:
             wrapped = _wrap(
@@ -1320,18 +1264,19 @@ class MeshCentralCliCommandPort:
                 browser_job_required=browser_job_required,
             )
         wrapped = console_script_terminator(wrapped)
-        # The NUL the C execve boundary appends is counted, so a refusal here
-        # is the kernel's own limit, not a product rule. The aggregate argv and
-        # environment ceiling depends on this host's stack rlimit and is not
-        # guessed at; it is far above the row a dispatch can ever carry.
-        if len(wrapped.encode("utf-8")) + 1 > _MAX_ARGV_ELEMENT_BYTES:
+        # Count execve's NUL; browser console input also needs a single short line (#7199).
+        nbytes = len(wrapped.encode("utf-8"))
+        browser_oversize = (browser_job_required or browser_stage_round) and (
+            nbytes >= BROWSER_CONSOLE_INPUT_LIMIT_BYTES or "\n" in wrapped or "\r" in wrapped)
+        if nbytes + 1 > _MAX_ARGV_ELEMENT_BYTES or browser_oversize:
             if stage_oversize:  # #9395: the physical limit; the command goes over in pieces
                 return run_staged(self, body, locals())
             raise MeshCentralCommandRefused(
-                "the wrapped command exceeds the OS single-argument limit"
+                "the wrapped command exceeds the console input limit" if browser_oversize
+                else "the wrapped command exceeds the OS single-argument limit"
             )
         bootstrap = self._runcommand_bootstrap()
-        if deliver_as_file:
+        if file_delivery:
             bootstrap = runcommand_heartbeat_bootstrap(node_ref.strip(), pid_token) + bootstrap
         argv = [
             "node", "-e", bootstrap,
@@ -1359,8 +1304,15 @@ class MeshCentralCliCommandPort:
         argv.append("--reply")
         password, login_input = self._login_input()
         if self._popen_factory is None:
-            # Buffered fallback for callers that only inject a command runner.
+            # Injected buffered runner only. Production always composes Popen;
+            # it never falls back here if the browser send gate cannot open.
             phase(phases.SPAWN)
+            if browser_job_required:
+                try:
+                    if _confirmed_cancel(cancel_probe):
+                        return _cancelled_outcome(phase)
+                except _CancelQueryUnconfirmed:
+                    raise _cancel_unconfirmed_refusal() from None
             try:
                 completed = self._run(
                     argv, input=login_input, timeout=timeout_seconds,
@@ -1385,7 +1337,9 @@ class MeshCentralCliCommandPort:
             outcome = self._from_transcript(raw, envelope_tag)
             phase(phases.REPLY)
             return outcome
-        if checked_dispatch is not None and not deliver_as_file and _session_lane_enabled(session_lane):
+        # Final browser actions always use the guarded queue (inline or staged).
+        if (not browser_job_required and checked_dispatch is not None
+                and not file_delivery and _session_lane_enabled(session_lane)):
             # #82 standard 2: the command gets its own terminal session, so another
             # dispatch on this PC is never waiting behind it. No line sweep here - the
             # session is not the queue the sweep exists to unblock.
@@ -1393,7 +1347,6 @@ class MeshCentralCliCommandPort:
             session_outcome = self._run_command_on_a_session(
                 node_ref=node_ref.strip(), command=body, dispatch_id=checked_dispatch,
                 envelope_tag=envelope_tag, pid_token=pid_token, password=password,
-                browser_job_required=browser_job_required,
                 phase=phase, cancelled=cancelled, timeout_seconds=timeout_seconds,
             )
             if session_outcome is not None:
@@ -1408,6 +1361,8 @@ class MeshCentralCliCommandPort:
             keep_dispatch_ids=_keep_id_literals(checked_dispatch, keep_dispatch_ids),
             line_guard=line_guard,
             line_probe=line_probe,
+            cancel_before_send=browser_job_required,
+            wire_cancel_probe=cancel_probe,
             reap_idle_on_timeout=reap_idle_on_timeout,
             silent_wait_seconds=dispatch_silent_wait_seconds(
                 dispatch_expires_at, base_seconds=_silent_wait_seconds(),
@@ -1421,7 +1376,6 @@ class MeshCentralCliCommandPort:
         phase: Callable[[str], None],
         cancelled: Callable[[], bool] | None,
         timeout_seconds: int | None,
-        browser_job_required: bool = False,
     ) -> MeshCentralCommandOutcome | None:
         """One dispatch on its own terminal session; ``None`` when none opened.
 
@@ -1457,7 +1411,6 @@ class MeshCentralCliCommandPort:
         wrapped = _wrap(
             command, dispatch_id, self._host_tag, split_markers=True,
             envelope_tag=envelope_tag, pid_token=pid_token,
-            browser_job_required=browser_job_required,
         )
         try:
             handoff = self._pty_factory(
@@ -1501,10 +1454,7 @@ class MeshCentralCliCommandPort:
                     self._stop_on_pc(
                         node_ref, dispatch_id, phase, recorded_pid=recorded_pid,
                     )
-                    phase(phases.CANCEL)
-                    return MeshCentralCommandOutcome(
-                        termination="cancelled", exit_code=None, output=b"",
-                    )
+                    return _cancelled_outcome(phase)
         finally:
             try:
                 if child.poll() is None:
@@ -1539,6 +1489,8 @@ class MeshCentralCliCommandPort:
         pid_token: str | None = None,
         line_guard: Callable[[], bool] | None = None,
         line_probe: bool | None = None,
+        cancel_before_send: bool = False,
+        wire_cancel_probe: Callable[[], bool] | None = None,
         silent_wait_seconds: float | None = None,
         reap_idle_on_timeout: bool = True,
     ) -> MeshCentralCommandOutcome:
@@ -1575,12 +1527,19 @@ class MeshCentralCliCommandPort:
                 envelope_tag=envelope_tag,
                 keep_dispatch_ids=keep_dispatch_ids, line_watch=line_watch,
                 pid_token=pid_token, line_guard=line_guard,
+                cancel_before_send=cancel_before_send, wire_cancel_probe=wire_cancel_probe,
                 silent_wait_seconds=silent_wait_seconds,
             )
             if report is None:
                 break
             sweeps.append(report)
             if attempts >= 2:
+                break
+            if cancel_before_send:
+                # #105: the browser command was sent and no answer came back. A
+                # second send cannot know whether the first one ran, so it is
+                # never sent again: the no_reply outcome stands and the run
+                # stays 'result unconfirmed' for the owner.
                 break
             phase(phases.LINE_RETRY)
         # #7180: recover orphaned consoles after ordinary timeouts. A short
@@ -1667,6 +1626,8 @@ class MeshCentralCliCommandPort:
         pid_token: str | None = None,
         line_watch: bool = False,
         line_guard: Callable[[], bool] | None = None,
+        cancel_before_send: bool = False,
+        wire_cancel_probe: Callable[[], bool] | None = None,
         silent_wait_seconds: float | None = None,
     ) -> tuple[MeshCentralCommandOutcome, MeshCentralLineSweep | None]:
         """Read the child's transcript in chunks and return it whole.
@@ -1689,8 +1650,12 @@ class MeshCentralCliCommandPort:
         import subprocess
         import time
 
+        # The preflight sweep and retry transition may both run after staging's last check.
+        if cancel_before_send and cancelled is not None and cancelled():
+            return _cancelled_outcome(phase), None
+        gate = BrowserSendGate(argv, password, wire_cancel_probe) if cancel_before_send else None
         process = self._popen_factory(
-            argv,
+            gate.argv if gate is not None else argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1705,7 +1670,9 @@ class MeshCentralCliCommandPort:
         #: Total silence so far: any byte from the client restarts this clock.
         last_byte_at = time.monotonic()
         try:
-            if process.stdin is not None:
+            if gate is not None:
+                gate.start(process.stdin)
+            elif process.stdin is not None:
                 if password is not None:
                     process.stdin.write((password + "\n").encode("utf-8"))
                     process.stdin.flush()
@@ -1728,6 +1695,11 @@ class MeshCentralCliCommandPort:
                         termination="timed_out", exit_code=None, output=b"",
                     ), None
                 chunk = _read_some(process, max(0.05, min(1.0, remaining)))
+                if chunk and gate is not None and not gate.released:
+                    last_byte_at = time.monotonic()
+                    chunk = gate.on_output(chunk, deadline, time.monotonic)
+                    if not chunk:
+                        continue
                 if not chunk:
                     if process.poll() is not None:
                         break
@@ -1742,14 +1714,12 @@ class MeshCentralCliCommandPort:
                         # client left the customer's process running behind a
                         # serial console queue, which is what held every later
                         # operation on that PC after a stop (measured 2026-10-28).
-                        self._stop_on_pc(
-                            node_ref, dispatch_id, phase, recorded_pid=recorded_pid,
-                        )
+                        if gate is None or gate.released:
+                            self._stop_on_pc(
+                                node_ref, dispatch_id, phase, recorded_pid=recorded_pid,
+                            )
                         process.kill()
-                        phase(phases.CANCEL)
-                        return MeshCentralCommandOutcome(
-                            termination="cancelled", exit_code=None, output=b"",
-                        ), None
+                        return _cancelled_outcome(phase), None
                     # #7177: a client that never said anything is not work — work
                     # talks (the helper's stage-2 lane heartbeats every five
                     # seconds). End the client here, on this host, and let the
@@ -1827,12 +1797,30 @@ class MeshCentralCliCommandPort:
                     if heartbeat_seen:
                         phase(phases.HELPER_HEARTBEAT)
                 stall_at = last_byte_at + LINE_STALL_WAIT_SECONDS
+        except BrowserSendCancelled:
+            return _cancelled_outcome(phase), None
+        except BrowserCancelUnconfirmed:
+            # The held frame was never released: the cancel query gave no answer.
+            try:
+                process.kill()
+            except Exception:
+                pass
+            raise _cancel_unconfirmed_refusal() from None
         except Exception:
             try:
                 process.kill()
             except Exception:
                 pass
+            if gate is not None and gate.released:
+                # Once writing the permit started, never claim no execution.
+                phase(phases.REPLY)
+                return MeshCentralCommandOutcome(termination="no_reply", exit_code=None, output=b""), None
             raise MeshCentralCommandRefused("the official meshcentral client failed") from None
+        finally:
+            if gate is not None:
+                gate.close()
+        if gate is not None and not gate.released:
+            raise MeshCentralCommandRefused("the official client browser send gate was not reached")
         raw = b"".join(chunks).replace(HELPER_HEARTBEAT, b"")
         if pid_token is not None:
             raw = strip_pid_handshake(raw, pid_token)

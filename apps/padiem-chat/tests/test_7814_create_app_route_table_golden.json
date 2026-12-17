@@ -817,28 +817,28 @@
   ],
   "endpoint": "email_confirmation_rpc"
  },
-  {
-   "type": "Route",
-   "path": "/internal/email-confirmation/persona-key-status",
-   "methods": [
-    "DELETE",
-    "GET",
-    "HEAD",
-    "OPTIONS",
-    "PATCH",
-    "POST",
-    "PUT"
-   ],
-   "endpoint": "persona_key_status_rpc"
-  },
-  {
-   "type": "Route",
-   "path": "/internal/account-delete",
-   "methods": [
-    "POST"
-   ],
-   "endpoint": "chat_account_delete_rpc"
-  },
+ {
+  "type": "Route",
+  "path": "/internal/email-confirmation/persona-key-status",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "PATCH",
+   "POST",
+   "PUT"
+  ],
+  "endpoint": "persona_key_status_rpc"
+ },
+ {
+  "type": "Route",
+  "path": "/internal/account-delete",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "chat_account_delete_rpc"
+ },
  {
   "type": "Route",
   "path": "/api/auth/password/change",
@@ -926,6 +926,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_meeting_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/meetings/{meeting_ref}/end",
   "methods": [
    "POST"
@@ -956,6 +972,14 @@
    "PATCH"
   ],
   "endpoint": "claw_meeting_action"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meeting-actions/{action_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_action_restore"
  },
  {
   "type": "Route",
@@ -1458,6 +1482,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/outputs/{output_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "output_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/outputs/{output_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "output_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/conversations",
   "methods": [
    "GET",
@@ -1491,6 +1531,22 @@
    "PATCH"
   ],
   "endpoint": "api_conversation_update"
+ },
+ {
+  "type": "Route",
+  "path": "/api/conversations/{conversation_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "api_conversation_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/conversations/{conversation_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "api_conversation_permanent_delete"
  },
  {
   "type": "Route",
@@ -1762,6 +1818,18 @@
  },
  {
   "type": "Route",
+  "path": "/api/mcp/{alias:path}",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "POST"
+  ],
+  "endpoint": "mcp_gateway_alias_endpoint"
+ },
+ {
+  "type": "Route",
   "path": "/.well-known/oauth-protected-resource",
   "methods": [
    "GET",
@@ -1773,6 +1841,16 @@
  {
   "type": "Route",
   "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "methods": [
+   "GET",
+   "HEAD",
+   "OPTIONS"
+  ],
+  "endpoint": "endpoint"
+ },
+ {
+  "type": "Route",
+  "path": "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
   "methods": [
    "GET",
    "HEAD",
@@ -2753,6 +2831,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "skill_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/automation/rules",
   "methods": [
    "GET",
@@ -3023,6 +3117,38 @@
    "POST"
   ],
   "endpoint": "calendar_work_log_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_appointment_permanent_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_work_log_permanent_delete"
  },
  {
   "type": "Route",

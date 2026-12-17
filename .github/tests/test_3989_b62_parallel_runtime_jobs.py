@@ -60,7 +60,7 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('test "$PLAN_RESULT" = success', self.aggregate)
 
     def test_parallel_jobs_preserve_pr_plan_with_nightly_host_override(self):
-        condition = "if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' }}"
+        condition = "if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope != 'static_only' && needs.registry-ci-plan.outputs.scope != 'b14_tests_only' && needs.registry-ci-plan.outputs.scope != 'ui_mixed' && needs.registry-ci-plan.outputs.scope != 'core_focused_only' && needs.registry-ci-plan.outputs.scope != 'b14_attempt_only' && needs.registry-ci-plan.outputs.scope != 'css_token_only' && needs.registry-ci-plan.outputs.scope != 'unrelated' }}"
         for block in [self.host, self.worker]:
             self.assertIn("needs: registry-ci-plan", block)
             self.assertIn("runs-on: ubuntu-latest", block)
@@ -212,14 +212,12 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('if [ "$STATIC_CHANGED" = true ]; then', self.aggregate)
 
     def test_tests_only_runner_gate_and_cross_workflow_paths(self):
+        # The self-hosted runner pool is retired: every event and attempt runs on
+        # the hosted image, and no guard may route this job to a self-hosted label.
         focused = job("b62-tests-only-tests", self.source)
-        for guard in ("github.event_name == 'pull_request'",
-                      "github.event.pull_request.head.repo.full_name == github.repository",
-                      "github.run_attempt == 1", "outputs.scope == 'tests_only'",
-                      "outputs.chat_source_changed == 'false'",
-                      "outputs.tests_only_runner == 'self-hosted'",
-                      'fromJSON(\'["self-hosted","padiem-com2-ci"]\')', "'ubuntu-24.04'"):
-            self.assertIn(guard, focused)
+        self.assertIn("runs-on: ubuntu-24.04", focused)
+        for retired in ("padiem-com2-ci", "fromJSON", "run_attempt", "tests_only_runner"):
+            self.assertNotIn(retired, focused)
         for marker in ("actions/setup-python", "actions/setup-node", "setup-uv",
                        "playwright install --only-shell chromium", "actions/cache/restore",
                        "actions/cache/save", "if: always()", "persist-credentials: false"):
@@ -461,10 +459,29 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('test "$MM_RESULT" = success', b14_tests_only_branch)
 
     def test_classifier_tests_and_pr_paths_retained_with_unfiltered_main(self):
+        # Chat merge gate: the PR path list moved from the trigger into the
+        # classifier, so the workflow runs on every PR and the gate reports.
+        paths = (WORKFLOW.parents[1] / "scripts" / "b62_chat_pr_paths.py").read_text(encoding="utf-8")
         self.assertIn("test_3989_b62_parallel_runtime_jobs.py -q", self.plan)
-        self.assertEqual(self.source.count('      - ".github/tests/test_3989_b62_parallel_runtime_jobs.py"'), 1)
+        self.assertEqual(paths.count('    ".github/tests/test_3989_b62_parallel_runtime_jobs.py",'), 1)
         self.assertIn("b62_ci_impact_scope_3989.py", self.plan)
-        self.assertEqual(self.source.count('      - ".github/workflows/b62-padiem-chat-ci.yml"'), 1)
+        self.assertEqual(paths.count('    ".github/workflows/b62-padiem-chat-ci.yml",'), 1)
+        self.assertNotIn("    paths:", _trigger_block(self.source, "pull_request"))
+
+    def test_unrelated_pr_requires_every_chat_lane_skipped(self):
+        # A PR the classifier proved unrelated passes the aggregate only when
+        # the plan and the date goldens succeeded and every other lane skipped.
+        self.assertIn('if [ "$SCOPE" = unrelated ]; then', self.aggregate)
+        branch = self.aggregate.split('if [ "$SCOPE" = unrelated ]; then')[1].split("          fi\n")[0]
+        self.assertLess(self.aggregate.index('test "$DATE_GOLDEN_RESULT" = success'),
+                        self.aggregate.index('if [ "$SCOPE" = unrelated ]; then'))
+        for name in ("CONTRACT", "MIXED", "TESTS", "SOURCE_READ", "CHAT", "PARSER", "ATTEMPT",
+                     "FULL", "WORKER", "MM", "UI", "QUICK"):
+            self.assertIn(f'"${name}_RESULT"', branch)
+        self.assertIn('test "$result" = skipped', branch)
+        self.assertIn("echo 'B62_CI_MODE=UNRELATED'", branch)
+        for name in ("b62-worker-suite", "b14-multimodal-test"):
+            self.assertIn("needs.registry-ci-plan.outputs.scope != 'unrelated'", job(name, self.source))
 
 
 

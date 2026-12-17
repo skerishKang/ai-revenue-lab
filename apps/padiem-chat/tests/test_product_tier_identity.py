@@ -147,7 +147,7 @@ async def test_executable_tier_selectors_survive_browser_validation_then_forward
                 "business14": {
                     "request_id": "b14req_tier_test",
                     "route_mode": "manual",
-                    "selected_model": body["model"],
+                    "selected_model": body.get("model", DEFAULT_B14_MODEL_ID),
                     "selected_provider": "test-provider",
                 },
             },
@@ -169,7 +169,8 @@ async def test_executable_tier_selectors_survive_browser_validation_then_forward
             headers=_BROWSER_ORIGIN,
         )
         assert response.status_code == 200
-        assert seen[-1]["model"] == LOW_B14_MODEL_ID
+        assert "model" not in seen[-1]
+        assert seen[-1]["business14"]["product_tier"] == "plus"
         assert seen[-1]["messages"][-1] == {"role": "user", "content": "테스트 질문"}
         system_messages = [
             item for item in seen[-1]["messages"] if item["role"] == "system"
@@ -204,7 +205,7 @@ async def test_slash_prefixed_question_is_ordinary_text_and_keeps_free_dispatch(
                 "business14": {
                     "request_id": "b14req_tier_test",
                     "route_mode": "manual",
-                    "selected_model": body["model"],
+                    "selected_model": body.get("model", DEFAULT_B14_MODEL_ID),
                     "selected_provider": "test-provider",
                 },
             },
@@ -222,7 +223,8 @@ async def test_slash_prefixed_question_is_ordinary_text_and_keeps_free_dispatch(
 
     assert response.status_code == 200
     assert calls == 1
-    assert seen[-1]["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in seen[-1]
+    assert seen[-1]["business14"]["product_tier"] == "free"
     assert seen[-1]["messages"][-1] == {"role": "user", "content": content}
 
 

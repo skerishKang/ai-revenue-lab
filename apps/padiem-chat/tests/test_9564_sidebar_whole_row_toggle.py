@@ -177,15 +177,10 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
             folded = page.evaluate(GEO_JS)
             self.assertEqual(folded["expanded"], "false")
             self.assertEqual(folded["footerMarginTop"], "0px")   # 빈 공간 마진 제거
-            # #9612: 접힘 틈은 위쪽 묶음 아래 여유 + 사이드바 간격 2곳 +
-            # 남는 공간(trailing) + 푸터 줄 + 묶음 위 여백 + 도구 모음 여백뿐이다.
-            # margin-top:auto로 생기던 빈 공간은 없다.
-            rest = (folded["upperSlack"] + 2 * folded["sidebarGap"] + folded["trailingH"]
-                    + folded["footerH"] + folded["bottomPadTop"]
-                    + folded["toolsPadTop"] + folded["toolsBorderTop"]
-                    + (folded["sidebarGap"] if folded["footerH"] > 0 else 0))
-            self.assertLessEqual(folded["gapFolded"], rest + 2, folded)
-            self.assertGreaterEqual(folded["gapFolded"], rest - 2, folded)
+            # 한 줄기 스크롤: 도구 모음은 통로 끝(.sidebar-tail)에 붙어 접힌 최근 대화
+            # 바로 아래에 온다. 빈 공간(trailing/남는 높이)은 끼지 않는다.
+            self.assertLessEqual(folded["gapFolded"], 32, folded)
+            self.assertGreaterEqual(folded["gapFolded"], 0, folded)
             page.locator("#historyToggleButton").click()
             page.wait_for_timeout(600)
             opened = page.evaluate(GEO_JS)
@@ -218,7 +213,8 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
             self.assertTrue(scroll["morePresent"], scroll)
             self.assertTrue(scroll["listInsideSection"], scroll)
             self.assertTrue(scroll["sectionAboveTools"], scroll)
-            self.assertEqual(scroll["sectionOverflow"], "hidden")
+            # 한 줄기 스크롤: 최근 대화 칸은 스스로 자르지 않고 .sidebar-upper 통로 안에서 흐른다.
+            self.assertEqual(scroll["sectionOverflow"], "visible")
         finally:
             ctx.close()
 
@@ -318,14 +314,10 @@ class SidebarWholeRowToggle9564(unittest.TestCase):
                     label = f"{theme} {width}"
                     self.assertEqual(m["expanded"], "false", (label, m))
                     self.assertEqual(m["footerMarginTop"], "0px", (label, m))
-                    # #9612: 틈 = 묶음 아래 여유 + 간격 2곳 + trailing + 푸터 +
-                    # 묶음 위 여백 + 도구 여백뿐이다. 접힘 빈 공간은 없다.
-                    rest = (m["upperSlack"] + 2 * m["sidebarGap"] + m["trailingH"]
-                            + m["footerH"] + m["bottomPadTop"]
-                            + m["toolsPadTop"] + m["toolsBorderTop"]
-                            + (m["sidebarGap"] if m["footerH"] > 0 else 0))
-                    self.assertLessEqual(m["gapFolded"], rest + 2, (label, m))
-                    self.assertGreaterEqual(m["gapFolded"], rest - 2, (label, m))
+                    # 한 줄기 스크롤: 도구 모음은 통로 끝(.sidebar-tail)에 붙어 접힌
+                    # 최근 대화 바로 아래에 온다. 빈 공간(trailing/남는 높이)은 없다.
+                    self.assertLessEqual(m["gapFolded"], 32, (label, m))
+                    self.assertGreaterEqual(m["gapFolded"], 0, (label, m))
                     self.assertGreaterEqual(m["btnBox"]["h"], 44, (label, m))
                 finally:
                     ctx.close()
