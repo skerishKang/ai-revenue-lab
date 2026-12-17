@@ -8,8 +8,10 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -28,10 +30,20 @@ requires_powershell = pytest.mark.skipif(POWERSHELL is None, reason="requires Wi
 
 def _ps(script: str, *, envelope=None):
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    reply = subprocess.run(
-        [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
-    )
+    if len(encoded) < 24000:
+        argv = [POWERSHELL, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+        staged = None
+    else:
+        staged = Path(tempfile.mkdtemp()) / "stage.ps1"
+        staged.write_text(script, encoding="utf-8-sig")
+        argv = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(staged)]
+    try:
+        reply = subprocess.run(
+            argv, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
+        )
+    finally:
+        if staged is not None:
+            shutil.rmtree(staged.parent, ignore_errors=True)
     return parse_transcript(reply.stdout, envelope)
 
 

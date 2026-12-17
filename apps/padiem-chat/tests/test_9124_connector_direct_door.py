@@ -82,11 +82,11 @@ def door_client(app, host=CONNECTOR_HOST):
                              base_url="http://127.0.0.1:%d" % DOOR_PORT, headers={"Host": host})
 
 
-async def _tools_list(client, token=None):
+async def _tools_list(client, token=None, *, path="/api/mcp"):
     headers = dict(MCP_HEADERS)
     if token is not None:
         headers["Authorization"] = "Bearer " + token
-    return await client.post("/api/mcp", headers=headers,
+    return await client.post(path, headers=headers,
                              json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
 
 
@@ -162,14 +162,18 @@ async def test_the_door_answers_only_the_paths_named_for_its_host():
         assert (await door.get(PRM + "/api/mcp")).status_code == 200
         assert (await door.get(ASM)).status_code == 200
         assert (await _tools_list(door)).status_code == 401
-        for path in ("/", "/health", "/api/chat", "/api/mcp/", "/api/mcp/extra", "/oauth/authorize",
-                     "/oauth/authorize/info", "/api/account/mcp/tokens", "/api/conversations",
-                     "/api/pc/pairings"):
+        # One alias word after the MCP path is the same endpoint and its document.
+        assert (await _tools_list(door, None, path="/api/mcp/alpha-1")).status_code == 401
+        assert (await door.get(PRM + "/api/mcp/alpha-1")).status_code == 200
+        for path in ("/", "/health", "/api/chat", "/api/mcp/", "/api/mcp/extra/word",
+                     "/api/mcp/Upper", "/api/mcp/has_underscore", "/api/mcp/" + "a" * 33,
+                     "/oauth/authorize", "/oauth/authorize/info", "/api/account/mcp/tokens",
+                     "/api/conversations", "/api/pc/pairings"):
             refused = await door.get(path)
             assert (refused.status_code, refused.text) == (404, "Not Found"), path
         assert (await door.post("/oauth/authorize", json={})).status_code == 404
         # The same port under any other name is closed, the right path included.
-        for path in ("/api/mcp", PRM, "/oauth/token"):
+        for path in ("/api/mcp", PRM, "/oauth/token", "/api/mcp/alpha-1"):
             assert (await other_host.get(path)).status_code == 404, path
 
 

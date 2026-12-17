@@ -1818,6 +1818,18 @@
  },
  {
   "type": "Route",
+  "path": "/api/mcp/{alias:path}",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "POST"
+  ],
+  "endpoint": "mcp_gateway_alias_endpoint"
+ },
+ {
+  "type": "Route",
   "path": "/.well-known/oauth-protected-resource",
   "methods": [
    "GET",
@@ -1829,6 +1841,16 @@
  {
   "type": "Route",
   "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "methods": [
+   "GET",
+   "HEAD",
+   "OPTIONS"
+  ],
+  "endpoint": "endpoint"
+ },
+ {
+  "type": "Route",
+  "path": "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
   "methods": [
    "GET",
    "HEAD",
@@ -2806,6 +2828,22 @@
    "PATCH"
   ],
   "endpoint": "skill_detail"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "skill_permanent_delete"
  },
  {
   "type": "Route",
