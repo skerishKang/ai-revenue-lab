@@ -204,7 +204,7 @@ async def _claw_general_intake(request: Request) -> tuple[JSONResponse | Respons
             data.get("attachments"), file_resolver=file_resolver(request)
         )
     except AttachmentValidationError as exc:
-        return _error(422, "invalid_attachment", str(exc)), None
+        return _error(422, getattr(exc, "code", "invalid_attachment"), str(exc)), None
     if image_attachments:
         return _error(
             422, "claw_image_attachment_unsupported",
