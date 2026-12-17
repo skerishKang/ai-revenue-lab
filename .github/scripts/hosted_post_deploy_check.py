@@ -2,25 +2,20 @@
 """Post-deploy check of the public Chat origin, run from a GitHub-hosted runner.
 
 The operational canaries run on a self-hosted runner. While that host is off,
-this check covers what the public https origin can prove on its own, plus the
-signed-in steps of one QA account when the repository secrets name one.
+this check covers what the public https origin can prove on its own, without
+signing in. The signed-in answer check stays with the deploy script's required
+AI check and the daily persona use.
 
 Rules kept here (pinned by .github/tests/test_hosted_post_deploy_check.py):
 
-- Every request on the check's own transport goes through GuardedOpener. The
-  (method, origin, path) must match REQUEST_PLAN, a FORBIDDEN_PATH_PREFIXES
-  path (admin, billing, PC commands, settings and keys) is refused before any
-  byte is sent, requests are paced MIN_INTERVAL_SECONDS apart and capped at
-  MAX_REQUESTS. Sign-in reuses post_deploy_real_chat_smoke.sign_in on the same
-  guarded transport; only its fallback to the shared login form opens its own
-  connection, and that helper calls login paths only.
-- Signed-in requests touch only the QA account's own conversations made by
-  this run: one Chat turn per requested tier, a trash move and its restore,
-  then trash and permanent delete of every conversation the run made.
-- The first FAIL stops the remaining checks. Cleanup of the conversations the
-  run made still runs after a FAIL.
-- Output is fixed text, HTTP statuses, safe error codes, counts and asset
-  stamp prefixes. No response body, cookie, token or credential is printed.
+- Every request goes through GuardedOpener. The (method, origin, path) must
+  match REQUEST_PLAN (GET and OPTIONS only), a FORBIDDEN_PATH_PREFIXES path
+  (admin, billing, PC commands, settings and keys) is refused before any byte
+  is sent, requests are paced MIN_INTERVAL_SECONDS apart and capped at
+  MAX_REQUESTS, and a redirect is never followed.
+- The first FAIL stops the remaining checks.
+- Output is fixed text, HTTP statuses, safe error codes and asset stamp
+  prefixes. No response body, cookie, token or credential is printed.
 """
 from __future__ import annotations
 
@@ -28,45 +23,29 @@ import argparse
 import json
 import os
 import re
-import sys
 import time
 from dataclasses import dataclass
-from http.cookiejar import CookieJar
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import post_deploy_real_chat_smoke as smoke  # noqa: E402  (sibling script import)
-from b62_live_long_context_canary import CanaryError  # noqa: E402
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CHAT_ORIGIN = "https://chat.padiem.net"
 FILES_ORIGIN = "https://files.padiem.net"
-USERNAME_ENV = "QA_POSTDEPLOY_USERNAME"
-PASSWORD_ENV = "QA_POSTDEPLOY_PASSWORD"
-TIERS = ("free", "plus", "pro", "max")
 MCP_ALIAS = "postdeploy"
 MCP_METADATA_PATH = "/.well-known/oauth-protected-resource/api/mcp/" + MCP_ALIAS
 MCP_ALIAS_PATH = "/api/mcp/" + MCP_ALIAS
 MCP_NESTED_PATH = MCP_ALIAS_PATH + "/not-an-alias"
 TUS_PATH = "/api/chat/attachments/tus"
-CHAT_PATH = "/api/chat"
 CONVERSATIONS_PATH = "/api/conversations"
-PROMPT = "배포 뒤 정상 작동 확인입니다. 한 문장으로 답해 주세요."
 USER_AGENT = "PADIEM-hosted-post-deploy-check/1.0"
 MIN_INTERVAL_SECONDS = 1.0
 MAX_REQUESTS = 40
 REQUEST_TIMEOUT_SECONDS = 25
-CHAT_TIMEOUT_SECONDS = smoke.CHAT_TIMEOUT_SECONDS
 BODY_CAP_BYTES = 2_000_000
 
 PASS = "PASS"
 FAIL = "FAIL"
 SKIP = "SKIP"
-
-_CID = r"chat_[0-9a-f]{32}"
 
 #: Every request the guarded transport may send: (method, origin, path regex).
 REQUEST_PLAN = (
@@ -74,18 +53,12 @@ REQUEST_PLAN = (
     ("GET", CHAT_ORIGIN, r"/health"),
     ("GET", CHAT_ORIGIN, r"/privacy"),
     ("GET", CHAT_ORIGIN, r"/api/auth/status"),
-    ("GET", CHAT_ORIGIN, r"/api/conversations"),
+    ("GET", CHAT_ORIGIN, re.escape(CONVERSATIONS_PATH)),
     ("GET", CHAT_ORIGIN, re.escape(MCP_METADATA_PATH)),
     ("GET", CHAT_ORIGIN, re.escape(MCP_ALIAS_PATH)),
     ("GET", CHAT_ORIGIN, re.escape(MCP_NESTED_PATH)),
     ("OPTIONS", CHAT_ORIGIN, re.escape(TUS_PATH)),
     ("GET", FILES_ORIGIN, r"/health"),
-    ("POST", CHAT_ORIGIN, r"/api/auth/password/login"),
-    ("POST", CHAT_ORIGIN, r"/api/chat"),
-    ("GET", CHAT_ORIGIN, r"/api/conversations/" + _CID),
-    ("DELETE", CHAT_ORIGIN, r"/api/conversations/" + _CID),
-    ("POST", CHAT_ORIGIN, r"/api/conversations/" + _CID + r"/restore"),
-    ("DELETE", CHAT_ORIGIN, r"/api/conversations/" + _CID + r"/permanent"),
 )
 
 #: Never requested, whatever the plan says: admin, billing, PC commands,
@@ -156,22 +129,13 @@ class GuardedOpener:
 
     def __init__(self, inner=None, *, clock=time.monotonic, sleep=time.sleep,
                  min_interval=MIN_INTERVAL_SECONDS, max_requests=MAX_REQUESTS):
-        self._inner = inner if inner is not None else build_opener(
-            HTTPCookieProcessor(CookieJar()), _NoRedirect())
+        self._inner = inner if inner is not None else build_opener(_NoRedirect())
         self._clock = clock
         self._sleep = sleep
         self._min_interval = min_interval
         self._max_requests = max_requests
         self._last = None
         self.sent: list[tuple[str, str]] = []
-
-    @property
-    def addheaders(self):
-        return self._inner.addheaders
-
-    @addheaders.setter
-    def addheaders(self, value):
-        self._inner.addheaders = value
 
     def open(self, request, timeout=REQUEST_TIMEOUT_SECONDS):
         method = request.get_method().upper()
@@ -207,19 +171,13 @@ def _lower_headers(headers) -> dict:
     return {str(key).lower(): str(value) for key, value in (headers.items() if headers else [])}
 
 
-def send(opener, method: str, url: str, *, payload=None, timeout=REQUEST_TIMEOUT_SECONDS) -> Reply:
+def send(opener, method: str, url: str, *, timeout=REQUEST_TIMEOUT_SECONDS) -> Reply:
     headers = {
         "Accept": "application/json, text/html;q=0.9, */*;q=0.1",
         "User-Agent": USER_AGENT,
         "Cache-Control": "no-store",
     }
-    if method in {"POST", "PUT", "PATCH", "DELETE"}:
-        headers.update({"Origin": CHAT_ORIGIN, "Referer": CHAT_ORIGIN + "/"})
-    data = None
-    if payload is not None:
-        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    request = Request(url, method=method, data=data, headers=headers)
+    request = Request(url, method=method, headers=headers)
     try:
         with opener.open(request, timeout=timeout) as response:
             return Reply(response.status, _lower_headers(response.headers),
@@ -256,8 +214,6 @@ def local_stamps(html: str) -> set[str]:
     return stamps
 
 
-# --- public checks (no login) -------------------------------------------------
-
 def check_screen_stamp(opener, screen_sha: str):
     reply = send(opener, "GET", CHAT_ORIGIN + "/")
     if reply.status != 200:
@@ -274,8 +230,7 @@ def check_screen_stamp(opener, screen_sha: str):
 
 def check_api_stamp():
     # The public /health body is {"status","app"} only; the deployed SHA of the
-    # API host is visible only inside that host (its deploy record and the
-    # loopback/admin health detail). Nothing public to compare yet.
+    # API host is visible only inside that host. Nothing public to compare yet.
     return SKIP, "공개 응답에 API 버전 도장 없음 — 호스트 안에서만 확인"
 
 
@@ -354,106 +309,6 @@ def check_files_health(opener):
     return (PASS, "http_200") if reply.status == 200 else (FAIL, f"http_{reply.status}")
 
 
-PUBLIC_CHECKS = (
-    ("화면 버전 도장", "screen"),
-    ("API 버전 도장", "api"),
-    ("Chat /health", check_health),
-    ("Chat /privacy", check_privacy),
-    ("로그인 상태(게스트)", check_guest_auth_status),
-    ("대화 목록 로그인 요구", check_guest_conversations),
-    ("MCP 별칭 문서", check_mcp_metadata),
-    ("MCP 별칭 주소 인증 없이", check_mcp_alias_unauthenticated),
-    ("MCP 별칭 아래 다른 경로", check_mcp_nested_path),
-    ("첨부 업로드 OPTIONS", check_tus_options),
-    ("files /health", check_files_health),
-)
-
-
-# --- signed-in checks (QA account's own data only) ---------------------------
-
-class Session:
-    def __init__(self, opener):
-        self.opener = opener
-        self.created: list[str] = []
-        self.titles: dict[str, str] = {}
-
-    def detail(self, cid: str) -> Reply:
-        reply = send(self.opener, "GET", f"{CHAT_ORIGIN}{CONVERSATIONS_PATH}/{cid}")
-        conversation = (reply.json() or {}).get("conversation")
-        if reply.status == 200 and isinstance(conversation, dict) and isinstance(conversation.get("title"), str):
-            self.titles[cid] = conversation["title"]
-        return reply
-
-    def trash(self, cid: str) -> Reply:
-        return send(self.opener, "DELETE", f"{CHAT_ORIGIN}{CONVERSATIONS_PATH}/{cid}")
-
-
-def sign_in(session: Session):
-    # The shared sign-in reads its credential variable names from module
-    # globals; point them at this check's pair for the call only.
-    saved = smoke.QA_USERNAME_ENV, smoke.QA_PASSWORD_ENV
-    smoke.QA_USERNAME_ENV, smoke.QA_PASSWORD_ENV = USERNAME_ENV, PASSWORD_ENV
-    try:
-        smoke.sign_in(session.opener, base_url=CHAT_ORIGIN)
-    finally:
-        smoke.QA_USERNAME_ENV, smoke.QA_PASSWORD_ENV = saved
-    return PASS, "-"
-
-
-def chat_turn(session: Session, tier: str):
-    payload = {"tier": tier, "messages": [{"role": "user", "content": PROMPT}]}
-    reply = send(session.opener, "POST", CHAT_ORIGIN + CHAT_PATH, payload=payload,
-                 timeout=CHAT_TIMEOUT_SECONDS)
-    data = reply.json()
-    cid = smoke.conversation_id(data)
-    if cid and cid not in session.created:
-        session.created.append(cid)
-    verdict, code = smoke.decide(reply.status, data if data is not None else "not_json")
-    code = code if _SAFE_CODE.fullmatch(code) else "no_safe_error_code"
-    if verdict == "PASS":
-        return PASS, "답변 있음"
-    if verdict == "PASS_PROVIDER_LIMIT":
-        return PASS, f"제공자 지연 {code}"
-    return FAIL, f"http_{reply.status} {code}"
-
-
-def trash_round_trip(session: Session):
-    if not session.created:
-        return FAIL, "이번 실행이 만든 대화 없음"
-    cid = session.created[0]
-    reply = session.detail(cid)
-    if reply.status != 200 or cid not in session.titles:
-        return FAIL, f"상세 http_{reply.status}"
-    reply = session.trash(cid)
-    if reply.status != 200 or (reply.json() or {}).get("trashed") is not True:
-        return FAIL, f"휴지통 http_{reply.status} {safe_code(reply.json())}"
-    reply = send(session.opener, "GET", f"{CHAT_ORIGIN}{CONVERSATIONS_PATH}/{cid}")
-    if reply.status != 404:
-        return FAIL, f"휴지통 뒤 상세 http_{reply.status}"
-    reply = send(session.opener, "POST", f"{CHAT_ORIGIN}{CONVERSATIONS_PATH}/{cid}/restore")
-    data = reply.json() or {}
-    restored = data.get("conversation")
-    if (reply.status != 200 or data.get("restored") is not True
-            or not isinstance(restored, dict) or restored.get("id") != cid):
-        return FAIL, f"되돌리기 http_{reply.status} {safe_code(data)}"
-    return PASS, "휴지통 → 되돌리기"
-
-
-def purge(session: Session, cid: str) -> bool:
-    if cid not in session.titles:
-        session.detail(cid)
-    if cid not in session.titles:
-        return False
-    reply = session.trash(cid)
-    if reply.status not in (200, 404):
-        return False
-    reply = send(session.opener, "DELETE", f"{CHAT_ORIGIN}{CONVERSATIONS_PATH}/{cid}/permanent",
-                 payload={"title": session.titles[cid]})
-    return reply.status == 200 and (reply.json() or {}).get("purged") is True
-
-
-# --- runner -------------------------------------------------------------------
-
 @dataclass
 class Row:
     name: str
@@ -481,51 +336,25 @@ class Report:
             result, reason = FAIL, str(exc)
         except CheckFailure as exc:
             result, reason = FAIL, exc.code
-        except CanaryError as exc:
-            code = exc.public_code
-            result, reason = FAIL, code if _SAFE_CODE.fullmatch(code) else "no_safe_error_code"
         self.add(name, result, reason)
 
 
-def run_checks(opener, *, sha: str, screen_sha: str, tiers, environ) -> Report:
+def run_checks(opener, *, sha: str, screen_sha: str) -> Report:
     report = Report()
-    for name, check in PUBLIC_CHECKS:
-        if check == "screen":
-            report.run(name, lambda: check_screen_stamp(opener, screen_sha))
-        elif check == "api":
-            report.run(name, check_api_stamp)
-        else:
-            report.run(name, lambda check=check: check(opener))
-
-    account_steps = ["시험 계정 로그인", *(f"Chat 한 턴 ({tier})" for tier in tiers),
-                     "대화 휴지통 넣기·되돌리기", "정리 (휴지통 → 완전 삭제)"]
-    if not environ.get(USERNAME_ENV) or not environ.get(PASSWORD_ENV):
-        for name in account_steps:
-            report.add(name, SKIP, "secret 없음")
-        return report
-
-    session = Session(opener)
-    report.run("시험 계정 로그인", lambda: sign_in(session))
-    for tier in tiers:
-        report.run(f"Chat 한 턴 ({tier})", lambda tier=tier: chat_turn(session, tier))
-    report.run("대화 휴지통 넣기·되돌리기", lambda: trash_round_trip(session))
-
-    # Cleanup runs after a FAIL too: what this run made does not stay behind.
-    name = "정리 (휴지통 → 완전 삭제)"
-    if not session.created:
-        report.add(name, SKIP, "이번 실행이 만든 대화 없음")
-        return report
-    left = 0
-    for cid in session.created:
-        try:
-            done = purge(session, cid)
-        except (PlanViolation, CheckFailure, CanaryError):
-            done = False
-        left += 0 if done else 1
-    if left:
-        report.add(name, FAIL, f"{left}개 남음 — 시험 계정 휴지통 수동 확인")
-    else:
-        report.add(name, PASS, f"{len(session.created)}개 완전 삭제")
+    report.run("화면 버전 도장", lambda: check_screen_stamp(opener, screen_sha))
+    report.run("API 버전 도장", check_api_stamp)
+    for name, check in (
+        ("Chat /health", check_health),
+        ("Chat /privacy", check_privacy),
+        ("로그인 상태(게스트)", check_guest_auth_status),
+        ("대화 목록 로그인 요구", check_guest_conversations),
+        ("MCP 별칭 문서", check_mcp_metadata),
+        ("MCP 별칭 주소 인증 없이", check_mcp_alias_unauthenticated),
+        ("MCP 별칭 아래 다른 경로", check_mcp_nested_path),
+        ("첨부 업로드 OPTIONS", check_tus_options),
+        ("files /health", check_files_health),
+    ):
+        report.run(name, lambda check=check: check(opener))
     return report
 
 
@@ -533,7 +362,7 @@ def _cell(text: str) -> str:
     return " ".join(str(text).replace("|", "/").split())[:160]
 
 
-def render(report: Report, *, sha: str, screen_sha: str, request_count: int, secrets=()) -> str:
+def render(report: Report, *, sha: str, screen_sha: str, request_count: int) -> str:
     counts = {key: sum(1 for row in report.rows if row.result == key) for key in (PASS, FAIL, SKIP)}
     lines = [
         "## 배포 뒤 공개 주소 점검",
@@ -547,18 +376,7 @@ def render(report: Report, *, sha: str, screen_sha: str, request_count: int, sec
         "|---|---|---|",
     ]
     lines += [f"| {_cell(row.name)} | {row.result} | {_cell(row.reason)} |" for row in report.rows]
-    text = "\n".join(lines) + "\n"
-    for value in secrets:
-        if value:
-            text = text.replace(value, "***")
-    return text
-
-
-def _tiers(value: str) -> tuple[str, ...]:
-    parts = tuple(value.split(","))
-    if not parts or len(set(parts)) != len(parts) or any(part not in TIERS for part in parts):
-        raise argparse.ArgumentTypeError("tiers must be a comma list of " + ",".join(TIERS))
-    return parts
+    return "\n".join(lines) + "\n"
 
 
 def _sha(value: str) -> str:
@@ -571,16 +389,14 @@ def main(argv=None, *, opener=None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sha", required=True, type=_sha)
     parser.add_argument("--screen-sha", type=_sha, default=None)
-    parser.add_argument("--tiers", type=_tiers, default=("free",))
     parser.add_argument("--summary", default=None)
     args = parser.parse_args(argv)
     environ = os.environ if environ is None else environ
     opener = opener if opener is not None else GuardedOpener()
     screen_sha = args.screen_sha or args.sha
-    report = run_checks(opener, sha=args.sha, screen_sha=screen_sha, tiers=args.tiers, environ=environ)
-    secrets = (environ.get(USERNAME_ENV, ""), environ.get(PASSWORD_ENV, ""))
+    report = run_checks(opener, sha=args.sha, screen_sha=screen_sha)
     text = render(report, sha=args.sha, screen_sha=screen_sha,
-                  request_count=len(getattr(opener, "sent", ())), secrets=secrets)
+                  request_count=len(getattr(opener, "sent", ())))
     print(text)
     summary = args.summary or environ.get("GITHUB_STEP_SUMMARY")
     if summary:
