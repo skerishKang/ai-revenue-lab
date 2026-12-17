@@ -1,4 +1,8 @@
-"""#10021 — the alias proof still denies, and an unexpected error leaves its kind and place."""
+"""#10021 — the alias proof still denies, and an unexpected error leaves its kind and place.
+
+KeyError and ValueError are a stored row of the wrong shape and deny silently. A TypeError
+or AttributeError is a code fault (a call whose arguments no longer match) and is logged.
+"""
 import json
 import logging
 from types import SimpleNamespace
@@ -46,12 +50,47 @@ def test_unexpected_error_denies_and_logs_kind_and_place_only(caplog):
         assert leaked not in message
 
 
-@pytest.mark.parametrize("error", [KeyError("row"), TypeError("row"), ValueError("row"),
-                                   AttributeError("row")])
+@pytest.mark.parametrize("error", [KeyError("row"), ValueError("row")])
 def test_expected_shape_error_denies_without_a_log(caplog, error):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         assert _call(_source(raises=error)) is False
     assert caplog.records == []
+
+
+@pytest.mark.parametrize("error", [TypeError(SECRET), AttributeError(SECRET)])
+def test_code_fault_error_denies_and_logs_kind_and_place_only(caplog, error):
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert _call(_source(raises=error)) is False
+    assert len(caplog.records) == 1
+    message = caplog.records[0].getMessage()
+    entry = json.loads(message)
+    assert entry == {"event": "pc_command_scope_recovery", "stage": "verified_alias",
+                     "exception": type(error).__name__, "at": entry["at"]}
+    assert entry["at"].startswith("test_10021_verified_alias_logging.py:")
+    assert entry["at"].endswith(":target_for")
+    assert SECRET not in message
+
+
+def test_an_argument_mismatch_type_error_is_logged_and_denied(caplog):
+    # The case that was hidden as 409: a source method that no longer takes the keyword
+    # the proof passes. The TypeError is raised by the call itself, inside the proof.
+    source = SimpleNamespace(
+        mesh_node_ref_for_device=lambda *, device_id: "mesh.node",
+        device_scope=lambda *, device_id: {"account_ref": SECRET, "device_id": "device.one"},
+        command_target=lambda *, device_id: {"device_id": device_id},
+    )
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert _call(source) is False
+    assert len(caplog.records) == 1
+    message = caplog.records[0].getMessage()
+    entry = json.loads(message)
+    assert entry["exception"] == "TypeError"
+    filename, line, function = entry["at"].split(":")
+    assert filename == "pc_command_scope_recovery.py"
+    assert line.isdigit()
+    assert function == "_verified_alias"
+    for leaked in (SECRET, "owner-one", "device.one", "mesh.node", "account_ref", "keyword"):
+        assert leaked not in message
 
 
 def test_a_plain_mismatch_denies_without_a_log(caplog):

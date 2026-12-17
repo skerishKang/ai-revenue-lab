@@ -4,7 +4,9 @@
 (b) the console script also runs in the agent's real stdin console mode,
 (c) every scope check has its own load-bearing test: the scenario is refused by the
     unmodified script and runs once that one check is dropped,
-(d) a PC that cannot read the wrapper's start time refuses the dispatch.
+(d) a PC that cannot read the wrapper's start time refuses the dispatch,
+(e) a scope whose marker names a live dispatch is kept whatever its age, also once its
+    script handle is closed; a marker of a pid that now has another start keeps nothing.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from uuid import uuid4
 
 import pytest
@@ -34,6 +37,13 @@ EMPTY_CHECK = "if([IO.Directory]::GetFileSystemEntries($d).Length){throw};"
 FILE_ACL_CHECK = "pstAcl $__fp 0 $true;"
 ANCESTOR_CHECK = "pstAncestors ([IO.DirectoryInfo]$base);"
 START_TIME_READ = '(Get-CimInstance Win32_Process -Filter "ProcessId=$PID").CreationDate'
+#: The sweep's marker checks (e), each exactly once in the unmodified script.
+MARKER_PREFIX = port.PC_CANCEL_PID_FILE_PREFIX
+LIVE_CHECK = "if($__swk){continue}"
+MARKER_LIST = "[IO.Directory]::EnumerateFiles([IO.Path]::GetTempPath(),'" + MARKER_PREFIX + "*.pid')"
+LIVENESS_READ = "Get-CimInstance Win32_Process -Filter ('ProcessId='+[uint32]$__swv[0])"
+HANDLE_HELD = "$__fh.Position=0;"
+HOST = "fixture-host"
 
 
 def _ps_quote(value) -> str:
@@ -99,6 +109,30 @@ def _age(path: Path, hours: float, tmp_path: Path) -> None:
     script = ("[IO.Directory]::SetLastWriteTimeUtc(" + _ps_quote(path)
               + ",[DateTime]::UtcNow.AddHours(-" + str(hours) + "));'ok'")
     assert run_console(script, tmp_path).stdout.strip() == b"ok"
+
+
+def _old_scope(base: Path, dispatch_id: str, tmp_path: Path) -> Path:
+    """A private scope with its staged script, two hours old: past the sweep's age."""
+    scope = _scope_of(base, dispatch_id)
+    _make_private_dir(scope, tmp_path)
+    (scope / (SCOPE_PREFIX + dispatch_id + ".ps1")).write_bytes(b"\xef\xbb\xbfx\n")
+    _age(scope, 2, tmp_path)
+    return scope
+
+
+def _start_time(pid: int, tmp_path: Path) -> str:
+    """A process's start time exactly as a dispatch writes it into its marker."""
+    script = ('[string](Get-CimInstance Win32_Process -Filter "ProcessId=' + str(pid)
+              + '").CreationDate.ToFileTime()')
+    value = run_console(script, tmp_path).stdout.strip().decode("ascii")
+    assert value.isdigit(), value
+    return value
+
+
+def _write_marker(temp: Path, dispatch_id: str, lines) -> None:
+    """A marker in the dispatch's own format: pid, host tag, then start time."""
+    text = "\r\n".join(str(line) for line in lines) + "\r\n"
+    (temp / (MARKER_PREFIX + dispatch_id + ".pid")).write_bytes(text.encode("ascii"))
 
 
 @pytest.fixture
@@ -352,3 +386,80 @@ def test_a_missing_start_time_refuses_the_dispatch_and_leaves_nothing(scope_base
     _assert_refused(_inner(marker), tmp_path, marker,
                     mutate=lambda s: _replaced(s, START_TIME_READ, "$(throw 'cim-unavailable')"))
     assert list(scope_base.iterdir()) == [], "no scope may be left by the refused dispatch"
+
+
+@WINDOWS
+def test_a_marker_naming_a_live_dispatch_keeps_its_scope_whatever_its_age(scope_base, tmp_path, monkeypatch):
+    """No script handle is held here: the marker alone decides, by pid and start time."""
+    _with_base(monkeypatch, scope_base)
+    started = _start_time(os.getpid(), tmp_path)
+    marked = {
+        "live": (os.getpid(), HOST, started),
+        "untimed": (os.getpid(), HOST),
+        "reused": (os.getpid(), HOST, int(started) - 1),
+    }
+    scopes = {}
+    for kind, lines in marked.items():
+        dispatch_id = "dsp_" + uuid4().hex
+        _write_marker(tmp_path, dispatch_id, lines)
+        scopes[kind] = _old_scope(scope_base, dispatch_id, tmp_path)
+    scopes["unmarked"] = _old_scope(scope_base, "dsp_" + uuid4().hex, tmp_path)
+    marker = tmp_path / "next-ran"
+    _assert_ran(_inner(marker), tmp_path, marker,
+                mutate=lambda s: _replaced(s, MARKER_LIST, "$(throw 'temp-unreadable')"))
+    assert all(scope.exists() for scope in scopes.values()), "unreadable markers keep every scope"
+    _assert_ran(_inner(marker), tmp_path, marker,
+                mutate=lambda s: _replaced(s, LIVENESS_READ, "$(throw 'cim-unavailable')"))
+    assert not scopes["unmarked"].exists(), "the sweep must be active in this run"
+    for kind in marked:
+        assert scopes[kind].exists(), "an unreadable process keeps the " + kind + " scope"
+    _assert_ran(_inner(marker), tmp_path, marker)
+    assert scopes["live"].exists() and scopes["untimed"].exists()
+    assert not scopes["reused"].exists(), "a pid that now has another start keeps nothing"
+    _assert_ran(_inner(marker), tmp_path, marker, mutate=lambda s: _replaced(s, LIVE_CHECK, ""))
+    assert not scopes["live"].exists() and not scopes["untimed"].exists()
+
+
+@WINDOWS
+def test_a_running_dispatch_keeps_its_scope_after_its_script_handle_closed(scope_base, tmp_path, monkeypatch):
+    """A real dispatch whose script was read and its handle closed, still running."""
+    _with_base(monkeypatch, scope_base)
+    free = _old_scope(scope_base, "dsp_" + uuid4().hex, tmp_path)  # also warms the fixture console
+    started, release = tmp_path / "a-started", tmp_path / "a-release"
+    inner = ("Set-Content -LiteralPath " + _ps_quote(started) + " -Value ok\n"
+             "for ($i = 0; $i -lt 1200 -and -not (Test-Path -LiteralPath " + _ps_quote(release)
+             + "); $i++) { Start-Sleep -Milliseconds 100 }\nWrite-Output 'A-DONE'")
+    running = "dsp_" + uuid4().hex
+    tag = running + ":" + uuid4().hex[:16]
+    script = _replaced(port._file_dispatch_console_script(inner, running, HOST, envelope_tag=tag),
+                       HANDLE_HELD, HANDLE_HELD + "$__fh.Dispose();$__fh=$null;")
+    console = subprocess.Popen(
+        ["powershell", "-noprofile", "-nologo", "-command", "-"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path),
+        env={**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path)},
+    )
+    try:
+        console.stdin.write((script + "\r\nexit\r\n").encode("utf-8"))
+        console.stdin.close()
+        deadline = time.monotonic() + 120
+        while not started.exists():
+            assert console.poll() is None and time.monotonic() < deadline, "the dispatch never started"
+            time.sleep(0.1)
+        scope = _scope_of(scope_base, running)
+        _age(scope, 2, tmp_path)
+        marker = tmp_path / "next-ran"
+        _assert_ran(_inner(marker), tmp_path, marker)
+        assert not free.exists(), "the sweep must be active in this run"
+        assert scope.exists(), "the running dispatch's scope must survive with its handle closed"
+        _assert_ran(_inner(marker), tmp_path, marker, mutate=lambda s: _replaced(s, LIVE_CHECK, ""))
+        assert not scope.exists(), "without the marker check the same scope is removed"
+        release.write_text("go", encoding="ascii")
+        out, err = console.communicate(timeout=120)
+    finally:
+        if console.poll() is None:
+            console.kill()
+            console.communicate()
+    termination, code, body = port.parse_transcript(out, tag)
+    assert (termination, code) == ("exited", 0), err.decode("utf-8", "replace")[-400:]
+    assert b"A-DONE" in body
+    assert not (tmp_path / (MARKER_PREFIX + running + ".pid")).exists()

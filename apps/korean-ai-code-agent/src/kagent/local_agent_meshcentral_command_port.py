@@ -974,7 +974,6 @@ def _file_dispatch_console_script(
         + dispatch_job_create_ps(checked)
         + marker_lines
         + scope
-        + private_stage.stale_dispatch_scope_sweep_ps()
         + "$__d=$d;if($null -ne (pstAttr $d)){throw};"
         + "$acl=[Security.AccessControl.DirectorySecurity]::new();"
         + private_stage.PRIVATE_SDDL
@@ -1024,6 +1023,10 @@ def _file_dispatch_console_script(
         # A command that ran to completion leaves what it opened running; a stop ends
         # this process first, with the limit still on, and the tree goes with it.
         dispatch_job_release_ps(),
+        # #10021: scopes stopped runs left behind are swept on their own line, after the
+        # limit is released, and only once this dispatch made its scope (the policy has
+        # checked the base); the staging line above stays clear of the console input limit.
+        "if($__made){" + private_stage.stale_dispatch_scope_sweep_ps(PC_CANCEL_PID_FILE_PREFIX) + "}",
         "Write-Output ('PADIEM_'+'B64='+" + ("'" + tag + "'+" if tag else "")
         + "[Convert]::ToBase64String("
         "[Text.Encoding]::UTF8.GetBytes([string]$__o)))",

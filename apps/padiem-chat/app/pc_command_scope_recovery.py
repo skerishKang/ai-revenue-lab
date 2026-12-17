@@ -13,10 +13,12 @@ from padiem_control_plane.b54_identity_bridge import resolve_current_b54_canonic
 from .pc_work_context import _resolve_connector_scope_crosscheck, _resolve_owner_session
 
 _LOG = logging.getLogger(__name__)
-#: Denials callers already expect from a stored row or object of the wrong shape; the
-#: refusal stands for these without a log line. Anything else escaping a source call is
-#: a fault and is logged by kind and place only (#10021).
-_EXPECTED_ALIAS_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+#: Denials callers already expect from a stored row of the wrong shape; the refusal
+#: stands for these without a log line. Anything else escaping a source call is a fault
+#: and is logged by kind and place only (#10021). A TypeError or AttributeError is what a
+#: code fault raises - a call whose arguments no longer match, a renamed method - so it is
+#: logged too: one such TypeError was hidden behind "pc_connection_required" (409).
+_EXPECTED_ALIAS_ERRORS = (KeyError, ValueError)
 
 
 def _alias_failure_at(exc: BaseException) -> str:
