@@ -63,6 +63,21 @@ GATE_CHECK_SECONDS = 2.0  # tier-limit-keep: 4 서버 호출 간격(대기 시�
 GATE_WAIT_LOG_SECONDS = 10.0
 
 
+def _owner_stopped(stopped) -> bool:
+    """Whether the owner's stop takes a waiting claim out of the line (#105).
+
+    The executor's stop probe raises when the server gave no confirmed answer;
+    this wait keeps its former reading - an unreadable answer is not a stop, so
+    the claim keeps waiting. The browser send decision never uses this.
+    """
+    if stopped is None:
+        return False
+    try:
+        return stopped() is True
+    except Exception:
+        return False
+
+
 def concurrency_config(env: Any = None) -> tuple[bool, int]:
     """Return ``(enabled, max_workers)``; anything not a positive int is serial."""
 
@@ -174,7 +189,7 @@ class _PcGate:
                 self._cond.wait(timeout=self._check)
                 if ticket <= self._serving:
                     return False
-            if stopped is not None and stopped():
+            if _owner_stopped(stopped):
                 with self._cond:
                     if ticket <= self._serving:
                         return False  # its turn came while asking; the stop ends it as it runs

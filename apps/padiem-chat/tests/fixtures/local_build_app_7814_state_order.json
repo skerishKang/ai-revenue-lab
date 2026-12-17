@@ -1033,6 +1033,18 @@
     ]
    ],
    [
+    "/api/claw/meetings/{meeting_ref}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/meetings/{meeting_ref}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/meetings/{meeting_ref}/end",
     [
      "POST"
@@ -1055,6 +1067,12 @@
     [
      "DELETE",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/meeting-actions/{action_ref}/restore",
+    [
+     "POST"
     ]
    ],
    [
@@ -1440,6 +1458,18 @@
      "GET",
      "HEAD",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [
@@ -3896,6 +3926,18 @@
     ]
    ],
    [
+    "/api/claw/meetings/{meeting_ref}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/claw/meetings/{meeting_ref}/permanent",
+    [
+     "DELETE"
+    ]
+   ],
+   [
     "/api/claw/meetings/{meeting_ref}/end",
     [
      "POST"
@@ -3918,6 +3960,12 @@
     [
      "DELETE",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/claw/meeting-actions/{action_ref}/restore",
+    [
+     "POST"
     ]
    ],
    [
@@ -4303,6 +4351,18 @@
      "GET",
      "HEAD",
      "PATCH"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/restore",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/outputs/{output_id}/permanent",
+    [
+     "DELETE"
     ]
    ],
    [

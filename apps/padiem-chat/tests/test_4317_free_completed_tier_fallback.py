@@ -90,16 +90,17 @@ async def test_the_completed_chat_path_leaves_the_attempt_count_to_b14():
 
 
 @pytest.mark.asyncio
-async def test_the_completed_chat_path_sends_the_free_grade_primary():
-    """The Free roster only applies to the Free grade's own primary route."""
+async def test_the_completed_chat_path_leaves_the_default_model_to_b14():
+    """A default turn omits the model so B14 resolves the grade primary itself."""
     service = FakeServiceTransport()
     client = _client(service)
 
     await client.complete(USER_MESSAGES)
 
     _url, payload = service.calls[0]
-    assert payload["model"] == free_primary_model_id()
-    assert payload["model"] == DEFAULT_B14_MODEL_ID
+    assert "model" not in payload
+    assert payload["business14"]["product_tier"] == "free"
+    assert free_primary_model_id() == DEFAULT_B14_MODEL_ID
 
 
 @pytest.mark.asyncio

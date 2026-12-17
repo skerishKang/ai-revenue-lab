@@ -1231,11 +1231,39 @@ def test_the_stop_read_is_channel_only_and_answers_no_when_it_cannot_ask(monkeyp
         bad = _cancel_read(history, dispatch_id, payload=payload)
         assert bad[0] == 400, (payload, bad)
 
-    # An unreadable answer is never an owner's stop: ending a real command because
-    # a read failed is the worse of the two mistakes.
+    # An unreadable answer is never an owner's stop, and it is not a confirmed
+    # "not cancelled" either (#105): the caller that releases a held PC send on
+    # this answer must be able to tell a failed read apart from a decision.
     history.cancellation_raises = True
     status, body, _ = _cancel_read(history, dispatch_id)
-    assert status == 200 and body == {"ok": True, "cancelled": False}
+    assert status == 503 and body == {
+        "ok": False, "error": {"code": "oracle_mesh_cancel_unavailable"},
+    }
+    history.cancellation_raises = False
+    history.cancelled_flags = set()
+
+
+def test_a_non_boolean_stop_flag_is_not_a_confirmed_answer(monkeypatch):
+    """#105: only the server's own boolean is a decision; anything else is unknown."""
+    setup_auth(monkeypatch)
+    history = History()
+    dispatch_id = create_dispatch(history)
+
+    async def not_a_decision(*, dispatch_id, active_only=False):
+        return None
+
+    history.oracle_mesh_dispatch_cancellation = not_a_decision
+    status, body, _ = _cancel_read(history, dispatch_id)
+    assert status == 503 and body == {
+        "ok": False, "error": {"code": "oracle_mesh_cancel_unavailable"},
+    }
+
+    async def confirmed_stop(*, dispatch_id, active_only=False):
+        return True
+
+    history.oracle_mesh_dispatch_cancellation = confirmed_stop
+    status, body, _ = _cancel_read(history, dispatch_id)
+    assert status == 200 and body == {"ok": True, "cancelled": True}
 
 
 # ------------------------------------ #7215: the user-mode client reads its own stop

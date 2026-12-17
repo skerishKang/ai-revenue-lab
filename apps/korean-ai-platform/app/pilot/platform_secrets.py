@@ -214,15 +214,15 @@ async def ensure_route_secrets(
     from .catalog import get_catalog_by_id
     from .worker_env import load_request_secret
 
-    from .tier_fallback import effective_tier_fallback, effective_tier_primaries
-    tier_primaries = effective_tier_primaries()
+    from .tier_fallback import effective_tier_fallback, tier_primary_for_grade
+    tier_primary = tier_primary_for_grade(product_tier)
     tier_rosters = effective_tier_fallback()
     # The router attaches a grade's roster whenever the selected model is
     # that grade's own primary, for every grade alike. Loading must prepare
     # the same candidate set: inside a Worker request an unloaded binding
     # reads empty, so a paid roster whose keys were never loaded would be
     # filtered to the primary alone and never walk.
-    if tier_primaries.get(product_tier) and model_id == tier_primaries[product_tier]:
+    if tier_primary and model_id == tier_primary:
         if product_tier not in tier_rosters:
             from .errors import InvalidRequest
             raise InvalidRequest("Unsupported product tier.")

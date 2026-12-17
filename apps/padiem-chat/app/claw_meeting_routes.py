@@ -2,8 +2,9 @@
 
 Authority is the existing signed-in B62 session plus the server-resolved workspace;
 the browser never sends an owner id, workspace, Drive account or approval. Deleting a
-record removes PADIEM ledger rows only and says so: a Google Drive file is a separate
-boundary that this route neither sees nor claims to have deleted.
+record moves it to the 30-day trash; permanent deletion removes PADIEM ledger rows only
+and says so: a Google Drive file is a separate boundary that this route neither sees
+nor claims to have deleted.
 """
 from __future__ import annotations
 
@@ -26,10 +27,13 @@ from padiem_ai_core.tier_limits import for_pc_limits
 
 MEETINGS_PATH = "/api/claw/meetings"
 MEETING_PATH = "/api/claw/meetings/{meeting_ref}"
+MEETING_RESTORE_PATH = "/api/claw/meetings/{meeting_ref}/restore"
+MEETING_PERMANENT_PATH = "/api/claw/meetings/{meeting_ref}/permanent"
 MEETING_END_PATH = "/api/claw/meetings/{meeting_ref}/end"
 MEETING_ARTIFACT_PATH = "/api/claw/meetings/{meeting_ref}/artifacts"
 MEETING_ACTIONS_PATH = "/api/claw/meetings/{meeting_ref}/actions"
 MEETING_ACTION_PATH = "/api/claw/meeting-actions/{action_ref}"
+MEETING_ACTION_RESTORE_PATH = "/api/claw/meeting-actions/{action_ref}/restore"
 
 _CONTRACT = "claw-meeting-records.v1"
 _MEETING_REF = re.compile(r"^mtg_[0-9a-f]{32}$")
@@ -48,6 +52,15 @@ _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache",
 def _error(status: int, code: str) -> JSONResponse:
     return JSONResponse({"ok": False, "error": {"code": code}},
                         status_code=status, headers=_NO_STORE)
+
+
+def _trash_unavailable() -> JSONResponse:
+    return _error(503, "meeting_trash_unavailable")
+
+
+def _method(store: Any, name: str):
+    method = getattr(store, name, None)
+    return method if callable(method) else None
 
 
 def _safe_filename(value: Any) -> str | None:
@@ -101,8 +114,15 @@ async def claw_meetings(request: Request) -> Response:
         return authority
     store, owner, workspace = authority
     if request.method == "GET":
+        trashed = request.query_params.get("trashed") == "1"
         try:
-            rows = await store.list_owner(owner_id=owner, workspace_id=workspace)
+            if trashed:
+                list_trashed = _method(store, "list_trashed")
+                if list_trashed is None:
+                    return _trash_unavailable()
+                rows = await list_trashed(owner_id=owner, workspace_id=workspace)
+            else:
+                rows = await store.list_owner(owner_id=owner, workspace_id=workspace)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
         except Exception:
@@ -150,22 +170,25 @@ async def claw_meeting_detail(request: Request) -> Response:
         return JSONResponse({"ok": True, "contract_version": _CONTRACT, "meeting": meeting,
                              "artifacts": artifacts, "actions": actions}, headers=_NO_STORE)
     if request.method == "DELETE":
+        trash = _method(store, "trash")
+        if trash is None:
+            return _trash_unavailable()
         try:
-            removed = await store.delete(owner_id=owner, workspace_id=workspace,
-                                         meeting_ref=meeting_ref)
+            trashed = await trash(owner_id=owner, workspace_id=workspace,
+                                   meeting_ref=meeting_ref)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
         except Exception:
             return _error(503, "meeting_records_unavailable")
-        if not removed:
+        if not trashed:
             return _error(404, "meeting_not_found")
         return JSONResponse({
             "ok": True, "contract_version": _CONTRACT, "meeting_ref": meeting_ref,
-            "record_deleted": True,
+            "record_trashed": True,
             # A Drive object is the customer's file in the customer's own Drive.
             # This route never touched it, so it must not be reported as deleted.
             "drive_files_deleted": False,
-            "drive_note": "PADIEM 회의 기록만 삭제되었습니다. Google Drive 파일은 사용자 Drive에 남아 있습니다.",
+            "drive_note": "PADIEM 회의 기록을 휴지통으로 옮겼습니다. Google Drive 파일은 사용자 Drive에 남아 있습니다.",
         }, headers=_NO_STORE)
     data = await _body(request, {"title"})
     if isinstance(data, Response):
@@ -206,11 +229,16 @@ async def claw_meeting_end(request: Request) -> Response:
                                    meeting_ref=meeting_ref, discard=discard)
         projection = (await store.load(owner_id=owner, workspace_id=workspace,
                                        meeting_ref=meeting_ref)) if ended else None
+        if not ended:
+            projection = await store.load(owner_id=owner, workspace_id=workspace,
+                                          meeting_ref=meeting_ref)
     except MeetingRecordError:
         return _error(503, "meeting_records_unavailable")
     except Exception:
         return _error(503, "meeting_records_unavailable")
     if projection is None:
+        return _error(409 if ended else 404, "meeting_not_found" if not ended else "meeting_not_active")
+    if not ended:
         return _error(409, "meeting_not_active")
     return JSONResponse({"ok": True, "contract_version": _CONTRACT, "meeting": projection},
                         headers=_NO_STORE)
@@ -293,7 +321,9 @@ async def claw_meeting_action_create(request: Request) -> Response:
             owner_label=data.get("owner_label"), due_date=data.get("due_date"),
             evidence_start=data.get("evidence_offset_start"),
             evidence_end=data.get("evidence_offset_end"))
-    except MeetingRecordError:
+    except MeetingRecordError as exc:
+        if str(exc) == "meeting not found":
+            return _error(404, "meeting_not_found")
         return _error(400, "meeting_action_invalid")
     except Exception:
         return _error(503, "meeting_records_unavailable")
@@ -311,17 +341,29 @@ async def claw_meeting_action(request: Request) -> Response:
     if not isinstance(action_ref, str) or not _ACTION_REF.fullmatch(action_ref):
         return _error(404, "meeting_action_not_found")
     if request.method == "DELETE":
+        trash_action = _method(store, "trash_action")
+        if trash_action is None:
+            return _trash_unavailable()
         try:
-            removed = await store.delete_action(owner_id=owner, workspace_id=workspace,
-                                                action_ref=action_ref)
+            trashed = await trash_action(owner_id=owner, workspace_id=workspace,
+                                         action_ref=action_ref)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
         except Exception:
             return _error(503, "meeting_records_unavailable")
         return (JSONResponse({"ok": True, "contract_version": _CONTRACT,
-                              "action_ref": action_ref, "action_deleted": True},
+                              "action_ref": action_ref, "action_trashed": True},
                              headers=_NO_STORE)
-                if removed else _error(404, "meeting_action_not_found"))
+                if trashed else _error(404, "meeting_action_not_found"))
+    get_live_action = _method(store, "get_live_action")
+    if get_live_action is not None:
+        try:
+            current = await get_live_action(owner_id=owner, workspace_id=workspace,
+                                            action_ref=action_ref)
+        except Exception:
+            return _error(503, "meeting_records_unavailable")
+        if current is None:
+            return _error(404, "meeting_action_not_found")
     data = await _body(request, {"status"})
     if isinstance(data, Response):
         return data
@@ -340,3 +382,118 @@ async def claw_meeting_action(request: Request) -> Response:
         return _error(409, "meeting_action_not_candidate")
     return JSONResponse({"ok": True, "contract_version": _CONTRACT,
                          "action_ref": action_ref, "status": status}, headers=_NO_STORE)
+
+
+async def claw_meeting_restore(request: Request) -> Response:
+    authority = await _authority(request)
+    if isinstance(authority, Response):
+        return authority
+    store, owner, workspace = authority
+    meeting_ref = request.path_params.get("meeting_ref")
+    if not isinstance(meeting_ref, str) or not _MEETING_REF.fullmatch(meeting_ref):
+        return _error(404, "meeting_not_found")
+    restore = _method(store, "restore")
+    if restore is None:
+        return _trash_unavailable()
+    try:
+        restored = await restore(owner_id=owner, workspace_id=workspace,
+                                 meeting_ref=meeting_ref)
+        projection = (await store.load(owner_id=owner, workspace_id=workspace,
+                                       meeting_ref=meeting_ref)) if restored else None
+    except MeetingRecordError:
+        return _error(503, "meeting_records_unavailable")
+    except Exception:
+        return _error(503, "meeting_records_unavailable")
+    if not restored or projection is None:
+        return _error(404, "meeting_not_found")
+    return JSONResponse({"ok": True, "contract_version": _CONTRACT,
+                         "meeting_ref": meeting_ref, "restored": True,
+                         "meeting": projection}, headers=_NO_STORE)
+
+
+async def claw_meeting_permanent_delete(request: Request) -> Response:
+    authority = await _authority(request)
+    if isinstance(authority, Response):
+        return authority
+    store, owner, workspace = authority
+    meeting_ref = request.path_params.get("meeting_ref")
+    if not isinstance(meeting_ref, str) or not _MEETING_REF.fullmatch(meeting_ref):
+        return _error(404, "meeting_not_found")
+    get_trashed = _method(store, "get_trashed")
+    mark = _method(store, "mark_meeting_purging")
+    purge = _method(store, "purge_meeting")
+    unmark = _method(store, "unmark_meeting_purging")
+    if None in (get_trashed, mark, purge, unmark):
+        return _trash_unavailable()
+    try:
+        record = await get_trashed(owner_id=owner, workspace_id=workspace,
+                                   meeting_ref=meeting_ref)
+    except MeetingRecordError:
+        return _error(503, "meeting_records_unavailable")
+    except Exception:
+        return _error(503, "meeting_records_unavailable")
+    if record is None:
+        return _error(404, "meeting_not_found")
+    if record.get("purging_at"):
+        return _error(409, "meeting_purge_in_progress")
+    data = await _body(request, {"title"})
+    if isinstance(data, Response):
+        return data
+    if set(data) != {"title"}:
+        return _error(400, "meeting_request_invalid")
+    if data.get("title") != record.get("title"):
+        return _error(400, "meeting_title_confirmation_failed")
+    try:
+        marked_at = await mark(owner_id=owner, workspace_id=workspace,
+                               meeting_ref=meeting_ref)
+    except Exception:
+        return _error(503, "meeting_records_unavailable")
+    if not marked_at:
+        return _error(409, "meeting_purge_in_progress")
+    try:
+        purged = await purge(owner_id=owner, workspace_id=workspace,
+                             meeting_ref=meeting_ref, purging_at=marked_at)
+    except Exception:
+        try:
+            await unmark(owner_id=owner, workspace_id=workspace,
+                         meeting_ref=meeting_ref, purging_at=marked_at)
+        except Exception:
+            pass
+        return _error(503, "meeting_records_unavailable")
+    if not purged:
+        try:
+            await unmark(owner_id=owner, workspace_id=workspace,
+                         meeting_ref=meeting_ref, purging_at=marked_at)
+        except Exception:
+            pass
+        return _error(503, "meeting_records_unavailable")
+    return JSONResponse({
+        "ok": True, "contract_version": _CONTRACT, "meeting_ref": meeting_ref,
+        "purged": True, "drive_files_deleted": False,
+        "drive_note": "PADIEM 회의 기록을 완전히 삭제했습니다. Google Drive 파일은 사용자 Drive에 남아 있습니다.",
+    }, headers=_NO_STORE)
+
+
+async def claw_meeting_action_restore(request: Request) -> Response:
+    authority = await _authority(request)
+    if isinstance(authority, Response):
+        return authority
+    store, owner, workspace = authority
+    action_ref = request.path_params.get("action_ref")
+    if not isinstance(action_ref, str) or not _ACTION_REF.fullmatch(action_ref):
+        return _error(404, "meeting_action_not_found")
+    restore_action = _method(store, "restore_action")
+    if restore_action is None:
+        return _trash_unavailable()
+    try:
+        restored = await restore_action(owner_id=owner, workspace_id=workspace,
+                                        action_ref=action_ref)
+    except MeetingRecordError:
+        return _error(503, "meeting_records_unavailable")
+    except Exception:
+        return _error(503, "meeting_records_unavailable")
+    if not restored:
+        return _error(404, "meeting_action_not_found")
+    return JSONResponse({"ok": True, "contract_version": _CONTRACT,
+                         "action_ref": action_ref, "restored": True},
+                        headers=_NO_STORE)

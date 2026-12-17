@@ -101,6 +101,27 @@ def effective_tier_fallback() -> dict:
     return rosters
 
 
+def tier_primary_for_grade(grade: str) -> str:
+    """The exact model id routing compares against for one grade's roster.
+
+    The four product grades answer from ``effective_tier_primaries`` (the
+    same authority the proven-caller model detail projects). ``admin`` is the
+    verified administrator grade: only a service-proven caller may name it
+    (see the gateway), and it routes on the registry's administrator roster
+    like any other grade while staying out of the public projection.
+    """
+    if grade != "admin":
+        return effective_tier_primaries().get(grade, "")
+    registry = _private_registry()
+    if registry is None:
+        return ""
+    tier = registry.tiers.get("admin")
+    if tier is None:
+        return ""
+    model_id = tier["primary"]
+    return model_id if isinstance(model_id, str) else ""
+
+
 def effective_tier_primaries() -> dict[str, str]:
     """The exact model id serving each product grade, or ``{}`` without a usable document.
 
