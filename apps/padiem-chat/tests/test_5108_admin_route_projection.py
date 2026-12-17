@@ -135,18 +135,16 @@ def test_claw_grade_status_checks_static_route_without_exposing_it(monkeypatch):
 
 
 def test_claw_model_list_fails_closed_on_an_unreadable_route_ledger(monkeypatch):
-    """A ledger read failure keeps the historical static contract, not a wider set."""
+    """#10034: an unread ledger may hold a disabled grade, so it is not the static contract."""
     routes = _RouteStore(RuntimeError("no such table"))
     with _claw_choice_client(monkeypatch, routes=routes, rows=[
         {"model_id": free_primary_model_id(), "name": "Static free"},
         {"model_id": UNRELATED, "name": "Unrelated"},
     ]) as client:
         response = client.get("/choices?tier=free")
-    assert response.status_code == 200
+    assert response.status_code == 503
     body = response.json()
-    assert body["route_source"] == "static"
-    assert body["tier"] == "free"
-    assert body["available"] is True
+    assert body["error"]["code"] == "tier_unavailable"
     assert "model_choices" not in body
     assert "model_id" not in body
 

@@ -33,8 +33,8 @@ from .chat_routes import (
     _too_large_response,
     _usage_denied_response,
 )
-from .central_model_route_runtime import chat_request_tier_context
-from .conversation_model_options import prepare_conversation_turn, turn_options_for_request
+from .central_model_route_runtime import CentralRouteUnavailable, chat_request_tier_context
+from .conversation_model_options import options_unavailable, prepare_conversation_turn, turn_options_for_request
 from .conversation_routes import _history_unavailable
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .harness_tool_rules import strip_turn_status_footer
@@ -55,6 +55,13 @@ def _continuation_unavailable() -> JSONResponse:
 
 
 async def api_chat_continue(request: Request):
+    try:
+        return await _api_chat_continue_body(request)
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        return options_unavailable()
+
+
+async def _api_chat_continue_body(request: Request):
     """#9591 2단계: 마지막 부분 답 턴을 같은 질문으로 이어 쓰기한다.
 
     저장된 일부 답의 끝을 B14에 continuation으로 보내고, 이어진 글을 같은

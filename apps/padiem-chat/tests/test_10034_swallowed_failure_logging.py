@@ -1,15 +1,20 @@
-"""#10034 — five places that hide a failure keep their answer and leave its kind and place.
+"""#10034 — five places that hid a failure leave its kind and place.
 
-Each site answers what it answered before: no guard, no blocks, no ledger, nothing
-stopped, no receipt. What is new is one log line per failure with the exception's kind
-and the place it was raised, never its message. A ``TypeError`` from a call whose
-arguments no longer match is one of the logged kinds. A read that works logs nothing.
+Two sites answer what they answered before: nothing stopped, no receipt. The three
+policy reads (guard policy, blocks, route ledger) no longer pass a failed read off as
+"nothing there": with no recent answer kept they refuse, which
+``test_10034_kept_ledger_read.py`` covers. Every site leaves one log line per failure
+with the exception's kind and the place it was raised, never its message. A
+``TypeError`` from a call whose arguments no longer match is one of the logged kinds.
+A read that works logs nothing.
 """
 from __future__ import annotations
 
 import json
 import logging
 from types import SimpleNamespace
+
+import pytest
 
 from app import central_model_route_runtime as route_runtime
 from app import final_dispatch_guard_wiring as wiring
@@ -120,9 +125,11 @@ async def _guard(store):
         _GuardRequest(), MODEL, store, object(), requested_tier="max")
 
 
-async def test_guard_policy_read_failure_still_builds_no_guard_and_is_logged(caplog):
+async def test_guard_policy_read_failure_builds_a_denying_guard_and_is_logged(caplog):
     with caplog.at_level(logging.WARNING, logger=wiring.__name__):
-        assert await _guard(_PolicyStore(error=RuntimeError(SECRET))) is None
+        guard = await _guard(_PolicyStore(error=RuntimeError(SECRET)))
+    # No authorized revision: the guard denies the dispatch instead of leaving it unguarded.
+    assert guard is not None and guard._authorized_revision is None
     entry = _only_entry(caplog, wiring.__name__, event="final_dispatch_guard_wiring",
                         stage="policy_snapshot", exception="RuntimeError")
     assert entry["at"].endswith(":snapshot")
@@ -131,7 +138,8 @@ async def test_guard_policy_read_failure_still_builds_no_guard_and_is_logged(cap
 async def test_guard_argument_mismatch_is_logged_as_a_type_error(caplog):
     store = SimpleNamespace(snapshot=lambda: None)  # a reader whose arguments no longer match
     with caplog.at_level(logging.WARNING, logger=wiring.__name__):
-        assert await _guard(store) is None
+        guard = await _guard(store)
+    assert guard is not None and guard._authorized_revision is None
     entry = _only_entry(caplog, wiring.__name__, event="final_dispatch_guard_wiring",
                         stage="policy_snapshot", exception="TypeError")
     assert entry["at"].startswith("final_dispatch_guard_wiring.py:")
@@ -158,10 +166,11 @@ def _snapshot_store(answer):
     return SimpleNamespace(snapshot=snapshot)
 
 
-async def test_blocked_models_read_failure_still_blocks_nothing_and_is_logged(caplog):
+async def test_blocked_models_read_failure_is_refused_and_is_logged(caplog):
     store = _snapshot_store(RuntimeError(SECRET))
     with caplog.at_level(logging.WARNING, logger=route_runtime.__name__):
-        assert await route_runtime._blocked_models_from_store(store, "chat", "PRO") == frozenset()
+        with pytest.raises(route_runtime.PolicyBlocksUnreadable):
+            await route_runtime._blocked_models_from_store(store, "chat", "PRO")
     entry = _only_entry(caplog, route_runtime.__name__, event="central_model_route_runtime",
                         stage="blocked_models", exception="RuntimeError")
     assert entry["at"].endswith(":snapshot")
@@ -170,7 +179,8 @@ async def test_blocked_models_read_failure_still_blocks_nothing_and_is_logged(ca
 async def test_blocked_models_argument_mismatch_is_logged_as_a_type_error(caplog):
     store = SimpleNamespace(snapshot=lambda: None)
     with caplog.at_level(logging.WARNING, logger=route_runtime.__name__):
-        assert await route_runtime._blocked_models_from_store(store, "chat", "PRO") == frozenset()
+        with pytest.raises(route_runtime.PolicyBlocksUnreadable):
+            await route_runtime._blocked_models_from_store(store, "chat", "PRO")
     entry = _only_entry(caplog, route_runtime.__name__, event="central_model_route_runtime",
                         stage="blocked_models", exception="TypeError")
     assert entry["at"].endswith(":_blocked_models_from_store")
@@ -189,10 +199,11 @@ async def test_blocked_models_readable_policy_stays_silent(caplog):
 # --- 3. route runtime: the applied route ledger -----------------------------------------
 
 
-async def test_route_ledger_read_failure_still_answers_no_ledger_and_is_logged(caplog):
+async def test_route_ledger_read_failure_answers_unread_and_is_logged(caplog):
     store = _snapshot_store(RuntimeError(SECRET))
     with caplog.at_level(logging.WARNING, logger=route_runtime.__name__):
-        assert await route_runtime._read_route_snapshot(store) is None
+        # Never ``None``: that is "no ledger", and an unread ledger is not that.
+        assert await route_runtime._read_route_snapshot(store) is route_runtime._ROUTE_LEDGER_UNREAD
     entry = _only_entry(caplog, route_runtime.__name__, event="central_model_route_runtime",
                         stage="route_snapshot", exception="RuntimeError")
     assert entry["at"].endswith(":snapshot")
@@ -201,7 +212,7 @@ async def test_route_ledger_read_failure_still_answers_no_ledger_and_is_logged(c
 async def test_route_ledger_argument_mismatch_is_logged_as_a_type_error(caplog):
     store = SimpleNamespace(snapshot=lambda: None)
     with caplog.at_level(logging.WARNING, logger=route_runtime.__name__):
-        assert await route_runtime._read_route_snapshot(store) is None
+        assert await route_runtime._read_route_snapshot(store) is route_runtime._ROUTE_LEDGER_UNREAD
     entry = _only_entry(caplog, route_runtime.__name__, event="central_model_route_runtime",
                         stage="route_snapshot", exception="TypeError")
     assert entry["at"].endswith(":_read_route_snapshot")

@@ -1,4 +1,7 @@
-"""#5228: explicit model blocks apply to central, static and outage routes.
+"""#5228: explicit model blocks apply to central and static routes.
+
+#10034: a route ledger that cannot be read no longer answers with the static
+contract. With no recent answer kept, the grade closes.
 
 This suite is intentionally synthetic: no network, provider dispatch, secrets,
 or database mutation. It proves the selected model/fallback candidates are
@@ -111,7 +114,6 @@ def test_static_unavailable_stays_unavailable_even_with_fallback():
     "route_state",
     [
         None,
-        FailedStore(),
         Store(TierRouteSnapshot(WORKSPACE, 9, ())),
     ],
 )
@@ -131,12 +133,23 @@ def test_store_resolver_applies_readable_policy_when_route_store_is_missing(rout
 
 def test_store_resolver_uses_allowed_fallback_if_primary_is_blocked():
     result, revision = asyncio.run(resolve_tier_route_view_from_stores(
-        FailedStore(), Store(block(PRIMARY)),
+        None, Store(block(PRIMARY)),
         product="chat", tier="FREE",
         static_primary=PRIMARY, static_fallback=FALLBACK,
     ))
     assert (result.ok, result.model_id, result.fallback_model_id, revision) == (
         True, FALLBACK, None, 0,
+    )
+
+
+def test_store_resolver_closes_the_grade_when_the_route_ledger_cannot_be_read():
+    result, revision = asyncio.run(resolve_tier_route_view_from_stores(
+        FailedStore(), Store(block(FALLBACK)),
+        product="chat", tier="FREE",
+        static_primary=PRIMARY, static_fallback=FALLBACK,
+    ))
+    assert (result.ok, result.model_id, result.fallback_model_id, revision) == (
+        False, None, None, 0,
     )
 
 

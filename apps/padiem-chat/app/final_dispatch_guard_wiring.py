@@ -30,6 +30,7 @@ from .central_model_pre_dispatch_advice import (
     GLOBAL_WORKSPACE,
     VerifiedProductModelSelection,
 )
+from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from .member_grade_access import verified_member_grade
 from .model_policy import current_request_tier_id
 from .swallowed_failure_log import log_swallowed_failure
@@ -140,6 +141,16 @@ async def create_guard_from_request(
     rule for this product yet (staged rollout is still OFF); callers then fall
     back to the unguarded client (existing behaviour preserved).
 
+    #10034: a policy read that raises is none of those. "No rule for this
+    product" is an answer the ledger gave; a read that failed gave no answer, so
+    the two are told apart by where the read ended. The first returns ``None``
+    from inside the ``try``. A failed read first stands on the last answer the
+    same store gave, while that answer is recent enough (``kept_ledger_read``),
+    and is then judged exactly like a read that answered. With no such answer
+    the guard is built with no authorized revision, and that guard denies the
+    dispatch with its own ``missing_authorized_revision`` instead of letting it
+    leave unguarded.
+
     ``requested_tier`` is for routes that validate a browser-selected lower
     grade against the verified membership themselves (B66): the guard then
     authorizes that grade and the live session must still entitle it.  Routes
@@ -185,20 +196,30 @@ async def create_guard_from_request(
     # Read the current policy revision from the store so the guard can detect
     # drift between the revision captured at guard-creation time and the
     # revision in effect at dispatch time.
+    authorized_revision: int | None
     try:
-        snapshot = await store.snapshot(GLOBAL_WORKSPACE)
+        with KeptLedgerRead(
+            store, GLOBAL_WORKSPACE, kind=ModelPolicySnapshot, logger=_LOG,
+            event="final_dispatch_guard_wiring", stage="policy_snapshot",
+        ) as ledger:
+            if ledger.unread:
+                ledger.answer = await store.snapshot(GLOBAL_WORKSPACE)
+        snapshot = ledger.answer
         if not isinstance(snapshot, ModelPolicySnapshot):
             return None
         if not _product_is_configured(snapshot, product_id):
+            # The ledger answered and holds no rule for this product.
             return None
         authorized_revision = snapshot.revision
+    except LedgerUnreadable:
+        # The ledger did not answer and no recent answer is kept: whether this
+        # product is armed is unknown.
+        authorized_revision = None
     except Exception as exc:
-        # #10034: the caller still gets no guard. No failure of this read belongs to
-        # normal operation (an unprovisioned store is ``None`` above), so every kind is
-        # logged: a failed read no longer looks like a product with no rule.
+        # The answer itself could not be judged. The same refusal as no answer.
         log_swallowed_failure(
             _LOG, event="final_dispatch_guard_wiring", stage="policy_snapshot", exc=exc)
-        return None
+        authorized_revision = None
 
     async def session_reader() -> DispatchSessionContext | None:
         uid = current_user_id(request)

@@ -8,6 +8,7 @@ production consumer by merely importing this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import re
 from typing import Any
 
@@ -16,8 +17,11 @@ from padiem_control_plane.model_assignment_policy import (
     MODEL_ID, effective_model,
 )
 
+from .kept_ledger_read import KeptLedgerRead
+
 GLOBAL_WORKSPACE = "padiem-global"
 _CANONICAL_USER = re.compile(r"usr_[a-f0-9]{32}\Z")
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,16 @@ async def inspect_pre_dispatch_policy(
     if not all(callable(f) for f in (get_snapshot, registered, selectable)):
         return _denied(selection, "model_policy_source_unavailable")
     try:
-        snapshot = await get_snapshot(selection.workspace_id)
+        # #10034: the guard's own read at the provider boundary stands on the
+        # same store's last answer while it is recent enough, and refuses once
+        # that answer is too old or none was kept.
+        with KeptLedgerRead(
+            store, selection.workspace_id, kind=ModelPolicySnapshot, logger=_LOG,
+            event="central_model_pre_dispatch_advice", stage="policy_snapshot",
+        ) as ledger:
+            if ledger.unread:
+                ledger.answer = await get_snapshot(selection.workspace_id)
+        snapshot = ledger.answer
         reg_rows = await registered()
         eligible_rows = await selectable()
         if not isinstance(snapshot, ModelPolicySnapshot) or snapshot.workspace_id != selection.workspace_id:
