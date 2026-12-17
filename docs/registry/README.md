@@ -28,6 +28,7 @@
 - `credential_binding`은 **이름만** 받습니다. 값(키)은 지금처럼 env에만 둡니다.
 - `tiers`가 `product_tier_routes.py`의 등급→경로 선언과 `tier_fallback.py`의 순서를 흡수합니다. 코드는 "등급 이름 → 경로"만 알고 식별자는 파일에서 받습니다.
 - `free`/`plus`/`pro`/`max`는 필수, `admin`은 선택입니다.
+- 등급마다 선택 칸 `image_order`(모델 id 배열)를 둘 수 있습니다. 이미지가 든 요청은 글 순서(`primary`·`fallback`) 대신 이 순서를 탑니다(대표 결정 2026-12-17). 아래 "이미지 순서"를 보세요.
 - 검증: 참조 무결성(모델의 `provider_id` 존재, `tiers`가 가리키는 id 존재), `https` 강제, 자격증명 이름 형식, capability 어휘.
 
 ## 없을 때 (fail-closed)
@@ -36,7 +37,18 @@
 - 로그에는 **파일 이름과 이유 코드만** 남깁니다(경로 전체·주소·식별자·값 없음).
 - 공개 저장소의 값으로 되돌아가는 경로는 없습니다.
 
-이유 코드: `registry_file_missing`, `registry_file_unreadable`, `registry_permissions_too_open`, `registry_document_invalid`, `registry_version_unsupported`, `registry_providers`, `registry_provider_origin`, `registry_provider_hosts`, `registry_provider_credential_binding`, `registry_models`, `registry_model_provider_mismatch`, `registry_model_capabilities`, `registry_tiers`, `registry_tier_names`, `registry_tier_unknown_model`, `registry_tier_primary_in_fallback`.
+## 이미지 순서 (`image_order`)
+
+```json
+"tiers": {"free": {"primary": "…", "fallback": ["…"], "image_order": ["<이미지 모델 1>", "<이미지 모델 2>"]}}
+```
+
+- 순서대로 쓰는 모델 id 배열입니다. 첫 모델이 이미지 요청을 받고, 나머지는 그 모델의 대체 순서입니다(글 순서와 같은 걸러내기 + 이미지 기능).
+- 모든 id는 `models`에 있어야 하고 `capabilities`에 `image`가 있어야 합니다. 이미지 기능이 없는 모델이 하나라도 있으면 **문서 전체를 거부**합니다(`registry_tier_image_order_not_image`). 중복·배열 아님은 `registry_tier_image_order`, 없는 id는 `registry_tier_unknown_model`입니다.
+- 칸이 없거나 빈 배열이면 "이미지 모델 미지정"입니다. 이 칸을 읽지 못하는 이전 로더는 `registry_tier_keys`로 문서를 거부하므로, 코드 배포가 먼저이고 칸 추가가 나중입니다.
+- 라우팅(B14): 이미지가 든 요청이 모델을 비워 오면 첫 모델로 보냅니다. 모델을 지정해 왔으면 그 모델이 이미지를 읽을 수 있을 때 그대로 두고, 못 읽으면 첫 모델로 바꿉니다. 바꿔야 하는데 순서가 비어 있으면 `503 image_model_unassigned`로 거절합니다(공급자 호출 0회). 글만 있는 요청은 이 칸을 보지 않습니다.
+
+이유 코드: `registry_file_missing`, `registry_file_unreadable`, `registry_permissions_too_open`, `registry_document_invalid`, `registry_version_unsupported`, `registry_providers`, `registry_provider_origin`, `registry_provider_hosts`, `registry_provider_credential_binding`, `registry_models`, `registry_model_provider_mismatch`, `registry_model_capabilities`, `registry_tiers`, `registry_tier_names`, `registry_tier_unknown_model`, `registry_tier_primary_in_fallback`, `registry_tier_image_order`, `registry_tier_image_order_not_image`.
 
 ## 배포 순서 (롤백 지점 유지)
 

@@ -62,6 +62,14 @@ INSTALL_MODEL_FIELDS = (
 )
 _MAX_BYTES = 512 * 1024
 
+#: Owner decision 2026-12-17: a request that carries an image follows its grade's
+#: own ordered image models. The key is optional, so a document written before
+#: the decision loads unchanged; absent or empty means "no image model assigned".
+TIER_IMAGE_ORDER_KEY = "image_order"
+_TIER_KEYS = frozenset({"primary", "fallback"})
+_TIER_OPTIONAL_KEYS = frozenset({TIER_IMAGE_ORDER_KEY})
+_IMAGE_CAPABILITY = "image"
+
 _LOG = logging.getLogger("padiem.models_registry")
 
 
@@ -269,7 +277,27 @@ def _validated_models(raw: object, providers: dict) -> tuple:
     return tuple(models)
 
 
-def _validated_tiers(raw: object, model_ids: frozenset) -> dict:
+def _validated_image_order(raw: object, model_ids: frozenset,
+                           image_model_ids: frozenset) -> tuple:
+    """One grade's ordered image models, each one able to read an image.
+
+    A model that cannot read an image would only turn an image request into a
+    provider failure after the request was already routed to it, so a document
+    that lists one is refused as a whole, with a reason code and no identity.
+    """
+    if (not isinstance(raw, list)
+            or not all(isinstance(item, str) for item in raw)
+            or len(set(raw)) != len(raw)):
+        raise _reject("registry_tier_image_order")
+    if not all(item in model_ids for item in raw):
+        raise _reject("registry_tier_unknown_model")
+    if not all(item in image_model_ids for item in raw):
+        raise _reject("registry_tier_image_order_not_image")
+    return tuple(raw)
+
+
+def _validated_tiers(raw: object, model_ids: frozenset,
+                     image_model_ids: frozenset = frozenset()) -> dict:
     if not isinstance(raw, dict):
         raise _reject("registry_tiers")
     allowed = set(REQUIRED_TIER_NAMES) | set(OPTIONAL_TIER_NAMES)
@@ -280,7 +308,8 @@ def _validated_tiers(raw: object, model_ids: frozenset) -> dict:
         if name not in raw:
             continue
         entry = raw[name]
-        if not isinstance(entry, dict) or set(entry) != {"primary", "fallback"}:
+        if (not isinstance(entry, dict) or not _TIER_KEYS <= set(entry)
+                or set(entry) - _TIER_KEYS - _TIER_OPTIONAL_KEYS):
             raise _reject("registry_tier_keys")
         primary = entry["primary"]
         fallback = entry["fallback"]
@@ -293,6 +322,9 @@ def _validated_tiers(raw: object, model_ids: frozenset) -> dict:
         if primary in fallback:
             raise _reject("registry_tier_primary_in_fallback")
         tiers[name] = {"primary": primary, "fallback": tuple(fallback)}
+        if TIER_IMAGE_ORDER_KEY in entry:
+            tiers[name][TIER_IMAGE_ORDER_KEY] = _validated_image_order(
+                entry[TIER_IMAGE_ORDER_KEY], model_ids, image_model_ids)
     return tiers
 
 
@@ -332,7 +364,9 @@ def validate_document(document: object) -> PrivateRegistry:
     providers = _validated_providers(document.get("providers"))
     models = _validated_models(document.get("models"), providers)
     model_ids = frozenset(row["id"] for row in models)
-    tiers = _validated_tiers(document.get("tiers"), model_ids)
+    image_model_ids = frozenset(
+        row["id"] for row in models if _IMAGE_CAPABILITY in row["capabilities"])
+    tiers = _validated_tiers(document.get("tiers"), model_ids, image_model_ids)
     retired_models = _validated_retired(document.get("retired_models"), model_ids)
     return PrivateRegistry(
         version=FORMAT_VERSION, providers=providers, models=models, tiers=tiers,
@@ -394,6 +428,14 @@ def tier_roster(registry: PrivateRegistry, grade: str) -> tuple:
     if tier is None:
         return ()
     return (tier["primary"], *tier["fallback"])
+
+
+def tier_image_order(registry: PrivateRegistry, grade: str) -> tuple:
+    """The grade's ordered image models, or ``()`` when none is assigned."""
+    tier = registry.tiers.get(grade)
+    if tier is None:
+        return ()
+    return tuple(tier.get(TIER_IMAGE_ORDER_KEY, ()))
 
 
 def private_switch_enabled() -> bool:
@@ -484,6 +526,7 @@ __all__ = [
     "REGISTRY_PATH_ENV",
     "REQUIRED_TIER_NAMES",
     "RegistryLoad",
+    "TIER_IMAGE_ORDER_KEY",
     "INSTALL_MODEL_FIELDS",
     "empty_registry",
     "install_document",
@@ -494,6 +537,7 @@ __all__ = [
     "readiness",
     "registry_path",
     "registry_source",
+    "tier_image_order",
     "tier_roster",
     "validate_document",
 ]
