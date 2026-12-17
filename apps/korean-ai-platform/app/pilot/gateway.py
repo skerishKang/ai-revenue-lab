@@ -1450,6 +1450,10 @@ async def _handle_alpha_chat(
                         provider=current["provider"], model_id=current["model_id"],
                         upstream_model=current["upstream_model"], route_id=current["route_id"],
                         outcome="error", error_code=error.code, retry_index=retry_index,
+                        # #10054: the failed upstream status is the reason a
+                        # candidate was skipped (402 insufficient balance),
+                        # recorded in the ledger's existing http_status column.
+                        http_status=getattr(error, "upstream_status", None),
                         dispatched=not rejected_before_dispatch,
                         timeout_reason=getattr(error, "timeout_reason", None),
                         elapsed_ms=int((time.perf_counter() - attempt_started) * 1000),

@@ -207,11 +207,14 @@ class UpstreamClientError(PilotError):
     route/model (404: this candidate cannot serve) from a request-content
     rejection (409/413/422: repeating it elsewhere would hide the defect).
     #7389: 404 advances to the next candidate; the other 4xx stay terminal.
+    #10054: 402 and an upstream ``insufficient_quota`` binding carry their own
+    reason (``upstream_http_402`` / ``upstream_insufficient_quota``) so the
+    policy advances while the public code and status stay unchanged.
     """
 
-    def __init__(self, upstream_status: int = 400) -> None:
+    def __init__(self, upstream_status: int = 400, *, reason: str | None = None) -> None:
         self.upstream_status = upstream_status
-        self.reason = f"upstream_http_{upstream_status}"
+        self.reason = reason or f"upstream_http_{upstream_status}"
         super().__init__(
             code="upstream_client_error",
             message=f"Provider가 요청을 거부했습니다 (upstream HTTP {upstream_status}).",
