@@ -13,6 +13,7 @@ No provider connection, credential or B14 registry mutation happens here.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from contextlib import asynccontextmanager
 
@@ -46,7 +47,9 @@ from .model_policy import (
     ModelPolicyError,
     request_tier_context,
 )
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 WORKSPACE = "padiem-global"
 _TIER_BY_ID = {
     "free": "FREE",
@@ -91,7 +94,11 @@ async def _blocked_models_from_store(
     try:
         value = read(WORKSPACE)
         snapshot = await value if hasattr(value, "__await__") else value
-    except Exception:
+    except Exception as exc:
+        # #10034: still no extra restriction. No failure of this read belongs to normal
+        # operation, so every kind is logged: lost blocks no longer look like no blocks.
+        log_swallowed_failure(
+            _LOG, event="central_model_route_runtime", stage="blocked_models", exc=exc)
         return frozenset()
     if not isinstance(snapshot, ModelPolicySnapshot) or snapshot.workspace_id != WORKSPACE:
         return frozenset()
@@ -115,7 +122,11 @@ async def _read_route_snapshot(route_store: object) -> object | None:
     try:
         value = read(WORKSPACE)
         return await value if hasattr(value, "__await__") else value
-    except Exception:
+    except Exception as exc:
+        # #10034: the static contract still answers. The read failure is logged so an
+        # unread ledger no longer looks like a ledger that was never written.
+        log_swallowed_failure(
+            _LOG, event="central_model_route_runtime", stage="route_snapshot", exc=exc)
         return None
 
 
