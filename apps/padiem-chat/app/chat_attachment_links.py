@@ -30,6 +30,14 @@ from typing import Any, Iterable
 ATTACHMENT_ROOT = "chat-attachments"
 ATTACHMENT_ID = re.compile(r"file_[a-f0-9]{32}\Z")
 _MISSING_TABLE = ("no such table: chat_attachments", "no such table: chat_attachment_links")
+_NO_CLAIM_COLUMN = "no such column: a.purging_at"
+_LINK_SQL = (
+    "INSERT OR IGNORE INTO chat_attachment_links "
+    "(attachment_id, conversation_id, user_id, created_at) "
+    "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
+    "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
+    "WHERE a.id=?"
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -118,17 +126,18 @@ async def link_conversation_attachments(
         return 0
     linked = 0
     created_at = _now()
+    # An attachment the orphan cleanup has claimed takes no new link.
+    claim_guard = " AND a.purging_at IS NULL"
     for attachment_id in ids:
         try:
-            result = await _run(
-                binding,
-                "INSERT OR IGNORE INTO chat_attachment_links "
-                "(attachment_id, conversation_id, user_id, created_at) "
-                "SELECT a.id, c.id, a.user_id, ? FROM chat_attachments a "
-                "JOIN conversations c ON c.id=? AND c.user_id=a.user_id AND c.deleted_at IS NULL "
-                "WHERE a.id=?",
-                created_at, conversation_id, attachment_id,
-            )
+            try:
+                result = await _run(binding, _LINK_SQL + claim_guard,
+                                    created_at, conversation_id, attachment_id)
+            except Exception as exc:
+                if not claim_guard or _NO_CLAIM_COLUMN not in str(exc):
+                    raise
+                claim_guard = ""  # migration 185 not applied yet
+                result = await _run(binding, _LINK_SQL, created_at, conversation_id, attachment_id)
             meta = result.get("meta") if isinstance(result, dict) else None
             linked += int((meta or {}).get("changes") or 0)
         except Exception as exc:
