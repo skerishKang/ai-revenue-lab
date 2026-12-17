@@ -87,6 +87,11 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 `apps/padiem-ai-engine/` → p01, `apps/korean-ai-platform/` → b14. 서비스마다 **정지 → 재설치 →
 기동 → health** 순서이고, 실패하면 직전 버전으로 되돌린다.
 
+여러 서비스가 함께 바뀌면 **b14 → p01 → chat → queue → executor** 순서로 올린다. 새 Chat 은
+새 B14 계약(등급 기본 모델, 관리자 등급)을 먼저 필요로 하고, 새 B14 는 옛 Chat 의 모델 지정
+요청도 받기 때문이다. 점검 실패로 되돌릴 때는 그 역순(**queue → chat → p01 → b14**)으로 되돌려
+새 Chat 이 옛 B14 위에 남는 순간을 만들지 않는다.
+
 - chat: `PADIEM_COM2_PREVIOUS_DIR/<old-sha>` 체크아웃으로 다시 설치한다(`install.sh`가 그 체크아웃을
   가리키는 링크를 만든다).
 - p01: #6442 설치기가 `/opt/padiem/p01/rollback/`에 남긴 스냅숏으로 `app` 링크를 되돌린다.

@@ -2362,7 +2362,13 @@ run_deploy() {
 
   local failed=0 ai_status=SKIP ai_code=none ai_output deploy_status=0 aborted_untouched=0
   declare -A was_active=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
-  for line in chat p01 b14 queue executor; do
+  # Restart in the order the services depend on each other: B14, then the engine
+  # (p01), then Chat (#10002, #9998). A Chat release can need the contract the
+  # new B14 speaks (default model from the registry, admin grade) while the new
+  # B14 still takes the old Chat's explicit model requests. Chat must never run
+  # against the old B14, so Chat is not restarted first. queue and executor read
+  # the trees the three above ship, so they stay behind them as before.
+  for line in b14 p01 chat queue executor; do
     if (( ! wanted[$line] )); then continue; fi
     case "$line" in
       chat) if unit_running_or_restarting "$CHAT_UNIT"; then was_active[chat]=1; fi ;;
@@ -2428,7 +2434,10 @@ run_deploy() {
     # the new code goes back before the run ends, instead of staying live
     # under a failed summary the lock then protects from the next deploy.
     if [[ $tools_serialization == FAIL ]]; then
-      for line in queue b14 p01 chat; do
+      # The exact reverse of the forward order (executor is not deployed here):
+      # the queue goes back first, then Chat comes off the new B14 before the
+      # engine and B14 go back, so new Chat never sits on the old B14.
+      for line in queue chat p01 b14; do
         [[ ${result[$line]} == PASS ]] || continue
         if (( ! was_active[$line] )); then
           result[$line]=ROLLBACK_REQUIRED
@@ -2471,7 +2480,8 @@ run_deploy() {
     fi
     if [[ $ai_status == FAIL && $ai_check == required ]]; then
       failed=1
-      for line in queue b14 p01 chat; do
+      # Same reverse of the forward order as the rollback above.
+      for line in queue chat p01 b14; do
         [[ ${result[$line]} == PASS ]] || continue
         if (( ! was_active[$line] )); then
           result[$line]=ROLLBACK_REQUIRED
