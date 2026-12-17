@@ -149,18 +149,21 @@ html body .app-shell .sidebar .sidebar-bottom-divider {
   margin-top: 6px;
 }
 
-/* 모바일 서랍: 서랍(.sidebar) 하나가 스크롤 통로다. 가운데 묶음은 접히지 않고 그대로 흐른다. */
+/* 모바일 서랍: 머리와 아래 묶음(계정·약관)은 제자리에 남고, 가운데
+   .sidebar-upper 하나가 유일한 스크롤 통로다. 아래 묶음은 사이드바 맨 끝에
+   붙어 늘 화면 안에 보이며(불투명 바탕은 sidebar.css 서랍 규칙 그대로),
+   목록·도구 묶음(.sidebar-tail)을 덮지 않는다 — 끝까지 내리면 도구 묶음이
+   계정 줄 위에 온전히 보인다. */
 @media (max-width: 920px) {
-  html body .app-shell .sidebar:not(:has(.sidebar-upper > .recent-section.is-collapsed:not([hidden]))) .sidebar-upper {
-    overflow: visible;
-    flex: 1 1 auto;
-    flex-shrink: 0;
+  html body .app-shell .sidebar {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
   }
 
-  /* 서랍도 한 줄기 스크롤: 아래 묶음은 흐름 끝에 두어 목록 위에 덮이지 않게 한다. */
-  html body .app-shell .sidebar .sidebar-bottom {
-    position: static;
-  }
+  /* 가운데 스크롤 통로의 성장/스크롤 규칙은 위 공통 규칙이 그대로 맡는다. */
 }
 
 

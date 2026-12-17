@@ -3,7 +3,8 @@
 위 고정부(로고·새 채팅·Claw)와 아래 묶음(도구·계정·약관)은 흐름 안에 있고,
 가운데 `.sidebar-upper` 하나가 유일한 스크롤 통로다. 메뉴·프로젝트·최근 대화 칸은
 접히지도, 따로 스크롤하지도 않는다(접힘/펼침 모두). 모바일 서랍은 `.sidebar`
-자체가 스크롤 통로다.
+자체가 아니라 가운데 `.sidebar-upper` 하나가 스크롤 통로이고, 아래 묶음
+(계정·약관)은 흐름 끝에 붙어 늘 화면 안에 보인다.
 """
 from __future__ import annotations
 
@@ -130,8 +131,10 @@ def test_sidebar_scrolls_as_a_whole_only_while_the_util_submenu_is_expanded(
             assert collapsed["historyMin"] == "0px", collapsed
             assert collapsed["projectsMin"] == "0px", collapsed
         else:
-            # Mobile drawer: the drawer itself is the single scrollport.
-            assert collapsed["sidebarOverflow"] == "auto" and collapsed["sidebarScrollable"], collapsed
+            # Mobile drawer: PR #10009 — 아래 묶음(계정·약관)을 늘 화면에 붙이려고
+            # 서랍을 flex 칸으로 두고 가운데 .sidebar-upper 하나만 굴린다.
+            assert collapsed["upperOverflow"] == "auto" and collapsed["upperScrollable"], collapsed
+            assert collapsed["sidebarOverflow"] == "hidden" and not collapsed["sidebarScrollable"], collapsed
             assert not collapsed["navScrolls"] and not collapsed["projectsScrolls"], collapsed
             assert not collapsed["listScrolls"] and not collapsed["toolsScrolls"], collapsed
 
@@ -148,7 +151,8 @@ def test_sidebar_scrolls_as_a_whole_only_while_the_util_submenu_is_expanded(
             assert expanded["listOverflow"] != "auto" and not expanded["listScrolls"], expanded
             assert expanded["listScrollbarColor"] != "auto", expanded
         else:
-            assert expanded["sidebarOverflow"] == "auto" and expanded["sidebarScrollable"], expanded
+            assert expanded["upperOverflow"] == "auto" and expanded["upperScrollable"], expanded
+            assert expanded["sidebarOverflow"] == "hidden" and not expanded["sidebarScrollable"], expanded
             assert not expanded["listScrolls"], expanded
         reach = page.evaluate(SCROLL_TO_END)
         assert reach["lastInside"], (expanded, reach)
