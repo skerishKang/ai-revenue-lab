@@ -51,6 +51,7 @@ CHAT_PR_PATHS = (
     # This list decides the unrelated scope, so a change to it runs the suite.
     ".github/scripts/b62_chat_pr_paths.py",
     ".github/tests/test_b62_ci_impact_scope_3989.py",
+    ".github/tests/test_b62_ci_unrelated_pr_scope.py",
     ".github/scripts/b62_run_tests_only_modules.py",
     ".github/tests/test_b62_run_tests_only_modules.py",
     # #5341: the shared Core import-scope proof and its contract test

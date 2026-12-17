@@ -89,6 +89,7 @@ B62_CHAT_EXPECTED_PATHS = (
     ".github/scripts/b62_ci_impact_scope_3989.py",
     ".github/scripts/b62_chat_pr_paths.py",
     ".github/tests/test_b62_ci_impact_scope_3989.py",
+    ".github/tests/test_b62_ci_unrelated_pr_scope.py",
     ".github/scripts/b62_run_tests_only_modules.py",
     ".github/tests/test_b62_run_tests_only_modules.py",
     # #5341 shared Core import-scope proof and its contract test.

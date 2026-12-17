@@ -27,7 +27,7 @@ def normalize(value):
 
 # SHA-256 of canonical JSON for each YAML job at base commit
 # 1b55e866ea85036c0b872127c37cedbef6c86dcb. Embedded so shallow clones work.
-BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'db4f3063d57cf49e512ed35e3e7642e2bc6070a313e3cdb7ccdfd5eb5ce90df6',
+BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '72b54eccc550c509dac3db52a1edf3de57fde7edfcdb4dcd51e4b3e4868caf88',
                             'b62-static-ui': '0a58e591a2732b29af2d633feea4a1b7f3f25826009d97826d2bdbcfe7e1f97e',
                             'b62-registry-contract': '6fe696fd1ffc6c61137bb57cc9ecb7d78590c4d47a9e62142c8b2527910784c5',
                             'b62-ui-contract-tests': '3e6727bdfe19bb531e634c57b119459086afe3518a438b468be2d6ad91701574',
