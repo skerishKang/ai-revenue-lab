@@ -10,9 +10,10 @@ The contract this file pins:
   default, configurable), and an expired one is rejected;
 * a pre-expiry personal token without expires_at is treated as created_at +
   TTL, never as living forever;
-* a failed external revocation never fails the credential change: the change
-  answers 200, the failure is journaled without identity, and a durable
-  pending row lets the next login retry it.
+* a failed external revocation refuses the credential change (#10034): the
+  change answers 503 and leaves the password untouched, the failure is
+  journaled without identity, and a durable pending row lets the next login
+  retry it.
 
 All ids and secrets in this file are synthetic test material.
 """
@@ -181,7 +182,7 @@ async def test_revoke_all_tokens_covers_both_kinds_and_spares_other_accounts():
     assert await store.revoke_all_tokens(user_id=ids["member"]) == 0
 
 
-# --- routes: change and reset revoke, failure never fails the change -------
+# --- routes: change and reset revoke, failure refuses the change -----------
 
 def test_password_change_revokes_external_credentials_and_spares_other_accounts():
     db, ids, store, pat, oauth, other = _seed_with_credentials(seed_change_db)
@@ -219,8 +220,12 @@ def test_password_reset_confirm_revokes_external_credentials():
     assert not _revoked(db, other["id"])
 
 
-def test_password_change_succeeds_when_the_external_revoke_fails_and_retries_later(capsys):
+def test_password_change_refuses_when_the_external_revoke_fails_and_retries_later(capsys):
     db, ids, store, pat, oauth, other = _seed_with_credentials(seed_change_db)
+    before = db.conn.execute(
+        "SELECT password_hash FROM password_credentials WHERE user_id=?",
+        (ids["member"],),
+    ).fetchone()["password_hash"]
     app, settings, _authority = build_change_app(db)
     app.state.account_data_db = db
 
@@ -237,8 +242,14 @@ def test_password_change_succeeds_when_the_external_revoke_fails_and_retries_lat
         body={"current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD},
     )
 
-    # The credential change wins; the external revoke is journaled and parked.
-    assert response.status_code == 200
+    # The change is refused; the external revoke is journaled and parked.
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "session_revocation_failed"
+    after = db.conn.execute(
+        "SELECT password_hash FROM password_credentials WHERE user_id=?",
+        (ids["member"],),
+    ).fetchone()["password_hash"]
+    assert after == before
     row = db.conn.execute(
         "SELECT user_id, attempts FROM external_token_revoke_pending"
     ).fetchone()

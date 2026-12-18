@@ -1056,6 +1056,37 @@ async def password_register(request: Request) -> JSONResponse:
     )
 
 
+async def _revoke_credential_change_credentials(
+    request: Request, user_id: str, *, prefix: str
+) -> bool:
+    """Revoke shared sessions and external credentials before a password commits.
+
+    A failed revocation must leave the credential untouched so the member can
+    retry; only a confirmed revocation (or a deployment with nothing to revoke)
+    lets the password change proceed.
+    """
+    try:
+        from .shared_session_revoke import revoke_after_credential_change
+
+        shared_ok = await revoke_after_credential_change(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage=f"{prefix}_shared_session_revoke", exc=exc)
+        shared_ok = False
+    if not shared_ok:
+        return False
+    try:
+        from .external_token_revoke import revoke_after_credential_change
+
+        return await revoke_after_credential_change(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage=f"{prefix}_external_token_revoke", exc=exc)
+        return False
+
+
 async def _flush_pending_revocations_before_login(request: Request, user_id: str) -> bool:
     """Retry pending credential-change revocations before issuing a login session.
 
@@ -1157,8 +1188,15 @@ async def password_login(request: Request) -> JSONResponse:
                     lock_until_for=lambda: (now + timedelta(minutes=lock_minutes)).isoformat(),
                     lock_has_lapsed=_has_expired_lock(credential, now),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="auth_routes",
+                    stage="password_login_failure_record", exc=exc)
+                return _auth_error(
+                    503,
+                    "auth_storage_error",
+                    "로그인 정보를 갱신하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+                )
         else:
             await _decoy_failure_window(request)
         return _auth_error(
@@ -1411,29 +1449,21 @@ async def password_change(request: Request) -> JSONResponse:
         # additional account-wide revocation, and it is best effort here so an
         # identity authority that predates the capability keeps the route working.
         await _revoke_all_canonical_sessions(request, user_id=user_id, strict=False)
+    # #7078/#10034: revoke shared sessions and external credentials before the
+    # credential commits. A failure leaves the password untouched so the member
+    # can retry.
+    if not await _revoke_credential_change_credentials(
+        request, user_id, prefix="password_change"
+    ):
+        return _auth_error(
+            503,
+            "session_revocation_failed",
+            "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        )
     try:
         await store.update_password_credential(user_id, encoded)
     except Exception:
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
-
-    # #7078: the shared login surface owns the sessions behind this credential.
-    # Best-effort by product decision: a failed revoke never fails the change;
-    # it is journaled and a durable marker retries on the next login/refresh.
-    try:
-        from .shared_session_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
-
-    # A changed credential also ends every external AI credential of this
-    # account: personal tokens and OAuth grants alike. Best-effort by product
-    # decision: a failed revocation never fails the change; it is journaled
-    # and a durable marker retries on the next login/refresh/change.
-    try:
-        from .external_token_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
@@ -1597,9 +1627,20 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
             "세션을 종료하지 못했습니다. 다시 시도해 주세요.",
         )
 
+    # #7555/#10034: revoke shared sessions and external credentials before the
+    # credential commits. A failure leaves the password and the link untouched.
+    user_id = peeked.user_id
+    if not await _revoke_credential_change_credentials(
+        request, user_id, prefix="password_reset_confirm"
+    ):
+        return _auth_error(
+            503,
+            "session_revocation_failed",
+            "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        )
+
     # #7555: store first, then consume. A failed store leaves the link open,
     # so the member retries with the same mail instead of being locked out.
-    user_id = peeked.user_id
     try:
         await store.update_password_credential(user_id, encoded)
     except Exception:
@@ -1617,23 +1658,6 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
         return _auth_error(
             400, RESET_TOKEN_INVALID, "재설정 링크가 올바르지 않습니다."
         )
-
-    # #7078: same revocation point as the password change above.
-    try:
-        from .shared_session_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
-
-    # A changed credential also ends every external AI credential of this
-    # account: personal tokens and OAuth grants alike. Best-effort by product
-    # decision: a failed revocation never fails the change; it is journaled
-    # and a durable marker retries on the next login/refresh/change.
-    try:
-        from .external_token_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")

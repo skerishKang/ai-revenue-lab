@@ -4,10 +4,11 @@ The password change/reset paths own the Chat credential. The shared login
 surface (padiem-auth) owns the login sessions. When the credential changes, the
 sessions that were minted by the shared surface must stop refreshing too.
 
-The call is best-effort by product decision: a failed revocation never fails the
-credential change. The failure is journaled and a durable pending row lets the
-next login/refresh (or the next credential change) retry it. No user id, email
-or session value is ever written to a log line.
+A failed revocation returns False and leaves a durable pending row for the next
+login/refresh (or the next credential change) to retry. The credential-change
+routes must refuse on False; a deployment with no revocation RPC configured has
+nothing to revoke and proceeds. No user id, email or session value is ever
+written to a log line.
 """
 from __future__ import annotations
 
@@ -195,9 +196,13 @@ async def _remember_pending(request: Any, user_id: str) -> None:
 
 async def revoke_after_credential_change(request: Any, user_id: str) -> bool:
     """Best-effort revocation. Never raises; leaves a durable retry on failure."""
-    ok, _, _ = await _attempt(request, user_id)
+    ok, _, code = await _attempt(request, user_id)
     if ok:
         await _clear_pending(request, user_id)
+        return True
+    if code == "not_configured":
+        # No shared-session revocation RPC is configured: there is nothing to
+        # revoke on this deployment, so the credential change may proceed.
         return True
     await _remember_pending(request, user_id)
     return False
