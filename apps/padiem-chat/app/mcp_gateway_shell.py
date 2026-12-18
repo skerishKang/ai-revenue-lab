@@ -1064,7 +1064,9 @@ async def _settle_job_run(request, *, uid, run_id, state) -> None:
     status = state if state in ("completed", "cancelled") else "failed"
     try:
         await seal(user_id=uid, run_id=run_id, summary=status, status=status)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOGGER, event="mcp_gateway_shell", stage="settle_job_run", exc=exc)
         return
 
 
