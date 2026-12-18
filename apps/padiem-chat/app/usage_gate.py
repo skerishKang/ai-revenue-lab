@@ -303,9 +303,9 @@ class D1UsageCounterStore:
                         bucket_start=bstart,
                         updated_at=updated_at,
                     )
-                except Exception:
+                except Exception as exc:
                     # Conservative over-counting is safer than allowing provider execution.
-                    pass
+                    log_swallowed_failure(_LOG, event="usage_gate", stage="refund_acquired", exc=exc)
 
         minute_stmt = self._take_statement(
             subject_type=subject_type,

@@ -19,6 +19,7 @@ from .central_model_control_routes import _central_admin
 from .email_confirmation import PersonaEmailConfirmationError, confirm_persona_key_email
 from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
                                 public_row, account_is_admin)
+from .swallowed_failure_log import log_swallowed_failure
 
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
@@ -126,7 +127,8 @@ async def admin_persona_keys_issue(request):
             admin_authority=getattr(request.app.state, "central_model_admin_authorizer", None))
     except PersonaKeyError as exc:
         return _error(exc.code, exc.status)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(log, event="persona_key_routes", stage="admin_persona_keys_issue", exc=exc)
         return _error("persona_key_unavailable", 503)
     confirmation = None
     # #9475 후속: 구글 정준 행의 이메일은 이미 구글 로그인에서 서버가 확인했다.
