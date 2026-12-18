@@ -257,7 +257,9 @@ def _decode_header_kid(token: Any) -> str | None:
         header = _json.loads(decoded)
         kid = header.get("kid") if isinstance(header, dict) else None
         return kid if isinstance(kid, str) and kid else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="decode_header_kid", exc=exc)
         return None
 
 
