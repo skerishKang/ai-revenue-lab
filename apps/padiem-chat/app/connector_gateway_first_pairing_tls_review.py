@@ -123,7 +123,10 @@ class CloudflareFirstPairingTlsTransportReview:
             return True
         except (AttributeError, TypeError, ValueError):
             return False
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="connector_gateway_first_pairing_tls_review",
+                stage="verify", exc=exc)
             return False
 
 
