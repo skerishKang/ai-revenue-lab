@@ -75,17 +75,17 @@ Chat DB migration 087은 필요하지 않아 사용하지 않는다. COM2의 기
 
 ## 조회와 전달
 
-- 최종 보고: `POST /api/pilot/v1/internal/pc-turn-metrics`
-- 최근 작업: `GET /api/pilot/v1/admin/model-calls/pc-turns?limit=N`
+- 최종 보고: `POST /internal/chat/pc-turn-metrics` (Chat 내부 서명 창구)
+- 최근 작업: `GET /api/admin/pc-work-turns?limit=N` (Chat 관리자 창구)
 
-둘 다 기존 B14 서버 간 HMAC 인증을 사용한다. 새 토큰·비밀·환경 변수는 없다.
+둘 다 Chat 서버 간 HMAC 인증을 사용한다. 새 토큰·비밀·환경 변수는 없다.
 조회는 기존 관리자 필터와 limit 계약을 재사용하며, 최근 N개 고유 턴의 평균·최대,
 종료 상태·사유, 잘림/시간 초과가 많은 도구 순위를 반환한다.
 평균·최대에는 미상 값을 0으로 넣지 않고 관측/누락 턴 수를 함께 반환한다.
 모델 기록은 있지만 최종 보고가 없는 턴도 `not_finalized`로 표시한다.
 진행 중인지 프로세스 중단으로 보고를 못했는지 증거가 없으면 둘 중 하나로 단정하지 않는다.
 
-B14의 기존 지연 저장과 경합하면 `ledger_pending`을 반환한다. 보고기는 기존 저장 대기 범위인
+Chat의 기존 지연 저장과 경합하면 `ledger_pending`을 반환한다. 보고기는 기존 저장 대기 범위인
 5초 안에서 동일한 요약을 다시 보낸다. 저장소 장애로 측정을 기록하지 못해도 PC 작업 답변은
 실패로 바꾸지 않고 값 없는 전달 상태 로그만 남긴다. 본문·경로·명령·인자·비밀 값은 지표에 저장하지 않는다.
 

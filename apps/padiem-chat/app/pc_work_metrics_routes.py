@@ -19,9 +19,6 @@ from .pc_work_metrics_store import (
 )
 
 
-FLAG = "PADIEM_CHAT_PC_WORK_METRICS_ENABLED"
-
-
 def _reply(payload, status=200):
     return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
 
@@ -93,10 +90,8 @@ async def recent_pc_work_turns(request):
                    "unit": "pc_turn", "storage_state": "bound"})
 
 
-def install_pc_work_metrics(app, switch, secret):
-    """Mount only on trusted host/Worker opt-in, before the static catch-all."""
-    if str(switch).strip().lower() not in {"1", "true", "on", "enabled"}:
-        return
+def install_pc_work_metrics(app, secret):
+    """Mount the signed intake and admin projection before the static catch-all."""
 
     async def report_pc_work_metrics(request):
         return await _report(request, secret)

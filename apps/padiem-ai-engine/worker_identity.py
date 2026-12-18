@@ -1133,8 +1133,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
     b14_stream_client = B14StreamingClient(stream_config, transport=transport)
     from app.pc_work_metrics_reporter import reporter_for
     pc_work_metrics_reporter = reporter_for(
-        env, transport=transport, base_url=completed_config.base_url,
-        request_factory=Request, proof_secret=proof_secret,
+        env, request_factory=Request, proof_secret=proof_secret,
     )
     continuation_store = _continuation_store_for_env(env)
     idempotency_adapter = legacy_worker._idempotency_adapter_for_env(env)
