@@ -21,6 +21,9 @@ from .oracle_mesh_contract import (
 )
 from .oracle_mesh_http import _text_value
 from .oracle_mesh_pc_paths import _pc_files_approved_root
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def legacy_map_lane_enabled(env: Any) -> bool:
@@ -454,7 +457,9 @@ async def _resolve_optional_secret(raw: Any) -> Any:
         resolved = getter()
         if hasattr(resolved, "__await__"):
             resolved = await resolved
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_source", stage="resolve_optional_secret", exc=exc)
         return None
     return resolved if isinstance(resolved, str) else None
 

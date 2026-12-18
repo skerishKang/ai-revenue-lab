@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -31,6 +32,9 @@ from .member_grade_access import selected_admin_denial, selected_grade_denial, v
 from .b14_model_ops_source import MAX_REQUEST_BYTES
 from .model_policy import ADMIN_B14_MODEL_ID
 from .platform_model_authority import is_model_admin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PATH = "/api/chat/conversation-options"
 _NO_STORE = {"Cache-Control": "private, no-store"}
@@ -72,7 +76,9 @@ def _max_model_allowlist(request) -> tuple[str, ...] | None:
         return None
     try:
         data = json.loads(Path(str(path)).read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_model_options", stage="max_model_allowlist", exc=exc)
         return None
     raw = data.get("max") if isinstance(data, dict) else data
     if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
