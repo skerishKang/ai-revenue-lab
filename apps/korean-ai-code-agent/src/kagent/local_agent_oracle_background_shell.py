@@ -7,6 +7,7 @@ from contextlib import ExitStack, nullcontext
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_mesh_silent_release import run_with_silent_retry, turn_released_cleanup
 from .local_agent_session_request import session_material
+from .swallowed_failure_log import log_and_return
 
 
 def _console(executor, node_ref):
@@ -45,8 +46,8 @@ def _stop_reader(probe):
             return False
         try:
             return probe() is True
-        except Exception:
-            return False
+        except Exception as exc:
+            return log_and_return(exc, "local_agent_oracle_background_shell", "stop_reader", False)
 
     return stopped
 

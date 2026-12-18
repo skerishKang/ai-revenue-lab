@@ -129,6 +129,15 @@ def _start_time(pid: int, tmp_path: Path) -> str:
     return value
 
 
+def _current_sid(tmp_path: Path) -> str:
+    """The executing account SID the private scope must grant and own."""
+    value = run_console(
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value", tmp_path
+    ).stdout.strip().decode("ascii")
+    assert value.startswith("S-1-5-21-"), value
+    return value
+
+
 def _write_marker(temp: Path, dispatch_id: str, lines) -> None:
     """A marker in the dispatch's own format: pid, host tag, then start time."""
     text = "\r\n".join(str(line) for line in lines) + "\r\n"
@@ -336,6 +345,43 @@ def test_new_folder_acl_check_is_what_refuses_a_non_private_new_scope(scope_base
     _assert_refused(_inner(marker), tmp_path, marker, mutate=_non_private_directory_creation)
     _assert_ran(_inner(marker), tmp_path, marker, mutate=lambda s: _replaced(
         _non_private_directory_creation(s), NEW_ACL_CHECK, ""))
+
+
+@WINDOWS
+def test_the_created_scope_folder_grants_only_the_executing_user_account(
+    scope_base, tmp_path, monkeypatch,
+):
+    """The unmodified lane creates the dispatch folder with that account alone."""
+    _with_base(monkeypatch, scope_base)
+    dispatch_id = "dsp_" + uuid4().hex
+    scope = _scope_of(scope_base, dispatch_id)
+    marker = tmp_path / "scope-acl"
+    inner = (
+        "$scope=Split-Path -Parent $PSCommandPath;"
+        "$acl=[IO.Directory]::GetAccessControl($scope,'Owner,Access');"
+        "$sd=[Security.AccessControl.RawSecurityDescriptor]::new("
+        "$acl.GetSecurityDescriptorBinaryForm(),0);"
+        "$ace=@($sd.DiscretionaryAcl);"
+        "$row=@($scope,$sd.Owner.Value,[int]$sd.ControlFlags,$ace.Count,"
+        "[int]$ace[0].AceType,[int]$ace[0].AceFlags,"
+        "[int]$ace[0].AccessMask,$ace[0].SecurityIdentifier.Value) -join '|';"
+        "Set-Content -LiteralPath " + _ps_quote(marker) + " -Value $row -Encoding utf8;"
+        "Write-Output 'ACL-OK'"
+    )
+    termination, code, body, returned_id = _run(inner, tmp_path, dispatch_id=dispatch_id)
+    assert returned_id == dispatch_id
+    assert (termination, code) == ("exited", 0), body
+    assert b"ACL-OK" in body
+    fields = marker.read_text(encoding="utf-8-sig").strip().split("|")
+    sid = _current_sid(tmp_path)
+    assert fields[0] == str(scope)
+    assert fields[1] == sid, "the scope owner must be the executing account"
+    assert int(fields[2]) & 4096 == 4096, "the scope DACL must block inheritance"
+    assert fields[3] == "1", "the scope DACL must hold exactly the account ACE"
+    assert fields[4:] == ["0", "0", "2032127", sid], (
+        "the scope must grant FullControl to the executing account only"
+    )
+    assert not scope.exists()
 
 
 @WINDOWS

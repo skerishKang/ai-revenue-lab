@@ -111,6 +111,7 @@ from .local_agent_meshcentral_private_reader import (
 from .local_agent_meshcentral_terminal_handoff import (
     HANDOFF_CAPTURE_LIMIT, _TerminalHandoff, _terminal_payload,
 )
+from .swallowed_failure_log import log_and_return
 
 #: #4139: a command is ordinary text. Korean, quotes, tabs and several lines are
 #: allowed, and there is no product length rule — the former 512- and
@@ -1221,11 +1222,11 @@ class MeshCentralCliCommandPort:
                 return False
             try:
                 return cancel_probe() is True
-            except Exception:
+            except Exception as exc:
                 # A probe that cannot be read is not an owner's stop. Refusing to
                 # cancel on a transport problem is the only safe answer: the other
                 # side of this choice ends a real command on a real PC.
-                return False
+                return log_and_return(exc, "local_agent_meshcentral_command_port", "cancel_probe", False)
 
         if cancel_probe is not None and not callable(cancel_probe):
             raise ContractError("the cancel probe must be callable")
