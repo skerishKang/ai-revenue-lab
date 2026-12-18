@@ -154,6 +154,12 @@ class DispatchAwareUsageCounterStore:
     async def consume_conversion(self, **kwargs):
         return await self.store.consume_conversion(**kwargs)
 
+    async def _refund(self, **kwargs):
+        refund = getattr(self.store, "_refund", None)
+        if not callable(refund):
+            raise AttributeError("the usage store cannot refund")
+        await refund(**kwargs)
+
 
 class DispatchAwareB14Client(B14Client):
     """Refund failures B62 can prove happened before B14 dispatch.
