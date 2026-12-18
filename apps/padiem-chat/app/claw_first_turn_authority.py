@@ -44,6 +44,7 @@ Fail-closed defaults: the route helper is a no-op unless the host sets
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -52,6 +53,9 @@ from typing import Any, Mapping, Protocol
 
 from .d1_rows import rows_from_result
 from .history import validate_conversation_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "B54_PRODUCT_ID",
@@ -646,8 +650,10 @@ async def reserve_first_turn_grant(
     for _hygiene in ("cleanup_abandoned", "release_expired"):
         try:
             await getattr(store, _hygiene)(user_id, issued, GRANT_CLEANUP_LIMIT)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_first_turn_authority",
+                stage="reserve_first_turn_grant", exc=exc)
     grant_id = _GRANT_ID_PREFIX + uuid.uuid4().hex
     conversation_ref = "chat_" + uuid.uuid4().hex
     if validate_conversation_id(conversation_ref) is None:
@@ -783,8 +789,10 @@ async def complete_first_turn_grant(
             await store.settle(
                 context.grant_id, context.user_id, STATE_FAILED, _iso(_utcnow())
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_first_turn_authority",
+                stage="complete_first_turn_grant", exc=exc)
         return
     try:
         await store.settle(
