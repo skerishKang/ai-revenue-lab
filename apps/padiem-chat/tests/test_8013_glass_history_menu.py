@@ -318,13 +318,13 @@ def test_glass_menu_is_opaque_opens_below_and_clicks_hovers(browser, server):
 
 @requires_browser
 def test_glass_menu_flips_above_when_the_viewport_has_no_space(browser, server):
-    # #9612 (#9667) 이후 모바일 서랍의 최근 대화 목록은 화면 위쪽에 얇게
-    # 놓여, 360 높이에서도 마지막 행 아래에 메뉴가 들어간다. 같은 행에서
+    # #10009 이후 모바일 서랍은 .sidebar-upper 한 줄기가 스크롤 통로다.
+    # 그 통로를 끝까지 내리면 마지막 행 아래에 메뉴가 들어간다. 같은 행에서
     # 화면을 줄이면 아래 공간이 사라지고 메뉴가 행 위로 뒤집힌다.
     ctx, page, errors = open_page(browser, server, 390, 844)
     try:
         open_menu(page, 390)
-        page.locator("#historyList").evaluate("el => { el.scrollTop = el.scrollHeight; }")
+        page.locator(".sidebar-upper").evaluate("el => { el.scrollTop = el.scrollHeight; }")
         page.wait_for_timeout(300)
         last = page.locator("#historyList .history-row").last
         last.locator("summary").evaluate("el => el.click()")
