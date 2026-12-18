@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -53,6 +54,9 @@ from app.identity_enforcement import (
     parse_caller_registry_v1_overlay,
 )
 from app.service_identity import MAX_ENGINE_CALLERS
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 AUTHORITY_DIAGNOSTIC_PATH = "/internal/v1/diagnostics/caller-authority"
 DIAGNOSTIC_TOKEN_ENV = "PADIEM_ENGINE_AUTHORITY_DIAGNOSTIC_TOKEN"
@@ -125,9 +129,12 @@ def _parse_verdict(raw: Any, parser: Any) -> str:
         return "INVALID"
     try:
         parser(raw)
-    except Exception:
+    except Exception as exc:
         # ServiceIdentityError carries static messages, but no exception text
         # is ever allowed near the output channel, so it is dropped entirely.
+        log_swallowed_failure(
+            _LOG, event="authority_diagnostic",
+            stage="parse_verdict", exc=exc)
         return "INVALID"
     return "OK"
 
@@ -282,7 +289,10 @@ def _header_value(headers: Any, name: str) -> Any:
         return None
     try:
         return headers.get(name)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="authority_diagnostic",
+            stage="header_value", exc=exc)
         return None
 
 

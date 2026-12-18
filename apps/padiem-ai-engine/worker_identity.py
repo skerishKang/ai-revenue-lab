@@ -698,7 +698,10 @@ def _telegram_port_for_env(env: Any) -> HttpxTelegramReadPort | None:
         if not paired_chat_ids:
             return None
         return HttpxTelegramReadPort(bot_token=bot_token, paired_chat_ids=paired_chat_ids)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="worker_identity",
+            stage="telegram_port", exc=exc)
         return None
 
 
@@ -744,7 +747,10 @@ def _slack_port_for_env(env: Any) -> HttpxSlackReadPort | None:
             allowed_channel_ids=allowed_channel_ids,
             explicitly_private_channel_ids=private_channel_ids,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="worker_identity",
+            stage="slack_port", exc=exc)
         return None
 
 
