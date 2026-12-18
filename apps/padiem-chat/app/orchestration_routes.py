@@ -1085,6 +1085,7 @@ def _model_first_payload(
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
     *,
+    save_notice: str | None = None,
     turn_status: str = "complete",
     error_code: str | None = None,
     pc_pending: bool = False,
@@ -1116,6 +1117,8 @@ def _model_first_payload(
         )
     if saved_id is not None:
         payload["conversation_id"] = saved_id
+    if save_notice:
+        payload["save_notice"] = save_notice
     return payload
 
 
@@ -1124,6 +1127,7 @@ def _model_first_done_fields(
     grounding_notice: dict[str, Any],
     grounded_evidence: list[dict[str, Any]],
     *,
+    save_notice: str | None = None,
     turn_status: str = "complete",
     error_code: str | None = None,
 ) -> dict[str, Any]:
@@ -1141,6 +1145,8 @@ def _model_first_done_fields(
     if saved_id is not None:
         fields["conversation_id"] = saved_id
         fields["message_id"] = saved_id
+    if save_notice:
+        fields["save_notice"] = save_notice
     return fields
 
 
@@ -1475,6 +1481,7 @@ async def _model_first_json(
             )
         guard.settled = True
         answer, saved_id = outcome
+        save_notice = getattr(outcome, "save_notice", None)
         timing.mark("engine")
         timing.mark("save")
         pending = result_still_pending()
@@ -1482,6 +1489,7 @@ async def _model_first_json(
         return JSONResponse(
             _model_first_payload(
                 answer, saved_id, grounding_notice, grounded_evidence,
+                save_notice=save_notice,
                 turn_status=(
                     "failed" if lane_failed
                     else "in_progress" if pending else "complete"
@@ -1705,6 +1713,7 @@ async def _model_first_ndjson(
                 return
             guard.settled = True
             answer, saved_id = outcome
+            save_notice = getattr(outcome, "save_notice", None)
             timing.mark("engine")
             timing.mark("save")
             pending = result_still_pending()
@@ -1727,6 +1736,7 @@ async def _model_first_ndjson(
                         "done": True,
                         **_model_first_done_fields(
                             saved_id, grounding_notice, grounded_evidence,
+                            save_notice=save_notice,
                             turn_status="failed",
                             error_code=PC_DISPATCH_NO_RESULT_CODE,
                         ),
@@ -1749,6 +1759,7 @@ async def _model_first_ndjson(
                        if pending else {}),
                     **_model_first_done_fields(
                         saved_id, grounding_notice, grounded_evidence,
+                        save_notice=save_notice,
                         turn_status="in_progress" if pending else "complete",
                     ),
                 }

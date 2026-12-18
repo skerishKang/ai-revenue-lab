@@ -1429,6 +1429,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # field, so the live answer states "목록만 조회합니다"
                             # without the notice being folded into the answer text.
                             tool_done["scope_notice"] = lane_scope_notice
+                        if getattr(lane_outcome, "save_notice", None):
+                            tool_done["save_notice"] = lane_outcome.save_notice
                         yield _public_sse("done", tool_done)
                         return
 
