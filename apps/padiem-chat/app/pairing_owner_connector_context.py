@@ -25,6 +25,7 @@ from typing import Any, Callable
 
 from .control_plane_identity import IdentityBridgeError
 from .pairing_context_minute import count_outcome
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 #: Success is remembered for an hour per owner, so a beat does not re-ask.
@@ -76,7 +77,10 @@ def _note_unavailable(app: Any) -> None:
         if getattr(app.state, _NOTED_ATTR, False):
             return
         setattr(app.state, _NOTED_ATTR, True)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pairing_owner_connector_context",
+            stage="note_unavailable", exc=exc)
         return
     # A fixed token only: no owner, device or authority value is ever logged.
     reason = ("authority_missing"
@@ -191,7 +195,10 @@ async def drain_context_marks(app: Any, queue_client: Any) -> int:
     try:
         owners = await queue_client.call(
             "take_connector_context_owners", limit=CONTEXT_MARK_TAKE_LIMIT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pairing_owner_connector_context",
+            stage="drain_context_marks", exc=exc)
         return 0
     if not isinstance(owners, list):
         return 0
