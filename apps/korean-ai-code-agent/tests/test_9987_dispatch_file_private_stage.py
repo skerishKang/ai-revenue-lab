@@ -29,9 +29,8 @@ def _new_tag(dispatch_id: str) -> str:
     return dispatch_id + ":" + uuid4().hex[:16]
 
 
-def _scope_dir(dispatch_id: str) -> Path:
-    name = "padiem-dispatch-" + private_stage.private_scope_name(dispatch_id)
-    return Path(os.environ["LOCALAPPDATA"]) / name
+def _scope_dir(dispatch_id: str, base: Path) -> Path:
+    return base / ("padiem-dispatch-" + private_stage.private_scope_name(dispatch_id))
 
 
 def _ps_quote(value) -> str:
@@ -49,12 +48,52 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _protect_root(root: Path, tmp_path: Path) -> None:
+    """Give the fixture root a DACL holding only the principals the policy trusts.
+
+    A new folder at the drive root inherits a modify right for every signed-in user;
+    without this the ancestor check would refuse every fixture for that reason alone.
+    """
+    script = (
+        "$ErrorActionPreference='Stop';$p=" + _ps_quote(root) + ";"
+        "$a=[Security.AccessControl.DirectorySecurity]::new();"
+        "$a.SetAccessRuleProtection($true,$false);"
+        "foreach($s in @([Security.Principal.WindowsIdentity]::GetCurrent().User,"
+        "[Security.Principal.SecurityIdentifier]::new('S-1-5-18'),"
+        "[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){"
+        "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
+        "$s,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))};"
+        "[IO.Directory]::SetAccessControl($p,$a);'ok'"
+    )
+    assert run_console(script, tmp_path).stdout.strip() == b"ok"
+
+
 @pytest.fixture
-def scopes():
+def staging_base(tmp_path, monkeypatch):
+    """The staging base of one dispatch scope: a protected tree at the system drive root.
+
+    The executing account's real profile can carry another local account's write ACE
+    (#10020); the private-scope checks are about this lane, so the base is isolated.
+    """
+    drive = Path(os.environ.get("SystemDrive", "C:") + "\\")
+    root = drive / ("padiem-9987-fixture-" + uuid4().hex[:12])
+    root.mkdir()
+    try:
+        _protect_root(root, tmp_path)
+        base = root / "base"
+        base.mkdir()
+        monkeypatch.setattr(private_stage, "PRIVATE_BASE", "$base=" + _ps_quote(base) + ";")
+        yield base
+    finally:
+        _remove_tree(root)
+
+
+@pytest.fixture
+def scopes(staging_base):
     tracked: list[Path] = []
 
     def track(dispatch_id: str) -> Path:
-        path = _scope_dir(dispatch_id)
+        path = _scope_dir(dispatch_id, staging_base)
         tracked.append(path)
         return path
 
