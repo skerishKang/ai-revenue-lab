@@ -86,8 +86,9 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
           const bundle=document.querySelector('.sidebar-bottom');
           const tail=document.querySelector('.sidebar-tail');
           const list=document.getElementById('historyList');
+          const scrollport=document.querySelector('.sidebar-upper');
           const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
-          const s=getComputedStyle(list);
+          const s=getComputedStyle(scrollport);
           const visible=[...list.querySelectorAll(':scope > *')]
             .filter(el=>!el.hidden&&el.offsetParent!==null).length;
           const ids=['newsButton','feedbackButton','helpNavLink'].map(id=>!!document.getElementById(id));
