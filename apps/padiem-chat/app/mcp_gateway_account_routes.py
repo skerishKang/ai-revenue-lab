@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from starlette.responses import JSONResponse
@@ -11,6 +12,9 @@ from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
 from .mcp_connector_address import request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 MCP_TOKENS_PATH = "/api/account/mcp/tokens"
@@ -158,7 +162,9 @@ async def mcp_token_delete(request):
         return denied
     try:
         revoked = await _store(request).revoke_token(user_id=owner, token_id=request.path_params["token_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_token_delete", exc=exc)
         return _unavailable()
     if not revoked:
         return _error(404, "mcp_token_not_found", "연결을 찾을 수 없습니다.")

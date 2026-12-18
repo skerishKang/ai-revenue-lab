@@ -421,7 +421,9 @@ async def _owns_generated_document(
         owned = lookup(product_user_id, document_id)
         if inspect.isawaitable(owned):
             owned = await owned
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _logger, event="claw_routes", stage="owns_generated_document", exc=exc)
         return False
     return owned is not None
 

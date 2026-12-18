@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -39,12 +40,15 @@ from .approved_memory import (
     validate_memory_id,
 )
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
 from .project_files import project_file_trash_expired
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .control_plane_identity_shadow import (
     request_canonical_session_id,
     resolve_refreshed_session,
 )
+
+_LOG = logging.getLogger(__name__)
 
 MAX_MEMORY_BODY_BYTES = 64 * 1024
 
@@ -117,7 +121,9 @@ def _require_owner(request: Request) -> str | None:
         return None
     try:
         uid = current_user_id(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="require_owner", exc=exc)
         return None
     return uid if uid else None
 

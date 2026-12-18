@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Mapping, Protocol
@@ -55,11 +56,14 @@ from kagent.connector_version_compat import (
     derive_device_compatibility,
 )
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
 from .claw_local_projection import (
     WEB_HANDOFF_CONTRACT_VERSION,
     handoff_projection,
     translate_device_lifecycle,
 )
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "CLAW_LOCAL_ACCESS_PATH",
@@ -160,7 +164,9 @@ async def _owner_has_linked_pc(request: Request, owner_id: str) -> bool:
         links = reader(user_id=owner_id)
         if inspect.isawaitable(links):
             links = await links
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_local_access_routes", stage="owner_has_linked_pc", exc=exc)
         return False
     return isinstance(links, list) and bool(links)
 
