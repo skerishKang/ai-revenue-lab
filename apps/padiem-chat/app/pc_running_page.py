@@ -10,11 +10,16 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import time
 
 from padiem_ai_core.pc_detached_page import (
     page_text, parse_detached_output_page, valid_page_request,
 )
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 REFUSED_PAGE = "pc_output_page_refused"
 UNAVAILABLE_PAGE = "pc_output_page_unavailable"
@@ -79,7 +84,9 @@ async def read_reported_shell_page(history, *, user_id, job_id, offset, length):
         return None
     try:
         frame = await reader(user_id=user_id, dispatch_id=job_id, offset=offset, length=length)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_running_page", stage="read_reported_shell_page", exc=exc)
         return None
     if not isinstance(frame, str):
         return None

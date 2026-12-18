@@ -20,10 +20,15 @@ whenever the evidence is missing, old, partial or unreadable the word is
 from __future__ import annotations
 
 import inspect
+import logging
 from datetime import datetime
 from typing import Any
 
 from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: The same bound the Mesh presence receipt is trusted for. The executor sends
 #: an unchanged observation again every minute, so a healthy lane is never older.
@@ -101,7 +106,9 @@ async def load_command_ready(store: Any, *, device_id: str, now: datetime) -> di
         row = loader(device_id=device_id)
         if inspect.isawaitable(row):
             row = await row
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_command_ready", stage="load_command_ready", exc=exc)
         return unknown_command_ready()
     return command_ready_view(row, device_id=device_id, now=now)
 

@@ -12,6 +12,7 @@ from .platform_model_authority import is_model_admin
 from .session_identity_cache import cache_for_request as _identity_cache_for_request
 from .session_identity_cache import session_material_for
 from .session_identity_cache import ttl_seconds as _identity_cache_ttl_seconds
+from .swallowed_failure_log import log_swallowed_failure
 
 _log = logging.getLogger(__name__)
 
@@ -252,7 +253,10 @@ async def selected_admin_denial(request, user_id):
         return JSONResponse({"error": {"code": "admin_unavailable", "message": "관리자 확인 기능을 사용할 수 없습니다."}}, status_code=503)
     try:
         is_admin = await verify(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _log, event="member_grade_access",
+            stage="selected_admin_denial", exc=exc)
         return JSONResponse({"error": {"code": "admin_unavailable", "message": "관리자 확인에 실패했습니다. 잠시 후 다시 시도해 주세요."}}, status_code=503)
     if is_admin is not True:
         return JSONResponse({"error": {"code": "admin_forbidden", "message": "관리자 전용 기능입니다."}}, status_code=403)

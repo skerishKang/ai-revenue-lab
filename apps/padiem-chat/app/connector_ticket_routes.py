@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,6 +18,9 @@ from .config import Settings
 from .control_plane_identity import IdentityBridgeError
 from .control_plane_identity_worker import PrivateGoogleConnectTicket
 from .same_origin_guard import expected_browser_origin, expected_browser_origins
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 MAX_TICKET_REQUEST_BODY_BYTES = 1_024
@@ -139,7 +143,10 @@ async def google_connector_ticket(request: Request) -> JSONResponse:
 
     try:
         profile = await history_store.get_user(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_ticket_routes",
+            stage="google_connector_ticket_profile", exc=exc)
         return _error(503, "connector_ticket_unavailable", "Google 연결을 현재 사용할 수 없습니다.")
     if profile is None:
         return _error(401, "authentication_required", "로그인이 필요합니다.")

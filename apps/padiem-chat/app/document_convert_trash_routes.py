@@ -41,7 +41,10 @@ async def convert_job_delete(request: Request):
             return _unavailable()
         if not await ledger.trash.move(Target.JOB, uid, job.id):
             return _busy() if await ledger.get_job(uid, job.id) else _not_found()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="convert_job_delete", exc=exc)
         return _unavailable()
     return JSONResponse({"job_id": job.id, "deleted_items": job.item_count})
 

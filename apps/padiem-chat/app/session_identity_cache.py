@@ -101,7 +101,7 @@ async def invalidate_for_target_change(db: Any, user_id: str) -> None:
     """저장소 변경 뒤: 로컬 전 인스턴스를 비우고 세대 번호를 올려 다른 워커에 알린다.
 
     세대 표가 없는 저장소에서는 번호 올리기가 조용히 실패하고 로컬 삭제만 남는다
-    (그 경우에도 짧은 수명 5초 안에 재해석된다).
+    (그 경우에도 기본 5초, 설정 상한 60초 안에 재해석된다).
     """
 
     invalidate_everywhere(user_id=user_id)

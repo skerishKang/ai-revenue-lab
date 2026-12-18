@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
 from .pc_delegation_store import PcDelegationStoreError, validate_stored_pc_delegation
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 
 PC_DELEGATION_PATH = "/api/account/pc-delegations"
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
@@ -49,7 +52,9 @@ async def pc_delegation_get(request):
         return _unavailable()
     try:
         settings = await store.load(owner_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_delegation_routes", stage="pc_delegation_get", exc=exc)
         return _unavailable()
     return JSONResponse({"ok": True, **settings}, headers=_NO_STORE)
 

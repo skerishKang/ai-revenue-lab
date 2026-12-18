@@ -12,6 +12,7 @@ No write, rotate, create or delete action exists in this slice.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -21,6 +22,9 @@ from starlette.responses import JSONResponse
 from .b14_slot_status_source import SlotStatusUnavailable
 from .central_model_control_routes import _catalog_limits, _central_admin, _error
 from .model_admin_source_limits import use_source_limits
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SLOT_STATUS_ROUTE = "/api/admin/credential-slots"
 
@@ -136,7 +140,10 @@ async def credential_slots_status(request: Request):
             payload = await fetch()
     except SlotStatusUnavailable as exc:
         return _error(502, exc.code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="credential_slots_routes",
+            stage="credential_slots_status", exc=exc)
         return _error(502, "credential_slots_unavailable")
 
     slots = _safe_slots(payload)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -17,7 +18,9 @@ from .calendar_session_authority import (
 )
 from .same_origin_guard import expected_browser_origin
 from .auth_validation_cache import drop_cached_owner_scope_of
+from .swallowed_failure_log import log_swallowed_failure
 
+_LOG = logging.getLogger(__name__)
 
 _HEADERS = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 
@@ -114,7 +117,10 @@ async def _disconnect(
             not isinstance(result, int) or not 0 <= result <= 32
         ):
             return _reply(503, "connector_disconnect_unverified")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_disconnect_routes",
+            stage="disconnect_connector", exc=exc)
         return _reply(503, unavailable_code)
     # The connector tool offer is cached per user for one short window; a
     # revoked grant must stop being declared at once.
