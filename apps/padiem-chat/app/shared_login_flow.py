@@ -585,8 +585,10 @@ class SharedLoginFlow(ComparisonFlow):
                                 account_id=claims.get('accountId'),
                                 valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
                             )
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    logger, event="shared_login_flow",
+                    stage="finish_record_allowed_session", exc=exc)
             # Same retry point for a failed external AI credential revocation.
             # Its failure never revives a session or external credential, so it
             # stays logged and non-blocking.
@@ -671,8 +673,10 @@ class SharedLoginFlow(ComparisonFlow):
                 try:
                     from .auth_validation_cache import record_auth_revocation
                     await record_auth_revocation(request, user_ids=(user,))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="refresh_record_auth_revocation", exc=exc)
                 response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
                 return clear_shared_cookies(response)
             # Same retry point for a failed external AI credential revocation.

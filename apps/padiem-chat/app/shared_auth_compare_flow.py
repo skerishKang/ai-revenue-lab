@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import inspect
 import json
+import logging
 import secrets
 import re
 import time
@@ -13,6 +14,7 @@ from urllib.parse import urlencode
 
 from .shared_auth_compare_webcrypto import WorkerES256
 from .shared_login_timing import record_login_timing
+from .swallowed_failure_log import log_swallowed_failure
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
@@ -20,6 +22,7 @@ AUTH = 'https://auth.padiem.net'
 TOKEN_URL = AUTH + '/token'
 COOKIE = '__Host-padiem-compare-state'
 CALLBACK = 'https://chat.padiem.net/_test/auth/account-comparison/callback'
+_LOG = logging.getLogger(__name__)
 
 
 def _b64(value):
@@ -91,10 +94,12 @@ async def exchange_with_httpx(url, data, *, client=None):
                             error = json.loads(error_body)
                             if isinstance(error, dict) and error.get('error') == 'invalid_grant':
                                 rejection_code = 'invalid_grant'
-                    except Exception:
+                    except Exception as exc:
                         # The response status already determines the existing
                         # closed-rejection behavior if its optional body is unreadable.
-                        pass
+                        log_swallowed_failure(
+                            _LOG, event="shared_auth_compare_flow",
+                            stage="exchange_rejection_body", exc=exc)
                     raise ValueError(rejection_code)
                 if response.status_code != 200:
                     # 5xx and unexpected statuses stay retryable (never a 401).
@@ -306,8 +311,9 @@ class ComparisonFlow:
             value = await _await(self.comparator(request, token))
             if value in {'MATCH','MISMATCH','UNKNOWN'}:
                 result = value
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="shared_auth_compare_flow", stage="callback", exc=exc)
         response = JSONResponse({'result':result}, headers=headers)
         response.delete_cookie(COOKIE, path='/', secure=True, httponly=True, samesite='lax')
         return response

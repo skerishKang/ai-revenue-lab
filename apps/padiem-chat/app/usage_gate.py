@@ -200,8 +200,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume_conversion", exc=exc)
         return UsageDecision(
             allowed=True,
             subject_type=subject_type,
@@ -379,8 +380,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume", exc=exc)
 
         return UsageDecision(
             allowed=True,

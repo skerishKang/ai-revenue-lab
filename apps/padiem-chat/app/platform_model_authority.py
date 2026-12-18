@@ -63,7 +63,9 @@ def _admin_memo_for(request):
         memo = {}
         try:
             setattr(state, "_padiem_is_model_admin_memo", memo)
-        except Exception:  # noqa: BLE001 - 메모를 못 붙이면 매번 새로 판정한다
+        except Exception as exc:  # noqa: BLE001 - 메모를 못 붙이면 매번 새로 판정한다
+            log_swallowed_failure(
+                _LOG, event="platform_model_authority", stage="admin_memo_for", exc=exc)
             return None
     return memo if isinstance(memo, dict) else None
 
