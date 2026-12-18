@@ -1422,7 +1422,6 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         timing.set_outcome("tool_lane")
                         yield _public_sse("delta", {"delta": strip_turn_status_footer(lane_answer)})
                         tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer)}
-                        tool_done.update(lane_save_fields(lane_outcome))
                         if lane_conversation_id:
                             tool_done["conversation_id"] = lane_conversation_id
                         if lane_scope_notice:
@@ -1430,7 +1429,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # field, so the live answer states "목록만 조회합니다"
                             # without the notice being folded into the answer text.
                             tool_done["scope_notice"] = lane_scope_notice
-                        yield _public_sse("done", tool_done)
+                        yield _public_sse("done", {**tool_done, **lane_save_fields(lane_outcome)})
                         return
 
 

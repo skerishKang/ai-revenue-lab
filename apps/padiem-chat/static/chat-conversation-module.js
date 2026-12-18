@@ -270,6 +270,11 @@
       ? window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)
       : result.answer;
     content.appendChild(paragraph);
+    if (typeof result.save_notice === "string" && result.save_notice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: result.save_notice });
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
     window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result);
     if (Number.isInteger(result.project_files_used) && result.project_files_used > 0) {
       const used = document.createElement("small");
