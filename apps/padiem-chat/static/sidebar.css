@@ -738,9 +738,6 @@ html body .app-shell .sidebar .sidebar-bottom {
     scrollbar-color: var(--sidebar-history-scroll-scrollbar);
     scroll-padding-block: 8px 34px;
     padding-bottom: 28px;
-    /* Fade only the last few pixels; glass disables this mask to preserve backdrop contrast. */
-    -webkit-mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
-    mask-image: var(--sidebar-history-edge-mask, linear-gradient(to bottom, black calc(100% - 8px), transparent));
   }
   html body .app-shell .sidebar .sidebar-bottom {
     flex: 0 0 auto;

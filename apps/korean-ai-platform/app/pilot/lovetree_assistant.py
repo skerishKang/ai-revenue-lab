@@ -39,16 +39,18 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from .scout_draft import (
-    SCOUT_ATTEMPT_SECONDS,
-    SCOUT_FIRST_BYTE_SECONDS,
-    SCOUT_RESPONSE_DEADLINE_SECONDS,
+from .generic_task_shared import (
+    ATTEMPT_SECONDS,
+    FIRST_BYTE_SECONDS,
+    _PRIVATE_KEY_PARTS,
+    _key_part,
     extract_first_json_object,
 )
+from .scout_draft import SCOUT_RESPONSE_DEADLINE_SECONDS
 from .user_tier import USER_TIER_FIELD, daily_limit_applies, normalize_user_tier
 
-LOVETREE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
-LOVETREE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
+LOVETREE_FIRST_BYTE_SECONDS = FIRST_BYTE_SECONDS
+LOVETREE_ATTEMPT_SECONDS = ATTEMPT_SECONDS
 LOVETREE_BUDGET_SECONDS = SCOUT_RESPONSE_DEADLINE_SECONDS
 LOVETREE_MESSAGE_TURN_LIMIT = 8  # tier-limit-keep: 3 agreed caller context bound
 LOVETREE_MESSAGE_MAX_CHARS = 2000  # tier-limit-keep: 3 agreed per-turn bound
@@ -129,13 +131,6 @@ _PROPOSAL_FIELDS = frozenset({"title", "tags", "memo", "tree_id"})
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _USER_HASH = re.compile(r"^[A-Fa-f0-9]{32,128}$")
-_PRIVATE_KEY_PARTS = frozenset({
-    "email", "e_mail", "phone", "address", "birth", "birthdate", "password",
-    "secret", "credential", "contact", "profile", "recipient", "other_person",
-    "other_user", "friend", "friends", "family", "owner_name", "real_name",
-})
-
-
 class LovetreeRequestError(ValueError):
     """A malformed or privacy-crossing request; submitted content is not echoed.
 
@@ -184,10 +179,6 @@ class InMemoryLovetreeLedger:
             "status": status,
             "char_count": char_count,
         })
-
-
-def _key_part(value: Any) -> str:
-    return value.strip().lower().replace("-", "_").replace(" ", "_") if isinstance(value, str) else ""
 
 
 def _join_field(path: str, segment: Any) -> str:

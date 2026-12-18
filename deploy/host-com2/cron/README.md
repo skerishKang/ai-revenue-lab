@@ -1,9 +1,10 @@
 # COM2 Chat scheduled lane (systemd timer)
 
-The Cloudflare Chat Worker has exactly one cron lane: `worker.py` `Default.scheduled()` →
-`run_scheduled_automation_source` (Claw automation tick). This folder prepares the COM2 host
-replacement — a `oneshot` service run by a `systemd` timer — without installing, starting or
-enabling anything.
+The Cloudflare Chat Worker has a source-declared daily cron (`17 3 * * *`): `worker.py`
+`Default.scheduled()` runs `run_account_deletion_audit_retention` and
+`run_scheduled_automation_source` (the Claw automation tick stays behind its explicit switch).
+This folder prepares the COM2 host replacement — `oneshot` services run by `systemd` timers —
+without installing, starting or enabling anything.
 
 **Status: package only.** Nothing here runs on a host until the CTO applies it, and applying it
 never starts the timer.
@@ -33,7 +34,7 @@ preparing: it is the only moving part of step ⑥ that does not depend on the en
 | `install-cron.sh` | dry-run by default; `--apply` writes units and copies the scripts. Never starts or enables |
 | `status-cron.sh` | read-only timer/service/last-tick status |
 | `cron.env.example` | names only; the values live in the host env file |
-| `cron_parity.json` | the 1:1 job ↔ unit manifest the parity test reads (today: one job, the automation tick) |
+| `cron_parity.json` | the Worker-task ↔ timer-job manifest the parity test reads (automation tick and expired-purge/retention jobs) |
 
 ## Profiles
 
@@ -50,10 +51,10 @@ The staging timer must never point at the production data root or the 8797 queue
 
 ## Schedule
 
-`wrangler.toml` declares no `[triggers]`/`crons`, so the deployed Cloudflare trigger is owned by
-the dashboard, not by source. That means the period cannot be copied from the repository, and this
-package does not guess one: `CRON_SCHEDULE` must be supplied at install time and must equal the
-deployed trigger read from the dashboard at cutover. Without it the installer refuses:
+`wrangler.toml` declares the daily retention cron `[triggers] crons = ["17 3 * * *"]`. The
+deployed trigger remains dashboard-owned and is confirmed at cutover, so this package does not
+copy or guess the deployed period: `CRON_SCHEDULE` must be supplied at install time and must equal
+the deployed trigger read from the dashboard at cutover. Without it the installer refuses:
 `CRON_INSTALL=REFUSED reason=CRON_SCHEDULE_REQUIRED`.
 
 A staging timer may run faster than production; only the production value has to match Cloudflare.
@@ -75,8 +76,8 @@ Two different overlaps exist and only one is prevented locally:
 
 ## Cutover order (no double tick)
 
-1. **Cloudflare side off.** `wrangler.toml` has no `[triggers]` entry, so there are two independent
-   levers and both are checked:
+1. **Cloudflare side off.** `wrangler.toml` declares the daily retention cron and the automation
+   flag is false, so there are two independent levers and both are checked:
    - Worker variable `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` is absent or `false` — the scheduled
      handler returns before it touches automation storage. In source the flag is commented out
      (`wrangler.toml` `[vars]`), so read the **deployed** value, do not assume it.
@@ -110,11 +111,12 @@ file it references.
 
 ## The expired_purge job (COM2-only, not installed)
 
-`expired_purge` is a second job in `cron_parity.json` with `"com2_only": true`: it has no Cloudflare
-side at all — `worker.py` declares no scheduled handler and no cron for it, so the 1:1 Worker-lane
-checks skip it on purpose. Its unit name comes from the profile's own `PURGE_UNIT_NAME`
-(`padiem-chat-expired-purge-staging` / `padiem-chat-expired-purge-com2`), rendered from the same
-templates and the same UTC `CRON_SCHEDULE` rule as the automation tick.
+`expired_purge` is the second timer job in `cron_parity.json`. Its own `app.expired_purge` entry is
+COM2-only (`com2_only_entries`) — `worker.py` declares no scheduled handler for it — while its
+`run-expired-purge.sh` also runs `app.retention_purge`, the COM2 replacement for the Worker's daily
+account-deletion audit-retention handler. Its unit name comes from the profile's own
+`PURGE_UNIT_NAME` (`padiem-chat-expired-purge-staging` / `padiem-chat-expired-purge-com2`),
+rendered from the same templates and the same UTC `CRON_SCHEDULE` rule as the automation tick.
 
 | Piece | Source |
 | --- | --- |

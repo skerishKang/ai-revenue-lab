@@ -1,7 +1,6 @@
 """Validate owner registry options and translate product depth to the installed wire."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from padiem_ai_core.conversation_bounds import (
@@ -17,6 +16,7 @@ from padiem_ai_core.conversation_bounds import (
 from padiem_ai_core.tier_limits import limits_for_admin
 
 from .errors import PilotError
+from .generic_task_shared import WireDepth
 
 
 class ConversationInputTooLong(PilotError):
@@ -117,30 +117,6 @@ def _validate_depth(row: dict, wires: tuple[str, ...], context: int) -> None:
         not budgets[depth] for depth in budgets if depth != "off"
     ):
         raise ValueError("only off uses a zero depth budget")
-
-
-@dataclass(frozen=True, slots=True)
-class WireDepth:
-    effort: str | None = None
-    level: str | None = None
-    budget: int | None = None
-
-    def compatible(self) -> dict:
-        if self.effort is not None:
-            return {"reasoning_effort": self.effort}
-        config = {}
-        if self.level is not None:
-            config = {"thinking_level": self.level.lower()}
-        elif self.budget is not None:
-            config = {"thinking_budget": self.budget}
-        return {"extra_body": {"google": {"thinking_config": config}}} if config else {}
-
-    def native(self) -> dict:
-        if self.level is not None:
-            return {"thinkingLevel": self.level}
-        if self.budget is not None:
-            return {"thinkingBudget": self.budget}
-        return {}
 
 
 def turn_depth(
