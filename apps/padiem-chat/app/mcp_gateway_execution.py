@@ -340,6 +340,11 @@ _TOOLS = {
     # digest, so an overwrite approval can never run an append and the other
     # way around. Absent mode is the only behavior this tool ever had.
     "pc_write": ("files_write", "claw.pc.write_file", {"path", "content", "mode", "job_id"}),
+    # #109: a chat attachment is saved by the server's chunked command lane
+    # below. The table entry keeps the closed MCP schema/validation contract;
+    # execution branches before the Engine wire because no text content exists.
+    "pc_write_attachment": ("files_write", "claw.pc.write_file", {
+        "path", "chat_attachment_id", "job_id"}),
     # #7065: the same write lane, with the part of the file named instead of the
     # whole new content. pc_write's approval, backup, scope check and account
     # line all apply unchanged.
@@ -759,6 +764,19 @@ async def _stage_mcp_shell_run(
     return run_id, conversation_id
 
 
+async def _pc_write_attachment_lane(
+    request, uid, device_id, token_id, session, subject_id, workspace_id,
+    arguments, approval_id, new_run_id, append_notice,
+):
+    from .mcp_pc_attachment import execute_pc_write_attachment
+    return await execute_pc_write_attachment(
+        request, uid=uid, device_id=device_id, token_id=token_id,
+        session=session, subject_id=subject_id, workspace_id=workspace_id,
+        arguments=arguments, approval_id=approval_id, new_run_id=new_run_id,
+        append_notice=append_notice if callable(append_notice) else None,
+    )
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -899,6 +917,7 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     if not ready:
         raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
                                cause=reason)
+    if tool_name == "pc_write_attachment": return await _pc_write_attachment_lane(request, uid, device_id, token_id, session, subject_id, workspace_id, arguments, approval_id, _new_lane_run_id, _append_lane_notice)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")
     # A caller that has never seen this PC's folders cannot name a relative
