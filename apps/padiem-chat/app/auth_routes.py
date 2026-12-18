@@ -1267,6 +1267,26 @@ async def password_login(request: Request) -> JSONResponse:
     )
 
 
+async def _invalidate_canonical_session_cache(
+    request: Request, *, user_id: str, session_id: str,
+    confirm_generation: bool,
+) -> bool:
+    """Invalidate the canonical session cache, retrying one failed attempt."""
+    for _attempt in range(2):
+        try:
+            from .auth_validation_cache import invalidate_auth_cache
+
+            await invalidate_auth_cache(
+                request, user_id=user_id, session_id=session_id,
+                confirm_generation=confirm_generation)
+            return True
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes",
+                stage="revoke_canonical_session_cache_invalidate", exc=exc)
+    return False
+
+
 async def _revoke_canonical_session(
         request: Request, *, confirm_generation: bool = False) -> str | None:
     """Revoke the canonical session behind this cookie.
@@ -1291,15 +1311,12 @@ async def _revoke_canonical_session(
         # local cookie and succeeds — with or without a sid in the cookie.
         # #9565 검토: 로컬 캐시(등급·관리자 제한)는 권위 유무와 관계없이 여기서 비운다.
         if claims is not None:
-            try:
-                from .auth_validation_cache import invalidate_auth_cache
-
-                await invalidate_auth_cache(
-                    request, user_id=claims.user_id,
-                    session_id=canonical_session_id,
-                    confirm_generation=confirm_generation)
-            except Exception:  # noqa: BLE001 - 쿠키 정리 자체는 실패로 만들지 않는다
-                pass
+            if not await _invalidate_canonical_session_cache(
+                request, user_id=claims.user_id,
+                session_id=canonical_session_id,
+                confirm_generation=confirm_generation,
+            ):
+                return "session_revocation_failed"
         return None
     revoke = getattr(authority, "revoke_auth_session", None)
     if not callable(revoke):
@@ -1316,12 +1333,10 @@ async def _revoke_canonical_session(
             return "session_revocation_failed"
         # The canonical session is already gone, so the stored cookie can no
         # longer authenticate anything. The outcome is already true.
-    try:
-        from .auth_validation_cache import invalidate_auth_cache
-        await invalidate_auth_cache(request, user_id=claims.user_id,
-                                    session_id=canonical_session_id,
-                                    confirm_generation=confirm_generation)
-    except Exception:
+    if not await _invalidate_canonical_session_cache(
+        request, user_id=claims.user_id, session_id=canonical_session_id,
+        confirm_generation=confirm_generation,
+    ):
         return "session_revocation_failed"
     # #6460: the cached connector scope was derived from the session this call
     # just revoked, so it is dropped with it (logout and the password change
@@ -1334,8 +1349,10 @@ async def _revoke_canonical_session(
 
         record_denylist(canonical_session_id, None)
         record_denylist_from_access_cookie(request.cookies)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="revoke_canonical_session_record_denylist", exc=exc)
     return None
 
 
@@ -1442,7 +1459,7 @@ async def password_change(request: Request) -> JSONResponse:
             return _auth_error(
                 503,
                 failure,
-                "세션을 종료하지 못했습니다. 다시 시도해 주세요.",
+                "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
             )
         # #5441: end the sessions of this account on the other devices too. The
         # reviewed single-session revocation above stays in force; this is the
@@ -1763,7 +1780,7 @@ async def logout(request: Request) -> JSONResponse:
         response = _auth_error(
             503,
             failure,
-            "로그아웃을 완료하지 못했습니다. 다시 시도해 주세요.",
+            "로그아웃을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
         )
         _clear_shared_family(response)
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
