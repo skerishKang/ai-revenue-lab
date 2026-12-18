@@ -55,6 +55,7 @@ from .public_chat import public_chat_result
 from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_a2ui_cards, declared_product_surface, declared_util_scope
 from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .request_telemetry import emit_stage_event
+from .swallowed_failure_log import log_swallowed_failure
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
 from .web_tools import WebToolError
@@ -840,6 +841,21 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
         )
     return None
 
+async def _pc_work_context_preflight(request, uid):
+    """Best-effort PC work context for a chat preflight; failure is logged."""
+    if uid is None:
+        return None
+    from .pc_work_context import build_pc_work_context_text
+
+    try:
+        result = await build_pc_work_context_text(request, owner_id=uid)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_routes", stage="pc_preflight", exc=exc)
+        return None
+    return result if isinstance(result, str) else None
+
+
 async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context):
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
@@ -850,15 +866,7 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
         return await drive_general_grounding(request, latest_user_text)
 
     async def _pc_preflight() -> str | None:
-        if uid is None:
-            return None
-        from .pc_work_context import build_pc_work_context_text
-
-        try:
-            result = await build_pc_work_context_text(request, owner_id=uid)
-        except Exception:
-            return None
-        return result if isinstance(result, str) else None
+        return await _pc_work_context_preflight(request, uid)
 
     async def _usage_preflight():
         if not request.app.state.usage_gate_enforced:
@@ -1661,15 +1669,7 @@ async def api_chat(request: Request) -> JSONResponse:
         return await drive_general_grounding(request, latest_user_text)
 
     async def _pc_preflight() -> str | None:
-        if uid is None:
-            return None
-        from .pc_work_context import build_pc_work_context_text
-
-        try:
-            result = await build_pc_work_context_text(request, owner_id=uid)
-        except Exception:
-            return None
-        return result if isinstance(result, str) else None
+        return await _pc_work_context_preflight(request, uid)
 
     drive_result, pc_work_result = await asyncio.gather(_drive_preflight(), _pc_preflight(), return_exceptions=True)
 

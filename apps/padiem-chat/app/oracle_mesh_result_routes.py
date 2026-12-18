@@ -38,6 +38,7 @@ from .oracle_mesh_result_projection import (
     _file_read_part_messages, _file_read_stored_content,
     _oracle_mesh_read_result_outcome, _oracle_mesh_read_result_verify,
 )
+from .swallowed_failure_log import log_swallowed_failure
 
 
 async def _store_oracle_mesh_read_original(
@@ -481,7 +482,9 @@ async def _close_connector_run(history_store, dispatch, summary) -> None:
     try:
         await seal(user_id=dispatch["user_id"], run_id=dispatch["run_id"],
                    summary=summary, status="completed")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _RESULT_LOG, event="oracle_mesh_result_routes", stage="close_connector_run", exc=exc)
         return
 
 

@@ -23,6 +23,7 @@ import asyncio
 import inspect
 import io
 import json
+import logging
 import os
 import zipfile
 from dataclasses import dataclass
@@ -65,6 +66,7 @@ from .document_convert_trash_routes import (
     convert_job_delete as convert_job_delete,
 )
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
+from .swallowed_failure_log import log_swallowed_failure
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
 from .pdfmd_scan_ocr import plan_scan_pages, scan_ocr_enabled
 from .platform_model_authority import is_model_admin
@@ -84,6 +86,8 @@ from padiem_ai_core.pdf_markdown import (
     convert_pdf_to_markdown,
     read_pdf_page_count,
 )
+
+_LOG = logging.getLogger(__name__)
 
 PDF_MEDIA_TYPE = "application/pdf"
 ZIP_MEDIA_TYPE = "application/zip"
@@ -114,6 +118,7 @@ class _BackgroundRun:
     user_id: str
     item: ConvertItemRecord
     job: ConvertJobRecord
+    refund_quota: object | None = None
 
 
 #: Background conversions started by convert_item_run, keyed by the task that
@@ -328,6 +333,26 @@ def _conversion_quota_denied(decision: UsageDecision) -> JSONResponse:
     if decision.limit is not None:
         body["conversion"] = {"daily_limit": decision.limit, "remaining": 0}
     return JSONResponse(body, status_code=decision.status_code or 429)
+
+
+def _conversion_refund(usage_gate, decision: UsageDecision):
+    done = False
+
+    async def refund() -> None:
+        nonlocal done
+        if done:
+            return
+        done = True
+        refund_conversion = getattr(usage_gate, "refund_conversion", None)
+        if not callable(refund_conversion):
+            return
+        try:
+            await refund_conversion(decision)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+
+    return refund
 
 
 async def convert_jobs_collection(request: Request):
@@ -597,7 +622,9 @@ async def _exceeds_page_limit(bucket, item, page_limit: int) -> bool:
             media_type=PDF_MEDIA_TYPE,
             payload=payload,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="exceeds_page_limit", exc=exc)
         return False
     return page_count > page_limit
 
@@ -612,6 +639,7 @@ async def _run_conversion(
     scan_model_id: str | None = None,
     scan_limits: TierLimits = MEMBER_LIMITS,
     scan_grade: str | None = None,
+    refund_quota=None,
 ) -> None:
     """Convert, store, record failure and roll the job up — the request-free
     half of convert_item_run. Every state change is the same ledger path the
@@ -622,6 +650,12 @@ async def _run_conversion(
     the conversion it was before the scan slice: one Core conversion, no page
     rows, no model call.
     """
+
+    async def fail_item(code: str, status: int, **kwargs):
+        response = await _fail(ledger, uid, item, job, code, status, **kwargs)
+        if refund_quota is not None:
+            await refund_quota()
+        return response
 
     try:
         try:
@@ -643,7 +677,7 @@ async def _run_conversion(
                         mode=job.mode, notices=_PRODUCT_NOTICES,
                     )
                     if page_limit is not None and result.page_count > page_limit:
-                        await _fail(ledger, uid, item, job, "document_page_limit", 422)
+                        await fail_item("document_page_limit", 422)
                         return
                     # Owner decision 2026-12-17: the page names its grade so B14
                     # reads that grade's image order, and an answer from a model
@@ -654,7 +688,7 @@ async def _run_conversion(
                         accepted_models=b66_grade_image_model_ids(scan_grade),
                         product_tier=scan_grade,
                     )
-                    await run_scan_pages(
+                    scan_result = await run_scan_pages(
                         ledger=ledger,
                         bucket=bucket,
                         user_id=uid,
@@ -665,6 +699,10 @@ async def _run_conversion(
                         base_markdown=result.markdown,
                         daily_limit=scan_daily_limit_for_grade(scan_limits.scan_daily_pages),
                     )
+                    if (isinstance(scan_result, dict)
+                            and scan_result.get("status") == JOB_STATUS_FAILED
+                            and refund_quota is not None):
+                        await refund_quota()
                     return
             result = await asyncio.to_thread(
                 convert_pdf_to_markdown,
@@ -675,25 +713,24 @@ async def _run_conversion(
                 # Checked on the conversion result: over-limit items fail
                 # before markdown or completion state is written, nothing
                 # is stored, and the reason travels with the item.
-                await _fail(ledger, uid, item, job, "document_page_limit", 422)
+                await fail_item("document_page_limit", 422)
                 return
             if _has_no_readable_text(result):
                 # A scan has no result to compare. Recorded as the failure it
                 # is, before any markdown object is written, so the history
                 # shows 실패 with the reason instead of 검토중 over an empty
                 # comparison.
-                await _fail(
-                    ledger, uid, item, job, SCANNED_NO_TEXT_CODE, 422,
-                    page_count=result.page_count,
+                await fail_item(
+                    SCANNED_NO_TEXT_CODE, 422, page_count=result.page_count,
                 )
                 return
         except DocumentNormalizationError as exc:
-            await _fail(ledger, uid, item, job, exc.code, 422)
+            await fail_item(exc.code, 422)
             return
         except ScanPublicationUncertain:
             return
         except Exception:
-            await _fail(ledger, uid, item, job, "convert_failed", 503)
+            await fail_item("convert_failed", 503)
             return
         key = markdown_object_key(uid, job.id, item.id)
         try:
@@ -702,7 +739,7 @@ async def _run_conversion(
                 httpMetadata={"contentType": "text/markdown"},
             )
         except Exception:
-            await _fail(ledger, uid, item, job, "convert_store_unavailable", 503)
+            await fail_item("convert_store_unavailable", 503)
             return
         try:
             await ledger.complete_item(
@@ -729,7 +766,7 @@ async def _run_conversion(
         # _fail swallows its own ledger errors; an escape here would leave the
         # row working until the restart deadline takes it over, so the net
         # still records the failure instead of leaking the exception.
-        await _fail(ledger, uid, item, job, "convert_failed", 503)
+        await fail_item("convert_failed", 503)
 
 
 async def drain_background_runs(timeout: float | None = None) -> int:
@@ -780,6 +817,8 @@ async def _record_stopped_run(run: _BackgroundRun) -> None:
         await _fail(
             run.ledger, run.user_id, current, run.job, SHUTDOWN_INTERRUPTED_CODE, 503
         )
+        if run.refund_quota is not None:
+            await run.refund_quota()
     except Exception:
         pass
 
@@ -844,6 +883,7 @@ async def convert_item_run(request: Request):
         # Another request changed the row first: it owns this run.
         return await _run_already_claimed(ledger, uid, item, job)
     envelope: dict | None = None
+    refund_quota = None
     if usage_gate_enforced:
         started = False
         try:
@@ -879,6 +919,7 @@ async def convert_item_run(request: Request):
                     )
                 return _conversion_quota_denied(decision)
             envelope = _conversion_quota_payload(decision)
+            refund_quota = _conversion_refund(usage_gate, decision)
             started = True
         finally:
             if not started:
@@ -901,6 +942,7 @@ async def convert_item_run(request: Request):
         _run_conversion(
             ledger, bucket, uid, working, job, page_limit, scan_model_id,
             scan_limits, grade if scan_model_id else None,
+            refund_quota=refund_quota,
         )
     )
 
@@ -910,7 +952,8 @@ async def convert_item_run(request: Request):
 
     task.add_done_callback(_release_run)
     _BACKGROUND_RUNS[task] = _BackgroundRun(
-        task=task, ledger=ledger, user_id=uid, item=working, job=job
+        task=task, ledger=ledger, user_id=uid, item=working, job=job,
+        refund_quota=refund_quota,
     )
     body = {"item": working.public_dict(), "job": job.public_dict()}
     if envelope is not None:
