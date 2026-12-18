@@ -1,10 +1,11 @@
 """#10034: the remaining engine sites that swallowed a failure.
 
 1. a12_stream_replay_production_smoke.s4_d1_row_state: a wrangler subprocess
-   exception or missing-auth return leaves the skip in place as before, and now
-   writes one stderr line with the exception kind and place instead of its
-   message. Changing the final verdict would fail the A12 gate wording, so the
-   verdict contract stays untouched and is reported separately.
+   exception or missing-auth return now records s4_d1_check_unavailable as the
+   skip reason and returns False. This is the deliberate behavior change: before
+   the skip counted as PASS; now the run ends SKIPPED_UPSTREAM, never PASS. It
+   also writes one stderr line with the exception kind and place instead of its
+   message.
 2. tenant_auth.admission_combined_rpc_enabled: the switch only selects the
    combined admission round trip; a failing env read keeps the default path and
    leaves one warning with the exception kind and place. The switch does not
@@ -60,7 +61,8 @@ def test_s4_subprocess_exception_logs_kind_and_place_without_message(
         raise RuntimeError(MARK)
 
     monkeypatch.setattr(smoke.subprocess, "run", broken)
-    assert smoke.s4_d1_row_state() is True
+    assert smoke.s4_d1_row_state() is False
+    assert smoke._skips == ["s4_d1_check_unavailable"]
     out, err = capsys.readouterr()
     entries = _json_lines(err)
     assert len(entries) == 1
@@ -82,7 +84,8 @@ def test_s4_auth_skip_logs_fixed_line(monkeypatch, capsys):
         lambda *args, **kwargs: SimpleNamespace(
             returncode=1, stderr="Authentication error", stdout=""),
     )
-    assert smoke.s4_d1_row_state() is True
+    assert smoke.s4_d1_row_state() is False
+    assert smoke._skips == ["s4_d1_check_unavailable"]
     out, err = capsys.readouterr()
     entries = _json_lines(err)
     assert len(entries) == 1
@@ -103,6 +106,7 @@ def test_s4_success_logs_nothing_and_checks_row_state(monkeypatch, capsys):
             returncode=0, stderr="", stdout=json.dumps(payload)),
     )
     assert smoke.s4_d1_row_state() is True
+    assert smoke._skips == []
     out, err = capsys.readouterr()
     assert _json_lines(err) == []
     assert "[S4] D1 row-state OK" in out
