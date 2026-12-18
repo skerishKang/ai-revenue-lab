@@ -1,0 +1,156 @@
+# #10070 follow-up: run the whole .github/tests contract bundle once a day on
+# main and open or update the fixed nightly failure issue when it fails.
+#
+# The bundle is not a PR gate: 115 workflows each run only the files they need,
+# so a contract test with no caller or a stale path filter could stay red on
+# main unnoticed. This lane is pure tests only (no secrets, no Production
+# access, no deployment).
+#
+# test_b14_model_quick_add.py is excluded: it calls the B14 registry reader at
+# collection time and needs the owner-private registry document named by
+# PADIEM_MODELS_REGISTRY (operational data that is not in the repository).
+
+name: GitHub Tests Nightly
+
+on:
+  schedule:
+    # 20:15 UTC == 05:15 KST (KST 새벽); clear of the 18:00-19:30 UTC lanes.
+    - cron: "15 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-tests-nightly
+  cancel-in-progress: false
+
+jobs:
+  github-tests:
+    name: .github contract tests on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the requested revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet \
+            'pytest>=8,<10' 'PyYAML>=6,<7' 'httpx>=0.27,<1' \
+            'starlette>=0.37,<1' 'cryptography' 'playwright==1.55.0'
+
+      - name: Run .github/tests without operational fixtures
+        id: pytest
+        env:
+          PYTHONPATH: packages/padiem-ai-core:packages/padiem-control-plane
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/github-tests-nightly.log"
+          set +e
+          python -m pytest -q --tb=short .github/tests \
+            --ignore=.github/tests/test_b14_model_quick_add.py >"$log" 2>&1
+          code=$?
+          set -e
+          cat "$log"
+          exit "$code"
+
+      - name: Upload the pytest log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-tests-nightly-log
+          path: ${{ runner.temp }}/github-tests-nightly.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Record pytest outcome
+        if: always()
+        env:
+          OUTCOME: ${{ steps.pytest.outcome }}
+        run: echo "GITHUB_TESTS_NIGHTLY=$OUTCOME"
+
+  report-failure:
+    name: open or update the nightly failure issue
+    needs: github-tests
+    if: >-
+      always() &&
+      needs.github-tests.result == 'failure' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Download the pytest log
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: github-tests-nightly-log
+          path: github-tests-nightly-log
+
+      - name: Compose the report body
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          run_url = os.environ["RUN_URL"]
+          commit = os.environ["COMMIT"]
+          event = os.environ["EVENT"]
+          lines = [
+              f"야간 .github 계약 시험 실패 (커밋 {commit}).",
+              "",
+              f"실행 로그: {run_url}",
+              f"실행 방식: {event}",
+              "",
+          ]
+          log = Path("github-tests-nightly-log/github-tests-nightly.log")
+          failures = []
+          if log.is_file():
+              text = log.read_text(encoding="utf-8", errors="replace")
+              failures = list(dict.fromkeys(
+                  re.findall(r"(?m)^(?:FAILED|ERROR) (.+)$", text)))
+          if failures:
+              lines.append(f"실패 시험 {len(failures)}건:")
+              lines.append("")
+              for item in failures[:120]:
+                  lines.append(f"- {item}")
+              if len(failures) > 120:
+                  lines.append(f"- … 외 {len(failures) - 120}건은 실행 로그 참조")
+          else:
+              lines.append("실패 시험 목록을 로그에서 읽지 못했습니다. 실행 로그와 artifact를 확인해 주세요.")
+          body = "\n".join(lines)
+          Path("nightly-report-body.txt").write_text(body, encoding="utf-8")
+          print(body)
+          PY
+
+      - name: Comment on (or create) the fixed-title issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="[CI] 야간 .github 계약 시험 실패"
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number --jq '.[0].number' 2>/dev/null || true)"
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body-file nightly-report-body.txt
+            echo "ISSUE_UPDATED=${existing}"
+          else
+            gh issue create --title "${title}" --body-file nightly-report-body.txt
+            echo "ISSUE_CREATED"
+          fi
