@@ -15,7 +15,7 @@ import time
 from typing import Any
 
 from .call_ledger_store import _maybe_await, ledger_binding
-from .conversation_policy import WireDepth, supported_depth_wires
+from .conversation_policy import supported_depth_wires
 from .generic_task import (
     GENERIC_ATTEMPT_SECONDS,
     GENERIC_BUDGET_SECONDS,
@@ -25,8 +25,9 @@ from .generic_task import (
     RankedGenericText,
     _arguments_match_schema,
 )
-from .scout_draft import extract_first_json_object
-from .scout_draft_runtime import _error_fields, free_rank_stream_kwargs
+from .generic_task_shared import (
+    WireDepth, _error_fields, extract_first_json_object, free_rank_stream_kwargs,
+)
 from . import tool_channel
 from .errors import PilotError
 from .generic_task import select_generic_tool
