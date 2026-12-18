@@ -58,6 +58,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -70,6 +71,9 @@ from .history_conversation_page import TOOL_CONVERSATION_PREFIXES
 from .history_ids import validate_conversation_id
 from .history_mesh_in_flight import IN_FLIGHT_METHOD, owner_in_flight
 from .local_cron import _entry_mode
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATUS_PREFIX = "CHAT_CONNECTOR_RETENTION="
 
@@ -744,8 +748,10 @@ def _host_in_flight_reader(binding: Any) -> tuple[InFlightReader | None, Any]:
         from .queue_store_proxy import build_queue_client
 
         client = build_queue_client(_queue_env())
-    except Exception:
+    except Exception as exc:
         # A queue this run cannot reach is "not known": the run rows decide.
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="host_in_flight_reader", exc=exc)
         return None, None
     if client is None:
         return local_in_flight_reader(binding), None

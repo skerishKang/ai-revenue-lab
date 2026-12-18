@@ -1,4 +1,4 @@
-"""#10034 — five places that hid a failure leave its kind and place.
+"""#10034 — places that hid a failure leave its kind and place.
 
 Two sites answer what they answered before: nothing stopped, no receipt. The three
 policy reads (guard policy, blocks, route ledger) no longer pass a failed read off as
@@ -18,9 +18,13 @@ import pytest
 
 from app import central_model_route_runtime as route_runtime
 from app import final_dispatch_guard_wiring as wiring
+from app import mcp_gateway_execution as execution
 from app import mcp_gateway_shell as shell
+from app import oracle_mesh_read_return_routes as read_return_routes
 from app.auth_routes import create_session_token
+from app.orchestration_bridge import B62EngineOrchestrationBridge
 from app.swallowed_failure_log import failure_at, log_swallowed_failure
+from padiem_ai_engine_client import EngineTransportResponse, PadiemAiEngineClient
 from padiem_control_plane.model_assignment_policy import ModelChange, ModelPolicySnapshot
 
 from _support.claw_automation import NOW, RecordingHistoryStore, resolver
@@ -320,3 +324,122 @@ async def test_scheduled_pass_that_works_stays_silent(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger=WORKER_LOGGER):
         assert await _scheduled_pass(module) is receipt
     assert _records(caplog, WORKER_LOGGER) == []
+
+
+# --- 6. MCP gateway: the registered-folder scope check ---------------------------------
+
+
+MCP_DEVICE = "dev_" + "c" * 32
+MCP_PRINCIPAL = {"owner_id": USER, "device_id": MCP_DEVICE, "token_id": "mcp_token_fixture"}
+MCP_ROOTS = [{"label": "Work", "path": "D:/work"}]
+
+
+class _McpRecordingTransport:
+    def __init__(self):
+        self.calls = []
+
+    async def request(self, **kwargs):
+        self.calls.append(kwargs)
+        return EngineTransportResponse(status=200, headers={}, body=json.dumps({
+            "ok": True,
+            "orchestration": {
+                "events": [{"event_id": "event_fixture", "run_id": "run_fixture",
+                            "trace_id": "trace_fixture", "app_id": "padiem-chat",
+                            "kind": "run_completed", "sequence": 1}],
+                "execution": {"answer": json.dumps(
+                    {"status": "completed", "answer": "확인했습니다."})},
+            },
+        }).encode())
+
+
+class _McpHistory:
+    async def record_chat_pc_drive_run(self, **kwargs):
+        return "conv_fixture"
+
+
+def _mcp_harness(monkeypatch, *, target):
+    async def owner(request, uid):
+        return SimpleNamespace(session_id="session_fixture"), "sub_" + "a" * 32, "workspace_fixture"
+
+    async def context(request, **kwargs):
+        return SimpleNamespace(selected_confirmed=True, tool_available=True,
+                               selection_offline=False, selected_device_id=MCP_DEVICE,
+                               execution_device_id=MCP_DEVICE)
+
+    async def grant(request, session, **kwargs):
+        return True
+
+    async def delegation(request, uid):
+        return {"version": 1, "rules": []}
+
+    async def notice(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(execution, "_resolve_chat_owner", owner)
+    monkeypatch.setattr(execution, "resolve_pc_work_context", context)
+    monkeypatch.setattr(execution, "_check_mesh_grant", grant)
+    monkeypatch.setattr(execution, "load_pc_delegation", delegation)
+    monkeypatch.setattr(execution, "_append_lane_notice", notice)
+    monkeypatch.setattr(read_return_routes, "_engine_pc_files_target", target)
+    recorder = _McpRecordingTransport()
+    bridge = B62EngineOrchestrationBridge(
+        client=PadiemAiEngineClient(transport=recorder, app_id="padiem-chat",
+                                    caller_id="padiem-chat", credential="fixture" * 8),
+        store=object(),
+    )
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        orchestration_bridge=bridge, history_store=_McpHistory())))
+    return request, recorder
+
+
+def _mcp_target(roots):
+    async def target(*args, **kwargs):
+        return {"authorized": True, "roots": roots}, None
+
+    return target
+
+
+async def test_registered_folder_read_failure_refuses_and_is_logged(monkeypatch, caplog):
+    async def broken(*args, **kwargs):
+        raise RuntimeError(SECRET)
+
+    request, recorder = _mcp_harness(monkeypatch, target=broken)
+    with caplog.at_level(logging.WARNING, logger=execution.__name__):
+        result = await execution.execute_mcp_pc_tool(
+            request, MCP_PRINCIPAL, "pc_read", {"path": "Documents/a.txt"})
+    expected = execution._outside_registered_roots_answer([])
+    assert result["status"] == "failed"
+    assert result["code"] == expected["code"] == "pc_path_outside_registered_roots"
+    assert result["answer"] == expected["answer"]
+    assert result["folders"] == []
+    assert recorder.calls == []
+    entry = _only_entry(caplog, execution.__name__, event="mcp_gateway_execution",
+                        stage="registered_pc_folders", exception="RuntimeError")
+    assert entry["at"].endswith(":broken")
+
+
+async def test_registered_folder_read_success_sends_the_inside_path(monkeypatch, caplog):
+    request, recorder = _mcp_harness(monkeypatch, target=_mcp_target(MCP_ROOTS))
+    with caplog.at_level(logging.WARNING, logger=execution.__name__):
+        result = await execution.execute_mcp_pc_tool(
+            request, MCP_PRINCIPAL, "pc_list", {"path": "D:\\work\\docs"})
+    assert result["status"] == "completed"
+    assert len(recorder.calls) == 1
+    sent = json.loads(recorder.calls[0]["body"])
+    assert sent["pc_gateway"]["arguments"]["path"] == "Work/docs"
+    assert _records(caplog, execution.__name__) == []
+
+
+async def test_unregistered_folder_is_refused_as_before(monkeypatch, caplog):
+    request, recorder = _mcp_harness(monkeypatch, target=_mcp_target(MCP_ROOTS))
+    with caplog.at_level(logging.WARNING, logger=execution.__name__):
+        result = await execution.execute_mcp_pc_tool(
+            request, MCP_PRINCIPAL, "pc_list", {"path": "C:\\other"})
+    folders = [{"name": "Work", "path": "D:/work"}]
+    expected = execution._outside_registered_roots_answer(folders)
+    assert result["status"] == "failed"
+    assert result["code"] == expected["code"] == "pc_path_outside_registered_roots"
+    assert result["answer"] == expected["answer"]
+    assert result["folders"] == folders
+    assert recorder.calls == []
+    assert _records(caplog, execution.__name__) == []
