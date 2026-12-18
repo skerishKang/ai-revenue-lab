@@ -15,16 +15,20 @@ Steps:
       answer matching S1's completed answer.
   S3  POST /internal/v1/stream (same key, different message content)
       -> 409 idempotency_conflict BEFORE provider execution.
-  S4  D1 row state check via wrangler (optional/skipped if remote execution not configured,
-      or asserted if credentials present).
+  S4  D1 row state check via wrangler (when an execution ran; if the check
+      cannot run, the verdict is SKIPPED_UPSTREAM with reason
+      s4_d1_check_unavailable).
 
 Output:
   A12_STREAM_REPLAY_SMOKE=PASS|FAIL|SKIPPED_UPSTREAM
 
 Classification rule (provider-independent gate):
   PASS               every stage ran and every invariant held.
-  SKIPPED_UPSTREAM   the provider leg hit an external 5xx that the Engine
-                     preserved as error.metadata.upstream_status_code. The
+  SKIPPED_UPSTREAM   part of this run could not be verified, so this is not a
+                     pass: the provider leg hit an external 5xx that the Engine
+                     preserved as error.metadata.upstream_status_code, or the
+                     S4 D1 row-state check was unavailable (execution or auth
+                     unavailable; A12_SKIP_REASON=s4_d1_check_unavailable). The
                      mandatory, provider-independent stages (S0 health /
                      manifest, S3 conflict) still ran and still had to pass.
   FAIL               anything else: an Engine 5xx without an upstream status,
@@ -65,12 +69,14 @@ REQUEST_TIMEOUT_SECONDS = 90
 _failures: list[str] = []
 _skips: list[str] = []
 
-# A provider 5xx that the Engine preserved as an upstream status is an external
-# fact, not an Engine defect, so the gate records it as SKIPPED_UPSTREAM. Every
-# other failure stays a hard FAIL: an Engine 5xx without an upstream status, an
-# auth/contract failure, an idempotency invariant, or a D1 row-state mismatch.
+# A provider 5xx that the Engine preserved as an upstream status, or an
+# unavailable S4 D1 row-state check (reason s4_d1_check_unavailable), is
+# recorded as SKIPPED_UPSTREAM, never a pass. Every other failure stays a hard
+# FAIL: an Engine 5xx without an upstream status, an auth/contract failure, an
+# idempotency invariant, or a D1 row-state mismatch.
 UPSTREAM_STATUS_FIELD = "upstream_status_code"
 UPSTREAM_FAILURE_RANGE = range(500, 600)
+S4_UNAVAILABLE_SKIP_REASON = "s4_d1_check_unavailable"
 
 
 def _fail(step: str, message: str, raw: Any = None) -> None:
@@ -389,14 +395,16 @@ def s4_d1_row_state() -> bool:
     except Exception as exc:
         _log_swallowed_failure("s4_d1_row_state", exc)
         print("[S4] wrangler d1 check skipped (local/unsupported execution)")
-        return True
+        _skips.append(S4_UNAVAILABLE_SKIP_REASON)
+        return False
 
     if result.returncode != 0:
         if "Authentication error" in result.stderr or "CLOUDFLARE_API_TOKEN" in result.stderr:
             _stderr_swallowed_failure(
                 "s4_d1_row_state_auth", "WranglerAuthUnavailable", "s4_d1_row_state")
             print("[S4] D1 row-state check skipped (wrangler auth not present in environment)")
-            return True
+            _skips.append(S4_UNAVAILABLE_SKIP_REASON)
+            return False
         _fail("S4", f"wrangler d1 execute failed rc={result.returncode}", result.stderr[-2000:])
         return False
 
@@ -461,9 +469,14 @@ def main() -> int:
         return 1
 
     if _skips:
+        reason = (
+            S4_UNAVAILABLE_SKIP_REASON
+            if S4_UNAVAILABLE_SKIP_REASON in _skips
+            else _skips[0]
+        )
         _record_verdict(
             "SKIPPED_UPSTREAM",
-            f" MANDATORY_STAGES=S0,S3 A12_SKIP_REASON={_skips[0]}",
+            f" MANDATORY_STAGES=S0,S3 A12_SKIP_REASON={reason}",
         )
         return 0
 
