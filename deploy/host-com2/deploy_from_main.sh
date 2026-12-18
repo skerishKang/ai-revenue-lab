@@ -1888,6 +1888,82 @@ rollback_queue() {
   wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh"
 }
 
+# Keep only the newest CHAT_BACKUP_KEEP Chat SQLite backups beside the live
+# database. Only regular files whose names start exactly with
+# chat.sqlite3.pre- or chat.sqlite3.bak- are targets; a stale backup's -shm and
+# -wal companions are removed with it. The live database, its -shm/-wal and lock
+# files never match either prefix. A prune failure is recorded, never fatal.
+CHAT_BACKUP_KEEP=10
+
+prune_chat_backups() {
+  local db_path=${1:-${chat_db:-}} created=${2:-}
+  local py=${python_bin:-python3}
+  if [[ -z $db_path ]]; then
+    say 'CHAT_BACKUP_PRUNE=SKIPPED reason=no_db_path'
+    return 0
+  fi
+  if [[ -n $created && ! -s $created ]]; then
+    say 'CHAT_BACKUP_PRUNE=SKIPPED reason=created_backup_missing_or_empty'
+    return 0
+  fi
+  if ! "$py" - "$db_path" "$CHAT_BACKUP_KEEP" <<'PY'
+from pathlib import Path
+import sys
+
+db_path = Path(sys.argv[1])
+keep = int(sys.argv[2])
+try:
+    folder = db_path.parent
+    base = db_path.name
+    prefixes = (base + ".pre-", base + ".bak-")
+    candidates = []
+    if folder.is_dir():
+        for entry in folder.iterdir():
+            name = entry.name
+            if not name.startswith(prefixes):
+                continue
+            if name.endswith("-shm") or name.endswith("-wal"):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                candidates.append((entry.stat().st_mtime_ns, name, entry))
+            except OSError:
+                continue
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    stale = candidates[keep:]
+    deleted = 0
+    failed = False
+    for _, _, path in stale:
+        try:
+            path.unlink()
+            deleted += 1
+        except OSError:
+            failed = True
+            continue
+        for suffix in ("-shm", "-wal"):
+            sidecar = path.with_name(path.name + suffix)
+            try:
+                if sidecar.is_symlink() or not sidecar.is_file():
+                    continue
+                sidecar.unlink()
+            except OSError:
+                failed = True
+    remaining = sum(1 for _, _, path in candidates if path.exists() and not path.is_symlink())
+except Exception:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=ERROR DELETED=0 REMAINING=unknown reason=prune_failed")
+    raise SystemExit(0)
+if failed:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=ERROR DELETED=%d REMAINING=%d reason=unlink_failed" % (deleted, remaining))
+else:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=DELETED=%d REMAINING=%d" % (deleted, remaining))
+PY
+  then
+    say 'CHAT_BACKUP_PRUNE=ERROR DELETED=0 REMAINING=unknown reason=prune_failed'
+  fi
+  return 0
+}
+
 # Chat migrations used to stop the run and wait for an operator to apply them. The
 # application applies them on start anyway, so the script now does what the operator
 # did: one consistent backup beside the database, then exactly the files that were
@@ -1932,6 +2008,11 @@ PY
   then
     return 1
   fi
+  if [[ ! -s $backup ]]; then
+    say "CHAT_MIGRATION_BACKUP=EMPTY PATH=$backup"
+    return 1
+  fi
+  prune_chat_backups "$chat_db" "$backup"
   # shellcheck disable=SC2086  # the pending names arrive newline-separated
   for name in $pending; do
     if ! sql=$("$git_bin" -C "$ops_checkout" show \
