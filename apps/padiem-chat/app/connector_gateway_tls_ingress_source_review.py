@@ -111,7 +111,10 @@ class CloudflareMtlsIngressSourceReview:
             if type(fingerprint) is not str or not _CERT_SHA256.fullmatch(fingerprint):
                 return False
             return any(hmac.compare_digest(fingerprint, pin) for pin in self._pins)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="connector_gateway_tls_ingress_source_review",
+                stage="verify", exc=exc)
             return False
 
 

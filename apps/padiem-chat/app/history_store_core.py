@@ -15,6 +15,7 @@ from typing import Any
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
 from .chat_failed_turn import category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
+from .swallowed_failure_log import log_swallowed_failure
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
@@ -198,7 +199,10 @@ class StoreCore:
         for message_id, key in keys:
             try:
                 landed = await self._first("SELECT id FROM messages WHERE id=?", message_id)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="delete_orphan_full_keys", exc=exc)
                 continue
             if not isinstance(landed, dict):
                 orphan_keys.append(key)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -9,7 +10,10 @@ from starlette.staticfiles import StaticFiles
 
 from .config import LOCAL_DEV_LOOPBACK_HOSTS, Settings
 from .file_lane import BINARY_KINDS, KINDS
+from .swallowed_failure_log import log_swallowed_failure
 from .usage_gate import UsageGate
+
+_LOG = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -96,7 +100,10 @@ async def _health_detail_allowed(request: Request) -> bool:
         return False
     try:
         return bool(await store.is_google_admin(uid))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="app_factory_health_static",
+            stage="health_detail_allowed", exc=exc)
         return False
 
 

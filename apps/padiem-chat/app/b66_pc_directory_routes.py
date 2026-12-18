@@ -7,6 +7,7 @@ and the default ProductPcAccessPolicy contains no grants.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from padiem_control_plane.local_agent_pc_access import (
@@ -20,6 +21,9 @@ from starlette.responses import JSONResponse
 from .auth_routes import auth_ready, current_user_id
 from .claw_device_directory_routes import claw_device_directory
 from .claw_memory_routes import _resolve_memory_workspace
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 B66_PC_DIRECTORY_PATH = "/api/b66/connect/devices"
 _B66_PRODUCT_ID = "b66"
@@ -85,7 +89,10 @@ async def b66_pc_operations_allowed(
         store = getattr(request.app.state, "b66_member_admin_store", None)
         try:
             access = await store.runtime_access(owner)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_pc_directory_routes",
+                stage="b66_pc_operations_allowed", exc=exc)
             return False
         if not isinstance(access, dict) or access.get("status") != "approved":
             return False

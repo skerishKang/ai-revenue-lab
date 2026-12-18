@@ -9,6 +9,8 @@ tier against this map server-side and refuses anything else.
 """
 from __future__ import annotations
 
+import logging
+
 from starlette.requests import Request
 
 from padiem_control_plane.product_tier_routes import ProductTierLabel
@@ -16,6 +18,9 @@ from padiem_control_plane.product_tier_routes_private import (
     effective_active_route_for,
     tier_image_order,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 B66_GRADES = ("free", "plus", "pro", "max")
 
@@ -84,7 +89,9 @@ async def b66_verified_admin(request: Request, user_id: str) -> bool:
     if callable(is_admin) and isinstance(user_id, str) and user_id:
         try:
             return await is_admin(user_id) is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_grade_models", stage="b66_verified_admin", exc=exc)
             return False
     return False
 
