@@ -1,8 +1,8 @@
 """#7078: password change/reset revoke the user's padiem-auth sessions.
 
-The Chat session revocation stays strict. The shared-login revocation is
-best-effort by product decision: it never fails the credential change, leaves a
-bounded log line and a durable retry marker. All tests carry synthetic ids.
+The Chat session revocation stays strict. A failed shared-login revocation
+now refuses the credential change (#10034): the password stays untouched and
+the failure leaves a durable retry marker. All tests carry synthetic ids.
 """
 from __future__ import annotations
 
@@ -123,14 +123,20 @@ def test_flush_retries_a_pending_row_and_removes_it_on_success():
     assert any("DELETE FROM shared_session_revoke_pending" in sql for sql, _ in db.runs)
 
 
-def test_password_change_calls_the_shared_revoke_even_when_it_fails(monkeypatch):
+def test_password_change_refuses_when_the_shared_revoke_fails(monkeypatch):
     calls = []
+
     async def failing(request, user_id):
         calls.append(user_id)
         return False
+
     monkeypatch.setattr(shared_session_revoke, "revoke_after_credential_change", failing)
 
     db, ids = seed_change_db()
+    before = db.conn.execute(
+        "SELECT password_hash FROM password_credentials WHERE user_id=?",
+        (ids["member"],),
+    ).fetchone()["password_hash"]
     app, settings, _authority = build_change_app(db)
     token = create_session_token(settings, ids["member"], canonical_session_id="authsession:b62:7078")
     response = change_call(
@@ -138,7 +144,13 @@ def test_password_change_calls_the_shared_revoke_even_when_it_fails(monkeypatch)
         token=token,
         body={"current_password": CHANGE_CURRENT, "new_password": CHANGE_NEW},
     )
-    assert response.status_code == 200
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "session_revocation_failed"
+    after = db.conn.execute(
+        "SELECT password_hash FROM password_credentials WHERE user_id=?",
+        (ids["member"],),
+    ).fetchone()["password_hash"]
+    assert after == before
     assert calls == [ids["member"]]
 
 
