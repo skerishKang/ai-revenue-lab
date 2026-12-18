@@ -31,41 +31,16 @@ def member_grade_unavailable_response() -> JSONResponse:
     )
 
 
-def _isolated_mock_runtime(settings) -> bool:
-    """True only for a bare mock fixture carrying no deployment identity.
+def _downgraded_mock_runtime(settings) -> bool:
+    """True when a deployment fell back to mock (worker_config marks it).
 
-    A production Worker can run with runtime_mode="mock" when live execution is
-    not armed (worker_config.apply_live_deadman_switch) or a binding is missing.
-    Such a deployment still carries auth, public origin, session or B14
-    configuration; only an isolated fixture has none of them, so only that
-    fixture keeps the mock max grade.
+    worker_config sets ``settings.mock_reason`` when the live deadman switch
+    forces b14 to mock or when the Worker has no runtime-mode binding and
+    defaults to mock. A mock test double never carries a reason, so it keeps
+    the mock max grade; nothing is inferred from other settings.
     """
-    if getattr(settings, "runtime_mode", None) != "mock":
-        return False
-    if getattr(settings, "local_dev", False):
-        return False
-    if getattr(settings, "live_enabled", False):
-        return False
-    auth_mode = getattr(settings, "auth_mode", None)
-    if auth_mode not in (None, "", "off"):
-        return False
-    if getattr(settings, "public_base_url", None):
-        return False
-    if getattr(settings, "public_base_urls", None):
-        return False
-    if getattr(settings, "b14_base_url", None):
-        return False
-    if getattr(settings, "b66_quote_base_url", None):
-        return False
-    if getattr(settings, "file_lane_origin", None):
-        return False
-    if getattr(settings, "session_secret", None):
-        return False
-    if getattr(settings, "custom_key_secret", None):
-        return False
-    if getattr(settings, "quota_salt", None):
-        return False
-    return True
+    return bool(getattr(settings, "mock_reason", None))
+
 
 #: How long one account's connector-grade determination is reused, in this
 #: process only. The engine-pc-files route runs on the same database as Chat
@@ -280,12 +255,13 @@ async def _resolve_member_grade_uncached(request, user_id, access=None):
                 _log, event="member_grade_access",
                 stage="resolve_member_grade_runtime_access", exc=exc)
             raise MemberGradeUnavailable() from exc
-    # No live member grade is configured in an isolated mock app. Only bare
-    # test fixtures may exercise paid grades without real credentials; a
-    # deployment running in mock mode (deadman switch or missing bindings)
-    # never receives max.
+    # No live member grade is configured in a mock app, so a mock test double
+    # may exercise paid grades without real credentials. A deployment that
+    # only fell back to mock (live deadman switch, missing runtime binding;
+    # settings.mock_reason is set) never receives max.
     settings = getattr(request.app.state, "settings", None)
-    if _isolated_mock_runtime(settings) or (store is not None and not callable(read)):
+    if (getattr(settings, "runtime_mode", None) == "mock"
+            and not _downgraded_mock_runtime(settings)):
         bind_verified_member_grade("max")
         return "max"
     bind_verified_member_grade("free")
