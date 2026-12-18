@@ -28,7 +28,7 @@ from .claw_first_turn_authority import (
 from .claw_general_run_history import project_completed_general_run
 from .swallowed_failure_log import log_swallowed_failure
 
-_LOG = logging.getLogger(__name__)
+_CONVERSATION_LOG = logging.getLogger(__name__)
 
 
 async def _owner_claw_context(
@@ -163,7 +163,7 @@ async def _save_claw_exchange(
         return saved if validate_conversation_id(saved) is not None else None
     except Exception as exc:
         log_swallowed_failure(
-            _LOG, event="claw_general_conversation",
+            _CONVERSATION_LOG, event="claw_general_conversation",
             stage="save_claw_exchange", exc=exc)
         return None
 

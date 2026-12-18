@@ -15,6 +15,7 @@ from app import (
     ops_alert_delivery,
     pc_presence_instant,
 )
+from _support.claw_general_modules import patch_bound
 
 SECRET = "sk-secret-message-body-never-logged"
 UID = "usr_" + "a" * 32
@@ -254,9 +255,8 @@ class _ClawHistory:
 
 
 def _save_claw(monkeypatch, history):
-    monkeypatch.setattr(claw_general_conversation, "auth_ready", lambda request: True)
-    monkeypatch.setattr(
-        claw_general_conversation, "current_user_id", lambda request: UID)
+    patch_bound(monkeypatch, "auth_ready", lambda request: True)
+    patch_bound(monkeypatch, "current_user_id", lambda request: UID)
     request = SimpleNamespace(app=SimpleNamespace(
         state=SimpleNamespace(history_store=history)))
     return asyncio.run(claw_general_conversation._save_claw_exchange(
