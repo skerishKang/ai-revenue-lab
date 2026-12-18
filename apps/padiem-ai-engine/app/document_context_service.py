@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import logging
 from typing import Protocol
 from padiem_ai_core.document_semantics import DocumentNormalizationError
 
@@ -31,6 +32,7 @@ from app.service import (
     ServiceResponse,
     _service_error,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from app.trusted_document_resolver import (
     DocumentResolutionError,
     TrustedDocumentResolver,
@@ -45,6 +47,7 @@ _REQUIRED_FIELDS = frozenset({"app_id", "session_id", "document_ref"})
 
 _MAX_IDENTIFIER_CHARS = 256
 _MAX_AUTHORITY_ERROR_CODE_CHARS = 64
+_LOG = logging.getLogger(__name__)
 
 
 class DocumentAuthorityError(ValueError):
@@ -185,7 +188,10 @@ class DocumentContextEngineService:
             return _service_error(
                 exc.code, exc.safe_message, status_code=exc.status_code
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_context_service",
+                stage="scope_authority", exc=exc)
             # The authority is trusted code; a failure there must not reflect
             # session internals to the wire.
             return _service_error(

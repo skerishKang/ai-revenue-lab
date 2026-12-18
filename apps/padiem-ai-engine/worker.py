@@ -89,6 +89,7 @@ from app.streaming_service import (
     PreparedStream,
     StreamingEngineService,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_execution_service import ToolExecutionEngineService
 from app.tool_projection import (
     TOOL_CANCEL_PATH,
@@ -402,7 +403,10 @@ async def _resolve_b14_proof_secret(env: Any) -> str | None:
         resolved = getter()
         if hasattr(resolved, "__await__"):
             resolved = await resolved
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logging.getLogger(__name__), event="worker",
+            stage="resolve_b14_proof_secret", exc=exc)
         return None
     if isinstance(resolved, str) and resolved:
         return resolved
