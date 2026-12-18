@@ -45,6 +45,10 @@
   const MAX_EVENT_LABEL_CHARS = 40; // tier-limit-keep: 1 확인 카드 단추 글자 길이 보호
   const MIN_CHOICE_OPTIONS = 2; // tier-limit-keep: 1 선택지 카드 선택지 수 하한
   const MAX_CHOICE_OPTIONS = 6; // tier-limit-keep: 1 선택지 카드 선택지 수 상한
+  const MIN_INPUT_FIELDS = 2; // tier-limit-keep: 1 입력 카드 칸 수 하한
+  const MAX_INPUT_FIELDS = 4; // tier-limit-keep: 1 입력 카드 칸 수 상한
+  const INPUT_TYPES = new Set(["text", "date", "number"]);
+  const SENSITIVE_INPUT_RX = /비밀\s*번호|패스\s*워드|카드\s*번호|신용\s*카드|주민\s*(?:등록\s*)?번호|계좌\s*번호|password|passcode|card\s*number|credit\s*card|\bssn\b|social\s*security|resident\s*registration/i;
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
@@ -403,6 +407,56 @@
       if (vertical) node.setAttribute("role", "separator");
       return node;
     },
+    Input(def, ctx) {
+      const rawLabel = resolve(def.label, ctx.surface, ctx.errors);
+      const label = rawLabel.trim();
+      if (!label || /[\r\n]/.test(rawLabel) || label.length > MAX_EVENT_LABEL_CHARS) {
+        ctx.errors.push(fail("INVALID_INPUT_LABEL", def.id));
+        return null;
+      }
+      const placeholder = def.placeholder === undefined
+        ? ""
+        : resolve(def.placeholder, ctx.surface, ctx.errors);
+      const placeholderText = placeholder.trim();
+      if (/[\r\n]/.test(placeholder) || placeholderText.length > MAX_EVENT_LABEL_CHARS) {
+        ctx.errors.push(fail("INVALID_INPUT_PLACEHOLDER", def.id));
+        return null;
+      }
+      if (!INPUT_TYPES.has(def.type)) {
+        ctx.errors.push(fail("INVALID_INPUT_TYPE", def.id));
+        return null;
+      }
+      if (def.required !== undefined && typeof def.required !== "boolean") {
+        ctx.errors.push(fail("INVALID_INPUT_REQUIRED", def.id));
+        return null;
+      }
+      if (SENSITIVE_INPUT_RX.test(label + " " + placeholderText)) {
+        ctx.errors.push(fail("SENSITIVE_INPUT", def.id));
+        return null;
+      }
+      ctx.inputFields.push(def.id);
+      const wrap = element(ctx, "div", "a2ui-column");
+      wrap.setAttribute("data-a2ui-field", "true");
+      const labelNode = element(ctx, "p", "a2ui-text a2ui-text--caption");
+      labelNode.textContent = label;
+      const input = element(ctx, "input", "saved-output-title-input");
+      input.type = def.type;
+      input.setAttribute("data-a2ui-input", "true");
+      input.setAttribute("data-a2ui-input-label", label);
+      input.setAttribute("data-a2ui-input-type", def.type);
+      input.setAttribute("data-a2ui-input-required", def.required === false ? "false" : "true");
+      input.setAttribute("aria-label", label);
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("spellcheck", "false");
+      if (placeholderText) input.placeholder = placeholderText;
+      const error = element(ctx, "p", "a2ui-text a2ui-text--caption");
+      error.setAttribute("data-a2ui-input-error", "true");
+      error.hidden = true;
+      wrap.appendChild(labelNode);
+      wrap.appendChild(input);
+      wrap.appendChild(error);
+      return wrap;
+    },
     Button(def, ctx, depth) {
       const label = typeof def.child === "string" ? ctx.draw(def.child, depth + 1, true) : null;
       if (!label || !label.textContent || !isObject(def.action)) {
@@ -517,6 +571,7 @@
       inline: false,
       drawn: new Map(),
       eventButtons: [],
+      inputFields: [],
       draw: null,
     };
     const active = new Set();
@@ -547,7 +602,14 @@
       return null;
     }
     const content = ctx.draw("root", 0);
-    if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
+    if (ctx.inputFields.length) {
+      if (ctx.inputFields.length < MIN_INPUT_FIELDS || ctx.inputFields.length > MAX_INPUT_FIELDS) {
+        errors.push(fail("INVALID_INPUT_COUNT", surface.id));
+      }
+      if (ctx.eventButtons.length !== 1) {
+        errors.push(fail("INVALID_INPUT_SUBMIT", surface.id));
+      }
+    } else if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
       errors.push(fail("INVALID_CHOICE_COUNT", surface.id));
     }
     if (!content) return null;

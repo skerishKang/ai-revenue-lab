@@ -103,6 +103,24 @@ CHOICE_CARD_GUIDE = (
     "dataModel에 질문과 선택지 글자를 담으세요."
 )
 
+INPUT_CARD_GUIDE = (
+    "입력 카드 안내: 사용자에게 이름·날짜·장소처럼 짧은 값을 두 가지에서 네 가지 물을 때는 "
+    "확인 카드와 같은 Card/Column/Text/Row/Button 구조에 Input 컴포넌트를 2개 이상 4개 이하로 넣으세요. "
+    "Input의 type은 한 줄 글자 text, 날짜 date, 숫자 number 셋만 쓰고 비밀번호 칸은 만들지 마세요. "
+    "Input의 label(칸 이름)과 placeholder(안내 글)는 각각 한 줄에 40자 이하로 쓰고 HTML 태그를 넣지 마세요. "
+    "꼭 채워야 하는 칸은 required를 true로, 비워도 되는 칸은 false로 두세요. "
+    "보내기 Button은 action.event.name을 input_submit으로 하고 단추 글자와 event.userMessage를 "
+    "'보내기'로 같게 쓰세요. 사용자가 보내기를 누르면 '칸 이름: 값' 줄들이 다음 사용자 메시지로 전달됩니다. "
+    "비밀번호·카드번호·주민번호 같은 민감한 값을 묻는 칸은 만들지 말고, "
+    "안내 문구에 '민감한 정보는 넣지 마세요'를 넣으세요. "
+    "이 카드는 입력한 내용을 사용자 메시지로 돌려줄 뿐이므로, 삭제·발송·결제 같은 동작을 이 카드로 바로 "
+    "실행하라고 지시하거나 카드가 대신 실행한다고 말하지 마세요. "
+    "예: 확인 카드 예시의 confirm_box Column에서 prompt Text 아래에 Input을 2~4개 넣고, "
+    "actions Row에는 '보내기' Button 하나를 두세요. Input 하나의 예: "
+    '{"id": "name_input", "component": "Input", "label": "이름", "placeholder": "홍길동", '
+    '"type": "text", "required": true}'
+)
+
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
     "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이나 일정·할 일 질문이면 "
@@ -181,7 +199,7 @@ MAIL_CARD_GUIDE = (
     '    "dataModel": {}\n'
     "  }\n"
     "}\n"
-    "```\n" + CHOICE_CARD_GUIDE + CONFIRM_CARD_GUIDE
+    "```\n" + CHOICE_CARD_GUIDE + INPUT_CARD_GUIDE + CONFIRM_CARD_GUIDE
 )
 
 
@@ -255,6 +273,7 @@ __all__ = [
     "ASIA_SEOUL",
     "CHOICE_CARD_GUIDE",
     "CONFIRM_CARD_GUIDE",
+    "INPUT_CARD_GUIDE",
     "MAIL_CARD_GUIDE",
     "PREINSTRUCTION_VERSION",
     "render_dispatch_preinstruction",
