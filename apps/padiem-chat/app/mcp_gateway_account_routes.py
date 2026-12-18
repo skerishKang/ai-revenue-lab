@@ -123,7 +123,10 @@ async def mcp_tokens_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         return _response({"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes",
+            stage="mcp_tokens_get", exc=exc)
         return _unavailable()
 
 
