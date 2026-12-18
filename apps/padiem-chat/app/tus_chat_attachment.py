@@ -155,6 +155,40 @@ class ChatAttachmentStore:
                               "application/json")
         return meta
 
+    async def read_owner_attachment(
+        self, user_id: str, attachment_id: str,
+    ) -> tuple[dict[str, Any], bytes] | None:
+        """Read one owner's stored attachment metadata and original bytes.
+
+        ``None`` for a foreign, unknown, or malformed id: another account's
+        attachment behaves exactly like one that does not exist. The parsed
+        document view above stays the read path for model context; this method
+        only returns what was stored, so a binary save can send the exact
+        uploaded bytes without reparsing them.
+        """
+
+        if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
+            return None
+        try:
+            segment = _safe_segment(user_id)
+            base = _base_key(segment, attachment_id)
+        except ValueError:
+            return None
+        raw = await self._get_bytes(base + "/meta.json")
+        if raw is None:
+            return None
+        try:
+            meta = json.loads(raw)
+        except ValueError:
+            return None
+        if (not isinstance(meta, dict) or meta.get("attachment_id") != attachment_id
+                or meta.get("user_id") != segment):
+            return None
+        body = await self._get_bytes(base + "/body")
+        if body is None:
+            return None
+        return meta, body
+
     async def resolve(self, user_id: str, attachment_id: str) -> DocumentAttachment | None:
         """Read one attachment back as the model's document context.
 

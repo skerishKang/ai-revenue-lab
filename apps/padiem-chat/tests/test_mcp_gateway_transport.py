@@ -34,9 +34,10 @@ def test_modern_discovery_and_legacy_initialization_are_sessionless(gateway):
 
 
 @pytest.mark.parametrize("version", [MODERN, LEGACY])
-def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
+def test_twenty_one_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, version):
     # #7603 adds pc_mkdir, a one-folder write-lane tool beside the two read-only
     # additions (#7654) and pc_edit. #40 adds pc_jobs_recent, a read-only job list.
+    # #109 adds pc_write_attachment for chunked chat-attachment saves.
     # Each keeps its own name and a closed schema.
     response = post(gateway, version=version)
     tools = response.json()["result"]["tools"]
@@ -44,7 +45,7 @@ def test_twenty_sorted_tools_use_closed_schemas_and_token_bound_device(gateway, 
         "pc_browser_act", "pc_browser_open", "pc_browser_read", "pc_browser_screenshot",
         "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_jobs_recent", "pc_list",
         "pc_mkdir", "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_shell",
-        "pc_shell_read", "pc_shell_start", "pc_shell_stop", "pc_write",
+        "pc_shell_read", "pc_shell_start", "pc_shell_stop", "pc_write", "pc_write_attachment",
     ]
     for tool in tools:
         assert tool["inputSchema"]["additionalProperties"] is False
@@ -98,6 +99,9 @@ def test_every_pc_tool_description_matches_the_server_argument_contract():
         "pc_jobs_recent": {}, "pc_search_contents": {"path": ".", "query": "note"},
         "pc_file_info": {"path": "notes.txt"},
         "pc_write": {"path": "notes.txt", "content": "hello"},
+        "pc_write_attachment": {
+            "path": "notes.txt", "chat_attachment_id": "file_" + "a" * 32,
+        },
         "pc_mkdir": {"path": "docs"},
         "pc_edit": {"path": "notes.txt", "old_text": "old", "new_text": "new"},
         "pc_move": {"path": "a.txt", "destination": "b.txt"},
@@ -211,6 +215,7 @@ def test_pc_shell_is_hidden_and_refused_when_the_flag_is_off(gateway):
         "pc_browser_act", "pc_browser_open", "pc_browser_read", "pc_browser_screenshot",
         "pc_delete", "pc_devices", "pc_edit", "pc_file_info", "pc_list", "pc_mkdir",
         "pc_move", "pc_read", "pc_search", "pc_search_contents", "pc_write",
+        "pc_write_attachment",
     ]
     off_calls = [
         ("pc_shell", {"command": "Get-Date"}),
