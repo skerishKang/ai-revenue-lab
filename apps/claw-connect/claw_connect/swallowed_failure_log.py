@@ -41,3 +41,15 @@ def log_swallowed_failure(
         "event": event, "stage": stage,
         "exception": type(exc).__name__, "at": failure_at(exc),
     }, separators=(",", ":")))
+
+
+def log_and_return(
+    exc: BaseException, event: str, stage: str, default, *,
+    logger: logging.Logger | None = None,
+    expected: tuple[type[BaseException], ...] = (),
+):
+    """Log a swallowed failure once and give the site's unchanged fallback answer."""
+    if logger is None:
+        logger = logging.getLogger(__package__ + "." + event)
+    log_swallowed_failure(logger, event=event, stage=stage, exc=exc, expected=expected)
+    return default

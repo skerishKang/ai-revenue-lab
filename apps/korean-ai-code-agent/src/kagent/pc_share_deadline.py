@@ -14,15 +14,12 @@ from __future__ import annotations
 import base64
 import inspect
 import json
-import logging
 import re
 import time
 from typing import Any, Callable
 
 from .local_agent_search_silent_cap import recursive_search_silent_cap
-from .swallowed_failure_log import log_swallowed_failure
-
-_LOG = logging.getLogger(__name__)
+from .swallowed_failure_log import log_and_return
 
 
 def _port_names_parameter(port: Any, name: str) -> bool:
@@ -238,9 +235,7 @@ class ShareDeadline:
             try:
                 return probe() is True
             except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="pc_share_deadline", stage="cancel_probe", exc=exc)
-                return False
+                return log_and_return(exc, "pc_share_deadline", "cancel_probe", False)
 
         return bounded
 

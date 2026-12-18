@@ -26,7 +26,7 @@ COMMAND = "Write-Output 'fixture'"
 
 
 def _entries(caplog, module):
-    return [record for record in caplog.records if record.name == module._LOG.name]
+    return [record for record in caplog.records if record.name == module.__name__]
 
 
 def _fields(record):
@@ -78,7 +78,7 @@ def test_the_log_line_names_the_four_fields_and_never_the_message():
 
 def test_owner_stopped_failure_logs_once_and_keeps_false(caplog):
     calls = []
-    caplog.set_level(logging.WARNING, logger=concurrency._LOG.name)
+    caplog.set_level(logging.WARNING, logger=concurrency.__name__)
     assert concurrency._owner_stopped(_broken_probe(calls)) is False
     assert calls == [True]
     entries = _entries(caplog, concurrency)
@@ -92,7 +92,7 @@ def test_owner_stopped_failure_logs_once_and_keeps_false(caplog):
 
 @pytest.mark.parametrize("probe, expected", [(lambda: True, True), (lambda: False, False), (None, False)])
 def test_owner_stopped_normal_reads_log_nothing(caplog, probe, expected):
-    caplog.set_level(logging.WARNING, logger=concurrency._LOG.name)
+    caplog.set_level(logging.WARNING, logger=concurrency.__name__)
     assert concurrency._owner_stopped(probe) is expected
     assert _entries(caplog, concurrency) == []
 
@@ -142,7 +142,7 @@ def _streaming_port(monkeypatch):
 
 def test_command_port_cancel_probe_failure_logs_once_and_keeps_false(caplog, monkeypatch):
     port, spawned = _streaming_port(monkeypatch)
-    caplog.set_level(logging.WARNING, logger=command_port._LOG.name)
+    caplog.set_level(logging.WARNING, logger=command_port.__name__)
     outcome = port.run_command(
         node_ref=NODE, command=COMMAND, dispatch_id=DISPATCH_ID,
         browser_job_required=True, session_lane=False, line_probe=False,
@@ -162,7 +162,7 @@ def test_command_port_cancel_probe_failure_logs_once_and_keeps_false(caplog, mon
 @pytest.mark.parametrize("probe, expected", [(lambda: True, True), (lambda: False, False)])
 def test_command_port_cancel_probe_normal_reads_log_nothing(caplog, monkeypatch, probe, expected):
     port, spawned = _streaming_port(monkeypatch)
-    caplog.set_level(logging.WARNING, logger=command_port._LOG.name)
+    caplog.set_level(logging.WARNING, logger=command_port.__name__)
     outcome = port.run_command(
         node_ref=NODE, command=COMMAND, dispatch_id=DISPATCH_ID,
         browser_job_required=True, session_lane=False, line_probe=False,
@@ -178,7 +178,7 @@ def test_command_port_cancel_probe_normal_reads_log_nothing(caplog, monkeypatch,
 
 
 def test_stop_reader_failure_logs_once_and_keeps_false(caplog):
-    caplog.set_level(logging.WARNING, logger=background_shell._LOG.name)
+    caplog.set_level(logging.WARNING, logger=background_shell.__name__)
     assert background_shell._stop_reader(_broken_probe())() is False
     entries = _entries(caplog, background_shell)
     assert len(entries) == 1
@@ -193,7 +193,7 @@ def test_stop_reader_failure_logs_once_and_keeps_false(caplog):
     (lambda: True, True), (lambda: False, False), (None, False), ("not-callable", False),
 ])
 def test_stop_reader_normal_reads_log_nothing(caplog, probe, expected):
-    caplog.set_level(logging.WARNING, logger=background_shell._LOG.name)
+    caplog.set_level(logging.WARNING, logger=background_shell.__name__)
     assert background_shell._stop_reader(probe)() is expected
     assert _entries(caplog, background_shell) == []
 
@@ -217,7 +217,7 @@ def _dispatch():
 def test_owner_stop_reader_failure_logs_once_and_keeps_false(caplog, monkeypatch):
     executor = _executor()
     monkeypatch.setattr(executor, "_cancel_probe", lambda dispatch: _broken_probe())
-    caplog.set_level(logging.WARNING, logger=mesh_executor._LOG.name)
+    caplog.set_level(logging.WARNING, logger=mesh_executor.__name__)
     assert executor._owner_stop_reader(_dispatch())() is False
     entries = _entries(caplog, mesh_executor)
     assert len(entries) == 1
@@ -232,14 +232,14 @@ def test_owner_stop_reader_failure_logs_once_and_keeps_false(caplog, monkeypatch
 def test_owner_stop_reader_normal_reads_log_nothing(caplog, monkeypatch, answer, expected):
     executor = _executor()
     monkeypatch.setattr(executor, "_cancel_probe", lambda dispatch: lambda: answer)
-    caplog.set_level(logging.WARNING, logger=mesh_executor._LOG.name)
+    caplog.set_level(logging.WARNING, logger=mesh_executor.__name__)
     assert executor._owner_stop_reader(_dispatch())() is expected
     assert _entries(caplog, mesh_executor) == []
 
 
 def test_share_deadline_cancel_probe_failure_logs_once_and_keeps_false(caplog):
     deadline = share_deadline.ShareDeadline(seconds=20, clock=lambda: 100.0)
-    caplog.set_level(logging.WARNING, logger=share_deadline._LOG.name)
+    caplog.set_level(logging.WARNING, logger=share_deadline.__name__)
     assert deadline.wrap_cancel_probe(_broken_probe())() is False
     entries = _entries(caplog, share_deadline)
     assert len(entries) == 1
@@ -255,7 +255,7 @@ def test_share_deadline_cancel_probe_failure_logs_once_and_keeps_false(caplog):
 ])
 def test_share_deadline_cancel_probe_normal_reads_log_nothing(caplog, probe, expected):
     deadline = share_deadline.ShareDeadline(seconds=20, clock=lambda: 100.0)
-    caplog.set_level(logging.WARNING, logger=share_deadline._LOG.name)
+    caplog.set_level(logging.WARNING, logger=share_deadline.__name__)
     assert deadline.wrap_cancel_probe(probe)() is expected
     assert _entries(caplog, share_deadline) == []
 
@@ -264,7 +264,7 @@ def test_share_deadline_expiry_stops_without_asking_or_logging(caplog):
     now = [100.0]
     calls = []
     deadline = share_deadline.ShareDeadline(seconds=20, clock=lambda: now[0])
-    caplog.set_level(logging.WARNING, logger=share_deadline._LOG.name)
+    caplog.set_level(logging.WARNING, logger=share_deadline.__name__)
     bounded = deadline.wrap_cancel_probe(_broken_probe(calls))
     now[0] = 125.0
     assert bounded() is True

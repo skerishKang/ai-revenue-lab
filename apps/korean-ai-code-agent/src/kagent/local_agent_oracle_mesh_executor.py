@@ -31,7 +31,6 @@ import hashlib
 import hmac
 import inspect
 import json
-import logging
 import os
 import re
 import ssl
@@ -77,9 +76,8 @@ from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
     background_session_error, session_enabled as session_enabled_from_env, valid_polled_session_input, session_transport_failure,
 )
-from .swallowed_failure_log import log_swallowed_failure
+from .swallowed_failure_log import log_and_return
 
-_LOG = logging.getLogger(__name__)
 _DEVICE_ID_RAW = re.compile(r"^[A-Za-z0-9_.$:@+\-]{1,256}\Z")
 
 
@@ -1817,10 +1815,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             try:
                 return probe() is True
             except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="local_agent_oracle_mesh_executor",
-                    stage="owner_stop_reader", exc=exc)
-                return False
+                return log_and_return(exc, "local_agent_oracle_mesh_executor", "owner_stop_reader", False)
 
         return stopped
 
