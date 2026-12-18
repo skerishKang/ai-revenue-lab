@@ -110,8 +110,10 @@ async def invalidate_for_target_change(db: Any, user_id: str) -> None:
     invalidate_pc_tool_limits(user_id)
     try:
         await generation.D1WorkerCacheGenerationStore(db).bump(_SCOPE)
-    except Exception:  # noqa: BLE001 - 신호 실패가 변경 자체를 되돌리지 않는다
-        pass
+    except Exception as exc:  # noqa: BLE001 - 신호 실패가 변경 자체를 되돌리지 않는다
+        log_swallowed_failure(
+            _log, event="session_identity_cache",
+            stage="invalidate_for_target_change_bump", exc=exc)
 
 
 class SessionIdentityCache:

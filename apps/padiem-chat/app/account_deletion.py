@@ -925,7 +925,7 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
 
     failure = await _revoke_canonical_session(request) if bookai_subject_id is None else None
     if failure is not None:
-        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 다시 시도해 주세요.")
+        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.")
 
     queue_client = getattr(request.app.state, "queue_client", None)
     include_pc_queue_data = queue_client is None

@@ -671,7 +671,7 @@ async def switch_account(request):
         response = JSONResponse(
             {"error": {
                 "code": "session_revocation_failed",
-                "message": "다른 계정으로 전환하지 못했습니다. 연결을 다시 시도해 주세요.",
+                "message": "다른 계정으로 전환하지 못했습니다. 잠시 후 다시 시도해 주세요.",
                 "retryable": True,
             }},
             status_code=503,
@@ -682,13 +682,33 @@ async def switch_account(request):
     from .auth import SESSION_COOKIE
 
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
-    try:
-        from .shared_login_flow import clear_shared_cookies
-
-        clear_shared_cookies(response)
-    except Exception:
-        pass
+    _clear_shared_cookies_after_switch(response)
     return response
+
+
+def _clear_shared_cookies_after_switch(response) -> None:
+    try:
+        from .shared_login_flow import (
+            ACCESS_COOKIE,
+            MARKER_COOKIE,
+            REFRESH_COOKIE,
+            REFRESH_PATH,
+            clear_shared_cookies,
+        )
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth",
+            stage="switch_account_clear_shared_cookies", exc=exc)
+        return
+    try:
+        clear_shared_cookies(response)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth",
+            stage="switch_account_clear_shared_cookies", exc=exc)
+        response.delete_cookie(ACCESS_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(REFRESH_COOKIE, path=REFRESH_PATH, secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(MARKER_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
 
 
 async def _converted_owner_id(request, user_id: str) -> str:

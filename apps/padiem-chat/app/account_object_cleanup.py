@@ -20,8 +20,14 @@ separate signed request issued by :mod:`app.file_lane`, not an R2 delete.
 from __future__ import annotations
 
 import inspect
+import logging
+from datetime import datetime, timezone
+from typing import Any
 
 from .history import _rows_from_result
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Bounded sweep size. A withdrawn account's object count is far below this;
 #: the bound exists so a pathological row never turns the withdrawal response
@@ -63,20 +69,51 @@ async def collect_account_object_keys(db, user_id: str) -> list[str]:
     return keys
 
 
-async def delete_account_objects(bucket, keys: list[str]) -> int:
-    """Best-effort per-key delete of the collected objects; returns the count."""
+async def delete_account_objects(
+    bucket, keys: list[str], *, db: Any = None, now: str | None = None,
+) -> int:
+    """Best-effort per-key delete of the collected objects; returns the count.
+
+    A failed key is logged. When the caller supplies ``db``, the failed keys
+    are also queued in the existing account-deletion pending table so the
+    next cleanup drain retries them.
+    """
     if bucket is None:
         return 0
     deleted = 0
+    failed: list[str] = []
     for key in keys[:_MAX_OBJECT_DELETIONS]:
         try:
             result = bucket.delete(key)
             if inspect.isawaitable(result):
                 await result
             deleted += 1
-        except Exception:
+        except Exception as exc:
             # Unreachable bytes, not a live reference; the operations doc keeps
             # backup rotation as the bounded backstop. The withdrawal itself
             # never fails on this pass.
+            log_swallowed_failure(
+                _LOG, event="account_object_cleanup",
+                stage="delete_account_object", exc=exc)
+            failed.append(key)
             continue
+    if failed and db is not None:
+        await _queue_failed_object_keys(db, failed, now=now)
     return deleted
+
+
+async def _queue_failed_object_keys(
+    db: Any, failed: list[str], *, now: str | None = None,
+) -> None:
+    from .account_cleanup_pending import KIND_R2_KEY, pending_insert_statements
+
+    stamp = now or datetime.now(timezone.utc).isoformat()
+    try:
+        statements = pending_insert_statements(
+            db, [(KIND_R2_KEY, key) for key in failed], now=stamp)
+        for statement in statements:
+            await statement.run()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_object_cleanup",
+            stage="queue_failed_object_keys", exc=exc)
