@@ -22,6 +22,7 @@ import re
 from typing import Any
 
 from .lifespan_hooks import lifespan_hooks
+from .swallowed_failure_log import log_swallowed_failure
 from .ops_notify_event import LOVETREE_ADMIN, SITE_LINKS
 
 logger = logging.getLogger(__name__)
@@ -364,7 +365,9 @@ async def enqueue_and_deliver(request: Any, *, kind: str, target_id: str,
         return
     try:
         entry = await store.enqueue(kind=kind, target_id=target_id, label=label)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logger, event="ops_alert_delivery", stage="enqueue_and_deliver", exc=exc)
         return
     if entry is None:
         return

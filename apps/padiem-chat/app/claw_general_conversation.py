@@ -8,6 +8,7 @@ request.state.claw_pc_action_context side effect is retained.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -25,6 +26,9 @@ from .claw_first_turn_authority import (
     complete_first_turn_grant,
 )
 from .claw_general_run_history import project_completed_general_run
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def _owner_claw_context(
@@ -157,7 +161,10 @@ async def _save_claw_exchange(
         if not isinstance(saved, str):
             return None
         return saved if validate_conversation_id(saved) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_general_conversation",
+            stage="save_claw_exchange", exc=exc)
         return None
 
 
