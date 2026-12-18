@@ -690,38 +690,21 @@ jobs:
           curl -fsS --max-time 20 -H "x-padiem-b14-proof: ${PREVIEW_PROOF}" -H "x-padiem-b14-time: ${PREVIEW_TIME}" "$preview/api/pilot/admin/models" -o "$work/models.json"
           python3 ../../.github/scripts/b14_private_candidate_gate.py --version-id "$B14_VERSION" --main-sha "$B14_SHA" --versions-json "$work/versions.json" --health-json "$work/health.json" --models-json "$work/models.json"
           python3 - "$preview" "$work/models.json" <<'PY_MODEL'
-          import json, sys, urllib.request, urllib.error
+          import json, sys
           sys.path.insert(0, '../../.github/scripts')
-          from b14_real_model_call_smoke import candidate_probe_models
-          url = sys.argv[1].rstrip('/') + '/api/pilot/v1/chat/completions'
+          from b14_real_model_call_smoke import run_candidate_probe, urlopen_transport
           with open(sys.argv[2], encoding='utf-8') as handle:
               authority = json.load(handle)
           try:
-              primary, fallback = candidate_probe_models(authority)
-          except ValueError:
-              raise SystemExit('B14_CANDIDATE_MODEL_E2E=FAIL')
-          # #5002: the candidate gate probes the CURRENT owner-pinned Free
-          # route pair — the declared Free primary and its first designated
-          # fallback, read from the serving authority's proven detail (#7238
-          # moved model values out of the repository). A model that left the
-          # Free grade roster, or that the owner excluded from execution
-          # candidates, is never probed here: this gate's live evidence has
-          # to match the route the product actually serves. The pair is bound
-          # by .github/tests/test_5002_model_policy_audit.py.
-          for model, user_text, max_tokens in ((primary, 'Say hello in one short sentence.', 48), (fallback, 'Synthetic release check: one word.', 64)):
-              body = json.dumps({'model': model, 'messages': [{'role': 'user', 'content': user_text}], 'max_tokens': max_tokens, 'business14': {'product_tier': 'free', 'allow_external_fallback': False, 'max_retries': 0}}).encode()
-              try:
-                  # Edge bot protection refuses stdlib urllib's default UA; use
-                  # the repo's established gate UA (same as the secret-retire smoke).
-                  req = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json', 'User-Agent': 'b14-gate/1.0'}, method='POST')
-                  with urllib.request.urlopen(req, timeout=40) as response:
-                      if response.status != 200: raise ValueError('NON_200')
-                      result = json.load(response)
-                  answer = result['choices'][0]['message']['content']
-                  if not isinstance(answer, str) or not answer.strip(): raise ValueError('EMPTY')
-              except (urllib.error.HTTPError, urllib.error.URLError, ValueError, KeyError, TypeError, IndexError, OSError):
-                  raise SystemExit('B14_CANDIDATE_MODEL_E2E=FAIL')
-              print('B14_CANDIDATE_MODEL_E2E=PASS')
+              ok, lines = run_candidate_probe(
+                  authority, base_url=sys.argv[1], transport=urlopen_transport())
+          except Exception:
+              print('B14_CANDIDATE_MODEL_E2E=FAIL role=pair code=internal_error')
+              raise SystemExit(1)
+          for line in lines:
+              print(line)
+          if not ok:
+              raise SystemExit(1)
           PY_MODEL
           echo 'PREMUTATION_TWO_OWNER_ROUTES=PASS'
       - name: Promote candidate with canonical rollback anchor and served verification
