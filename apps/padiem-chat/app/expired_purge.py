@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -48,6 +49,9 @@ from typing import Any
 
 from .conversation_purge import retention_days_from_env as conversation_retention_days_from_env
 from .local_cron import _entry_mode
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATUS_PREFIX = "CHAT_EXPIRED_PURGE="
 
@@ -537,15 +541,19 @@ def run_once(environ: dict[str, str] | None = None, *, dry_run: bool = False) ->
     env = os.environ if environ is None else environ
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
         # A missing host flag is a bounded state, not a traceback on the
         # timer's stdout and never a claimed purge.
+        log_swallowed_failure(
+            _LOG, event="expired_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     try:
         return asyncio.run(_run_once_async(env, dry_run=dry_run))
     except sqlite3.OperationalError:
         return STATUS_PREFIX + "STORAGE_ERROR reason=database_unavailable"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="expired_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "ERROR reason=purge_failed"
 
 
