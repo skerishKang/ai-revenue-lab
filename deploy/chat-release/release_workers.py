@@ -41,6 +41,8 @@ RETRY_DELAYS = (2, 4, 8, 16, 30)
 SETTLE_SECONDS = 15
 RUN_LOOKUP_INTERVAL_SECONDS = 5  # tier-limit-keep: 3 listing recheck cadence while a dispatched run becomes visible
 RUN_LOOKUP_TIMEOUT_SECONDS = 90  # tier-limit-keep: 3 bound for a dispatched run to appear in listings before failing
+# One paused retry for the read-only Wrangler versions view (never for a deploy).
+VERSIONS_VIEW_RETRY_DELAY = 15
 # Runs that started this long before the dispatch still count as "already started".
 STARTED_WINDOW = 600
 # The GitHub CLI, so a test can stand a fake in for it.
@@ -382,7 +384,14 @@ class Release:
         return None
 
     def read_version(self, worker: Worker, version: str) -> dict:
-        data = self.cloudflare(worker, "versions", "view", version)
+        try:
+            data = self.cloudflare(worker, "versions", "view", version)
+        except ReleaseError:
+            # A transient failure of this one read must not spend another run
+            # of the same SHA; only this read is tried once more.
+            print("WORKER_VERSIONS_VIEW_RETRY=1", flush=True)
+            SLEEP(VERSIONS_VIEW_RETRY_DELAY)
+            data = self.cloudflare(worker, "versions", "view", version)
         if data.get("id") != version:
             raise ReleaseError(f"{worker.name}: version metadata ID does not match active deployment")
         return data
