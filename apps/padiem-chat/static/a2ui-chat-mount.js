@@ -14,6 +14,18 @@
     ko: { selected: "선택됨" },
     en: { selected: "Selected" },
   });
+  const INPUT_COPY = Object.freeze({
+    ko: {
+      required: "이 칸을 채워 주세요",
+      sent: "보냄",
+      notice: "민감한 정보는 넣지 마세요",
+    },
+    en: {
+      required: "Please fill in this field",
+      sent: "Sent",
+      notice: "Do not enter sensitive information",
+    },
+  });
 
   function locale() {
     const current = window.__padiemLocale &&
@@ -175,6 +187,102 @@
     if (answer) markSelected(host, answer, componentId || "");
   }
 
+  function inputFields(host) {
+    return Array.from(host.querySelectorAll("input[data-a2ui-input]"));
+  }
+
+  function addInputNotice(host) {
+    if (!inputFields(host).length || host.querySelector("[data-a2ui-input-notice]")) return;
+    const card = host.querySelector(".a2ui-card") || host;
+    const notice = document.createElement("p");
+    notice.className = "a2ui-text a2ui-text--caption";
+    notice.setAttribute("data-a2ui-input-notice", "true");
+    notice.textContent = INPUT_COPY[locale()].notice;
+    card.appendChild(notice);
+  }
+
+  function setFieldError(field, message) {
+    const wrap = field.closest("[data-a2ui-field]") || field.parentElement;
+    const error = wrap ? wrap.querySelector("[data-a2ui-input-error]") : null;
+    if (!error) return;
+    error.textContent = message || "";
+    error.hidden = !message;
+    if (message) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
+  }
+
+  function submitInputCard(host) {
+    const copy = INPUT_COPY[locale()];
+    const fields = inputFields(host);
+    const parts = [];
+    let firstMissing = null;
+    fields.forEach((field) => {
+      const label = field.getAttribute("data-a2ui-input-label") || "";
+      const required = field.getAttribute("data-a2ui-input-required") === "true";
+      const value = String(field.value || "").trim();
+      if (required && !value) {
+        setFieldError(field, copy.required);
+        if (!firstMissing) firstMissing = field;
+        return;
+      }
+      setFieldError(field, "");
+      if (value) parts.push(label + ": " + value);
+    });
+    if (firstMissing) {
+      firstMissing.focus();
+      return null;
+    }
+    if (!parts.length) {
+      if (fields[0]) {
+        setFieldError(fields[0], copy.required);
+        fields[0].focus();
+      }
+      return null;
+    }
+    return parts.join("\n");
+  }
+
+  function markSent(host, composed) {
+    const card = host.querySelector(".a2ui-card") || host;
+    if (card.querySelector("[data-a2ui-sent]")) return;
+    const status = document.createElement("p");
+    status.className = "a2ui-text a2ui-text--caption";
+    status.setAttribute("data-a2ui-sent", "true");
+    status.textContent = INPUT_COPY[locale()].sent + "\n" + composed;
+    card.appendChild(status);
+  }
+
+  function lockInputCard(host, composed) {
+    host.dataset.a2uiAnswered = "true";
+    inputFields(host).forEach((field) => {
+      field.disabled = true;
+      field.setAttribute("aria-disabled", "true");
+    });
+    host.querySelectorAll("button").forEach((button) => {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+    });
+    if (composed) markSent(host, composed);
+  }
+
+  function matchInputReply(reply, fields) {
+    const labels = fields.map((field) => field.getAttribute("data-a2ui-input-label") || "");
+    if (!labels.length || labels.some((label) => !label)) return null;
+    const parsed = new Map();
+    const lines = reply.split(/\r?\n/).filter((line) => line.length);
+    for (const line of lines) {
+      const label = labels.find((candidate) => line.startsWith(candidate + ": "));
+      if (!label || parsed.has(label)) return null;
+      parsed.set(label, line.slice(label.length + 2));
+    }
+    if (!parsed.size) return null;
+    for (let i = 0; i < fields.length; i += 1) {
+      const required = fields[i].getAttribute("data-a2ui-input-required") === "true";
+      if (required && !parsed.has(labels[i])) return null;
+    }
+    return parsed;
+  }
+
   function refreshAnswered() {
     messageList.querySelectorAll(".a2ui-host").forEach((host) => {
       if (host.dataset.a2uiAnswered === "true") return;
@@ -182,7 +290,19 @@
       const article = host.closest(".assistant-message");
       if (!entry || !article) return;
       const reply = nextUserText(article);
-      if (reply && entry.answers.has(reply)) {
+      if (!reply) return;
+      if (entry.inputs) {
+        const fields = inputFields(host);
+        const parsed = matchInputReply(reply, fields);
+        if (!parsed) return;
+        fields.forEach((field) => {
+          const label = field.getAttribute("data-a2ui-input-label") || "";
+          if (parsed.has(label)) field.value = parsed.get(label);
+        });
+        lockInputCard(host, reply);
+        return;
+      }
+      if (entry.answers.has(reply)) {
         const selected = Array.from(entry.byComponent.entries())
           .find(([, value]) => value === reply);
         disableCard(host, reply, selected ? selected[0] : "");
@@ -326,6 +446,14 @@
         if (answered || host.dataset.a2uiAnswered === "true") return;
         const action = payload && payload.action;
         if (!action) return;
+        if (inputFields(host).length) {
+          const composed = submitInputCard(host);
+          if (!composed) return;
+          answered = true;
+          lockInputCard(host, composed);
+          void sendAnswer(composed, conversationId);
+          return;
+        }
         const answer = answers.byComponent.get(action.sourceComponentId) || "";
         if (!answer) return;
         answered = true;
@@ -334,7 +462,9 @@
       };
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction });
       if (!result.ok) return;
-      answersByHost.set(host, answers);
+      const hasInputs = Boolean(inputFields(host).length);
+      if (hasInputs) addInputNotice(host);
+      answersByHost.set(host, hasInputs ? Object.assign({}, answers, { inputs: true }) : answers);
       block.replaceWith(host);
       enhanceScheduleCards(host);
       refreshAnswered();
