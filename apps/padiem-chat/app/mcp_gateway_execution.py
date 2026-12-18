@@ -307,6 +307,22 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
     return _registered_folder_rows(resolved.get("roots"))
 
 
+async def _registered_folder_scope(request, *, tool_name, session, user_id, device_id):
+    """Read the file tool's approved folders, or return the refusal answer.
+
+    ``[]`` means this tool has no folder check. A failed read is refused before
+    the caller can name or stage anything (#10034).
+    """
+    if tool_name not in _PC_FILE_PATH_TOOLS:
+        return []
+    folders = await _registered_pc_folders(
+        request, session=session, user_id=user_id, device_id=device_id,
+    )
+    if folders is _REGISTERED_FOLDERS_UNREADABLE:
+        return _outside_registered_roots_answer([])
+    return folders
+
+
 _TOOLS = {
     "pc_list": ("files_list", "claw.pc.list_files", {"path", "job_id", "depth", "offset"}),
     # recursive is a pc_search-only boolean that switches the staged Engine
@@ -886,13 +902,11 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     # A caller that has never seen this PC's folders cannot name a relative
     # path, and one it does know the spelling of is absolute. Both are answered
     # from the same approved set the Engine's signed context call receives.
-    folders: list[dict] = []
-    if tool_name in _PC_FILE_PATH_TOOLS:
-        folders = await _registered_pc_folders(
-            request, session=session, user_id=uid, device_id=device_id,
-        )
-        if folders is _REGISTERED_FOLDERS_UNREADABLE:
-            return _outside_registered_roots_answer([])
+    folders = await _registered_folder_scope(
+        request, tool_name=tool_name, session=session, user_id=uid, device_id=device_id,
+    )
+    if isinstance(folders, dict):
+        return folders
     if tool_name == "pc_list" and "job_id" not in arguments:
         requested = arguments.get("path")
         text = requested.strip().replace("\\", "/") if isinstance(requested, str) else ""
