@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check --quiet \
             'pytest>=8,<10' 'PyYAML>=6,<7' 'httpx>=0.27,<1' \
-            'starlette>=0.37,<1' 'cryptography' 'playwright==1.55.0'
+            'starlette>=0.37,<1' 'cryptography' 'playwright==1.55.0' 'websockets'
 
       - name: Run .github/tests without operational fixtures
         id: pytest
