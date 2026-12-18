@@ -140,7 +140,9 @@ async def _credentials(request: Request):
         if actual_id != status["installation_id"]:
             return uid, None, None, "github_installation_changed"
         return uid, tokens["access_token"], status, None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="credentials", exc=exc)
         return uid, None, None, "github_authority_unavailable"
 
 async def github_installation_settings(request: Request) -> Response:
@@ -244,8 +246,9 @@ async def github_resume(request: Request):
     except Exception:
         try:
             await store.set_enabled(uid, False)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="github_oauth_routes", stage="github_resume", exc=exc)
         return _error("github_resume_failed")
     return JSONResponse({"ok": True, "state": "on", "linked": True}, headers=HEADERS)
 

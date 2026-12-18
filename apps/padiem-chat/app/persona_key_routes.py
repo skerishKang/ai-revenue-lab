@@ -105,8 +105,9 @@ async def persona_key_login(request):
                                  persona_key_id=row["id"])
     try:
         await store.touch(row["id"])
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="persona_key_login_touch", exc=exc)
     audit = _audit(request)
     if audit is not None:
         await audit.append(actor_user_id=row["user_id"], action="persona_key_login",

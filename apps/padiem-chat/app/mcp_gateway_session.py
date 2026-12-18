@@ -261,7 +261,14 @@ async def take_session_input(request, command_text, *, limits: PcToolLimits) -> 
             if not isinstance(part, str) or not part:
                 return None
             parts.append(part)
-    except Exception:
+    except Exception as exc:
+        import logging
+
+        from .swallowed_failure_log import log_swallowed_failure
+
+        log_swallowed_failure(
+            logging.getLogger(__name__), event="mcp_gateway_session",
+            stage="take_session_input", exc=exc)
         return None
     return "".join(parts)
 

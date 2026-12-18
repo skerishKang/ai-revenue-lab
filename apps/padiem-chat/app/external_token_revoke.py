@@ -126,8 +126,9 @@ async def flush_pending(request: Any, user_id: str) -> bool:
         await db.prepare(
             "UPDATE external_token_revoke_pending SET attempts=attempts+1 WHERE user_id=?"
         ).bind(user_id).run()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="external_token_revoke", stage="flush_pending", exc=exc)
     return False
 
 
