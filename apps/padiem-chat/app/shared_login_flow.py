@@ -20,6 +20,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from .session_revocation_guard import session_verdict
+from .swallowed_failure_log import log_swallowed_failure
 
 from .shared_auth_compare_flow import AUTH, TOKEN_URL, ComparisonFlow, _await, _b64, _encoded, _un64
 
@@ -320,7 +321,9 @@ async def attach_chat_default_session(
         )
         response.set_cookie(SESSION_COOKIE, token, **session_cookie_kwargs(settings))
         return canonical_session_id
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logger, event="shared_login_flow", stage="attach_chat_default_session", exc=exc)
         return None
 
 
@@ -899,6 +902,8 @@ async def create_worker_shared_login_flow(env, authority, canonical_session_life
             issue_session=issue, revoke_session=revoke_with_httpx, provision_profile=provision)
         flow.auth = auth
         return flow
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logger, event="shared_login_flow", stage="create_worker_shared_login_flow", exc=exc)
         print('shared_login: unavailable')
         return None

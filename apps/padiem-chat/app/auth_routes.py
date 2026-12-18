@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 import html as html_module
 import json
+import logging
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -75,6 +76,9 @@ from .password_reset import (
     PasswordResetToken,
 )
 from .session_revocation_guard import session_verdict
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def auth_ready(request: Request) -> bool:
@@ -565,7 +569,9 @@ async def _write_shared_identity_shadow_after_login(
         )
         await shadow_store.save_projection(bridged)
         return bridged.auth_session.session_id
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="write_shared_identity_shadow_after_login", exc=exc)
         return None
 
 
@@ -596,7 +602,9 @@ async def establish_b54_canonical_session_after_login(
         return await producer.establish(
             B54ServerAuthenticatedOwner.from_password_credential(credential)
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="establish_b54_canonical_session_after_login", exc=exc)
         return None
 
 
@@ -632,11 +640,15 @@ async def establish_b54_canonical_session_after_google_login(
             product_user_id=profile_id,
             google_identity=google_identity,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="google_login_owner_build", exc=exc)
         return None
     try:
         return await producer.establish(owner)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="google_login_session_establish", exc=exc)
         return None
 
 

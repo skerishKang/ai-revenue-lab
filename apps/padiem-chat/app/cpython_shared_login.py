@@ -5,6 +5,7 @@ import asyncio
 import base64
 import inspect
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -22,6 +23,9 @@ from .shared_login_flow import (
 )
 from .shared_login_timing import record_login_timing
 from .session_revocation_guard import LOCAL_VERIFY_LEEWAY_SECONDS
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # #7821: the login callback verifies the token the authority minted a moment
 # earlier, and the Chat host clock can trail that authority by a fraction of a
@@ -222,6 +226,8 @@ def create_host_shared_login_flow(env, authority, public_base_url,
             revoke_session=revoke_with_httpx, provision_profile=provision)
         flow.auth = auth
         return flow
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="cpython_shared_login", stage="create_host_shared_login_flow", exc=exc)
         print('shared_login: unavailable')
         return None
