@@ -27,3 +27,17 @@ def index_html() -> str:
 
 def admin_models_css() -> str:
     return (_STATIC / "admin-models.css").read_text(encoding="utf-8")
+
+
+def util_menu_css() -> str:
+    return (_STATIC / "util-menu.css").read_bytes().decode("utf-8", errors="replace")
+
+
+def util_app_css() -> str:
+    return (_STATIC / "util-app.css").read_bytes().decode("utf-8", errors="replace")
+
+
+def glass_portrait_css() -> str:
+    return (_STATIC / "padiem-glass-portrait.css").read_bytes().decode(
+        "utf-8", errors="replace"
+    )

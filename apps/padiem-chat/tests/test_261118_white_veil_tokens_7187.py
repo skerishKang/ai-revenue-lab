@@ -24,7 +24,10 @@ help.css — help-tutorials 7페이지)는 원시 리터럴로 남는다 → 다
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.token_veil_source import admin_models_css, index_html, read, read_static, tokens_css
+from _support.token_veil_source import (
+    admin_models_css, glass_portrait_css, index_html, read, read_static, tokens_css,
+    util_app_css, util_menu_css,
+)
 
 import re
 from collections import Counter
@@ -421,9 +424,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     assert mist == 7  # Tooltip mist border is pinned by test_7811_shared_tooltip_palette; one dead settings border removed in C6.
 
 
-UTIL_MENU_CSS = (STATIC / "util-menu.css").read_bytes().decode("utf-8", errors="replace")
-UTIL_APP_CSS = (STATIC / "util-app.css").read_bytes().decode("utf-8", errors="replace")
-GLASS_PORTRAIT_CSS = (STATIC / "padiem-glass-portrait.css").read_bytes().decode("utf-8", errors="replace")
+UTIL_MENU_CSS = util_menu_css()
+UTIL_APP_CSS = util_app_css()
+GLASS_PORTRAIT_CSS = glass_portrait_css()
 CARD_BG_PREFIX = "var(--card-bg"
 GLASS_CARD_PREFIX = "var(--glass-card-surface"
 BG_PROP = "background"
