@@ -1336,6 +1336,11 @@ def _lane_outcome(answer: str, saved_id: str) -> ChatPCLaneOutcome:
     )
 
 
+def lane_save_fields(outcome: object) -> dict[str, str]:
+    notice = getattr(outcome, "save_notice", None)
+    return {"save_notice": notice} if isinstance(notice, str) and notice else {}
+
+
 async def execute_chat_pc_drive_lane(
     request: Request,
     *,
@@ -1888,6 +1893,7 @@ __all__ = [
     "ChatPCLaneOutcome",
     "SAVE_FAILED_NOTICE",
     "build_chat_pc_agent_plan",
+    "lane_save_fields",
     "build_chat_pc_browser_agent_plan",
     "build_chat_pc_files_agent_plan",
     "chat_pc_plan_for_tool",
