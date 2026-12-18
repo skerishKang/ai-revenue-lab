@@ -198,9 +198,25 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
             "program_state는 입력 대기(waiting_input), 실행 중(running), 종료(ended)를 알려 줍니다. "
             "출력이 더 있거나 입력 결과가 불확실하면 pc_shell_read로 확인하세요.",
             session_input_properties(file_limits), mutates=True, required=["job_id"]))
+    attachment_tool = _tool(
+        "pc_write_attachment", "대화 첨부 파일 저장",
+        "대화에 올린 내 첨부 파일(PDF·PNG·문서)을 연결 PC의 승인된 폴더에 원본 그대로 저장합니다. "
+        "64KiB 조각으로 보내고 PC에서 SHA-256과 길이를 확인한 뒤 기존 파일을 백업하고 바꿉니다. "
+        "path에는 저장할 PC 경로(등록 폴더 안), chat_attachment_id에는 내 대화 첨부 id를 넣습니다. "
+        "관리자는 묻지 않고 바로 실행합니다. 받은 job_id를 같은 도구에 넣으면 저장 결과를 확인합니다.",
+        {"path": _PATH,
+         "chat_attachment_id": {"type": "string", "minLength": 1},
+         "job_id": _JOB_ID, "device": _DEVICE},
+        mutates=True, required=["path", "chat_attachment_id"])
+    attachment_tool["inputSchema"]["required"] = []
+    attachment_tool["inputSchema"]["anyOf"] = [
+        {"required": ["path", "chat_attachment_id"], "not": {"required": ["job_id"]}},
+        {"required": ["job_id"], "properties": {"path": False, "chat_attachment_id": False}},
+    ]
     return sorted([
         *_browser_tool_definitions(),
         *session_tools,
+        attachment_tool,
         _tool("pc_devices", "PC 목록", "이 연결(토큰)에서 고를 수 있는 PC 목록을 봅니다. 각 항목은 표시 이름·기기 ID 끝 6자(id6)·온라인 여부·기본 PC 여부를 담습니다.", {}),
         _tool("pc_list", "폴더 목록",
                   "지정 폴더 안의 파일과 폴더를 한 번에 50개씩 봅니다. 각 항목은 이름·종류(파일/폴더)·크기·수정 시각입니다. "
@@ -391,7 +407,13 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         page_schema = dict(properties["page_count"])
         page_schema.pop("maximum", None)
         properties = {**properties, "page_count": page_schema}
-    if (not set(tool["inputSchema"]["required"]) <= set(arguments)
+    if name == "pc_write_attachment":
+        if not isinstance(arguments, dict) or not set(arguments) <= set(properties):
+            return False
+        fields = set(arguments) - {"device"}
+        if fields not in ({"path", "chat_attachment_id"}, {"job_id"}):
+            return False
+    elif (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
     if name in PC_FILES_RESUME_TOOLS:

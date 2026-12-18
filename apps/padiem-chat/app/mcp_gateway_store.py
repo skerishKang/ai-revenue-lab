@@ -43,7 +43,7 @@ _JOB_RECEIPT = re.compile(r"dsp_[0-9a-f]{32}\Z")
 # the same receipt but cannot grant access to a new dispatch.
 PC_ENGINE_JOB_TOOLS = frozenset({
     "pc_list", "pc_read", "pc_search", "pc_file_info", "pc_search_contents",
-    "pc_write", "pc_move", "pc_edit", "pc_delete", "pc_mkdir",
+    "pc_write", "pc_write_attachment", "pc_move", "pc_edit", "pc_delete", "pc_mkdir",
     "pc_browser_open", "pc_browser_read", "pc_browser_act", "pc_browser_screenshot",
 })
 _JOB_START_TOOLS = tuple(sorted(PC_ENGINE_JOB_TOOLS | {"pc_shell", "pc_shell_start"}))
