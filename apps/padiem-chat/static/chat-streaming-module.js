@@ -105,6 +105,10 @@
       used.textContent = deps.uiT("project-files-used", { count: data.project_files_used });
       article.querySelector(".assistant-content").appendChild(used);
     }
+    if (typeof data.save_notice === "string" && data.save_notice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: data.save_notice });
+      article.querySelector(".assistant-content").appendChild(note).setAttribute("role", "status");
+    }
     deps.renderWebGroundingNotice(article.querySelector(".assistant-content"), data.notice, data.metadata);
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(

@@ -543,6 +543,7 @@
     // its own field. It rides the completion frame so the live answer shows
     // the same notice a reload would show; the answer text is untouched.
     if (typeof data.scope_notice === "string" && data.scope_notice) donePayload.scope_notice = data.scope_notice;
+    if (typeof data.save_notice === "string" && data.save_notice) donePayload.save_notice = data.save_notice;
     if (Array.isArray(data.evidence) && data.evidence.length) donePayload.evidence = data.evidence;
     if (data.tool && typeof data.tool === "object") donePayload.tool = data.tool;
     if (data.pc_pending === true || data.decision_status === "pc_command_pending") {

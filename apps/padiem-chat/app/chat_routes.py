@@ -1324,7 +1324,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         from .chat_pc_drive import (
                             ChatPCDriveError,
                             chat_pc_plan_for_tool,
-                            execute_chat_pc_drive_lane,
+                            execute_chat_pc_drive_lane, lane_save_fields,
                         )
 
                         selected_tool = getattr(tool_call, "name", None)
@@ -1429,7 +1429,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # field, so the live answer states "목록만 조회합니다"
                             # without the notice being folded into the answer text.
                             tool_done["scope_notice"] = lane_scope_notice
-                        yield _public_sse("done", tool_done)
+                        yield _public_sse("done", {**tool_done, **lane_save_fields(lane_outcome)})
                         return
 
 

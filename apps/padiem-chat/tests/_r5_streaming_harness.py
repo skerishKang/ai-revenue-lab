@@ -32,6 +32,7 @@ import pytest
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
 STRICT = (Path(__file__).resolve().parent / "_r5_strict_deps.js").read_text(encoding="utf-8")
+SAVE_NOTICE_TEXT = "이 대화는 기록에 저장되지 못했습니다."
 
 #: 시나리오 이름 -> 시나리오 본문(JS). 각 본문은 `results` 객체를 채운다.
 SCENARIOS = {
@@ -51,6 +52,7 @@ SCENARIOS = {
     lifecycle: article.dataset.lifecycle,
     events: article.dataset.events || "",
     text: answerText(article),
+    notes: noteLines(article),
     disclosureOpen: article._disclosure.open,
   };
 """,
@@ -419,6 +421,25 @@ SCENARIOS = {
 """,
 }
 
+_SAVE_NOTICE_VIEW_SCENARIO = r"""
+  const article = makeArticle();
+  const payload = { messages: [{ role: "user", content: "질문" }], tier: "plus", skill: "auto" };
+  const ok = await api.requestStreamingAnswer(
+    article, payload, [{ role: "user", content: "질문" }], "auto",
+    { product: "chat", project: null }, new AbortController().signal, null,
+  );
+  results.ok = ok;
+  results.request = lastRequest();
+  results.saveNotice = {
+    text: answerText(article),
+    notes: noteLines(article),
+    lifecycle: article.dataset.lifecycle === undefined ? null : article.dataset.lifecycle,
+  };
+"""
+SCENARIOS["save_notice_on_stream_done"] = _SAVE_NOTICE_VIEW_SCENARIO
+SCENARIOS["save_notice_on_orchestration_json"] = _SAVE_NOTICE_VIEW_SCENARIO
+SCENARIOS["save_notice_absent_on_orchestration_json"] = _SAVE_NOTICE_VIEW_SCENARIO
+
 #: 시나리오별 SSE 프레임. 시험이 "무엇을 넣었을 때"를 정한다.
 FRAMES = {
     "stream_deltas_and_done": [
@@ -491,6 +512,26 @@ FRAMES = {
             "tool": {"id": "web_search"},
         }, ensure_ascii=False)},
     ],
+    "save_notice_on_stream_done": [
+        {"event": "delta", "data": json.dumps({"delta": "저장 실패 답변"}, ensure_ascii=False)},
+        {"event": "done", "data": json.dumps({
+            "done": True, "conversation_id": "conv-save",
+            "save_notice": SAVE_NOTICE_TEXT,
+        }, ensure_ascii=False)},
+    ],
+}
+
+#: 오케스트레이션 JSON 응답 시나리오의 응답 본문.
+ORCHESTRATION_JSON = {
+    "save_notice_on_orchestration_json": {
+        "answer": "오케스트레이션 답변",
+        "conversation_id": "conv-orchestration",
+        "save_notice": SAVE_NOTICE_TEXT,
+    },
+    "save_notice_absent_on_orchestration_json": {
+        "answer": "오케스트레이션 답변",
+        "conversation_id": "conv-orchestration",
+    },
 }
 
 #: 시나리오별 응답 content-type. 완료형 경로는 JSON이다.
@@ -508,6 +549,7 @@ const STATIC = process.argv[2];
 const SCENARIO = process.argv[3];
 const FRAMES = JSON.parse(process.argv[4]);
 const CONTENT_TYPE = process.argv[5];
+const ORCHESTRATION_JSON = JSON.parse(process.argv[6] || "null");
 
 function makeElement(tag) {
   const attrs = {};
@@ -611,10 +653,23 @@ function makeArticle() {
 
 function answerText(article) {
   const content = queryIn(article, ".assistant-content");
-  const paragraph = content && content.children.find((c) => c.tagName === "P");
+  const paragraph = content && content.children.find((c) => c.tagName === "P" && !c.classList.contains("reference-note"));
   if (!paragraph) return null;
   const text = paragraph.children.find((c) => c.tagName === "#TEXT");
   return text ? text.data : paragraph.textContent;
+}
+
+function noteLines(article) {
+  const content = queryIn(article, ".assistant-content");
+  if (!content) return [];
+  return content.children
+    .filter((node) => node.classList.contains("reference-note"))
+    .map((node) => ({
+      tag: node.tagName,
+      className: node.className,
+      role: node.getAttribute("role"),
+      text: node.textContent,
+    }));
 }
 
 // --- live deps state -------------------------------------------------------
@@ -740,6 +795,20 @@ async function fakeFetch(url, opts) {
   const record = { path: String(url), method, body };
   fetchCalls.push(record);
   requests.push(record);
+  if (ORCHESTRATION_JSON && String(url) === "/api/orchestration/status") {
+    return {
+      ok: true, status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => ({ orchestration_ready: true, authenticated: true }),
+    };
+  }
+  if (ORCHESTRATION_JSON && String(url) === "/api/orchestration") {
+    return {
+      ok: true, status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => ORCHESTRATION_JSON,
+    };
+  }
   if (String(url) === "/api/pc/cancel") {
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   }
@@ -789,7 +858,7 @@ const ctx = {
   crypto: require("crypto").webcrypto,
   Uint8Array,
   Promise, Map, Set, WeakMap, Array, JSON, Date, Error, TypeError, Number, String,
-  Boolean, Object, RegExp, Math,
+  Boolean, Object, RegExp, Math, Response,
 };
 vm.createContext(ctx);
 
@@ -900,7 +969,8 @@ def run_streaming_scenario(name: str) -> dict:
         harness.write_text(script, encoding="utf-8", newline="\n")
         completed = subprocess.run(
             [node, str(harness), str(STATIC), name,
-             json.dumps(frames, ensure_ascii=False), content_type],
+             json.dumps(frames, ensure_ascii=False), content_type,
+             json.dumps(ORCHESTRATION_JSON.get(name), ensure_ascii=False)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
         )
     assert completed.returncode == 0, completed.stderr

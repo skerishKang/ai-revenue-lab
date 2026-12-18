@@ -20,7 +20,7 @@ import re
 
 import pytest
 
-from _r5_streaming_harness import run_streaming_scenario
+from _r5_streaming_harness import SAVE_NOTICE_TEXT, run_streaming_scenario
 from _r5_b6_wiring import context_names, create_receives_app_context
 from _r5_function_source import definition_source
 from _support import streaming_module_source as streaming_source
@@ -193,6 +193,48 @@ def test_pc_progress_and_heartbeat_frames_reach_the_lifecycle() -> None:
     assert observed["article"]["pcProgress"] == [{"run_id": "run_pc_123", "step": 1}]
     assert observed["article"]["heartbeats"] == 1
     assert "pc_work" in observed["article"]["events"]
+
+
+def test_done_frame_shows_save_notice_below_the_answer() -> None:
+    """저장 실패 안내는 답변 문단 아래 기존 안내 줄 모양으로 텍스트만 보인다."""
+    observed = run_streaming_scenario("save_notice_on_stream_done")
+    assert observed["ok"] is True
+    view = observed["saveNotice"]
+    assert view["text"] == "저장 실패 답변"
+    assert view["lifecycle"] == "completed"
+    assert view["notes"] == [{
+        "tag": "P",
+        "className": "reference-note partial-answer-notice",
+        "role": "status",
+        "text": SAVE_NOTICE_TEXT,
+    }]
+
+
+def test_done_frame_without_save_notice_adds_no_note() -> None:
+    observed = run_streaming_scenario("stream_deltas_and_done")
+    assert observed["article"]["notes"] == []
+
+
+def test_orchestration_json_save_notice_is_forwarded_to_the_done_frame() -> None:
+    """오케스트레이션 JSON 응답의 save_notice가 synthetic done 프레임을 거쳐 보인다."""
+    observed = run_streaming_scenario("save_notice_on_orchestration_json")
+    assert observed["ok"] is True
+    assert observed["request"]["path"] == "/api/orchestration"
+    view = observed["saveNotice"]
+    assert view["text"] == "오케스트레이션 답변"
+    assert view["notes"] == [{
+        "tag": "P",
+        "className": "reference-note partial-answer-notice",
+        "role": "status",
+        "text": SAVE_NOTICE_TEXT,
+    }]
+
+
+def test_orchestration_json_without_save_notice_adds_no_note() -> None:
+    observed = run_streaming_scenario("save_notice_absent_on_orchestration_json")
+    assert observed["ok"] is True
+    assert observed["saveNotice"]["text"] == "오케스트레이션 답변"
+    assert observed["saveNotice"]["notes"] == []
 
 
 def test_stream_deltas_use_the_near_bottom_follow_hooks() -> None:

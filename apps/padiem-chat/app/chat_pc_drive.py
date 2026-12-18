@@ -51,6 +51,23 @@ from .history import (
 
 _LOG = logging.getLogger(__name__)
 
+SAVE_FAILED_NOTICE = "이 대화는 기록에 저장되지 못했습니다."
+
+
+class _UnsavedExchange(str):
+    """The original conversation id when the exchange could not be saved."""
+
+
+class ChatPCLaneOutcome(tuple):
+    """``(answer, conversation_id)`` with the save failure kept off the answer."""
+
+    def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False):
+        self = super().__new__(cls, (answer, conversation_id))
+        self.save_failed = bool(save_failed)
+        self.save_notice = SAVE_FAILED_NOTICE if save_failed else None
+        return self
+
+
 CHAT_PC_DRIVE_COMMAND = (
     "Get-PSDrive -PSProvider FileSystem | "
     "Select-Object Name,Root,Used,Free | ConvertTo-Json"
@@ -1305,8 +1322,23 @@ async def _save_pair(
         )
     except HistoryForbidden:
         return None
-    except Exception:
-        return conversation_id
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="save_pair", exc=exc,
+        )
+        return _UnsavedExchange(conversation_id or "")
+
+
+def _lane_outcome(answer: str, saved_id: str) -> ChatPCLaneOutcome:
+    save_failed = isinstance(saved_id, _UnsavedExchange)
+    return ChatPCLaneOutcome(
+        answer, str(saved_id) or None, save_failed=save_failed,
+    )
+
+
+def lane_save_fields(outcome: object) -> dict[str, str]:
+    notice = getattr(outcome, "save_notice", None)
+    return {"save_notice": notice} if isinstance(notice, str) and notice else {}
 
 
 async def execute_chat_pc_drive_lane(
@@ -1478,7 +1510,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
     if not await _check_mesh_grant(request, session, device_id=device_id,
                                    owner_ref=uid):
         answer = _no_pc_lane_answer(files_only)
@@ -1488,7 +1520,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "\ub300\ud654\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
 
     pc_work_text = render_pc_work_context(pc_context)
 
@@ -1858,7 +1890,10 @@ __all__ = [
     "CHAT_PC_QUERY_TOOL_ID",
     "CHAT_PC_TOOL_DEFINITIONS",
     "ChatPCDriveError",
+    "ChatPCLaneOutcome",
+    "SAVE_FAILED_NOTICE",
     "build_chat_pc_agent_plan",
+    "lane_save_fields",
     "build_chat_pc_browser_agent_plan",
     "build_chat_pc_files_agent_plan",
     "chat_pc_plan_for_tool",
