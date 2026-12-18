@@ -28,6 +28,7 @@ import weakref
 from typing import Any, Awaitable, Callable
 
 from . import worker_cache_generation as generation
+from .swallowed_failure_log import log_swallowed_failure
 
 _log = logging.getLogger(__name__)
 
@@ -73,7 +74,9 @@ def session_material_for(request: Any) -> str | None:
         token = cookies.get(SESSION_COOKIE) if hasattr(cookies, "get") else None
         if isinstance(token, str) and token:
             return token
-    except Exception:  # noqa: BLE001 - 재료가 없으면 캐시를 쓰지 않는 쪽이 안전하다
+    except Exception as exc:  # noqa: BLE001 - 재료가 없으면 캐시를 쓰지 않는 쪽이 안전하다
+        log_swallowed_failure(
+            _log, event="session_identity_cache", stage="session_material_for", exc=exc)
         return None
     return None
 

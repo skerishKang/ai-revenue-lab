@@ -91,8 +91,9 @@ def make_usage_exempt_check(
             try:
                 if bool(await authority.is_b66_platform_admin(user_id)):
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="usage_exemption", stage="check", exc=exc)
         if member_store is not None and await _is_approved_paid_member(
             member_store, user_id
         ):

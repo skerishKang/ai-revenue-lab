@@ -246,7 +246,9 @@ async def has_pending(request: Any, user_id: str) -> bool:
         row = await db.prepare(
             "SELECT user_id FROM shared_session_revoke_pending WHERE user_id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="shared_session_revoke", stage="has_pending", exc=exc)
         return True
     return row is not None
 
