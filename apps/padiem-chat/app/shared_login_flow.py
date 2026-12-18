@@ -81,6 +81,7 @@ _FINISH_FAILURE_CODES = frozenset({
     'canonical_product_identity_link_not_found',
     'canonical_product_identity_link_not_active', 'identity_authority_storage_error',
     'identity_authority_product_mismatch', 'profile_store_unavailable',
+    'session_revocation_pending_failed',
     'service_rpc_unauthorized', 'service_rpc_forbidden', 'service_rpc_not_found',
     'service_rpc_replay_rejected', 'service_rpc_rate_limited', 'service_rpc_http_failed',
     'invalid_profile_response', 'profile_account_mismatch', 'invalid_profile',
@@ -545,6 +546,20 @@ class SharedLoginFlow(ComparisonFlow):
                 await _await(self.provision_profile(request, user, access, tokens))
                 mark('provision_profile')
             stage = 'issue_session'
+            from .auth_validation_cache import _state_for_request
+            state_obj = _state_for_request(request)
+            if state_obj is not None:
+                shared_flush_ok = True
+                try:
+                    from .shared_session_revoke import flush_pending
+                    shared_flush_ok = await flush_pending(request, user) is True
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="finish_shared_session_revoke_flush", exc=exc)
+                    shared_flush_ok = False
+                if not shared_flush_ok:
+                    raise ValueError('session_revocation_pending_failed')
             response = await _await(self.issue_session(request, user, access, refresh))
             if not isinstance(response, RedirectResponse):
                 raise ValueError('invalid_session_response')
@@ -572,19 +587,17 @@ class SharedLoginFlow(ComparisonFlow):
                             )
             except Exception:
                 pass
-            # #7078: a previous password change/reset may have failed to revoke
-            # the shared sessions; this successful login is a safe retry point.
-            try:
-                from .shared_session_revoke import flush_pending
-                await flush_pending(request, user)
-            except Exception:
-                pass
             # Same retry point for a failed external AI credential revocation.
-            try:
-                from .external_token_revoke import flush_pending as flush_external_tokens
-                await flush_external_tokens(request, user)
-            except Exception:
-                pass
+            # Its failure never revives a session or external credential, so it
+            # stays logged and non-blocking.
+            if state_obj is not None:
+                try:
+                    from .external_token_revoke import flush_pending as flush_external_tokens
+                    await flush_external_tokens(request, user)
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="finish_external_token_revoke_flush", exc=exc)
             # This module's logger has no handler in the host, so log records never
             # reach the journal. Both stage lines below use print (flush=True);
             # they are the lines ops reads, in the same shape.
@@ -640,30 +653,39 @@ class SharedLoginFlow(ComparisonFlow):
             state_obj = _state_for_request(request)
             local_mode = session_local_verify_enabled(getattr(state_obj, 'settings', None))
             had_pending = False
-            flushed_pending = True
-            try:
-                from .shared_session_revoke import flush_pending, has_pending
-                if local_mode:
-                    had_pending = await has_pending(request, user)
-                flushed_pending = await flush_pending(request, user)
-            except Exception:
-                flushed_pending = False
+            if state_obj is not None:
+                shared_flush_ok = True
+                try:
+                    from .shared_session_revoke import flush_pending, has_pending
+                    if local_mode:
+                        had_pending = await has_pending(request, user)
+                    shared_flush_ok = await flush_pending(request, user) is True
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="refresh_shared_session_revoke_flush", exc=exc)
+                    shared_flush_ok = False
+                if not shared_flush_ok:
+                    return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
             if local_mode and had_pending:
                 try:
                     from .auth_validation_cache import record_auth_revocation
                     await record_auth_revocation(request, user_ids=(user,))
                 except Exception:
                     pass
-                if flushed_pending:
-                    response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
-                    return clear_shared_cookies(response)
-                return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
+                response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
+                return clear_shared_cookies(response)
             # Same retry point for a failed external AI credential revocation.
-            try:
-                from .external_token_revoke import flush_pending as flush_external_tokens
-                await flush_external_tokens(request, user)
-            except Exception:
-                pass
+            # Its failure never revives a session or external credential, so it
+            # stays logged and non-blocking.
+            if state_obj is not None:
+                try:
+                    from .external_token_revoke import flush_pending as flush_external_tokens
+                    await flush_external_tokens(request, user)
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="refresh_external_token_revoke_flush", exc=exc)
             stage = 'refresh_issue'
             response = issue_shared_cookies(JSONResponse({'ok': True}, headers=headers), access, refresh)
             if local_mode:
