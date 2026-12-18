@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .contracts import ContractError
+from .local_agent_meshcentral_console_io import _read_some, console_line_too_long
 from .local_agent_meshcentral_staged_command import refusal_body, run_staged  # noqa: F401 (re-exported for the executor)
 from . import local_agent_meshcentral_private_stage as private_stage
 from .local_agent_mesh_silent_window import (
@@ -1042,38 +1043,6 @@ def _file_dispatch_console_script(
     return console_script_terminator("\n".join(lines))
 
 
-def _read_some(process: Any, timeout_seconds: float) -> bytes:
-    """One bounded read from a child's stdout, empty when nothing is ready."""
-
-    import selectors
-    import time
-
-    stdout = getattr(process, "stdout", None)
-    if stdout is None:
-        return b""
-    try:
-        stdout.fileno()
-    except Exception:
-        # Not an OS pipe (a test double, or an already-buffered stream): a
-        # plain read is the only option and returns whatever is available.
-        return stdout.read(65536) or b""
-    deadline = time.monotonic() + timeout_seconds
-    selector = selectors.DefaultSelector()
-    try:
-        selector.register(stdout, selectors.EVENT_READ)
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return b""
-            events = selector.select(remaining)
-            if not events:
-                return b""
-            return getattr(stdout, "read1", stdout.read)(65536) or b""
-    finally:
-        selector.close()
-
-
-
 class MeshCentralCliCommandPort:
     """The concrete command run over the official ``meshctrl.js`` client.
 
@@ -1276,6 +1245,15 @@ class MeshCentralCliCommandPort:
                 envelope_tag=envelope_tag, pid_token=pid_token, progress=bool(console_progress),
                 browser_job_required=browser_job_required,
             )
+            if (checked_dispatch is not None and not browser_job_required
+                    and console_line_too_long(wrapped)):
+                # A single console stdin line past the Windows ceiling stalls silently.
+                file_delivery = True
+                wrapped = _file_dispatch_console_script(
+                    body, checked_dispatch, self._host_tag,
+                    chunk_size=(console_chunk_chars or CONSOLE_CHUNK_CHARS),
+                    envelope_tag=envelope_tag, pid_token=pid_token, node_ref=node_ref,
+                )
         wrapped = console_script_terminator(wrapped)
         # Count execve's NUL; browser console input also needs a single short line (#7199).
         nbytes = len(wrapped.encode("utf-8"))

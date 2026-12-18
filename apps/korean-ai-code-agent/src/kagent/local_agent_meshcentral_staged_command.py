@@ -18,11 +18,10 @@ from typing import Any, Callable
 from . import local_agent_meshcentral_private_stage as private_stage
 from .local_agent_mesh_console_minute import console_exchange
 
-#: Base64 characters per round trip. Far below the 131,072-byte argument ceiling, so the PC script
-#: around a piece and the reply envelope always fit (measured: 120 KB of text reaches the console).
-#: Measured with the real command wrapper (dispatch marker included): a piece of N characters makes an
-#: argument of N + 3,262 bytes, so 120,000 leaves about 7.8 KB of room under the 131,072-byte OS argument.
-STAGE_PIECE_CHARS = 120_000  # tier-limit-keep: 4 one piece plus its wrapper must fit one 131,072-byte OS argument
+#: Base64 characters per round trip. Every console line must also stay under the Windows stdin
+#: line ceiling (65,535 bytes) as well as the 131,072-byte OS argument ceiling: a piece of N
+#: characters makes a wrapped command of about N + 3,600 bytes, so 48,000 keeps both bounds.
+STAGE_PIECE_CHARS = 48_000  # tier-limit-keep: 4 one piece plus its wrapper must fit one 131,072-byte OS argument and one 65,535-byte console line
 STAGE_OK = "PADIEM_STAGE_OK:"
 STAGE_ERROR = "PADIEM_STAGE_ERROR:"
 _CLEANUP_OK = re.compile(STAGE_OK.encode("ascii") + rb"(removed|absent)(?:\r?\n)?")
