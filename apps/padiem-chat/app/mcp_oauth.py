@@ -48,6 +48,7 @@ from .mcp_oauth_metadata import (
 )
 from .mcp_connector_address import configured_connector, request_connector
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _CONSENT_FILE = STATIC_DIR / "mcp-oauth-consent.html"
@@ -657,11 +658,26 @@ async def switch_account(request):
         target = AUTHORIZE_PATH
     from .auth_routes import _revoke_canonical_session
 
+    revoke_failure = None
     try:
-        await _revoke_canonical_session(request, confirm_generation=True)
-    except Exception:
-        pass
-    response = RedirectResponse(target, status_code=302, headers=_NO_STORE)
+        revoke_failure = await _revoke_canonical_session(
+            request, confirm_generation=True)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="switch_account_revoke", exc=exc)
+        revoke_failure = "session_revocation_failed"
+    if revoke_failure == "session_revocation_failed":
+        response = JSONResponse(
+            {"error": {
+                "code": "session_revocation_failed",
+                "message": "다른 계정으로 전환하지 못했습니다. 연결을 다시 시도해 주세요.",
+                "retryable": True,
+            }},
+            status_code=503,
+            headers=_NO_STORE,
+        )
+    else:
+        response = RedirectResponse(target, status_code=302, headers=_NO_STORE)
     from .auth import SESSION_COOKIE
 
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
