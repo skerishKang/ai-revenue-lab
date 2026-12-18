@@ -44,6 +44,7 @@ guard, the product/tenant separation and the admin-role lookup are untouched.
 from __future__ import annotations
 
 import inspect
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,6 +55,9 @@ from starlette.responses import JSONResponse
 from .auth import SESSION_COOKIE, decode_session_claims, sidless_session_cutoff_passed
 from .config import session_local_verify_enabled, session_user_row_check_enabled
 from .request_timing import measure
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ACCESS_COOKIE = "__Host-padiem-shared-access"
 LOCAL_VERIFY_LEEWAY_SECONDS = 60
@@ -418,7 +422,10 @@ async def _end_revoked_persona_key_session(scope, state, settings, verdict):
     store = getattr(state, "persona_key_store", None)
     try:
         revoked = store is None or await store.is_revoked(claims.persona_key_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="end_revoked_persona_key_session", exc=exc)
         return SessionVerdict(authenticated=False, reason="unavailable")
     if revoked:
         return SessionVerdict(authenticated=False, reason="persona_key_revoked")

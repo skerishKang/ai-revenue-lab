@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -13,6 +14,9 @@ from .oracle_mesh_http import _error
 from .oracle_mesh_pc_paths import _pc_files_roots_of_map_row
 from .oracle_mesh_source import valid_claw_engine_desktop_secret
 from .request_telemetry import emit_stage_event
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def _verify_engine_proof(
@@ -272,7 +276,10 @@ async def _paired_scope_without_subject(
         return None
     try:
         links = await reader(user_id=owner_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_engine_auth",
+            stage="paired_scope_without_subject", exc=exc)
         return None
     if not isinstance(links, list):
         return None

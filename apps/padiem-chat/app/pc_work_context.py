@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import re
 import time as _time
 from dataclasses import dataclass, replace
@@ -35,6 +36,9 @@ from .connector_account_subject import (
 )
 from .control_plane_identity import IdentityBridgeError
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PC_WORK_CONTEXT_VERSION = "padiem-pc-work-context.v1"
 PC_DRIVE_TOOL_ID = "claw.pc.query_drives"
@@ -235,7 +239,9 @@ async def _resolve_owner_session(
         session = await resolve_refreshed_session(
             authority=authority, store=shadow_store, product_user_id=owner_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context", stage="resolve_owner_session", exc=exc)
         return None, None
     workspace = getattr(session, "tenant_id", None)
     if not isinstance(workspace, str) or not workspace.strip():

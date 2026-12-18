@@ -83,5 +83,8 @@ async def _is_model_admin_fresh(request, user_id: str) -> bool:
         return False
     try:
         return await verify(user_id) is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="platform_model_authority",
+            stage="is_model_admin_fresh_store", exc=exc)
         return False

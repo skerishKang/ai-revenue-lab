@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Protocol
 
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Bucket key for PDF→Markdown conversion takes. Kept apart from the chat
 #: minute/day/global buckets so a conversion never consumes chat capacity.
@@ -499,7 +503,9 @@ class UsageGate:
             return False
         try:
             return bool(await self._exempt_check(user_id))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="is_exempt", exc=exc)
             return False
 
     @property
