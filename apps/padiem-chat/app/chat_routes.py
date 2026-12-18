@@ -1421,7 +1421,8 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         )
                         timing.set_outcome("tool_lane")
                         yield _public_sse("delta", {"delta": strip_turn_status_footer(lane_answer)})
-                        tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer), **lane_save_fields(lane_outcome)}
+                        tool_done: dict[str, Any] = {"done": True, **turn_status_fields(lane_answer)}
+                        tool_done.update(lane_save_fields(lane_outcome))
                         if lane_conversation_id:
                             tool_done["conversation_id"] = lane_conversation_id
                         if lane_scope_notice:
