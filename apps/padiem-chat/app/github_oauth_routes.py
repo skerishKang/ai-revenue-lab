@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 from urllib.parse import urlencode
@@ -12,6 +13,9 @@ from .auth import SESSION_COOKIE
 from .auth_routes import auth_ready, current_user_id
 from .github_oauth_provider import GITHUB_CLIENT_ID
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATE_COOKIE = "padiem_claw_github_oauth_state"
 CALLBACK_PATH = "/api/connectors/github/callback"
@@ -31,7 +35,9 @@ async def _owner(request: Request) -> str | None:
         return None
     try:
         return uid if await store.get_user(uid) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="owner", exc=exc)
         return None
 
 def _callback(request: Request) -> str | None:

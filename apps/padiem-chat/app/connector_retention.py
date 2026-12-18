@@ -400,7 +400,9 @@ async def _drop_originals(bucket: Any, conversation_id: str) -> int:
                 try:
                     await _maybe(bucket.delete(key))
                     removed += 1
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="connector_retention", stage="drop_originals", exc=exc)
                     pass
             dropped += removed
             if not removed:

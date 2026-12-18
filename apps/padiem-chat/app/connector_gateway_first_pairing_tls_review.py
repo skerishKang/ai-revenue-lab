@@ -19,10 +19,14 @@ test double does not establish Cloudflare provenance.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .canonical_connector_gateway_source_composition import CONNECTOR_GATEWAY_WSS_PATH
 from .connector_gateway_tls_ingress_source_review import _property
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # Cloudflare may add CF-Visitor and X-Forwarded-Proto to incoming requests.
 # Neither header supplies trusted TLS evidence and neither is consulted.
@@ -40,7 +44,10 @@ def _first_pair_headers_clean(headers: Any) -> bool:
         return False
     try:
         return all(headers.get(name) is None for name in _FORBIDDEN_FIRST_PAIR_HEADERS)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_first_pairing_tls_review",
+            stage="first_pair_headers_clean", exc=exc)
         return False
 
 

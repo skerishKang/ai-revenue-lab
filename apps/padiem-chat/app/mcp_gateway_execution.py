@@ -386,7 +386,9 @@ async def _pc_system_mode_allowed(request, *, uid: str, device_id: str) -> bool:
         return False
     try:
         return await reader(user_id=uid, mesh_node_id=device_id) is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_execution", stage="pc_system_mode_allowed", exc=exc)
         return False
 
 
