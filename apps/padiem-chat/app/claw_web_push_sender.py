@@ -42,6 +42,8 @@ Invariants
 
 from __future__ import annotations
 
+import logging
+
 import base64
 import inspect
 import ipaddress
@@ -50,6 +52,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # RFC 8291 §4: one record, 4096-byte record size, 16-byte salt, 65-byte key id.
 _RECORD_SIZE = 4096
@@ -371,13 +377,19 @@ class WebPushSender:
             )
         except PushSendError as exc:
             return PushSendResult(delivered=False, reason=str(exc))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_web_push_sender",
+                stage="send_crypto", exc=exc)
             # No endpoint, key or stack frame in the reported reason.
             return PushSendResult(delivered=False, reason="crypto_failed")
 
         try:
             status = await self._post(endpoint, encrypted, authorization)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_web_push_sender",
+                stage="send_transport", exc=exc)
             return PushSendResult(delivered=False, reason="transport_failed")
 
         if 200 <= status < 300:

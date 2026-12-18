@@ -13,9 +13,15 @@ both the Worker and the host.
 """
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 import httpx
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class PushHttpTransport:
@@ -59,5 +65,8 @@ def build_host_push_transport() -> Any:
 
     try:
         return PushHttpTransport(httpx.AsyncHTTPTransport())
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="push_http_transport",
+            stage="build_host_push_transport", exc=exc)
         return None

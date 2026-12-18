@@ -18,6 +18,8 @@ carrying `results`; store-side reads normalize both through
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -31,6 +33,9 @@ from typing import Any
 from . import sqlite_settings as sqlite_policy
 from . import sqlite_write_phases as write_phases
 from .request_timing import record_duration
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _sql_operation_label(sql: str) -> str:
@@ -425,7 +430,10 @@ class SqliteD1:
             if self._watched_file is None:
                 self._watched_file = write_phases.wal_database_path(self.connection) or ""
             return write_phases.file_stamp(self._watched_file)
-        except Exception:  # a diagnostic look never fails the write it describes
+        except Exception as exc:  # a diagnostic look never fails the write it describes
+            log_swallowed_failure(
+                _LOG, event="d1_sqlite",
+                stage="_file_stamp", exc=exc)
             return None
 
     def _transaction(self, body, *, label: str | None = None, statements: int | None = None,
