@@ -15,12 +15,17 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 AUTH_SESSION_REVOKE_URL = "https://auth.padiem.net/internal/account-sessions/revoke"
 AUTH_SESSION_REVOKE_PATH = "/internal/account-sessions/revoke"
@@ -69,7 +74,9 @@ async def _shadow_subject(request: Any, user_id: str) -> str | None:
         row = await db.prepare(
             "SELECT canonical_subject_id FROM control_plane_identity_shadow WHERE product_user_id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="shared_session_revoke", stage="shadow_subject", exc=exc)
         return None
     if row is None:
         return None
@@ -205,7 +212,9 @@ async def flush_pending(request: Any, user_id: str) -> bool:
         row = await db.prepare(
             "SELECT user_id FROM shared_session_revoke_pending WHERE user_id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="shared_session_revoke", stage="flush_pending", exc=exc)
         return False
     if row is None:
         return True
