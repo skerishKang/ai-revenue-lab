@@ -47,7 +47,9 @@ async def _is_ai_tester(db: Any, user_id: str) -> bool:
         row = await db.prepare(
             "SELECT ai_tester FROM users WHERE id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="usage_exemption", stage="is_ai_tester", exc=exc)
         return False
     return _row_value(row) == 1
 

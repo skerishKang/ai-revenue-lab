@@ -47,7 +47,9 @@ class PlatformAdminAuthority:
             return None
         try:
             role = await self._role_store.role_for(user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="platform_admin_authority", stage="stored_role", exc=exc)
             return None
         return role if role in ROLES else None
 

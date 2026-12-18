@@ -47,6 +47,7 @@ from .auth_routes import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .history import HistoryConflict
+from .swallowed_failure_log import log_swallowed_failure
 from .password_auth import (
     PasswordAuthError,
     hash_password_async,
@@ -212,8 +213,10 @@ async def _verify_credentials(request: Request, store, payload: dict) -> JSONRes
                     lock_until_for=lambda: (now + timedelta(minutes=lock_minutes)).isoformat(),
                     lock_has_lapsed=_has_expired_lock(credential, now),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="password_rpc",
+                    stage="record_failed_password_attempt", exc=exc)
         else:
             await _decoy_failure_window(request)
         # The lock is server-owned and never disclosed, exactly like the

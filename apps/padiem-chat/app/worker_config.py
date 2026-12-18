@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 import inspect
@@ -7,6 +8,9 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .config import ConfigError, Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 WORKER_BINDING_NAMES = frozenset({
     "PADIEM_CHAT_RUNTIME_MODE",
@@ -169,9 +173,11 @@ async def resolve_secret_binding(env: Any, name: str) -> str | None:
         pending = getter()
         if inspect.isawaitable(pending):
             pending = await pending
-    except Exception:
+    except Exception as exc:
         # Never chain or publish the binding exception: it may carry secret
         # material, account identifiers, or internal endpoints.
+        log_swallowed_failure(
+            _LOG, event="worker_config", stage="resolve_secret_binding", exc=exc)
         return None
     if isinstance(pending, str) and pending:
         return pending
