@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import inspect
 import json
+import logging
 import re
 import time
 import uuid
@@ -62,6 +63,7 @@ from .auth_routes import (
     current_user_id,
 )
 from .history import _row_to_dict
+from .swallowed_failure_log import log_swallowed_failure
 from .pc_device_pairing_store import (
     mesh_presence_account_cleanup_statements,
     oracle_mesh_dispatch_identity_cleanup_statements,
@@ -73,6 +75,7 @@ from .pc_device_pairing_store import (
 #: records can be deleted with the account instead of waiting for a later step.
 #: The second mapping source, ``auth_account_link_cache``, is transient and is
 #: itself deleted by this batch, so it is read before the batch runs.
+_LOG = logging.getLogger(__name__)
 _SHARED_SUBJECT_PREFIX = "shared:"
 _SUBJECT_RE = re.compile(r"sub_[A-Za-z0-9_-]{1,128}")
 _CHAT_PRODUCTS = frozenset({"b62", "b54-padiem-claw"})
@@ -971,20 +974,20 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 user_ids=(user_id,) if user_id else (),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         if user_id is not None:
             await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         if user_id is not None:
             invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_owner_scope", exc=exc)
 
     # #7557: Google grants, R2 objects and the file lane, now. Whatever fails
     # stays committed as a pending item and is retried; the answer says so.
@@ -1215,18 +1218,18 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
                 user_ids=(user_id,),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_owner_scope", exc=exc)
     # Same external cleanup as the self-service route (#7557). The signed
     # caller's answer shape is unchanged; unfinished items stay pending and
     # are retried by the daily pass.
