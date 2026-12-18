@@ -13,12 +13,12 @@ import time
 from typing import Any
 
 from .call_ledger_store import _maybe_await, ledger_binding
-from .scout_draft import extract_first_json_object
-from .scout_draft_runtime import (
-    SCOUT_CLIENT_KEY_ENV,
+from .generic_task_shared import (
     _error_fields,
+    extract_first_json_object,
     free_rank_stream_kwargs,
 )
+from .scout_draft_runtime import SCOUT_CLIENT_KEY_ENV
 from .community_moderation import (
     MODERATION_ATTEMPT_SECONDS,
     MODERATION_BUDGET_SECONDS,

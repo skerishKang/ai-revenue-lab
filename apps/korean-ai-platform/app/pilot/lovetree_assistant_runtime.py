@@ -15,12 +15,14 @@ import time
 from typing import Any
 
 from .call_ledger_store import _maybe_await, ledger_binding
-from .conversation_policy import WireDepth, supported_depth_wires
-from .scout_draft_runtime import (
-    SCOUT_CLIENT_KEY_ENV,
+from .conversation_policy import supported_depth_wires
+from .generic_task_shared import (
+    WireDepth,
     _error_fields,
+    extract_first_json_object,
     free_rank_stream_kwargs,
 )
+from .scout_draft_runtime import SCOUT_CLIENT_KEY_ENV
 from .lovetree_assistant import (
     LOVETREE_ATTEMPT_SECONDS,
     LOVETREE_BUDGET_SECONDS,
@@ -28,7 +30,6 @@ from .lovetree_assistant import (
     LOVETREE_FIRST_BYTE_SECONDS,
     LovetreeModelUnavailable,
     RankedAssistantText,
-    extract_first_json_object,
     select_ask_tool_call,
 )
 

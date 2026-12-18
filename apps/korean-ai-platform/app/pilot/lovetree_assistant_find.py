@@ -226,7 +226,7 @@ def _unavailable(reason: str, *, error_type: str | None = None,
 def _loads_first_object(text: Any) -> Any:
     if not isinstance(text, str):
         return None
-    from .lovetree_assistant import extract_first_json_object
+    from .generic_task_shared import extract_first_json_object
 
     candidate = extract_first_json_object(text)
     if candidate is None:
@@ -408,7 +408,7 @@ async def _run_find(
         except Exception as exc:
             # Only the safe type name and HTTP status survive for the
             # search_failed record below; the message never does.
-            from .scout_draft_runtime import _error_fields
+            from .generic_task_shared import _error_fields
 
             search_error_type, _, _, search_http_status = _error_fields(exc)
             continue

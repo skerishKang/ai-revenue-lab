@@ -15,14 +15,15 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from .lovetree_assistant import _PRIVATE_KEY_PARTS, _key_part
+from .generic_task_shared import (
+    ATTEMPT_SECONDS, FIRST_BYTE_SECONDS, _PRIVATE_KEY_PARTS, _key_part,
+)
 from .reasoning_policy import REASONING_LEVELS
-from .scout_draft import SCOUT_ATTEMPT_SECONDS, SCOUT_FIRST_BYTE_SECONDS
 from .tool_channel import InvalidToolDeclaration, MAX_TOOL_ARGUMENT_CHARS, validate_tools
 from .user_tier import USER_TIER_FIELD, USER_TIER_FREE, normalize_user_tier
 
-GENERIC_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
-GENERIC_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
+GENERIC_FIRST_BYTE_SECONDS = FIRST_BYTE_SECONDS
+GENERIC_ATTEMPT_SECONDS = ATTEMPT_SECONDS
 GENERIC_BUDGET_SECONDS = 60.0  # tier-limit-keep: 3 agreed whole-call budget for one-shot generic calls
 GENERIC_DAILY_LIMIT = 2000  # tier-limit-keep: 4 app+user physical daily safety bound, not a member grade
 GENERIC_FIRST_CONTENT_MIN_MS = 1000  # tier-limit-keep: 3 server floor for a caller-set first-content wait

@@ -16,10 +16,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from .languages import LANGUAGE_CODES, resolve_target_language
-from .lovetree_assistant import _PRIVATE_KEY_PARTS, _key_part
-from .scout_draft import (
-    SCOUT_ATTEMPT_SECONDS,
-    SCOUT_FIRST_BYTE_SECONDS,
+from .generic_task_shared import (
+    ATTEMPT_SECONDS,
+    FIRST_BYTE_SECONDS,
+    _PRIVATE_KEY_PARTS,
+    _key_part,
     extract_first_json_object,
 )
 from .user_tier import (
@@ -28,8 +29,8 @@ from .user_tier import (
     normalize_user_tier,
 )
 
-TRANSLATE_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
-TRANSLATE_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
+TRANSLATE_FIRST_BYTE_SECONDS = FIRST_BYTE_SECONDS
+TRANSLATE_ATTEMPT_SECONDS = ATTEMPT_SECONDS
 TRANSLATE_BUDGET_SECONDS = 20.0  # tier-limit-keep: 3 agreed whole-call budget for one short text
 # #2528: this app-wide count protects the provider, so it is judged for every grade.
 # The grade is only recorded in the call row; Lovetree keeps the per-member limit.
