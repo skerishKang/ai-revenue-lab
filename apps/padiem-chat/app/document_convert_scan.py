@@ -88,9 +88,11 @@ ERROR_PAGE_TIMEOUT = "scan_page_timeout"
 ERROR_EMPTY_MARKDOWN = "scan_page_empty"
 ERROR_UNEXPECTED = "scan_page_failed"
 
-#: The B14 lane's scan-only path. Its own 120-second policy lives there, chosen
-#: by the path and its caller proof, never by a field in this request.
+#: The old B14 scan-only path. Kept for operations rollback; the ordinary
+#: chat-completions route with the grade image order is now the default.
 B14_SCAN_READ_PATH = "/api/pilot/v1/scan-pages/read"
+#: Explicit falsey value selects the old scan-only path. Unset (default)
+#: uses the ordinary completions route with the grade image order.
 CHAT_SCAN_READ_ENABLED_ENV = "PADIEM_CHAT_SCAN_READ_ENABLED"
 
 #: The Core conversion marks each page with this anchor. Splitting on it keeps
@@ -104,8 +106,11 @@ def scan_page_reader(
 ) -> B14PageReader:
     """Select one destination for this conversion, after the existing OCR gate.
 
-    The ordinary router keeps its own deadlines. Never retry a page on the
-    other path: a timed-out read may already have incurred a charge.
+    The ordinary router and its grade image order are the default. An explicit
+    falsey ``PADIEM_CHAT_SCAN_READ_ENABLED`` keeps the old scan-only path for
+    rollback; the old path and its policy remain in place until operations
+    confirms the ordinary route. Never retry a page on the other path: a
+    timed-out read may already have incurred a charge.
 
     ``accepted_models`` is the grade's image order and ``product_tier`` the
     grade itself (Owner decision 2026-12-17): B14 reads that grade's order and
@@ -113,7 +118,10 @@ def scan_page_reader(
     """
     source = os.environ if environ is None else environ
     value = source.get(CHAT_SCAN_READ_ENABLED_ENV, "")
-    use_chat = isinstance(value, str) and value.strip().lower() == "true"
+    legacy = isinstance(value, str) and value.strip().lower() in {
+        "false", "0", "no", "off",
+    }
+    use_chat = not legacy
     return B14PageReader(
         model=model,
         proof_secret=proof_secret,

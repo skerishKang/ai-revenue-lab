@@ -434,9 +434,12 @@ def test_scan_reader_same_result_and_no_cross_path_retry(monkeypatch, finish):
 
     monkeypatch.setattr(ocr, "_urlopen", send)
     monkeypatch.setattr(ocr, "time", SimpleNamespace(monotonic=lambda: 42.0))
-    old = scan_page_reader(model=MODEL, proof_secret=PROOF_SECRET, environ={}).read_page(image)
+    old = scan_page_reader(
+        model=MODEL, proof_secret=PROOF_SECRET,
+        environ={CHAT_SCAN_READ_ENABLED_ENV: "false"},
+    ).read_page(image)
     new = scan_page_reader(
-        model=MODEL, proof_secret=PROOF_SECRET, environ={CHAT_SCAN_READ_ENABLED_ENV: "true"},
+        model=MODEL, proof_secret=PROOF_SECRET, environ={},
     ).read_page(image)
     assert new == old
     assert new.public_dict() == old.public_dict()
@@ -453,7 +456,7 @@ def test_scan_reader_same_result_and_no_cross_path_retry(monkeypatch, finish):
 
 def test_chat_scan_requires_the_same_service_proof(monkeypatch):
     monkeypatch.setattr(ocr, "_urlopen", lambda *_: pytest.fail("unsigned call"))
-    reader = scan_page_reader(model=MODEL, proof_secret=None, environ={CHAT_SCAN_READ_ENABLED_ENV: "true"})
+    reader = scan_page_reader(model=MODEL, proof_secret=None, environ={})
     result = reader.read_page(_image_jpeg())
     assert result.error_code == ERROR_PROOF_UNCONFIGURED
     assert result.status == READ_STATUS_FAILED and result.attempts == 0
