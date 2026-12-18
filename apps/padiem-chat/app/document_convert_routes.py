@@ -296,7 +296,9 @@ async def _conversion_grade(request: Request, user_id: str) -> str:
         if await is_model_admin(request, user_id):
             return "admin"
         return await verified_member_grade(request, user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="conversion_grade", exc=exc)
         return "free"
 
 

@@ -39,6 +39,7 @@ from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .feature_usage import PC_NO_RESPONSE, record_for_request
 from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
+from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
 from .history import (
     HistoryForbidden,
@@ -47,6 +48,8 @@ from .history import (
     is_multi_command_action,
     validate_chat_pc_run_id,
 )
+
+_LOG = logging.getLogger(__name__)
 
 CHAT_PC_DRIVE_COMMAND = (
     "Get-PSDrive -PSProvider FileSystem | "
@@ -939,7 +942,9 @@ async def _owner_links_active(
         return False
     try:
         links = await pairing.links_for_owner(user_id=owner_ref)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="owner_links_active", exc=exc)
         return False
     for link in links if isinstance(links, list) else []:
         if (

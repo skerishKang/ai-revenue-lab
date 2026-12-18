@@ -88,6 +88,7 @@ from .model_policy import (
 )
 
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_execute_receipt_store import (
     D1ClawExecuteReceiptStore,
@@ -389,7 +390,9 @@ async def _resolve_canonical_owner(request: Request) -> tuple[str, str] | None:
     """
     try:
         return await _resolve_canonical_owner_strict(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _logger, event="claw_routes", stage="resolve_canonical_owner", exc=exc)
         return None
 
 
