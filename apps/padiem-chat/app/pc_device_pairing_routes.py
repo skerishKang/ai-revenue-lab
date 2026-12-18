@@ -114,8 +114,10 @@ _CLAIM_FAILURE_WINDOW_SECONDS = 600
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 from .journal_host import ensure_journal_visible
 from .auth_validation_cache import drop_cached_owner_scope_of
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOGGER = logging.getLogger("padiem_chat.request")
+_LOG = logging.getLogger(__name__)
 
 #: Refusal codes this surface can produce, and the browser-visible sentence for
 #: each. Anything else is the generic failure: a pairing refusal must not
@@ -272,6 +274,8 @@ async def _await_store(action: Any, **values: Any) -> tuple[Any, JSONResponse | 
     except PcPairingError as exc:
         return None, _refused(exc)
     except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_device_pairing_routes", stage="await_store", exc=exc)
         return None, _unavailable(exc)
 
 

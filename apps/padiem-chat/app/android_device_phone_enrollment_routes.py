@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import logging
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -52,6 +53,9 @@ from .claw_connector_enrollment_routes import (
 from .connector_phone_enrollment import CanonicalPhoneEnrollmentCompletion
 from .control_plane_identity import AuthSessionSnapshot, IdentityBridgeError
 from .same_origin_guard import expected_browser_origins
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ANDROID_ENROLLMENT_REDEEM_PATH = CONNECTOR_ENROLLMENT_REDEEM_PATH
 ANDROID_ENROLLMENT_DISCONNECT_PATH = "/api/claw/connector/android-enrollment/disconnect"
@@ -105,7 +109,10 @@ async def android_enrollment_redeem(request: Request) -> JSONResponse:
     except IdentityBridgeError as exc:
         status = exc.status_code if exc.status_code in (400, 401, 403, 404, 409, 429, 503) else 503
         return _redeem_error(status, _safe_code(exc, _DEPENDENCY_UNAVAILABLE))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_device_phone_enrollment_routes",
+            stage="android_enrollment_redeem", exc=exc)
         return _redeem_error(503, _DEPENDENCY_UNAVAILABLE)
     public = public_redeem_receipt(receipt, expected_device_id=fields["device_id"])
     if public is None:

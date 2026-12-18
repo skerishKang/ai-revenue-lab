@@ -299,7 +299,9 @@ async def _drain_cleanup(request, db, targets: list[tuple[str, str]]) -> dict[st
             deadline=time.monotonic() + max(float(REQUEST_CLEANUP_BUDGET_SECONDS), 0.0),
             call_timeout=max(float(REQUEST_CLEANUP_CALL_TIMEOUT_SECONDS), 0.0),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="drain_cleanup", exc=exc)
         # The items are committed; the daily pass picks them up. The caller
         # still reports them as not finished.
         return {"done": 0, "failed": 0, "waiting": 0, "pending": len(ids)}

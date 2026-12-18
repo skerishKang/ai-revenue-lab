@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import inspect
+import logging
 from typing import Any, Protocol
 
 from padiem_control_plane.auth_sessions import AuthSessionSnapshot
@@ -20,6 +21,10 @@ from padiem_control_plane.padiem_pc_account_devices import (
     account_device_view, product_device_view_for_owner,
     verified_owner_scope,
 )
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PADIEM_PC_ACCOUNT_READ_ROUTE_MOUNTED = False
 PADIEM_PC_ACCOUNT_DEFAULT_READ_ENABLED = False
@@ -131,7 +136,10 @@ class PadiemPcAccountDeviceService:
             if not isinstance(directory, dict):
                 return None
             return ctx, directory, now
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="padiem_pc_account_device_service",
+                stage="trusted_directory", exc=exc)
             # Fail closed: neither tenant/owner nor Broker exceptions may leak.
             return None
 

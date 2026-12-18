@@ -225,7 +225,9 @@ async def _verify_credentials(request: Request, store, payload: dict) -> JSONRes
 
     try:
         await store.reset_password_failures(credential.user.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="password_rpc", stage="reset_password_failures", exc=exc)
         return _error(503, "auth_storage_error", "로그인 정보를 갱신하지 못했습니다.")
     return JSONResponse(_credential_answer(credential.user.id, credential))
 

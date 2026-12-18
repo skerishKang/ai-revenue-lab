@@ -233,7 +233,9 @@ async def _authorized_record(request: Request) -> tuple[AndroidHandoffRecord | N
         return None, _json_error(404, "android_handoff_not_found", "로그인 요청을 찾을 수 없습니다.")
     try:
         record = await store.get(handoff_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="authorized_record", exc=exc)
         return None, _json_error(
             503, "android_handoff_unavailable", "앱 로그인을 현재 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
         )

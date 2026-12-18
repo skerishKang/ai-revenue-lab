@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 import re
 from typing import Any
 
@@ -30,6 +31,9 @@ from padiem_control_plane.padiem_connector_enrollment import CONNECTOR_ENROLLMEN
 
 from .connector_account_shadow import mode_grant_consent
 from .control_plane_identity import AuthSessionSnapshot, IdentityBridgeError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ANDROID_ENROLLMENT_CHALLENGE_PATH = "/api/claw/connector/android-enrollment/challenge"
 # #7732: this route serves ONE UI (the Android app) and exact-compares that
@@ -193,5 +197,8 @@ async def android_enrollment_challenge(request: Request) -> JSONResponse:
         status = getattr(exc, "status_code", 503)
         code = getattr(exc, "code", "enrollment_server_dependency_unavailable")
         return _error(int(status), str(code))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_device_enrollment_routes",
+            stage="android_enrollment_challenge", exc=exc)
         return _error(503, "enrollment_server_dependency_unavailable")
