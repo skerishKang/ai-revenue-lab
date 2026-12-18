@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Protocol
 
@@ -25,6 +25,7 @@ class UsageDecision:
     count: int | None = None
     limit: int | None = None
     retry_after_seconds: int | None = None
+    receipt: tuple[str, str, str, str, str] | None = field(default=None, repr=False, compare=False)
 
 
 class UsageCounterStore(Protocol):
@@ -465,6 +466,19 @@ class InMemoryUsageCounterStore:
             limit=limit,
         )
 
+    async def _refund(
+        self,
+        *,
+        subject_type: str,
+        subject_key: str,
+        bucket_type: str,
+        bucket_start: str,
+        updated_at: str,
+    ) -> None:
+        del updated_at
+        key = (subject_type, subject_key, bucket_type, bucket_start)
+        self.counts[key] = max(0, self.counts.get(key, 0) - 1)
+
 
 class UsageGate:
     def __init__(
@@ -613,7 +627,7 @@ class UsageGate:
         updated_at = now.isoformat().replace("+00:00", "Z")
         limit = self._conversion_limit(normalized_grade)
         try:
-            return await self.store.consume_conversion(
+            decision = await self.store.consume_conversion(
                 subject_type="user",
                 subject_key=user_id,
                 day_bucket=day_bucket,
@@ -623,3 +637,24 @@ class UsageGate:
             )
         except Exception:
             return self._conversion_unavailable()
+        if decision.allowed and decision.count is not None:
+            return replace(decision, receipt=(
+                decision.subject_type or "user", user_id, CONVERSION_BUCKET_TYPE,
+                day_bucket, updated_at,
+            ))
+        return decision
+
+    async def refund_conversion(self, decision: UsageDecision) -> bool:
+        receipt = getattr(decision, "receipt", None)
+        refund = getattr(self.store, "_refund", None)
+        if receipt is None or not callable(refund):
+            return False
+        subject_type, subject_key, bucket_type, bucket_start, updated_at = receipt
+        await refund(
+            subject_type=subject_type,
+            subject_key=subject_key,
+            bucket_type=bucket_type,
+            bucket_start=bucket_start,
+            updated_at=updated_at,
+        )
+        return True
