@@ -452,7 +452,7 @@ class _BrokenGetter:
         raise RuntimeError(MARKER)
 
 class _FakeWorkerEntrypoint:
-    def __init__(self, _ctx, _env):
+    def __init__(self, ctx, env):
         pass
 
 @pytest.fixture
