@@ -32,6 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import json
+import logging
 from typing import Any, Mapping
 
 from padiem_ai_core.memory import (
@@ -66,6 +67,9 @@ from padiem_ai_core.retrieval import (
 )
 
 from app.service import ServiceResponse, _service_error
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MEMORY_PATH = "/internal/v1/memory/retrieve"
 MEMORY_WRITE_PATH = "/internal/v1/memory/write"
@@ -619,7 +623,10 @@ class MemoryRetrievalEngineService:
             classification = binding.classifier(request)
         except MemoryContractError as exc:
             return _memory_write_contract_error(exc)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="memory_service",
+                stage="write_authority_classification", exc=exc)
             return _service_error(
                 "memory_write_authority_unavailable",
                 "The trusted memory write authority failed to classify the candidate.",
@@ -662,7 +669,10 @@ class MemoryRetrievalEngineService:
             receipt = await persist_authorized_memory_write(prepared, binding.adapter)
         except MemoryContractError as exc:
             return _memory_write_contract_error(exc)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="memory_service",
+                stage="authorized_write_persist", exc=exc)
             return _service_error(
                 "memory_write_provider_unavailable",
                 "The bound memory write adapter is unavailable.",
