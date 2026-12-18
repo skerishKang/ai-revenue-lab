@@ -364,7 +364,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
         return dict(verified), "ok"
     except (ValueError, InvalidSignature, KeyError, TypeError):
         return None, "invalid_token"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="verify_access_token_locally_verify_cached", exc=exc)
         return None, "unavailable"
 
 

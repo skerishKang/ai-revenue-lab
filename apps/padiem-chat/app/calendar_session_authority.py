@@ -32,6 +32,7 @@ from .control_plane_identity_shadow import (
     resolve_refreshed_session,
 )
 from .journal_host import ensure_journal_visible
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
@@ -160,7 +161,10 @@ async def resolve_calendar_session(
         )
     except IdentityBridgeError as exc:
         return _verdict(_verdict_for_error(exc))
-    except Exception:  # noqa: BLE001 - an authority fault is never a session
+    except Exception as exc:  # noqa: BLE001 - an authority fault is never a session
+        log_swallowed_failure(
+            _LOG, event="calendar_session_authority",
+            stage="resolve_authority", exc=exc)
         return _verdict(CALENDAR_SESSION_UNAVAILABLE)
 
     session_id = getattr(current_session, "session_id", None)

@@ -579,7 +579,9 @@ class UsageGate:
                 updated_at=updated_at,
                 unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_abuse_gate", exc=exc)
             return UsageDecision(
                 allowed=False,
                 code="live_abuse_gate_unavailable",
