@@ -19,6 +19,7 @@ an anonymous internet caller. The proof is computed over the empty GET body.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -32,6 +33,9 @@ from starlette.routing import Route, Router
 
 from app.pilot.call_ledger_store import store_from_env
 from app.pilot.service_proof import service_proof_denial
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SLOTS_PATH = "/v1/admin/credential-slots"
 
@@ -99,7 +103,9 @@ def _registry_bindings() -> set[str]:
         from app.pilot.model_registry_file import read_registry
 
         providers = read_registry()["providers"]
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="credential_slots_admin", stage="registry_bindings", exc=exc)
         return set()
     names: set[str] = set()
     for entry in providers.values():
@@ -270,7 +276,9 @@ def _providers_by_slot() -> tuple[dict[str, list[str]], str]:
         from app.pilot.model_registry_file import read_registry
 
         providers = read_registry()["providers"]
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="credential_slots_admin", stage="providers_by_slot", exc=exc)
         return mapping, "unavailable"
     for provider_id, entry in providers.items():
         if not isinstance(entry, dict):

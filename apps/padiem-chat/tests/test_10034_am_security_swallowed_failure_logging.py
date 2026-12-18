@@ -357,7 +357,7 @@ async def test_drop_originals_failure_logs_and_keeps_count(caplog):
     with caplog.at_level(logging.WARNING, logger=connector_retention._LOG.name):
         result = await connector_retention._drop_originals(
             _Bucket(fail_delete=True), CHAT_ID)
-    assert result == 0
+    assert result == (0, 1)
     entry = _only_entry(caplog, connector_retention._LOG.name,
                         event="connector_retention", stage="drop_originals",
                         exception="RuntimeError")
@@ -368,5 +368,5 @@ async def test_drop_originals_success_stays_silent(caplog):
     with caplog.at_level(logging.WARNING, logger=connector_retention._LOG.name):
         result = await connector_retention._drop_originals(
             _Bucket(fail_delete=False), CHAT_ID)
-    assert result == 1
+    assert result == (1, 0)
     assert _records(caplog, connector_retention._LOG.name) == []

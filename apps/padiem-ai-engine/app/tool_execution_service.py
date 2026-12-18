@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import inspect
 import json
+import logging
 import secrets
 from typing import Any
 
@@ -62,6 +63,7 @@ from app.service import (
     ServiceResponse,
     _service_error,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_projection import (
     MAX_PENDING_TOOL_CONTINUATIONS,
     TOOL_CANCEL_PATH,
@@ -77,6 +79,8 @@ from app.tool_projection import (
     project_core_tool_lifecycle,
     project_redacted_tool_output,
 )
+
+_LOG = logging.getLogger(__name__)
 
 _APPROVAL_PAUSE_SECONDS = 900
 _ENGINE_TIMEOUT_GRACE_SECONDS = 1.0
@@ -685,7 +689,10 @@ class ToolExecutionEngineService:
                 )
                 if inspect.isawaitable(permitted):
                     permitted = await permitted
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="tool_execution_service",
+                    stage="web_xlsx_owner_decision_guard", exc=exc)
                 return _service_error(
                     "web_xlsx_owner_grant_unavailable",
                     "Owner decision authority could not be checked.",
@@ -723,7 +730,10 @@ class ToolExecutionEngineService:
                 )
                 if inspect.isawaitable(permitted):
                     permitted = await permitted
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="tool_execution_service",
+                    stage="web_xlsx_write_approval_guard", exc=exc)
                 return _service_error(
                     "web_xlsx_write_grant_unavailable",
                     "Independent owner WRITE approval verification failed.",

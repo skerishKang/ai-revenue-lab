@@ -21,6 +21,7 @@ authorized change.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -30,6 +31,9 @@ from app.service import (
     ServiceResponse,
     _service_error,
 )
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 IDEMPOTENCY_COMPLETED_REPLAY_PATH = "/internal/v1/idempotency/completed/replay"
 
@@ -123,7 +127,10 @@ class IdempotencyReplayEngineService:
                 idempotency_key=idempotency_key,
                 request_fingerprint=request_fingerprint,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="idempotency_replay_service",
+                stage="durable_replay", exc=exc)
             return _service_error(
                 "idempotency_unavailable",
                 "Trusted durable idempotency authority is unavailable.",

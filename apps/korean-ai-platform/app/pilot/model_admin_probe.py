@@ -3,6 +3,7 @@
 from contextlib import aclosing
 from datetime import timedelta
 import json
+import logging
 import time
 from typing import Any
 
@@ -11,6 +12,9 @@ import httpx
 from .b14_timeout_policy import (
     ProviderAttemptTimeout, build_provider_http_timeout, send_provider_request,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 CHAT_COMPLETIONS = "chat_completions"
@@ -82,8 +86,10 @@ async def check_connection(
                         reason = _failure(status, data, model)
     except (ProviderAttemptTimeout, TimeoutError, httpx.TimeoutException):
         reason = "timeout"
-    except Exception:
+    except Exception as exc:
         # Transport and format failures can contain provider-controlled text.
+        log_swallowed_failure(
+            _LOG, event="model_admin_probe", stage="check_connection", exc=exc)
         pass
     return probe_outcome(started, reason)
 
