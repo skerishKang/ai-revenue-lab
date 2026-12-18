@@ -403,7 +403,7 @@ class CutoverRules(unittest.TestCase):
         self.assertIn("not preventable by this package", text)
         self.assertIn("PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED", text)
         self.assertIn("wrangler.toml", text)
-        self.assertIn("no `[triggers]`", text)
+        self.assertIn('[triggers] crons = ["17 3 * * *"]', text)
 
 
 if __name__ == "__main__":
