@@ -50,10 +50,15 @@ async def _failure(request):
             ip = (request.headers.get("cf-connecting-ip") or "unavailable").strip()
             window = await gate.record_failure_window(
                 identifier="persona-key:" + ip, raw_ip=ip)
-            if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
-                return _json({"error": {"code": "persona_key_rate_limited"}}, 429)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="persona_key_routes",
+                stage="failure_rate_limit", exc=exc)
+            return _json({"error": {"code": "auth_storage_error"}}, 503)
+        if getattr(window, "reason", None) == "authority_unavailable":
+            return _json({"error": {"code": "auth_storage_error"}}, 503)
+        if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
+            return _json({"error": {"code": "persona_key_rate_limited"}}, 429)
     return _json({"error": {"code": "persona_key_invalid"}}, 401)
 
 
@@ -91,8 +96,11 @@ async def persona_key_login(request):
             provider_subject=provider_subject, authenticated_at=now, expires_at=expires_at)
     except CanonicalSessionEstablishmentFailed:
         return _json({"error": {"code": "auth_storage_error"}}, 503)
-    except Exception:
-        sid = None
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes",
+            stage="persona_key_login_identity_shadow", exc=exc)
+        return _json({"error": {"code": "auth_storage_error"}}, 503)
     token = create_session_token(settings, row["user_id"], canonical_session_id=sid,
                                  persona_key_id=row["id"])
     try:

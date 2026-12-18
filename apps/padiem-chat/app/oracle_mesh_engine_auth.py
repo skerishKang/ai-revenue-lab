@@ -201,6 +201,9 @@ async def _engine_pc_files_owner(
 #: decides. Distinct from the directory answering "this account has no PC",
 #: which is a real answer and must never widen back to the map.
 _DIRECTORY_UNUSABLE = "directory_unusable"
+#: The directory store itself raised. Unlike an absent or unmigrated store,
+#: this unreadable authority must not widen an allow decision through the map.
+_DIRECTORY_LOOKUP_FAILED = "directory_lookup_failed"
 
 
 async def _pc_files_directory_target(
@@ -218,8 +221,16 @@ async def _pc_files_directory_target(
         return _DIRECTORY_UNUSABLE, None
     try:
         links = await store.links_for_owner(user_id=user_id)
-    except Exception:
-        return _DIRECTORY_UNUSABLE, None
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_engine_auth",
+            stage="pc_files_directory_target", exc=exc)
+        # An unmigrated deployment has no 072 table yet; its documented
+        # compatibility fallback stays. Any other store failure is unreadable
+        # authority and must not widen an allow decision through the map.
+        if "no such table" in str(exc).lower():
+            return _DIRECTORY_UNUSABLE, None
+        return _DIRECTORY_LOOKUP_FAILED, None
     if not isinstance(links, list):
         return _DIRECTORY_UNUSABLE, None
     if not links:
@@ -316,6 +327,8 @@ async def _engine_pc_files_target(
     kind, linked = await _pc_files_directory_target(
         request, user_id=user_id, selected_device_id=selected_device_id,
     )
+    if kind == _DIRECTORY_LOOKUP_FAILED:
+        return None, _error(503, "oracle_mesh_device_directory_unavailable")
 
     async def paired_scope():
         return await _paired_scope_without_subject(
