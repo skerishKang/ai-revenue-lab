@@ -48,13 +48,25 @@
   const MIN_INPUT_FIELDS = 2; // tier-limit-keep: 1 입력 카드 칸 수 하한
   const MAX_INPUT_FIELDS = 4; // tier-limit-keep: 1 입력 카드 칸 수 상한
   const INPUT_TYPES = new Set(["text", "date", "number"]);
+  const MIN_PROGRESS_STEPS = 2; // tier-limit-keep: 1 진행 상황 카드 단계 수 하한
+  const MAX_PROGRESS_STEPS = 8; // tier-limit-keep: 1 진행 상황 카드 단계 수 상한
+  const PROGRESS_STATES = new Set(["pending", "active", "done", "failed"]);
+  // Shape and word per state, so a state is never told by colour alone.
+  const PROGRESS_MARKS = Object.freeze({
+    pending: "○", active: "◐", done: "✓", failed: "✕",
+  });
   const SENSITIVE_INPUT_RX = /비밀\s*번호|패스\s*워드|카드\s*번호|신용\s*카드|주민\s*(?:등록\s*)?번호|계좌\s*번호|password|passcode|card\s*number|credit\s*card|\bssn\b|social\s*security|resident\s*registration/i;
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
   const BUTTON_VARIANTS = new Set(["default", "primary", "borderless"]);
   const TEXT_VARIANTS = new Set(["body", "caption"]);
-  const DEFAULT_LABELS = Object.freeze({ copied: "복사됨", copyFailed: "복사 실패" });
+  const DEFAULT_LABELS = Object.freeze({
+    copied: "복사됨", copyFailed: "복사 실패",
+    progress: Object.freeze({
+      pending: "대기", active: "진행 중", done: "끝", failed: "실패",
+    }),
+  });
   const MAIL_BUTTON_LABEL = "메일로 보내기";
   const MAIL_ARG_KEYS = new Set(["to", "subject", "body"]);
 
@@ -457,7 +469,64 @@
       wrap.appendChild(error);
       return wrap;
     },
+    Progress(def, ctx) {
+      if (!Array.isArray(def.steps)) {
+        ctx.errors.push(fail("INVALID_PROGRESS_STEPS", def.id));
+        return null;
+      }
+      if (def.steps.length < MIN_PROGRESS_STEPS || def.steps.length > MAX_PROGRESS_STEPS) {
+        ctx.errors.push(fail("INVALID_PROGRESS_COUNT", def.id));
+        return null;
+      }
+      const rows = [];
+      let active = 0;
+      for (const step of def.steps) {
+        if (!isObject(step)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STEP", def.id));
+          return null;
+        }
+        const rawLabel = resolve(step.label, ctx.surface, ctx.errors);
+        const label = rawLabel.trim();
+        if (!label || /[\r\n]/.test(rawLabel) || label.length > MAX_EVENT_LABEL_CHARS) {
+          ctx.errors.push(fail("INVALID_PROGRESS_LABEL", def.id));
+          return null;
+        }
+        if (!PROGRESS_STATES.has(step.state)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STATE", def.id));
+          return null;
+        }
+        if (step.state === "active") active += 1;
+        rows.push({ label, state: step.state });
+      }
+      if (active > 1) {
+        ctx.errors.push(fail("INVALID_PROGRESS_ACTIVE", def.id));
+        return null;
+      }
+      ctx.progressCards.push(def.id);
+      const wrap = element(ctx, "div", "a2ui-column");
+      wrap.setAttribute("data-a2ui-progress", "true");
+      const words = ctx.labels.progress || DEFAULT_LABELS.progress;
+      for (const row of rows) {
+        const line = element(ctx, "div", "a2ui-row");
+        line.setAttribute("data-a2ui-progress-step", row.state);
+        const mark = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        mark.setAttribute("data-a2ui-progress-mark", row.state);
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = PROGRESS_MARKS[row.state];
+        const name = element(ctx, "span", "a2ui-text");
+        name.textContent = row.label;
+        const state = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        state.setAttribute("data-a2ui-progress-state", row.state);
+        state.textContent = words[row.state] || row.state;
+        line.appendChild(mark);
+        line.appendChild(name);
+        line.appendChild(state);
+        wrap.appendChild(line);
+      }
+      return wrap;
+    },
     Button(def, ctx, depth) {
+      ctx.buttons.push(def.id);
       const label = typeof def.child === "string" ? ctx.draw(def.child, depth + 1, true) : null;
       if (!label || !label.textContent || !isObject(def.action)) {
         ctx.errors.push(fail("BUTTON_INCOMPLETE", def.id));
@@ -572,6 +641,8 @@
       drawn: new Map(),
       eventButtons: [],
       inputFields: [],
+      progressCards: [],
+      buttons: [],
       draw: null,
     };
     const active = new Set();
@@ -611,6 +682,10 @@
       }
     } else if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
       errors.push(fail("INVALID_CHOICE_COUNT", surface.id));
+    }
+    // A progress card is view-only: any button in the same surface refuses the card.
+    if (ctx.progressCards.length && ctx.buttons.length) {
+      errors.push(fail("PROGRESS_HAS_BUTTON", surface.id));
     }
     if (!content) return null;
     const section = doc.createElement("section");
