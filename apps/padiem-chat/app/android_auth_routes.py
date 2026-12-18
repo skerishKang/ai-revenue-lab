@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
@@ -56,6 +57,9 @@ from .auth import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ANDROID_HANDOFF_TTL_SECONDS = 600
 ANDROID_HANDOFF_CONFIRM_ATTEMPTS = 10
@@ -533,7 +537,10 @@ async def bind_android_handoff_user(
             now_iso=_now_iso(),
             canonical_session_id=canonical_session_id or None,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes",
+            stage="bind_android_handoff_user", exc=exc)
         return False
 
 

@@ -251,7 +251,9 @@ async def _revoke_all_canonical_sessions(
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="revoke_all_canonical_sessions", exc=exc)
         return "session_revocation_failed"
     return None
 
@@ -287,7 +289,9 @@ async def end_sessions_for_credential_reset(
                     user_ids=(user_id,),
                 )
             await invalidate_auth_cache(request, user_id=user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes", stage="end_sessions_for_credential_reset", exc=exc)
             return "session_revocation_failed"
         from .pc_scope_cache import invalidate_owner_scope
         invalidate_owner_scope(user_id)
@@ -313,7 +317,9 @@ async def _account_method(store: HistoryStore | None, user_id: str) -> str:
         return "unknown"
     try:
         credential = await lookup(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="account_method", exc=exc)
         return "unknown"
     if credential is None:
         return "google"
@@ -519,8 +525,10 @@ async def _write_identity_shadow_after_login(
                     product_id=bridged.auth_session.product_id,
                     session_id=bridged.auth_session.session_id,
                 )
-        except Exception:
-            pass
+        except Exception as revoke_exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes", stage="write_identity_shadow_after_login",
+                exc=revoke_exc)
         raise CanonicalSessionEstablishmentFailed(
             "canonical_session_establishment_failed",
         ) from exc
@@ -874,8 +882,9 @@ async def _decoy_failure_window(request: Request) -> None:
             identifier=_LOGIN_DECOY_IDENTIFIER,
             raw_ip=request.headers.get("cf-connecting-ip"),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="decoy_failure_window", exc=exc)
 
 
 async def _identifier_failure_window(
