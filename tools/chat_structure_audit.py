@@ -593,30 +593,254 @@ def test_import_metrics(root: Path | None = None) -> dict:
 
 _RAW_STATIC_SUFFIXES = (".css", ".js", ".html")
 _HANGUL_RX = re.compile(r"[\uac00-\ud7a3]")
+_STATIC_DIR_RX = re.compile(r"(?:^|[/\\])static(?:[/\\]|$)")
+_READ_METHODS = {"read_text", "read_bytes", "read"}
+_PATH_CONSTRUCTORS = {"Path", "PurePath", "PosixPath", "WindowsPath"}
 
 
-def _reads_raw_static(source: str) -> bool:
-    """Whether the test text opens a shipped static file as raw text.
+def _path_hint(node: ast.AST | None, env: dict[str, str | None]) -> str | None:
+    """Best-effort path text of an expression; None when it is not a path.
 
-    A lexical check on the file text keeps the audit linear: per-node source
-    extraction over thousands of test files is far too slow for a PR gate.
+    Only path structure is recovered (literal parts joined by ``/``), never
+    source text: a read of a temporary file stays a temporary path even when
+    the file's content mentions ``static``.
     """
-    has_read = ".read_text(" in source or ".read(" in source
-    if not has_read:
+    if node is None:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            else:
+                parts.append("?")
+        return "".join(parts)
+    if isinstance(node, ast.Name):
+        if node.id == "__file__":
+            return "<file>"
+        return env.get(node.id)
+    if isinstance(node, ast.Attribute):
+        if node.attr in {"parent", "parents"}:
+            return _path_hint(node.value, env)
+        return None
+    if isinstance(node, ast.Subscript):
+        if isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+            return _path_hint(node.value.value, env)
+        return None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left = _path_hint(node.left, env)
+        right = _path_hint(node.right, env)
+        if left is None and right is None:
+            return None
+        return f"{left if left is not None else '?'}/{right if right is not None else '?'}"
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else (
+            func.attr if isinstance(func, ast.Attribute) else None
+        )
+        if name in _PATH_CONSTRUCTORS:
+            hints = [_path_hint(arg, env) for arg in node.args]
+            if not hints:
+                return None
+            return "/".join(hint if hint is not None else "?" for hint in hints)
+        if name in {"resolve", "absolute", "expanduser"} and isinstance(func, ast.Attribute):
+            return _path_hint(func.value, env)
+        if name == "joinpath" and isinstance(func, ast.Attribute):
+            base = _path_hint(func.value, env)
+            rest = [_path_hint(arg, env) for arg in node.args]
+            if base is None and all(hint is None for hint in rest):
+                return None
+            pieces = [base if base is not None else "?"]
+            pieces.extend(hint if hint is not None else "?" for hint in rest)
+            return "/".join(pieces)
+        if name == "open":
+            if (
+                isinstance(func, ast.Attribute)
+                and not (isinstance(func.value, ast.Name)
+                         and func.value.id in {"io", "builtins"})
+            ):
+                return _path_hint(func.value, env)
+            return _path_hint(node.args[0], env) if node.args else None
+        return None
+    return None
+
+
+def _is_static_raw_path(hint: str | None) -> bool:
+    if not hint:
         return False
-    lowered = source.lower()
-    return "static" in lowered or any(
-        f'"{suffix}' in lowered or f"'{suffix}" in lowered
-        for suffix in _RAW_STATIC_SUFFIXES
-    )
+    normalized = hint.replace("\\", "/")
+    parts = normalized.split("/")
+    if "static" not in parts:
+        return False
+    index = parts.index("static")
+    # ``tmp_path / "static" / "index.html"`` is a test-owned directory, not the
+    # shipped static tree: an unknown base before ``static`` never resolves to it.
+    if any(part == "?" for part in parts[:index]):
+        return False
+    leaf = parts[-1].lower()
+    if leaf == "?":
+        return True
+    return leaf.endswith(_RAW_STATIC_SUFFIXES)
+
+
+class _StaticRawReadFinder:
+    """AST dataflow: does this test read a shipped static file as raw text?
+
+    Counts ``read_text()``, ``read_bytes()`` (including ``.decode(...)``
+    chains), ``open(...).read()`` and ``with open(...) as f: f.read()`` only
+    when the read target resolves to a path under ``static/``. A read of a
+    temporary or fixture file is never counted, whatever its content says.
+    """
+
+    def __init__(self) -> None:
+        self.found = False
+
+    def scan(self, tree: ast.AST) -> bool:
+        self._block(getattr(tree, "body", []), {})
+        return self.found
+
+    def _block(self, body: list[ast.stmt], env: dict[str, str | None]) -> None:
+        for stmt in body:
+            self._stmt(stmt, env)
+
+    def _stmt(self, stmt: ast.stmt, env: dict[str, str | None]) -> None:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in stmt.decorator_list:
+                self._expr(decorator, env)
+            for default in list(stmt.args.defaults) + [
+                d for d in stmt.args.kw_defaults if d is not None
+            ]:
+                self._expr(default, env)
+            local = dict(env)
+            for arg in (
+                list(stmt.args.posonlyargs) + list(stmt.args.args)
+                + list(stmt.args.kwonlyargs)
+                + ([stmt.args.vararg] if stmt.args.vararg else [])
+                + ([stmt.args.kwarg] if stmt.args.kwarg else [])
+            ):
+                local[arg.arg] = None
+            self._block(stmt.body, local)
+            return
+        if isinstance(stmt, ast.ClassDef):
+            for child in list(stmt.decorator_list) + list(stmt.bases):
+                self._expr(child, env)
+            self._block(stmt.body, dict(env))
+            return
+        if isinstance(stmt, ast.Assign):
+            hint = self._expr(stmt.value, env)
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    env[target.id] = hint
+            return
+        if isinstance(stmt, ast.AnnAssign):
+            hint = self._expr(stmt.value, env) if stmt.value is not None else None
+            if isinstance(stmt.target, ast.Name):
+                env[stmt.target.id] = hint
+            return
+        if isinstance(stmt, ast.AugAssign):
+            self._expr(stmt.value, env)
+            return
+        if isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                hint = self._expr(item.context_expr, env)
+                if isinstance(item.optional_vars, ast.Name):
+                    env[item.optional_vars.id] = hint
+            self._block(stmt.body, env)
+            return
+        if isinstance(stmt, ast.If):
+            self._expr(stmt.test, env)
+            self._block(stmt.body, dict(env))
+            self._block(stmt.orelse, dict(env))
+            return
+        if isinstance(stmt, (ast.For, ast.AsyncFor)):
+            self._expr(stmt.iter, env)
+            if isinstance(stmt.target, ast.Name):
+                env[stmt.target.id] = None
+            self._block(stmt.body, dict(env))
+            self._block(stmt.orelse, dict(env))
+            return
+        if isinstance(stmt, ast.While):
+            self._expr(stmt.test, env)
+            self._block(stmt.body, dict(env))
+            self._block(stmt.orelse, dict(env))
+            return
+        if isinstance(stmt, ast.Try):
+            self._block(stmt.body, dict(env))
+            for handler in stmt.handlers:
+                local = dict(env)
+                if handler.name:
+                    local[handler.name] = None
+                self._block(handler.body, local)
+            self._block(stmt.orelse, dict(env))
+            self._block(stmt.finalbody, dict(env))
+            return
+        if isinstance(stmt, ast.Match):
+            self._expr(stmt.subject, env)
+            for case in stmt.cases:
+                self._block(case.body, dict(env))
+            return
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            for alias in stmt.names:
+                env[alias.asname or alias.name.split(".")[0]] = None
+            return
+        for child in ast.iter_child_nodes(stmt):
+            if isinstance(child, ast.expr):
+                self._expr(child, env)
+            elif isinstance(child, ast.stmt):
+                self._stmt(child, env)
+
+    def _expr(self, node: ast.AST | None, env: dict[str, str | None]) -> str | None:
+        if node is None:
+            return None
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr in _READ_METHODS:
+                target = _path_hint(func.value, env)
+                if _is_static_raw_path(target):
+                    self.found = True
+            for child in list(node.args) + [kw.value for kw in node.keywords]:
+                self._expr(child, env)
+            if isinstance(func, ast.Attribute):
+                self._expr(func.value, env)
+            return _path_hint(node, env)
+        if isinstance(node, ast.Lambda):
+            local = dict(env)
+            for arg in (
+                list(node.args.posonlyargs) + list(node.args.args)
+                + list(node.args.kwonlyargs)
+            ):
+                local[arg.arg] = None
+            self._expr(node.body, local)
+            return None
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                self._expr(child, env)
+            elif isinstance(child, ast.comprehension):
+                self._expr(child.iter, env)
+                for condition in child.ifs:
+                    self._expr(condition, env)
+        return _path_hint(node, env)
+
+
+def _reads_raw_static(tree: ast.AST) -> bool:
+    """Whether this test's AST reads a shipped static file as raw text.
+
+    Paths are resolved structurally, so a temporary-file read is not counted
+    just because ``static`` appears in the test source or the file content.
+    """
+    return _StaticRawReadFinder().scan(tree)
 
 
 def raw_text_assert_metrics(root: Path | None = None) -> dict:
     """#8060: 시험이 static CSS·JS·HTML 원문을 읽어 문자열로 단언하는 수.
 
     판정 기준(코드로 고정):
-      * 파일 — ``static`` 경로의 .css/.js/.html을 ``read_text()``/``read()``로
+      * 파일 — AST로 경로를 따라가 ``static`` 아래 .css/.js/.html을
+        ``read_text()``·``read_bytes()``(``.decode`` 포함)·``open().read()``로
         읽는 test_ 파일만 센다(원문을 읽으면 파싱 뒤의 단언도 원문 글자 단언).
+        임시 파일·fixture 읽기나 ``_support`` 헬퍼를 거치는 읽기는 세지 않는다.
       * 단언 — 그 파일의 ``assert`` 중 비교 대상에 문자열 리터럴이 있는 것만
         센다. 값·경로·본문은 남기지 않고 파일 수와 단언 수만 센다.
       * 제외 — 리터럴에 한글(사용자 문구)이 있으면 화면에 나와야 하는 문구
@@ -627,7 +851,7 @@ def raw_text_assert_metrics(root: Path | None = None) -> dict:
     for path in sorted(project_paths(root)["tests_dir"].glob("test_*.py")):
         source = path.read_text(encoding="utf-8-sig", errors="replace")
         tree = ast.parse(source)
-        if not _reads_raw_static(source):
+        if not _reads_raw_static(tree):
             continue
         local = 0
         for node in ast.walk(tree):

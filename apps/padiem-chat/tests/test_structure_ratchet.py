@@ -322,6 +322,107 @@ def test_raw_text_assert_metrics_ignores_non_static_reads(tmp_path) -> None:
     }
 
 
+def test_raw_text_assert_metrics_ignores_temp_read_with_static_text(tmp_path) -> None:
+    """AST 규칙: 임시 파일을 읽고 'static' 글자를 단언해도 static 원문 읽기가 아니다."""
+    tests = tmp_path / "apps" / "padiem-chat" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_tmp.py").write_text(
+        "from pathlib import Path\n"
+        "def test_value(tmp_path):\n"
+        "    data = (tmp_path / 'note.txt').read_text(encoding='utf-8')\n"
+        "    assert 'static/app.css' in data\n"
+        "    assert '--token: red' in data\n",
+        encoding="utf-8",
+    )
+    metrics = _load_tool().raw_text_assert_metrics(root=tmp_path)
+    assert metrics == {
+        "test_files_asserting_raw_static_text": 0,
+        "raw_static_text_assertions": 0,
+    }
+
+
+def test_raw_text_assert_metrics_counts_static_js_read_text(tmp_path) -> None:
+    """AST 규칙: static/foo.js 를 read_text 로 읽고 글자 단언하면 센다."""
+    tests = tmp_path / "apps" / "padiem-chat" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_js.py").write_text(
+        "from pathlib import Path\n"
+        "JS = Path('static/foo.js')\n"
+        "js = JS.read_text(encoding='utf-8')\n"
+        "def test_token():\n"
+        "    assert 'window.padiem' in js\n",
+        encoding="utf-8",
+    )
+    metrics = _load_tool().raw_text_assert_metrics(root=tmp_path)
+    assert metrics == {
+        "test_files_asserting_raw_static_text": 1,
+        "raw_static_text_assertions": 1,
+    }
+
+
+def test_raw_text_assert_metrics_counts_static_css_read_bytes_decode(tmp_path) -> None:
+    """AST 규칙: static/foo.css 를 read_bytes().decode 로 읽고 단언하면 센다."""
+    tests = tmp_path / "apps" / "padiem-chat" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_css.py").write_text(
+        "from pathlib import Path\n"
+        "CSS = Path('static/foo.css')\n"
+        "css = CSS.read_bytes().decode('utf-8', errors='replace')\n"
+        "def test_token():\n"
+        "    assert '--token: red' in css\n",
+        encoding="utf-8",
+    )
+    metrics = _load_tool().raw_text_assert_metrics(root=tmp_path)
+    assert metrics == {
+        "test_files_asserting_raw_static_text": 1,
+        "raw_static_text_assertions": 1,
+    }
+
+
+def test_raw_text_assert_metrics_counts_static_open_read(tmp_path) -> None:
+    """AST 규칙: static/foo.js 를 open().read 로 읽고 글자 단언하면 센다."""
+    tests = tmp_path / "apps" / "padiem-chat" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_open.py").write_text(
+        "def test_token():\n"
+        "    with open('static/foo.js', encoding='utf-8') as handle:\n"
+        "        js = handle.read()\n"
+        "    assert 'window.padiem' in js\n",
+        encoding="utf-8",
+    )
+    metrics = _load_tool().raw_text_assert_metrics(root=tmp_path)
+    assert metrics == {
+        "test_files_asserting_raw_static_text": 1,
+        "raw_static_text_assertions": 1,
+    }
+
+
+def test_raw_text_assert_metrics_ignores_reads_through_support(tmp_path) -> None:
+    """AST 규칙: _support 헬퍼를 거쳐 읽는 시험은 세지 않는다."""
+    tests = tmp_path / "apps" / "padiem-chat" / "tests"
+    support = tests / "_support"
+    support.mkdir(parents=True)
+    (support / "static_text.py").write_text(
+        "from pathlib import Path\n"
+        "def read_static(name):\n"
+        "    return (Path(__file__).resolve().parents[2] / 'static' / name)"
+        ".read_text(encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    (tests / "test_via_support.py").write_text(
+        "from _support.static_text import read_static\n"
+        "def test_token():\n"
+        "    css = read_static('foo.css')\n"
+        "    assert '--token: red' in css\n",
+        encoding="utf-8",
+    )
+    metrics = _load_tool().raw_text_assert_metrics(root=tmp_path)
+    assert metrics == {
+        "test_files_asserting_raw_static_text": 0,
+        "raw_static_text_assertions": 0,
+    }
+
+
 def _metric_tree(tmp_path, label, sheets):
     """A minimal checkout with only static sheets filled in."""
     root = tmp_path / label
