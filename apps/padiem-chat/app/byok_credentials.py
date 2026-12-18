@@ -26,6 +26,7 @@ from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
 
 from .model_request_tier import current_model_limits
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
+from .swallowed_failure_log import log_swallowed_failure_named
 from .trash_cursor import trash_after_sql, trash_page
 
 BYOK_MASK_VISIBLE_CHARS = 4  # tier-limit-keep: 1 보안 — 화면 가림 글자 수, 사용량 한도 아님
@@ -550,7 +551,10 @@ class D1CustomProviderCredentialStore:
                     additional_data=current_aad,
                 )
                 parsed = json.loads(plaintext.decode("utf-8"))
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure_named(
+                    __name__, event="byok_credentials",
+                    stage="decrypt_and_reseal", exc=exc)
                 continue
             candidate = parsed.get("api_key") if isinstance(parsed, dict) else None
             if isinstance(candidate, str) and candidate:
@@ -622,9 +626,11 @@ class D1CustomProviderCredentialStore:
                     provider_id,
                     previous_sealed,
                 )
-        except Exception:
+        except Exception as exc:
             # Availability of the recovered key wins; the legacy ring remains
             # usable and the next read retries the migration.
+            log_swallowed_failure_named(
+                __name__, event="byok_credentials", stage="reseal", exc=exc)
             return
 
     async def status(self, user_id: str) -> list[dict[str, Any]]:

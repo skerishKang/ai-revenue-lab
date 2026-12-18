@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from starlette.requests import Request
@@ -11,6 +12,9 @@ from .auth_routes import current_user_id
 from .b66_member_admin import MemberConflict, MemberMissing
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .platform_admin_authority import platform_authority_for
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store, max-age=0"}
 _USER_ID = re.compile(r"usr_[0-9a-f]{32}\Z")
@@ -171,7 +175,9 @@ async def _registered_models(request: Request) -> list[dict] | None:
         return None
     try:
         result = await list_fn()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="registered_models", exc=exc)
         return None
     if not isinstance(result, list):
         return None
