@@ -194,7 +194,9 @@ def run_once(environ: dict[str, str] | None = None, *, dry_run: bool = False) ->
     env = os.environ if environ is None else environ
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="retention_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     if disabled_from_env(env):
         return STATUS_PREFIX + "SKIPPED reason=disabled_by_env"

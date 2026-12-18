@@ -148,7 +148,9 @@ def _header(scope: MutableMapping[str, Any], name: bytes) -> str | None:
         for key, value in scope.get("headers") or ():
             if key.lower() == name:
                 return value.decode("latin-1")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard", stage="header", exc=exc)
         return None
     return None
 
@@ -187,8 +189,10 @@ def load_padiem_auth_verify_module() -> Any:
         if "leeway_seconds" in inspect.signature(mod.Verifier.__init__).parameters:
             _VERIFY_MODULE = mod
             return mod
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="load_padiem_auth_verify_module", exc=exc)
     import importlib.util
     from pathlib import Path
 
@@ -275,7 +279,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
 
     try:
         verifier = get_local_token_verifier(state)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="verify_access_token_locally_get_verifier", exc=exc)
         return None, "unavailable"
     inner = getattr(verifier, "_verifier", verifier)
     if not hasattr(inner, "cached") or not hasattr(inner, "until"):
@@ -288,7 +295,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
             return dict(result), "ok"
         except (ValueError, InvalidSignature, KeyError, TypeError):
             return None, "invalid_token"
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="session_revocation_guard",
+                stage="verify_access_token_locally_verify", exc=exc)
             return None, "unavailable"
 
     fetcher = getattr(inner, "fetcher", None)
@@ -324,8 +334,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
             # failure keeps the still-valid keys instead of a 503.
             try:
                 inner._keys(True)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="session_revocation_guard",
+                    stage="verify_access_token_locally_refresh_ahead", exc=exc)
             print("local_verify outcome=%s" % _reason("jwks_stale_used"), flush=True)
 
     kid = _decode_header_kid(raw_access)

@@ -309,8 +309,9 @@ async def _client_auth(request, form):
             return None, _oauth_error(401, "invalid_client")
     try:
         await store.touch_oauth_client(client_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="client_auth_touch", exc=exc)
     return client, None
 
 
@@ -709,7 +710,9 @@ async def _converted_owner_id(request, user_id: str) -> str:
         return user_id
     try:
         session, _subject_id, _workspace_id = await resolver(request, user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="converted_owner_id_resolve", exc=exc)
         return user_id
     session_id = getattr(session, "session_id", None)
     if not isinstance(session_id, str) or not session_id:
@@ -717,7 +720,9 @@ async def _converted_owner_id(request, user_id: str) -> str:
     try:
         from .connector_account_shadow import mode_connector_read
         scope = await mode_connector_read(identity, "owner_scope", session_id=session_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="converted_owner_id_scope", exc=exc)
         return user_id
     owner_subject_id = scope.get("owner_subject_id") if isinstance(scope, dict) else None
     if not isinstance(owner_subject_id, str) or not owner_subject_id:
