@@ -797,15 +797,20 @@ async def _run_once_async(periods: Periods, *, dry_run: bool) -> str:
             try:
                 await client.call("forget_stale_searches",
                                   before=_cutoff(datetime.now(timezone.utc), periods.call_records))
-            except Exception:
-                pass  # an older queue has no such method; the next daily run tries again
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="connector_retention",
+                    stage="run_once_async", exc=exc)
+                # an older queue has no such method; the next daily run tries again
     finally:
         closer = getattr(client, "aclose", None)
         if callable(closer):
             try:
                 await closer()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="connector_retention",
+                    stage="run_once_async", exc=exc)
         connection.close()
     if counts is None:
         return STATUS_PREFIX + "SKIPPED reason=another_run_active"
@@ -830,7 +835,9 @@ def run_once(environ: Any = None, *, dry_run: bool = False) -> str | None:
         return None
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     if str(env.get(DISABLED_ENV) or "").strip().lower() in {"1", "true", "yes"}:
         return STATUS_PREFIX + "SKIPPED reason=disabled_by_env"
@@ -838,7 +845,9 @@ def run_once(environ: Any = None, *, dry_run: bool = False) -> str | None:
         return asyncio.run(_run_once_async(periods, dry_run=dry_run))
     except sqlite3.OperationalError:
         return STATUS_PREFIX + "STORAGE_ERROR reason=database_unavailable"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="run_once", exc=exc)
         return STATUS_PREFIX + "ERROR reason=connector_retention_failed"
 
 

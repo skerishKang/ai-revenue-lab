@@ -41,12 +41,16 @@ Contract markers
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Mapping, Protocol
 
+from .swallowed_failure_log import log_swallowed_failure
 from .worker_config import (
     LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME,
     binding_value,
 )
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "DESKTOP_AUTH_DIAG_BINDING_ABSENT",
@@ -247,9 +251,12 @@ def build_desktop_device_session_authority_with_diagnostic(
         return None, DESKTOP_AUTH_DIAG_BINDING_ABSENT
     try:
         port = getattr(boundary, "authenticate_device_session")
-    except Exception:
+    except Exception as exc:
         # Even reading the port must not explode the composition root: a
         # hostile or broken boundary is just an incompatible one.
+        log_swallowed_failure(
+            _LOG, event="desktop_conversation_authority",
+            stage="build_desktop_device_session_authority_with_diagnostic", exc=exc)
         return None, DESKTOP_AUTH_DIAG_PORT_INCOMPATIBLE
     if not callable(port):
         # A binding without the canonical session-authentication RPC cannot
@@ -257,7 +264,10 @@ def build_desktop_device_session_authority_with_diagnostic(
         return None, DESKTOP_AUTH_DIAG_PORT_INCOMPATIBLE
     try:
         authority = BrokerAuthorityDeviceSessionAuthPort(boundary)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="desktop_conversation_authority",
+            stage="build_desktop_device_session_authority_with_diagnostic", exc=exc)
         return None, DESKTOP_AUTH_DIAG_CONSTRUCTION_FAILED
     return authority, None
 
