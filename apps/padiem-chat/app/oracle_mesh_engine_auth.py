@@ -141,7 +141,8 @@ async def _engine_pc_files_owner(
         uid = await identity.resolve_product_user_for_subject(
             product_id="b62", canonical_subject_id=subject_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="oracle_mesh_engine_auth", stage="engine_pc_files_owner_resolve_user", exc=exc)
         return None, None, _error(401, "canonical_session_required")
     if product == "claw":
         from padiem_control_plane.b54_identity_bridge import (

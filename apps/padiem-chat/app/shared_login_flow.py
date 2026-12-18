@@ -703,8 +703,8 @@ class SharedLoginFlow(ComparisonFlow):
                                 account_id=claims.get('accountId'),
                                 valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
                             )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(logger, event="shared_login_flow", stage="refresh_record_allowed_session", exc=exc)
             # #7381: the renewed common login re-attaches the Chat default
             # session when the browser no longer holds a working one, so a
             # 30-day common login keeps devices·connectors healthy past the

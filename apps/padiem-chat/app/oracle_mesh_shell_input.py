@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import time
@@ -19,6 +20,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from .oracle_mesh_http import _channel_source, _error, _read_body
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SHELL_INPUT_PATH = "/api/claw/connector/mesh-reads/shell-input"
 _PREFIX = "pc-shell-input:v1:"
@@ -104,9 +108,9 @@ async def stage_shell_input(request: Request, *, material: str, owner: str, run_
 async def discard_shell_input(request: Request, ref: ShellInput) -> None:
     try:
         await request.app.state.queue_client.call("discard_shell_input", ref=ref.ref, scope=ref.scope)
-    except Exception:
+    except Exception as exc:
         # The queue expires a value that could not be removed immediately.
-        pass
+        log_swallowed_failure(_LOG, event="oracle_mesh_shell_input", stage="discard_shell_input", exc=exc)
 
 
 def _claim(body: dict) -> str:
