@@ -1,4 +1,4 @@
-"""Both Engine compositions choose one reporter; the first actual call starts the turn."""
+"""The Engine always chooses the Chat reporter; the first actual call starts the turn."""
 from __future__ import annotations
 
 import asyncio
@@ -21,10 +21,9 @@ from app.local_runtime import (
     LocalByteStream, LocalRequest, LocalResponse, LocalServiceResponse, _EnvironmentMap,
 )
 from app.pc_work_metrics import current_pc_work_metrics
-from app.pc_work_metrics_reporter import PC_WORK_METRICS_PATH
 
 
-FLAG = "PADIEM_CHAT_PC_WORK_METRICS_ENABLED"
+LEGACY_FLAG = "PADIEM_CHAT_PC_WORK_METRICS_ENABLED"
 KEY = secrets.token_hex(32)
 
 
@@ -49,13 +48,13 @@ def entry(monkeypatch, request):
     return importlib.import_module(request.param)
 
 
-async def compose(entry, flag, secret: str | None = KEY):
+async def compose(entry, legacy_flag=None, secret: str | None = KEY):
     b14, chat = Capture(), Capture()
     values: dict[str, str] = {}
     if secret is not None:
         values["PADIEM_B14_SERVICE_PROOF_SECRET"] = secret
-    if flag is not None:
-        values[FLAG] = flag
+    if legacy_flag is not None:
+        values[LEGACY_FLAG] = legacy_flag
     env = _EnvironmentMap(values, {"B14_SERVICE": b14, "PADIEM_CHAT_SERVICE": chat})
     services = await entry._engine_services_for_env(env)
     return services.orchestration, b14, chat
@@ -85,8 +84,8 @@ async def measure(service, calls=2, on_start=None, dispatch=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flag", [None, "false", "true"])
-async def test_model_dispatch_only_omits_pc_session_for_chat(entry, flag, monkeypatch):
+@pytest.mark.parametrize("legacy_flag", [None, "false", "true", "typo"])
+async def test_model_dispatch_only_omits_pc_session_for_chat(entry, legacy_flag, monkeypatch):
     transports = []
     build = entry.build_b14_transport
 
@@ -97,7 +96,7 @@ async def test_model_dispatch_only_omits_pc_session_for_chat(entry, flag, monkey
 
     monkeypatch.setattr(entry, "build_b14_transport", capture_transport)
     monkeypatch.setattr("app.stack_telemetry.active_request_id", lambda: "synthetic-request")
-    service, b14, chat = await compose(entry, flag)
+    service, b14, chat = await compose(entry, legacy_flag)
     transport, = transports
     paths = [
         cloudflare_transport.B14_CHAT_COMPLETIONS_PATH,
@@ -118,16 +117,10 @@ async def test_model_dispatch_only_omits_pc_session_for_chat(entry, flag, monkey
     monkeypatch.setattr(b14, "fetch", receive)
     await measure(service, dispatch=dispatch)
     assert [urlsplit(r.url).path for r in b14.requests[:2]] == paths
-    if flag == "true":
-        assert len(b14.requests) == 2
-        start, finish = [json.loads(r.body) for r in chat.requests]
-        turn_id = start["session_ref"]
-        assert turn_id == finish["session_ref"] == finish["metrics"]["turn_id"]
-    else:
-        assert not chat.requests
-        report, = b14.requests[2:]
-        assert urlsplit(report.url).path == PC_WORK_METRICS_PATH
-        turn_id = json.loads(report.body)["session_ref"]
+    assert len(b14.requests) == 2
+    start, finish = [json.loads(r.body) for r in chat.requests]
+    turn_id = start["session_ref"]
+    assert turn_id == finish["session_ref"] == finish["metrics"]["turn_id"]
     assert turn_id.startswith("pcturn_")
     for model in b14.requests[:2]:
         assert json.loads(model.body) == {"model": "test"}
@@ -136,10 +129,7 @@ async def test_model_dispatch_only_omits_pc_session_for_chat(entry, flag, monkey
         assert model.headers.get("x-padiem-product") == "chat"
         assert model.headers.get("x-padiem-subject-ref") == "sub_" + "a" * 32
         assert model.headers.get("x-padiem-b14-proof")
-        if flag == "true":
-            assert "x-padiem-session-ref" not in model.headers
-        else:
-            assert model.headers.get("x-padiem-session-ref") == turn_id
+        assert "x-padiem-session-ref" not in model.headers
 
 
 def test_non_pc_session_keeps_generic_correlation(monkeypatch):
@@ -154,19 +144,24 @@ def test_non_pc_session_keeps_generic_correlation(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flag", [None, "false", "typo"])
-async def test_disabled_preserves_one_legacy_report(entry, flag):
-    service, b14, chat = await compose(entry, flag)
+@pytest.mark.parametrize("legacy_flag", [None, "false", "typo"])
+async def test_legacy_switch_values_still_report_only_to_chat(entry, legacy_flag):
+    service, b14, chat = await compose(entry, legacy_flag)
     await measure(service)
-    assert not chat.requests
-    request, = b14.requests
-    assert urlsplit(request.url).path == PC_WORK_METRICS_PATH
-    assert set(json.loads(request.body)) == {"product", "subject_ref", "session_ref", "metrics"}
+    assert b14.requests == []
+    start, finish = chat.requests
+    for request in chat.requests:
+        assert urlsplit(request.url).path == "/internal/chat/pc-turn-metrics"
+        assert request.method == "POST"
+    start_body, finish_body = json.loads(start.body), json.loads(finish.body)
+    assert start_body["event"] == "start"
+    assert finish_body["event"] == "complete"
+    assert set(finish_body) == {"event", "product", "subject_ref", "session_ref", "metrics"}
 
 
 @pytest.mark.asyncio
 async def test_chat_gets_signed_start_before_return_and_one_final(entry):
-    service, b14, chat = await compose(entry, "true")
+    service, b14, chat = await compose(entry)
 
     def before_return():
         start, = chat.requests
@@ -193,7 +188,7 @@ async def test_chat_gets_signed_start_before_return_and_one_final(entry):
 
 @pytest.mark.asyncio
 async def test_no_calls_no_turn_and_no_fallback_on_chat_failure(entry):
-    service, b14, chat = await compose(entry, "1")
+    service, b14, chat = await compose(entry, "false")
     await measure(service, calls=0)
     assert not chat.requests and not b14.requests
     chat.status = 503
@@ -208,7 +203,7 @@ async def test_local_chat_signs_with_direct_secret_before_private_file(entry, tm
     path = tmp_path / B14_PROOF_SECRET_ENV
     path.write_text(file_key + "\n", encoding="utf-8")
     path.chmod(0o600)
-    values = {FLAG: "true", B14_SECRET_DIR_ENV: str(tmp_path)}
+    values = {B14_SECRET_DIR_ENV: str(tmp_path)}
     b14 = LocalB14Binding("http://127.0.0.1:1", values=values, client=object())
     if direct:
         values[B14_PROOF_SECRET_ENV] = KEY

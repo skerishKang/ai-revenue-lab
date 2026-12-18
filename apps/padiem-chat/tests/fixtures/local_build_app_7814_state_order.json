@@ -320,6 +320,19 @@
     []
    ],
    [
+    "/internal/chat/pc-turn-metrics",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-work-turns",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/health",
     [
      "GET",
@@ -3260,6 +3273,19 @@
    [
     "/api/claw/connector/gateway/session",
     []
+   ],
+   [
+    "/internal/chat/pc-turn-metrics",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-work-turns",
+    [
+     "GET",
+     "HEAD"
+    ]
    ],
    [
     "/health",

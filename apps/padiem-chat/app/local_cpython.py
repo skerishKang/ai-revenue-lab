@@ -1231,9 +1231,9 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
     app.state.connector_enrollment_browser_csrf = ExactOwnerOrigin()
 
     from .connector_workspace_truth import CloudflareGoogleOAuthWorkspaceTruth
-    from .pc_work_metrics_routes import FLAG, install_pc_work_metrics
+    from .pc_work_metrics_routes import install_pc_work_metrics
 
-    install_pc_work_metrics(app, os.getenv(FLAG), os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"))
+    install_pc_work_metrics(app, os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"))
     app.state.google_oauth_workspace_truth = (
         CloudflareGoogleOAuthWorkspaceTruth(google_oauth_binding)
         if google_oauth_binding is not None

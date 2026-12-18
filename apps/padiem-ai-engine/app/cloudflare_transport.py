@@ -29,7 +29,6 @@ from padiem_ai_core.b14_upstream import (
 )
 
 from app.b14_service_proof import service_proof_headers
-from app.pc_work_metrics_reporter import PC_WORK_METRICS_PATH
 # #4379: the model request body has no PADIEM aggregate ceiling. The request is
 # read in full and the total is never refused; the platform's own request limit
 # and the provider's context window are the real bounds.
@@ -37,7 +36,6 @@ _ALLOWED_B14_PATHS = frozenset(
     {
         B14_CHAT_COMPLETIONS_PATH,
         B14_STREAM_PREVIEW_PATH,
-        PC_WORK_METRICS_PATH,
     }
 )
 
@@ -353,9 +351,7 @@ class CloudflareB14ServiceBindingTransport(httpx.AsyncBaseTransport):
             )
         try:
             self._validate_target(request.url)
-            raw_body = await self._read_request_body(request)
-            if request.url.path != PC_WORK_METRICS_PATH:
-                raw_body = b14_body(raw_body)
+            raw_body = b14_body(await self._read_request_body(request))
             body_text = raw_body.decode("utf-8")
         except httpx.RequestError:
             raise
