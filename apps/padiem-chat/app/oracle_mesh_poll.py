@@ -22,6 +22,10 @@ from .oracle_mesh_desktop_ops import _desktop_text_ref
 from .oracle_mesh_helper_report import helper_report_fields
 from .mesh_presence_diagnostics import BeatTrace
 from .oracle_mesh_presence import _read_presence, _record_mesh_presence
+from .swallowed_failure_log import log_swallowed_failure
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _oracle_mesh_poll_max_bytes(dispatch: dict[str, Any]) -> int | None:
@@ -448,7 +452,9 @@ async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
     opposite default from cancel-check, for the same reason read the other way: an
     unreadable answer must never be what ends a command on a customer machine. The
     cost of the safe reading is one more minute of a wedged line, and the line is
-    retried on the next command anyway.
+    retried on the next command anyway. The degraded answer carries ``ok: false``
+    so it cannot read as a normal successful read; the executor only clears a
+    line on ``ok: true`` and ``working: false``.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -475,8 +481,11 @@ async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
         return _error(503, "oracle_mesh_unconfigured")
     try:
         live = await reader(node_ref=node_ref, except_dispatch_id=dispatch_id)
-    except Exception:
-        return _response({"ok": True, "working": True, "live_claims": 1})
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_poll",
+            stage="oracle_mesh_read_busy_check", exc=exc)
+        return _response({"ok": False, "working": True, "live_claims": 1})
     return _response({"ok": True, "working": live > 0, "live_claims": live})
 
 

@@ -344,6 +344,33 @@ def s3_conflict_blocks_before_execution(base_payload: dict[str, Any]) -> bool:
     return True
 
 
+def _log_swallowed_failure(stage: str, exc: BaseException) -> None:
+    """One stderr line with the exception kind and place, never its message."""
+    tb = exc.__traceback__
+    at = "unknown"
+    if tb is not None:
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        code = tb.tb_frame.f_code
+        at = f"{os.path.basename(code.co_filename)}:{tb.tb_lineno}:{code.co_name}"
+    _stderr_swallowed_failure(stage, type(exc).__name__, at)
+
+
+def _stderr_swallowed_failure(stage: str, exception: str, at: str) -> None:
+    print(
+        json.dumps(
+            {
+                "event": "a12_stream_replay_production_smoke",
+                "stage": stage,
+                "exception": exception,
+                "at": at,
+            },
+            separators=(",", ":"),
+        ),
+        file=sys.stderr,
+    )
+
+
 def s4_d1_row_state() -> bool:
     command = (
         "SELECT state, count(*) AS n FROM padiem_engine_idempotency "
@@ -360,11 +387,14 @@ def s4_d1_row_state() -> bool:
             timeout=120,
         )
     except Exception as exc:
-        print(f"[S4] wrangler d1 check skipped (local/unsupported execution: {exc})")
+        _log_swallowed_failure("s4_d1_row_state", exc)
+        print("[S4] wrangler d1 check skipped (local/unsupported execution)")
         return True
 
     if result.returncode != 0:
         if "Authentication error" in result.stderr or "CLOUDFLARE_API_TOKEN" in result.stderr:
+            _stderr_swallowed_failure(
+                "s4_d1_row_state_auth", "WranglerAuthUnavailable", "s4_d1_row_state")
             print("[S4] D1 row-state check skipped (wrangler auth not present in environment)")
             return True
         _fail("S4", f"wrangler d1 execute failed rc={result.returncode}", result.stderr[-2000:])
