@@ -29,9 +29,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Mapping
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: How long a caller waits for the one helper read. The 2026-12-02 journal measured a helper read
 #: at about two seconds, so this leaves room for a slow PC without holding a user's request.
@@ -89,9 +94,13 @@ async def _load(state: Any, device_id: str) -> Mapping[str, Any] | None:
     except TypeError:
         try:
             row = await _call(loader(device_id))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_presence_instant", stage="load", exc=exc)
             return None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_presence_instant", stage="load", exc=exc)
         return None
     return row if isinstance(row, Mapping) else None
 
@@ -114,14 +123,18 @@ async def _confirm(state: Any, device_id: str, *, now: datetime, budget_seconds:
     before = await stored_stamp()
     try:
         verdict = await _call(ask(device_id=device_id))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_presence_instant", stage="confirm_ask", exc=exc)
         return False
     if verdict == "fresh":
         # The report itself is this PC's own answer through the mesh path. Inside
         # CONFIRM_FRESH_SECONDS that is a read moments old, not a renewed guess.
         try:
             row = await _call(reader(device_id=device_id))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_presence_instant", stage="confirm_reader", exc=exc)
             return False
         age = _age_seconds(row, now=now)
         return age is not None and 0 <= age <= CONFIRM_FRESH_SECONDS

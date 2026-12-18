@@ -20,6 +20,7 @@ from .history_constants import PRODUCT_SCOPE_CHAT, _require_product_scope
 from .history_ids import validate_conversation_id
 from .history_sources import dump_assistant_sources
 from .history_text import _bounded_text, _now_iso
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
@@ -283,7 +284,9 @@ async def save_partial_exchange(
             uid, conversation_id, user_text, partial_text,
             project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT, **insert_kwargs,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="save_partial_exchange", exc=exc)
         return None
     if "assistant_partial" not in insert_kwargs:
         # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다.
