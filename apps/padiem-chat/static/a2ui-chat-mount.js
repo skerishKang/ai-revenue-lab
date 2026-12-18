@@ -27,6 +27,11 @@
     },
   });
 
+  const PROGRESS_COPY = Object.freeze({
+    ko: Object.freeze({ pending: "대기", active: "진행 중", done: "끝", failed: "실패" }),
+    en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed" }),
+  });
+
   function locale() {
     const current = window.__padiemLocale &&
       typeof window.__padiemLocale.getCurrent === "function"
@@ -460,7 +465,8 @@
         disableCard(host, answer, action.sourceComponentId);
         void sendAnswer(answer, conversationId);
       };
-      const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction });
+      const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
+        labels: { progress: PROGRESS_COPY[locale()] } });
       if (!result.ok) return;
       const hasInputs = Boolean(inputFields(host).length);
       if (hasInputs) addInputNotice(host);

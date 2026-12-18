@@ -121,6 +121,24 @@ INPUT_CARD_GUIDE = (
     '"type": "text", "required": true}'
 )
 
+PROGRESS_CARD_GUIDE = (
+    "진행 상황 카드 안내: PC 작업이나 여러 단계 작업의 진행을 보여 줄 때는 "
+    "확인 카드와 같은 Card/Column/Text 구조에 Progress 컴포넌트를 하나만 넣으세요. "
+    "Progress의 steps는 단계 배열로 2개 이상 8개 이하이고, 단계마다 label(단계 이름)과 "
+    "state(상태)를 둡니다. label은 한 줄에 40자 이하로 쓰고 HTML 태그를 넣지 마세요. "
+    "state는 pending(대기), active(진행 중), done(끝), failed(실패) 넷 중 하나만 쓰고, "
+    "active는 많아야 하나입니다. "
+    "이 카드는 보기 전용이므로 Button을 넣지 마세요. "
+    "이 카드는 진행 상황을 보여 줄 뿐이므로, 삭제·발송·결제 같은 동작을 이 카드로 바로 "
+    "실행하라고 지시하거나 카드가 대신 실행한다고 말하지 마세요. "
+    "예: 확인 카드 예시의 confirm_box Column에서 prompt Text 아래에 Progress를 하나 넣고, "
+    "단추는 두지 마세요. Progress 하나의 예: "
+    '{"id": "progress_card", "component": "Progress", "steps": ['
+    '{"label": "자료 확인", "state": "done"}, '
+    '{"label": "초안 작성", "state": "active"}, '
+    '{"label": "검토", "state": "pending"}]}'
+)
+
 MAIL_CARD_GUIDE = (
     "카드 안내: 사용자가 메일이나 답장 초안을 부탁하면 본문에 ```a2ui 코드 블록을 하나만 내고, "
     "블록 밖 설명은 한두 줄로 짧게 쓰세요. 메일·답장 초안이 아닌 비교·표 질문이나 일정·할 일 질문이면 "
@@ -199,7 +217,7 @@ MAIL_CARD_GUIDE = (
     '    "dataModel": {}\n'
     "  }\n"
     "}\n"
-    "```\n" + CHOICE_CARD_GUIDE + INPUT_CARD_GUIDE + CONFIRM_CARD_GUIDE
+    "```\n" + PROGRESS_CARD_GUIDE + CHOICE_CARD_GUIDE + INPUT_CARD_GUIDE + CONFIRM_CARD_GUIDE
 )
 
 
@@ -275,6 +293,7 @@ __all__ = [
     "CONFIRM_CARD_GUIDE",
     "INPUT_CARD_GUIDE",
     "MAIL_CARD_GUIDE",
+    "PROGRESS_CARD_GUIDE",
     "PREINSTRUCTION_VERSION",
     "render_dispatch_preinstruction",
     "render_product_identity_instruction",
