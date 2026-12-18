@@ -173,10 +173,33 @@ def test_cancel_during_auth_does_not_write_final_browser_request(tmp_path, monke
     _, _, _, calls, stop = offline_client
     stops = []
     probes = []
+    ready_seen = threading.Event()
+    seen = bytearray()
+    read_some = port._read_some
+    ready_prefix = b"\x00PADIEM_BROWSER_READY:"
+    nonce_len = 32
+
+    def observe_ready(process, timeout):
+        chunk = read_some(process, timeout)
+        if chunk:
+            seen.extend(chunk)
+            at = seen.rfind(ready_prefix)
+            if at >= 0 and len(seen) >= at + len(ready_prefix) + nonce_len:
+                nonce = bytes(seen[at + len(ready_prefix):at + len(ready_prefix) + nonce_len])
+                if nonce != b"0" * nonce_len:
+                    ready_seen.set()
+        return chunk
+
+    monkeypatch.setattr(port, "_read_some", observe_ready)
 
     def cancel_probe():
-        probes.append((stop.is_set(), (tmp_path / "send-entered").exists()))
-        return stop.is_set()
+        # Hold the auth-window stop out of the idle read loop until the client's
+        # own READY marker reaches the send gate, so the held-frame refusal is
+        # deterministic instead of racing the auth release against pipe reads.
+        at_gate = ready_seen.is_set()
+        observed = stop.is_set() and at_gate
+        probes.append((observed, at_gate and (tmp_path / "send-entered").exists()))
+        return observed
 
     command_port = _port(offline_client, key_file)
     monkeypatch.setattr(command_port, "_stop_on_pc", lambda *_a, **_kw: stops.append(True))

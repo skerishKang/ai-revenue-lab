@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import logging
 import re
 import secrets
 from collections.abc import Mapping
@@ -82,9 +83,11 @@ from app.service import (
     _service_error,
     build_execution_request,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_projection import EngineToolProjectionError
 from app.usage_lifecycle import build_terminal_usage_receipt, is_idempotency_replay
 
+_LOG = logging.getLogger(__name__)
 
 ORCHESTRATION_RUN_CAPABILITY = "orchestration.run"
 
@@ -225,6 +228,7 @@ def _loose_run_would_execute(payload: Any) -> bool:
     strict admission binding cannot be built but loose validation would still
     execute Core, delegating to ``super()`` would bypass trusted admission.
     This helper detects that bypass case so the caller can fail closed.
+    판정 오류는 실행될 요청으로 보고 막는다(#10034).
     """
 
     try:
@@ -263,8 +267,21 @@ def _loose_run_would_execute(payload: Any) -> bool:
         # bypass. The shared validator is the only PC parser used here.
         _validated_pc_tool_arguments(payload)
         return True
-    except Exception:
+    except ServiceContractError as exc:
+        # A malformed request is a wire-validation error, not a failed check:
+        # keep the existing contract response from super() instead of masking
+        # it behind entitlement status.
+        log_swallowed_failure(
+            _LOG, event="execution_admission_service",
+            stage="loose_run_check", exc=exc)
         return False
+    except Exception as exc:
+        # #10034: an error during this check must fail closed. Report the payload
+        # as one that would execute so the caller refuses it with 403.
+        log_swallowed_failure(
+            _LOG, event="execution_admission_service",
+            stage="loose_run_check", exc=exc)
+        return True
 
 
 class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestrationEngineService):

@@ -43,6 +43,8 @@
   const MAX_TABLE_CELL_CHARS = 2000; // tier-limit-keep: 1 표 칸 한 개 글자 수 보호
   const MAX_DETAIL_CHARS = 40; // tier-limit-keep: 1 오류 보고에 담기는 모델 글자의 길이 보호
   const MAX_EVENT_LABEL_CHARS = 40; // tier-limit-keep: 1 확인 카드 단추 글자 길이 보호
+  const MIN_CHOICE_OPTIONS = 2; // tier-limit-keep: 1 선택지 카드 선택지 수 하한
+  const MAX_CHOICE_OPTIONS = 6; // tier-limit-keep: 1 선택지 카드 선택지 수 상한
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
@@ -228,6 +230,7 @@
   function eventAction(def, node, ctx, userMessage) {
     const event = def.action.event;
     if (!isObject(event) || typeof event.name !== "string" || typeof ctx.options.onAction !== "function") return false;
+    node.setAttribute("data-a2ui-component-id", def.id);
     node.addEventListener("click", () => {
       const context = {};
       const given = isObject(event.context) ? event.context : {};
@@ -411,6 +414,7 @@
       const event = !call && isObject(def.action.event) ? def.action.event : null;
       let eventUserMessage;
       if (event) {
+        ctx.eventButtons.push(def.id);
         const labelText = label.textContent;
         const refuseEvent = (code) => {
           ctx.errors.push(fail(code, def.id));
@@ -512,6 +516,7 @@
       labels: Object.assign({}, DEFAULT_LABELS, options.labels),
       inline: false,
       drawn: new Map(),
+      eventButtons: [],
       draw: null,
     };
     const active = new Set();
@@ -542,6 +547,9 @@
       return null;
     }
     const content = ctx.draw("root", 0);
+    if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
+      errors.push(fail("INVALID_CHOICE_COUNT", surface.id));
+    }
     if (!content) return null;
     const section = doc.createElement("section");
     section.className = "a2ui-surface";

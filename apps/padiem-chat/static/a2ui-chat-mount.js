@@ -10,6 +10,18 @@
   const messageList = document.getElementById("messageList");
   if (!messageList) return;
   const answersByHost = new WeakMap();
+  const CHOICE_COPY = Object.freeze({
+    ko: { selected: "선택됨" },
+    en: { selected: "Selected" },
+  });
+
+  function locale() {
+    const current = window.__padiemLocale &&
+      typeof window.__padiemLocale.getCurrent === "function"
+      ? window.__padiemLocale.getCurrent()
+      : (document.documentElement && document.documentElement.lang) || "ko";
+    return String(current).toLowerCase().startsWith("en") ? "en" : "ko";
+  }
 
   function enabled() {
     try {
@@ -135,12 +147,32 @@
     return "";
   }
 
-  function disableCard(host) {
+  function markSelected(host, answer, componentId) {
+    const buttons = Array.from(host.querySelectorAll("button"));
+    const button = buttons.find((node) =>
+      componentId && node.getAttribute("data-a2ui-component-id") === componentId)
+      || buttons.find((node) => (node.textContent || "").trim() === answer);
+    if (!button) return;
+    const copy = CHOICE_COPY[locale()];
+    button.setAttribute("aria-pressed", "true");
+    button.classList.add("a2ui-button--primary");
+    button.setAttribute("aria-label", copy.selected + ": " + answer);
+    const card = host.querySelector(".a2ui-card") || host;
+    if (card.querySelector("[data-a2ui-selected]")) return;
+    const status = document.createElement("p");
+    status.className = "a2ui-text a2ui-text--caption";
+    status.setAttribute("data-a2ui-selected", "true");
+    status.textContent = copy.selected + ": " + answer;
+    card.appendChild(status);
+  }
+
+  function disableCard(host, answer, componentId) {
     host.dataset.a2uiAnswered = "true";
     host.querySelectorAll("button").forEach((button) => {
       button.disabled = true;
       button.setAttribute("aria-disabled", "true");
     });
+    if (answer) markSelected(host, answer, componentId || "");
   }
 
   function refreshAnswered() {
@@ -150,7 +182,11 @@
       const article = host.closest(".assistant-message");
       if (!entry || !article) return;
       const reply = nextUserText(article);
-      if (reply && entry.answers.has(reply)) disableCard(host);
+      if (reply && entry.answers.has(reply)) {
+        const selected = Array.from(entry.byComponent.entries())
+          .find(([, value]) => value === reply);
+        disableCard(host, reply, selected ? selected[0] : "");
+      }
     });
   }
 
@@ -293,7 +329,7 @@
         const answer = answers.byComponent.get(action.sourceComponentId) || "";
         if (!answer) return;
         answered = true;
-        disableCard(host);
+        disableCard(host, answer, action.sourceComponentId);
         void sendAnswer(answer, conversationId);
       };
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction });
