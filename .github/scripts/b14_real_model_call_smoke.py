@@ -310,6 +310,29 @@ def decide(status: int, raw: bytes,
     return "PASS", resolved_model(payload, fallback)
 
 
+def candidate_probe_models(payload: Any) -> tuple[str, str]:
+    """The Free grade's primary and first fallback from the serving detail.
+
+    #5002/#7238: the repository ships no model values. The proven candidate
+    detail carries ``tier_routes.free`` (the serving primary) and
+    ``conversation_tier_rosters.free`` (the ordered fallback roster, first
+    entry first). A missing or malformed pair raises so the live gate fails
+    closed instead of guessing or keeping a repository copy.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("admin_models_unavailable")
+    routes = payload.get("tier_routes")
+    rosters = payload.get("conversation_tier_rosters")
+    primary = routes.get("free") if isinstance(routes, dict) else None
+    free_roster = rosters.get("free") if isinstance(rosters, dict) else None
+    fallback = free_roster[0] if isinstance(free_roster, (list, tuple)) and free_roster else None
+    if not isinstance(primary, str) or _SAFE_MODEL_ID.match(primary) is None:
+        raise ValueError("free_primary_unavailable")
+    if not isinstance(fallback, str) or _SAFE_MODEL_ID.match(fallback) is None:
+        raise ValueError("free_fallback_unavailable")
+    return primary, fallback
+
+
 def route_from_admin_models(
     *, base_url: str, transport_get: TransportGet,
     service_proof_secret: str, tier: str, timeout: float,
