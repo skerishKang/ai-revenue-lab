@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 import json
+import logging
 from typing import Any, Protocol
 
 from padiem_ai_core.drive_capability import (
@@ -46,6 +47,9 @@ from app.drive_case_folder_binding import (
 )
 from app.drive_workspace_grant import DriveWorkspaceGrantError
 from app.service import MAX_REQUEST_BODY_BYTES, ServiceResponse, _service_error
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 DRIVE_CASE_FOLDER_SERVICE_VERSION = "engine-drive-case-folder-service.v1"
 
@@ -195,7 +199,10 @@ class DriveCaseFolderEngineService:
                 "Drive provider metadata did not match the reviewed contract.",
                 status_code=502,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="drive_case_folder_service",
+                stage="handle", exc=exc)
             return _service_error(
                 "drive_case_folder_failed", "Drive case folder operation failed.", status_code=500
             )

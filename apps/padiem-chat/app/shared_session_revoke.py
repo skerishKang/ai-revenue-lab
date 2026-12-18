@@ -227,8 +227,8 @@ async def flush_pending(request: Any, user_id: str) -> bool:
         await db.prepare(
             "UPDATE shared_session_revoke_pending SET attempts=attempts+1 WHERE user_id=?"
         ).bind(user_id).run()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="shared_session_revoke", stage="flush_pending_attempts", exc=exc)
     return False
 
 

@@ -1354,7 +1354,10 @@ class OrchestrationEngineService:
             return None
         try:
             return self._tool_result_ledger_factory(app_id, subject_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_service",
+                stage="tool_result_ledger", exc=exc)
             return None
 
     def _pc_work_metrics(self, app_id: str, request: OrchestrationRequest, payload: Any):

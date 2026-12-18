@@ -7,12 +7,16 @@ authority stays server-side.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
 from app.drive_case_folder_binding import DriveCaseFolderBindingError
 from app.drive_case_pdf_service import DriveCasePdfError, DriveCasePdfService
 from app.service import _service_error
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 B67_CASE_PDF_RPC_VERSION = "engine-b67-case-pdf-rpc.v1"
 
@@ -101,7 +105,10 @@ async def drive_case_pdf_rpc(
         return _error(exc.code, exc.safe_message, exc.status_code)
     except DriveCaseFolderBindingError as exc:
         return _error(exc.code, exc.safe_message, exc.status_code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_pdf_rpc",
+            stage="rpc", exc=exc)
         return _error(
             "drive_case_pdf_failed",
             "Drive case PDF operation failed.",

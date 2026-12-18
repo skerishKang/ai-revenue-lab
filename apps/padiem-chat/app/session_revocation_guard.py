@@ -767,8 +767,9 @@ class SessionRevocationGuardMiddleware:
                     account_id=account_id,
                     user_id=user_id,
                 )
-            except Exception:
+            except Exception as exc:
                 # SQLite / revocation check error -> fail closed (503).
+                log_swallowed_failure(_LOG, event="session_revocation_guard", stage="resolve_local_verdict", exc=exc)
                 return SessionVerdict(
                     authenticated=False,
                     canonical_session_id=token_sid,
