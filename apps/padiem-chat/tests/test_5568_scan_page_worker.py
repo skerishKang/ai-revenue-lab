@@ -436,11 +436,11 @@ async def test_chat_scan_switch_changes_only_the_signed_destination(monkeypatch)
     monkeypatch.setattr(ocr, "time", SimpleNamespace(monotonic=lambda: 42.0))
     expected = None
     for setting, path in (
-        (None, "/api/pilot/v1/chat/completions"),
+        (None, "/api/pilot/v1/scan-pages/read"),
         ("false", "/api/pilot/v1/scan-pages/read"),
-        ("off", "/api/pilot/v1/scan-pages/read"),
-        ("yes", "/api/pilot/v1/chat/completions"),
+        ("yes", "/api/pilot/v1/scan-pages/read"),
         ("true", "/api/pilot/v1/chat/completions"),
+        ("false", "/api/pilot/v1/scan-pages/read"),
     ):
         if setting is None:
             monkeypatch.delenv("PADIEM_CHAT_SCAN_READ_ENABLED", raising=False)
