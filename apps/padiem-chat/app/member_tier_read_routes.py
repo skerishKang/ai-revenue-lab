@@ -21,6 +21,7 @@ import re
 from starlette.responses import JSONResponse
 
 from .bounded_request_body import read_bounded_request_body
+from .swallowed_failure_log import log_swallowed_failure
 
 _log = logging.getLogger(__name__)
 _log.setLevel(logging.INFO)
@@ -111,7 +112,9 @@ async def _read_member_record(request, user_id):
         return None, False
     try:
         return await _maybe_await(read(user_id)), True
-    except Exception:  # noqa: BLE001 - 읽지 못한 기록으로 등급을 지어내지 않는다
+    except Exception as exc:  # noqa: BLE001 - 읽지 못한 기록으로 등급을 지어내지 않는다
+        log_swallowed_failure(
+            _log, event="member_tier_read_routes", stage="read_member_record", exc=exc)
         return None, False
 
 

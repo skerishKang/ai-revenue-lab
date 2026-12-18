@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -13,7 +14,10 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import _central_admin
 from .feedback_store import BODY_CHARS, FEEDBACK_ID, STATUSES, FeedbackDailyLimit, FeedbackOwnerMissing
 from .same_origin_guard import expected_browser_origins
+from .swallowed_failure_log import log_swallowed_failure
 from .view_only_privacy import view_only_masked
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -62,7 +66,9 @@ async def _record_ops_action(request, *, action: str, target_id: str,
         await audit.append(actor_user_id=actor, action=action,
                            target_type='feedback', target_id=target_id,
                            detail=detail)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes", stage="record_ops_action", exc=exc)
         return
 
 

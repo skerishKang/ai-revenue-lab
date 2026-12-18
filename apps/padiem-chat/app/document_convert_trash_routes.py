@@ -1,9 +1,14 @@
 """Authenticated routes for recoverable PDF→Markdown results."""
+import logging
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from .document_convert_store import MAX_DOCUMENT_JOBS_PAGE
 from .document_convert_trash import Target
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def convert_item_delete(request: Request):
@@ -18,7 +23,9 @@ async def convert_item_delete(request: Request):
         if not await ledger.trash.move(Target.ITEM, uid, item.id):
             return _busy() if await ledger.get_item(uid, item.id) else _not_found()
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes", stage="convert_item_delete", exc=exc)
         return _unavailable()
     return JSONResponse({"job": (refreshed or job).public_dict()})
 

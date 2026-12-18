@@ -13,10 +13,14 @@ browser/cookie/header fallback, certificate issuance or public route.
 from __future__ import annotations
 
 import hmac
+import logging
 import re
 from typing import Any
 
 from .canonical_connector_gateway_source_composition import CONNECTOR_GATEWAY_WSS_PATH
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CLOUDFLARE_MTLS_PRODUCTION_ATTESTED = False
 CLOUDFLARE_MTLS_WSS_PUBLIC_ENABLED = False
@@ -43,7 +47,10 @@ def _headers_clean(headers: Any) -> bool:
         return False
     try:
         return all(headers.get(name) is None for name in _DENIED_HEADERS)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_tls_ingress_source_review",
+            stage="headers_clean", exc=exc)
         return False
 
 
