@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 import base64
 import json
+import logging
 import re
 import time
 import uuid
@@ -27,6 +28,7 @@ from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
+from .swallowed_failure_log import log_swallowed_failure
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
 from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
 from .mcp_file_receipts import keyed_file_intent
@@ -36,6 +38,10 @@ from padiem_ai_core.pc_walk_arguments import valid_list_page, valid_search_page
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+_LOG = logging.getLogger(__name__)
+#: The approved-folder read failed. Distinct from an empty list: the folder
+#: scope check must refuse instead of disappearing (#10034).
+_REGISTERED_FOLDERS_UNREADABLE = object()
 
 
 def _bind_gateway_limits(request, gateway, limits):
@@ -282,8 +288,9 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
 
     Chat resolves the same target and the same folder set the signed context
     call returns to the Engine, so the folders a caller sees here and the one a
-    dispatch lands in cannot drift apart. A resolution that fails keeps the
-    previous behaviour: a relative path is staged exactly as it was sent.
+    dispatch lands in cannot drift apart. A read that raises is logged and
+    refused as outside the registered folders (#10034); it never looks like a
+    PC with no folders and skips the scope check.
     """
     try:
         from .oracle_mesh_read_return_routes import _engine_pc_files_target
@@ -291,8 +298,10 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
         resolved, error = await _engine_pc_files_target(
             request, session=session, selected_device_id=device_id, user_id=user_id,
         )
-    except Exception:
-        return []
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_execution", stage="registered_pc_folders", exc=exc)
+        return _REGISTERED_FOLDERS_UNREADABLE
     if error is not None or not isinstance(resolved, Mapping):
         return []
     return _registered_folder_rows(resolved.get("roots"))
@@ -882,6 +891,8 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
         folders = await _registered_pc_folders(
             request, session=session, user_id=uid, device_id=device_id,
         )
+        if folders is _REGISTERED_FOLDERS_UNREADABLE:
+            return _outside_registered_roots_answer([])
     if tool_name == "pc_list" and "job_id" not in arguments:
         requested = arguments.get("path")
         text = requested.strip().replace("\\", "/") if isinstance(requested, str) else ""
