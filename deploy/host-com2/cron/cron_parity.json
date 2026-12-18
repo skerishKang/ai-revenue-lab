@@ -1,12 +1,26 @@
 {
   "timezone": "UTC",
-  "worker_cron_source": "dashboard",
-  "note": "The Chat wrangler configs declare no [triggers]/crons, so the deployed Cloudflare cron expression is dashboard-owned and cannot be read from the repository. CRON_SCHEDULE must be entered at install time from that dashboard value. This manifest keeps the source-declared lane, the Worker dispatch and the timer units 1:1; .github/tests/test_com2_cron_parity_261031.py fails when they drift.",
+  "worker_cron_source": "wrangler",
+  "note": "apps/padiem-chat/wrangler.toml declares the daily account-deletion audit-retention cron. The Worker's scheduled() dispatches account-deletion retention and the gated automation source. The COM2 timer package replaces both lanes: the automation tick runs app.local_cron, and the expired-purge timer runs app.expired_purge plus app.retention_purge. CRON_SCHEDULE is still supplied at install time and must equal the deployed trigger read from the dashboard. .github/tests/test_com2_cron_parity_261031.py fails when the source declarations, Worker dispatch, manifest and timer units drift.",
+  "worker_tasks": [
+    {
+      "handler": "run_account_deletion_audit_retention",
+      "cron": "17 3 * * *",
+      "com2_job": "expired_purge",
+      "com2_entry": "app.retention_purge",
+      "com2_command": "python -m app.retention_purge --once"
+    },
+    {
+      "handler": "run_scheduled_automation_source",
+      "cron": "17 3 * * *",
+      "com2_job": "automation_tick",
+      "com2_entry": "app.local_cron",
+      "com2_command": "python -m app.local_cron --once"
+    }
+  ],
   "jobs": [
     {
       "id": "automation_tick",
-      "worker_handler": "run_scheduled_automation_source",
-      "worker_cron": null,
       "unit_prefix": "padiem-chat-cron",
       "service_template": "padiem-chat-cron.service.template",
       "timer_template": "padiem-chat-cron.timer.template",
@@ -15,14 +29,20 @@
     },
     {
       "id": "expired_purge",
-      "com2_only": true,
-      "worker_handler": null,
-      "worker_cron": null,
       "unit_prefix": "padiem-chat-expired-purge",
       "service_template": "padiem-chat-expired-purge.service.template",
       "timer_template": "padiem-chat-expired-purge.timer.template",
       "local_entry": "app.expired_purge",
-      "command": "python -m app.expired_purge --once"
+      "command": "python -m app.expired_purge --once",
+      "also_runs": [
+        {
+          "local_entry": "app.retention_purge",
+          "command": "python -m app.retention_purge --once"
+        }
+      ],
+      "com2_only_entries": [
+        "app.expired_purge"
+      ]
     }
   ]
 }

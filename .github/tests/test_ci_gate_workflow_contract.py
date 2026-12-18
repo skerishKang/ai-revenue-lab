@@ -31,10 +31,13 @@ def normalize(value):
 # GitHub-hosted image when the self-hosted runner pool was retired.
 # b62-chat-pytest refreshed when its shard step moved from round-robin to the
 # measured-time split (b62_chat_pytest_shards.py); its `if` is unchanged.
+# b62-ui-contract-tests refreshed for #10057: the app's phone device-list test
+# raised the reviewed UI contract module bound in the workflow and script from
+# 800 to 900; its `if` is unchanged.
 BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a116446454012652a62970a3bb2266d38189929bbfc11a09',
                             'b62-static-ui': 'e19bfebcb8ee97aff3ca174aaadf02ba88305bd1fefd42a7195f97618ffb2733',
                             'b62-registry-contract': '0039f69427e2cd28bb4e9c1813a47c7ab2c5f6a4227838cb17d356b93b66165a',
-                            'b62-ui-contract-tests': '9b5b6284336102f3b469c424ff2b06b5d629de67b5672da2ad7ed2d4f5c1bf1c',
+                            'b62-ui-contract-tests': '7c874584f4e4eb568c5c54740c72d02472962c6f4187ba1c9a152d448a99546e',
                             'b62-ui-mixed-tests': '9cf9e9b4b0366423bf63e851495d9523ceebf79065f89065b113b84b26735c1c',
                             'b62-tests-only-tests': '3120c2cfc12ca88f8b79d15398b67f32506a1d382c6cd4a179e09c067084abc8',
                             'b62-source-read-tests': '658140345ea826eca9c7a9bdaf1789c65741035640edd1c0135899fc43b5d3cf',
