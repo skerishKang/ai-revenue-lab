@@ -59,7 +59,7 @@ class BrokerVersionReadbackTest(unittest.TestCase):
     def test_both_served_workers_readback_and_no_sensitive_identifiers_output(self):
         calls = []
         def requester(url, *, token):
-            self.assertEqual(token, "private-synthetic-token")
+            self.assertEqual(token, "not-a-password")
             calls.append(url)
             if url.endswith("/padiem-local-agent-broker-state/deployments"):
                 return 200, deployments(STATE)
@@ -70,7 +70,7 @@ class BrokerVersionReadbackTest(unittest.TestCase):
             if url.endswith("/versions/" + EDGE):
                 return 200, version_detail(EDGE)
             raise AssertionError("unexpected Cloudflare request")
-        proof = audit.audit(account_id="syntheticacct42", token="private-synthetic-token",
+        proof = audit.audit(account_id="syntheticacct42", token="not-a-password",
                             requester=requester)
         self.assertEqual(len(calls), 6)
         self.assertEqual(sum(url.endswith("/deployments") for url in calls), 4)
@@ -80,7 +80,7 @@ class BrokerVersionReadbackTest(unittest.TestCase):
         self.assertFalse(proof["production_rpc_release_authorized"])
         self.assertNotIn(STATE, json.dumps(proof))
         self.assertNotIn(EDGE, json.dumps(proof))
-        self.assertNotIn("private-synthetic-token", json.dumps(proof))
+        self.assertNotIn("not-a-password", json.dumps(proof))
 
     def test_served_runtime_metadata_compared_to_pinned_source_configs(self):
         # Cloudflare script_runtime is metadata, never deployed code proof.

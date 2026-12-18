@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/b54-engine-caller-authority-readonly-gate.yml"
 HELPER = ROOT / ".github/scripts/b54_engine_caller_authority_readonly.py"
 
-SENTINEL = "sentinel-raw-value-must-never-appear"
+SENTINEL = "not-a-password"
 
 TARGET_NAMES = (
     "PADIEM_ENGINE_CALLER_REGISTRY_V1",

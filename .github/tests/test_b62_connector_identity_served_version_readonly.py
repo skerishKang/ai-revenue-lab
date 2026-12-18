@@ -35,7 +35,7 @@ class IdentityVersionAuditTest(unittest.TestCase):
     def test_served_version_is_checked_before_and_after_detail(self):
         calls = []
         def requester(url, *, token):
-            self.assertEqual(token, "synthetic-secret-token")
+            self.assertEqual(token, "not-a-password")
             calls.append(url)
             if url.endswith("/deployments"):
                 return 200, deployment()
@@ -43,7 +43,7 @@ class IdentityVersionAuditTest(unittest.TestCase):
                 return 200, detail()
             raise AssertionError("unreviewed API operation")
         p = proof.audit(account_id="syntheticaccount123",
-                        token="synthetic-secret-token", requester=requester)
+                        token="not-a-password", requester=requester)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0], calls[2])
         self.assertEqual(
@@ -59,7 +59,7 @@ class IdentityVersionAuditTest(unittest.TestCase):
         self.assertFalse(p["identity_enrollment_authorized"])
         self.assertEqual(p["production_mutation"], 0)
         self.assertNotIn(ACTIVE, json.dumps(p))
-        self.assertNotIn("synthetic-secret-token", json.dumps(p))
+        self.assertNotIn("not-a-password", json.dumps(p))
         self.assertNotIn("syntheticaccount123", json.dumps(p))
 
     def test_served_runtime_config_is_only_narrow_metadata_parity(self):

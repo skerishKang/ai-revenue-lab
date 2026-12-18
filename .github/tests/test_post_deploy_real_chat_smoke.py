@@ -304,7 +304,7 @@ def test_a_refused_login_prints_status_and_code_name_but_never_a_value(monkeypat
     the response body, an identifier, or a password. The verdict is unchanged.
     """
 
-    secret_value = "synthetic-password-never-print"
+    secret_value = "not-a-password"
     _install(monkeypatch, {
         ("POST", smoke.LOGIN): (401, {
             "error": {"code": "invalid_credentials"},
@@ -380,7 +380,7 @@ def test_shared_login_failure_prints_only_closed_diagnostic(
     monkeypatch, capsys, shared_code, expected,
 ) -> None:
     """The 409 common-login path preserves the FAIL verdict and exposes no secrets."""
-    secret = "synthetic-private-password-never-output"
+    secret = "not-a-password"
     _install(monkeypatch, {
         ("POST", smoke.LOGIN): (409, {
             "error": {"code": "email_login_moved"}, "detail": secret,

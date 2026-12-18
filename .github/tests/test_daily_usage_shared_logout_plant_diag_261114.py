@@ -49,7 +49,7 @@ class FakeContext:
 
 def _env(monkeypatch, mod):
     monkeypatch.setenv(mod.QA_USERNAME_ENV, "qa@example.test")
-    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "dummy-not-a-secret")
+    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "not-a-password")
 
 
 def test_refusal_carries_the_client_code(monkeypatch):
@@ -67,7 +67,7 @@ def test_refusal_carries_the_client_code(monkeypatch):
     assert isinstance(caught.value, RuntimeError)
     assert str(caught.value) == "legacy_plant_login_refused"
     assert caught.value.public_code == "shared_login_refused"
-    assert "dummy-not-a-secret" not in caught.value.public_code
+    assert "not-a-password" not in caught.value.public_code
 
 
 def test_missing_session_cookie_is_its_own_code(monkeypatch):
@@ -164,8 +164,8 @@ def test_refusal_keeps_the_http_status(monkeypatch):
 
     with pytest.raises(shared_login_client.SharedLoginError) as caught:
         shared_login_client.shared_login_session_cookie(
-            "https://chat.padiem.net", "qa@example.test", "dummy-not-a-secret")
+            "https://chat.padiem.net", "qa@example.test", "not-a-password")
 
     # Header absent: the suffix says this 503 was not the Chat retry page.
     assert caught.value.public_code == "shared_login_refused_http_429_noheader"
-    assert "dummy-not-a-secret" not in caught.value.public_code
+    assert "not-a-password" not in caught.value.public_code

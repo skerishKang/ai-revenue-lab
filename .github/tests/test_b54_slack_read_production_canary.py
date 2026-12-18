@@ -28,7 +28,7 @@ SEPARATED_ACTIVE_VERSION_ARGV = '--active-version "${active_version}"'
 CANONICAL_VERSION_ID_GRAMMAR = r"grep -Eq '^[A-Za-z0-9._-]{1,64}$'"
 LEADING_HYPHEN_VERSION_ID = "-canonical-safe-v1"
 REGISTRY_BINDING_NAME = "PADIEM_ENGINE_CALLER_REGISTRY_V1"
-SENTINEL = "sentinel-secret-value-must-never-appear"
+SENTINEL = "not-a-password"
 
 spec = importlib.util.spec_from_file_location("a17_slack_read_production_canary", SCRIPT_PATH)
 assert spec is not None and spec.loader is not None

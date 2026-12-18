@@ -168,7 +168,7 @@ class CanaryContractTests(unittest.TestCase):
                 patch.dict("os.environ", {module.CASE_ENV: "partial",
                                           module.SELECTED_TIER_ENV: "free"}):
             with redirect_stdout(buffer):
-                code = module.run_live("synthetic-canary-user", "synthetic-password")
+                code = module.run_live("not-a-password", "not-a-password")
         emitted = buffer.getvalue()
         self.assertEqual(code, 7)
         self.assertIn("B66_CGI_PARTIAL_CANARY=FAIL", emitted)

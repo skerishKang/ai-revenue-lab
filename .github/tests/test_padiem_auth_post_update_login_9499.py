@@ -37,7 +37,7 @@ sys.path.insert(0, str(SCRIPTS))
 import shared_login_client  # noqa: E402
 
 USERNAME = "qa-smoke@example.test"
-PASSWORD = "synthetic-qa-password"
+PASSWORD = "not-a-password"
 COOKIE = "session-cookie-value"
 
 

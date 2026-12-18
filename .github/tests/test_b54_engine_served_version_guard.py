@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / ".github/scripts/b54_engine_served_version_guard.py"
 WORKFLOW = ROOT / ".github/workflows/b54-engine-production-deploy-gate.yml"
 
-SENTINEL = "sentinel-secret-value-must-never-appear"
+SENTINEL = "not-a-password"
 V1 = "PADIEM_ENGINE_CALLER_REGISTRY_V1"
 OVERLAY = "PADIEM_ENGINE_CALLER_REGISTRY_V1_OVERLAY"
 GRANTS = "ENGINE_CONNECTOR_GRANTS"

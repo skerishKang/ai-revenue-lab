@@ -65,12 +65,12 @@ def test_plant_uses_the_current_login_client(monkeypatch):
 
     monkeypatch.setattr(shared_login_client, "login_session_cookie", fake_login)
     monkeypatch.setenv(mod.QA_USERNAME_ENV, "qa@example.test")
-    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "dummy-not-a-secret")
+    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "not-a-password")
     context = FakeContext()
 
     mod._plant_legacy_session(context)
 
-    assert seen == [(mod.ORIGIN, "qa@example.test", "dummy-not-a-secret")]
+    assert seen == [(mod.ORIGIN, "qa@example.test", "not-a-password")]
     assert len(context.cookies) == 1
     cookie = context.cookies[0]
     assert cookie["name"] == mod.PADIEM_SESSION_COOKIE == "padiem_session"
@@ -89,7 +89,7 @@ def test_plant_refusal_still_fails(monkeypatch):
 
     monkeypatch.setattr(shared_login_client, "login_session_cookie", refused)
     monkeypatch.setenv(mod.QA_USERNAME_ENV, "qa@example.test")
-    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "dummy-not-a-secret")
+    monkeypatch.setenv(mod.QA_PASSWORD_ENV, "not-a-password")
 
     try:
         mod._plant_legacy_session(FakeContext())
@@ -120,7 +120,7 @@ def test_login_session_cookie_falls_back_on_409_moved(monkeypatch):
         lambda origin, username, password, timeout: "shared-session-dummy-value")
 
     cookie = shared_login_client.login_session_cookie(
-        "https://chat.padiem.net", "qa@example.test", "dummy-not-a-secret")
+        "https://chat.padiem.net", "qa@example.test", "not-a-password")
     assert cookie == "shared-session-dummy-value"
 
 
@@ -132,7 +132,7 @@ def test_login_session_cookie_refuses_other_failures(monkeypatch):
     monkeypatch.setattr(shared_login_client, "_direct_login", refused_direct)
     try:
         shared_login_client.login_session_cookie(
-            "https://chat.padiem.net", "qa@example.test", "dummy-not-a-secret")
+            "https://chat.padiem.net", "qa@example.test", "not-a-password")
     except shared_login_client.SharedLoginError as exc:
         assert str(exc) == "login_refused_http_401_invalid_credentials"
     else:

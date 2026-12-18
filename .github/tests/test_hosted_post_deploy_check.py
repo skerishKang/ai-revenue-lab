@@ -32,7 +32,7 @@ import hosted_post_deploy_check as check  # noqa: E402
 
 CHAT = check.CHAT_ORIGIN
 SHA = "0123456789abcdef0123456789abcdef01234567"
-FAKE_TOKEN = "ghs_fake-token-value-for-test-only"
+FAKE_TOKEN = "not-a-password"
 INDEX = (
     '<html><head><link rel="stylesheet" href="./styles.css?v=01234567">'
     '<link rel="preconnect" href="https://fonts.example.test/a.css?v=9">'
