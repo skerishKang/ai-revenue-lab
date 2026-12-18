@@ -29,9 +29,9 @@ def _new_tag(dispatch_id: str) -> str:
     return dispatch_id + ":" + uuid4().hex[:16]
 
 
-def _scope_dir(dispatch_id: str) -> Path:
+def _scope_dir(base: Path, dispatch_id: str) -> Path:
     name = "padiem-dispatch-" + private_stage.private_scope_name(dispatch_id)
-    return Path(os.environ["LOCALAPPDATA"]) / name
+    return base / name
 
 
 def _ps_quote(value) -> str:
@@ -49,18 +49,49 @@ def _remove_tree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _protect_root(root: Path, tmp_path: Path) -> None:
+    """Give the fixture root a DACL holding only principals the policy trusts.
+
+    A new folder at the drive root inherits a modify right for every signed-in user;
+    a PC shared by two local accounts also grants the other account on the real
+    profile.  Stage under a protected fixture base instead of the host profile.
+    """
+    script = (
+        "$ErrorActionPreference='Stop';$p=" + _ps_quote(root) + ";"
+        "$a=[Security.AccessControl.DirectorySecurity]::new();"
+        "$a.SetAccessRuleProtection($true,$false);"
+        "foreach($s in @([Security.Principal.WindowsIdentity]::GetCurrent().User,"
+        "[Security.Principal.SecurityIdentifier]::new('S-1-5-18'),"
+        "[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){"
+        "$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
+        "$s,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))};"
+        "[IO.Directory]::SetAccessControl($p,$a);'ok'"
+    )
+    assert run_console(script, tmp_path).stdout.strip() == b"ok"
+
+
 @pytest.fixture
-def scopes():
+def scopes(tmp_path, monkeypatch):
+    drive = Path(os.environ.get("SystemDrive", "C:") + "\\")
+    root = drive / ("padiem-9987-fixture-" + uuid4().hex[:12])
+    root.mkdir()
     tracked: list[Path] = []
+    try:
+        _protect_root(root, tmp_path)
+        base = root / "base"
+        base.mkdir()
+        monkeypatch.setattr(private_stage, "PRIVATE_BASE", "$base=" + _ps_quote(base) + ";")
 
-    def track(dispatch_id: str) -> Path:
-        path = _scope_dir(dispatch_id)
-        tracked.append(path)
-        return path
+        def track(dispatch_id: str) -> Path:
+            path = _scope_dir(base, dispatch_id)
+            tracked.append(path)
+            return path
 
-    yield track
-    for path in tracked:
-        _remove_tree(path)
+        yield track
+    finally:
+        for path in tracked:
+            _remove_tree(path)
+        _remove_tree(root)
 
 
 def _script(inner: str, dispatch_id: str, tag: str) -> str:
