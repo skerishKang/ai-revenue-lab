@@ -161,8 +161,14 @@ def test_b66_customer_dropdown_shows_grades_with_grade_models_not_provider_names
     from app.b66_member_admin import _TIERS
     assert _TIERS == frozenset(("FREE", "PLUS", "PRO", "MAX"))
     client = _client(_Store(), _Interpreter())
-    # No member store: mock runtime resolves the max grade, so every
-    # available grade row is listed.
+    # A deployment-configured mock app no longer grants max without a member
+    # record; this approved max row keeps every available grade listed.
+
+    class MaxMemberStore:
+        async def runtime_access(self, user_id):
+            return {"status": "approved", "tier": "MAX"}
+
+    client.app.state.b66_member_admin_store = MaxMemberStore()
 
     class GeminiOnly:
         async def list_selectable_models(self):

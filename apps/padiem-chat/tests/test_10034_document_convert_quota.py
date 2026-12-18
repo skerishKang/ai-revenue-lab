@@ -58,6 +58,14 @@ def _allow_new_work(monkeypatch):
     monkeypatch.setattr(document_convert_routes, "PDFMD_NEW_WORK_DISABLED", False)
 
 
+class _MemberStore:
+    async def is_google_admin(self, user_id):
+        return False
+
+    async def runtime_access(self, user_id):
+        return {"status": "approved", "tier": "FREE"}
+
+
 class _RefundableStore(InMemoryUsageCounterStore):
     def __init__(self):
         super().__init__()
@@ -88,6 +96,8 @@ async def _client(store):
     app = create_app(
         cfg, history_store=StubHistory(), d1_binding=FakeD1(), usage_store=store,
     )
+    app.state.b66_member_admin_store = _MemberStore()
+
     r2 = MemoryR2()
     app.state.workspace_document_store = SimpleNamespace(r2_bucket=r2)
     client = httpx.AsyncClient(

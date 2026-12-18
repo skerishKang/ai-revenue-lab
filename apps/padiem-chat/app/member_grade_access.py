@@ -18,6 +18,55 @@ _log = logging.getLogger(__name__)
 
 GRADES = ("free", "plus", "pro", "max")
 
+
+class MemberGradeUnavailable(RuntimeError):
+    """The stored membership record could not be read; no tier is guessed."""
+
+
+def member_grade_unavailable_response() -> JSONResponse:
+    return JSONResponse(
+        {"error": {"code": "member_grade_unavailable",
+                   "message": "잠시 후 다시 시도해 주세요"}},
+        status_code=503,
+    )
+
+
+def _isolated_mock_runtime(settings) -> bool:
+    """True only for a bare mock fixture carrying no deployment identity.
+
+    A production Worker can run with runtime_mode="mock" when live execution is
+    not armed (worker_config.apply_live_deadman_switch) or a binding is missing.
+    Such a deployment still carries auth, public origin, session or B14
+    configuration; only an isolated fixture has none of them, so only that
+    fixture keeps the mock max grade.
+    """
+    if getattr(settings, "runtime_mode", None) != "mock":
+        return False
+    if getattr(settings, "local_dev", False):
+        return False
+    if getattr(settings, "live_enabled", False):
+        return False
+    auth_mode = getattr(settings, "auth_mode", None)
+    if auth_mode not in (None, "", "off"):
+        return False
+    if getattr(settings, "public_base_url", None):
+        return False
+    if getattr(settings, "public_base_urls", None):
+        return False
+    if getattr(settings, "b14_base_url", None):
+        return False
+    if getattr(settings, "b66_quote_base_url", None):
+        return False
+    if getattr(settings, "file_lane_origin", None):
+        return False
+    if getattr(settings, "session_secret", None):
+        return False
+    if getattr(settings, "custom_key_secret", None):
+        return False
+    if getattr(settings, "quota_salt", None):
+        return False
+    return True
+
 #: How long one account's connector-grade determination is reused, in this
 #: process only. The engine-pc-files route runs on the same database as Chat
 #: (#21), so its per-request admin lookup must not repeat for every poll or
@@ -163,36 +212,40 @@ async def verified_member_grade(request, user_id, access=None):
 
     호출자가 이미 증명한 ``access``를 넘긴 경로나 세션 재료가 없는 호출은
     캐시를 쓰지 않고 그대로 해석한다(#9565 2단계). 캐시 적중이어도 판정 입력의
-    지문이 바뀌었으면 다시 해석한다.
+    지문이 바뀌었으면 다시 해석한다. 저장소 읽기 실패는 503 응답으로 답하고
+    기본 등급으로 내려가지 않는다.
     """
 
-    if access is None and _identity_cache_ttl_seconds() > 0:
-        material = session_material_for(request)
-        if material and isinstance(user_id, str) and user_id:
-            cache = _identity_cache_for_request(request)
-            fingerprint = await _grade_fingerprint(request, user_id)
+    try:
+        if access is None and _identity_cache_ttl_seconds() > 0:
+            material = session_material_for(request)
+            if material and isinstance(user_id, str) and user_id:
+                cache = _identity_cache_for_request(request)
+                fingerprint = await _grade_fingerprint(request, user_id)
 
-            async def loader():
-                grade = await _resolve_member_grade_uncached(request, user_id, None)
-                return (grade, fingerprint)
+                async def loader():
+                    grade = await _resolve_member_grade_uncached(request, user_id, None)
+                    return (grade, fingerprint)
 
-            grade, cached_fingerprint = await cache.get_or_load(
-                request=request,
-                session_material=material,
-                user_id=user_id,
-                loader=loader,
-            )
-            if cached_fingerprint != fingerprint:
-                cache.pop(material)
-                grade, _ = await cache.get_or_load(
+                grade, cached_fingerprint = await cache.get_or_load(
                     request=request,
                     session_material=material,
                     user_id=user_id,
                     loader=loader,
                 )
-            bind_verified_member_grade(grade)
-            return grade
-    return await _resolve_member_grade_uncached(request, user_id, access)
+                if cached_fingerprint != fingerprint:
+                    cache.pop(material)
+                    grade, _ = await cache.get_or_load(
+                        request=request,
+                        session_material=material,
+                        user_id=user_id,
+                        loader=loader,
+                    )
+                bind_verified_member_grade(grade)
+                return grade
+        return await _resolve_member_grade_uncached(request, user_id, access)
+    except MemberGradeUnavailable:
+        return member_grade_unavailable_response()
 
 
 async def _resolve_member_grade_uncached(request, user_id, access=None):
@@ -222,12 +275,17 @@ async def _resolve_member_grade_uncached(request, user_id, access=None):
             if known is not None:
                 bind_verified_member_grade(known)
                 return known
-        except Exception:
-            pass
-    # No live member grade is configured in an isolated mock app. Only test
-    # fixtures may exercise paid grades without real production credentials.
+        except Exception as exc:
+            log_swallowed_failure(
+                _log, event="member_grade_access",
+                stage="resolve_member_grade_runtime_access", exc=exc)
+            raise MemberGradeUnavailable() from exc
+    # No live member grade is configured in an isolated mock app. Only bare
+    # test fixtures may exercise paid grades without real credentials; a
+    # deployment running in mock mode (deadman switch or missing bindings)
+    # never receives max.
     settings = getattr(request.app.state, "settings", None)
-    if getattr(settings, "runtime_mode", None) == "mock":
+    if _isolated_mock_runtime(settings) or (store is not None and not callable(read)):
         bind_verified_member_grade("max")
         return "max"
     bind_verified_member_grade("free")
@@ -270,6 +328,8 @@ async def selected_grade_denial(request, user_id, selected_grade):
     if not user_id and getattr(settings, "runtime_mode", None) != "mock":
         return JSONResponse({"error": {"code": "unauthorized", "message": "로그인이 필요합니다."}}, status_code=401)
     allowed = await verified_member_grade(request, user_id)
+    if isinstance(allowed, JSONResponse):
+        return allowed
     if GRADES.index(selected_grade.lower()) > GRADES.index(allowed):
         return JSONResponse({"error": {"code": "tier_not_available", "message": "회원 등급 이하의 AI 등급을 선택해 주세요."}}, status_code=403)
     return None

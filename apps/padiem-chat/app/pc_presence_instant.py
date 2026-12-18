@@ -114,13 +114,17 @@ async def _confirm(state: Any, device_id: str, *, now: datetime, budget_seconds:
     if not callable(ask) or not callable(reader):
         return False
 
-    async def stored_stamp() -> str | None:
+    async def stored_stamp() -> tuple[bool, str | None]:
         try:
-            return _stamp(await _call(reader(device_id=device_id)))
-        except Exception:
-            return None
+            return True, _stamp(await _call(reader(device_id=device_id)))
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_presence_instant", stage="confirm_reader", exc=exc)
+            return False, None
 
-    before = await stored_stamp()
+    before_ok, before = await stored_stamp()
+    if not before_ok:
+        return False
     try:
         verdict = await _call(ask(device_id=device_id))
     except Exception as exc:
@@ -145,7 +149,9 @@ async def _confirm(state: Any, device_id: str, *, now: datetime, budget_seconds:
     deadline = monotonic() + budget_seconds
     while monotonic() < deadline:
         await sleep(_POLL_SECONDS)
-        current = await stored_stamp()
+        current_ok, current = await stored_stamp()
+        if not current_ok:
+            return False
         if current is not None and current != before:
             return True
     return False
@@ -172,7 +178,9 @@ async def _refresh(state: Any, device_id: str, *, now: datetime) -> bool:
             device_id=device_id, connected=True, received_at=now,
             credential_generation=generation, source=source,
         )))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_presence_instant", stage="refresh", exc=exc)
         return False
 
 
