@@ -49,6 +49,7 @@ from .helper_door_client import (
     DoorAnswer, HelperDoorClient, Post,
 )
 from .phone_files import build_phone_request
+from .swallowed_failure_log import log_and_return
 
 _LOG = logging.getLogger(__name__)
 
@@ -178,8 +179,8 @@ class JobsDoor:
         try:
             payload = self._cancel_answer(job, strict=False)
             return type(payload) is dict and payload.get("ok") is True and payload.get("cancelled") is True
-        except Exception:
-            return False
+        except Exception as exc:
+            return log_and_return(exc, "helper_direct_jobs", "cancel_flag", False)
 
     def cancel_state(self, job: dict) -> str:
         """#105: the strict stop read before a browser step: "running" only on a confirmed no.
@@ -386,8 +387,8 @@ class JobRun:
     def _is_cancelled(self) -> bool:
         try:
             return self._jobs.cancel(self._cancel_job) is True
-        except Exception:
-            return False
+        except Exception as exc:
+            return log_and_return(exc, "helper_direct_jobs", "cancel_check", False)
 
     def _watch_cancel(self, done: threading.Event) -> None:
         while not done.wait(self.every):

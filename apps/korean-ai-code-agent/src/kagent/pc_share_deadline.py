@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from .local_agent_search_silent_cap import recursive_search_silent_cap
+from .swallowed_failure_log import log_and_return
 
 
 def _port_names_parameter(port: Any, name: str) -> bool:
@@ -233,8 +234,8 @@ class ShareDeadline:
                 return False
             try:
                 return probe() is True
-            except Exception:
-                return False
+            except Exception as exc:
+                return log_and_return(exc, "pc_share_deadline", "cancel_probe", False)
 
         return bounded
 

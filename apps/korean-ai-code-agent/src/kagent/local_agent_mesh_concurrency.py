@@ -44,6 +44,7 @@ from .local_agent_oracle_mesh_executor import (
     OracleMeshChannelRefused,
     channel_refusal_line,
 )
+from .swallowed_failure_log import log_and_return
 
 #: Opt-in switch. 0 (the default) is the serial loop every deployment runs today.
 CONCURRENCY_ENV = "ORACLE_MESH_CONCURRENCY"
@@ -74,8 +75,8 @@ def _owner_stopped(stopped) -> bool:
         return False
     try:
         return stopped() is True
-    except Exception:
-        return False
+    except Exception as exc:
+        return log_and_return(exc, "local_agent_mesh_concurrency", "owner_stopped", False)
 
 
 def concurrency_config(env: Any = None) -> tuple[bool, int]:
