@@ -23,11 +23,16 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from collections.abc import Mapping, Sequence
 import json
+import logging
 from typing import Any
 
 from app.pilot.call_ledger import CallLedgerError, CallRecord, _clean_ref, utc_now_iso
 from padiem_ai_core.pc_work_metrics import validate_pc_work_metrics
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CALL_TABLE = "b14_model_call"
 ATTEMPT_TABLE = "b14_model_call_attempt"
@@ -171,11 +176,13 @@ class CallLedgerStore:
             return "written"
         except CallLedgerError:
             return "rejected_contract"
-        except Exception:
+        except Exception as exc:
             # A storage fault is recorded as a status, not raised: a model
             # answer already produced for a customer is not undone by the
             # dashboard being unavailable. No exception text is retained,
             # because driver errors can quote bound values.
+            log_swallowed_failure(
+                _LOG, event="call_ledger_store", stage="record", exc=exc)
             return "storage_unavailable"
 
     async def list_calls(
@@ -414,7 +421,9 @@ async def record_call(call: CallRecord, env: Any = None) -> str:
         return "not_configured"
     try:
         return await CallLedgerStore(binding).record(call)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="call_ledger_store", stage="record_call", exc=exc)
         return "storage_unavailable"
 
 

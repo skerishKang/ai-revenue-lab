@@ -14,6 +14,7 @@ shape reason — never its content, length, prefix or hash.
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 import tempfile
@@ -21,6 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from app.local_runtime import is_binding_name, secret_dir
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_VALUE_BYTES = 4096
 
@@ -34,6 +39,9 @@ VALUE_EMPTY = "value_empty"
 VALUE_PLACEHOLDER = "value_placeholder"
 VALUE_TOO_LONG = "value_too_long"
 CLOUDFLARE_RESERVED = "name_declared_as_cloudflare_binding"
+#: #10034: the reserved-name set could not be read, so the check cannot run.
+#: A name is refused rather than accepted on an unread file.
+CLOUDFLARE_UNREADABLE = "cloudflare_bindings_unreadable"
 DIR_NOT_PRIVATE = "secret_dir_not_private"
 DIR_NOT_WRITABLE = "secret_dir_not_writable"
 NOT_PRESENT = "secret_not_present"
@@ -47,9 +55,11 @@ def _declared_names() -> dict[str, list[str]]:
     declared: dict[str, list[str]] = {}
     try:
         providers = read_registry()["providers"]
-    except Exception:
+    except Exception as exc:
         # An unreadable registry is reported by the registry's own startup
         # guard; here it simply means nothing can be claimed as declared.
+        log_swallowed_failure(
+            _LOG, event="com2_secret_store", stage="declared_names", exc=exc)
         return {}
     for provider_id, entry in providers.items():
         if entry.get("credential_source") != "platform_secret":
@@ -65,17 +75,23 @@ def _model_rows() -> list[dict[str, Any]]:
 
     try:
         return list(read_registry()["models"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="com2_secret_store", stage="model_rows", exc=exc)
         return []
 
 
-def _cloudflare_declared_names() -> frozenset[str]:
+def _cloudflare_declared_names() -> frozenset[str] | None:
     """Names the Worker deployment already binds in wrangler.toml.
 
     Reusing one of these for a different Provider would give one name two values
     on two hosts, so a fresh Provider must take a fresh name. The file is not
     authority on a host that never deploys to Cloudflare, so an absent file
     simply reserves nothing.
+
+    #10034: a file that is present but cannot be read is not "nothing reserved".
+    ``None`` says the reserved set is unknown, and ``validate_name`` refuses the
+    name rather than letting the check drop out.
     """
     path = Path(__file__).resolve().parents[2] / "wrangler.toml"
     if not path.is_file():
@@ -85,8 +101,10 @@ def _cloudflare_declared_names() -> frozenset[str]:
     try:
         with path.open("rb") as handle:
             declared = tomllib.load(handle)
-    except Exception:
-        return frozenset()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="com2_secret_store", stage="cloudflare_declared_names", exc=exc)
+        return None
     return frozenset(
         entry.get("binding", "")
         for entry in declared.get("secrets_store_secrets", [])
@@ -98,8 +116,12 @@ def validate_name(name: str, *, for_new_provider: bool = False) -> str:
     """Return a value-free reason this name may not be written here."""
     if not is_binding_name(name):
         return NAME_INVALID
-    if for_new_provider and name in _cloudflare_declared_names():
-        return CLOUDFLARE_RESERVED
+    if for_new_provider:
+        reserved = _cloudflare_declared_names()
+        if reserved is None:
+            return CLOUDFLARE_UNREADABLE
+        if name in reserved:
+            return CLOUDFLARE_RESERVED
     return OK
 
 

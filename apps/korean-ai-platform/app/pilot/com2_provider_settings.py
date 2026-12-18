@@ -15,9 +15,14 @@ credential or move a model to another vendor.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.pilot import com2_secret_store as secrets
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 OK = ""
 PROVIDER_EXISTS = "provider_already_registered"
@@ -136,7 +141,9 @@ def prepare(
     }, "models": [*data["models"], *appended]}
     try:
         validate_registry(candidate)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="com2_provider_settings", stage="prepare", exc=exc)
         return None, REGISTRY_INVALID
     return candidate, OK
 
