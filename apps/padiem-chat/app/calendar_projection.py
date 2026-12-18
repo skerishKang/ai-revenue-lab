@@ -21,9 +21,14 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timezone
 import inspect
+import logging
 import re
 from typing import Any
 import zoneinfo
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 from .calendar_contracts import (
     AppointmentType,
@@ -320,7 +325,9 @@ async def _safe_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
         if inspect.isawaitable(res):
             return await res
         return res
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_projection", stage="safe_call", exc=exc)
         return None
 
 
