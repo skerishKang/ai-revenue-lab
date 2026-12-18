@@ -16,7 +16,7 @@ trial = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(trial)
 SHA = "a" * 40
 ZONE = "b" * 32
-PRIVATE = "synthetic-private-text-must-not-escape"
+PRIVATE = "not-a-password"
 
 
 @pytest.fixture(autouse=True)
@@ -310,7 +310,7 @@ def test_existing_output_refuses_before_execution(monkeypatch, tmp_path):
 
 def test_put_captures_http_status_and_complete_error_envelope(monkeypatch):
     account = "c" * 32
-    token = "synthetic-private-token"
+    token = "not-a-password"
     instance = trial.Trial(arguments(execute=True), {
         "CHAT_CUTOVER_TRIAL_ZONE_ID": ZONE,
         "CLOUDFLARE_ACCOUNT_ID": account, "CLOUDFLARE_API_TOKEN": token,
@@ -340,7 +340,7 @@ def test_delete_empty_response_is_recorded_and_accepted(monkeypatch):
 
 
 def test_put_response_scrubs_credential_echo(monkeypatch):
-    token = "synthetic-sensitive-token"
+    token = "not-a-password"
     instance = trial.Trial(arguments(execute=True), {
         "CHAT_CUTOVER_TRIAL_ZONE_ID": ZONE,
         "CLOUDFLARE_ACCOUNT_ID": "c" * 32, "CLOUDFLARE_API_TOKEN": token,

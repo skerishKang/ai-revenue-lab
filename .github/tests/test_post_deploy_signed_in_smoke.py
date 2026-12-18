@@ -251,7 +251,7 @@ def _wire_common_login(monkeypatch, *, cookie="s" * 64):
     monkeypatch.setattr(smoke, "_call", recorded_call)
     monkeypatch.setattr(smoke, "build_opener", captured_build_opener)
     monkeypatch.setenv(smoke.QA_USERNAME_ENV, "qa@example.test")
-    monkeypatch.setenv(smoke.QA_PASSWORD_ENV, "not-a-real-password")
+    monkeypatch.setenv(smoke.QA_PASSWORD_ENV, "not-a-password")
     return smoke, calls, seen
 
 
@@ -267,7 +267,7 @@ def test_the_login_step_signs_in_through_the_common_login_helper(monkeypatch, ca
     # The helper got exactly the gate's QA identity and the production origin.
     assert seen["origin"] == smoke.ORIGIN
     assert seen["username"] == "qa@example.test"
-    assert seen["password"] == "not-a-real-password"
+    assert seen["password"] == "not-a-password"
     # The session cookie rides the gate's own opener, never a printed value.
     headers = dict(seen["opener"].addheaders)
     assert headers.get("Cookie") == f"{smoke.SESSION_COOKIE}={'s' * 64}"

@@ -37,9 +37,9 @@ class BindingCheck(unittest.TestCase):
 
     def test_mismatch_reports_only_names_and_kinds_never_values(self):
         settings = {'success': True, 'result': {'bindings': [
-            {'name': 'AUTH_STATE', 'type': 'durable_object_namespace', 'class_name': 'AuthStateObject', 'namespace_id': 'synthetic-namespace-id'},
-            {'name': 'NEW_ON_LIVE', 'type': 'secret_text', 'text': 'synthetic-secret-value'},
-            {'name': 'CHANGED_TYPE', 'type': 'plain_text', 'text': 'synthetic-live-var-value'},
+            {'name': 'AUTH_STATE', 'type': 'durable_object_namespace', 'class_name': 'AuthStateObject', 'namespace_id': "not-a-password"},
+            {'name': 'NEW_ON_LIVE', 'type': 'secret_text', 'text': "not-a-password"},
+            {'name': 'CHANGED_TYPE', 'type': 'plain_text', 'text': "not-a-password"},
         ]}}
         baseline = {'status': 'approved', 'bindings': [
             {'name': 'AUTH_STATE', 'type': 'durable_object_namespace'},
@@ -59,7 +59,7 @@ class BindingCheck(unittest.TestCase):
         # 일치하는 바인딩은 출력하지 않는다.
         self.assertNotIn('AUTH_STATE', out)
         # 값·목적지·식별자는 가짜 값을 넣어도 출력에 없다.
-        for secret in ('synthetic-secret-value', 'synthetic-live-var-value', 'synthetic-namespace-id', 'AuthStateObject'):
+        for secret in ("not-a-password", "not-a-password", "not-a-password", 'AuthStateObject'):
             self.assertNotIn(secret, out)
         self.assertNotIn('binding metadata matches approved baseline', out)
 

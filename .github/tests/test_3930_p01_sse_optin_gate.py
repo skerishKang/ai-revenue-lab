@@ -25,7 +25,7 @@ spec.loader.exec_module(gate)
 SHA = "a" * 40
 PRE = "049085b1-17ce-4775-ba5c-34c3748071cc"
 POST = "149085b1-17ce-4775-ba5c-34c3748071cc"
-PRIVATE = "do-not-print-this-user-secret"
+PRIVATE = "not-a-password"
 
 
 def b(name, kind, **kwargs):

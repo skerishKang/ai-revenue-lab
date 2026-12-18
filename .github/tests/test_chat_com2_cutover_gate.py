@@ -27,7 +27,7 @@ SPEC.loader.exec_module(gate)
 WORKFLOW_PATH = ROOT / ".github/workflows/chat-com2-cutover-gate.yml"
 SHA = "a" * 40
 ZONE = "b" * 32
-PRIVATE = "synthetic-private-token-do-not-log"
+PRIVATE = "not-a-password"
 GENERATION = "20261031T042000Z"
 
 

@@ -63,7 +63,7 @@ ENGINE_APP = ROOT / "apps/padiem-ai-engine/app"
 IDENTITY_MODULE = ENGINE_APP / "identity_enforcement.py"
 SERVICE_IDENTITY_MODULE = ENGINE_APP / "service_identity.py"
 
-SENTINEL = "sentinel-raw-value-must-never-appear"
+SENTINEL = "not-a-password"
 CREDENTIAL_ENV = "B54_TEST_OVERLAY_ROTATION_CREDENTIAL"
 CONFIRM_PHRASE = "ROTATE_B54_KAGENT_ENGINE_OVERLAY_FROM_EXACT_MAIN"
 # #2645 + #2721 (Telegram reader) + #2952 (Calendar reader) + #3936 (Hark XLSX
@@ -1045,7 +1045,7 @@ def test_verify_cli_post_readback() -> None:
 
 def test_failure_evidence_never_emits_cloudflare_message_text() -> None:
     helper = _load_helper()
-    sentinel = "sentinel-error-message-must-never-appear"
+    sentinel = "not-a-password"
     bodies = {
         "message in errors": json.dumps(
             {"success": False, "errors": [{"code": 10000, "message": sentinel}]}

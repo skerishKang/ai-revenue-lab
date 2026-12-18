@@ -57,7 +57,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/b54-engine-caller-registry-v1-provision-gate.yml"
 HELPER = ROOT / ".github/scripts/b54_engine_caller_registry_v1_provision.py"
 
-SENTINEL = "sentinel-raw-value-must-never-appear"
+SENTINEL = "not-a-password"
 CREDENTIAL_ENV = "B54_TEST_ENGINE_CALLER_CREDENTIAL"
 BASELINE_ENV = "B54_TEST_ENGINE_CALLER_REGISTRY_BASELINE"
 CURRENTNESS_ENV = "B54_TEST_ENGINE_CALLER_REGISTRY_CURRENTNESS"
@@ -946,7 +946,7 @@ def test_plan_greenfield_fails_closed_because_claw_provision_retired() -> None:
 
 def test_failure_evidence_never_emits_cloudflare_message_text() -> None:
     helper = _load_helper()
-    sentinel = "sentinel-error-message-must-never-appear"
+    sentinel = "not-a-password"
     bodies = {
         "message in errors": json.dumps(
             {"success": False, "errors": [{"code": 10000, "message": sentinel}]}

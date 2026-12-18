@@ -29,7 +29,7 @@ import chat_rehearsal_evidence as evidence
 SHA = "a" * 40
 GENERATION = "20261031T042000Z"
 NOW = 1_800_000_000
-PRIVATE_TEXT = "synthetic-private-path-and-auth-must-not-appear"
+PRIVATE_TEXT = "not-a-password"
 TEST1_SEED = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
 TEST2_PUBLIC = bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
 

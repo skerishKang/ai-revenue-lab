@@ -44,7 +44,7 @@ def test_no_new_migration_passes_without_reading_other_pull_requests() -> None:
 
     status, lines = migration_guard.evaluate(
         repo="owner/repository",
-        token="synthetic-read-token",
+        token="not-a-password",
         api="https://api.example.invalid",
         current_pr_number=10,
         fetch=fetch,
