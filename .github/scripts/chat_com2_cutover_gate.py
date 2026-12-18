@@ -171,7 +171,10 @@ class Gate:
     def front_config(self, *, deployed=False):
         with (ROOT / "apps/padiem-chat-front/wrangler.toml").open("rb") as handle:
             config = tomllib.load(handle)
-        require(config.get("name") == FRONT and "routes" not in config and "route" not in config and
+        # Since the 2026-11-08 cutover the front owns chat.padiem.net, so its
+        # wrangler pins exactly that custom-domain route (#7237/#7240).
+        require(config.get("name") == FRONT and "route" not in config and
+                config.get("routes") == [{"pattern": HOST, "custom_domain": True}] and
                 config.get("workers_dev") is False and config.get("preview_urls") is False,
                 "front_route_config_drift")
         require(config["vars"].get("FRONT_ORIGIN") == ORIGIN, "front_origin_drift")

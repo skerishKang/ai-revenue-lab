@@ -87,8 +87,8 @@ def test_the_incident_shape_fails_and_names_the_session_read_that_broke() -> Non
     unshape[2] = ("conversations", 200, {"detail": "not found"})
     assert decide_path(unshape) == ("FAIL", "conversations:conversations_list_unreadable")
     limited = list(SIGNED_IN_WALK)
-    limited[3] = ("chat", 503, {"error": {"code": "rate_limited"}})
-    assert decide_path(limited)[0] == "PASS_PROVIDER_LIMIT"
+    limited[3] = ("chat", 503, {"error": {"code": "provider_rate_limited"}})
+    assert decide_path(limited) == ("PASS_PROVIDER_LIMIT", "provider_rate_limited")
 
 
 def test_the_proof_runs_after_the_rollback_and_is_never_conditional() -> None:
