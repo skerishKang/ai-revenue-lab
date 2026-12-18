@@ -1047,6 +1047,36 @@ async def password_register(request: Request) -> JSONResponse:
     )
 
 
+async def _flush_pending_revocations_before_login(request: Request, user_id: str) -> bool:
+    """Retry pending credential-change revocations before issuing a login session.
+
+    A pending shared-session revocation means an old shared session may still be
+    accepted; issuing a fresh Chat session is not allowed until that retry succeeds.
+    The external credential retry follows the same gate so no old credential is
+    left beside a fresh login session.
+    """
+    try:
+        from .shared_session_revoke import flush_pending
+
+        shared_ok = await flush_pending(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_shared_session_revoke_flush", exc=exc)
+        shared_ok = False
+    if not shared_ok:
+        return False
+    try:
+        from .external_token_revoke import flush_pending as flush_external_tokens
+
+        return await flush_external_tokens(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_external_token_revoke_flush", exc=exc)
+        return False
+
+
 async def password_login(request: Request) -> JSONResponse:
     moved = _email_login_moved(request)
     if moved is not None:
@@ -1135,18 +1165,13 @@ async def password_login(request: Request) -> JSONResponse:
 
     # #7078: a credential change whose shared-session revoke failed leaves a
     # durable marker; a successful email login is the next safe retry point.
-    try:
-        from .shared_session_revoke import flush_pending
-        await flush_pending(request, credential.user.id)
-    except Exception:
-        pass
-
-    # Same retry point for a failed external AI credential revocation.
-    try:
-        from .external_token_revoke import flush_pending as flush_external_tokens
-        await flush_external_tokens(request, credential.user.id)
-    except Exception:
-        pass
+    # Issue no login session while a pending revocation cannot be cleared.
+    if not await _flush_pending_revocations_before_login(request, credential.user.id):
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "이전 로그인 정보를 정리하지 못했습니다. 다시 시도해 주세요.",
+        )
 
     settings: Settings = request.app.state.settings
     authenticated_epoch = int(now.timestamp())
