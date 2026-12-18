@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import time
 
@@ -21,6 +22,9 @@ from .binary_documents import guidance_for_reason_code
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .documents import DocumentAttachment, _safe_name, _validate_text
 from .config import _normalize_base_url
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 FILE_ID = re.compile(r"file_[a-f0-9]{32}\Z")
 KINDS = {
@@ -240,7 +244,9 @@ async def owner(request):
         return None
     try:
         return uid if await store.get_user(uid) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="file_lane", stage="owner", exc=exc)
         return None
 
 

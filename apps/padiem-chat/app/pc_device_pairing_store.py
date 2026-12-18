@@ -31,6 +31,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import re
 import secrets
 from typing import Any, Mapping, Protocol
@@ -38,6 +39,9 @@ from typing import Any, Mapping, Protocol
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
 from .history import _row_to_dict, _rows_from_result
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Ten minutes, as the CTO's contract states. A code that is never redeemed is
 #: simply unusable after this; no sweeper is required because expiry is read
@@ -776,9 +780,11 @@ class D1PcPairingStore:
                 "AND state='active' AND paused_at IS NULL",
                 owner, node,
             )
-        except Exception:
+        except Exception as exc:
             # Migration 103 is not applied (the queue schema stops at 102):
             # no column means "not managed", so SYSTEM stays refused.
+            log_swallowed_failure(
+                _LOG, event="pc_device_pairing_store", stage="is_managed_link", exc=exc)
             return False
         return isinstance(row, dict) and bool(row.get("managed_at"))
 

@@ -24,7 +24,12 @@ email.
 """
 from __future__ import annotations
 
+import logging
+
 from .platform_admin_authority import platform_authority_for
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def is_model_admin(request, user_id: str) -> bool:
@@ -68,7 +73,9 @@ async def _is_model_admin_fresh(request, user_id: str) -> bool:
         authority = platform_authority_for(request)
         if await authority.is_global_model_admin(user_id=user_id):
             return True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="platform_model_authority", stage="is_model_admin_fresh", exc=exc)
         return False
     store = getattr(request.app.state, "b66_member_admin_store", None)
     verify = getattr(store, "is_google_admin", None) if store is not None else None

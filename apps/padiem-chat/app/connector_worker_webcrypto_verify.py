@@ -11,7 +11,12 @@ All exceptions are sanitized, and 'truthy' JS/Python strings cannot authorize.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 WORKER_ED25519_PRODUCTION_ENABLED = False
 WORKER_ED25519_OWNER_GATEWAY_MOUNTED = False
@@ -77,7 +82,10 @@ class CloudflareWorkerEd25519Verifier:
                 _bytes_as_uint8(transcript, uint8_factory),
             )
             return result is True
-        except Exception:
+        except Exception as exc:
             # Incorrect algorithms, unsupported Worker API, FFI type mismatch
             # and signature failures are NOT authentication. Never log a frame.
+            log_swallowed_failure(
+                _LOG, event="connector_worker_webcrypto_verify",
+                stage="verify_ed25519", exc=exc)
             return False

@@ -16,7 +16,12 @@ if one is added later, it joins this one check.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Awaitable, Callable
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ExemptCheck = Callable[[str], Awaitable[bool]]
 
@@ -56,7 +61,9 @@ async def _is_approved_paid_member(member_store: Any, user_id: str) -> bool:
         return False
     try:
         access = await read(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="usage_exemption", stage="is_approved_paid_member", exc=exc)
         return False
     # Same approved-grade rule as the member grade resolver: only an
     # approved membership counts, so a pending tier is judged as Free.

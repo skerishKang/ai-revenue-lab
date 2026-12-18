@@ -8,6 +8,7 @@ import time
 from .history import HistoryConflict
 from .journal_host import ensure_journal_visible
 from .shared_login_timing import record_login_timing
+from .swallowed_failure_log import log_swallowed_failure
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,10 @@ async def _recovery_replaces_missing_legacy(request, store, user_id, account_id,
         # Lazy import avoids the password RPC -> auth routes import cycle.
         from .password_recovery import is_recovered_password_user
         return await is_recovered_password_user(db, user_id, account_id=account_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logger, event="shared_profile_provision",
+            stage="recovery_replaces_missing_legacy", exc=exc)
         return False
 
 
