@@ -389,31 +389,41 @@ async def _count_originals(bucket: Any, conversation_id: str) -> int:
     return counted
 
 
-async def _drop_originals(bucket: Any, conversation_id: str) -> int:
-    """Delete one conversation's stored originals; a failed delete is a leaked object."""
+async def _drop_originals(bucket: Any, conversation_id: str) -> tuple[int, int]:
+    """Delete one conversation's stored originals; return (dropped, failed).
+
+    A failed delete leaves the object in place for the next cleanup pass and is
+    counted separately instead of as a deletion.
+    """
     prefix = _original_prefix(conversation_id)
     dropped = 0
+    failed = 0
+    failed_keys: set[str] = set()
     try:
         for _ in range(_LIST_ROUNDS):
             removed = 0
             for key in await _original_keys(bucket, conversation_id):
+                if key in failed_keys:
+                    continue
                 try:
                     await _maybe(bucket.delete(key))
                     removed += 1
                 except Exception as exc:
+                    failed += 1
+                    failed_keys.add(key)
                     log_swallowed_failure(
                         _LOG, event="connector_retention", stage="drop_originals", exc=exc)
-                    pass
             dropped += removed
             if not removed:
                 break
         tidy = getattr(bucket, "remove_empty_prefix", None)
         if callable(tidy) and prefix is not None:
             await _maybe(tidy(prefix))
-    except Exception:
+    except Exception as exc:
         # The rows are already decided; storage trouble never fails the pass.
-        pass
-    return dropped
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="drop_originals", exc=exc)
+    return dropped, failed
 
 
 class _Writes:
@@ -526,7 +536,9 @@ async def _shed_conversations(
 
     async def drop_emptied() -> None:
         while emptied:
-            counts["originals"] += await _drop_originals(bucket, emptied.pop())
+            dropped, failed = await _drop_originals(bucket, emptied.pop())
+            counts["originals"] += dropped
+            counts["failed_originals"] += failed
 
     after = ("", "")
     try:
@@ -605,8 +617,12 @@ async def _shed_originals(
             if not await _made_by_connector(binding, conversation_id, user_id):
                 foreign.add(conversation_id)
                 continue
-            counts["originals"] += await (
-                _count_originals if dry_run else _drop_originals)(bucket, conversation_id)
+            if dry_run:
+                counts["originals"] += await _count_originals(bucket, conversation_id)
+            else:
+                dropped, failed = await _drop_originals(bucket, conversation_id)
+                counts["originals"] += dropped
+                counts["failed_originals"] += failed
         if len(page) < _PAGE_ROWS:
             return
 
@@ -666,6 +682,7 @@ async def _shed_call_records(
 def _empty_counts() -> dict[str, int]:
     return {
         "conversations": 0, "messages": 0, "runs": 0, "originals": 0, "call_records": 0,
+        "failed_originals": 0,
         "kept_unfinished": 0, "kept_not_connector": 0, "kept_receipts": 0,
         "owners_unknown": 0, "left": 0,
     }

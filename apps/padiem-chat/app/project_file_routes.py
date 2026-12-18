@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import inspect
+import logging
 from urllib.parse import unquote
 
 from starlette.requests import Request
@@ -39,6 +40,10 @@ from .project_files import (
     validate_file_id,
 )
 from .trash_cursor import TrashCursorError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
+
 
 def _project_original_object_key(user_id: str, project_id: str, file_id: str) -> str:
     # All identifiers originate from an authenticated session and validated IDs.
@@ -214,13 +219,17 @@ async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | N
     if callable(head):
         try:
             return await _r2_call(bucket, "head", key) is not None
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
     list_objects = getattr(bucket, "list", None)
     if callable(list_objects):
         try:
             listing = await _r2_call(bucket, "list", {"prefix": key, "limit": 1})  # tier-limit-keep: 1 exact-key existence probe, not a member limit
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
         objects = listing.get("objects") if isinstance(listing, dict) else getattr(listing, "objects", [])
         for item in objects or []:
@@ -232,7 +241,9 @@ async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | N
     if callable(get_object):
         try:
             return await _r2_call(bucket, "get", key) is not None
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
     return None
 
