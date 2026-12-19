@@ -35,6 +35,7 @@
   let loadInFlight = false;
   let lastAuthenticated = false;
   let outputsGeneration = 0;
+  const MAX_OUTPUT_TITLE_CHARS = 100; // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
 
   function setStatus(text, state = "normal") {
     outputStatus.textContent = text || "";
@@ -43,7 +44,7 @@
 
   function titleFromText(text) {
     const firstLine = String(humanizeA2uiText(text) || "").split(/\r?\n/, 1)[0].replace(/\s+/g, " ").trim();
-    return (firstLine || "저장한 답변").slice(0, 100); // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
+    return (firstLine || "저장한 답변").slice(0, MAX_OUTPUT_TITLE_CHARS);
   }
 
   function safeFilename(title) {
@@ -654,7 +655,7 @@
     if (!activeOutput || !outputsReady) return;
     const generation = outputsGeneration;
     const title = outputTitleInput.value.replace(/\s+/g, " ").trim();
-    if (!title || title.length > 100) {
+    if (!title || title.length > MAX_OUTPUT_TITLE_CHARS) {
       setStatus("제목은 1자 이상 100자 이하로 입력해 주세요.", "error");
       return;
     }
