@@ -134,6 +134,50 @@
   cursor: not-allowed;
 }
 
+.a2ui-table-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.a2ui-table-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--a2ui-edge);
+  border-radius: var(--a2ui-radius);
+  background: var(--a2ui-surface-bg);
+  font-size: 0.78rem;
+}
+
+.a2ui-table-download {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--a2ui-control-edge);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.a2ui-table-download:hover:not(:disabled) { border-color: currentColor; }
+
+.a2ui-table-download:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.a2ui-table-download:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 @media (max-width: 640px) {
   .a2ui-card { padding: 12px; }
   .a2ui-text--caption { flex-basis: 100%; }

@@ -69,9 +69,11 @@ DRAW = """([messages, strict]) => {
   const host = document.getElementById("host");
   host.replaceChildren();
   window.__copied = [];
+  window.__downloaded = [];
   const result = PadiemA2ui.render(host, messages, {
     strict,
     copyText: (text) => { window.__copied.push(text); return true; },
+    downloadCsv: (rows, index) => { window.__downloaded.push({ rows, index }); },
   });
   return {
     ok: result.ok,
@@ -79,6 +81,7 @@ DRAW = """([messages, strict]) => {
     errors: result.errors.map((item) => item.code),
     text: host.textContent,
     tableText: (host.querySelector(".a2ui-table") || {}).textContent || "",
+    buttons: Array.from(host.querySelectorAll("button")).map((node) => node.textContent),
     links: host.querySelectorAll("a").length,
     scripts: host.querySelectorAll("script").length,
   };
@@ -149,7 +152,9 @@ def test_table_draws_header_and_rows(browser, base):
         assert value in result["tableText"]
     assert page.locator("#host th").count() == 3
     assert page.locator("#host tbody tr").count() == 3
-    assert page.locator("#host button").inner_text() == "복사"
+    assert result["buttons"] == ["CSV 다운로드", "복사"]
+    assert page.locator("#host .a2ui-table-download").inner_text() == "CSV 다운로드"
+    assert page.locator("#host .a2ui-button").inner_text() == "복사"
     assert page.errors == []
 
 
@@ -157,12 +162,32 @@ def test_table_draws_header_and_rows(browser, base):
 def test_table_copy_button_copies_the_table_text(browser, base):
     page = _open(browser, base)
     _draw(page, sample_table())
-    page.locator("#host button").click()
+    page.locator("#host .a2ui-button").click()
     page.wait_for_function("window.__copied.length === 1")
     copied = page.evaluate("window.__copied[0]")
     assert "항목 | 1월 | 2월" in copied
     assert "음악 스트리밍 | 10,900 | 10,900" in copied
     assert "최종합계 | 74,400 | 74,400" in copied
+    assert page.locator("#host .a2ui-button").inner_text() == "복사됨"
+    page.wait_for_function("document.querySelector('#host .a2ui-button').textContent === '복사'")
+
+
+@requires_browser
+def test_table_csv_button_hands_the_same_rows_to_the_downloader(browser, base):
+    page = _open(browser, base)
+    result = _draw(page, sample_table())
+    assert result["ok"] is True and result["errors"] == []
+    page.locator("#host .a2ui-table-download").click()
+    downloaded = page.evaluate("window.__downloaded")
+    assert downloaded == [{
+        "rows": [
+            ["항목", "1월", "2월"],
+            ["음악 스트리밍", "10,900", "10,900"],
+            ["동영상 구독", "13,900", "13,900"],
+            ["최종합계", "74,400", "74,400"],
+        ],
+        "index": 0,
+    }]
 
 
 @requires_browser

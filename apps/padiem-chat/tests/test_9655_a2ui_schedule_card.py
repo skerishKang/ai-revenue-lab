@@ -146,7 +146,8 @@ def test_schedule_draws_check_date_time_and_title(browser, base):
         assert value in result["scheduleText"]
     assert page.locator("#host th").count() == 4
     assert page.locator("#host tbody tr").count() == 2
-    assert page.locator("#host button").inner_text() == "복사"
+    assert page.locator("#host .a2ui-table-download").inner_text() == "CSV 다운로드"
+    assert page.locator("#host .a2ui-button").inner_text() == "복사"
     assert page.errors == []
 
 
@@ -161,7 +162,7 @@ def test_schedule_without_time_keeps_an_empty_time_cell(browser, base):
 def test_schedule_copy_button_copies_the_schedule_text(browser, base):
     page = _open(browser, base)
     _draw(page, schedule_surface())
-    page.locator("#host button").click()
+    page.locator("#host .a2ui-button").click()
     page.wait_for_function("window.__copied.length === 1")
     copied = page.evaluate("window.__copied[0]")
     assert "완료 | 날짜 | 시간 | 제목" in copied
