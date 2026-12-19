@@ -41,6 +41,11 @@ Cloudflare에서 100% 트래픽을 처리하는 버전을 조회하고 그 버�
 - **음성 STT**는 `apps/padiem-voice-stt`의 빌드 스크립트가 복사하는 세 모듈과 빌드 설정·잠금 파일이다. 제어면 grant는 엔트리포인트, 로컬 RPC·재생 방지 모듈, `padiem_control_plane` 패키지와 배포 설정을 별도로 비교한다. 어느 쪽이든 바뀌면 공식 활성화 워크플로가 두 Worker를 함께 갱신하고 바인딩과 비공개 라우팅을 검증한다. [음성 STT 워크플로](../../.github/workflows/padiem-voice-mode1-production-release.yml)
 - **Chat 엣지**는 `apps/padiem-chat`의 `worker.py`, `app/`, Wrangler·빌드 설정, 두 정적 자산 트리와 `pylock.toml`의 네 로컬 패키지 소스다. 화면 배포와 같은 Chat 정적 파일도 엣지 Worker의 자산 묶음에 포함된다. B62 게이트가 10%에서 비로그인·로그인 점검을 거쳐 100%로 승격하고 바인딩과 운영 상태를 확인한다. [B62 배포 게이트](../../.github/workflows/b62-production-code-deploy-gate.yml)
 
+### 설정만 바꾸는 공식 길과 표시 없는 활성 버전
+
+- 스위치(평문 변수)만 바꿀 때는 `release_workers.py --config-only --set-var NAME=VALUE ...` 를 쓴다. 지금 서빙 중인 코드 커밋(`--target-sha`)을 그대로 두고 같은 B62 배포 워크플로를 `set_var` 와 함께 요청하므로, 새 버전에 `git-<sha>` 태그와 정해진 메시지가 붙어 다음 배포의 커밋 확인을 통과한다. 변수 이름만 기록에 남고 값은 출력하지 않는다. 코드 커밋이 바뀌는 경우에는 이 길을 쓰지 않는다.
+- 표시(`git-<sha>` 태그·정해진 메시지)가 없는 활성 Chat 엣지 버전은 지금처럼 멈춘다. 운영자가 활성 버전의 커밋을 알고 있으면 `--active-sha <전체 40자리 SHA>` 로만 넘길 수 있고, 그 SHA 의 앞 8자리가 현재 서빙 중인 화면 자산의 `?v=<sha8>` 스탬프와 같을 때만 통과한다. 통과하면 `WORKER_ACTIVE_SHA_OVERRIDE=` 줄이 기록에 남고 계획에 `via=operator-supplied` 로 표시된다.
+
 실제 배포 요청은 `main`과 고정된 전체 SHA, 각 워크플로의 확인 문구를 사용한다. 실행 ID, 운영 작업 결과, 활성 버전의 SHA를 기록한다. Worker 갱신 후에는 QA 로그인으로 인증 상태와 짧은 합성 음성의 전사를 확인한다. 같은 SHA로 재실행하면 Worker 변경이 이미 반영된 경우에도 이 점검을 다시 수행한다.
 
 실패하면 다음 배포 단계로 넘어가지 않는다. 기록된 실행과 `WORKER_PREVIOUS_VERSION`으로 현재 버전을 대조한다. B62의 단계 배포 실패 시 실행 로그에서 자동 복원을 확인한다. 승격 후 별도 복원이 필요하면 기존 B62 게이트의 `rollback_production_code`로 기록된 버전을 복원한다. 음성 활성화 워크플로에는 복원 모드가 없으므로, 승인된 Cloudflare 버전 복원 절차에서 실제로 갱신된 STT·grant의 기록된 이전 버전을 사용한다. 같은 SHA의 재실행에서 문제가 난 경우 최초 갱신을 기록한 로그에서 이전 버전을 찾는다.
