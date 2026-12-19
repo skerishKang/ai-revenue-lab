@@ -52,6 +52,7 @@ def test_entry_browser_mode_answers_one_json_on_stdout():
 def test_freeze_spec_bundles_the_browser_child_for_the_user_build():
     spec = SPEC.read_text(encoding="utf-8")
     assert '"kagent.pc_browser_child"' in spec
+    assert '"claw_connect.user_helper_provisioning"' in spec
     # The agent/core import roots are on the path before the SYSTEM-only
     # conditional, so the one-file user build can freeze the child too.
     head = spec.split("if SYSTEM_BUILD:")[0]

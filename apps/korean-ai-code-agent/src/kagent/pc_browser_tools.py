@@ -126,6 +126,15 @@ def _inside_system_root(path: Path) -> bool:
         return False
 
 
+def _local_app_data_root() -> Path:
+    root = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    return Path(root)
+
+
+def _uses_service_browser_root() -> bool:
+    return _inside_system_root(_local_app_data_root())
+
+
 def _browser_data_root() -> Path:
     """Per-account browser data outside the Windows directory.
 
@@ -133,11 +142,108 @@ def _browser_data_root() -> Path:
     under the Windows directory. The pinned browser server refuses an
     ``--output-dir`` inside that directory, so such an account uses ProgramData.
     """
-    root = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    base = Path(root)
+    base = _local_app_data_root()
     if _inside_system_root(base):
         base = Path(os.environ.get("ProgramData") or r"C:\ProgramData")
     return base / "PadiemClaw"
+
+
+_PRIVATE_BROWSER_SDDL = "O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+
+def _private_service_folder(security: Any, path: Path, *, descriptor_facts: Any,
+                            trusted_owners: frozenset[str]) -> bool:
+    try:
+        if security.is_link(str(path)) or security.owner_sid(str(path)) not in trusted_owners:
+            return False
+        _, protected, entries = descriptor_facts(security.describe(str(path)))
+        expected = descriptor_facts(security.canonical(_PRIVATE_BROWSER_SDDL))[2]
+        return protected and entries == expected
+    except (OSError, ValueError):
+        return False
+
+
+def _secure_service_folder(path: Path, *, security: Any = None, current_sid: str | None = None) -> None:
+    """Create or tighten the service browser folder to SYSTEM and Administrators only.
+
+    A loose existing folder is tightened only when its owner is already SYSTEM or
+    Administrators; a link, another owner, or an unverified result is refused with
+    ``browser_unavailable`` rather than used with loose access.
+    """
+    if security is None and os.name != "nt":
+        raise PcBrowserError(
+            "browser_unavailable",
+            "이 계정에서는 브라우저 작업 폴더를 SYSTEM·Administrators 전용으로 잠글 수 없습니다.",
+        )
+    try:
+        from claw_connect.user_helper_provisioning import (
+            ADMINISTRATORS_SID, SYSTEM_SID, WindowsSecurity, descriptor_facts,
+        )
+    except ImportError as exc:
+        raise PcBrowserError(
+            "browser_unavailable",
+            "이 PC에는 브라우저 작업 폴더를 잠그는 구성요소가 없어 브라우저 기능을 쓸 수 없습니다.",
+        ) from exc
+    trusted = frozenset({SYSTEM_SID, ADMINISTRATORS_SID})
+    if security is None:
+        security = WindowsSecurity()
+    try:
+        running = current_sid if current_sid is not None else security.current_user_sid()
+    except OSError as exc:
+        raise PcBrowserError(
+            "browser_unavailable",
+            "브라우저 작업 계정을 확인하지 못해 브라우저 기능을 쓸 수 없습니다.",
+        ) from exc
+    if running != SYSTEM_SID:
+        raise PcBrowserError(
+            "browser_unavailable",
+            "이 계정에서는 브라우저 작업 폴더를 SYSTEM·Administrators 전용으로 잠글 수 없어 브라우저 기능을 쓸 수 없습니다.",
+        )
+    try:
+        if os.path.lexists(path):
+            if security.is_link(str(path)):
+                raise PcBrowserError("browser_unavailable", "브라우저 작업 폴더가 링크라 사용할 수 없습니다.")
+            if not path.is_dir():
+                raise PcBrowserError(
+                    "browser_unavailable",
+                    "브라우저 작업 폴더 자리에 폴더가 아닌 항목이 있어 사용할 수 없습니다.",
+                )
+            if _private_service_folder(security, path, descriptor_facts=descriptor_facts,
+                                       trusted_owners=trusted):
+                return
+            if security.owner_sid(str(path)) not in trusted:
+                raise PcBrowserError(
+                    "browser_unavailable",
+                    "다른 계정이 만든 브라우저 작업 폴더는 잠글 수 없어 사용할 수 없습니다.",
+                )
+            security.set_access(str(path), _PRIVATE_BROWSER_SDDL)
+        else:
+            try:
+                security.create_folder(str(path), _PRIVATE_BROWSER_SDDL)
+            except FileExistsError:
+                pass
+        if not _private_service_folder(security, path, descriptor_facts=descriptor_facts,
+                                       trusted_owners=trusted):
+            raise PcBrowserError(
+                "browser_unavailable",
+                "브라우저 작업 폴더를 SYSTEM·Administrators 전용으로 확인하지 못해 사용할 수 없습니다.",
+            )
+    except PcBrowserError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise PcBrowserError(
+            "browser_unavailable",
+            "브라우저 작업 폴더를 SYSTEM·Administrators 전용으로 잠그지 못해 사용할 수 없습니다.",
+        ) from exc
+
+
+def _prepare_browser_dirs() -> None:
+    if _uses_service_browser_root():
+        for directory in (_browser_data_root(), work_profile_dir(), output_dir()):
+            _secure_service_folder(directory)
+        return
+    work_profile_dir().mkdir(parents=True, exist_ok=True)
+    output_dir().mkdir(parents=True, exist_ok=True)
 
 
 def work_profile_dir() -> Path:
@@ -221,8 +327,7 @@ class PlaywrightMcpClient:
     def _ensure_started(self) -> None:
         if self._process is not None and self._process.poll() is None:
             return
-        work_profile_dir().mkdir(parents=True, exist_ok=True)
-        output_dir().mkdir(parents=True, exist_ok=True)
+        _prepare_browser_dirs()
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             self._process = subprocess.Popen(
@@ -384,6 +489,7 @@ def store_text(text: str) -> dict[str, str]:
     if len(encoded) <= MAX_INLINE_TEXT:
         return {"text": text, "truncated": "false"}
     handle = hashlib.sha256(encoded).hexdigest()
+    _prepare_browser_dirs()
     directory = output_dir() / "pages"
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / handle
@@ -398,6 +504,7 @@ def read_stored(handle: str, offset: int, length: int) -> dict[str, str]:
         raise PcBrowserError("browser_target_not_found", "Unknown stored page handle")
     if type(offset) is not int or type(length) is not int or offset < 0 or not 0 < length <= 65536:  # tier-limit-keep: 3 받는 쪽 한계(이어 읽기)
         raise PcBrowserError("browser_action_unsupported", "Stored page range is invalid")
+    _prepare_browser_dirs()
     path = output_dir() / "pages" / handle
     if not path.is_file():
         raise PcBrowserError("browser_target_not_found", "Stored page handle is gone")
@@ -525,6 +632,7 @@ class PcBrowserSession:
 
     def screenshot(self) -> dict[str, Any]:
         snapshot = self._snapshot()
+        _prepare_browser_dirs()
         directory = output_dir()
         directory.mkdir(parents=True, exist_ok=True)
         filename = os.path.join(str(directory), "page-" + uuid.uuid4().hex + ".png")
