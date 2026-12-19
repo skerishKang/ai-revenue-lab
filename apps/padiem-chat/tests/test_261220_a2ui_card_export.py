@@ -244,6 +244,41 @@ def test_table_card_has_csv_download_and_copy_feedback(browser, base):
 
 
 @requires_browser
+def test_table_csv_button_hands_the_same_rows_to_the_downloader(browser, base):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.set_default_timeout(WAIT_MS)
+    context.route("**/a2ui-blank.html", lambda route: route.fulfill(
+        status=200, content_type="text/html; charset=utf-8",
+        body='<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+             '<link rel="stylesheet" href="./a2ui-surface.css"></head>'
+             '<body><div id="host"></div><script src="./a2ui-renderer.js"></script></body></html>'))
+    page = context.new_page()
+    page.goto(f"{base}/a2ui-blank.html")
+    page.wait_for_function("window.PadiemA2ui !== undefined")
+    result = page.evaluate("""(messages) => {
+      const host = document.getElementById("host");
+      window.__downloaded = [];
+      const result = PadiemA2ui.render(host, messages, {
+        strict: true,
+        copyText: () => true,
+        downloadCsv: (rows, index) => { window.__downloaded.push({ rows, index }); },
+      });
+      return { ok: result.ok, errors: result.errors.map((item) => item.code),
+               buttons: Array.from(host.querySelectorAll("button")).map((node) => node.textContent) };
+    }""", table_card())
+    assert result == {"ok": True, "errors": [], "buttons": ["CSV 다운로드", "복사"]}
+    page.locator("#host .rich-table-download").click()
+    assert page.evaluate("window.__downloaded") == [{
+        "rows": [
+            ["항목", "1월", "2월"],
+            ["음악 스트리밍", "10,900", "10,900"],
+            ["최종합계", "74,400", "74,400"],
+        ],
+        "index": 0,
+    }]
+
+
+@requires_browser
 def test_answer_txt_download_humanizes_a2ui_card_and_filename(browser, base):
     page, _state = _open_chat(browser, base, fenced(table_card()))
     page.wait_for_selector(".answer-actions .answer-more")
