@@ -633,6 +633,8 @@ def _fresh_get(url, **headers):
         return None
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="multi-worker is a Linux-only launcher contract (app/local_server.py:60 refuses it elsewhere)")
 @pytest.mark.parametrize("door_named", [True, False])
 def test_two_real_workers_share_both_listeners_and_each_keeps_the_doors_rules(tmp_path, door_named):
     main_port, door = _free_port(), _free_port()
