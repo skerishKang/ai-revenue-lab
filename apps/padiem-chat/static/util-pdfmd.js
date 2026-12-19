@@ -993,15 +993,12 @@
       chatBridge.sync();
     }
 
-    async function deleteItem(item) {
-      try {
-        await api("/api/document-conversions/items/" + item.id, { method: "DELETE" });
-        await loadJob();
-        await loadHistory();
-      } catch (e) {
-        uploadStatus.textContent = "파일을 삭제하지 못했습니다. " + describeError(e);
-      }
-    }
+    const trash = window.PadiemPdfMdTrash && window.PadiemPdfMdTrash.create({
+      api, el, uploadStatus, describeError, copy, itemNames, formatWhen, modeLabel, loadJob, loadHistory,
+      getCurrentJobId: () => currentJobId,
+      clearCurrentJob: () => { currentItems = []; setJobId(null); renderItems(); },
+    });
+    function deleteItem(item) { return trash ? trash.deleteItem(item) : Promise.resolve(); }
 
     function deleteButton(item) {
       /* 실패 카드의 보조 단추(#8814): 이유 한 줄 + 보조 지우기. */
@@ -1284,6 +1281,7 @@
         }
       });
       li.appendChild(btn);
+      if (trash) { li.className = "pdfmd-history-row"; li.appendChild(trash.rowButton(job)); }
       return li;
     }
 

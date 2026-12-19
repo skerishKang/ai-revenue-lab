@@ -1,0 +1,8 @@
+/* #9911: PDF→MD past-record row layout with its own [지우기] button. */
+.pdfmd-history-list .pdfmd-history-row { display: flex; align-items: stretch; gap: 6px; }
+.pdfmd-history-list .pdfmd-history-row .pdfmd-history-item { flex: 1 1 auto; width: auto; min-width: 0; }
+.pdfmd-history-list .pdfmd-history-row .pdfmd-history-delete {
+  flex: 0 0 auto; width: auto; padding: 0 12px;
+  align-items: center; justify-content: center; text-align: center;
+  color: var(--danger); white-space: nowrap;
+}
