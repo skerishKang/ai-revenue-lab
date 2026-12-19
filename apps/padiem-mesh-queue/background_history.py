@@ -144,6 +144,26 @@ class QueueHistoryStore(D1HistoryStore):
                 # The durable terminal row lets the poll cleanup retry later.
                 logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
 
+    #: #9124 A2: set only while the queue holds the direct-migration handoff store.
+    direct_handoffs = None
+
+    async def store_oracle_mesh_command_result(self, **kwargs):
+        key = await super().store_oracle_mesh_command_result(**kwargs)
+        advance, raw, dispatch_id = self.direct_handoffs, kwargs.get("raw"), kwargs.get("dispatch_id")
+        if advance is not None and isinstance(dispatch_id, str) and isinstance(raw, (str, bytes)):
+            try:
+                row = await self.db.prepare(
+                    "SELECT node_ref FROM oracle_mesh_dispatch WHERE dispatch_id=?"
+                ).bind(dispatch_id).first()
+                await advance.direct_handoff_output(
+                    dispatch_id=dispatch_id, output=raw,
+                    node=row["node_ref"] if row is not None else None,
+                    now=datetime.now(timezone.utc))
+            except Exception as failed:
+                logging.getLogger(__name__).warning(
+                    "direct_handoff_output=refused kind=%s", type(failed).__name__)
+        return key
+
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
     ):
@@ -151,6 +171,13 @@ class QueueHistoryStore(D1HistoryStore):
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
         )
+        if finished and self.direct_handoffs is not None:
+            try:
+                await self.direct_handoffs.direct_handoff_finish(
+                    dispatch_id=dispatch_id, outcome=outcome, now=datetime.now(timezone.utc))
+            except Exception as failed:
+                logging.getLogger(__name__).warning(
+                    "direct_handoff_finish=refused kind=%s", type(failed).__name__)
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)

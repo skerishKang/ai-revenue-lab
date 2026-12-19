@@ -73,6 +73,7 @@ class Gate:
             connection=db, legacy_map_lane=False, channel_secret=self.channel,
             service_secret=service_proof, pc_device_keys=device_keys, pc_helper_door=queue_door,
             pc_helper_jobs=queue_jobs, direct_migration=direct_migration,
+            direct_door_origin="https://door.invalid",
             helper_report=True, cancel_poll=cancel_poll, public_base_url="https://chat.invalid",
             background_jobs_directory=str(tmp_path / "background-jobs"),
             output_directory=str(tmp_path / "outputs"),

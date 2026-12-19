@@ -432,6 +432,31 @@ def _ensure_helper_direct_tickets(connection) -> None:
     _settle(connection)
 
 
+def _ensure_helper_direct_handoffs(connection) -> None:
+    """#9124 A2: one two-round direct-migration attempt per link at a time."""
+    if "queue_helper_direct_handoffs" in _table_names(connection):
+        return
+    connection.execute("""
+        CREATE TABLE queue_helper_direct_handoffs (
+            handoff_id TEXT PRIMARY KEY NOT NULL,
+            link_id TEXT NOT NULL REFERENCES pc_device_links(link_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            device_tag_sha256 TEXT NOT NULL CHECK(length(device_tag_sha256)=64),
+            mesh_node_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            first_dispatch_id TEXT NOT NULL UNIQUE,
+            second_dispatch_id TEXT UNIQUE,
+            pc_public TEXT,
+            created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            failed_at TEXT
+        )
+    """)
+    connection.execute(
+        "CREATE UNIQUE INDEX queue_helper_direct_handoffs_in_progress "
+        "ON queue_helper_direct_handoffs(link_id) WHERE stage IN ('key','sealed')")
+    _settle(connection)
+
+
 def _ensure_helper_jobs(connection) -> None:
     # #9124 step five, queue-only: the jobs one PC helper may take. One row per job; the
     # claim itself (lease, attempt identity) stays in oracle_mesh_dispatch, so a job has a
@@ -549,6 +574,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
     _ensure_helper_report_inbox(connection)
     _ensure_helper_install_tickets(connection)
     _ensure_helper_direct_tickets(connection)
+    _ensure_helper_direct_handoffs(connection)
     _ensure_helper_jobs(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)
