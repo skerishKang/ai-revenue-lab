@@ -104,7 +104,10 @@ async def request_quote_write(request:Request)->Response:
             tenant_id=workspace,owner_id=owner,workspace_id=workspace,
             run_id=read["run_id"],source_document_id=read["document_id"],
             expected_source_sha256=read["source_sha256"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_find_workcopy",exc=exc)
         return _error(503,"write_workcopy_unavailable")
     if not isinstance(workcopy,dict) or workcopy.get("workcopy_created") is not True:
         return _error(404,"write_workcopy_not_found")

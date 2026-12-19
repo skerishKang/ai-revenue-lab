@@ -273,7 +273,10 @@ async def _register_credentials(request: Request, store, payload: dict) -> JSONR
     # resolves the canonical product link itself right after this response.
     try:
         credential = await store.find_password_credential(login_identifier)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="password_rpc",
+            stage="register_find_credential", exc=exc)
         credential = None
     if credential is not None and getattr(getattr(credential, "user", None), "id", None) != profile.id:
         credential = None

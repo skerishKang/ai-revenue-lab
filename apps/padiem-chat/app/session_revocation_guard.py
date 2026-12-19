@@ -544,7 +544,13 @@ class SessionRevocationGuardMiddleware:
             if callable(row_exists):
                 try:
                     known_user = await row_exists(claims.user_id)
-                except Exception:
+                except Exception as exc:
+                    # A store that cannot answer must not widen the row check
+                    # into an outage (above), so the session continues; the
+                    # failure is only recorded.
+                    log_swallowed_failure(
+                        _LOG, event="session_revocation_guard",
+                        stage="legacy_user_row_exists", exc=exc)
                     known_user = True
                 if known_user is False:
                     return SessionVerdict(

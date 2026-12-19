@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.responses import JSONResponse
 
@@ -18,6 +19,9 @@ from .history_project_cursor import ProjectCursorError
 from .member_grade_access import verified_pc_tool_limits
 from .saved_output_routes import MAX_OUTPUT_BODY_BYTES
 from .saved_outputs import MAX_OUTPUT_LIST
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def reply(value, status=200):
@@ -265,13 +269,18 @@ async def _permanent_delete(request, uid, workspace, store, limits):
         raise SkillError("skill_purge_in_progress", 409)
     try:
         purged = await purge(uid, sid, marked_at)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_skill_routes",
+            stage="permanent_delete_purge", exc=exc)
         purged = False
     if not purged:
         try:
             await unmark(uid, sid, marked_at)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_skill_routes",
+                stage="permanent_delete_unmark", exc=exc)
         raise SkillError("skill_store_unavailable", 503)
     return reply({"ok": True, "purged": True})
 
