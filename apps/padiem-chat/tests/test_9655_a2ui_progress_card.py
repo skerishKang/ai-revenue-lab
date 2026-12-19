@@ -41,7 +41,7 @@ BLANK_PAGE = (
     '<link rel="stylesheet" href="./a2ui-surface.css"></head>'
     '<body><div id="host"></div><script src="./a2ui-renderer.js"></script></body></html>'
 )
-DRAW = """([messages, strict, labels]) => {
+DRAW = """([messages, strict, labels, outcome]) => {
   const host = document.getElementById("host");
   host.replaceChildren();
   window.__actions = [];
@@ -49,6 +49,7 @@ DRAW = """([messages, strict, labels]) => {
     strict,
     copyText: () => true,
     labels,
+    progressOutcome: outcome,
     onAction: (payload) => window.__actions.push(payload),
   });
   return {
@@ -182,8 +183,8 @@ def _blank(browser, base):
     return page
 
 
-def _draw(page, messages, strict=True, labels=None):
-    return page.evaluate(DRAW, [messages, strict, labels])
+def _draw(page, messages, strict=True, labels=None, outcome=None):
+    return page.evaluate(DRAW, [messages, strict, labels, outcome])
 
 
 # ---- guide + strict validation -------------------------------------------------
@@ -234,9 +235,63 @@ def test_four_steps_render_with_state_word_and_shape(browser, base):
     ]
     # A state is told by its word and its shape, never by colour alone.
     assert [step["mark"] for step in result["steps"]] == ["✓", "◐", "○", "○"]
-    assert [step["word"] for step in result["steps"]] == ["끝", "진행 중", "대기", "대기"]
+    assert [step["word"] for step in result["steps"]] == ["완료", "진행 중", "대기", "대기"]
     assert result["buttons"] == 0
     assert "진행 상황입니다." in result["text"]
+    assert page.errors == []
+
+
+@requires_browser
+def test_completed_answer_settles_remaining_steps_to_done_without_changing_steps(browser, base):
+    page = _blank(browser, base)
+    messages = progress_surface()
+    before = json.dumps(messages, ensure_ascii=False, sort_keys=True)
+    result = _draw(page, messages, strict=True, outcome="completed")
+    assert result["ok"] is True and result["errors"] == []
+    assert [step["state"] for step in result["steps"]] == ["done", "done", "done", "done"]
+    assert [step["mark"] for step in result["steps"]] == ["✓", "✓", "✓", "✓"]
+    assert [step["word"] for step in result["steps"]] == ["완료", "완료", "완료", "완료"]
+    assert json.dumps(messages, ensure_ascii=False, sort_keys=True) == before
+    raw = _draw(page, messages, strict=True)
+    assert [step["state"] for step in raw["steps"]] == ["done", "active", "pending", "pending"]
+    assert [step["word"] for step in raw["steps"]] == ["완료", "진행 중", "대기", "대기"]
+    assert page.errors == []
+
+
+@requires_browser
+def test_stopped_answer_marks_remaining_steps_stopped_and_keeps_failed(browser, base):
+    page = _blank(browser, base)
+    steps = [
+        {"label": "자료 확인", "state": "done"},
+        {"label": "초안 작성", "state": "active"},
+        {"label": "검토", "state": "pending"},
+        {"label": "발송 준비", "state": "failed"},
+    ]
+    messages = progress_surface(steps)
+    result = _draw(page, messages, strict=True, outcome="stopped")
+    assert result["ok"] is True and result["errors"] == []
+    assert [step["state"] for step in result["steps"]] == ["done", "stopped", "stopped", "failed"]
+    assert [step["mark"] for step in result["steps"]] == ["✓", "■", "■", "✕"]
+    assert [step["word"] for step in result["steps"]] == ["완료", "멈춤", "멈춤", "실패"]
+    raw = _draw(page, messages, strict=True)
+    assert [step["state"] for step in raw["steps"]] == ["done", "active", "pending", "failed"]
+    assert page.errors == []
+
+
+@requires_browser
+def test_completed_answer_keeps_a_model_failed_step_failed(browser, base):
+    page = _blank(browser, base)
+    steps = [
+        {"label": "자료 확인", "state": "done"},
+        {"label": "초안 작성", "state": "active"},
+        {"label": "검토", "state": "pending"},
+        {"label": "발송 준비", "state": "failed"},
+    ]
+    result = _draw(page, progress_surface(steps), strict=True, outcome="completed")
+    assert result["ok"] is True and result["errors"] == []
+    assert [step["state"] for step in result["steps"]] == ["done", "done", "done", "failed"]
+    assert [step["mark"] for step in result["steps"]] == ["✓", "✓", "✓", "✕"]
+    assert [step["word"] for step in result["steps"]] == ["완료", "완료", "완료", "실패"]
     assert page.errors == []
 
 
@@ -400,6 +455,11 @@ def test_progress_card_is_drawn_view_only_and_sends_nothing(browser, base):
     card = page.locator(".assistant-content .rich-response .a2ui-surface")
     assert card.count() == 1
     assert card.locator("[data-a2ui-progress-step]").count() == 4
+    assert [card.locator("[data-a2ui-progress-step]").nth(i).get_attribute(
+        "data-a2ui-progress-step") for i in range(4)] == ["done", "done", "done", "done"]
+    assert [card.locator("[data-a2ui-progress-state]").nth(i).text_content() for i in range(4)] == [
+        "완료", "완료", "완료", "완료",
+    ]
     assert card.locator("button").count() == 0
     assert card.locator("input").count() == 0
     page.wait_for_timeout(300)
@@ -409,7 +469,49 @@ def test_progress_card_is_drawn_view_only_and_sends_nothing(browser, base):
 
 
 @requires_browser
-def test_reopened_conversation_shows_the_progress_card_unchanged(browser, base):
+@pytest.mark.parametrize("lifecycle", ["failed", "cancelled", "timed_out"])
+def test_error_or_aborted_answer_draws_remaining_steps_stopped(browser, base, lifecycle):
+    page, sent = _app(browser, base, answers=["알겠습니다."])
+    page.locator("#messageInput").fill("먼저 한 번 물어봅니다.")
+    page.locator("#sendButton").click()
+    page.wait_for_selector('.assistant-message[data-rich-response="true"]')
+    page.wait_for_function("() => !document.getElementById('messageInput').disabled")
+    sent_before = len(sent)
+    steps = [
+        {"label": "자료 확인", "state": "done"},
+        {"label": "초안 작성", "state": "active"},
+        {"label": "검토", "state": "pending"},
+        {"label": "발송 준비", "state": "failed"},
+    ]
+    markdown = "```a2ui\n" + json.dumps(progress_surface(steps), ensure_ascii=False) + "\n```"
+    page.evaluate(
+        """([markdown, lifecycle]) => {
+          const fragment = document.getElementById("assistantMessageTemplate").content.cloneNode(true);
+          const article = fragment.querySelector(".assistant-message");
+          const content = article.querySelector(".assistant-content");
+          const rich = document.createElement("div");
+          rich.className = "rich-response";
+          window.PadiemRichResponse.render(rich, markdown);
+          content.appendChild(rich);
+          document.getElementById("messageList").appendChild(fragment);
+          window.PadiemChatLifecycle.set(article, lifecycle);
+        }""",
+        [markdown, lifecycle],
+    )
+    page.wait_for_selector(".assistant-message .a2ui-surface")
+    card = page.locator(".assistant-message .a2ui-surface")
+    assert [card.locator("[data-a2ui-progress-step]").nth(i).get_attribute(
+        "data-a2ui-progress-step") for i in range(4)] == ["done", "stopped", "stopped", "failed"]
+    assert [card.locator("[data-a2ui-progress-state]").nth(i).text_content() for i in range(4)] == [
+        "완료", "멈춤", "멈춤", "실패",
+    ]
+    assert card.locator("button").count() == 0
+    assert len(sent) == sent_before
+    assert page.errors == []
+
+
+@requires_browser
+def test_reopened_conversation_shows_the_progress_card_settled(browser, base):
     question = "진행 상황을 보여 주세요."
     answer = fence(progress_surface())
     detail = {
@@ -427,8 +529,11 @@ def test_reopened_conversation_shows_the_progress_card_unchanged(browser, base):
     page.wait_for_selector(".a2ui-surface", state="attached")
     card = page.locator(".a2ui-surface")
     assert card.locator("[data-a2ui-progress-step]").count() == 4
-    assert card.locator("[data-a2ui-progress-step]").nth(1).get_attribute(
-        "data-a2ui-progress-step") == "active"
+    assert [card.locator("[data-a2ui-progress-step]").nth(i).get_attribute(
+        "data-a2ui-progress-step") for i in range(4)] == ["done", "done", "done", "done"]
+    assert [card.locator("[data-a2ui-progress-state]").nth(i).text_content() for i in range(4)] == [
+        "완료", "완료", "완료", "완료",
+    ]
     assert card.locator("button").count() == 0
     assert sent == []
     assert page.locator('.assistant-content code[data-language="a2ui"]').count() == 0

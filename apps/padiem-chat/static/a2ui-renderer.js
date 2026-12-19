@@ -53,7 +53,7 @@
   const PROGRESS_STATES = new Set(["pending", "active", "done", "failed"]);
   // Shape and word per state, so a state is never told by colour alone.
   const PROGRESS_MARKS = Object.freeze({
-    pending: "○", active: "◐", done: "✓", failed: "✕",
+    pending: "○", active: "◐", done: "✓", failed: "✕", stopped: "■",
   });
   const SENSITIVE_INPUT_RX = /비밀\s*번호|패스\s*워드|카드\s*번호|신용\s*카드|주민\s*(?:등록\s*)?번호|계좌\s*번호|password|passcode|card\s*number|credit\s*card|\bssn\b|social\s*security|resident\s*registration/i;
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
@@ -64,7 +64,7 @@
   const DEFAULT_LABELS = Object.freeze({
     copied: "복사됨", copyFailed: "복사 실패",
     progress: Object.freeze({
-      pending: "대기", active: "진행 중", done: "끝", failed: "실패",
+      pending: "대기", active: "진행 중", done: "완료", failed: "실패", stopped: "멈춤",
     }),
   });
   const MAIL_BUTTON_LABEL = "메일로 보내기";
@@ -506,18 +506,30 @@
       const wrap = element(ctx, "div", "a2ui-column");
       wrap.setAttribute("data-a2ui-progress", "true");
       const words = ctx.labels.progress || DEFAULT_LABELS.progress;
+      // Draw-time settling: the card is drawn after the answer ended, so a
+      // pending/active step left in the model's steps is shown as finished
+      // (completed answer) or stopped (failed/aborted answer). The steps data
+      // and the model's own done/failed steps are never rewritten.
+      const outcome = ctx.options.progressOutcome;
+      const settled = (raw) => {
+        if (raw !== "pending" && raw !== "active") return raw;
+        if (outcome === "completed") return "done";
+        if (outcome === "stopped") return "stopped";
+        return raw;
+      };
       for (const row of rows) {
+        const shown = settled(row.state);
         const line = element(ctx, "div", "a2ui-row");
-        line.setAttribute("data-a2ui-progress-step", row.state);
+        line.setAttribute("data-a2ui-progress-step", shown);
         const mark = element(ctx, "span", "a2ui-text a2ui-text--caption");
-        mark.setAttribute("data-a2ui-progress-mark", row.state);
+        mark.setAttribute("data-a2ui-progress-mark", shown);
         mark.setAttribute("aria-hidden", "true");
-        mark.textContent = PROGRESS_MARKS[row.state];
+        mark.textContent = PROGRESS_MARKS[shown];
         const name = element(ctx, "span", "a2ui-text");
         name.textContent = row.label;
         const state = element(ctx, "span", "a2ui-text a2ui-text--caption");
-        state.setAttribute("data-a2ui-progress-state", row.state);
-        state.textContent = words[row.state] || row.state;
+        state.setAttribute("data-a2ui-progress-state", shown);
+        state.textContent = words[shown] || shown;
         line.appendChild(mark);
         line.appendChild(name);
         line.appendChild(state);
@@ -633,10 +645,13 @@
   }
 
   function paintSurface(surface, doc, options, errors) {
+    const labels = Object.assign({}, DEFAULT_LABELS, options.labels);
+    labels.progress = Object.assign({}, DEFAULT_LABELS.progress,
+      isObject(options.labels) && isObject(options.labels.progress) ? options.labels.progress : {});
     const ctx = {
       doc, surface, errors, options,
       win: doc.defaultView,
-      labels: Object.assign({}, DEFAULT_LABELS, options.labels),
+      labels,
       inline: false,
       drawn: new Map(),
       eventButtons: [],
