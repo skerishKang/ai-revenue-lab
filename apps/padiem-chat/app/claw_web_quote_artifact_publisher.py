@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 from datetime import datetime, timezone
 
 from kagent.artifact_registration import (
     ArtifactLifecycle, ArtifactLocation, register_canonical_artifact,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .workspace_storage import XLSX_MEDIA_TYPE
+
+_LOG = logging.getLogger(__name__)
 
 _DOC = re.compile(r"doc_[0-9a-f]{32}\Z")
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -121,8 +125,11 @@ async def register_completed_web_quote_revision(
         return (await _await(history.register_owner_conversation_artifact(
             user_id=owner_id, conversation_id=conversation_id,
             workspace_ref=workspace_id, artifact=record))) is True
-    except Exception:
+    except Exception as exc:
         # Any unavailable D1 index/metadata/race is NOT an approved artifact
         # reference. Keep the already-authorized revision accessible through
         # the original selection-scoped download path; never re-execute WRITE.
+        log_swallowed_failure(
+            _LOG, event="claw_web_quote_artifact_publisher",
+            stage="register_revision", exc=exc)
         return False

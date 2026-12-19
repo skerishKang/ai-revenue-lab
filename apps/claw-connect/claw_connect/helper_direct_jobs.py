@@ -22,6 +22,10 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   sequence and body, new nonce, after the same interval.
 * Quiet. One short line per change; never a key, a signature, a nonce, a command, its output or
   a whole PC identity.
+* Browser steps (#105). On Windows the helper says at every take that it runs browser steps
+  (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
+  (``browser_op``). Such a job starts only after the strict stop read confirms it is not stopped,
+  runs the server's text unchanged (``helper_browser_step``) and is never run twice.
 """
 from __future__ import annotations
 
@@ -32,16 +36,20 @@ import logging
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
 )
+from .phone_files import build_phone_request
+from .swallowed_failure_log import log_and_return
 
 _LOG = logging.getLogger(__name__)
 
@@ -54,6 +62,8 @@ REPORT_SIGNATURE_DOMAIN = "padiem-pc-device-report:v1"
 DISPATCH_HEADER = "X-Padiem-Report-Dispatch"
 SEQ_HEADER = "X-Padiem-Report-Seq"
 REPORT_PROOF_HEADER = "X-Padiem-Report-Proof"
+CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
+BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
@@ -65,6 +75,9 @@ _DISPATCH = re.compile(r"dsp_[0-9a-f]{32}")
 _MATERIAL = frozenset({"shell", "command", "cwd", "timeout_seconds", "distro"})
 _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "command_text",
                          "operation", "read_only", "expires_at"})
+_JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
+_JOB_BROWSER_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"browser_op"}
+_CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")  # tier-limit-keep: 3 server capability format
 
 
 def jobs_message(sent_at: str, nonce: str, body_sha256: str) -> bytes:
@@ -94,11 +107,15 @@ def _epoch(text: Any) -> int | None:
 class JobsDoor:
     """The two signed requests of the direct path: take a job, report a piece of one."""
 
-    def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post) -> None:
+    def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
+                 cancel_host: str | None = None, browser: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
         self._report_post = report_post
+        self._cancel_host = cancel_host
+        #: #105: this helper runs browser steps, so it says so and takes jobs that name one.
+        self._browser = browser is True
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -112,6 +129,11 @@ class JobsDoor:
         digest = hashlib.sha256(body).hexdigest()
         headers = self._headers(lambda sent_at, nonce: jobs_message(sent_at, nonce, digest))
         headers[PROOF_HEADER] = headers.pop("proof")
+        # A newer helper accepts a per-dispatch cancel capability. Older queue
+        # versions omit it, in which case this run behaves exactly as before.
+        headers[CANCEL_OPT_IN_HEADER] = "1"
+        if self._browser:
+            headers[BROWSER_OPT_IN_HEADER] = "1"
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -131,9 +153,50 @@ class JobsDoor:
         job = payload.get("job")
         if job is None:
             return "empty", None, None
-        if type(job) is not dict or set(job) != _JOB_FIELDS:
+        shapes = (_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS) + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
+        if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
         return "job", job, None
+
+    def _cancel_answer(self, job: dict, *, strict: bool) -> Any:
+        """The per-job stop read's JSON answer, or None for anything but an answer to read."""
+        dispatch, token = job["dispatch_id"], job["cancel_token"]
+        url = urlsplit(job["cancel_poll_url"])
+        if (not isinstance(dispatch, str) or not _DISPATCH.fullmatch(dispatch)
+                or not isinstance(token, str) or not _CANCEL_TOKEN.fullmatch(token)
+                or url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.port not in (None, 443) or url.query or url.fragment  # tier-limit-keep: 3 pinned HTTPS port
+                or not url.path.startswith("/")
+                or (self._cancel_host is not None and url.hostname != self._cancel_host)):
+            return None
+        ask = {"dispatch_id": dispatch, "token": token, **({"strict": True} if strict else {})}
+        body = json.dumps(ask, separators=(",", ":")).encode()
+        answer = self._report_post(url.path, {"Content-Type": "application/json"}, body)
+        return _json(answer.body) if isinstance(answer, DoorAnswer) and answer.status == 200 else None  # tier-limit-keep: 3 HTTP success
+
+    def cancel(self, job: dict) -> bool:
+        """Read the per-job stop flag; any malformed or failed read keeps the job running."""
+        try:
+            payload = self._cancel_answer(job, strict=False)
+            return type(payload) is dict and payload.get("ok") is True and payload.get("cancelled") is True
+        except Exception as exc:
+            return log_and_return(exc, "helper_direct_jobs", "cancel_flag", False)
+
+    def cancel_state(self, job: dict) -> str:
+        """#105: the strict stop read before a browser step: "running" only on a confirmed no.
+
+        "cancelled" on a confirmed yes; "unconfirmed" for an error, a failed or refused read, or
+        an answer of any other shape (#9994: work is never released on a read that did not
+        happen).
+        """
+        try:
+            payload = self._cancel_answer(job, strict=True)
+        except Exception:
+            return "unconfirmed"
+        if (type(payload) is not dict or set(payload) != {"ok", "cancelled"} or payload["ok"] is not True
+                or type(payload["cancelled"]) is not bool):
+            return "unconfirmed"
+        return "cancelled" if payload["cancelled"] else "running"
 
     def report(self, dispatch_id: str, seq: int, body: bytes) -> tuple[str, int | None, int | None]:
         """One signed report: (outcome, next_seq, retry_after)."""
@@ -164,6 +227,10 @@ class JobsDoor:
         code = (payload.get("error") or {}).get("code") if type(payload.get("error")) is dict else None
         if code == "helper_report_out_of_order" and next_seq is not None:
             return "out_of_order", next_seq, None
+        if code == "helper_report_stale_attempt":
+            # #9124-11: the job belongs to a newer attempt now. End this run's
+            # reporting instead of resending old pieces over its output.
+            return "stale_attempt", next_seq, None
         return "stop", None, None
 
 
@@ -194,12 +261,16 @@ class JobRun:
     """One taken job: run it, and report every piece of it in order until it is let go."""
 
     def __init__(self, job: dict, *, jobs: JobsDoor, execute: Callable, request: Any,
-                 wait: Callable[[float], bool], clock: Callable[[], int]) -> None:
+                 wait: Callable[[float], bool], clock: Callable[[], int],
+                 strict_start: bool = False) -> None:
         self.dispatch_id = job["dispatch_id"]
+        #: #105: start only after the strict stop read confirmed the job is not stopped.
+        self._strict_start = strict_start is True
         self.stop = threading.Event()
         self._jobs = jobs
         self._execute = execute
         self._request = request
+        self._cancel_job = job if _JOB_CANCEL_FIELDS <= set(job) else None
         self._wait = wait
         self._clock = clock
         now = clock()
@@ -213,9 +284,15 @@ class JobRun:
         self._sizes = {"stdout": 0, "stderr": 0}
         self._digests = {"stdout": hashlib.sha256(), "stderr": hashlib.sha256()}
         self._finished = False
+        # #9124-11: name this attempt on every report, so the inbox can tell
+        # a restarted helper's pieces from a resend of this attempt's.
+        attempt = job.get("attempt")
+        self._attempt = attempt if type(attempt) is int and attempt >= 1 else None
 
     # -- the sink the runner writes frames to -----------------------------------------
     def _push(self, report: dict) -> None:
+        if self._attempt is not None:
+            report = {**report, "attempt": self._attempt}
         with self._ready:
             self._queue.append(json.dumps(report, separators=(",", ":")).encode("utf-8"))
             self._ready.notify_all()
@@ -249,7 +326,7 @@ class JobRun:
             if data:
                 self._output(status, data)
         elif status in ("ok", "cancelled"):
-            self._finish(status, frame.get("exit_code"))
+            self._finish(status, frame.get("exit_code") if status == "ok" else None)
         elif status == "error":
             reason = base64.b64decode(frame.get("stderr_b64") or "")
             if reason:
@@ -270,10 +347,54 @@ class JobRun:
 
     def _run_child(self) -> None:
         try:
-            self._execute(self._request, self)
+            if self._strict_start:
+                state = self._start_state()
+                if state == "cancelled":
+                    self._finish("cancelled", None)
+                    return
+                if state != "running":
+                    from .helper_browser_step import closed_refusal
+
+                    self.send({"status": "started"})
+                    closed_refusal(self, "cancel_query_unconfirmed")
+                    return
+            elif self._cancel_job is not None and self._is_cancelled():
+                self._finish("cancelled", None)
+                return
+            done = threading.Event()
+            watcher = None
+            if self._cancel_job is not None:
+                watcher = threading.Thread(target=self._watch_cancel, args=(done,), daemon=True)
+                watcher.start()
+            try:
+                self._execute(self._request, self)
+            finally:
+                done.set()
+                if watcher is not None:
+                    watcher.join()
         except Exception:
             self.send({"status": "error", "exit_code": None})
         self._finish("error", None)
+
+    def _start_state(self) -> str:
+        if self._cancel_job is None:
+            return "unconfirmed"
+        try:
+            return self._jobs.cancel_state(self._cancel_job)
+        except Exception:
+            return "unconfirmed"
+
+    def _is_cancelled(self) -> bool:
+        try:
+            return self._jobs.cancel(self._cancel_job) is True
+        except Exception as exc:
+            return log_and_return(exc, "helper_direct_jobs", "cancel_check", False)
+
+    def _watch_cancel(self, done: threading.Event) -> None:
+        while not done.wait(self.every):
+            if self._is_cancelled():
+                self.stop.set()
+                return
 
     def _next_body(self) -> bytes | None:
         with self._ready:
@@ -290,7 +411,10 @@ class JobRun:
                 body = self._next_body()
                 if body is None:
                     # Nothing new to say this third of a lease: say it is still running.
-                    body = json.dumps({"kind": "running"}, separators=(",", ":")).encode("utf-8")
+                    report = {"kind": "running"}
+                    if self._attempt is not None:
+                        report["attempt"] = self._attempt
+                    body = json.dumps(report, separators=(",", ":")).encode("utf-8")
                 self._bodies.append(body)
                 seq = len(self._bodies)
                 if json.loads(body)["kind"] == "final":
@@ -330,7 +454,9 @@ class DirectHelper:
 
     def __init__(self, *, door: HelperDoorClient, jobs: JobsDoor, secret: bytes, limit: int,
                  execute: Callable, status_path: Path | None = None,
-                 job_wait: Callable[[float], bool] | None = None) -> None:
+                 job_wait: Callable[[float], bool] | None = None,
+                 phone_execute: Callable | None = None,
+                 browser_execute: Callable | None = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -340,6 +466,11 @@ class DirectHelper:
         self._execute = execute
         self._status_path = status_path
         self._job_wait = job_wait
+        self._phone_execute = phone_execute
+        #: #105: the browser step runner, on Windows only; without it a browser job is refused.
+        self._browser_execute = browser_execute
+        #: Browser steps this helper has started, until their job expires: never run one twice.
+        self._browser_started: dict[str, int] = {}
         self._runs: dict[str, JobRun] = {}
         self._lock = threading.Lock()
         self._status_lock = threading.Lock()
@@ -373,14 +504,50 @@ class DirectHelper:
                 # Somebody may be reading it right now; the next quiet round writes it again.
                 self._status_stale = True
 
+    def _browser_step(self, job: dict) -> Any:
+        """The step a browser job names, once: None for one this helper does not run (again)."""
+        from .helper_browser_step import browser_step
+
+        now = self.door.now()
+        self._browser_started = {key: until for key, until in self._browser_started.items() if until >= now}
+        step = browser_step(job) if self._browser_execute is not None else None
+        expires = _epoch(job.get("expires_at"))
+        if step is None or expires is None or step.dispatch_id in self._browser_started:
+            return None
+        self._browser_started[step.dispatch_id] = expires
+        return step
+
     def _start(self, job: dict, stop: threading.Event) -> None:
         dispatch_id = job.get("dispatch_id")
         with self._lock:
             if dispatch_id in self._runs:
                 return
+        if "browser_op" in job:
+            step = self._browser_step(job)
+            run = JobRun(job, jobs=self.jobs, execute=self._browser_execute if step else _refuse,
+                         request=step, wait=self._job_wait or stop.wait, clock=self.door.now,
+                         strict_start=step is not None)
+            self._launch(run)
+            return
         request = build_request(job, self._secret)
-        run = JobRun(job, jobs=self.jobs, execute=self._execute if request is not None else _refuse,
-                     request=request, wait=self._job_wait or stop.wait, clock=self.door.now)
+        phone_request = None
+        if request is None and self._phone_execute is not None:
+            # #9758 stage 1: a non-Windows phone lane takes structured file
+            # jobs only; shell material still refuses on this platform.
+            phone_request = build_phone_request(job)
+        chosen_execute: Callable = _refuse
+        chosen_request: Any = request
+        if request is None and phone_request is not None and self._phone_execute is not None:
+            chosen_execute = self._phone_execute
+            chosen_request = phone_request
+        elif request is not None:
+            chosen_execute = self._execute
+        run = JobRun(job, jobs=self.jobs, execute=chosen_execute,
+                     request=chosen_request,
+                     wait=self._job_wait or stop.wait, clock=self.door.now)
+        self._launch(run)
+
+    def _launch(self, run: JobRun) -> None:
         with self._lock:
             self._runs[run.dispatch_id] = run
             self.taken += 1
@@ -465,6 +632,10 @@ class DirectHandle:
         self._thread = thread
         self._stop = stop
 
+    @property
+    def thread(self) -> threading.Thread:
+        return self._thread
+
     def stop(self) -> None:
         from .enrollment_http import DEFAULT_TIMEOUT_SECONDS
 
@@ -479,7 +650,9 @@ def status_path() -> Path | None:
 
 def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings: Callable | None = None,
                         load_key: Callable | None = None, post_factory: Callable | None = None,
-                        execute: Callable = _serve, limit: int | None = None) -> DirectHandle | None:
+                        execute: Callable = _serve, limit: int | None = None,
+                        phone_execute: Callable | None = None,
+                        browser_execute: Callable | None = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -492,7 +665,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
         return None
     if settings is None:
         return None
-    from .helper_device_key import DeviceKeyRefused, load_device_key
+    from .device_key_storage import load_device_key
+    from .helper_device_key import DeviceKeyRefused
     from .helper_door_client import https_post
 
     try:
@@ -500,13 +674,26 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
     except DeviceKeyRefused as refused:
         _LOG.info("helper_direct state=off reason=%s", refused.code)
         return None
+    if phone_execute is None and sys.platform != "win32":
+        # #9758 stage 1: off Windows the direct lane runs the phone file
+        # executor instead of the Windows shell service.
+        from .phone_files import default_phone_execute
+
+        phone_execute = default_phone_execute()
+    if browser_execute is None and sys.platform == "win32":
+        # #105: browser steps run only where the verified bundle and a Job exist: on Windows.
+        from .helper_browser_step import serve_browser_step
+
+        browser_execute = serve_browser_step
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     door = HelperDoorClient(key=key, post=door_post)
-    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host))
+    jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host),
+                    cancel_host=settings.report_host, browser=browser_execute is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
-                          execute=execute, status_path=status_path())
+                          execute=execute, status_path=status_path(),
+                          phone_execute=phone_execute, browser_execute=browser_execute)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()

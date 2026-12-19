@@ -8,7 +8,7 @@ retain arguments, filenames, prompts, results, or exception messages.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 import json
@@ -42,6 +42,7 @@ def _json_bytes(value):
 class PcWorkMetricsCollector:
     def __init__(self, turn_id: str):
         self.turn_id = turn_id
+        self.on_first_model_call: Callable[[Any], object] | None = None
         self.ledger_identity = None  # Server identity for the reporter, never in snapshot.
         self._tools: dict[str, dict[str, int]] = {}
         self._dispatches: set[str] = set()
@@ -78,6 +79,8 @@ class PcWorkMetricsCollector:
         result_bytes = _json_bytes(tool_results) if tool_results else 0
         self._models.append({"input": input_bytes / 4, "results": result_bytes / 4,
                              "usage": None, "finished": False})
+        if len(self._models) == 1 and self.on_first_model_call is not None:
+            self.on_first_model_call(self.ledger_identity)
         return len(self._models) - 1
 
     def model_finish(self, call_id, *, usage=None):

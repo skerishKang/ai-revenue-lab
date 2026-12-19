@@ -38,6 +38,7 @@ $Bundle=Join-Path $ReleaseRoot 'bundle'
 $ManifestPath=Join-Path $Bundle 'pc-helper-manifest.json'
 $Manifest=Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8|ConvertFrom-Json
 if($Manifest.version -cne $helper.version -or $Manifest.artifacts.Count -ne 2){throw 'paired_manifest_shape_invalid'}
+if(@($Manifest.capabilities) -cnotcontains 'pc-browser-child'){throw 'paired_manifest_capability_missing'}
 $Artifacts=@('padiem-user-helper.exe','padiem-document-parser.exe','pc-helper-manifest.json')
 $Version=$helper.version
 $Prefix="pc-helper/$Version/"

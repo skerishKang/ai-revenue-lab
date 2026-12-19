@@ -228,21 +228,22 @@ class RunStore(StoreCore):
         )
         return await self.get_claw_run(user_id, run_id)
 
-    async def finish_chat_stream_turn(
-        self, *, user_id: str, run_id: str, answer: str,
-    ) -> str | None:
+    async def finish_chat_stream_turn(self, *, user_id: str, run_id: str, answer: str, sources: object = None, assistant_status: str | None = None) -> str | None:
         """Append one answer to the already stored user turn, without duplication."""
         turn = await self._chat_stream_turn(user_id, run_id)
         if turn is None:
             raise HistoryForbidden("Chat stream turn is not pending")
         cid = turn["conversation_id"]
+        message_id: str | None = None
+        appended = False
         run = await self.get_claw_run(user_id, run_id)
         if run is not None:
             # Reuse the existing PC completion invariants and verified summary.
             from .chat_pc_drive import _append_lane_answer
-            if not await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer):
+            appended = await _append_lane_answer(None, self, uid=user_id, run_id=run_id, content=answer, sources=sources)
+            if not appended and assistant_status is None:
                 return cid
-        else:
+        if run is None or not appended:
             message_chars = await self._history_message_limit(user_id)
             content = _bounded_text(answer, "assistant_text", max_chars=message_chars)
             message_id = general_answer_message_id(run_id + ":chat-stream-answer")
@@ -258,6 +259,7 @@ class RunStore(StoreCore):
                 raise
         await self._run("UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
                         _now_iso(), cid, user_id)
+        await self._stamp_assistant_sources(sources, message_id, cid, status=assistant_status)  # #9672: 출처는 메시지가 들어간 뒤에 따로 찍는다(칸 없는 DB·오류에도 턴은 계속).
         return cid
 
     async def record_chat_pc_drive_run(
@@ -518,13 +520,17 @@ class RunStore(StoreCore):
         run_id: str,
         status: str,
         result_summary: str | None = None,
+        artifact_document_id: str | None = None,
+        artifact_filename: str | None = None,
+        artifact_media_type: str | None = None,
     ) -> bool:
         """Narrow, guarded status-only update of one owner-scoped Claw run row (#2961). (#5015r)
 
         An owner approve/deny must not rewrite channel, action, title, session or
-        workspace linkage, so this touches only ``status`` / ``updated_at`` and
-        the bounded result summary. Rows are addressed by owner + run id, so a
-        caller can never mutate another owner's run.
+        workspace linkage, so this touches only ``status`` / ``updated_at``, the
+        bounded result summary, and — #9663, only when the caller supplies
+        them — the artifact reference columns. Rows are addressed by owner +
+        run id, so a caller can never mutate another owner's run.
 
         The write is one atomic conditional UPDATE:
 
@@ -543,11 +549,18 @@ class RunStore(StoreCore):
         summary = result_summary[:MAX_RUN_RESULT_SUMMARY_CHARS] if result_summary else None
         result = await self._run(
             "UPDATE claw_run_history SET status=?, updated_at=?, "
-            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END "
+            "result_summary=CASE WHEN ? IS NULL THEN result_summary ELSE ? END, "
+            "artifact_document_id=CASE WHEN ? IS NULL THEN artifact_document_id ELSE ? END, "
+            "artifact_filename=CASE WHEN ? IS NULL THEN artifact_filename ELSE ? END, "
+            "artifact_media_type=CASE WHEN ? IS NULL THEN artifact_media_type ELSE ? END "
             "WHERE run_id=? AND user_id=? AND status<>'completed' "
             "AND status<>? "
             "AND (? <> 'running' OR action NOT IN ('pc_files_query','pc_browser_query') OR status NOT IN ('failed', 'cancelled', 'timed_out'))",
-            status, _now_iso(), summary, summary, run_id, user_id, status, status,
+            status, _now_iso(), summary, summary,
+            artifact_document_id, artifact_document_id,
+            artifact_filename, artifact_filename,
+            artifact_media_type, artifact_media_type,
+            run_id, user_id, status, status,
         )
         return _changed_rows(result) > 0
 

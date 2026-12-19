@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from .local_agent_search_silent_cap import recursive_search_silent_cap
+from .swallowed_failure_log import log_and_return
 
 
 def _port_names_parameter(port: Any, name: str) -> bool:
@@ -233,8 +234,8 @@ class ShareDeadline:
                 return False
             try:
                 return probe() is True
-            except Exception:
-                return False
+            except Exception as exc:
+                return log_and_return(exc, "pc_share_deadline", "cancel_probe", False)
 
         return bounded
 
@@ -271,6 +272,8 @@ def command_run_kwargs(
         line_guard=executor._line_guard(dispatch),
         **deadline_kwargs,
     )
+    if getattr(dispatch, "browser_job_required", False) is True:
+        kwargs["browser_job_required"] = True
     cap = recursive_search_silent_cap(getattr(dispatch, "command_text", None))
     if cap is not None and _port_accepts_silent_cap(executor._command_port):
         kwargs["silent_cap_seconds"] = cap

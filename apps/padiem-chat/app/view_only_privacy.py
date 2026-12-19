@@ -86,6 +86,11 @@ def view_only_masked(request: Any, payload: Any) -> Any:
     문(``_central_admin``)이 요청에 세운 표식만 본다. 표식이 없으면(다른
     가드를 통과한 경로) 원본을 돌려 가림이 조용히 빠지지 않게 한다.
     """
-    if getattr(request.state, "admin_view_only", False):
+    # The guard marks the per-request scope; the state attribute is only a
+    # fallback for direct unit stubs. Scope is request-private by
+    # construction, so a view-only read can never mask a later
+    # SUPER_ADMIN/ADMIN response through a shared state dict.
+    scope = getattr(request, "scope", None) or {}
+    if scope.get("admin_view_only") or getattr(request.state, "admin_view_only", False):
         return mask_payload(payload)
     return payload

@@ -352,5 +352,16 @@ class CachedIdentityAuthority:
                 self._entries[key] = (entry[0], scope, account_ref, entry[3])
         return scope
 
+    async def deactivate_product_link(
+        self, *, product_id: str, product_user_id: str,
+        canonical_subject_id: str,
+    ) -> Any:
+        """Delegate the rollback, then drop that user's cached answers."""
+        result = await self._inner.deactivate_product_link(
+            product_id=product_id, product_user_id=product_user_id,
+            canonical_subject_id=canonical_subject_id)
+        self.invalidate_user(product_user_id)
+        return result
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)

@@ -33,5 +33,9 @@ def admin_ops_js() -> str:
     return (_STATIC / "admin-ops.js").read_text(encoding="utf-8")
 
 
+def admin_ops_inbox_js() -> str:
+    return (_STATIC / "admin-ops-inbox.js").read_text(encoding="utf-8")
+
+
 def admin_css() -> str:
     return (_STATIC / "admin.css").read_text(encoding="utf-8")

@@ -179,27 +179,6 @@ def test_direct_claw_load_opens_empty_start():
         expect(page.locator("#emptyState")).to_be_visible()
 
 
-def test_utility_quote_path_opens_the_manual_document_form():
-    fixture = ClawStartFixture()
-    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
-        page.route("**/*", fixture.route)
-        boot(page)
-        page.locator("#utilNavButton").click()
-        page.locator('[data-util-route="#util/quote"]').click()
-        page.wait_for_selector("#utilQuoteField-content", timeout=15000)
-        page.locator("#utilQuoteField-content").fill("견적 요청 원문입니다.")
-        page.get_by_role("button", name="초안 만들기").first.click()
-        claw_button = page.locator("[data-util-claw]")
-        expect(claw_button).to_be_enabled(timeout=15000)
-        claw_button.click()
-        page.wait_for_function(
-            "() => document.querySelector('.app-shell')?.dataset.state === 'claw'", timeout=15000)
-        expect(page.locator("#clawManualForm")).to_be_visible()
-        assert page.locator("#clawQuoteCard").get_attribute("aria-pressed") == "true"
-        capture(page, "claw-manual-form-via-utility-1440")
-
-
 def test_saved_memory_in_settings_and_run_history_in_library():
     fixture = ClawStartFixture()
     with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
@@ -229,28 +208,6 @@ def test_saved_memory_in_settings_and_run_history_in_library():
             "() => document.getElementById('clawRunHistory')"
             ".closest('#libraryView') !== null") is True
         capture(page, "library-run-history-1440")
-
-
-def test_failure_hint_links_to_library_run_history():
-    fixture = ClawStartFixture(execute_abort=True)
-    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
-        page.route("**/*", fixture.route)
-        boot(page)
-        page.evaluate("window.dispatchEvent(new CustomEvent('padiem:claw-manual-open'))")
-        expect(page.locator("#clawManualForm")).to_be_visible()
-        page.locator("#messageInput").fill("견적 원문")
-        page.locator("#clawExecuteButton").click()
-        hint = page.locator("#clawRetryHint")
-        expect(hint).to_be_visible(timeout=15000)
-        # Duplicate-run guidance stays; the run-history phrase is a link.
-        expect(hint).to_contain_text("자동으로 다시 작업하지 않았습니다")
-        link = hint.locator("a[href='#padiem-library']")
-        expect(link).to_have_text("최근 작업 기록")
-        link.click()
-        page.wait_for_function(
-            "() => document.querySelector('.app-shell')?.dataset.state === 'library'", timeout=15000)
-        expect(page.locator("#libraryView")).to_be_visible()
 
 
 def test_saved_memory_visible_in_settings_from_claw_state():

@@ -1,0 +1,82 @@
+name: CI Flake Ledger
+
+# #9770 step 1: record only. Collect main-branch jobs whose conclusion
+# keeps alternating (success/failure) over the recent window into one
+# Markdown table (step summary + artifact). This workflow never reruns,
+# cancels, or disables any workflow run or test. An issue comment is
+# posted only when a manual dispatch asks for it.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Window in days"
+        required: true
+        type: string
+        default: "7"
+      post_issue_comment:
+        description: "Comment the table on issue 9770"
+        required: true
+        type: boolean
+        default: false
+  schedule:
+    - cron: "37 0 * * *"
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: ci-flake-ledger
+  cancel-in-progress: false
+
+jobs:
+  ledger:
+    name: Record alternating main jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out reviewed revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the flake ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_DAYS: ${{ inputs.days || '7' }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/ci_flake_ledger.py \
+            --repo "${{ github.repository }}" \
+            --days "$LEDGER_DAYS" \
+            --out ci-flake-ledger.md
+
+      - name: Show the ledger in the run summary
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if [ -f ci-flake-ledger.md ]; then
+            cat ci-flake-ledger.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the ledger
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-flake-ledger
+          path: ci-flake-ledger.md
+          if-no-files-found: warn
+
+      - name: Comment the ledger on issue 9770
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.post_issue_comment }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh issue comment 9770 --repo "${{ github.repository }}" --body-file ci-flake-ledger.md

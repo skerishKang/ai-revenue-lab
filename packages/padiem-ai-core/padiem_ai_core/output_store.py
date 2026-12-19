@@ -10,6 +10,7 @@ OutputStore with an explicit directory and retention period.
 from __future__ import annotations
 
 import codecs
+import errno
 from contextlib import contextmanager
 import hashlib
 import json
@@ -20,6 +21,7 @@ import secrets
 import shutil
 import tempfile
 import time
+from xml.etree import ElementTree
 
 _HANDLE = re.compile(r"^[0-9a-f]{64}$")
 HEAD_RATIO = 0.4  # Hermes tools/tool_output_truncate.py, MIT.
@@ -54,6 +56,30 @@ def write_output_state(path: Path, value: dict) -> None:
     _sync_directory(path.parent)
 
 
+_WIN_LOCK_WAIT_SECONDS = 9.0  # tier-limit-keep: 3 existing nine one-second retry waits before failure
+_WIN_LOCK_INITIAL_DELAY = 0.005  # tier-limit-keep: 3 initial delay for a briefly held local lock
+_WIN_LOCK_MAX_DELAY = 0.1  # tier-limit-keep: 3 ceiling on the lock retry delay
+
+
+def _lock_windows(fd):
+    import msvcrt
+
+    deadline = time.monotonic() + _WIN_LOCK_WAIT_SECONDS
+    delay = _WIN_LOCK_INITIAL_DELAY
+    while True:
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EACCES:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK)) from exc
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _WIN_LOCK_MAX_DELAY)  # tier-limit-keep: 3 exponential backoff multiplier
+
+
 @contextmanager
 def exclusive_file_lock(path):
     """Cross-process exclusive lock for data shared by queue and executor."""
@@ -68,7 +94,7 @@ def exclusive_file_lock(path):
         if os.name == "nt":
             import msvcrt
             stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            _lock_windows(stream.fileno())
             try:
                 yield
             finally:
@@ -98,12 +124,9 @@ def _verified_file_preview(path: Path, *, size: int, sha256: str, preview_chars:
         if os.fstat(stream.fileno()).st_size != size:
             raise ValueError("upload integrity mismatch")
 
-        def blocks():
-            for block in iter(lambda: stream.read(PC_OUTPUT_PART_BYTES), b""):
-                digest.update(block)
-                yield block
-
-        for text in codecs.iterdecode(blocks(), "utf-8", errors="replace"):
+        for line in stream:
+            digest.update(line)
+            text = decode_output_bytes(line)
             characters += len(text)
             if len(head) < preview_chars:
                 head += text[:preview_chars - len(head)]
@@ -136,6 +159,278 @@ def _utf8_page_start(stream, offset: int) -> int:
                 continue
             return offset + skipped
     return offset
+
+
+# --- #9124-10 display decoding -------------------------------------------------
+# Stored output stays raw bytes. Only rendering decodes: BOM first, then the
+# UTF-16 line pattern, then strict UTF-8, then strict cp949, then lossy
+# UTF-8. The line rules mirror the PC-side SYSTEM lane decoder so both lanes
+# show the same text for the same bytes.
+
+_UTF16_LE = "utf-16-le"
+_UTF16_BE = "utf-16-be"
+_UTF8_BOM = b"\xef\xbb\xbf"
+_BOM_CODECS = ((b"\xff\xfe", _UTF16_LE), (b"\xfe\xff", _UTF16_BE))
+_LINE_FEED = re.compile(b"\n")
+_CLIXML_HEADER = re.compile(rb"(?:\xef\xbb\xbf)?#< CLIXML\r?\n")
+_CLIXML_DECLARATION = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+_CLIXML_NS = "{http://schemas.microsoft.com/powershell/2004/04}"
+_CLIXML_ROOT = re.compile(
+    rb'<Objs(?:\s[^<>]*)?\sxmlns="http://schemas\.microsoft\.com/powershell/2004/04"[^<>]*>')
+_CLIXML_END = b"</Objs>"
+_XML_ESCAPE = re.compile(r"_x([0-9a-fA-F]{4})_")
+
+
+def _clixml_messages(document: bytes) -> bytes | None:
+    # A document over one stored output page, or one that declares a DTD or
+    # an entity, is left as the original bytes: parsing it is not worth the
+    # memory and entity expansion it would allow.
+    if len(document) > PC_OUTPUT_PART_BYTES or _CLIXML_DECLARATION.search(document):
+        return None
+    try:
+        root = ElementTree.fromstring(document)
+    except (ElementTree.ParseError, ValueError):
+        return None
+    if root.tag != _CLIXML_NS + "Objs" or (root.text or "").strip():
+        return None
+    messages = []
+    for record in root:
+        if (record.tail or "").strip():
+            return None
+        if record.tag == _CLIXML_NS + "S" and not len(record):
+            messages.append(record.text or "")
+        elif record.tag == _CLIXML_NS + "Obj":
+            display = record.findtext(_CLIXML_NS + "ToString")
+            if display is None:
+                return None
+            messages.append(display)
+        else:
+            return None
+    if not messages:
+        return None
+    text = _XML_ESCAPE.sub(lambda match: chr(int(match[1], 16)), "".join(messages))
+    # CLIXML escapes UTF-16 code units. Join a surrogate pair before UTF-8.
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def render_powershell_stderr(stderr: bytes) -> bytes:
+    """Replace complete CLIXML documents for display; leave other bytes intact."""
+    head = _CLIXML_HEADER.search(stderr)
+    if head is None:
+        return stderr
+    parts = []
+    cursor = 0
+    while head is not None:
+        following = _CLIXML_HEADER.search(stderr, head.end())
+        limit = following.start() if following is not None else len(stderr)
+        root = _CLIXML_ROOT.search(stderr, head.end(), limit)
+        if root is not None:
+            close = stderr.find(_CLIXML_END, root.end(), limit)
+            if close != -1:
+                end = close + len(_CLIXML_END)
+                messages = (
+                    None if _CLIXML_DECLARATION.search(stderr, head.end(), end)
+                    else _clixml_messages(stderr[root.start():end])
+                )
+                if messages is not None:
+                    parts.extend((
+                        stderr[cursor:head.start()], stderr[head.end():root.start()], messages))
+                    cursor = end
+        head = following
+    parts.append(stderr[cursor:])
+    return b"".join(parts)
+
+
+def _wide_line_evidence(body: bytes, start: int, lf: int, codec: str) -> bool:
+    """Recognize an aligned wide LF and the text around it."""
+    non_ascii = not body[start:lf].isascii()
+    if codec == _UTF16_LE:
+        return (
+            body[start:start + 2] == b"\xff\xfe"  # tier-limit-keep: 3 BOM check inside the display decoder
+            or body[max(start, lf - 2):lf] == b"\r\0"
+            or b"\0" in body[start + 1:lf:2]
+            or (non_ascii and body[lf - 1:lf] != b"\r")
+        )
+    return (
+        body[start:start + 2] == b"\xfe\xff"  # tier-limit-keep: 3 BOM check inside the display decoder
+        or body[max(start, lf - 3):lf] == b"\0\r\0"
+        or b"\0" in body[start:lf - 1:2]  # tier-limit-keep: 3 aligned NUL evidence inside the display decoder
+        or non_ascii
+    )
+
+
+def _wide_line(body: bytes, start: int, lf: int) -> tuple[int, str | None]:
+    """Detect a UTF-16 line ending at LF, using the current line's alignment."""
+    if (lf - start) % 2 == 0 and body[lf + 1:lf + 2] == b"\0":  # tier-limit-keep: 3 aligned wide-LF check inside the display decoder
+        end = lf + 2
+        if _wide_line_evidence(body, start, lf, _UTF16_LE):
+            return end, _UTF16_LE
+    elif (lf - start) % 2 == 1 and body[lf - 1:lf] == b"\0":
+        if _wide_line_evidence(body, start, lf, _UTF16_BE):
+            return lf + 1, _UTF16_BE
+    return lf + 1, None
+
+
+def _wide_tail_codec(body: bytes) -> str | None:
+    """Recognize an unterminated wide line when it carries a BOM or NUL pattern."""
+    if len(body) < 2 or len(body) % 2:
+        return None
+    for bom, codec in _BOM_CODECS:
+        if body.startswith(bom):
+            return codec
+    odd_nuls = body[1::2].count(b"\0")
+    even_nuls = body[0::2].count(b"\0")
+    if odd_nuls >= 2 and even_nuls == 0:  # tier-limit-keep: 3 NUL-pattern evidence inside the display decoder
+        return _UTF16_LE
+    if even_nuls >= 2 and odd_nuls == 0:  # tier-limit-keep: 3 NUL-pattern evidence inside the display decoder
+        return _UTF16_BE
+    return None
+
+
+def _has_display_bad(text: str) -> bool:
+    return any(
+        (ord(ch) < 32 and ch not in "\t\n\r") or ord(ch) == 0x7F
+        or 0xD800 <= ord(ch) <= 0xDFFF
+        for ch in text
+    )
+
+
+def _decode_line(body: bytes, codec: str | None) -> str:
+    if body.startswith(_UTF8_BOM):
+        rest = body[len(_UTF8_BOM):]
+        try:
+            return rest.decode("utf-8")
+        except UnicodeDecodeError:
+            return rest.decode("utf-8", errors="replace")
+    if codec is not None:
+        for bom, bom_codec in _BOM_CODECS:
+            if codec == bom_codec and body.startswith(bom):
+                body = body[len(bom):]
+                break
+        try:
+            return body.decode(codec)
+        except UnicodeDecodeError:
+            return body.decode(codec, errors="replace")
+    for narrow_codec in ("utf-8", "cp949"):
+        try:
+            return body.decode(narrow_codec)
+        except UnicodeDecodeError:
+            continue
+    utf8 = body.decode("utf-8", errors="replace")
+    cp949 = body.decode("cp949", errors="replace")
+    if body and len(body) % 2 == 0:
+        for wide_codec in (_UTF16_LE, _UTF16_BE):
+            try:
+                wide = body.decode(wide_codec)
+            except UnicodeDecodeError:
+                continue
+            if wide and not _has_display_bad(wide):
+                return wide
+    if cp949.count("\ufffd") < utf8.count("\ufffd"):
+        return cp949
+    return utf8
+
+
+def _split_output_lines(body: bytes) -> list[bytes]:
+    lines = []
+    start = 0
+    for match in _LINE_FEED.finditer(body):
+        end, _codec = _wide_line(body, start, match.start())
+        lines.append(body[start:end])
+        start = end
+    if start < len(body):
+        lines.append(body[start:])
+    return lines
+
+
+def decode_output_bytes(data: bytes) -> str:
+    """Decode stored output for display only; storage keeps the raw bytes.
+
+    Complete CLIXML documents are rendered as their readable messages.
+    Detection order per line: BOM, UTF-16 pattern, strict UTF-8, strict
+    cp949, then the lossier-safe narrow reading.
+    """
+    rendered = render_powershell_stderr(data)
+    if b"\x00" not in rendered:
+        codec = "utf-8-sig" if rendered.startswith(_UTF8_BOM) else "utf-8"
+        try:
+            return rendered.decode(codec)
+        except UnicodeDecodeError:
+            pass
+    parts = []
+    start = 0
+    for match in _LINE_FEED.finditer(rendered):
+        end, codec = _wide_line(rendered, start, match.start())
+        parts.append(_decode_line(rendered[start:end], codec))
+        start = end
+    if start < len(rendered):
+        tail = rendered[start:]
+        parts.append(_decode_line(tail, _wide_tail_codec(tail)))
+    return "".join(parts)
+
+
+def _is_clean_utf8_window(data: bytes) -> bool:
+    if b"\x00" in data or _CLIXML_HEADER.search(data):
+        return False
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=False)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _fragment_codec(data: bytes) -> str:
+    """Codec for one wide line fragment with no complete line inside."""
+    if data.startswith(_UTF8_BOM):
+        return "utf-8-sig"
+    for bom, codec in _BOM_CODECS:
+        if data.startswith(bom):
+            return codec
+    wide = _wide_tail_codec(data)
+    if wide is not None:
+        return wide
+    for narrow_codec in ("utf-8", "cp949"):
+        decoder = codecs.getincrementaldecoder(narrow_codec)()
+        try:
+            decoder.decode(data, final=False)
+        except UnicodeDecodeError:
+            continue
+        return narrow_codec
+    return "utf-8"
+
+
+def _decode_page_window(data: bytes, *, final: bool) -> tuple[str, int]:
+    """Decode one stored page window; hold back an unfinished last line."""
+    if final:
+        return decode_output_bytes(data), len(data)
+    lines = _split_output_lines(data)
+    if not lines:
+        return "", 0
+    last = lines[-1]
+    if last.endswith(b"\n") or last.endswith(b"\n\x00"):
+        complete = lines
+    else:
+        complete = lines[:-1]  # tier-limit-keep: 3 hold back the unfinished last line of a page window
+    if not complete:
+        # One long line fills the window: decode it incrementally so a
+        # character cut by the window edge waits for the next page.
+        codec = _fragment_codec(data)
+        body = data
+        bom_len = 0
+        for bom, bom_codec in _BOM_CODECS:
+            if codec == bom_codec and body.startswith(bom):
+                body = body[len(bom):]
+                bom_len = len(bom)
+                break
+        decoder = codecs.getincrementaldecoder(codec)(errors="replace")
+        text = decoder.decode(body, final=False)
+        consumed = bom_len + len(body) - len(decoder.getstate()[0])
+        if not text and consumed == 0:
+            return decode_output_bytes(data), len(data)
+        return text, consumed
+    chunk = b"".join(complete)
+    return decode_output_bytes(chunk), len(chunk)
 
 
 class OutputStore:
@@ -202,7 +497,7 @@ class OutputStore:
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        text = raw.decode("utf-8", errors="replace")
+        text = decode_output_bytes(raw)
         truncated = len(text) > self.preview_chars
         if truncated:
             head_size, tail_size = head_tail_split(self.preview_chars)
@@ -254,11 +549,14 @@ class OutputStore:
         """Read [offset, offset+length), omitting partial UTF-8 boundary chars."""
         data = self.read_bytes(handle, owner=owner, offset=offset, length=length)
         # An offset in the middle of a character starts at the next character.
-        while data and data[0] & 0xC0 == 0x80:
-            data = data[1:]
-        # final=False buffers a partial character at the end of this range.
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        return decoder.decode(data, final=False)
+        stripped = data
+        while stripped and stripped[0] & 0xC0 == 0x80:
+            stripped = stripped[1:]
+        if _is_clean_utf8_window(stripped):
+            # final=False buffers a partial character at the end of this range.
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            return decoder.decode(stripped, final=False)
+        return decode_output_bytes(data)
 
     def read_page(self, handle: str, *, owner: str, offset: int, length: int) -> dict:
         """Read an immutable output page and report positions in stored bytes."""
@@ -273,18 +571,24 @@ class OutputStore:
                 start = _utf8_page_start(stream, start)
                 stream.seek(start)
                 data = stream.read(min(length, size - start))
-                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                text = decoder.decode(data, final=stream.tell() == size)
-                count = len(data)
-                # If even the first character does not fit, finish that one
-                # character so a small positive request can always advance.
-                while count and not text and stream.tell() < size:
-                    following = stream.read(1)
-                    if not following:
-                        break
-                    count += len(following)
-                    text = decoder.decode(following, final=stream.tell() == size)
-                consumed = count - len(decoder.getstate()[0])
+                if _is_clean_utf8_window(data):
+                    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                    text = decoder.decode(data, final=stream.tell() == size)
+                    count = len(data)
+                    # If even the first character does not fit, finish that one
+                    # character so a small positive request can always advance.
+                    while count and not text and stream.tell() < size:
+                        following = stream.read(1)
+                        if not following:
+                            break
+                        count += len(following)
+                        text = decoder.decode(following, final=stream.tell() == size)
+                    consumed = count - len(decoder.getstate()[0])
+                else:
+                    # Mixed or non-UTF-8 stored bytes: decode for display at
+                    # this page only; consumed still counts stored bytes.
+                    text, consumed = _decode_page_window(
+                        data, final=stream.tell() == size)
         end = start + consumed
         return {"content": text, "offset": start, "bytes_returned": consumed,
                 "next_offset": end, "committed_bytes": size, "eof": end == size}
@@ -309,7 +613,7 @@ class OutputStore:
                     if index < 0:
                         break
                     hits.append({"offset": position + index,
-                                 "line": line.decode("utf-8", errors="replace").rstrip("\r\n")})
+                                 "line": decode_output_bytes(line).rstrip("\r\n")})
                     start = index + len(needle)
                 position += len(line)
         return hits

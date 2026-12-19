@@ -108,7 +108,7 @@ THEME_VALUES = {'cinematic': {'--assistant-surface-bg': 'rgba(255,255,255,.045)'
            '--muted': '#6f7079',
            '--page-bg': '#f8f8fb',
            '--panel': '#ffffff',
-           '--placeholder': '#9b9ca5',
+           '--placeholder': '#6f7079',
            '--radius-md': '16px',
            '--shadow': '0 14px 36px rgba(30,28,54,.08)',
            '--sidebar': '#f1f1f5',

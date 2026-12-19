@@ -229,24 +229,329 @@ class WorkerProvenance(unittest.TestCase):
                 self.release.execute(apply=True)
             dispatch.assert_not_called()
 
+    def test_untagged_edge_version_stops_without_operator_sha(self):
+        with patch.object(self.release, "active_version", return_value=VERSION), \
+                patch.object(self.release, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(self.release, "legacy_edge_sha", return_value=None), \
+                patch.object(release, "served_asset_stamp") as stamp:
+            with self.assertRaisesRegex(release.ReleaseError, "no verified Git commit"):
+                self.release.plan(release.EDGE)
+        stamp.assert_not_called()
+
+    def test_annotated_version_passes_plan_without_operator_sha(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                patch.object(self.release, "active_version", return_value=VERSION), \
+                patch.object(self.release, "read_version", return_value={
+                    "annotations": {"workers/tag": f"git-{PREVIOUS_SHA}"},
+                }), \
+                patch.object(release, "changed_paths", return_value=[]) as compare:
+            result = self.release.plan(release.EDGE)
+        compare.assert_called_once_with(REPO, release.EDGE, PREVIOUS_SHA, TARGET_SHA)
+        self.assertEqual((result.sha, result.evidence, result.changed),
+                         (PREVIOUS_SHA, "version-tag", False))
+        self.assertEqual(output.getvalue(), "")
+
+    def test_operator_sha_matching_served_screen_stamp_is_recorded(self):
+        rel = release.Release(REPO, "npx", REPO, TARGET_SHA, active_sha=PREVIOUS_SHA)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                patch.object(rel, "active_version", return_value=VERSION), \
+                patch.object(rel, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(rel, "legacy_edge_sha", return_value=None), \
+                patch.object(release, "served_asset_stamp", return_value=PREVIOUS_SHA[:8]), \
+                patch.object(release, "changed_paths", return_value=[]) as compare:
+            result = rel.plan(release.EDGE)
+        compare.assert_called_once_with(REPO, release.EDGE, PREVIOUS_SHA, TARGET_SHA)
+        self.assertEqual((result.sha, result.evidence), (PREVIOUS_SHA, "operator-supplied"))
+        self.assertIn(
+            f"WORKER_ACTIVE_SHA_OVERRIDE=padiem-chat sha={PREVIOUS_SHA} "
+            f"served_asset_stamp={PREVIOUS_SHA[:8]} evidence=operator-supplied",
+            output.getvalue())
+
+    def test_operator_sha_matching_a_verified_tag_is_not_an_override(self):
+        rel = release.Release(REPO, "npx", REPO, TARGET_SHA, active_sha=PREVIOUS_SHA)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                patch.object(rel, "active_version", return_value=VERSION), \
+                patch.object(rel, "read_version", return_value={
+                    "annotations": {"workers/tag": f"git-{PREVIOUS_SHA}"},
+                }), \
+                patch.object(release, "changed_paths", return_value=[]):
+            result = rel.plan(release.EDGE)
+        self.assertEqual(result.evidence, "version-tag")
+        self.assertNotIn("WORKER_ACTIVE_SHA_OVERRIDE", output.getvalue())
+
+    def test_operator_sha_not_matching_served_screen_stamp_stops(self):
+        rel = release.Release(REPO, "npx", REPO, TARGET_SHA, active_sha=PREVIOUS_SHA)
+        with patch.object(rel, "active_version", return_value=VERSION), \
+                patch.object(rel, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(rel, "legacy_edge_sha", return_value=None), \
+                patch.object(release, "served_asset_stamp", return_value="deadbeef"), \
+                patch.object(release, "changed_paths") as compare:
+            with self.assertRaisesRegex(release.ReleaseError,
+                                        "does not match the served screen asset stamp"):
+                rel.plan(release.EDGE)
+        compare.assert_not_called()
+
+    def test_operator_sha_disagreeing_with_a_verified_tag_stops(self):
+        rel = release.Release(REPO, "npx", REPO, TARGET_SHA, active_sha=TARGET_SHA)
+        with patch.object(rel, "active_version", return_value=VERSION), \
+                patch.object(rel, "read_version", return_value={
+                    "annotations": {"workers/tag": f"git-{PREVIOUS_SHA}"},
+                }), \
+                patch.object(release, "served_asset_stamp") as stamp:
+            with self.assertRaisesRegex(release.ReleaseError,
+                                        "operator-supplied active SHA disagrees"):
+                rel.plan(release.EDGE)
+        stamp.assert_not_called()
+
+    def test_operator_sha_does_not_bypass_another_worker(self):
+        rel = release.Release(REPO, "npx", REPO, TARGET_SHA, active_sha=PREVIOUS_SHA)
+        with patch.object(rel, "active_version", return_value=VERSION), \
+                patch.object(rel, "read_version", return_value={"metadata": CREATED}), \
+                patch.object(release, "served_asset_stamp") as stamp:
+            with self.assertRaisesRegex(release.ReleaseError, "no verified Git commit"):
+                rel.plan(release.STT)
+        stamp.assert_not_called()
+
+
+class ConfigOnlyRelease(unittest.TestCase):
+    SWITCH = "PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED"
+    VALUE = "switch-value-never-printed"
+
+    def release(self, target=PREVIOUS_SHA, set_vars=None):
+        return release.Release(REPO, "npx", REPO, target,
+                               set_vars=set_vars if set_vars is not None else {self.SWITCH: self.VALUE})
+
+    def test_set_var_parsing_keeps_values_and_rejects_malformed_or_duplicate(self):
+        self.assertEqual(release.parse_set_vars([f"{self.SWITCH}=enabled"]), {self.SWITCH: "enabled"})
+        self.assertEqual(release.parse_set_vars([f"{self.SWITCH}="]), {self.SWITCH: ""})
+        for bad in (["NO_EQUALS"], ["lower_case=1"], ["=value"],
+                    [f"{self.SWITCH}=1", f"{self.SWITCH}=2"]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(release.ReleaseError, "--set-var"):
+                release.parse_set_vars(bad)
+
+    def test_config_only_dispatches_official_workflow_with_private_vars_and_tagged_result(self):
+        rel = self.release()
+        pin = f"release-pin/{PREVIOUS_SHA[:12]}"
+        dispatch_calls = []
+        deletes = []
+
+        def fake_github(path, payload=None, root="actions", method=None):
+            if path == "refs":
+                return json.dumps({"object": {"sha": PREVIOUS_SHA}})
+            if path.endswith("/dispatches"):
+                dispatch_calls.append(payload)
+                return '{"workflow_run_id": 123}'
+            if path.startswith("refs/heads/") and method == "DELETE":
+                deletes.append(path)
+                return ""
+            raise AssertionError(path)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                patch.object(rel, "plan", return_value=release.Plan(
+                    release.EDGE, VERSION, PREVIOUS_SHA, "version-tag", False)), \
+                patch.object(rel, "active_version", side_effect=[VERSION, NEW_VERSION]), \
+                patch.object(rel, "read_version", return_value={
+                    "id": NEW_VERSION,
+                    "annotations": {"workers/tag": f"git-{PREVIOUS_SHA}",
+                                    "workers/message": f"PADIEM Chat edge {PREVIOUS_SHA}"},
+                }), \
+                patch.object(rel, "wait"), \
+                patch.object(release, "run", return_value=f"{PREVIOUS_SHA}\trefs/heads/main\n"), \
+                patch.object(rel, "github", side_effect=fake_github):
+            rel.execute(apply=True)
+
+        self.assertEqual(dispatch_calls, [{
+            "ref": pin,
+            "inputs": {
+                "mode": "deploy_production_code",
+                "target_sha": PREVIOUS_SHA,
+                "confirmation": "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN",
+                "set_var": json.dumps({self.SWITCH: self.VALUE}, separators=(",", ":")),
+            },
+        }])
+        self.assertEqual(deletes, [f"refs/heads/{pin}"])
+        lines = output.getvalue().splitlines()
+        self.assertIn(f"WORKER_PLAN_TARGET={PREVIOUS_SHA}", lines)
+        self.assertIn(f"WORKER_PLAN=padiem-chat CONFIG_ONLY sha={PREVIOUS_SHA} version={VERSION} via=version-tag", lines)
+        self.assertIn(f"WORKER_CONFIG_ONLY=padiem-chat vars={self.SWITCH}", lines)
+        self.assertIn(f"WORKER_PREVIOUS_VERSION=padiem-chat {VERSION}", lines)
+        self.assertIn("WORKER_DISPATCH=b62-production-code-deploy-gate.yml mode=deploy_production_code "
+                      f"target_sha={PREVIOUS_SHA}", lines)
+        self.assertIn(f"WORKER_VERIFIED=padiem-chat version={NEW_VERSION} sha={PREVIOUS_SHA}", lines)
+        self.assertIn("WORKER_SMOKE_REQUIRED=YES", lines)
+        self.assertNotIn(self.VALUE, output.getvalue())
+
+    def test_config_only_dry_run_never_dispatches(self):
+        rel = self.release()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                patch.object(rel, "plan", return_value=release.Plan(
+                    release.EDGE, VERSION, PREVIOUS_SHA, "version-tag", False)), \
+                patch.object(rel, "dispatch") as dispatch:
+            rel.execute(apply=False)
+        self.assertIn("WOULD_DISPATCH mode=deploy_production_code", output.getvalue())
+        self.assertNotIn("WORKER_RUN=", output.getvalue())
+        dispatch.assert_not_called()
+
+    def test_config_only_refuses_a_different_code_commit(self):
+        rel = self.release(target=TARGET_SHA)
+        with patch.object(rel, "plan", return_value=release.Plan(
+                    release.EDGE, VERSION, PREVIOUS_SHA, "version-tag", False)), \
+                patch.object(rel, "dispatch") as dispatch:
+            with self.assertRaisesRegex(release.ReleaseError,
+                                        "config-only cannot change the code commit"):
+                rel.execute(apply=True)
+        dispatch.assert_not_called()
+
+    def test_config_only_result_must_carry_the_git_tag(self):
+        rel = self.release()
+        with patch.object(rel, "active_version", return_value=NEW_VERSION), \
+                patch.object(rel, "read_version", return_value={"id": NEW_VERSION, "annotations": {}}), \
+                patch.object(release, "SLEEP", lambda *_: None):
+            with self.assertRaisesRegex(release.ReleaseError,
+                                        "active version does not identify the release SHA"):
+                rel.verify(release.EDGE, VERSION)
+        with patch.object(rel, "active_version", return_value=NEW_VERSION), \
+                patch.object(rel, "read_version", return_value={
+                    "id": NEW_VERSION,
+                    "annotations": {"workers/message": f"PADIEM Chat edge {PREVIOUS_SHA}"},
+                }):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                rel.verify(release.EDGE, VERSION)
+        self.assertIn(f"WORKER_VERIFIED=padiem-chat version={NEW_VERSION} sha={PREVIOUS_SHA}",
+                      output.getvalue())
+
+    def test_served_asset_stamp_reads_one_stamped_screen_reference(self):
+        html = b'<script src="./app.js?v=6b1c5e0b"></script><link href="./a.css?v=6b1c5e0b">'
+
+        class Reply(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with patch.object(release, "build_opener") as opener:
+            opener.return_value.open.return_value = Reply(html)
+            self.assertEqual(release.served_asset_stamp(), "6b1c5e0b")
+        with patch.object(release, "build_opener") as opener:
+            opener.return_value.open.return_value = Reply(b'<script src="./app.js"></script>')
+            with self.assertRaisesRegex(release.ReleaseError, "stamp malformed"):
+                release.served_asset_stamp()
+        with patch.object(release, "build_opener") as opener:
+            opener.return_value.open.return_value = Reply(
+                b'<script src="./app.js?v=6b1c5e0b"></script><script src="./b.js?v=11111111"></script>')
+            with self.assertRaisesRegex(release.ReleaseError, "stamp missing or ambiguous"):
+                release.served_asset_stamp()
+
 
 class WorkflowExecution(unittest.TestCase):
     def setUp(self):
         self.release = release.Release(REPO, "npx", REPO, TARGET_SHA)
 
-    def test_both_dispatches_pin_main_and_send_only_exact_inputs(self):
+    def test_both_dispatches_pin_release_branch_and_send_only_exact_inputs(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
         for stage, workflow, mode, confirmation in (
             (release.VOICE_STAGE, "padiem-voice-mode1-production-release.yml", "activate",
              "ACTIVATE_PADIEM_MODE1_PRIVATE_STT_FROM_EXACT_MAIN"),
             (release.EDGE_STAGE, "b62-production-code-deploy-gate.yml", "deploy_production_code",
              "DEPLOY_B62_PRODUCTION_CODE_FROM_EXACT_MAIN"),
         ):
+            refs_posts, dispatch_calls = [], []
+
+            def fake_github(path, payload=None, root="actions", method=None):
+                if path == "refs":
+                    refs_posts.append(payload)
+                    return json.dumps({"object": {"sha": TARGET_SHA}})
+                if path.endswith("/dispatches"):
+                    dispatch_calls.append(payload)
+                    return '{"workflow_run_id": 123}'
+                raise AssertionError(path)
+
+            rel = release.Release(REPO, "npx", REPO, TARGET_SHA)
             with self.subTest(mode=mode), patch.object(release, "run", return_value=f"{TARGET_SHA}\trefs/heads/main\n"), \
-                    patch.object(self.release, "github", return_value='{"workflow_run_id": 123}') as github:
-                self.assertEqual(self.release.dispatch(stage), 123)
-                github.assert_called_once_with(f"workflows/{workflow}/dispatches", payload={
-                    "ref": "main", "inputs": {"mode": mode, "target_sha": TARGET_SHA, "confirmation": confirmation},
-                })
+                    patch.object(rel, "github", side_effect=fake_github):
+                self.assertEqual(rel.dispatch(stage), 123)
+                self.assertEqual(refs_posts, [{"ref": f"refs/heads/{pin}", "sha": TARGET_SHA}])
+                self.assertEqual(dispatch_calls, [{
+                    "ref": pin, "inputs": {"mode": mode, "target_sha": TARGET_SHA, "confirmation": confirmation},
+                }])
+
+    def test_dispatch_still_pins_when_main_moved_ahead_of_the_target(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        seen = []
+
+        def fake_github(path, payload=None, root="actions", method=None):
+            seen.append((path, payload))
+            if path.startswith("compare/"):
+                return json.dumps({"merge_base_commit": {"sha": TARGET_SHA}})
+            if path == "refs":
+                return json.dumps({"object": {"sha": TARGET_SHA}})
+            if path.endswith("/dispatches"):
+                return '{"workflow_run_id": 123}'
+            raise AssertionError(path)
+
+        ahead = "c" * 40
+        with patch.object(release, "run", return_value=f"{ahead}\trefs/heads/main\n"), \
+                patch.object(self.release, "github", side_effect=fake_github):
+            self.assertEqual(self.release.dispatch(release.EDGE_STAGE), 123)
+        dispatch_payload = [payload for path, payload in seen if path.endswith("/dispatches")]
+        self.assertEqual(dispatch_payload[0]["ref"], pin)
+
+    def test_a_target_off_main_history_is_refused_before_any_dispatch(self):
+        seen = []
+
+        def fake_github(path, payload=None, root="actions", method=None):
+            seen.append(path)
+            if path.startswith("compare/"):
+                return json.dumps({"merge_base_commit": {"sha": "d" * 40}})
+            raise AssertionError(path)
+
+        ahead = "c" * 40
+        with patch.object(release, "run", return_value=f"{ahead}\trefs/heads/main\n"), \
+                patch.object(self.release, "github", side_effect=fake_github):
+            with self.assertRaisesRegex(release.ReleaseError, "not part of main history"):
+                self.release.dispatch(release.EDGE_STAGE)
+        self.assertEqual(seen, [f"compare/{ahead}...{TARGET_SHA}"])
+
+    def test_pin_branch_is_deleted_after_success_and_after_failure(self):
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        for failing in (False, True):
+            with self.subTest(failing=failing):
+                rel = release.Release(REPO, "npx", REPO, TARGET_SHA)
+                rel._pin_branch = pin
+                deletes = []
+
+                def fake_github(path, payload=None, root="actions", method=None):
+                    deletes.append((path, root, method))
+                    return ""
+
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), \
+                        patch.object(rel, "plan", side_effect=lambda worker:
+                                     release.Plan(worker, VERSION, PREVIOUS_SHA, "version-tag",
+                                                  worker == release.EDGE)), \
+                        patch.object(rel, "active_version", return_value=VERSION), \
+                        patch.object(rel, "dispatch", return_value=123), \
+                        patch.object(rel, "wait",
+                                     side_effect=release.ReleaseError("workflow proof failed") if failing else None), \
+                        patch.object(rel, "verify"), \
+                        patch.object(rel, "github", side_effect=fake_github):
+                    if failing:
+                        with self.assertRaisesRegex(release.ReleaseError, "workflow proof failed"):
+                            rel.execute(apply=True)
+                    else:
+                        rel.execute(apply=True)
+                self.assertEqual(deletes, [(f"refs/heads/{pin}", "git", "DELETE")])
+                self.assertIn(f"WORKER_PIN_DELETED={pin}", output.getvalue())
+                self.assertIsNone(rel._pin_branch)
 
     def test_dry_run_outputs_only_the_changed_stage_and_never_dispatches(self):
         output = io.StringIO()
@@ -289,7 +594,9 @@ class WorkflowExecution(unittest.TestCase):
                 self.assertNotIn("WORKER_SMOKE_REQUIRED=", output.getvalue())
 
     def test_wait_requires_the_returned_run_and_successful_production_job(self):
-        result = {"head_sha": TARGET_SHA, "head_branch": "main", "event": "workflow_dispatch",
+        pin = f"release-pin/{TARGET_SHA[:12]}"
+        self.release._pin_branch = pin
+        result = {"head_sha": TARGET_SHA, "head_branch": pin, "event": "workflow_dispatch",
                   "path": f".github/workflows/{release.VOICE_STAGE.workflow}", "status": "completed",
                   "conclusion": "success", "run_attempt": 1}
         with patch.object(self.release, "github", return_value=json.dumps(result)) as github, \
@@ -299,6 +606,10 @@ class WorkflowExecution(unittest.TestCase):
             github.assert_called_once_with("runs/123")
             job.assert_called_once_with(release.VOICE_STAGE, 123, 1)
         with patch.object(self.release, "github", return_value=json.dumps({**result, "head_sha": PREVIOUS_SHA})):
+            with self.assertRaisesRegex(release.ReleaseError, "SHA mismatch"):
+                self.release.wait(release.VOICE_STAGE, 123)
+        # A run dispatched from any other branch is not this release's run.
+        with patch.object(self.release, "github", return_value=json.dumps({**result, "head_branch": "main"})):
             with self.assertRaisesRegex(release.ReleaseError, "SHA mismatch"):
                 self.release.wait(release.VOICE_STAGE, 123)
 

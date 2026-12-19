@@ -64,6 +64,12 @@ class MemoryHistoryStore:
         del self.conversations[conversation_id]
         return True
 
+    async def trash_conversation(self, user_id, conversation_id, *, product_scope):
+        # #9911: the in-memory auth contract keeps its simple hard-remove fake;
+        # the real D1 trash path is covered by test_9911_conversation_trash.py.
+        return await self.delete_conversation(
+            user_id, conversation_id, product_scope=product_scope)
+
     async def append_exchange(self, user_id, conversation_id, user_text, assistant_text,
                               project_id=None, *, product_scope):
         if conversation_id is None:

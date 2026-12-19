@@ -257,6 +257,22 @@ def _read_json(path: Path, label: str) -> dict:
     return data
 
 
+def _validated_fallback_append(raw: object) -> dict[str, list[str]]:
+    if not isinstance(raw, dict):
+        raise ModelRegistryError("overlay: tier_fallback_append must be a mapping")
+    result = {}
+    for grade, ids in raw.items():
+        if grade not in ("free", "plus", "pro", "max"):
+            raise ModelRegistryError("overlay: invalid fallback grade")
+        if not isinstance(ids, list) or any(
+            not isinstance(model_id, str) or not _ID.fullmatch(model_id)
+            for model_id in ids
+        ):
+            raise ModelRegistryError("overlay: invalid fallback model ids")
+        result[grade] = list(ids)
+    return result
+
+
 def merge_overlay(base: dict, overlay: dict) -> dict:
     """Apply the Owner overlay to the base document.
 
@@ -269,11 +285,13 @@ def merge_overlay(base: dict, overlay: dict) -> dict:
     merged = json.loads(json.dumps(base))
     if not overlay:
         return merged
-    unknown = set(overlay) - {"schema_version", "providers", "models", "retired_models", "conversation_model_selection"}
+    unknown = set(overlay) - {"schema_version", "providers", "models", "retired_models", "conversation_model_selection", "tier_fallback_append"}
     if unknown:
         raise ModelRegistryError("overlay: unexpected keys")
     if "schema_version" in overlay and overlay["schema_version"] != 1:
         raise ModelRegistryError("overlay: unsupported schema")
+    if "tier_fallback_append" in overlay:
+        _validated_fallback_append(overlay["tier_fallback_append"])
 
     providers = overlay.get("providers", {})
     if not isinstance(providers, dict):
@@ -387,22 +405,56 @@ def _current_base_document(path: Path | None = None) -> dict:
     return _read_json(target, "registry")
 
 
-def write_overlay(update: dict, path: Path | None = None) -> dict:
+def write_overlay(update: dict, path: Path | None = None, *, fallback_append=None, fallback_remove=None) -> dict:
     """Merge ``update`` into the overlay and install it in one validated step.
 
-    ``update`` carries only ``providers`` / ``models`` / ``retired_models``.
-    The effective document is validated before the overlay file is replaced, so
-    a rejected edit never becomes the thing the next boot reads.
+    ``update`` may not replace tier data. ``fallback_append`` maps product
+    grades to model-ID lists, extending each in order without duplicates;
+    ``fallback_remove`` is a list of IDs removed from every grade (for
+    retirement/deletion). Removal wins if an ID appears in both arguments.
+    The effective install document never contains this overlay-only field.
+    Validation happens before the overlay file is replaced.
     """
     if not isinstance(update, dict) or set(update) - {"providers", "models", "retired_models", "conversation_model_selection"}:
         raise ModelRegistryError("overlay: invalid update")
+    target = overlay_path(path)
+    protected = [path or registry_path()]
+    selection_path = registry_switch_selection()
+    if selection_path:
+        protected.append(Path(selection_path).expanduser())
+    if any(target.resolve() == Path(base).resolve() for base in protected):
+        raise ModelRegistryError("overlay: cannot replace registry document")
     current = read_overlay(path)
+    base_document = _current_base_document(path)
+    if current:
+        validate_registry(merge_overlay(base_document, current))
+    fallback = _validated_fallback_append(current.get("tier_fallback_append", {}))
+    additions = _validated_fallback_append(fallback_append) if fallback_append is not None else {}
+    if fallback_remove is None:
+        fallback_remove = []
+    if not isinstance(fallback_remove, list) or any(
+        not isinstance(model_id, str) or not _ID.fullmatch(model_id)
+        for model_id in fallback_remove
+    ):
+        raise ModelRegistryError("overlay: invalid fallback removal ids")
+    removed = set(fallback_remove)
+    for grade, ids in additions.items():
+        existing = fallback.setdefault(grade, [])
+        seen = set(existing)
+        for model_id in ids:
+            if model_id not in seen:
+                existing.append(model_id)
+                seen.add(model_id)
+    fallback = {grade: [model_id for model_id in ids if model_id not in removed]
+                for grade, ids in fallback.items()}
     merged_overlay = {
         "schema_version": 1,
         "providers": dict(current.get("providers") or {}),
         "models": [dict(row) for row in current.get("models") or []],
         "retired_models": list(current.get("retired_models") or []),
     }
+    if fallback or "tier_fallback_append" in current:
+        merged_overlay["tier_fallback_append"] = fallback
     merged_overlay["providers"].update(json.loads(json.dumps(update.get("providers") or {})))
     selection = current.get("conversation_model_selection", {})
     selection_update = update.get("conversation_model_selection", {})
@@ -432,9 +484,8 @@ def write_overlay(update: dict, path: Path | None = None) -> dict:
     if not merged_overlay["retired_models"]:
         merged_overlay.pop("retired_models")
 
-    effective = merge_overlay(_current_base_document(path), merged_overlay)
+    effective = merge_overlay(base_document, merged_overlay)
     validate_registry(effective)
-    target = overlay_path(path)
     text = json.dumps(merged_overlay, ensure_ascii=False, indent=2) + "\n"
     try:
         handle, temp_path = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".")
@@ -477,9 +528,14 @@ def private_document_from_install(data: dict) -> dict:
     tiers = {}
     load = private_registry_snapshot()
     if load is not None:
-        tiers = {name: {"primary": tier["primary"],
-                        "fallback": list(tier["fallback"])}
-                 for name, tier in load.registry.tiers.items()}
+        image_key = _private_module().TIER_IMAGE_ORDER_KEY
+        for name, tier in load.registry.tiers.items():
+            entry = {"primary": tier["primary"], "fallback": list(tier["fallback"])}
+            # The grade's image order travels with its roster: an owner-console
+            # write must not silently drop it (Owner decision 2026-12-17).
+            if image_key in tier:
+                entry[image_key] = list(tier[image_key])
+            tiers[name] = entry
     providers = {}
     for provider_id, entry in data["providers"].items():
         if entry["credential_source"] != CredentialSource.PLATFORM_SECRET.value:
@@ -588,6 +644,8 @@ def validate_model_visibility(row: dict) -> None:
     from .tier_fallback import _ROSTER_GRADES
 
     if "visible_tiers" not in row and "default_candidate" not in row:
+        return
+    if "visible_tiers" not in row and row.get("default_candidate") is False:
         return
     tiers = row.get("visible_tiers")
     if (

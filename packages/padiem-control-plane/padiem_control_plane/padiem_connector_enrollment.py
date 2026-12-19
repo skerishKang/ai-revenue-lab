@@ -74,17 +74,22 @@ from .local_agent_pc_access import P01_APPROVAL_OWNER, PRODUCT_PC_ACCESS_DEFAULT
 CONNECTOR_ENROLLMENT_CONTRACT_VERSION = "padiem.connector-enrollment.v1"
 CONNECTOR_ENROLLMENT_CONSENT_VERSION = "padiem.connector-enrollment-consent.v1"
 
-#: #7732: 검토된 UI 동의 버전을 한 곳에서 관리한다. Chat 라우트·worker
-#: 클라이언트·shadow 사전 검사·권위 RPC가 모두 이 집합 하나를 읽는다.
-#: 오늘은 PC 웹 대화상자 버전만 접수된다. Android 앱에는 아직 동의 화면과
-#: 검토된 문구가 없으므로(#7732), 안드로이드 버전은 앱에 동의 화면·문구가
-#: 생기고 검토된 뒤에 이 집합에 추가한다. 그 전까지 접수된 안드로이드 버전은
-#: 지금처럼 명시적 동의 거절(403)이고, 접수된 버전은 다른 버전으로 다시
+#: #7732: 서버가 받는 UI 동의 버전은 이 한 곳에서만 정한다. Chat 라우트·worker
+#: 클라이언트·shadow 사전 검사·권위 RPC가 모두 이 집합 하나를 읽고, 앱과
+#: 문서의 값은 계약 시험(test_7732_consent_version_single_source)이 이 값과
+#: 맞춰 본다. UI마다 자기 버전 하나만 보낸다: PC 웹 대화상자
+#: (static/claw-pc-enrollment-consent.js)와 Android 앱
+#: (AndroidConnectorContract.ENROLLMENT_CONSENT_VERSION, 문구는 앱
+#: strings.xml의 enrollment_consent_*). 각 UI 라우트는 자기 UI 버전만 정확히
+#: 비교하므로, 이 집합에 버전이 늘어도 다른 UI의 라우트가 그 버전을 받지는
+#: 않는다. 문구를 바꾸면 버전 숫자를 올리고 이 집합을 함께 고친다. 집합에
+#: 없는 버전은 명시적 동의 거절(403)이고, 접수된 버전은 다른 버전으로 다시
 #: 쓰지 않는다.
 CONNECTOR_ENROLLMENT_PC_UI_CONSENT_VERSION = "pc-enrollment-consent-v1"
 CONNECTOR_ENROLLMENT_ANDROID_UI_CONSENT_VERSION = "android-enrollment-consent-v1"
 CONNECTOR_ENROLLMENT_UI_CONSENT_VERSIONS = frozenset({
     CONNECTOR_ENROLLMENT_PC_UI_CONSENT_VERSION,
+    CONNECTOR_ENROLLMENT_ANDROID_UI_CONSENT_VERSION,
 })
 
 #: The pairing authority's own safe-reference grammar, re-stated here so this

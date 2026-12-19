@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import asyncio
 import builtins
+import logging
 import re
 import time
 from dataclasses import replace
@@ -127,6 +128,7 @@ from app.orchestration_stream import orchestration_stream_enabled, orchestration
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
 from app.usage_gate import D1UsageCounterStore, UsageGate
+from app.swallowed_failure_log import log_swallowed_failure
 from app.worker_config import (
     B14_SERVICE_BINDING_NAME,
     B14_SERVICE_PROOF_SECRET_BINDING_NAME,
@@ -180,6 +182,7 @@ CHAT_INIT_TASK_SECONDS = 45
 _worker_app = None
 _worker_app_initialization = None
 _AUTOMATION_SCHEDULER_ENABLED_ENV = "PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED"
+_LOG = logging.getLogger("padiem_chat.worker")
 BACKGROUND_SCHEDULER_SOURCE_READY = True
 CRON_SOURCE_DECLARATION = False
 PRODUCTION_CRON_ACTIVATION = False
@@ -345,7 +348,10 @@ async def run_scheduled_automation_source(
             central_route_model_id=central_route_model_id,
             now=now or datetime.now(timezone.utc),
         )
-    except Exception:
+    except Exception as exc:
+        # #10034: the tick still ends with no receipt. A pass that failed is logged so
+        # it no longer looks like a pass that had nothing to do.
+        log_swallowed_failure(_LOG, event="chat_worker", stage="scheduled_automation", exc=exc)
         return None
 
 
@@ -1127,7 +1133,11 @@ class Default(WorkerEntrypoint):
         shared_login_flow = None
         if str(binding_value(self.env, "PADIEM_CHAT_SHARED_LOGIN_ENABLED") or "").strip().lower() == "true":
             from app.shared_login_flow import create_worker_shared_login_flow
-            shared_login_flow = await create_worker_shared_login_flow(self.env, identity_authority)
+            # #7161: pass the same renewal lifetime the local host passes, so
+            # the adapter re-establishes expired canonical sessions here too.
+            shared_login_flow = await create_worker_shared_login_flow(
+                self.env, identity_authority,
+                canonical_session_lifetime_seconds=settings.session_max_age_seconds)
         # #5484: the Engine admission authority resolves the engine
         # entitlement by CANONICAL subject. The B62 product-local
         # ``usr_*`` id is not a canonical subject id, so the Control
@@ -1370,6 +1380,9 @@ class Default(WorkerEntrypoint):
             ),
             claw_push_transport=build_push_transport(),
         )
+        from app.pc_work_metrics_routes import install_pc_work_metrics
+
+        install_pc_work_metrics(worker_app, b14_proof_secret)
         worker_app.state.document_parser_transport = document_parser_transport
         worker_app.state.document_parser_service_bound = (
             document_parser_transport is not None

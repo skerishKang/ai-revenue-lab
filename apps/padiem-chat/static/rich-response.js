@@ -214,7 +214,8 @@
     if (value.startsWith("|")) value = value.slice(1);
     if (value.endsWith("|")) value = value.slice(0, -1);
     const cells = value.split("|").map((cell) => cell.trim());
-    // #9672: 한 칸짜리 표도 표로 그린다(구분자 행이 맞는 때만 표가 된다).
+    // #9647: 구분자 행이 맞는 때만 표가 되며, 한 칸짜리 표는 아래에서
+    // 목록·문단으로 바꾼다.
     return cells.length >= 1 ? cells : null;
   }
 
@@ -284,6 +285,26 @@
         item.appendChild(text);
         cursor += 1;
       }
+      // #9650: 빈 줄 뒤에 들여쓴(공백 2칸 이상 또는 탭) 문단도 같은 항목의
+      // 문단으로 본다. 빈 줄 뒤 들여쓰지 않은 줄은 목록 밖 문단으로 남는다.
+      for (;;) {
+        let lookahead = cursor;
+        while (lookahead < lines.length && !lines[lookahead].trim()) {
+          lookahead += 1;
+        }
+        if (lookahead === cursor || lookahead >= lines.length) break;
+        if (isBlockStart(lines, lookahead)) break;
+        if (!/^(?:\t| {2,})/.test(lines[lookahead])) break;
+        cursor = lookahead;
+        while (cursor < lines.length && lines[cursor].trim()
+            && !isBlockStart(lines, cursor)) {
+          const text = document.createElement("p");
+          text.className = "rich-response-paragraph";
+          appendInline(text, lines[cursor].trim());
+          item.appendChild(text);
+          cursor += 1;
+        }
+      }
       list.appendChild(item);
     }
     container.appendChild(list);
@@ -341,6 +362,27 @@
     section.append(header, pre);
     container.appendChild(section);
     return cursor;
+  }
+
+  // #9647: 한 칸짜리 표는 표 카드 대신 문단(머리 칸)+목록(행)으로 바꾼다.
+  function appendSingleColumnTable(container, tableData) {
+    const [header] = tableData.header;
+    if (header) {
+      const paragraph = document.createElement("p");
+      paragraph.className = "rich-response-paragraph";
+      appendInline(paragraph, header);
+      container.appendChild(paragraph);
+    }
+    if (tableData.rows.length) {
+      const list = document.createElement("ul");
+      list.className = "rich-response-list";
+      tableData.rows.forEach(([value]) => {
+        const item = document.createElement("li");
+        appendInline(item, value);
+        list.appendChild(item);
+      });
+      container.appendChild(list);
+    }
   }
 
   function appendTable(container, tableData, tableIndex) {
@@ -429,8 +471,12 @@
 
       const tableData = tableAt(lines, index);
       if (tableData) {
-        appendTable(container, tableData, tableIndex);
-        tableIndex += 1;
+        if (tableData.header.length === 1) {
+          appendSingleColumnTable(container, tableData);
+        } else {
+          appendTable(container, tableData, tableIndex);
+          tableIndex += 1;
+        }
         index = tableData.nextIndex;
         continue;
       }

@@ -853,7 +853,6 @@ BASE_APP_ENDPOINTS = frozenset(
         "/api/auth/status",
         "/api/claw/approvals/decision",
         "/api/claw/manual-intake/execute",
-        "/api/claw/manual-intake/preview",
         "/api/claw/memory",
         "/api/claw/memory/approve",
         "/api/claw/memory/reject",
@@ -868,6 +867,11 @@ BASE_APP_ENDPOINTS = frozenset(
 # endpoints, and the server still owns both routes.
 REMOVED_FOR_SHARED_LOGIN = frozenset({"/api/auth/password/login", "/api/auth/password/register"})
 
+# #9663 stage 4: the Claw manual form and its preview POST left the shipped
+# static sources with the form module; the server route is removed too and
+# previews go through /api/util/quote/preview.
+REMOVED_MANUAL_PREVIEW = frozenset({"/api/claw/manual-intake/preview"})
+
 # #3222 surfaces an already-existing canonical read-only backend endpoint in
 # static/app.js. It does not create a #3084 backend route, so keep the historical
 # #3084 baseline intact and explicitly reconcile this independently reviewed
@@ -880,6 +884,11 @@ REMOVED_FOR_SHARED_LOGIN = frozenset({"/api/auth/password/login", "/api/auth/pas
 # is not part of the #3084 slice, so it is reconciled here explicitly rather
 # than by weakening the historical baseline.
 ALLOWED_APP_ENDPOINTS = BASE_APP_ENDPOINTS | frozenset({
+    # #9911: the owner's conversation trash list. The same existing
+    # owner-scoped GET /api/conversations route, read with trashed=1; no new
+    # server route. Restore and permanent delete use the conversation's own
+    # template-literal paths.
+    "/api/conversations?trashed=1",
     "/api/connectors/status",
     "/api/connectors/google/ticket",
     "/api/connectors/google/calendar/activate-read",
@@ -914,6 +923,10 @@ ALLOWED_APP_ENDPOINTS = BASE_APP_ENDPOINTS | frozenset({
     # data first and then deletes the common control-plane account; a partial
     # failure keeps the common account for a retry.
     "/api/account/shared-delete",
+    # #9911: 기존 프로젝트 목록 엔드포인트의 휴지통 조회 변형(쿼리만 다름).
+    "/api/projects?trashed=1",
+    # #9911: 기존 메모 목록 엔드포인트의 휴지통 조회 변형(쿼리만 다름).
+    "/api/claw/memory?trashed=1",
 })
 
 
@@ -940,8 +953,6 @@ def test_no_new_backend_route_or_worker_endpoint_is_introduced() -> None:
                + named("chat-automation-form-module.js")
                # #7216 R5 A5a: execute·승인 결정 소비자는 chat-claw-run-module.js에 있다.
                + named("chat-claw-run-module.js")
-               # #7216 R5 A5b: 미리보기 POST 소비자는 chat-claw-form-module.js에 있다.
-               + named("chat-claw-form-module.js")
                # #7216 R5 A9: 커넥터 상태 읽기 소비자는 chat-connectors-module.js에 있다.
                + named("chat-connectors-module.js")
                # #7812 R5 B5: 일정 읽기 활성화 소비자는 chat-calendar-module.js에 있다.
@@ -970,7 +981,7 @@ def test_no_new_backend_route_or_worker_endpoint_is_introduced() -> None:
     # shared login (`/auth/shared/start`). The server routes are untouched; only
     # these static consumers left.
     assert BASE_APP_ENDPOINTS - REMOVED_FOR_SHARED_LOGIN <= present
-    assert present == ALLOWED_APP_ENDPOINTS - REMOVED_FOR_SHARED_LOGIN
+    assert present == ALLOWED_APP_ENDPOINTS - REMOVED_FOR_SHARED_LOGIN - REMOVED_MANUAL_PREVIEW
 
 
 def test_no_deploy_or_environment_mutation_in_the_change() -> None:

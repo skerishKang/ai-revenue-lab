@@ -17,14 +17,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from .scout_draft import (
-    SCOUT_ATTEMPT_SECONDS,
-    SCOUT_FIRST_BYTE_SECONDS,
+from .generic_task_shared import (
+    ATTEMPT_SECONDS,
+    FIRST_BYTE_SECONDS,
     extract_first_json_object,
 )
 
-MODERATION_FIRST_BYTE_SECONDS = SCOUT_FIRST_BYTE_SECONDS
-MODERATION_ATTEMPT_SECONDS = SCOUT_ATTEMPT_SECONDS
+MODERATION_FIRST_BYTE_SECONDS = FIRST_BYTE_SECONDS
+MODERATION_ATTEMPT_SECONDS = ATTEMPT_SECONDS
 MODERATION_BUDGET_SECONDS = 20.0  # tier-limit-keep: 3 lovetree caller wait bound (default 20s)
 MODERATION_POLICY_VERSION = "community-clear-v1"
 MODERATION_DAILY_LIMIT = 2000  # tier-limit-keep: 4 전체 물리 보호 상한, 판단 횟수 한도는 러브트리가 지킴

@@ -18,6 +18,7 @@ from .history_rows import _batch_returned_row, _changed_rows
 from .history_store_core import _original_key_message_id
 from .history_text import _bounded_text, _now_iso
 from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, _merge_run_result_summaries
+from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
 from .history_store_core import StoreCore
 
 _LOG = logging.getLogger(__name__)
@@ -207,6 +208,7 @@ class RunEventStore(StoreCore):
         summary: str,
         content: str | None = None,
         status: str,
+        sources: object = None,
     ) -> bool:
         """#5015 — record the overall completion of a multi-command run.
 
@@ -289,6 +291,9 @@ class RunEventStore(StoreCore):
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
+        # #9672: 메시지가 실제로 들어갔을 때만 출처를 따로 찍는다. 처음 종결이 이긴다.
+        if message_id is not None and content is not None and _batch_returned_row(results, 1) is not None:
+            await self._stamp_assistant_sources(sources, message_id, conversation_id)
         return True
 
     async def seal_connector_run(
@@ -348,6 +353,7 @@ class RunEventStore(StoreCore):
         status: str,
         preserve_edges: bool = False,
         command_scope: str | None = None,
+        sources: object = None,
     ) -> bool:
         """#3139 — append one bounded Local Runner result to the run's conversation.
 
@@ -462,6 +468,22 @@ class RunEventStore(StoreCore):
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
+        # #9824 후속: 출처는 메시지가 들어간 뒤에 따로 찍는다. 칸이 없는
+        # DB에서는 조용히 빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고
+        # 한 줄을 남긴다(오류 종류와 대화 해시만).
+        sources_json = dump_assistant_sources(sources)
+        if sources_json is not None:
+            try:
+                await self._run(
+                    "UPDATE messages SET sources=? WHERE id=? AND conversation_id=?",
+                    sources_json, message_id, conversation_id,
+                )
+            except Exception as exc:
+                if not sources_column_missing(exc):
+                    _LOG.warning(
+                        "assistant sources save skipped error_type=%s conversation=%s",
+                        type(exc).__name__, conversation_log_ref(conversation_id),
+                    )
         return _stored()
 
     async def append_step_result_message(

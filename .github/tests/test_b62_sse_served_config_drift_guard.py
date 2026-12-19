@@ -111,7 +111,7 @@ def test_cli_reports_explicit_flag_state_only_after_valid_parity():
 
 
 def test_cli_mismatch_never_prints_flag_state_or_secret_material():
-    private = "private-sentinel-must-not-be-logged"
+    private = "not-a-password"
     settings = s("true")
     settings["result"]["bindings"].append({
         "name": "SIMULATED_AUTH", "type": "secret_text", "value": private})

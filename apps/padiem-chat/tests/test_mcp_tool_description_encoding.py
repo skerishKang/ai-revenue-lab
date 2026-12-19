@@ -79,9 +79,9 @@ def _tool_fields(tool: dict):
 @pytest.mark.parametrize("shell_user_mode_enabled", [False, True])
 def test_every_surfaced_mcp_tool_text_is_clean(shell_user_mode_enabled):
     tools = _static_tool_definitions(shell_user_mode_enabled=shell_user_mode_enabled)
-    # Exact on purpose: #7654 added the two read-only tools and #7603 adds
-    # pc_mkdir, so nineteen tools ship copy now.
-    assert len(tools) == 20, [tool["name"] for tool in tools]
+    # Exact on purpose: #7654 added the two read-only tools, #7603 adds
+    # pc_mkdir and #109 adds pc_write_attachment, so twenty-one tools ship copy now.
+    assert len(tools) == 21, [tool["name"] for tool in tools]
 
     failures = []
     for tool in tools:

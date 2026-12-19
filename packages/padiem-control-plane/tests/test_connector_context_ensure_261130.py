@@ -1,6 +1,7 @@
 """PR-B: the paired owner's connector context row is ensured once, by the authority, after judgement."""
 from __future__ import annotations
 
+import asyncio
 import pytest
 
 from test_identity_connector_account_key_read_rpc import (
@@ -73,6 +74,26 @@ def test_repeating_the_ensure_keeps_the_same_single_row():
     assert ensure(do) == {"ok": True}
     assert rows(do, subject) == 1
     assert read(do, CONTEXT, subject) == first
+
+
+def test_two_concurrent_ensures_return_the_same_single_context():
+    do = ready()
+    subject, _tenant, _sid = owner(do, context=False)
+
+    async def concurrent():
+        payload = {"product_id": B62, "product_user_id": USER_A}
+        return await asyncio.gather(
+            getattr(do, ENSURE)(dict(payload)), getattr(do, ENSURE)(dict(payload)),
+        )
+
+    answers = run(concurrent())
+    assert answers == [{"ok": True}, {"ok": True}]
+    assert rows(do, subject) == 1
+    context = read(do, CONTEXT, subject)
+    assert context["ok"] is True
+    assert ensure(do) == {"ok": True}
+    assert rows(do, subject) == 1
+    assert read(do, CONTEXT, subject) == context
 
 
 def test_each_owner_gets_only_their_own_row():

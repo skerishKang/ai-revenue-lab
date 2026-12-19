@@ -28,15 +28,176 @@
   }
   function clearHistoryUI() {
     listState.loaded = false;
+    listState.accountKey = null;
     listState.stale = false;
     listState.toolGroup = null;
+    listState.trashMode = false;
     stopWatchingMore();
     deps.clawConversationIds.clear();
     deps.clawConversationLabelsRead = null;
     deps.historyList.replaceChildren();
     deps.historySection.hidden = true;
     deps.historyEmpty.hidden = true;
+    syncTrashToggle();
     clearHistoryActionStatus();
+  }
+  function historyTrashToggle() {
+    const section = deps.historySection;
+    if (!section || typeof section.querySelector !== "function") return null;
+    return section.querySelector("#historyTrashToggleButton");
+  }
+  function syncTrashToggle() {
+    const toggle = historyTrashToggle();
+    if (!toggle) return;
+    const key = listState.trashMode ? "conversation-trash-toggle-off" : "conversation-trash-toggle";
+    toggle.textContent = deps.uiT(key);
+    toggle.setAttribute("data-locale-key", key);
+    toggle.setAttribute("aria-pressed", listState.trashMode ? "true" : "false");
+    toggle.setAttribute("aria-label", deps.uiT(key));
+  }
+  function buildTrashRow(conversation) {
+    const row = document.createElement("div");
+    row.className = "history-row history-trash-row";
+    row.dataset.conversationId = conversation.id;
+    const title = document.createElement("span");
+    title.className = "history-item";
+    title.textContent = conversation.title;
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "side-item history-trash-restore";
+    restore.textContent = deps.uiT("conversation-trash-restore");
+    restore.setAttribute("aria-label", deps.uiT("conversation-trash-restore-aria", { title: conversation.title }));
+    restore.addEventListener("click", () => { void restoreConversation(conversation.id); });
+    const permanent = document.createElement("button");
+    permanent.type = "button";
+    permanent.className = "side-item history-trash-permanent";
+    permanent.textContent = deps.uiT("conversation-trash-permanent");
+    permanent.setAttribute("aria-label", deps.uiT("conversation-trash-permanent-aria", { title: conversation.title }));
+    permanent.addEventListener("click", () => { void permanentlyDeleteConversation(conversation.id, conversation.title); });
+    row.append(title, restore, permanent);
+    return row;
+  }
+  function showHistoryTrashUndo(conversationId) {
+    showHistoryActionStatus(deps.uiT("conversation-trashed"));
+    if (!deps.historyActionStatus) return;
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "side-item history-undo";
+    undo.textContent = deps.uiT("conversation-undo");
+    undo.addEventListener("click", () => { void restoreConversation(conversationId); });
+    deps.historyActionStatus.appendChild(undo);
+  }
+  async function restoreConversation(conversationId) {
+    if (!deps.authState.authenticated || deps.inFlight) return;
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/restore`, {
+        method: "POST",
+        headers: { "Accept": "application/json" },
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data || data.restored !== true || data.conversation_id !== conversationId) {
+        const message = data && data.error && typeof data.error.message === "string"
+          ? data.error.message
+          : deps.uiT("conversation-trash-restore-failed");
+        throw new Error(message);
+      }
+      if (listState.trashMode) await loadTrashedConversations();
+      else await loadRecentConversations();
+      showHistoryActionStatus(deps.uiT("conversation-restored"));
+    } catch (error) {
+      showHistoryActionStatus(error instanceof Error && error.message
+        ? error.message : deps.uiT("conversation-trash-restore-failed"));
+    }
+  }
+  async function permanentlyDeleteConversation(conversationId, title) {
+    if (!deps.authState.authenticated || deps.inFlight) return;
+    const confirmed = await window.PadiemConfirmDialog.confirm({
+      title: deps.uiT("conversation-permanent-title"),
+      message: deps.uiT("conversation-permanent-message", { title }),
+      cancelLabel: deps.uiT("cancel"),
+      confirmLabel: deps.uiT("conversation-permanent-confirm"),
+    });
+    if (!confirmed) return;
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/permanent`, {
+        method: "DELETE",
+        headers: { "Accept": "application/json", "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ title }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data || data.purged !== true || data.conversation_id !== conversationId) {
+        const message = data && data.error && typeof data.error.message === "string"
+          ? data.error.message
+          : deps.uiT("conversation-permanent-failed");
+        throw new Error(message);
+      }
+      if (listState.trashMode) await loadTrashedConversations();
+      showHistoryActionStatus(deps.uiT("conversation-permanent-done"));
+    } catch (error) {
+      showHistoryActionStatus(error instanceof Error && error.message
+        ? error.message : deps.uiT("conversation-permanent-failed"));
+    }
+  }
+  async function loadTrashedConversations() {
+    if (!deps.authState.authenticated || !deps.authState.history_ready) {
+      listState.trashMode = false;
+      syncTrashToggle();
+      return loadRecentConversations();
+    }
+    const epoch = deps.authViewEpoch;
+    const sequence = ++historyReadSequence;
+    deps.clawConversationLabelsRead = null;
+    const current = () => epoch === deps.authViewEpoch && sequence === historyReadSequence && deps.authState.authenticated;
+    listState.stale = false;
+    renderHistorySkeleton();
+    let conversations = null;
+    try {
+      const response = await fetch("/api/conversations?trashed=1", {
+        headers: { "Accept": "application/json" },
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data || !Array.isArray(data.conversations)) {
+        const message = data && data.error && typeof data.error.message === "string"
+          ? data.error.message
+          : deps.uiT("conversation-trash-load-failed");
+        throw new Error(message);
+      }
+      conversations = data.conversations;
+    } catch (_) {
+      if (!current()) return;
+      listState.loaded = false;
+      renderHistoryLoadFailed();
+      return;
+    }
+    if (!current()) return;
+    clearHistoryActionStatus();
+    deps.clawConversationIds.clear();
+    stopWatchingMore();
+    historyButtons.clear();
+    listState.pinnedLabelDrawn = false;
+    listState.toolGroup = null;
+    deps.historyList.replaceChildren();
+    deps.historySection.hidden = false;
+    let count = 0;
+    conversations.forEach((conversation) => {
+      if (!conversation || typeof conversation.id !== "string" || typeof conversation.title !== "string") return;
+      deps.historyList.appendChild(buildTrashRow(conversation));
+      count += 1;
+    });
+    deps.historyEmpty.textContent = deps.uiT("conversation-trash-empty");
+    deps.historyEmpty.hidden = count !== 0;
+    listState.loaded = true;
+    listState.accountKey = historyAccountKey();
+    syncTrashToggle();
+  }
+  async function toggleHistoryTrash() {
+    if (!deps.authState.authenticated || !deps.authState.history_ready) return;
+    listState.trashMode = !listState.trashMode;
+    syncTrashToggle();
+    await loadRecentConversations();
   }
   // #6119: the recent list is loading, never blank. The sidebar shows gray
   // rows until the answer lands, and a read that produced no answer asks one
@@ -81,16 +242,34 @@
   const TOOL_REQUEST_PREFIX = "\uc678\ubd80 AI \ub3c4\uad6c \uc694\uccad:";
   // The one conversation a connector keeps per token and day (#21) carries this title.
   const CONNECTOR_CONVERSATION_PREFIX = "\uc678\ubd80 AI PC \uc791\uc5c5";
-  // 2026-12-02: the recent list is one page at a time and starts folded.
+  // 2026-12-02: the recent list is one page at a time. #9612 made expanded the
+  // default (#9667); a remembered fold is honored by sidebar-sections.
   const HISTORY_PAGE_SIZE = 20;
   const historyButtons = new Map();
-  const listState = { loaded: false, stale: false, cursor: null, loadingMore: false,
-    moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null };
+  const listState = { loaded: false, accountKey: null, stale: false, cursor: null, loadingMore: false,
+    moreRow: null, observer: null, pinnedLabelDrawn: false, toolGroup: null, trashMode: false };
+  let firstPageFlight = null;
+  let firstPageFlightAccountKey = null;
 
   function isToolRequestTitle(title) {
     return title.startsWith(TOOL_REQUEST_PREFIX) || title.startsWith(CONNECTOR_CONVERSATION_PREFIX);
   }
   // The folded list is not read: it loads when the person opens it.
+  // The account the loaded page belongs to, from the identity the screen
+  // already shows (no new request). The wire profile carries no id, so the
+  // mailbox string is the stable key; without one nothing is remembered.
+  function historyAccountKey() {
+    const user = deps.authState && deps.authState.user;
+    const email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    return email ? "email:" + email : null;
+  }
+  function historyListLoaded() {
+    // A recheck may skip the reread only for the same account that loaded
+    // the page; another tab signing in with a different account must not
+    // inherit this tab's rows.
+    return listState.loaded === true && !listState.stale
+      && listState.accountKey !== null && listState.accountKey === historyAccountKey();
+  }
   function historyCollapsed() {
     const section = deps.historySection;
     return Boolean(section && section.classList && section.classList.contains("is-collapsed"));
@@ -341,10 +520,36 @@
     }
   }
   async function loadRecentConversations() {
+    if (listState.trashMode) {
+      if (deps.authState.authenticated && deps.authState.history_ready) return loadTrashedConversations();
+      listState.trashMode = false;
+      syncTrashToggle();
+    }
     if (!deps.authState.authenticated || !deps.authState.history_ready) {
+      const definitiveGuest = deps.authState.ready === true
+        && deps.authState.authenticated !== true
+        && deps.authState.session_state !== "expired";
       listState.loaded = false;
       listState.stale = false;
-      clearHistoryUI();
+      if (!definitiveGuest) {
+        clearHistoryUI();
+        return;
+      }
+      // #7365 + #9565 stage 3: a definitive guest sees the section heading and
+      // the honestly-empty note (applyAuthState draws the same shape). The
+      // expand announcement from sidebar-sections can arrive after that
+      // presentation when the auth answer came early; keep the guest shape
+      // here too so the note is not cleared away by whichever runs last.
+      listState.toolGroup = null;
+      stopWatchingMore();
+      deps.clawConversationIds.clear();
+      deps.clawConversationLabelsRead = null;
+      deps.historyList.replaceChildren();
+      deps.historySection.hidden = false;
+      deps.historyEmpty.textContent = deps.uiT("history-empty");
+      deps.historyEmpty.hidden = false;
+      syncTrashToggle();
+      clearHistoryActionStatus();
       return;
     }
     if (historyCollapsed()) {
@@ -356,6 +561,21 @@
       deps.historyEmpty.hidden = true;
       return;
     }
+    // #9797: at boot two triggers can ask for the first page at once (the
+    // sidebar-sections expand announcement and the auth-ready read). While
+    // the first read is in flight, later callers join it instead of asking
+    // the server again. Once a page has loaded, refresh reads fetch fresh.
+    // A loaded page from another account is cleared before the fresh read,
+    // so its rows never stay on screen for the new account.
+    deps.historyEmpty.textContent = deps.uiT("history-empty");
+    syncTrashToggle();
+    const currentAccountKey = historyAccountKey();
+    if (listState.loaded && listState.accountKey !== currentAccountKey) clearHistoryUI();
+    // Joining an in-flight first read is only safe for the account that
+    // started it; another account reads fresh instead (and the late old
+    // answer is discarded on arrival below).
+    if (firstPageFlight && firstPageFlightAccountKey === currentAccountKey) return firstPageFlight;
+    const flight = (async () => {
     const epoch = deps.authViewEpoch;
     const sequence = ++historyReadSequence;
     deps.clawConversationLabelsRead = null;
@@ -373,6 +593,7 @@
         if (attempt === 1) data = null;
       }
     }
+    if (historyAccountKey() !== currentAccountKey) return;
     if (!data) {
       listState.loaded = false;
       renderHistoryLoadFailed();
@@ -407,6 +628,7 @@
       deps.historyEmpty.hidden = data.has_tool === true;
       if (data.has_tool !== true) deps.historyEmpty.hidden = normalConversationCount + toolRequestRows.length !== 0;
       listState.loaded = true;
+      listState.accountKey = currentAccountKey;
       // Optional thread labels never hold the conversation list behind an
       // independent identity/Engine read. The list is already usable here.
       if (data.conversations.length) {
@@ -418,6 +640,18 @@
       listState.loaded = false;
       renderHistoryLoadFailed();
     }
+    })();
+    if (!listState.loaded) {
+      firstPageFlight = flight;
+      firstPageFlightAccountKey = currentAccountKey;
+      flight.finally(() => {
+        if (firstPageFlight === flight) {
+          firstPageFlight = null;
+          firstPageFlightAccountKey = null;
+        }
+      });
+    }
+    return flight;
   }
   // Which saved conversations are Claw threads decides which screen one opens on.
   // The list asks about the rows it has just drawn (never before drawing them), one
@@ -633,6 +867,7 @@
       } else {
         deps.setNote(deps.idleNote());
       }
+      showHistoryTrashUndo(id);
     } catch (error) {
       deps.setNote(error instanceof Error ? error.message : deps.uiT("conversation-delete-failed"), "error");
     }
@@ -655,8 +890,13 @@
         });
         window.addEventListener("resize", placeOpenHistoryMenus);
         deps.historyList.addEventListener("scroll", placeOpenHistoryMenus, { passive: true });
-        // The list starts folded and is read when it is opened (2026-12-02). A list
-        // that was never read, or that changed while folded, is read now.
+        const trashToggle = historyTrashToggle();
+        if (trashToggle && !trashToggle.__historyTrashWired) {
+          trashToggle.__historyTrashWired = true;
+          trashToggle.addEventListener("click", () => { void toggleHistoryTrash(); });
+        }
+        // A folded list is read when it is opened. A list that was never
+        // read, or that changed while folded, is read now.
         document.addEventListener("padiem:sidebar-section", (event) => {
           const detail = event && event.detail;
           if (!detail || detail.kind !== "history" || detail.expanded !== true) return;
@@ -671,6 +911,7 @@
         renderHistoryLoadFailed,
         fetchRecentConversations,
         loadRecentConversations,
+        historyListLoaded,
         ensureClawConversationLabels,
         clearHistoryActionStatus,
         showHistoryActionStatus,

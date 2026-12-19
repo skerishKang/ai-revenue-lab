@@ -184,3 +184,52 @@ def test_fallback_attempt_honors_requested_depth_when_its_row_allows_it(registry
     }))
     clamped = turn_depth(fallback, turn, selected_model=MODEL)
     assert clamped is not None and clamped.effort == "medium"
+
+
+def _no_turn(client, text="hello", *, stream=False):
+    return post(client, chat_surface(), {
+        "model": MODEL, "messages": [{"role": "user", "content": text}], "stream": stream,
+        "business14": {"max_retries": 0, "product_tier": "max"},
+    })
+
+
+def _reasoning_supported(monkeypatch):
+    from dataclasses import replace
+    from app.pilot.catalog import CATALOG_BY_ID
+
+    model = CATALOG_BY_ID[MODEL]
+    monkeypatch.setitem(CATALOG_BY_ID, MODEL, replace(
+        model, reasoning_supported=True, reasoning_default="high",
+    ))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_absent_depth_uses_tier_default(recorded_provider, monkeypatch, stream):
+    # #9652: no conversation_options at all -> the tier default depth
+    # (normal, hence medium) reaches the provider instead of the model's
+    # own reasoning default.
+    client, calls = recorded_provider
+    assert _apply(client).status_code == 200
+    _reasoning_supported(monkeypatch)
+    result = _no_turn(client, stream=stream)
+    assert result.status_code == 200, result.text
+    assert calls[-1]["reasoning_effort"] == "medium"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_absent_depth_unsupported_model_sends_no_effort(recorded_provider, stream):
+    client, calls = recorded_provider
+    assert _apply(client).status_code == 200
+    result = _no_turn(client, stream=stream)
+    assert result.status_code == 200, result.text
+    assert "reasoning_effort" not in calls[-1]
+
+
+def test_explicit_depth_unchanged_when_reasoning_supported(recorded_provider, monkeypatch):
+    client, calls = recorded_provider
+    assert _apply(client).status_code == 200
+    _reasoning_supported(monkeypatch)
+    assert _turn(client, "explicit deep", depth="deep").status_code == 200
+    assert calls[-1]["reasoning_effort"] == "high"
+    assert _turn(client, "explicit off", depth="off").status_code == 200
+    assert calls[-1]["reasoning_effort"] == "none"

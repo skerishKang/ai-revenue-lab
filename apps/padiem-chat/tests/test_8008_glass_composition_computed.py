@@ -632,7 +632,7 @@ EXPECTED_R7 = {
         "caret-color": "rgb(23, 32, 42)",
         "outline-style": "none",
     },
-    "placeholder": "rgba(37, 48, 58, 0.48)",
+    "placeholder": "rgb(83, 96, 108)",  # #9799: opaque Glass placeholder for higher contrast.
     "composerPlain": {
         "border-color": "rgba(255, 255, 255, 0.22)",
         "box-shadow": "rgba(255, 255, 255, 0.07) 0px 1px 0px 0px inset, "

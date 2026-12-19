@@ -22,7 +22,7 @@ foreach ($item in $Inputs) {
         throw 'Expected paired helper and parser binaries'
     }
 }
-$Receipt = Get-Content -LiteralPath $HelperReceiptPath -Raw | ConvertFrom-Json
+$Receipt = Get-Content -LiteralPath $HelperReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $HelperHash = (Get-FileHash -LiteralPath $HelperExe -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($Receipt.version -cne $Version -or $Receipt.sha256 -cne $HelperHash -or
     [IO.Path]::GetFullPath([string]$Receipt.exe) -cne [IO.Path]::GetFullPath($HelperExe) -or
@@ -50,6 +50,9 @@ foreach ($item in $Inputs) {
 $Manifest = [ordered]@{
     schema = 1
     version = $Version
+    # #105: from 0.3.0-rc8 the helper carries the browser child; the server
+    # runs it only when the verified manifest declares it.
+    capabilities = @('pc-browser-child')
     artifacts = $Records
 }
 $ManifestFile = Join-Path $Bundle 'pc-helper-manifest.json'

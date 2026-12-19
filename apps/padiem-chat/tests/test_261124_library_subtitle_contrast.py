@@ -90,7 +90,10 @@ def _painted_ratio(page):
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright not installed")
 def test_library_subtitle_contrast(site):
-    rule = source.rule_declarations("library.css", ".library-subtitle")
+    # #9566 PR5: geometry comes from the common frame description, but the
+    # ink stays on the library's own tagline token (its home-theme value
+    # keeps painted contrast where the shared muted ink falls short).
+    rule = source.rule_declarations("library.css", ".library-view .library-subtitle")
     assert rule.get("color") == "var(--standalone-tagline-text)"
     assert rule.get("opacity", "1") == "1"
     observations = []

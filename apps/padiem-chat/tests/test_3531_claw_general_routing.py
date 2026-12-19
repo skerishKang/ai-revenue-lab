@@ -50,13 +50,13 @@ def test_no_composer_diversion_anywhere_in_static() -> None:
 
 
 def test_quotation_workflow_requires_explicit_manual_submit() -> None:
-    # The manual form keeps its own submit listener posting the selected
-    # action to preview; the execute button posts to execute. Both are
-    # user-invoked controls, never the composer default.
+    # #9663 stage 4: the manual form and its preview submit are removed.
+    # The execute fetch remains only in the shared run module; quotation
+    # work starts from the Util quote tool, never the composer default.
     facts = manual_workflow_facts()
-    for key in ("form_submit_listener", "preview_fetch", "execute_fetch", "action_value"):
-        assert facts[key] is True
-    assert facts["missing_actions"] == []
+    assert facts["form_absent"] is True
+    assert facts["preview_fetch_absent"] is True
+    assert facts["execute_fetch"] is True
 
 
 def test_general_chat_transport_untouched() -> None:
@@ -78,28 +78,29 @@ def test_claw_default_view_is_general_not_manual() -> None:
     # default. Auth loss also falls back to general, never to manual.
     facts = view_facts()
     for key in (
-        "general_view_set", "general_manual_hidden", "manual_view_set",
-        "manual_visible", "session_bind", "auth_guard_before_reset",
+        "general_view_set", "general_manual_form_absent", "manual_view_absent",
+        "manual_form_absent_in_nav", "session_bind", "auth_guard_before_reset",
     ):
         assert facts[key] is True
     # R5 A10: openClawWorkspace moved to chat-nav-module.js - the one general reset lives there.
     assert facts["nav_general_count"] == 1
     # With the inbox gone, only the automation fallback still resets to general.
     assert facts["general_reset_count"] == 1
-    assert facts["nav_manual_count"] == 1
+    # #9663 stage 4: no manual view remains to open.
+    assert facts["nav_manual_count"] == 0
 
 
 def test_manual_workflow_is_explicitly_reachable_only() -> None:
-    # #9658 minimal B: no entry control on the Claw start screen. The manual
-    # view opens only through the utility quote path's explicit event; the
-    # guarded nav wiring itself stays.
+    # #9663 stage 4: the manual workflow is removed entirely — no entry
+    # control, no click listener, no utility handoff event. The guarded
+    # nav wiring itself stays for the remaining entries.
     facts = manual_entry_facts()
     assert facts["entry_bar_id"] is False
     assert facts["entry_button_id"] is False
     assert facts["bar_in_wrap"] is False
-    assert facts["click_listener"] is True
+    assert facts["click_listener"] is False
     assert facts["wire_call"] is True
-    assert facts["utility_event_listener"] is True
+    assert facts["utility_event_listener"] is False
     assert facts["workspace_title"] is True
 
 
@@ -150,10 +151,11 @@ def test_memory_surfaces_stay_secondary() -> None:
     facts = memory_facts()
     for element_id in ("clawMemoryReview", "clawApprovedMemory"):
         assert facts["hidden_by_id"][element_id] is True
-    # R5 A2: 1 definition in chat-memory-module.js + 1 app.renderMemoryProposalReview call in app.js.
+    # #9663 stage 4: the definition stays in chat-memory-module.js; the
+    # form preview call site is gone with the manual form.
     assert facts["definition_count"] == 1
-    assert facts["app_call_count"] == 1
-    assert facts["total_count"] == 2
+    assert facts["app_call_count"] == 0
+    assert facts["total_count"] == 1
 
 
 def test_sticky_bottom_reserve_intact() -> None:

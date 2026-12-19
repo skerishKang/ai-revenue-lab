@@ -39,12 +39,7 @@
   }
 
   function stamp(value) {
-    if (typeof value !== "string" || !value) return "—";
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return "—";
-    const pad = (n) => String(n).padStart(2, "0");
-    return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate()) +
-      " " + pad(parsed.getHours()) + ":" + pad(parsed.getMinutes());
+    return window.PadiemAdminTime ? window.PadiemAdminTime.stamp(value) : "—";
   }
 
   function stateCell(row) {
@@ -76,8 +71,9 @@
     return wrap;
   }
 
-  function cell(content) {
+  function cell(content, className) {
     const td = node("td");
+    if (className) td.className = className;
     td.append(content);
     return td;
   }
@@ -115,14 +111,14 @@
     body.replaceChildren();
     for (const row of slots) {
       const tr = node("tr");
-      const name = node("td");
+      const name = node("td", null, "col-name");
       const strong = node("strong", row.slot, "slot-name");
       strong.append(node("small", "슬롯 " + row.slot_number));
       name.append(strong);
       tr.append(name);
-      tr.append(cell(providersCell(row.provider_ids)));
+      tr.append(cell(providersCell(row.provider_ids), "col-opt"));
       tr.append(cell(stateCell(row)));
-      const modified = node("td", null, "mtime");
+      const modified = node("td", null, "mtime col-opt");
       if (row.file_modified_at) {
         modified.append(node("div", stamp(row.file_modified_at)));
         modified.append(node("small", MODIFIED_SOURCES[row.file_modified_source] || "", "dim"));
@@ -130,8 +126,8 @@
         modified.append(node("span", "—", "dim"));
       }
       tr.append(modified);
-      tr.append(node("td", stamp(row.last_success_at), row.last_success_at ? "mtime" : "dim"));
-      tr.append(cell(errorsCell(row, ledger.state)));
+      tr.append(node("td", stamp(row.last_success_at), row.last_success_at ? "mtime col-opt" : "dim col-opt"));
+      tr.append(cell(errorsCell(row, ledger.state), "col-opt"));
       body.append(tr);
     }
 

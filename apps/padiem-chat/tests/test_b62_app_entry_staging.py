@@ -77,6 +77,8 @@ STAGED_PATHS = {
     # 2026-11-02: #6620 — 축사·SNS 참고 글 'PC에서 가져오기'가 문서를 tus로 올리므로
     # 의원 앱이 Chat과 같은 업로드 모듈 사본을 싣는다.
     f"{ENTRY_PREFIX}/static/project-file-upload.js",
+    # #9554: the council app's own public feedback widget (운영센터 받은함 접수).
+    f"{ENTRY_PREFIX}/static/site-feedback.js",
     f"{ENTRY_PREFIX}/static/tus-upload.js",
     f"{ENTRY_PREFIX}/index.html",
 }

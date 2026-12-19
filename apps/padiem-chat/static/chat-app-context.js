@@ -24,7 +24,7 @@
     loginDialog: ["closeAuthDialog", "openAuthDialog", "setAuthFormError", "syncAuthDialogMethods"],
     settings: ["closeSettings", "selectedProductTier"],
     project: ["loadProjects", "renderProjectState"],
-    history: ["loadRecentConversations"],
+    history: ["loadRecentConversations", "historyListLoaded"],
     runHistory: ["syncClawRunHistoryVisibility"],
   };
   const ACCESSOR_SHADOW_ALLOWLIST = new Set(Object.values(DEFERRED_API_NAMES).flat());

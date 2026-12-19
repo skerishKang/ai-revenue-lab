@@ -18,16 +18,21 @@ from .mcp_gateway_account_routes import (
     mcp_oauth_clients_get, mcp_oauth_client_delete,
 )
 
-from .mcp_gateway_transport import MCP_GATEWAY_PATH, mcp_gateway_endpoint
+from .mcp_gateway_transport import (
+    MCP_GATEWAY_PATH, mcp_gateway_alias_endpoint, mcp_gateway_endpoint,
+)
 
 from .mcp_oauth import mcp_oauth_routes
 
 from .chat_routes import api_chat, api_chat_stream
+from .chat_continue_routes import register_chat_continue_routes
 from .conversation_model_options import PATH as CONVERSATION_OPTIONS_PATH, conversation_options_endpoint
 
 from .byok_routes import (
     byok_detect, byok_register,
     custom_credential_delete,
+    custom_credential_permanent_delete,
+    custom_credential_restore,
     custom_credential_save,
     custom_credential_status,
     custom_credential_test,
@@ -37,6 +42,8 @@ from .byok_routes import (
 
 from .conversation_routes import (
     api_conversation_detail,
+    api_conversation_permanent_delete,
+    api_conversation_restore,
     api_conversation_search,
     api_conversation_update,
     api_conversations,
@@ -65,6 +72,9 @@ def register_chat_routes(routes: list) -> None:
         Route("/api/conversations/{conversation_id}", api_conversation_detail, methods=["GET", "DELETE"]),
         # #7175: owner-scoped rename/pin. Same path, mutating method only.
         Route("/api/conversations/{conversation_id}", api_conversation_update, methods=["PATCH"]),
+        # #9911: owner-scoped conversation trash restore/permanent delete.
+        Route("/api/conversations/{conversation_id}/restore", api_conversation_restore, methods=["POST"]),
+        Route("/api/conversations/{conversation_id}/permanent", api_conversation_permanent_delete, methods=["DELETE"]),
         # #3436 B2c: the GET-only canonical conversation surface for the paired
         # Desktop. Identity is the canonical broker device session, derived
         # server-side; it creates, deletes and writes nothing, and no browser
@@ -92,6 +102,9 @@ def register_chat_routes(routes: list) -> None:
         Route("/api/chat/custom/credential", custom_credential_status, methods=["GET"]),
         Route("/api/chat/custom/credential", custom_credential_save, methods=["PUT"]),
         Route("/api/chat/custom/credential", custom_credential_delete, methods=["DELETE"]),
+        # #9911 keys: restore a trashed key, or delete it for good.
+        Route("/api/chat/custom/credential/restore", custom_credential_restore, methods=["POST"]),
+        Route("/api/chat/custom/credential/permanent", custom_credential_permanent_delete, methods=["DELETE"]),
         # #5121 PADIEM Custom (BYOK) multi-provider routes: the customer key
         # lane, separate from the B14 managed model routes.
         Route("/api/chat/custom/credential/test", custom_credential_test, methods=["GET"]),
@@ -112,5 +125,11 @@ def register_chat_routes(routes: list) -> None:
         Route(MCP_APPROVALS_PATH, mcp_approvals_get, methods=["GET"]),
         Route(MCP_APPROVAL_PATH, mcp_approval_post, methods=["POST"]),
         Route(MCP_GATEWAY_PATH, mcp_gateway_endpoint, methods=["POST", "GET", "DELETE", "OPTIONS"]),
+        # One alias word after the path is the same MCP; anything else under it
+        # is answered by that same handler with a plain 404.
+        Route(MCP_GATEWAY_PATH + "/{alias:path}", mcp_gateway_alias_endpoint,
+              methods=["POST", "GET", "DELETE", "OPTIONS"]),
         *mcp_oauth_routes(),
     ])
+    # #9591 2단계: 끊긴 마지막 턴 이어서 받기(분리 모듈).
+    register_chat_continue_routes(routes)

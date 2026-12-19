@@ -162,7 +162,7 @@ def test_second_deployment_annotation_disagreement_is_reported_without_leaking()
     _, after = version(f.SECOND_BEFORE, False), version(f.SECOND_FAILED_PATCH, True)
     after["result"]["annotations"] = {
         "workers/message": f"B62 production code {f.SECOND_SOURCE_SHA}"}
-    other_message = "private-deployment-text-sentinel"
+    other_message = "not-a-password"
     result = f.second_incident_lineage(
         after, _historical_deployment_page(other_message))
     assert result["second_version_message_lineage"] == "EXACT"

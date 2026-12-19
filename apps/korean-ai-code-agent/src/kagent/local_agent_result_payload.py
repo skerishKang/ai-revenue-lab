@@ -6,12 +6,16 @@ File reads still require their existing, unmodified UTF-8 payload.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 
 from padiem_ai_core.pc_shell_selection import PC_SHELL_NAMES, SHELL_POWERSHELL
 
-from .local_agent_shell_streams import combine_process_streams, read_system_shell_streams
+from .local_agent_meshcentral_private_reader import MAX_READ_ENVELOPE_BYTES
+from .local_agent_shell_streams import (
+    combine_process_streams, read_system_shell_streams, render_powershell_stderr,
+)
 
 _UTF16_LE = "utf-16-le"
 _UTF16_BE = "utf-16-be"
@@ -99,6 +103,22 @@ def _decode_line(body: bytes, codec: str | None) -> tuple[str, str | None, bool]
     # Keep the narrow codec that can still read the most of an invalid line.
     utf8 = body.decode("utf-8", errors="replace")
     cp949 = body.decode("cp949", errors="replace")
+    # #9124-10: a BOM-less UTF-16 tail with no LF and no NUL pattern (Hangul
+    # syllables carry no NUL) reaches here because both narrow strict decodes
+    # failed. A clean wide decode is the reading the PC printed; a wide decode
+    # with controls or lone surrogates is binary, not text, and stays lossy.
+    if body and len(body) % 2 == 0:
+        for wide_codec in (_UTF16_LE, _UTF16_BE):
+            try:
+                wide = body.decode(wide_codec)
+            except UnicodeDecodeError:
+                continue
+            if (
+                wide
+                and not any(ord(ch) in _DISPLAY_CONTROLS or ord(ch) == 0x7F
+                             or 0xD800 <= ord(ch) <= 0xDFFF for ch in wide)
+            ):
+                return wide, wide_codec, False
     if cp949.count("\ufffd") < utf8.count("\ufffd"):
         return cp949, "cp949", True
     return utf8, None, True
@@ -147,8 +167,10 @@ def result_payload(dispatch, outcome) -> dict | None:
     body = outcome.body
     encoding = None
     lossy = False
+    streams = None
     if dispatch.kind == "command":
         command = getattr(dispatch, "command_text", None)
+        streams = None
         if isinstance(command, str) and command.startswith("$env:PADIEM_MCP_COMMAND_B64="):
             shell = next(
                 (name for name in PC_SHELL_NAMES if f";$env:PADIEM_MCP_SHELL='{name}';" in command),
@@ -157,6 +179,18 @@ def result_payload(dispatch, outcome) -> dict | None:
             streams = read_system_shell_streams(body) if shell is not None else None
             if streams is not None:
                 body = combine_process_streams(*streams) if shell == SHELL_POWERSHELL else b"".join(streams)
+        if streams is None:
+            raw_stdout = getattr(outcome, "stream_stdout", None)
+            raw_stderr = getattr(outcome, "stream_stderr", None)
+            if isinstance(raw_stdout, (bytes, bytearray)) and isinstance(raw_stderr, (bytes, bytearray)):
+                # The caller already combined the display body (stderr rendered);
+                # the raw streams ride beside it unchanged (#9124-10).
+                streams = (bytes(raw_stdout), bytes(raw_stderr))
+            else:
+                # #9124-10: a plain command body can still carry PowerShell's
+                # CLIXML stderr (console and legacy lanes). Render it for
+                # display here, the one display conversion point.
+                body = render_powershell_stderr(body)
         text, encoding, lossy = _command_text(body)
     else:
         try:
@@ -176,9 +210,29 @@ def result_payload(dispatch, outcome) -> dict | None:
         "content_sha256": hashlib.sha256(submitted).hexdigest(),
         "content_bytes": len(submitted),
     }
+    if dispatch.kind == "read":
+        # #107: the read lane names whether its bytes were an image. The
+        # server refuses this key on every other kind, so it rides only here,
+        # and only when the outcome recorded a verdict.
+        image_flag = getattr(outcome, "content_is_image", None)
+        if isinstance(image_flag, bool):
+            payload["content_is_image"] = image_flag
     if encoding is not None:
         payload["output_encoding"] = encoding
     if lossy:
         payload["output_encoding_lossy"] = True
         payload["output_original_bytes"] = len(body)
+    if streams is not None:
+        # #9124-10: each stream exactly as the PC captured it, stderr apart
+        # from stdout. The server verifies and stores these bytes unchanged;
+        # content_utf8 above stays the display text it already was.
+        # Follow-up: a stream over the shared wire envelope (the same 6 MB
+        # the server stores originals under) is not carried as bytes at all:
+        # only its size and digest ride the wire, and the server records it
+        # as too large for the bonus store. The display text is unaffected.
+        for name, raw in (("stdout", streams[0]), ("stderr", streams[1])):
+            payload[name + "_sha256"] = hashlib.sha256(raw).hexdigest()
+            payload[name + "_bytes"] = len(raw)
+            if len(raw) <= MAX_READ_ENVELOPE_BYTES:
+                payload[name + "_b64"] = base64.b64encode(raw).decode("ascii")
     return payload

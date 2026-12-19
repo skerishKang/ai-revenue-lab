@@ -27,3 +27,5 @@ jobs:
         run: node --test apps/padiem-chat-front/test/worker.test.mjs
       - name: Security response header tests
         run: node --test apps/padiem-chat-front/test/security-headers.test.mjs
+      - name: Refused-connection retry tests (#9705)
+        run: node --test apps/padiem-chat-front/test/refused-retry-9705.test.mjs

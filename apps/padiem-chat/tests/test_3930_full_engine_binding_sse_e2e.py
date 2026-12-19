@@ -220,8 +220,12 @@ class TestRealP01StreamBridge(unittest.TestCase):
         _, response = self.query(adapter, engine, live=False)
         # The ordinary route dispatches once to the completed Engine target,
         # not the new stream path. This fake only serves the stream endpoint,
-        # so the completed lane returns the historical bounded 502.
-        self.assertEqual(response.status_code, 502)
+        # so the completed lane returns the bounded retryable application error.
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertIs(body["ok"], False)
+        self.assertEqual(body["error"]["code"], "engine_execution_failed")
+        self.assertIs(body["error"]["retryable"], True)
         self.assertEqual(len(engine.calls), 1)
         self.assertFalse(engine.calls[0].url.endswith(ENGINE_ORCHESTRATE_STREAM_PATH))
 

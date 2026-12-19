@@ -22,8 +22,11 @@ from starlette.testclient import TestClient
 
 from app import local_cpython
 
-# Distinct from the migration-count diagnostic (155); keep both no-leak assertions.
-SECRET = ("desktop-shared-" + "x" * 40) + "-fixture-length-73"
+# The no-leak assertions also check the secret's length, so neither the
+# value nor its length may collide with ordinary startup numbers (the
+# migration-count diagnostic now prints 173/174, the local port is 8773).
+# This long unique fixture value (length 257) appears in no such line.
+SECRET = "desktop-shared-secret-fixture-9f3k7q2w8z-" + "q" * 216
 BODY = json.dumps(
     {"subject_id": "sub_1", "run_id": "run_1", "mode": "run_status"},
     separators=(",", ":"),

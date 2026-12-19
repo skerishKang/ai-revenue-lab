@@ -14,12 +14,17 @@ import re
 #: The PC could not run the browser child. The console command that starts the
 #: child names these itself when the child gives no answer of its own.
 BROWSER_RUNTIME_CODES = frozenset({
+    # The console could not join the Windows Job that contains the browser child.
+    "browser_job_unavailable",
     # No Python for the account the PC console runs as.
     "browser_runtime_missing",
     # Python was found, but the browser child module cannot be imported.
     "browser_child_missing",
     # The child module imports, but the step ended without its JSON answer.
     "browser_child_no_answer",
+    "browser_child_bundle_invalid",
+    "browser_child_execution_failed",
+    "browser_child_timeout",
 })
 
 #: The browser child's own closed refusal codes (kagent.pc_browser_tools).
@@ -42,9 +47,13 @@ _STAGES = {
 }
 
 _CODE_ANSWERS = {
+    "browser_job_unavailable": "PC에서 브라우저 작업을 안전하게 종료할 수 있는 실행 환경을 준비하지 못해 시작하지 않았습니다.",
     "browser_runtime_missing": "이 PC에는 브라우저 작업을 실행할 Python이 없어 브라우저 도구가 준비되지 않았습니다.",
     "browser_child_missing": "이 PC에는 브라우저 작업 구성요소가 설치되어 있지 않아 브라우저 도구가 준비되지 않았습니다.",
     "browser_child_no_answer": "PC의 브라우저 작업 구성요소가 답을 내지 못하고 끝났습니다.",
+    "browser_child_bundle_invalid": "PC에 설치된 브라우저 작업 구성요소를 검증할 수 없습니다.",
+    "browser_child_execution_failed": "PC에서 브라우저 작업 구성요소를 실행하거나 응답을 읽지 못했습니다.",
+    "browser_child_timeout": "PC의 브라우저 작업 구성요소가 제한 시간 안에 응답하지 않았습니다.",
     "browser_unavailable": "PC에서 작업용 브라우저를 시작하지 못했습니다. Chrome 또는 Edge와 Node.js가 필요합니다.",
     "browser_not_running": "열려 있는 웹페이지가 없습니다. 먼저 페이지를 열어 주세요.",
     "browser_url_rejected": "PC가 이 주소를 공개 웹페이지로 받아들이지 않았습니다.",

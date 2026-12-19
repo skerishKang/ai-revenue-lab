@@ -8,6 +8,7 @@ and never re-reads the PC file on a retry: a transient store failure is
 answered by resending the bytes it already holds.
 """
 from __future__ import annotations
+from padiem_ai_core.pc_browser_dispatch import BROWSER_COMMAND_PREFIX
 from padiem_ai_core.powershell_literal import PS_SINGLE_QUOTES, ps_literal, ps_utf8_literal
 from .local_agent_user_helper_guards import (
     USER_SESSION_UNAVAILABLE,
@@ -75,6 +76,7 @@ from .local_agent_session_request import (
     SessionRequestRefused, prepare_session_command, session_material,
     background_session_error, session_enabled as session_enabled_from_env, valid_polled_session_input, session_transport_failure,
 )
+from .swallowed_failure_log import log_and_return
 
 _DEVICE_ID_RAW = re.compile(r"^[A-Za-z0-9_.$:@+\-]{1,256}\Z")
 
@@ -94,6 +96,14 @@ RESULT_PATH = "/api/claw/connector/mesh-reads/result"
 #: The owner's stop, read back while a command is already running. One dispatch id
 #: in, one boolean out; nothing is claimed and nothing is written.
 CANCEL_PATH = "/api/claw/connector/mesh-reads/cancel"
+
+
+class CancelQueryUnavailable(RuntimeError):
+    """The stop query gave no confirmed answer (error, timeout, unreadable body).
+
+    #105: this is never the same as "not cancelled". A lane whose send decision
+    depends on the answer (the PC browser command) refuses to send on it.
+    """
 #: #5997: a live claim is renewed while the command still runs. The server's lease is
 #: one minute, so a third of it keeps a healthy executor always ahead of expiry while a
 #: dead one stops renewing and is re-delivered by the same lease as before. Nothing
@@ -443,6 +453,7 @@ class OracleMeshDispatch:
     #: #8037: server-declared share addresses (poll only); absent = no bound.
     share_roots: tuple[str, ...] | None = None
     system_shell_detached: bool = False
+    browser_job_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,6 +472,16 @@ class OracleMeshExecutionOutcome:
     #: itself (desktop notes and screenshot descriptions). Always text-safe.
     note: str = ""
     helper_receipt: tuple[str, str] | None = field(default=None, repr=False)
+    #: #9124-10: the raw stdout/stderr bytes exactly as the PC captured them,
+    #: kept beside the combined display body so the result wire can carry each
+    #: stream unchanged. None on lanes that never had separate streams.
+    stream_stdout: bytes | None = field(default=None, repr=False)
+    stream_stderr: bytes | None = field(default=None, repr=False)
+    #: #107: read lane only — True when the read bytes were an image (the body
+    #: is then the image envelope), False for a text read. None everywhere
+    #: else (commands, errors, legacy pending manifests): the server then
+    #: keeps its pre-flag heuristic for that result.
+    content_is_image: bool | None = field(default=None, repr=False)
 
 
 def _require_text(value: Any, name: str) -> str:
@@ -1151,6 +1172,11 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 )
         else:
             command_text = None
+        # A signed file command can supply the same reference, but not this builder's preamble.
+        tool_ref = dispatch.get("tool_request_ref")
+        browser_job_required = (kind == "command" and command_text is not None
+                                and isinstance(tool_ref, str) and tool_ref.startswith("pc_browser:")
+                                and command_text.startswith(BROWSER_COMMAND_PREFIX))
         max_bytes = None
         if kind == "read":
             supplied = dispatch.get("max_bytes")
@@ -1218,6 +1244,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             # Older servers sent an unleased SYSTEM detach bit. Use the console
             # path until a scoped job can be renewed by this executor.
             shell_detached = False
+        if browser_job_required and (user_mode or shell_detached is True or system_detached):
+            raise OracleMeshChannelRefused("browser dispatch requires a console command", leg=leg)
         session_input_text = dispatch.get("session_input_text")
         if session_input_text is not None:
             if (not user_mode or background
@@ -1255,6 +1283,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             background=background,
             shell_detached=True if system_detached else shell_detached,
             system_shell_detached=system_detached,
+            browser_job_required=browser_job_required,
             owner_ref=owner_ref,
             user_mode=user_mode,
             device_id=_require_text(dispatch.get("device_id"), "device_id") if dispatch.get("device_id") is not None else None,
@@ -1472,7 +1501,7 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._trace_read(dispatch, "read_ok_text", started,
                              encoding=encoding, bytes=len(body))
             return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=body,
+                termination="exited", exit_code=0, body=body, content_is_image=False,
             )
         try:
             raw.decode("utf-8")
@@ -1501,9 +1530,11 @@ class OracleMeshExecutor(PendingPersistenceMixin):
             self._trace_read(dispatch, "read_ok_image", started, mime=wire_mime,
                              bytes=len(raw), wire_bytes=len(wire_bytes))
             return OracleMeshExecutionOutcome(
-                termination="exited", exit_code=0, body=envelope,
+                termination="exited", exit_code=0, body=envelope, content_is_image=True,
             )
-        return OracleMeshExecutionOutcome(termination="exited", exit_code=0, body=raw)
+        return OracleMeshExecutionOutcome(
+            termination="exited", exit_code=0, body=raw, content_is_image=False,
+        )
 
     def _read_in_one_roundtrip(
         self,
@@ -1741,27 +1772,52 @@ class OracleMeshExecutor(PendingPersistenceMixin):
     def _cancel_probe(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
         """Ask the server, once per idle read slice, whether the owner stopped this.
 
-        The answer that ends a real command must come from the server's own record
-        of the owner's press, so every other case - no dispatch id, a refused
-        channel, a non-200, a body that is not that shape - is "no". Choosing "no"
-        on a transport problem is deliberate: an unreadable answer is not an owner's
-        stop, and the cost of the other reading is a PC operation that was never
-        asked to end.
+        #105: the answer is three-valued. True = the owner stopped it; False =
+        the server's own record confirmed it is not cancelled; anything else
+        (no dispatch id, a refused channel, a non-200, a timeout, a body that is
+        not that shape) raises ``CancelQueryUnavailable``. A reader that fails
+        is not an owner's stop - an ordinary running command is still left
+        alone because the command port reads any raise as "no stop" - and it is
+        also not permission to send, which the browser send decision reads from
+        the same raise.
         """
         dispatch_id = str(getattr(dispatch, "dispatch_id", "") or "")
         if not dispatch_id:
-            return lambda: False
+            def unanswered() -> bool:
+                raise CancelQueryUnavailable("no dispatch id to ask about")
+            return unanswered
 
         def probe() -> bool:
             try:
                 status, body = self._post(CANCEL_PATH, {"dispatch_id": dispatch_id})
-            except Exception:
-                return False
+            except Exception as exc:
+                raise CancelQueryUnavailable("the cancel query failed") from exc
             if status != 200 or not isinstance(body, dict):
-                return False
-            return body.get("cancelled") is True
+                raise CancelQueryUnavailable("the cancel query was not answered")
+            if body.get("ok") is False or not isinstance(body.get("cancelled"), bool):
+                raise CancelQueryUnavailable("the cancel answer is not a decision")
+            return body["cancelled"]
 
         return probe
+
+    def _owner_stop_reader(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
+        """The ordinary lanes' reading of the stop query: only a confirmed True stops.
+
+        #105: ``_cancel_probe`` raises ``CancelQueryUnavailable`` when the server
+        gave no confirmed answer, which the browser send decision must never
+        read as "not cancelled". Every other lane keeps its former reading - an
+        unreadable answer is not an owner's stop - so the same raise is False
+        here. The browser send gate never uses this wrapper.
+        """
+        probe = self._cancel_probe(dispatch)
+
+        def stopped() -> bool:
+            try:
+                return probe() is True
+            except Exception as exc:
+                return log_and_return(exc, "local_agent_oracle_mesh_executor", "owner_stop_reader", False)
+
+        return stopped
 
     def _line_guard(self, dispatch: OracleMeshDispatch) -> Callable[[], bool]:
         """Ask the server whether this PC's console may be cleared at all.
@@ -2568,6 +2624,8 @@ class OracleMeshExecutor(PendingPersistenceMixin):
                 payload.pop("shell_detached", None)
             if not dispatch.system_shell_detached:
                 payload.pop("system_shell_detached", None)
+            if not dispatch.browser_job_required:
+                payload.pop("browser_job_required", None)
             started = self._background_manager().start(
                 payload, owner=self._background_owner(dispatch)
             )
@@ -3076,6 +3134,23 @@ def main(environ: Optional[dict[str, str]] = None) -> int:
                                     about its helper and drives. Unset, it asks
                                     nothing on its own and fetches a drive list
                                     only for a PC the queue lists as requested
+      PADIEM_MESH_TRUSTED_ACCOUNTS  optional; comma separated <node_ref>=<SID>
+                                    entries, each naming the same person's other
+                                    local account on that one PC, which the
+                                    private staging checks then do not count as
+                                    another account (#10020). node_ref is the
+                                    node id this executor sends the PC's commands
+                                    to (--id); an entry counts on that PC only.
+                                    A bare SID (first format) counts on every PC
+                                    and is reported once by position. Only
+                                    S-1-5-21-<a>-<b>-<c>-<RID> with RID 1000 or
+                                    above is read; names, group and built-in SIDs
+                                    and node ids outside the PC identity grammar
+                                    (#5172, bare or node/<domain>/<id>) are
+                                    ignored. A job the PC helper takes on the
+                                    direct path (#9124) never reaches these
+                                    checks. Unset or empty keeps today's refusal
+                                    unchanged
     Secrets are read from files at call time; they never appear on argv.
     """
     import os

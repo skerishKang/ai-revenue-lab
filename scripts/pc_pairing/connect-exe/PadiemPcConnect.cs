@@ -23,8 +23,8 @@
 // folder it ran from, and a service whose binary sits in a temp file is a service
 // that dies at the next restart of the PC.
 //
-// What it never does: it stores nothing (the tag and the link live in this
-// process), it asks no account password, and it runs no command line the browser
+// The optional ticket handoff writes only an opaque, expiring handle. The
+// program asks no account password and runs no command line the browser
 // assembled. The installer link is refused unless it is plain https with no
 // credentials, and the bytes it fetches are checked for an executable header
 // before anything is allowed to run as SYSTEM.
@@ -211,6 +211,11 @@ namespace Padiem.Connect
         const string KeyChatOrigin = "PADIEMCHAT";
         const string KeyHelperUrl = "PADIEMHELPERURL";
         const string KeyHelperSha256 = "PADIEMHELPERSHA";
+        const string KeyInstallTicket = "PADIEMTICKET";
+        static readonly Regex InstallTicket = new Regex(
+            @"\A[0-9a-f]{64}\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z\z",
+            RegexOptions.CultureInvariant);
+        static long TrailerOffset;
         // Both the agent link and the optional helper link can be long; the
         // window has to cover the whole trailer those two lines produce.
         const int TrailerWindowBytes = 8192;
@@ -372,7 +377,7 @@ namespace Padiem.Connect
             if (options.DryRun)
             {
                 Say("점검 실행: 설치 프로그램은 실행하지 않았습니다.");
-                Say("설치 대상 " + agentUrl);
+                Say("설치 대상 " + (Value(KeyInstallTicket).Length == 0 ? agentUrl : "[주소 생략]"));
                 Say("설치 위치 " + durable);
                 Say("실행 명령 " + AgentFileName + " " + installerArguments);
                 Say("에이전트 이름 " + name);
@@ -870,6 +875,22 @@ namespace Padiem.Connect
                 userSid, accounts);
         }
 
+        static bool WriteInstallTicket(string directory, string userSid, HelperAccounts accounts,
+            string deviceId)
+        {
+            string path = Path.Combine(directory, "helper-install.ticket");
+            string activation = Value(KeyInstallTicket);
+            if (activation.Length == 0)
+            {
+                // A subsequent legacy install must not inherit a previous handoff.
+                if (File.Exists(path)) { File.Delete(path); }
+                return true;
+            }
+            if (string.IsNullOrEmpty(deviceId) || !InstallTicket.IsMatch(activation)) { return false; }
+            WriteLockedFile(path, "data", Encoding.ASCII.GetBytes(deviceId + "\n" + activation), userSid, accounts);
+            return HelperSecurityMatches(path, "data", userSid, accounts);
+        }
+
         internal static bool HelperTaskRunning(string taskPath)
         {
             // What the task store itself says about the task, asked through
@@ -1030,7 +1051,8 @@ namespace Padiem.Connect
         }
 
         internal static string InstallHelperFiles(string directory, string sourceExe,
-            string sha256, string userSid, HelperAccounts accounts, string taskPath)
+            string sha256, string userSid, HelperAccounts accounts, string taskPath,
+            string deviceId = null)
         {
             // What happens between "the downloaded bytes are the reviewed ones"
             // and "register the task": end a running helper, clear what does
@@ -1069,6 +1091,10 @@ namespace Padiem.Connect
                 if (fault.Length > 0)
                 {
                     return fault;
+                }
+                if (!WriteInstallTicket(directory, userSid, accounts, deviceId))
+                {
+                    return "ticket_acl_failed";
                 }
                 verified = true;
                 return "";
@@ -1522,7 +1548,7 @@ namespace Padiem.Connect
                     return "sha256_mismatch";
                 }
                 string fault = InstallHelperFiles(directory, temp, sha, userSid, accounts,
-                    UserHelperTaskFolder + UserHelperTaskName);
+                    UserHelperTaskFolder + UserHelperTaskName, deviceId);
                 if (fault.Length > 0)
                 {
                     return fault;
@@ -1558,6 +1584,35 @@ namespace Padiem.Connect
             }
         }
 
+        static void CopyWithoutTicket(string source, string target)
+        {
+            // The uninstaller needs the reviewed executable only, never the
+            // one-use handle or personalized download URL from the trailer.
+            if (TrailerOffset <= 0) { throw new InvalidDataException(); }
+            string pending = target + "." + Guid.NewGuid().ToString("N") + ".new";
+            try
+            {
+                using (FileStream input = File.OpenRead(source))
+                using (FileStream output = File.Open(pending, FileMode.CreateNew, FileAccess.Write))
+                {
+                    long remaining = TrailerOffset;
+                    byte[] buffer = new byte[TrailerWindowBytes];
+                    while (remaining > 0)
+                    {
+                        int count = input.Read(buffer, 0, (int)Math.Min(remaining, buffer.Length));
+                        if (count == 0) { throw new EndOfStreamException(); }
+                        output.Write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                }
+                MoveIntoPlace(pending, target);
+            }
+            finally
+            {
+                if (File.Exists(pending)) { File.Delete(pending); }
+            }
+        }
+
         static bool RegisterUninstaller()
         {
             // The Windows app list needs an uninstaller that stays on this PC. The
@@ -1579,7 +1634,14 @@ namespace Padiem.Connect
                 if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target),
                         StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Copy(source, target, true);
+                    if (Value(KeyInstallTicket).Length == 0)
+                    {
+                        File.Copy(source, target, true);
+                    }
+                    else
+                    {
+                        CopyWithoutTicket(source, target);
+                    }
                 }
                 using (Microsoft.Win32.RegistryKey baseKey =
                     Microsoft.Win32.RegistryKey.OpenBaseKey(
@@ -1907,6 +1969,11 @@ namespace Padiem.Connect
                 ? "CONNECT_EXE_CHECK=PASS"
                 : (string.IsNullOrEmpty(tag) ? "CONNECT_EXE_CHECK=NO_TRAILER" : "CONNECT_EXE_CHECK=URL_UNUSABLE"));
             Console.WriteLine("CONNECT_EXE_CHECK_TAG=" + tag);
+            if (Value(KeyInstallTicket).Length != 0)
+            {
+                Console.WriteLine("CONNECT_EXE_CHECK_TICKET="
+                    + (InstallTicket.IsMatch(Value(KeyInstallTicket)) ? "1" : "0"));
+            }
             Console.WriteLine("CONNECT_EXE_CHECK_URL_PRESENT=" + (string.IsNullOrEmpty(agentUrl) ? "0" : "1"));
             string helperUrl = CleanHttps(Value(KeyHelperUrl));
             string helperSha = (Value(KeyHelperSha256) ?? "").Trim().ToLowerInvariant();
@@ -2361,6 +2428,7 @@ namespace Padiem.Connect
                 {
                     return found;
                 }
+                TrailerOffset = length - tail.Length + marker;
                 string[] lines = text.Substring(marker + TrailerMarker.Length).Split(new string[] { "\r\n" },
                     StringSplitOptions.RemoveEmptyEntries);
                 for (int index = 0; index < lines.Length; index++)

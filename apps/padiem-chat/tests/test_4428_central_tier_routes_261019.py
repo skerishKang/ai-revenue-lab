@@ -245,18 +245,20 @@ def test_runtime_uses_central_route_and_configured_fallback_only():
     assert (resolution.ok, resolution.reason) == (False, "central_route_disabled")
 
 
-def test_runtime_preserves_static_contract_when_ledger_is_absent_or_unreadable():
+def test_runtime_preserves_static_contract_when_ledger_is_absent_and_closes_when_unreadable():
     static = asyncio.run(resolve_tier_route(
         request_state(), product="chat", tier="FREE",
         static_primary=BETA, static_fallback=ALPHA,
     ))
     assert (static.ok, static.model_id, static.source) == (True, BETA, "static")
 
+    # #10034: an unread ledger may hold a disabled grade. With no recent answer
+    # kept, the grade closes instead of answering with the static contract.
     broken = asyncio.run(resolve_tier_route(
         request_state(routes=RouteStore(RuntimeError("no such table"))),
         product="chat", tier="FREE", static_primary=BETA,
     ))
-    assert (broken.ok, broken.model_id, broken.source) == (True, BETA, "static")
+    assert (broken.ok, broken.model_id, broken.source) == (False, None, "central")
 
 
 def test_store_based_claw_resolver_serves_the_cron_automation_path():

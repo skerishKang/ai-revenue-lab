@@ -11,6 +11,7 @@ from collections.abc import Mapping
 import hashlib
 import hmac
 import json
+import logging
 import re
 import time
 
@@ -25,6 +26,9 @@ from padiem_ai_core.pc_browser_result import PcBrowserResultError, browser_obser
 from padiem_ai_core.tool_runtime import ToolHandlerError
 from padiem_ai_core.web_runtime import normalize_public_url
 from app.pc_mcp_response import bounded_mcp_response, watch_mcp_dispatch
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _OPS = {tool: tool.removeprefix("claw.pc.") for tool in BROWSER_TOOL_IDS}
 _YES = re.compile(r"^\s*(?:네|예|응|그래|맞아|진행해|해줘|확인|yes|ok|okay|go ahead)[.!。]?\s*$", re.I)
@@ -382,9 +386,12 @@ def _make_pc_browser_handler(*, tool_id, service, request_factory, secret, poll_
                     stage, "browser_command_status_timeout" if stage == "command_status" else None),
                 step=stage,
             )
-        except Exception:
+        except Exception as exc:
             # Preserve the old user-facing answer and do not replay uncertain work.
             # Cancellation (BaseException) still propagates to the existing handback.
+            log_swallowed_failure(
+                _LOG, event="pc_browser_execution",
+                stage="handler", exc=exc)
             return _unavailable(
                 op, dispatch_id,
                 reason="browser_result_unavailable" if dispatch_id else "pc_browser_unavailable",

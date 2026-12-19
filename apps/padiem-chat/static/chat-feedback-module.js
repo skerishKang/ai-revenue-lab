@@ -6,7 +6,7 @@
   const SITE_ID = /^sf_[a-f0-9]{32}$/;
   const scriptUrl = document.currentScript?.src || "";
   const state = { owner: "", epoch: 0, admin: false, siteAdmin: false, siteSites: [], siteOnly: false, siteFilter: "all", view: "compose", own: [], inbox: [],
-    ownCursor: null, adminCursor: null, unread: 0, unreadReplies: 0, bodyLimit: 4000,
+    ownCursor: null, adminCursor: null, unread: 0, unreadReplies: 0, serverUnreadReplies: 0, noticeDismissed: false, bodyLimit: 4000,
     replyLimit: 4000, dailyLimit: 10, busy: false, ownLoading: false, adminLoading: false,
     ownError: "", adminError: "", message: "", receipt: "" };
   // #7835: a request that never settles used to leave the list "loading" forever, and
@@ -45,14 +45,14 @@
     // #8316: with the dialog closed the toast may show again. Update only the
     // notice — a full paint() would re-render the list and invalidate node
     // references callers hold (e.g. the news jump button).
-    nodes.notice.hidden = !state.owner || (state.unread < 1 && state.unreadReplies < 1);
+    nodes.notice.hidden = !state.owner || state.noticeDismissed || (state.unread < 1 && state.unreadReplies < 1);
   }
   function reset() {
     state.epoch += 1;
     for (const controller of requests) controller.abort();
     requests.clear();
     Object.assign(state, { admin: false, siteAdmin: false, siteSites: [], siteOnly: false, siteFilter: "all", own: [], inbox: [], ownCursor: null, adminCursor: null,
-      unread: 0, unreadReplies: 0, bodyLimit: 4000, replyLimit: 4000, dailyLimit: 10, busy: false,
+      unread: 0, unreadReplies: 0, serverUnreadReplies: 0, noticeDismissed: false, bodyLimit: 4000, replyLimit: 4000, dailyLimit: 10, busy: false,
       ownLoading: false, adminLoading: false, ownError: "", adminError: "", message: "", receipt: "", view: "compose" });
     if (nodes?.siteFilter) nodes.siteFilter.value = "all";
     clearDraft();
@@ -172,6 +172,7 @@
     const heading = element("div", "feedback-item-heading");
     const title = element("span", "feedback-item-title");
     title.append(element("span", "feedback-date", date(item.created_at)), element("span", "feedback-summary", firstLine(item.body)));
+    if (!admin) title.append(element("span", "feedback-reply-count", copy("replies", { count: item.replies.length })));
     const badge = element("span", "feedback-status feedback-status-" + item.status, copy("status-" + item.status));
     heading.append(title, badge);
     if (admin && item.is_ai_tester) heading.append(element("span", "feedback-ai-badge", copy("ai-badge")));
@@ -230,9 +231,11 @@
         row.append(read);
       }
     }
-    const idNode = element("code", "feedback-id", item.id);
-    idNode.title = item.id;
-    row.append(idNode);
+    if (admin) {
+      const idNode = element("code", "feedback-id", item.id);
+      idNode.title = item.id;
+      row.append(idNode);
+    }
     return row;
   }
   function paintSiteRow(item) {
@@ -314,6 +317,8 @@
     const adminView = state.admin || state.siteAdmin;
     nodes.login.hidden = signedIn;
     nodes.submit.disabled = !signedIn || state.busy || state.ownLoading;
+    nodes.submit.setAttribute("aria-disabled", String(!nodes.body.value.trim()));
+    if (nodes.foot) nodes.foot.hidden = state.view !== "compose";
     nodes.body.disabled = nodes.consent.disabled = !signedIn || state.busy;
     nodes.adminTab.hidden = !adminView;
     nodes.usageTab.hidden = !state.admin;
@@ -324,7 +329,7 @@
     // #8316: at phone widths the notice sits in the page flow; with the dialog
     // open it overlapped the dialog title. The dialog already lists the items, so
     // the toast steps aside while it is open.
-    nodes.notice.hidden = !signedIn || (state.unread < 1 && state.unreadReplies < 1)
+    nodes.notice.hidden = !signedIn || state.noticeDismissed || (state.unread < 1 && state.unreadReplies < 1)
       || (nodes.dialog && nodes.dialog.open);
     nodes.noticeText.textContent = copy(state.unreadReplies > 0 ? "reply-notice" : "fixed-notice");
     for (const view of ["compose", "own", "admin", "usage"]) {
@@ -361,6 +366,23 @@
     }
     nodes.siteFilter.value = state.siteFilter;
   }
+  function unreadNoticeEvidence(rows) {
+    const keys = [];
+    let fixed = 0;
+    let replies = 0;
+    for (const item of rows) {
+      if (item.unread_fixed) {
+        fixed += 1;
+        keys.push(`fixed:${item.id}:${item.fixed_version}`);
+      }
+      if (item.unread_ops_replies > 0) {
+        const opsReplies = item.replies.filter((reply) => reply.side === "ops");
+        replies += Math.min(item.unread_ops_replies, opsReplies.length);
+        for (const reply of opsReplies) keys.push(`reply:${item.id}:${reply.id}`);
+      }
+    }
+    return { keys: new Set(keys), fixed, replies };
+  }
   async function load(admin = false, more = false) {
     if (!state.owner || state.busy || (admin && !(state.admin || state.siteAdmin))) return;
     const loading = admin ? "adminLoading" : "ownLoading", cursorKey = admin ? "adminCursor" : "ownCursor";
@@ -376,11 +398,25 @@
     if (!reply) { paint(); return; }
     if (reply.status === 200 && reply.data?.ok === true && Array.isArray(reply.data.feedback)) {
       const key = admin ? "inbox" : "own", rows = reply.data.feedback.map(admin && state.siteOnly ? entrySite : entry).filter(Boolean);
+      const previousEvidence = !admin && state.noticeDismissed ? unreadNoticeEvidence(state.own) : null;
       state[key] = more ? Array.from(new Map([...state[key], ...rows].map((item) => [item.id, item])).values()) : rows;
       state[cursorKey] = (admin && state.siteOnly ? SITE_ID : ID).test(reply.data.next_cursor) ? reply.data.next_cursor : null;
       if (!admin) {
+        const previousUnread = state.unread, previousReplies = state.serverUnreadReplies;
         state.unread = Number.isInteger(reply.data.unread_fixed_count) ? Math.max(0, reply.data.unread_fixed_count) : 0;
         state.unreadReplies = Number.isInteger(reply.data.unread_ops_replies_count) ? Math.max(0, reply.data.unread_ops_replies_count) : 0;
+        state.serverUnreadReplies = state.unreadReplies;
+        if (previousEvidence) {
+          const currentEvidence = unreadNoticeEvidence(state.own);
+          // A partial page cannot distinguish a new item from one already off-page.
+          const comparable = previousEvidence.fixed >= previousUnread && previousEvidence.replies >= previousReplies
+            && currentEvidence.fixed >= state.unread && currentEvidence.replies >= state.unreadReplies;
+          const added = comparable && [...currentEvidence.keys].some((key) => !previousEvidence.keys.has(key));
+          if (state.unread > previousUnread || state.unreadReplies > previousReplies
+              || added) {
+            state.noticeDismissed = false;
+          }
+        }
         for (const [key, value] of [["bodyLimit", reply.data.limits?.body_chars],
                                     ["replyLimit", reply.data.limits?.reply_chars],
                                     ["dailyLimit", reply.data.limits?.daily_submissions]]) {
@@ -544,13 +580,18 @@
       ownRefresh: "feedbackOwnRefresh", adminRefresh: "feedbackAdminRefresh", filter: "feedbackFilter", notice: "feedbackNotice", noticeText: "feedbackNoticeText" };
     nodes = Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, document.getElementById(id)]));
     if (Object.values(nodes).some((node) => !node)) return;
+    nodes.foot = document.getElementById("feedbackFoot");
     nodes.entry.addEventListener("click", () => show());
     nodes.form.addEventListener("submit", submit);
-    nodes.body.addEventListener("input", () => { nodes.count.textContent = copy("count", { count: Array.from(nodes.body.value).length, limit: state.bodyLimit }); });
+    nodes.body.addEventListener("input", () => { nodes.count.textContent = copy("count", { count: Array.from(nodes.body.value).length, limit: state.bodyLimit }); nodes.submit.setAttribute("aria-disabled", String(!nodes.body.value.trim())); });
     nodes.dialog.addEventListener("close", closed);
     document.getElementById("feedbackClose").addEventListener("click", close);
     nodes.login.addEventListener("click", () => { close(); document.getElementById("loginButton")?.click(); });
     document.getElementById("feedbackNoticeOpen").addEventListener("click", () => show("own"));
+    document.getElementById("feedbackNoticeClose").addEventListener("click", () => {
+      state.noticeDismissed = true;
+      nodes.notice.hidden = true;
+    });
     for (const view of ["compose", "own", "admin", "usage"]) nodes[view + "Tab"].addEventListener("click", () => show(view));
     nodes.ownRefresh.addEventListener("click", () => void load());
     nodes.adminRefresh.addEventListener("click", () => void load(true));

@@ -34,6 +34,10 @@
       const projectFilesUsage = document.getElementById("projectFilesUsage");
       const projectFilesEmpty = document.getElementById("projectFilesEmpty");
       const projectFileStatus = document.getElementById("projectFileStatus");
+      const projectTrashToggle = document.getElementById("projectTrashToggle");
+      const projectTrashPanel = document.getElementById("projectTrashPanel");
+      const projectTrashList = document.getElementById("projectTrashList");
+      const projectTrashEmpty = document.getElementById("projectTrashEmpty");
       const drivePanel = document.getElementById("projectDrivePanel");
 
       const PROJECT_BINARY_EXTENSION_MEDIA = new Map([
@@ -51,6 +55,227 @@
       let dialogProjectFiles = [];
       let highlightedProjectFileId = null;
       let projectFileBusy = false;
+      let trashGeneration = 0;
+      let trashRequest = 0;
+      let projectDialogGeneration = 0;
+      let trashBusy = false;
+
+      function trashCurrent(projectId, generation, auth) {
+        return projectDialog.open && editingProjectId === projectId && trashGeneration === generation
+          && deps.authState === auth && auth.authenticated && !projectTrashPanel.hidden;
+      }
+      async function projectTrashAction(project, permanent, generation, auth) {
+        if (trashBusy) return;
+        trashBusy = true;
+        try {
+          if (permanent) {
+            const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-confirm-title"), message: deps.uiT("project-trash-confirm-message", { name: project.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
+            if (!confirmed) return;
+          }
+          const response = permanent
+            ? await deps.fetch(`/api/projects/${encodeURIComponent(project.id)}/permanent`, {
+                method: "DELETE", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                body: JSON.stringify({ name: project.name }), cache: "no-store",
+              })
+            : await deps.fetch(`/api/projects/${encodeURIComponent(project.id)}/restore`, {
+                method: "POST", headers: { "Accept": "application/json" }, cache: "no-store",
+              });
+          if (!response.ok) {
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
+          }
+          projectFormError.hidden = true;
+          if (!permanent) await loadProjects();
+          if (projectDialog.open && editingProjectId && trashCurrent(editingProjectId, generation, auth)) {
+            await loadTrash(editingProjectId, generation, auth);
+          }
+        } catch (error) {
+          if (projectDialog.open && editingProjectId && trashCurrent(editingProjectId, generation, auth)) {
+            showProjectError(error, deps.uiT("project-trash-failed"));
+          }
+        } finally {
+          trashBusy = false;
+        }
+      }
+      async function loadTrash(projectId, generation, auth) {
+        const request = ++trashRequest;
+        try {
+          const response = await window.PadiemProjectFileUpload.listTrash(deps.fetch, projectId);
+          const data = await response.json().catch(() => null);
+          if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
+          if (!response.ok || !data || !Array.isArray(data.files)) throw deps.mappedUiError(deps.uiT("project-trash-failed"), data);
+          projectTrashList.replaceChildren();
+          const files = data.files.filter((item) => item && typeof item.id === "string" && typeof item.name === "string");
+          const projectsResponse = await deps.fetch("/api/projects?trashed=1", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          const projectsData = await projectsResponse.json().catch(() => null);
+          if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
+          const trashedProjects = projectsResponse.ok && projectsData && Array.isArray(projectsData.projects)
+            ? projectsData.projects.filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
+            : [];
+          const memoriesResponse = await deps.fetch("/api/claw/memory?trashed=1", { headers: { "Accept": "application/json" }, cache: "no-store" });
+          const memoriesData = await memoriesResponse.json().catch(() => null);
+          if (request !== trashRequest || !trashCurrent(projectId, generation, auth)) return;
+          const trashedMemories = memoriesResponse.ok && memoriesData && Array.isArray(memoriesData.memories)
+            ? memoriesData.memories.filter((item) => item && typeof item.id === "string" && typeof item.name === "string")
+            : [];
+          projectTrashEmpty.hidden = files.length !== 0 || trashedProjects.length !== 0 || trashedMemories.length !== 0;
+          if (trashedMemories.length) {
+            const heading = document.createElement("small");
+            heading.textContent = deps.uiT("project-trash-memories");
+            projectTrashList.appendChild(heading);
+            trashedMemories.forEach((memory) => {
+              const row = document.createElement("div");
+              row.className = "project-file-row";
+              const copy = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = memory.name;
+              const detail = document.createElement("small");
+              const deleted = Date.parse(memory.deleted_at);
+              detail.textContent = Number.isFinite(deleted)
+                ? deps.uiT("project-trash-date", { date: new Date(deleted).toLocaleDateString(), count: Math.max(0, Math.ceil((deleted + 30 * 86400000 - Date.now()) / 86400000)) })
+                : deps.uiT("project-trash-date-unknown");
+              copy.append(name, detail);
+              const actions = document.createElement("div");
+              const restore = document.createElement("button");
+              restore.type = "button";
+              restore.textContent = deps.uiT("project-trash-restore");
+              const purge = document.createElement("button");
+              purge.type = "button";
+              purge.textContent = deps.uiT("project-trash-permanent");
+              restore.addEventListener("click", () => memoryTrashAction(memory, false, projectId, generation, auth));
+              purge.addEventListener("click", () => memoryTrashAction(memory, true, projectId, generation, auth));
+              actions.append(restore, purge);
+              row.append(copy, actions);
+              projectTrashList.appendChild(row);
+            });
+          }
+          if (trashedProjects.length) {
+            const heading = document.createElement("small");
+            heading.textContent = deps.uiT("project-trash-projects");
+            projectTrashList.appendChild(heading);
+            trashedProjects.forEach((project) => {
+              const row = document.createElement("div");
+              row.className = "project-file-row";
+              const copy = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = project.name;
+              const detail = document.createElement("small");
+              const deleted = Date.parse(project.deleted_at);
+              detail.textContent = Number.isFinite(deleted)
+                ? deps.uiT("project-trash-date", { date: new Date(deleted).toLocaleDateString(), count: Math.max(0, Math.ceil((deleted + 30 * 86400000 - Date.now()) / 86400000)) })
+                : deps.uiT("project-trash-date-unknown");
+              copy.append(name, detail);
+              const actions = document.createElement("div");
+              const restore = document.createElement("button");
+              restore.type = "button";
+              restore.textContent = deps.uiT("project-trash-restore");
+              const purge = document.createElement("button");
+              purge.type = "button";
+              purge.textContent = deps.uiT("project-trash-permanent");
+              restore.addEventListener("click", () => projectTrashAction(project, false, generation, auth));
+              purge.addEventListener("click", () => projectTrashAction(project, true, generation, auth));
+              actions.append(restore, purge);
+              row.append(copy, actions);
+              projectTrashList.appendChild(row);
+            });
+          }
+          files.forEach((file) => {
+            const row = document.createElement("div");
+            row.className = "project-file-row";
+            const copy = document.createElement("div");
+            const name = document.createElement("strong");
+            name.textContent = file.name;
+            const detail = document.createElement("small");
+            const deleted = Date.parse(file.deleted_at);
+            detail.textContent = Number.isFinite(deleted)
+              ? deps.uiT("project-trash-date", { date: new Date(deleted).toLocaleDateString(), count: Math.max(0, Math.ceil((deleted + 30 * 86400000 - Date.now()) / 86400000)) })
+              : deps.uiT("project-trash-date-unknown");
+            copy.append(name, detail);
+            const actions = document.createElement("div");
+            const restore = document.createElement("button");
+            restore.type = "button";
+            restore.textContent = deps.uiT("project-trash-restore");
+            const purge = document.createElement("button");
+            purge.type = "button";
+            purge.textContent = deps.uiT("project-trash-permanent");
+            restore.addEventListener("click", () => trashAction(file, false, projectId, generation, auth));
+            purge.addEventListener("click", () => trashAction(file, true, projectId, generation, auth));
+            actions.append(restore, purge);
+            row.append(copy, actions);
+            projectTrashList.appendChild(row);
+          });
+        } catch (error) {
+          if (request === trashRequest && trashCurrent(projectId, generation, auth)) {
+            projectTrashEmpty.hidden = true;
+            showProjectError(error, deps.uiT("project-trash-failed"));
+          }
+        }
+      }
+      async function trashAction(file, permanent, projectId, generation, auth) {
+        if (trashBusy || !trashCurrent(projectId, generation, auth)) return;
+        const dialogGeneration = projectDialogGeneration;
+        const dialogCurrent = () => projectDialog.open && editingProjectId === projectId
+          && projectDialogGeneration === dialogGeneration && deps.authState === auth && auth.authenticated;
+        trashBusy = true;
+        try {
+          if (permanent) {
+            const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-confirm-title"), message: deps.uiT("project-trash-confirm-message", { name: file.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
+            if (!confirmed || !trashCurrent(projectId, generation, auth)) return;
+          }
+          const response = await window.PadiemProjectFileUpload.actOnTrashFile(deps.fetch, projectId, file.id, permanent);
+          if (!response.ok) {
+            if (!trashCurrent(projectId, generation, auth)) return;
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
+          }
+          if (!permanent && dialogCurrent()) await loadProjectFilesForDialog(projectId, dialogCurrent);
+          if (!trashCurrent(projectId, generation, auth)) return;
+          projectFormError.hidden = true;
+          await loadTrash(projectId, generation, auth);
+        } catch (error) {
+          if (trashCurrent(projectId, generation, auth)) showProjectError(error, deps.uiT("project-trash-failed"));
+        } finally {
+          trashBusy = false;
+        }
+      }
+      async function memoryTrashAction(memory, permanent, projectId, generation, auth) {
+        if (trashBusy || !trashCurrent(projectId, generation, auth)) return;
+        trashBusy = true;
+        try {
+          if (permanent) {
+            const confirmed = await window.PadiemConfirmDialog.confirm({ title: deps.uiT("project-trash-memory-confirm-title"), message: deps.uiT("project-trash-memory-confirm-message", { name: memory.name }), cancelLabel: deps.uiT("cancel"), confirmLabel: deps.uiT("project-trash-permanent") });
+            if (!confirmed || !trashCurrent(projectId, generation, auth)) return;
+          }
+          const url = permanent
+            ? `/api/claw/memory/${encodeURIComponent(memory.id)}/permanent`
+            : `/api/claw/memory/${encodeURIComponent(memory.id)}/restore`;
+          const options = permanent
+            ? { method: "DELETE", headers: { "Content-Type": "application/json", "Accept": "application/json" }, body: JSON.stringify({ name: memory.name }), cache: "no-store" }
+            : { method: "POST", headers: { "Accept": "application/json" }, cache: "no-store" };
+          const response = await deps.fetch(url, options);
+          if (!response.ok) {
+            if (!trashCurrent(projectId, generation, auth)) return;
+            const failedText = permanent ? "project-trash-permanent-failed" : "project-trash-failed";
+            throw deps.mappedUiError(deps.uiT(failedText), await response.json().catch(() => null));
+          }
+          if (!trashCurrent(projectId, generation, auth)) return;
+          projectFormError.hidden = true;
+          await loadTrash(projectId, generation, auth);
+        } catch (error) {
+          if (trashCurrent(projectId, generation, auth)) showProjectError(error, deps.uiT("project-trash-failed"));
+        } finally {
+          trashBusy = false;
+        }
+      }
+      async function toggleTrash() {
+        if (!editingProjectId || !deps.authState.authenticated || !deps.authState.project_files_ready) return;
+        projectTrashPanel.hidden = !projectTrashPanel.hidden;
+        projectTrashToggle.setAttribute("aria-expanded", String(!projectTrashPanel.hidden));
+        const generation = ++trashGeneration;
+        projectTrashList.replaceChildren();
+        projectTrashEmpty.hidden = true;
+        if (!projectTrashPanel.hidden) await loadTrash(editingProjectId, generation, deps.authState);
+      }
 
       // #4489: the Library entry is owned by static/library.js. The old
       // filesNavAvailable()/syncFilesNav() gate that also required project-file
@@ -300,7 +525,7 @@
           projectFilesList.appendChild(row);
         });
       }
-      async function loadProjectFilesForDialog(projectId) {
+      async function loadProjectFilesForDialog(projectId, isCurrent = () => true) {
         if (!projectId || !deps.authState.project_files_ready) {
           dialogProjectFiles = [];
           renderProjectFiles();
@@ -308,7 +533,7 @@
         }
         try {
           const files = await fetchProjectFiles(projectId);
-          if (!projectDialog.open || editingProjectId !== projectId) return;
+          if (!projectDialog.open || editingProjectId !== projectId || !isCurrent()) return;
           dialogProjectFiles = files;
           renderProjectFiles();
           if (deps.activeProject && deps.activeProject.id === projectId) {
@@ -316,7 +541,7 @@
             renderProjectState();
           }
         } catch (error) {
-          showProjectError(error, deps.uiT("project-files-load-failed"));
+          if (isCurrent()) showProjectError(error, deps.uiT("project-files-load-failed"));
         }
       }
       function projectBinaryMediaType(file) {
@@ -403,6 +628,10 @@
       }
       async function deleteProjectFile(fileId, name) {
         if (!editingProjectId || !deps.authState.project_files_ready) return;
+        const projectId = editingProjectId;
+        const auth = deps.authState;
+        const generation = trashGeneration;
+        const dialogGeneration = projectDialogGeneration;
         const confirmed = await window.PadiemConfirmDialog.confirm({
           title: deps.uiT("project-file-delete-title"),
           message: deps.uiT("project-file-delete-message", { name }),
@@ -410,12 +639,15 @@
           confirmLabel: deps.uiT("delete"),
         });
         if (!confirmed) return;
+        if (!projectDialog.open || editingProjectId !== projectId || projectDialogGeneration !== dialogGeneration || deps.authState !== auth || !auth.authenticated) return;
         try {
           const response = await deps.fetch(`/api/projects/${encodeURIComponent(editingProjectId)}/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
           if (!response.ok) throw deps.mappedUiError(deps.uiT("project-file-delete-failed"), await response.json().catch(() => null));
-          await loadProjectFilesForDialog(editingProjectId);
+          if (!projectDialog.open || editingProjectId !== projectId || projectDialogGeneration !== dialogGeneration || deps.authState !== auth) return;
+          await loadProjectFilesForDialog(projectId);
+          if (projectTrashPanel && trashCurrent(projectId, generation, auth)) await loadTrash(projectId, generation, auth);
         } catch (error) {
-          showProjectError(error, deps.uiT("project-file-delete-failed"));
+          if (projectDialog.open && editingProjectId === projectId && projectDialogGeneration === dialogGeneration && deps.authState === auth) showProjectError(error, deps.uiT("project-file-delete-failed"));
         }
       }
 
@@ -439,7 +671,15 @@
       }
       function openProjectDialog(project = null, selectedFileId = null) {
         if (!deps.projectsReady || !deps.authState.authenticated || deps.inFlight) return;
+        projectDialogGeneration++;
         editingProjectId = project ? project.id : null;
+        trashGeneration++;
+        if (projectTrashPanel && projectTrashList && projectTrashEmpty && projectTrashToggle) {
+          projectTrashPanel.hidden = true;
+          projectTrashList.replaceChildren();
+          projectTrashEmpty.hidden = true;
+          projectTrashToggle.setAttribute("aria-expanded", "false");
+        }
         highlightedProjectFileId = selectedFileId;
         projectDialogTitle.textContent = project ? deps.uiT("project-edit-title") : deps.uiT("project-new");
         projectNameInput.value = project ? project.name : "";
@@ -468,6 +708,13 @@
         projectNameInput.focus();
       }
       function closeProjectDialog() {
+        projectDialogGeneration++;
+        trashGeneration++;
+        if (projectTrashPanel && projectTrashList && projectTrashEmpty) {
+          projectTrashPanel.hidden = true;
+          projectTrashList.replaceChildren();
+          projectTrashEmpty.hidden = true;
+        }
         if (window.padiemProjectDriveFolder) window.padiemProjectDriveFolder.reset();
         if (projectDialog.open && typeof projectDialog.close === "function") projectDialog.close();
         editingProjectId = null;
@@ -553,6 +800,27 @@
             renderProjectState();
             deps.setNote(deps.idleNote());
           }
+          if (data.trashed === true && deps.runtimeNote) {
+            deps.setNote(deps.uiT("project-trashed-note"));
+            const undo = document.createElement("button");
+            undo.type = "button";
+            undo.textContent = deps.uiT("project-trash-undo");
+            undo.addEventListener("click", async () => {
+              undo.disabled = true;
+              try {
+                const restored = await deps.fetch(`/api/projects/${encodeURIComponent(deletingId)}/restore`, {
+                  method: "POST", headers: { "Accept": "application/json" }, cache: "no-store",
+                });
+                if (!restored.ok) throw deps.mappedUiError(deps.uiT("project-trash-failed"), await restored.json().catch(() => null));
+                await loadProjects();
+                renderProjects();
+                deps.setNote(deps.idleNote());
+              } catch (error) {
+                deps.setNote(deps.uiT("project-trash-failed"));
+              }
+            });
+            deps.runtimeNote.append(" ", undo);
+          }
           deps.input.focus();
         } catch (error) {
           showProjectError(error, deps.uiT("project-delete-failed"));
@@ -568,6 +836,10 @@
       }
 
       function wireProjectListeners() {
+        if (projectTrashToggle && projectTrashPanel && projectTrashList && projectTrashEmpty) {
+          projectTrashToggle.type = "button";
+          projectTrashToggle.addEventListener("click", toggleTrash);
+        }
         if (projectsNavButton) projectsNavButton.addEventListener("click", () => {
           if (!deps.projectsReady) return;
           if (projects.length === 0) openProjectDialog();

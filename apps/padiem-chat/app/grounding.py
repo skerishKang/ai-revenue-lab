@@ -21,7 +21,7 @@ from padiem_ai_core.tier_limits import ADMIN_LIMITS, MEMBER_LIMITS
 from typing import Awaitable, Callable
 
 from .b14_client import B14Client, ChatRuntimeError, MAX_ADDITIONAL_SYSTEM_CONTEXT_CHARS
-from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK
+from .feature_usage import WEB_SEARCH_FAILED, WEB_SEARCH_OK, WEB_SEARCH_ZERO
 from .model_policy import current_request_tier_id
 from .task_modes import TaskMode
 from .tool_presentations import ToolPresentationDescriptor
@@ -137,6 +137,8 @@ class _CoreWebProviderAdapter:
             await self._record_usage(WEB_SEARCH_FAILED)
             raise WebRuntimeError("web_invalid_response", "웹 검색 응답 형식을 확인하지 못했습니다.", 502)
         await self._record_usage(WEB_SEARCH_OK)
+        if len(found) == 0:
+            await self._record_usage(WEB_SEARCH_ZERO)
         return [_to_core_evidence(item) for item in found if isinstance(item, CoreEvidence)]
 
     async def fetch(self, url: str) -> CoreEvidence:

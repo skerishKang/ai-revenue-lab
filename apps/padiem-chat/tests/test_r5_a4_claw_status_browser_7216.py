@@ -336,8 +336,9 @@ def test_claw_status_forwarders_execute_in_headless_chromium_with_zero_console_e
     assert console_errors == []
     assert page_errors == []
     assert result["tier"] == "pro"
-    assert result["placeholder"] == "Paste a business request you received by chat, SMS, or email."
-    assert result["describedby"] == "clawStatus"
+    # #9663 stage 4: the manual-view placeholder branch is removed.
+    assert result["placeholder"] == "What can I do? e.g. tidy files"
+    assert result["describedby"] is None
     assert result["placeholderIdle"] == "Ask anything"
     assert result["tierAfterFalse"] == "pro"
     assert result["statusHidden"] is False

@@ -89,7 +89,9 @@ async def test_no_attachment_keeps_text_chat_contract_on_explicit_agnes():
         )
     if DEFAULT_B14_MODEL_ID in EXECUTABLE_B14_MODEL_IDS:
         assert response.status_code == 200
-        assert seen["body"]["model"] == DEFAULT_B14_MODEL_ID
+        # A default turn omits the model so B14 follows the free grade order.
+        assert "model" not in seen["body"]
+        assert seen["body"]["business14"]["product_tier"] == "free"
         system_messages = [item for item in seen["body"]["messages"] if item["role"] == "system"]
         assert len(system_messages) == 1
         # #5347: the Chat identity instruction names the request's

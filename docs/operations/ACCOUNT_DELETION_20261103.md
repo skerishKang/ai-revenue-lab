@@ -122,6 +122,7 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | pc_pairing_codes | 072 | FK 없음 → 명시 삭제 |
 | pc_install_tokens | 093 | 토큰 해시와 user_id만 저장 → 명시 삭제 |
 | pc_device_links | 072 | FK 없음 → 명시 삭제 |
+| chat_pc_work_turns | 177 | 시작 시 확인한 `product_user_id` 또는 탈퇴 시 확인한 공통 로그인 `subject_ref`로 시작·완료 기록을 삭제한다. 연결 캐시가 사라져도 삭제 전에 같은 배치에서 기존 작업의 subject 해시까지 `auth_validation_cache`의 PC 전용 표식(`deny:pc-turn`, SHA-256·만료 시각)에 반영한다. Chat만 탈퇴해도 탈퇴 후 60초까지의 서명은 거부하고 표식은 최소 121초간 유지한다. 연결과 기존 작업이 모두 없어 표식을 남길 수 없는 경우도 막기 위해 `sub_` 작업의 시작·완료는 신규·재가입 모두 로컬 프로필 생성 후 60초까지의 서명을 거부하고 61초부터의 새 서명을 허용한다. 공통 로그인과 기존 `usr_` 검증은 바뀌지 않는다. |
 | pc_helper_registration | 136 | actor_user_id: explicit deletion on D1 or COM2 queue |
 | pc_search_cursor | 150 | user_id만 저장된 검색 조건 기록 → 명시 삭제(D1 또는 COM2 큐) |
 | padiem_pc_delegations | 084 | FK CASCADE 선언, 명시 삭제 |
@@ -132,6 +133,8 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | shared_session_revoke_pending | 106 | FK 없음 → 명시 삭제(계정이 사라진 뒤 의미 없는 재시도 표식) |
 | external_token_revoke_pending | 107 | FK 없음 → 명시 삭제(같은 형태의 재시도 표식, 계정이 사라지면 폐기할 토큰이 없다) |
 | claw_execute_receipts | 108 | FK 없음 → 명시 삭제(Claw 실행 중복 방지 영수증, 60초 뒤 만료되는 응답 사본) |
+| chat_attachment_links | 184 | FK 없음 → 명시 삭제(첨부와 대화를 잇는 표, #10018) |
+| chat_attachments | 184 | FK 없음 → 명시 삭제(첨부 하나당 한 행. 저장소의 body·meta는 사용자 접두사 삭제로 함께 지워짐, #10018) |
 
 ### 2.2 다른 키로 지우는 표
 
@@ -162,6 +165,9 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | oracle_mesh_result_attempts | 마이그레이션 144. Chat과 Queue의 계정 삭제에서 `oracle_mesh_dispatch.user_id`를 익명화하는 같은 트랜잭션의 트리거가 해당 디스패치의 모든 시도 이력을 지운다. |
 | bookai_records | 공통 로그인 subject로 지운다. 배치 전에 `users.provider_subject`(공유 로그인 계정은 `'shared:'+subject`, `history.upsert_shared_user`)와 계정 링크 캐시(`auth_account_link_cache.owner_id`)를 읽어 `DELETE FROM bookai_records WHERE subject = ?`를 같은 배치에 넣는다 |
 | feature_usage_daily | 마이그레이션 163. 사용자·세션 식별 칸이 없는 일간 숫자 집계 표라 삭제 대상이 아니다(#9679) |
+| active_user_day_secrets | 마이그레이션 164. 그날 비밀값 1행만 남고 날짜가 바뀌면 지난 행을 지운다. 사용자 식별 정보가 없어 삭제 대상이 아니다(#9679) |
+| active_user_hashes | 마이그레이션 164. 그날 사용자 해시 집합만 남고 날짜가 바뀌면 지난 날 행을 지운다. 원문 아이디를 남기지 않아 삭제 대상 목록에 넣지 않는다(#9679) |
+| ai_usage_daily | 마이그레이션 166. 날짜·등급·작업 종류·호출 수·토큰 합계만 쌓이는 일간 집계 표라 삭제 대상이 아니다(#9679) |
 
 ### 2.3a 2026-11-12 재조사(#7557)로 더한 표
 

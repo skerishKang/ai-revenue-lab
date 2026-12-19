@@ -45,7 +45,7 @@ def test_feedback_assets_and_complete_locales():
     locale = sheets.locale_source()
     assert html.index("./auth-session.js") < html.index("./chat-feedback-module.js")
     assert 'href="./chat-feedback.css"' in html
-    assert '<dialog class="feedback-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">' in html
+    assert '<dialog class="feedback-dialog tool-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">' in html
     checkbox = re.search(r'<input id="feedbackConsent"[^>]*>', html).group()
     assert "checked" not in checkbox
     assert "chat-feedback" not in sheets.app_js()

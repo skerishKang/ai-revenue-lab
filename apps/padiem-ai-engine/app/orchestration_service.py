@@ -70,12 +70,15 @@ from app.service import (
     _service_error,
     build_execution_request,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 
 from app.orchestration_continuation import (
     ContinuationRecord,
     ContinuationStore,
     InMemoryContinuationStore,
 )
+
+_LOG = logging.getLogger(__name__)
 
 # #5015: the only plan agents whose tool arguments carry a PC execution target.
 # The target is a closed property: no other argument may ride along.
@@ -1351,7 +1354,10 @@ class OrchestrationEngineService:
             return None
         try:
             return self._tool_result_ledger_factory(app_id, subject_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_service",
+                stage="tool_result_ledger", exc=exc)
             return None
 
     def _pc_work_metrics(self, app_id: str, request: OrchestrationRequest, payload: Any):
@@ -1368,6 +1374,9 @@ class OrchestrationEngineService:
             identity = json.dumps([app_id, subject, session], ensure_ascii=False, separators=(",", ":"))
             turn_id = "pcturn_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
             collector = PcWorkMetricsCollector(turn_id=turn_id)
+            start = getattr(self._pc_work_metrics_reporter, "start", None)
+            if callable(start):
+                collector.on_first_model_call = lambda fields: self._schedule_metrics(start, fields)
             collector.ledger_identity = {
                 "product": "claw" if app_id in {"b54-padiem-claw", "padiem-claw"} else "chat",
                 "subject_ref": subject,
@@ -1438,14 +1447,25 @@ class OrchestrationEngineService:
         collected mid-flight, and its completion callback logs a failure.
         Nothing from the payload is logged, and nothing is retried here.
         """
-        task = asyncio.ensure_future(self._pc_work_metrics_reporter(payload))
-        self._pc_work_metrics_tasks.add(task)
-        task.add_done_callback(self._pc_work_metrics_delivered)
+        task = self._schedule_metrics(self._pc_work_metrics_reporter, payload)
+        if task is None:
+            return
         # asyncio.wait neither cancels the task nor re-raises its failure (a
         # shield would, and asyncio then logs the exception text itself).
         done, _pending = await asyncio.wait({task}, timeout=PC_WORK_METRICS_ANSWER_GRACE_SECONDS)
         if not done:
             logging.getLogger(__name__).info("pc_work_metrics_delivery_deferred")
+
+    def _schedule_metrics(self, send, payload):
+        # Starts share the same task lifetime as final reports, without delaying execution.
+        try:
+            task = asyncio.ensure_future(send(payload))
+        except Exception:
+            logging.getLogger(__name__).warning("pc_work_metrics_report_failed")
+            return None
+        self._pc_work_metrics_tasks.add(task)
+        task.add_done_callback(self._pc_work_metrics_delivered)
+        return task
 
     def _pc_work_metrics_delivered(self, task: asyncio.Task[Any]) -> None:
         self._pc_work_metrics_tasks.discard(task)
@@ -1887,7 +1907,10 @@ class OrchestrationEngineService:
                         persisted = await persisted
                     if persisted is not True:
                         raise ValueError("trusted Office receipt not persisted")
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="orchestration_service",
+                    stage="office_read_receipt", exc=exc)
                 # Continuation is already consumed; never return success or
                 # dispatch a local file operation when durable evidence
                 # recording is unknown. Owner must start a fresh operation.

@@ -298,22 +298,70 @@ def _rejects_response_format(error_body: bytes | str | None) -> bool:
     return "response_format" in text.lower()
 
 
+def _carry_retry_after(exc: PilotError, headers: Any) -> PilotError:
+    """Attach the failed response's headers to the error (#9865).
+
+    Only the names iteration happens here — the retry policy parses the
+    value. The log-only diagnostic attribute matches the existing
+    ``timeout_phase``/``_go_vendor_diagnostic`` pattern: it never reaches a
+    response body.
+    """
+    exc.retry_after_headers = headers
+    return exc
+
+
+# #10054: machine error codes an upstream uses to say the account cannot pay
+# now. Only these bounded code fields are read, never the free-form message.
+_INSUFFICIENT_QUOTA_CODES = frozenset({
+    "insufficient_quota",
+    "insufficient_balance",
+    "insufficient_credits",
+    "quota_exceeded",
+})
+
+
+def _declares_insufficient_quota(body_text: str) -> bool:
+    """Whether an upstream error body declares the account cannot serve now.
+
+    Reads the machine code fields only: ``error.type`` and ``error.code`` on
+    the usual error envelope, else the top-level ``type`` / ``code``.
+    """
+    if not body_text:
+        return False
+    try:
+        payload = json.loads(body_text)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    error = payload.get("error")
+    candidates: list[Any] = []
+    if isinstance(error, dict):
+        candidates.extend((error.get("type"), error.get("code")))
+    candidates.extend((payload.get("type"), payload.get("code")))
+    return any(
+        isinstance(value, str) and value.strip().casefold() in _INSUFFICIENT_QUOTA_CODES
+        for value in candidates
+    )
+
+
 def _raise_upstream_error(
-    status: int, provider_id: str = "", body_text: str = "", *, model_id: str = "unknown"
+    status: int, provider_id: str = "", body_text: str = "", *, model_id: str = "unknown",
+    headers: Any = None,
 ) -> None:
     if status in (401, 403):
         if provider_id == "tokenharbor":
             # #6828: this message is returned to the caller as error.message,
             # so it names no Provider. The Provider id stays in the log line
             # that records the upstream status.
-            raise UpstreamAuthFailed(
+            raise _carry_retry_after(UpstreamAuthFailed(
                 "상위 인증이 거부되었습니다. "
                 "B14 서버 측 공급업체 인증 및 접근 정책을 확인하십시오."
-            )
-        raise UpstreamAuthFailed()
+            ), headers)
+        raise _carry_retry_after(UpstreamAuthFailed(), headers)
     if status == 429:
         if provider_id == "kilo":
-            raise KiloFreeRateLimited()
+            raise _carry_retry_after(KiloFreeRateLimited(), headers)
         # #2003 SenseNova normalization: the gateway answers capacity
         # pressure with 429 rate_limit_error "Server is busy" (measured
         # 2026-09-06). Unlike an hourly quota this is transient, so it maps
@@ -321,15 +369,25 @@ def _raise_upstream_error(
         # retryable=True, 429) and #1988's same-route retry absorbs it.
         # The engine keeps seeing a retryable upstream_* code (#1947 path).
         if provider_id == "sensenova" and is_transient_busy_429(body_text):
-            raise UpstreamBusyRateLimited()
-        raise UpstreamRateLimited()
+            raise _carry_retry_after(UpstreamBusyRateLimited(), headers)
+        raise _carry_retry_after(UpstreamRateLimited(), headers)
+    # #10054: HTTP 402, and any other 4xx whose body declares insufficient
+    # quota, means this provider cannot serve the request right now (its
+    # account balance/quota is exhausted), not that the request is invalid.
+    # It travels as an UpstreamClientError reason the fallback policy allows,
+    # the same way 429 already advances, while the public code and status stay
+    # the existing 502 upstream_client_error mapping.
+    quota_declared = 400 <= status < 500 and _declares_insufficient_quota(body_text)
+    if status == 402 or quota_declared:
+        reason = "upstream_insufficient_quota" if quota_declared else f"upstream_http_{status}"
+        raise _carry_retry_after(UpstreamClientError(status, reason=reason), headers)
     if status == 400:
-        raise malformed("upstream_http_400", provider=provider_id, model=model_id, path="http_status")
+        raise _carry_retry_after(malformed("upstream_http_400", provider=provider_id, model=model_id, path="http_status"), headers)
     if 500 <= status < 600:
-        raise UpstreamServerError()
+        raise _carry_retry_after(UpstreamServerError(), headers)
     if 300 <= status < 500:
-        raise UpstreamClientError(status)
-    raise malformed("unexpected_http_status", provider=provider_id, model=model_id, path="http_status")
+        raise _carry_retry_after(UpstreamClientError(status), headers)
+    raise _carry_retry_after(malformed("unexpected_http_status", provider=provider_id, model=model_id, path="http_status"), headers)
 
 
 def _require_owner_allowed_live_model(
@@ -896,7 +954,8 @@ async def call_platform_chat_completions(
                             response.headers, error_body,
                         )
                     _raise_upstream_error(
-                        response.status_code, platform_provider_id, error_body, model_id=model_id
+                        response.status_code, platform_provider_id, error_body, model_id=model_id,
+                        headers=response.headers,
                     )
                 body_bytes = await _read_bounded_body(
                     response, cap=_completed_response_cap(), started_at=request_started,
@@ -969,6 +1028,7 @@ async def call_platform_chat_completions(
                             _raise_upstream_error(
                                 response.status_code, platform_provider_id,
                                 error_bytes.decode("utf-8", "replace"), model_id=model_id,
+                                headers=response.headers,
                             )
                         body_bytes = await _read_bounded_body(
                             response, cap=_completed_response_cap(), started_at=request_started,
@@ -1365,7 +1425,7 @@ async def stream_platform_chat_completions(
                     try:
                         _raise_upstream_error(
                             response.status_code, platform_provider_id, error_body,
-                            model_id=model_id,
+                            model_id=model_id, headers=response.headers,
                         )
                     except PilotError as exc:
                         exc.upstream_status = response.status_code
@@ -1609,6 +1669,7 @@ async def call_user_credential_chat_completions(
                     _raise_upstream_error(
                         response.status_code, credential.provider_id,
                         error_bytes.decode("utf-8", "replace"), model_id=model_id,
+                        headers=response.headers,
                     )
                 body_bytes = await _read_bounded_body(
                     response, cap=_completed_response_cap(), started_at=request_started,
@@ -1762,6 +1823,7 @@ async def stream_user_credential_chat_completions(
                     _raise_upstream_error(
                         response.status_code, credential.provider_id,
                         error_bytes.decode("utf-8", "replace"), model_id=model_id,
+                        headers=response.headers,
                     )
                 async for chunk in _iter_sse_bounded_slices(
                     response, started_at=request_started,

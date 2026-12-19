@@ -38,7 +38,6 @@ from .claw_telegram_delivery_routes import (
 from .claw_routes import (
     claw_approval_decision,
     claw_manual_intake_artifact,
-    claw_manual_intake_preview,
     claw_manual_intake_execute,
     claw_manual_intake_quote_compare,
     claw_runs_history,
@@ -49,6 +48,7 @@ from .claw_telegram_routes import claw_telegram_ingest
 
 from .account_skill_routes import (
     skill_propose, skill_edit_proposal, skill_approve, skill_reject, skill_list, skill_detail,
+    skill_restore, skill_permanent_delete,
 )
 
 from .claw_memory_routes import (
@@ -56,8 +56,10 @@ from .claw_memory_routes import (
     claw_memory_detail,
     claw_memory_delete,
     claw_memory_list,
+    claw_memory_permanent_delete,
     claw_memory_preferences,
     claw_memory_reject,
+    claw_memory_restore,
     claw_memory_update,
 )
 
@@ -104,7 +106,6 @@ from .util_excel_routes import UTIL_EXCEL_REVIEW_PATH, util_excel_review
 
 def register_claw_routes(routes: list) -> None:
     routes.extend([
-        Route("/api/claw/manual-intake/preview", claw_manual_intake_preview, methods=["POST"]),
         Route(UTIL_QUOTE_PREVIEW_PATH, util_quote_preview, methods=["POST"]),
         Route(UTIL_EXCEL_REVIEW_PATH, util_excel_review, methods=["POST"]),
         Route("/api/claw/manual-intake/execute", claw_manual_intake_execute, methods=["POST"]),
@@ -147,12 +148,16 @@ def register_claw_routes(routes: list) -> None:
         Route("/api/claw/memory/{memory_id}", claw_memory_detail, methods=["GET"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_update, methods=["PATCH"]),
         Route("/api/claw/memory/{memory_id}", claw_memory_delete, methods=["DELETE"]),
+        Route("/api/claw/memory/{memory_id}/restore", claw_memory_restore, methods=["POST"]),
+        Route("/api/claw/memory/{memory_id}/permanent", claw_memory_permanent_delete, methods=["DELETE"]),
         Route("/api/claw/skills/proposals", skill_propose, methods=["POST"]),
         Route("/api/claw/skills/proposals", skill_edit_proposal, methods=["PATCH"]),
         Route("/api/claw/skills/approve", skill_approve, methods=["POST"]),
         Route("/api/claw/skills/reject", skill_reject, methods=["POST"]),
         Route("/api/claw/skills", skill_list, methods=["GET", "PATCH"]),
         Route("/api/claw/skills/{skill_id}", skill_detail, methods=["GET", "PATCH", "DELETE"]),
+        Route("/api/claw/skills/{skill_id}/restore", skill_restore, methods=["POST"]),
+        Route("/api/claw/skills/{skill_id}/permanent", skill_permanent_delete, methods=["DELETE"]),
         # #3237: read-only canonical automation rule catalogue. Owner-scoped and
         # tenant-resolved server-side; it creates, updates, deletes, enables,
         # runs nothing and activates no cron.

@@ -87,15 +87,38 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 `apps/padiem-ai-engine/` → p01, `apps/korean-ai-platform/` → b14. 서비스마다 **정지 → 재설치 →
 기동 → health** 순서이고, 실패하면 직전 버전으로 되돌린다.
 
+여러 서비스가 함께 바뀌면 **b14 → p01 → chat → queue → executor** 순서로 올린다. 새 Chat 은
+새 B14 계약(등급 기본 모델, 관리자 등급)을 먼저 필요로 하고, 새 B14 는 옛 Chat 의 모델 지정
+요청도 받기 때문이다. 점검 실패로 되돌릴 때는 그 역순(**executor → queue → chat → p01 → b14**)으로
+되돌려 새 Chat 이 옛 B14 위에 남는 순간을 만들지 않는다.
+
 - chat: `PADIEM_COM2_PREVIOUS_DIR/<old-sha>` 체크아웃으로 다시 설치한다(`install.sh`가 그 체크아웃을
   가리키는 링크를 만든다).
 - p01: #6442 설치기가 `/opt/padiem/p01/rollback/`에 남긴 스냅숏으로 `app` 링크를 되돌린다.
 - b14: `/opt/padiem/b14/app`이 링크면 이전 체크아웃으로 되돌리고, 복사본이면
   `B14_ROLLBACK=MANUAL`로 멈춘다(되돌리기는 운영자 몫이다).
 
-마지막 한 줄이 결과다: `SUMMARY=chat:PASS p01:SKIP b14:SKIP` (`PASS`/`ROLLBACK`/`ROLLBACK_FAILED`/`SKIP`).
+새 판으로 올라가 있는 서비스는 언제나 이 순서의 **앞쪽 일부**여야 한다(새 B14 + 옛 Chat 은 괜찮고,
+새 Chat + 옛 B14 는 안 된다, #10022). 그래서 실패하면 그 자리에서 멈춘다.
+
+- 올리는 중: 처음 실패한 서비스를 되돌리고(준비 단계 실패 `PREPARE_FAILED`는 손대지 않은 채) 실행을
+  끝낸다. 그 뒤 서비스는 정지·설치 없이 `NOT_ATTEMPTED`로 남고, 앞 서비스는 새 판 그대로다.
+- 점검 실패로 되돌리는 중: 되돌리기 자체가 실패하면(`ROLLBACK_FAILED`) 거기서 멈춘다. 그 앞 서비스는
+  상태를 모르는 서비스 밑으로 옛 판을 내리지 않도록 새 판에 그대로 두고 `HELD`로 적는다.
+- 멈추면 `HALT=<서비스> result=… stage=deploy|rollback not_attempted=…|held=…` 한 줄과
+  `SUMMARY` 끝의 `halt:<서비스>`가 남는다. 스크립트가 되돌리지 못한 서비스(`ROLLBACK_FAILED`,
+  `ROLLBACK_REQUIRED`)가 있으면 `ROLLBACK_ACTION=OPERATOR_REQUIRED services=…`로 사람을 부른다.
+- 실행 끝에 `FINAL_STATE=b14:… p01:… chat:… queue:… executor:… new=<sha> previous=<sha>` 한 줄이
+  서비스마다 지금 도는 판을 적는다: `new`(이번 판), `previous`(실행 전 판), `unknown`(되돌리기 실패,
+  사람이 확인), `unchanged`(이번 실행 대상 아님). 실패한 실행이면 `HALT`·`ROLLBACK_ACTION`과 함께
+  `logger -t padiem-restart`로 저널에도 남는다(손으로 돌린 실행 포함).
+- 우회 옵션은 없다. 원인을 고친 뒤 같은 명령을 다시 돌리면, 서비스마다 실제로 도는 코드를 비교하는
+  `*_RUNNING_CODE` 확인이 올라가지 못한 서비스를 다시 고른다.
+
+마지막 한 줄이 결과다: `SUMMARY=chat:PASS p01:SKIP b14:SKIP` (`PASS`/`ROLLBACK`/`ROLLBACK_FAILED`/
+`ROLLBACK_REQUIRED`/`PREPARE_FAILED`/`NOT_ATTEMPTED`/`HELD`/`SKIP`).
 되돌림이 일어나면 exit 1이다. 운영 체크아웃은 배포 SHA에 그대로 남으므로, 서비스별로 어느 버전이
-살아 있는지는 `SUMMARY`와 `PREVIOUS_CHECKOUT`으로 확인한다.
+살아 있는지는 `FINAL_STATE`(위)와 `PREVIOUS_CHECKOUT`으로 확인한다.
 
 `SUMMARY`에는 AI 답변 확인 값도 붙는다. 확인이 실제로 답변을 측정해서 틀렸으면 `ai:FAIL error_code=…`,
 확인 자격이 없어서 요청조차 보내지 못했으면 `ai:SKIP reason=…`(기본 `--ai-check=warn`). SKIP을 FAIL로
@@ -111,10 +134,21 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 
 ### 동시 실행
 
-계획, `--stage-only`, `--apply`는 모두 같은 잠금(`<state-dir>/deploy.lock`)을 잡는다. 다른 실행이
-잡고 있으면 `COM2_DEPLOY_REASON=DEPLOY_IN_PROGRESS`로 즉시 멈춘다. 계획이 진행 중인 apply와
+계획, `--stage-only`, `--apply`는 모두 같은 공용 잠금(`/run/lock/padiem-com2-deploy.lock`)을 잡는다.
+이 경로는 컴2의 모든 자동 배포(Chat 배포 단위와 같은 호스트의 다른 서비스 자동 배포)가 공유한다.
+Chat 배포 단위는 `flock -w 900`으로 최대 900초 기다리며 잡고, 기다려도 못 잡으면
+`LOCK=timeout` 줄을 남기고 `COM2_DEPLOY_REASON=DEPLOY_LOCK_TIMEOUT`으로 멈춘다
+(대기 시간은 `PADIEM_COM2_DEPLOY_LOCK_WAIT`로 바꾼다). 계획이 진행 중인 apply와
 겹치면 운영 체크아웃 HEAD가 이미 새 SHA로 옮겨진 뒤라 `chat:SKIP` 같은 거짓 판정이 나오기 때문이다.
-잠금은 프로세스가 끝나거나 죽으면 풀린다.
+잠금은 잡는 동안만 서버를 바꾸고 되돌리기(`ROLLBACK`)까지 끝난 뒤 프로세스 종료 시점에 풀린다.
+프로세스가 죽으면 flock이 자동으로 풀린다.
+
+다른 서비스 자동 배포가 지켜야 할 것:
+
+- 같은 파일(`/run/lock/padiem-com2-deploy.lock`)에 `flock` 배타 잠금을 건다. 잡혀 있으면
+  기다리지 말고 이 회차를 건너뛴다.
+- 잠금을 잡은 동안에만 서버를 바꾼다. 링크 전환·재시작을 마치고, 실패 시 되돌리기까지 끝낸 뒤 푼다.
+- 잠금 파일을 지우거나 다른 이름으로 우회하지 않는다.
 
 ### 설정
 
@@ -123,7 +157,8 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 | `PADIEM_COM2_OPS_CHECKOUT` | 없음(필수) | 운영 전용 체크아웃 |
 | `PADIEM_COM2_STAGING_CHECKOUT` | `/mnt/d/work/ai-revenue-lab-staging-chat` | 스테이징 경로(같으면 거부) |
 | `PADIEM_COM2_STATE_DIR` | `/var/lib/padiem-com2-deploy` | 실행 사본 보관 |
-| `PADIEM_COM2_DEPLOY_LOCK` | `<STATE_DIR>/deploy.lock` | 동시 실행 잠금 파일 |
+| `PADIEM_COM2_DEPLOY_LOCK` | `/run/lock/padiem-com2-deploy.lock` | 컴2 공용 배포 잠금 파일(모든 자동 배포가 공유) |
+| `PADIEM_COM2_DEPLOY_LOCK_WAIT` | `900` | 잠금을 기다리는 최대 시간(초). 넘으면 `LOCK=timeout`으로 멈춘다 |
 | `PADIEM_COM2_PREVIOUS_DIR` | `/opt/padiem/com2-deploy/previous` | root 소유·서비스 읽기 가능한 직전 체크아웃 |
 | `PADIEM_COM2_COPY_PRUNE` | `1` | 배포 성공 뒤 오래된 SHA별 사본 정리(#9696). 기본은 지움, `dry-run`은 미리보기(보고만 하고 지우지 않음), `0`·`off`는 끔. 모르는 값은 미리보기로 취급 |
 | `PADIEM_COM2_KEEP_SOURCE_COPIES` | `20` | 남기는 소스 미러·실행기 릴리스 사본 수 |

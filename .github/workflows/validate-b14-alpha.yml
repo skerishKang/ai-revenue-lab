@@ -25,7 +25,7 @@ concurrency:
 jobs:
   registry-ci-plan:
     name: B14 changeset classifier (fail-closed)
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    runs-on: ubuntu-24.04
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
     steps:
@@ -57,7 +57,7 @@ jobs:
     name: B14 fast model registration contract
     needs: registry-ci-plan
     if: ${{ needs.registry-ci-plan.outputs.lane == 'model_registration_only' }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:
       run:
@@ -92,7 +92,7 @@ jobs:
     name: Locked Alpha contract
     if: always()
     needs: [registry-ci-plan, alpha-full-suite, alpha-model-registry-contract]
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Enforce selected B14 lane
         env:
@@ -163,6 +163,8 @@ jobs:
         shell: bash
         run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
 
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install Chromium system libraries
         shell: bash
         run: uv run playwright install-deps chromium

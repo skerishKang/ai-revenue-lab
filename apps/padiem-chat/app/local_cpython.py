@@ -51,7 +51,7 @@ from .dispatch_quota import DispatchAwareB14Client, _refund_active_reservation
 from .padiem_super_admin_bootstrap import resolve_super_admin_bootstrap
 from .platform_admin_roles import D1PlatformAdminRoleStore
 from .push_http_transport import build_host_push_transport
-from .feature_usage import recorder_for_db
+from .feature_usage import ai_error_recorder_for_db, ai_usage_recorder_for_db, recorder_for_db
 from .grounding import GroundedChatService
 from .history import D1HistoryStore
 from .local_r2 import ThreadedLocalDiskR2
@@ -841,6 +841,8 @@ def _install_local_b14_gate(
             service_transport=completion_transport,
             stream_transport=stream_transport,
             require_service_binding=True,
+            ai_usage_recorder=ai_usage_recorder_for_db(db),
+            ai_error_recorder=ai_error_recorder_for_db(db),
         )
         # Anything the app factory built FROM the previous client has to be
         # rebuilt here, exactly as worker.py does: GroundedChatService captured
@@ -1225,8 +1227,15 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         platform_admin_role_store=D1PlatformAdminRoleStore(db),
     )
 
-    from .connector_workspace_truth import CloudflareGoogleOAuthWorkspaceTruth
+    # PC dispatch uses the same strict browser guard even when the optional
+    # connector-enrollment routes and their broker ports are not mounted.
+    from .connector_owner_runtime_mount import ExactOwnerOrigin
+    app.state.connector_enrollment_browser_csrf = ExactOwnerOrigin()
 
+    from .connector_workspace_truth import CloudflareGoogleOAuthWorkspaceTruth
+    from .pc_work_metrics_routes import install_pc_work_metrics
+
+    install_pc_work_metrics(app, os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"))
     app.state.google_oauth_workspace_truth = (
         CloudflareGoogleOAuthWorkspaceTruth(google_oauth_binding)
         if google_oauth_binding is not None

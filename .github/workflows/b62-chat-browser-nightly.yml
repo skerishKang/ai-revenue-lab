@@ -1,0 +1,341 @@
+# #9797: every Playwright browser test in apps/padiem-chat/tests runs once a
+# night on main and in observation mode after each relevant main push. The
+# unified Browser QA workflow carries curated QA
+# scenarios (and ignores apps/padiem-chat/tests/**), so this lane stays
+# separate: pytest shards over the whole browser-test file set, exactly once,
+# no retries, failures stay visible.
+#
+# Split: 4 shards dealt round-robin over the sorted playwright-using files,
+# on GitHub-hosted runners only. One fixed-title issue is reused for every
+# report (created on the first failure, commented on afterwards; an all-pass
+# night comments one line on that same issue when it exists).
+
+name: B62 Chat Browser Nightly
+
+on:
+  # PR updates no longer start this workflow: four 13-19 minute observation shards
+  # on every relevant PR update held the hosted concurrency the PR checks wait
+  # for. A relevant main push runs it once instead (observation, newest push
+  # wins); the nightly run keeps the verdict and the fixed issue.
+  push:
+    branches: [main]
+    paths:
+      - "apps/padiem-chat/**"
+      - "packages/padiem-ai-core/**"
+      - "packages/padiem-ai-engine-client/**"
+      - "packages/padiem-control-plane/**"
+      - ".github/workflows/b62-chat-browser-nightly.yml"
+      - ".github/scripts/playwright_apt_disable_microsoft_prod.sh"
+  schedule:
+    # 19:00 UTC == 04:00 KST (KST 새벽)
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      baseline_main_sha:
+        description: "Exact main SHA to test with this workflow revision (optional)"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # main pushes share one group and the newest replaces a running one; the
+  # nightly and baseline runs never cancel each other or a push run.
+  group: b62-chat-browser-${{ github.event_name == 'push' && 'main-push' || (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '' && format('baseline-{0}', github.run_id) || 'nightly') }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  # CGI(Chat 전용 자체 실행기) 우선 배정: 온라인 대수를 세어 이 실행의 샤드를
+  # CGI로 보낼지 정한다. 실패해도 아래 잡은 호스트 실행기로 돈다.
+  # CGI 실행기에는 브라우저 의존성(Playwright Chromium 등) 설치가 필요할 수 있다.
+  browser-tests-runner:
+    name: Chat browser tests 실행기 고르기
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      labels: ${{ steps.pick.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 실행기 고르기
+        id: pick
+        continue-on-error: true
+        env:
+          USE_CGI_RUNNER: ${{ vars.USE_CGI_RUNNER || '0' }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          RUNNER_PICKER_TOKEN: ${{ secrets.RUNNER_PICKER_TOKEN }}
+          HOSTED_LABEL: ubuntu-24.04
+          HOSTED_AVG_SECONDS: "750"
+        run: node .github/scripts/ci_pick_runners.mjs
+
+  browser-tests:
+    name: chat browser tests ${{ matrix.shard }}/4${{ github.event_name == 'push' && ' (observation)' || '' }}
+    needs: browser-tests-runner
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != '')
+    continue-on-error: ${{ github.event_name == 'push' }}
+    runs-on: ${{ fromJSON(needs.browser-tests-runner.outputs.labels || '["ubuntu-24.04"]') }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: apps/padiem-chat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.baseline_main_sha || github.sha }}
+          persist-credentials: false
+      - name: Check out the setup helper from the workflow revision for baseline runs
+        if: github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .browser-baseline-tools
+          sparse-checkout: .github/scripts/playwright_apt_disable_microsoft_prod.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify the pinned main baseline
+        if: github.event_name == 'workflow_dispatch' && inputs.baseline_main_sha != ''
+        env:
+          BASELINE_SHA: ${{ inputs.baseline_main_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$BASELINE_SHA" ]]
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASELINE_SHA...main" --jq .status)"
+          [[ "$status" == "identical" || "$status" == "ahead" ]]
+          helper=.github/scripts/playwright_apt_disable_microsoft_prod.sh
+          if [[ ! -f "$GITHUB_WORKSPACE/$helper" ]]; then
+            cp "$GITHUB_WORKSPACE/.browser-baseline-tools/$helper" "$GITHUB_WORKSPACE/$helper"
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: "apps/padiem-chat/uv.lock"
+      - name: Prepare isolated job directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/b62-nightly-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$work/uv-cache" "$work/browser"
+          echo "UV_PROJECT_ENVIRONMENT=$work/venv" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$work/uv-cache" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$work/browser" >> "$GITHUB_ENV"
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
+      - name: Locked test dependencies and Playwright Chromium
+        run: |
+          set -euo pipefail
+          uv sync --locked --extra dev
+          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" playwright==1.55.0
+          if echo '${{ needs.browser-tests-runner.outputs.labels }}' | grep -q 'self-hosted'; then
+            # 자체 실행기 사용자에게는 apt 권한을 주지 않는다. 대신 필수
+            # 라이브러리가 갖춰져 있는지만 확인하고 없으면 실패로 드러낸다.
+            echo "자체 실행기: apt 설치를 건너뜁니다. 필수 라이브러리를 확인합니다."
+            for lib in libnss3.so libatk-1.0.so.0 libcups.so.2 libgbm.so.1 libasound.so.2; do
+              ldconfig -p | grep -q "$lib" || { echo "MISSING_LIB=$lib"; exit 1; }
+            done
+            echo "LIB_CHECK=PASS"
+          else
+            uv run --locked --no-sync python -m playwright install-deps chromium
+          fi
+      - name: Restore pinned Chromium
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: b62-playwright-headless-shell-1.55.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Prepare Chromium headless shell
+        run: |
+          set -euo pipefail
+          # Hosted jobs have separate homes; use the cache seed's exact path.
+          export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          uv run --locked --no-sync python -m playwright install --only-shell chromium
+      - name: Run this shard of the browser tests
+        id: pytest
+        env:
+          SHARD_IDX: ${{ matrix.shard }}
+          SHARDS: "4"
+        run: |
+          set -euo pipefail
+          all_tests=()
+          while IFS= read -r f; do
+            all_tests+=("$f")
+          done < <(grep -lE 'sync_playwright|importorskip\(.playwright|from playwright|import playwright' tests/test_*.py | LC_ALL=C sort)
+          mine=()
+          for i in "${!all_tests[@]}"; do
+            if (( (i + 1) % SHARDS == SHARD_IDX )); then
+              mine+=("${all_tests[i]}")
+            fi
+          done
+          if [ "${#mine[@]}" -eq 0 ]; then
+            echo "no browser test files in shard ${SHARD_IDX}" >&2
+            exit 1
+          fi
+          log="$RUNNER_TEMP/browser-nightly-shard-${SHARD_IDX}.log"
+          echo "shard ${SHARD_IDX}/${SHARDS}: ${#mine[@]} of ${#all_tests[@]} files"
+          set +e
+          uv run --locked --no-sync python -m pytest -q --tb=short "${mine[@]}" >"$log" 2>&1
+          code=$?
+          set -e
+          cat "$log"
+          exit "$code"
+      - name: Summarize browser results
+        if: always()
+        working-directory: .
+        env:
+          SHARD: ${{ matrix.shard }}
+          TEST_OUTCOME: ${{ steps.pytest.outcome }}
+          MODE: ${{ github.event_name == 'push' && 'observation' || 'main validation' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import html
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          shard = os.environ["SHARD"]
+          outcome = os.environ["TEST_OUTCOME"]
+          print(f"### Chat browser shard {shard}/4 ({os.environ['MODE']})")
+          revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
+          if revision.returncode == 0:
+              print(f"\nTest checkout: `{revision.stdout.strip()}`")
+          log = Path(os.environ["RUNNER_TEMP"]) / f"browser-nightly-shard-{shard}.log"
+          if log.is_file():
+              failures = re.findall(r"(?m)^(?:FAILED|ERROR) (.+)$", log.read_text(errors="replace"))
+              if failures:
+                  print("\nFailed or errored tests:\n<pre>")
+                  for failure in dict.fromkeys(line.partition(" - ")[0] for line in failures):
+                      print(html.escape(failure))
+                  print("</pre>")
+          if outcome == "success":
+              print("\nPytest passed.")
+          elif outcome == "failure":
+              print("\nPytest failed. See the shard log for tracebacks or collection errors.")
+          else:
+              print(f"\nPytest did not complete ({outcome or 'not started'}). See the job steps for setup or cancellation details.")
+          PY
+      - name: Upload shard log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-nightly-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-nightly-shard-${{ matrix.shard }}.log
+          retention-days: 14
+
+  nightly-report-issue:
+    name: reuse the fixed-title nightly issue
+    needs: [browser-tests]
+    if: ${{ always() && github.event_name != 'pull_request' && github.event_name != 'push' && inputs.baseline_main_sha == '' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Download shard logs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: browser-nightly-shard-*
+          merge-multiple: true
+          path: browser-nightly-logs
+      - name: Compose the report body
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import json
+          import os
+          import re
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          run_url = os.environ["RUN_URL"]
+          commit = os.environ["COMMIT"]
+          failed_shards = sorted(
+              key for key, value in needs.items()
+              if isinstance(value, dict) and value.get("result") == "failure")
+
+          def first_error(section_body):
+              for line in section_body.splitlines():
+                  stripped = line.strip()
+                  if stripped.startswith("E "):
+                      return stripped[2:].strip()[:200]
+              return ""
+
+          failures = []
+          for path in sorted(glob.glob("browser-nightly-logs/*.log")):
+              text = open(path, encoding="utf-8", errors="replace").read()
+              parts = re.split(r"(?m)^_{3,} (.+?) _{3,}$", text)
+              sections = {}
+              for i in range(1, len(parts) - 1, 2):
+                  header = parts[i].strip()
+                  header = re.sub(r"^ERROR at (setup|teardown) of ", "", header)
+                  sections[header] = first_error(parts[i + 1])
+              for match in re.finditer(r"(?m)^FAILED (\S+)", text):
+                  node = match.group(1)
+                  last = node.split("::")[-1]
+                  first = sections.get(last) or sections.get(last.split("[")[0], "")
+                  failures.append((node, first))
+
+          if failures:
+              lines = [
+                  f"야간 Chat 브라우저 시험 실패 {len(failures)}건 (커밋 {commit}).",
+                  "",
+                  f"실행 로그: {run_url}",
+                  "",
+              ]
+              for node, first in failures[:120]:
+                  suffix = f" — {first}" if first else ""
+                  lines.append(f"- {node}{suffix}")
+              if len(failures) > 120:
+                  lines.append(f"- … 외 {len(failures) - 120}건은 실행 로그 참조")
+          elif failed_shards:
+              lines = [
+                  f"야간 Chat 브라우저 시험 실행 실패 (샤드: {', '.join(failed_shards)}; 커밋 {commit}).",
+                  "",
+                  f"실행 로그: {run_url}",
+              ]
+          else:
+              lines = [f"야간 Chat 브라우저 시험 통과 (커밋 {commit}). 실행 로그: {run_url}"]
+          with open("nightly-report-body.txt", "w", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          print("\n".join(lines))
+          PY
+      - name: Comment on (or create) the fixed-title issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          title="[CI] 야간 Chat 브라우저 시험 실패"
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number --jq '.[0].number' 2>/dev/null || true)"
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body-file nightly-report-body.txt
+            echo "ISSUE_UPDATED=${existing}"
+          elif printf '%s' "${NEEDS_JSON}" | grep -q '"failure"'; then
+            gh issue create --title "${title}" --body-file nightly-report-body.txt
+            echo "ISSUE_CREATED"
+          else
+            echo "all shards passed and no tracking issue exists yet; nothing to comment"
+          fi

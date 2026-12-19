@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 import base64
 import json
+import logging
 import re
 import time
 import uuid
@@ -27,6 +28,7 @@ from .claw_pc_read_command import PC_READ_CHUNK_MAX_BYTES as _PC_READ_CHUNK_MAX_
 from .claw_pc_read_command import PC_READ_OFFSET_MAX as _PC_READ_OFFSET_MAX
 from .pc_delegation_routes import load_pc_delegation
 from .pc_work_context import resolve_pc_work_context
+from .swallowed_failure_log import log_swallowed_failure
 from .mcp_gateway_store import PC_ENGINE_JOB_TOOLS
 from .history_constants import CONNECTOR_REQUEST_PREFIX, CONNECTOR_RUN_TITLE_PREFIX
 from .mcp_file_receipts import keyed_file_intent
@@ -36,6 +38,10 @@ from padiem_ai_core.pc_walk_arguments import valid_list_page, valid_search_page
 
 
 PC_DEVICES_TOOL_NAME = "pc_devices"
+_LOG = logging.getLogger(__name__)
+#: The approved-folder read failed. Distinct from an empty list: the folder
+#: scope check must refuse instead of disappearing (#10034).
+_REGISTERED_FOLDERS_UNREADABLE = object()
 
 
 def _bind_gateway_limits(request, gateway, limits):
@@ -282,8 +288,9 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
 
     Chat resolves the same target and the same folder set the signed context
     call returns to the Engine, so the folders a caller sees here and the one a
-    dispatch lands in cannot drift apart. A resolution that fails keeps the
-    previous behaviour: a relative path is staged exactly as it was sent.
+    dispatch lands in cannot drift apart. A read that raises is logged and
+    refused as outside the registered folders (#10034); it never looks like a
+    PC with no folders and skips the scope check.
     """
     try:
         from .oracle_mesh_read_return_routes import _engine_pc_files_target
@@ -291,11 +298,29 @@ async def _registered_pc_folders(request, *, session, user_id, device_id) -> lis
         resolved, error = await _engine_pc_files_target(
             request, session=session, selected_device_id=device_id, user_id=user_id,
         )
-    except Exception:
-        return []
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_execution", stage="registered_pc_folders", exc=exc)
+        return _REGISTERED_FOLDERS_UNREADABLE
     if error is not None or not isinstance(resolved, Mapping):
         return []
     return _registered_folder_rows(resolved.get("roots"))
+
+
+async def _registered_folder_scope(request, *, tool_name, session, user_id, device_id):
+    """Read the file tool's approved folders, or return the refusal answer.
+
+    ``[]`` means this tool has no folder check. A failed read is refused before
+    the caller can name or stage anything (#10034).
+    """
+    if tool_name not in _PC_FILE_PATH_TOOLS:
+        return []
+    folders = await _registered_pc_folders(
+        request, session=session, user_id=user_id, device_id=device_id,
+    )
+    if folders is _REGISTERED_FOLDERS_UNREADABLE:
+        return _outside_registered_roots_answer([])
+    return folders
 
 
 _TOOLS = {
@@ -315,6 +340,11 @@ _TOOLS = {
     # digest, so an overwrite approval can never run an append and the other
     # way around. Absent mode is the only behavior this tool ever had.
     "pc_write": ("files_write", "claw.pc.write_file", {"path", "content", "mode", "job_id"}),
+    # #109: a chat attachment is saved by the server's chunked command lane
+    # below. The table entry keeps the closed MCP schema/validation contract;
+    # execution branches before the Engine wire because no text content exists.
+    "pc_write_attachment": ("files_write", "claw.pc.write_file", {
+        "path", "chat_attachment_id", "job_id"}),
     # #7065: the same write lane, with the part of the file named instead of the
     # whole new content. pc_write's approval, backup, scope check and account
     # line all apply unchanged.
@@ -361,7 +391,9 @@ async def _pc_system_mode_allowed(request, *, uid: str, device_id: str) -> bool:
         return False
     try:
         return await reader(user_id=uid, mesh_node_id=device_id) is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_execution", stage="pc_system_mode_allowed", exc=exc)
         return False
 
 
@@ -732,6 +764,19 @@ async def _stage_mcp_shell_run(
     return run_id, conversation_id
 
 
+async def _pc_write_attachment_lane(
+    request, uid, device_id, token_id, session, subject_id, workspace_id,
+    arguments, approval_id, new_run_id, append_notice,
+):
+    from .mcp_pc_attachment import execute_pc_write_attachment
+    return await execute_pc_write_attachment(
+        request, uid=uid, device_id=device_id, token_id=token_id,
+        session=session, subject_id=subject_id, workspace_id=workspace_id,
+        arguments=arguments, approval_id=approval_id, new_run_id=new_run_id,
+        append_notice=append_notice if callable(append_notice) else None,
+    )
+
+
 async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, approval=None):
     """Called only after PAT verification; an approval is an atomic-store result.
 
@@ -872,16 +917,17 @@ async def execute_mcp_pc_tool(request, principal, tool_name, arguments, *, appro
     if not ready:
         raise ChatPCDriveError("chat_pc_target_unavailable", "이 토큰의 PC에 접근할 수 없습니다.", 403,
                                cause=reason)
+    if tool_name == "pc_write_attachment": return await _pc_write_attachment_lane(request, uid, device_id, token_id, session, subject_id, workspace_id, arguments, approval_id, _new_lane_run_id, _append_lane_notice)
     if not isinstance(bridge, B62EngineOrchestrationBridge) or not bridge.ready:
         raise ChatPCDriveError("chat_pc_files_unavailable", "PC 파일 도구를 현재 사용할 수 없습니다.")
     # A caller that has never seen this PC's folders cannot name a relative
     # path, and one it does know the spelling of is absolute. Both are answered
     # from the same approved set the Engine's signed context call receives.
-    folders: list[dict] = []
-    if tool_name in _PC_FILE_PATH_TOOLS:
-        folders = await _registered_pc_folders(
-            request, session=session, user_id=uid, device_id=device_id,
-        )
+    folders = await _registered_folder_scope(
+        request, tool_name=tool_name, session=session, user_id=uid, device_id=device_id,
+    )
+    if isinstance(folders, dict):
+        return folders
     if tool_name == "pc_list" and "job_id" not in arguments:
         requested = arguments.get("path")
         text = requested.strip().replace("\\", "/") if isinstance(requested, str) else ""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -78,12 +79,45 @@ def _build_jinja_env() -> Environment:
     return env
 
 
+#: A deployed commit, as the host deploy names a release directory.
+_RELEASE_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def release_sha_of(module_file) -> str:
+    """The commit whose release tree holds ``module_file``, or ``"unknown"``.
+
+    The host deploy runs B14 from a link it points at
+    ``<release root>/<sha>/apps/korean-ai-platform`` and proves what runs by
+    that link's real path (deploy/host-com2/deploy_from_main.sh,
+    ``b14_matches_previous_release``). So the real path of this module names
+    the commit the process loaded. Only a 40-hex directory name in exactly that
+    position counts; a plain checkout, a Worker bundle or an unreadable path is
+    "unknown", and no other part of the path leaves this function.
+    """
+    try:
+        package = Path(module_file).resolve().parent
+        project = package.parent
+        apps = project.parent
+        candidate = apps.parent.name
+    except Exception:
+        return "unknown"
+    if (package.name, project.name, apps.name) != ("app", "korean-ai-platform", "apps"):
+        return "unknown"
+    return candidate if _RELEASE_SHA.fullmatch(candidate) else "unknown"
+
+
+#: Read once at import: the tree this process loaded.
+RUNNING_RELEASE_SHA = release_sha_of(__file__)
+
+
 async def _health(request: Request) -> JSONResponse:
     return JSONResponse({
         "status": "ok",
         "app": "korean-ai-platform",
         "phase": "api-provider-phase0",
         "demo_mode": settings.demo_mode,
+        # #10039 follow-up: the running release, so a mixed deploy is visible.
+        "sha": RUNNING_RELEASE_SHA,
     })
 
 
@@ -144,7 +178,6 @@ def create_app() -> Starlette:
     from app.pilot.model_admin_ops import router as model_admin_ops_router
     # One-step Provider registration on the same proof (#9346).
     from app.pilot.provider_register import router as provider_register_router
-    from app.pilot.pc_work_metrics_routes import router as pc_work_metrics_router
     # One image page per request under its own bounded policy (#5568). The
     # route itself is off unless the deployment opens B14_SCAN_READ_ENABLED.
     from app.pilot.scan_read_routes import router as scan_read_router
@@ -158,6 +191,8 @@ def create_app() -> Starlette:
     # #9698: 러브트리 사용자 글 번역 창구. 등급 한도는 호출자가 지키고
     # B14는 전체 물리 보호 상한만 지킨다.
     from app.pilot.translate_routes import router as translate_router
+    # #9938 stage 1: generic one-shot task window (app-key only, no streaming).
+    from app.pilot.generic_task_routes import router as generic_task_router
     from app.pilot.ui import router as pilot_ui_router
     from starlette.routing import Route as StarletteRoute
 
@@ -165,7 +200,6 @@ def create_app() -> Starlette:
         *pilot_api_router.routes,
         *pilot_stream_router.routes,
         *provider_readiness_router.routes,
-        *pc_work_metrics_router.routes,
         *call_ledger_admin_router.routes,
         *credential_slots_router.routes,
         *model_admin_ops_router.routes,
@@ -175,6 +209,7 @@ def create_app() -> Starlette:
         *lovetree_assistant_router.routes,
         *community_moderation_router.routes,
         *translate_router.routes,
+        *generic_task_router.routes,
     ]:
         new_route = StarletteRoute(
             path="/api/pilot" + route.path,

@@ -9,7 +9,9 @@ No real provider, PC, token or deployed service is used.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 import hashlib
+import logging
 import json
 import os
 from pathlib import Path
@@ -180,6 +182,51 @@ async def read_receipt(client, token, name, receipt, *, version):
     assert receipt["status"] == "queued", receipt
     assert receipt["resume"]["tool"] == name
     return await call(client, token, name, {"job_id": receipt["job_id"]}, version=version)
+
+
+@pytest.mark.asyncio
+async def test_expired_http_token_and_no_credential_leak(monkeypatch, caplog):
+    app, db, owner, _, engine = combined_app(monkeypatch)
+    store = app.state.mcp_gateway_store
+    authenticate = store.authenticate
+    clock: list[datetime | None] = [None]
+
+    async def authenticate_at_clock(token, **kwargs):
+        return await authenticate(token, now=clock[0])
+
+    monkeypatch.setattr(store, "authenticate", authenticate_at_clock)
+    caplog.set_level(logging.DEBUG)
+    async with client_for(app) as owner_ui, client_for(app) as external:
+        owner_ui.cookies.update(session(app, owner))
+        issued = await owner_ui.post("/api/account/mcp/tokens", headers={"Origin": BASE},
+            json={"name": "expiry fixture", "device_id": DEVICE})
+        assert issued.status_code == 201
+        credential = issued.json()["token"]
+        token_id = issued.json()["id"]
+        secret = credential.split(".", 1)[1]
+        expiry = datetime.fromisoformat(issued.json()["expires_at"].replace("Z", "+00:00"))
+        headers = {"Authorization": "Bearer " + credential,
+                   "Accept": "application/json, text/event-stream",
+                   "MCP-Protocol-Version": "2025-11-25"}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        clock[0] = expiry - timedelta(seconds=1)
+        live = await external.post("/api/mcp", headers=headers, json=request)
+        assert live.status_code == 200
+        clock[0] = expiry
+        expired = await external.post("/api/mcp", headers=headers, json=request)
+        assert expired.status_code == 401
+        listed = await owner_ui.get("/api/account/mcp/tokens")
+        assert listed.status_code == 200
+        assert any(row["id"] == token_id for row in listed.json()["tokens"])
+        revoked = await owner_ui.delete("/api/account/mcp/tokens/" + token_id,
+                                        headers={"Origin": BASE})
+        assert revoked.status_code == 200
+        assert not engine.calls and not engine.ops
+        for response in (live, expired, listed, revoked):
+            assert credential not in response.text
+            assert secret not in response.text
+        assert credential not in caplog.text
+        assert secret not in caplog.text
 
 
 @pytest.mark.asyncio

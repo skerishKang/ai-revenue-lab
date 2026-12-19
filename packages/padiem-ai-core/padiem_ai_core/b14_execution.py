@@ -369,6 +369,12 @@ class B14ExecutionConfig:
         }
 
 
+# #9591: the B14 gateway's per-attempt answer-tail bound. The gateway
+# rejects a longer tail; this client-side contract mirrors that bound so an
+# over-long tail fails here instead of at the gateway.
+MAX_CONTINUATION_CHARS = 4096  # tier-limit-keep: 3 받는 쪽 한계 — 게이트웨이가 받는 이어 쓰기 꼬리 상한(회원 등급 한도 아님)
+
+
 @dataclass(frozen=True, slots=True)
 class B14RoutingOptions:
     required_capabilities: tuple[str, ...] | None = None
@@ -386,12 +392,20 @@ class B14RoutingOptions:
     max_retries: int | None = None
     product_tier: str | None = None  # server-selected PADIEM grade, never model alias
     conversation_options: ConversationTurnOptions | None = None
+    # #9591: tail of an interrupted answer to continue. The gateway appends
+    # it as the assistant prefill and trims any echoed overlap from its
+    # reply, so the caller appends the reply text to the saved answer.
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
         if self.conversation_options is not None and not isinstance(self.conversation_options, ConversationTurnOptions):
             raise ValueError("conversation_options must be validated turn options")
-        if self.product_tier is not None and self.product_tier not in ("free", "plus", "pro", "max"):
-            raise ValueError("product_tier must be free, plus, pro or max")
+        # ``admin`` is the verified administrator grade the product resolves
+        # server-side; the B14 gateway accepts it only from a proven caller.
+        if self.product_tier is not None and self.product_tier not in (
+            "free", "plus", "pro", "max", "admin"
+        ):
+            raise ValueError("product_tier must be free, plus, pro, max or admin")
 
         object.__setattr__(
             self,
@@ -406,6 +420,15 @@ class B14RoutingOptions:
         ):
             raise ValueError("max_retries must be between 0 and 2")
 
+        if self.continuation is not None and (
+            not isinstance(self.continuation, str)
+            or not self.continuation.strip()
+            or len(self.continuation) > MAX_CONTINUATION_CHARS
+        ):
+            raise ValueError(
+                f"continuation must be nonblank text of at most {MAX_CONTINUATION_CHARS} characters"
+            )
+
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
         if self.required_capabilities is not None:
@@ -416,6 +439,8 @@ class B14RoutingOptions:
             out["product_tier"] = self.product_tier
         if self.conversation_options is not None:
             out["conversation_options"] = self.conversation_options.to_dict()
+        if self.continuation is not None:
+            out["continuation"] = self.continuation
         return out
 
 
@@ -488,10 +513,11 @@ def _normalize_model_parameters(
 @dataclass(frozen=True, slots=True)
 class B14ChatRequest:
     messages: tuple[Mapping[str, Any], ...]
-    # #2101: `model` is required. The old automatic default let an omitted
-    # route silently widen into Router auto execution, and no automatic route
-    # exists at all now.
-    model: str
+    # #2101: an explicit model is required unless the trusted product tier is
+    # declared, in which case B14 resolves the grade's current primary from its
+    # own registry and walks that grade's owner-pinned roster. An omitted model
+    # never widens into any automatic route: the tier is always explicit.
+    model: str | None
     # Unspecified sampling must reach the exact provider as omission.
     temperature: float | None = None
     max_tokens: int | None = None
@@ -510,12 +536,23 @@ class B14ChatRequest:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "messages", _normalize_messages(self.messages))
-        if not isinstance(self.model, str) or not self.model.strip():
+        if not isinstance(self.routing, B14RoutingOptions):
+            raise ValueError("routing must be B14RoutingOptions")
+        if self.model is None or (
+            isinstance(self.model, str) and not self.model.strip()
+        ):
+            # An omitted model is valid only as "follow the explicit product
+            # tier's registry order"; without a tier it still fails closed.
+            if self.routing.product_tier is None:
+                raise ValueError("model must be a non-empty string")
+            object.__setattr__(self, "model", None)
+        elif not isinstance(self.model, str):
             raise ValueError("model must be a non-empty string")
-        model = self.model.strip()
-        if len(model) > MAX_B14_MODEL_CHARS:
-            raise ValueError(f"model must not exceed {MAX_B14_MODEL_CHARS} characters")
-        object.__setattr__(self, "model", model)
+        else:
+            model = self.model.strip()
+            if len(model) > MAX_B14_MODEL_CHARS:
+                raise ValueError(f"model must not exceed {MAX_B14_MODEL_CHARS} characters")
+            object.__setattr__(self, "model", model)
 
         if self.temperature is not None and (
             isinstance(self.temperature, bool)
@@ -536,8 +573,6 @@ class B14ChatRequest:
             or self.max_tokens < 1
         ):
             raise ValueError("max_tokens must be a positive integer or None")
-        if not isinstance(self.routing, B14RoutingOptions):
-            raise ValueError("routing must be B14RoutingOptions")
 
         object.__setattr__(
             self, "model_parameters", _normalize_model_parameters(self.model_parameters)
@@ -558,10 +593,11 @@ class B14ChatRequest:
         )
 
     def to_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": [dict(message) for message in self.messages],
-        }
+        messages = [dict(message) for message in self.messages]
+        if self.model is None:
+            payload: dict[str, Any] = {"messages": messages}
+        else:
+            payload = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             payload["temperature"] = self.temperature
         if self.max_tokens is not None:

@@ -41,14 +41,18 @@ def parse_user_helper_outcome(raw: bytes, *, cwd: str | None = None) -> OracleMe
         return OracleMeshExecutionOutcome(termination="exited", exit_code=1, body=raw if isinstance(raw,(bytes,bytearray)) else text.encode("utf-8","replace"))
     status = obj.get("status")
     if status in ("cancelled", "ok"):
-        body = combine_process_streams(
-            _helper_stream_bytes(obj.get("stdout_b64")), _helper_stream_bytes(obj.get("stderr_b64")),
-        )
+        raw_stdout = _helper_stream_bytes(obj.get("stdout_b64"))
+        raw_stderr = _helper_stream_bytes(obj.get("stderr_b64"))
+        body = combine_process_streams(raw_stdout, raw_stderr)
         if status == "cancelled":
-            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body)
+            return OracleMeshExecutionOutcome(termination="cancelled", exit_code=None, body=body,
+                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
         code = obj.get("exit_code")
-        if isinstance(code, bool) or not isinstance(code, int): code = 0
-        return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body)
+        if isinstance(code, bool) or not isinstance(code, int):
+            return OracleMeshExecutionOutcome(termination="no_exit_code", exit_code=None, body=body,
+                                              stream_stdout=raw_stdout, stream_stderr=raw_stderr)
+        return OracleMeshExecutionOutcome(termination="exited", exit_code=code, body=body,
+                                          stream_stdout=raw_stdout, stream_stderr=raw_stderr)
     err = obj.get("error_code") if isinstance(obj.get("error_code"), str) else "user_helper_refused"
     detail = obj.get("detail") if isinstance(obj.get("detail"), str) else ""
     if not detail:
@@ -89,6 +93,10 @@ def _ps_quote_hint(command: Any, outcome: "OracleMeshExecutionOutcome") -> "Orac
             refusal = None
         if isinstance(refusal, dict) and refusal.get("ok") is False and "error_code" in refusal:
             return outcome
+    if not any(marker in text.casefold() for marker in (
+        "parsererror", "terminator", "종결자", "arg(s), received", "commandnotfoundexception",
+    )):
+        return outcome
     hint = ('\n[힌트] PowerShell 5.1에서는 인자 안의 \\" 대신 `\\" 또는 작은따옴표를 쓰세요.').encode("utf-8")
     if body.endswith(hint):
         return outcome

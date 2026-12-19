@@ -1050,7 +1050,7 @@ TARGET_SHA = "1234567890abcdef1234567890abcdef12345678"
 # Both are asserted absent from the artifact, which is a stronger check than
 # asserting a placeholder's absence.
 ACCOUNT_ID = "9be14bb7b8974e65d0afba647ab16932"
-TOKEN = "stub-token-must-not-be-echoed"
+TOKEN = "not-a-password"
 
 
 def _deploy_steps() -> list:

@@ -1,3 +1,4 @@
+import ast
 import faulthandler
 import sys
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import tier_limit_guard as guard
-from tier_limit_scan import python_findings, text_findings
+from tier_limit_scan import python_findings, stable_dump, text_findings
 
 
 class TierLimitGuardTests(unittest.TestCase):
@@ -26,6 +27,18 @@ class TierLimitGuardTests(unittest.TestCase):
         for source in cases:
             with self.subTest(source=source):
                 self.assertTrue(list(python_findings(source)))
+
+    def test_expression_fingerprints_keep_the_python_313_dump(self):
+        # The allowlist fingerprints were recorded with Python 3.13, whose
+        # ast.dump() omits empty lists and optional None fields by default.
+        self.assertEqual(stable_dump(ast.parse("from . import x").body[0]),
+                         "ImportFrom(names=[alias(name='x')], level=1)")
+        self.assertEqual(stable_dump(ast.parse("x = None").body[0].value), "Constant(value=None)")
+        finding, = python_findings("if len(values) > 4: pass")
+        self.assertEqual(finding.expression,
+                         " Compare(left=Call(func=Name(id='len', ctx=Load()), "
+                         "args=[Name(id='values', ctx=Load())]), ops=[Gt()], "
+                         "comparators=[Constant(value=4)])")
 
     def test_other_product_sources(self):
         for source in ('const maxItems: number = 2', '{"maximum": 10}',

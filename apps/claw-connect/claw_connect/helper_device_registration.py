@@ -21,7 +21,8 @@ import json
 import re
 from typing import Any, Callable
 
-from .helper_device_key import DeviceKeyRefused, store_device_key, valid_node
+from .device_key_storage import store_device_key
+from .helper_device_key import DeviceKeyRefused, valid_node
 from .helper_door_client import DoorAnswer, Post
 
 CLAIM_PATH = "/api/pc/pairings/claim"
@@ -59,8 +60,17 @@ def open_envelope(envelope: Any, wrap_private: Any) -> bytes | None:
 
 
 def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any = None,
-                     store: Callable[..., None] = store_device_key) -> tuple[str, int | None]:
-    """Redeem one fresh pairing for this PC's key and keep it: (outcome, retry_after)."""
+                     store: Callable[..., None] = store_device_key,
+                     device_kind: str | None = None,
+                     shares: list[str] | None = None) -> tuple[str, int | None]:
+    """Redeem one fresh pairing for this PC's key and keep it: (outcome, retry_after).
+
+    ``device_kind`` is the caller's word for what it is (#9758: the phone
+    lane sends ``"phone"``); the server stores it on the link and treats
+    every other value as a PC, so older callers simply omit it.
+    ``shares`` are the phone's reported candidate folders, sent only with
+    the phone kind.
+    """
     try:
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
     except ImportError:
@@ -68,9 +78,37 @@ def claim_device_key(*, code: str, install_token: str, post: Post, key_file: Any
     if not isinstance(code, str) or not code or not isinstance(install_token, str) or not install_token:
         return REFUSED, None
     wrap = X25519PrivateKey.generate()
-    body = json.dumps({"code": code, "install_token": install_token,
-                       WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()},
-                      separators=(",", ":")).encode("utf-8")
+    claim_body: dict[str, Any] = {"code": code, "install_token": install_token,
+                                  WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()}
+    if device_kind is not None:
+        claim_body["device_kind"] = device_kind
+    if shares is not None:
+        claim_body["shares"] = shares
+    return _send_claim(claim_body, wrap, post=post, key_file=key_file, store=store)
+
+
+def claim_migrated_device_key(*, handle: str, install_tag: str, post: Post, key_file: Any = None,
+                              store: Callable[..., None] = store_device_key) -> tuple[str, int | None]:
+    """#9124: open this linked PC's one-use direct ticket and keep the link's key.
+
+    The request names the ticket and this helper's own device id, exactly what the server bound
+    the ticket to. Its answer is the same key envelope a fresh registration returns.
+    """
+    try:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    except ImportError:
+        return REFUSED, None
+    if not isinstance(handle, str) or not handle or not isinstance(install_tag, str) or not install_tag:
+        return REFUSED, None
+    wrap = X25519PrivateKey.generate()
+    claim_body: dict[str, Any] = {"direct_handle": handle, "install_tag": install_tag,
+                                  WRAP_PUBLIC_FIELD: wrap.public_key().public_bytes_raw().hex()}
+    return _send_claim(claim_body, wrap, post=post, key_file=key_file, store=store)
+
+
+def _send_claim(claim_body: dict[str, Any], wrap: Any, *, post: Post, key_file: Any,
+                store: Callable[..., None]) -> tuple[str, int | None]:
+    body = json.dumps(claim_body, separators=(",", ":")).encode("utf-8")
     try:
         answer = post(CLAIM_PATH, {"Content-Type": "application/json"}, body)
     except Exception:

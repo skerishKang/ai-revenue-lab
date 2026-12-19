@@ -610,14 +610,12 @@ def test_markup_in_an_answer_is_rendered_as_text_not_markup() -> None:
 
 
 def test_empty_answer_fails_closed_at_the_route_instead_of_rendering_blank_success() -> None:
-    """Measured, not assumed: the route refuses an empty Engine answer with 502.
-
-    The Phase 1 audit guessed that a "200 + done with no answer text" hole existed.
-    Feeding the real route a completed outcome whose answer is empty shows it does
-    not: no stream is produced at all, so the client cannot present a blank success.
-    """
+    """An empty Engine answer returns the retryable application error, never SSE."""
     case, raw = _case("empty-answer", "", expect_stream=False)
-    assert json.loads(raw)["error"]["code"] == "engine_execution_failed", raw
+    assert case["status"] == 200
+    body = json.loads(raw)
+    assert body["error"]["code"] == "engine_execution_failed", raw
+    assert body["error"]["retryable"] is True
 
     result = _run_client([case])[0]
     assert [r for r in result["requests"] if r["url"] == "/api/claw/general"] == [], result["requests"]
@@ -690,18 +688,19 @@ def test_cleared_explicit_model_uses_server_verified_grade_without_model_id() ->
     assert _lane_only(result) == ["/api/chat/stream"], result["requests"]
 
 
-def test_502_engine_failure_shows_bounded_error_and_never_dispatches_again() -> None:
+def test_engine_failure_shows_retryable_error_and_never_auto_dispatches() -> None:
     failure = P01AdapterError(
         "engine_execution_failed",
         "Engine 실행에 실패했습니다.",
         dispatch_class=P01DispatchClass.DISPATCHED,
     )
     status, _ctype, raw = _capture_server(raises=failure)
-    assert status == 502, raw[:400]
+    assert status == 200, raw[:400]
     body = json.loads(raw)
     assert body["error"]["code"] == "engine_execution_failed", body
+    assert body["error"]["retryable"] is True, body
 
-    result = _run_client([{"name": "502", "mode": "json", "status": status, "body": body}])[0]
+    result = _run_client([{"name": "retryable", "mode": "json", "status": status, "body": body}])[0]
     assert len(_general_posts(result)) == 1, "an error must not cause a second dispatch"
     assert _lane_only(result) == ["/api/chat/stream"], _lane_only(result)
     assert result["committed"] == [], result["committed"]
@@ -709,11 +708,13 @@ def test_502_engine_failure_shows_bounded_error_and_never_dispatches_again() -> 
     dom = result["answerDom"]
     assert dom["paragraphText"] == "", dom
     assert dom["label"] == "connection-error", dom
+    assert "claw-error-generic" in dom["texts"], dom
+    assert "claw-general-check-runs" in dom["texts"], dom
     # #3935: only GET-based run-history navigation is allowed, never a replay.
     assert dom["buttons"] == ["claw-general-open-runs"], "Claw must expose only the read-only run-history action"
 
 
-def test_502_provider_rate_limit_gets_the_bounded_classification_copy() -> None:
+def test_retryable_provider_rate_limit_gets_the_bounded_classification_copy() -> None:
     failure = P01AdapterError(
         "engine_execution_failed",
         "Engine 실행에 실패했습니다.",
@@ -721,13 +722,15 @@ def test_502_provider_rate_limit_gets_the_bounded_classification_copy() -> None:
         failure_detail=P01_FAILURE_DETAIL_PROVIDER_RATE_LIMITED,
     )
     status, _ctype, raw = _capture_server(raises=failure)
-    assert status == 502, raw[:400]
+    assert status == 200, raw[:400]
     body = json.loads(raw)
     assert body["error"]["detail"] == P01_FAILURE_DETAIL_PROVIDER_RATE_LIMITED, body
+    assert body["error"]["retryable"] is True
 
     result = _run_client([{"name": "rate-limited", "mode": "json", "status": status, "body": body}])[0]
     dom = result["answerDom"]
     assert "claw-general-provider-limit" in dom["texts"], dom
+    assert dom["buttons"] == ["claw-general-open-runs"], dom
     assert "completed" not in result["lifecycleSets"], result["lifecycleSets"]
     assert result["committed"] == [], result["committed"]
     assert len(_general_posts(result)) == 1

@@ -230,8 +230,16 @@ def test_live_titles_and_contrast_in_real_page(shimmer_browser, shimmer_site, th
         page.evaluate("delete document.getElementById('shimmerFixture').dataset.answerStarted")
         for state in ("completed", "failed", "cancelled", "timed_out", "waiting_for_approval"):
             set_lifecycle(page, state)
-            for selector in TARGETS:
-                assert_plain(page, selector)
+            # The thought summary stays on the finished turn and goes plain.
+            assert_plain(page, TARGETS[0])
+            if state == "waiting_for_approval":
+                assert_plain(page, TARGETS[1])
+            else:
+                # #9071: a finished plain turn has no stages or evidence to
+                # disclose, so the work card itself is removed (its outcome
+                # stays in the meta-row badge), not kept as plain text.
+                assert page.locator("#shimmerFixture .capability-kit").count() == 0
+                assert page.locator(TARGETS[1]).count() == 0
             set_lifecycle(page, "streaming")
         page.emulate_media(reduced_motion="reduce")
         for selector in TARGETS:

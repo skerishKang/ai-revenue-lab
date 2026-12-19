@@ -53,6 +53,7 @@ async def _first_token_attempt_scope(timeout_seconds: float, *, final_completed:
             yield
 from app.pilot.deferred_writes import enqueue, skipped
 from app.pilot.catalog import get_catalog_by_id
+from app.pilot import continuation
 from app.pilot.errors import (
     InvalidRequest,
     MalformedUpstreamResponse,
@@ -81,6 +82,7 @@ from app.pilot.prestream_retry import (
     PRESTREAM_RETRY_DELAY_SECONDS,
     PRESTREAM_RETRY_LIMIT,
     is_prestream_retryable,
+    retry_delay_for,
 )
 from app.pilot.user_credential import has_credential
 from app.pilot import router_core as rcore
@@ -131,8 +133,14 @@ def _invalid_json_response(request_id: str) -> JSONResponse:
     )
 
 
-def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecision]:
-    """Reuse the canonical validator, then apply preview-only route limits."""
+def _validate_preview_request(raw: Any) -> dict[str, Any]:
+    """The preview body checks that need no credential: shape, model, content.
+
+    Route admission (``_preview_route_decision``) reads the selected route's
+    platform credential, so a caller that has to load that credential first
+    (an omitted model resolved to its grade primary) runs the two halves with
+    the load in between.
+    """
     if not isinstance(raw, dict):
         raise InvalidRequest("Streaming preview request body must be a JSON object.")
     if raw.get("stream") is not True:
@@ -172,6 +180,12 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
         ):
             raise StreamNotSupported(f"content_shape[{index}].content")
 
+    return body
+
+
+def _preview_route_decision(body: dict[str, Any]) -> rcore.RouteDecision:
+    """Route admission plus the preview-only route limits for a validated body."""
+    model_id = body["model"]
     b14_opts = body.get("business14", {})
     decision = rcore.resolve_route(model_id, b14_opts)
     # Only the existing owner-selected tier roster may be traversed. Arbitrary
@@ -190,7 +204,7 @@ def _validate_preview_body(raw: Any) -> tuple[dict[str, Any], rcore.RouteDecisio
     # #4317: there is no attempt budget to validate. The streaming lane walks
     # the candidates the declared product grade allows, in order.
 
-    return body, decision
+    return decision
 
 
 def _usage_dict(usage: StreamUsage) -> dict[str, int | None]:
@@ -314,6 +328,8 @@ def _encode_event(
         # the provider issued one; a call without it keeps its exact shape.
         if call.signature is not None:
             payload["signature"] = call.signature
+        if event.continuation:
+            payload["business14"] = {"continuation": True}
         return b"event: tool_call\n" + _encode_data_frame(payload)
     if event.done:
         if tools_declared and event.finish_reason is not None:
@@ -356,6 +372,8 @@ def _encode_event(
             fallback_used=fallback_used,
         ),
     }
+    if event.continuation:
+        payload["business14"]["continuation"] = True
     if event.usage is not None:
         payload["usage"] = _usage_dict(event.usage)
     # #4727: the token a provider attached to this chunk's own text part. It is
@@ -739,7 +757,8 @@ async def _user_credential_stream_preview(
         )
         ledger = LedgerDraft(
             log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
-            protocol=protocol, streaming=True, requested_model_id=body["model"],
+            protocol=protocol, streaming=True,
+            requested_model_id=body.get("requested_model_id", body["model"]),
             started_at=utc_now_iso(), origin=origin,
         )
     except Exception as ledger_exc:
@@ -777,11 +796,13 @@ async def _user_credential_stream_preview(
 
     iterator: AsyncIterator[StreamEvent] = stream_user_credential_chat_completions(
         credential=credential,
-        messages=body["messages"],
+        messages=continuation.messages_for(body),
         temperature=body.get("temperature"),
         max_tokens=body.get("max_tokens"),
         **({"transport": transport} if transport is not None else {}),
     )
+    if partial := body["business14"].get("continuation"):
+        iterator = continuation.trim_stream(iterator, partial)
     initial_events: list[StreamEvent] = []
     attempt_started = time.perf_counter()
     chain_deadline = time.monotonic() + get_timeout_policy().chain_budget_seconds
@@ -885,7 +906,17 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
         # still leaves a terminal row naming the requested model. On the
         # success path the draft below replaces this one wholesale (correct
         # protocol, applied tier); this placeholder never reaches a stream.
+        # A default product turn sends no model at all: the row keeps the
+        # grade the body declared, so a refusal before route admission leaves
+        # neither a model nor a grade blank in that column.
         try:
+            placeholder_origin = origin_from_headers(request.headers)
+            declared_tier = declared_membership_tier(
+                placeholder_origin,
+                raw.get("business14") if isinstance(raw, dict) else None,
+            )
+            if declared_tier is not None:
+                placeholder_origin["membership_tier"] = declared_tier
             ledger = LedgerDraft(
                 log_id=new_log_id(), request_id=request_id, endpoint=request.url.path,
                 protocol="chat/completions", streaming=True,
@@ -893,16 +924,38 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     raw.get("model") if isinstance(raw, dict)
                     and isinstance(raw.get("model"), str) else None
                 ),
-                started_at=utc_now_iso(), origin=origin_from_headers(request.headers),
+                started_at=utc_now_iso(), origin=placeholder_origin,
             )
         except Exception as ledger_exc:
             skipped(request_id, ledger_exc)
 
         # Validate the exact manual ID before synchronous route admission.
-        if isinstance(raw, dict) and isinstance(raw.get("model"), str):
+        if (
+            isinstance(raw, dict)
+            and isinstance(raw.get("model"), str)
+            and raw["model"].strip()
+        ):
             from app.pilot.platform_secrets import ensure_route_secrets
-            await ensure_route_secrets(raw["model"])
-        body, decision = _validate_preview_body(raw)
+            _raw_b14 = raw.get("business14")
+            _raw_tier = _raw_b14.get("product_tier") if isinstance(_raw_b14, dict) else None
+            await ensure_route_secrets(
+                raw["model"],
+                product_tier=_raw_tier if isinstance(_raw_tier, str) else "free",
+            )
+        body = _validate_preview_request(raw)
+        if "requested_model_id" in body:
+            # An omitted model resolves through the registry tier primary.
+            # Route admission below reads that route's platform credential,
+            # so load it first, exactly as the explicit-model branch above
+            # does. Loading it after admission refused every default Chat
+            # turn inside a request-scoped binding (COM2): 503 no_safe_route,
+            # credential_reason=unresolved, before any Provider call.
+            from app.pilot.platform_secrets import ensure_route_secrets
+            await ensure_route_secrets(
+                body["model"],
+                product_tier=body.get("business14", {}).get("product_tier", "free"),
+            )
+        decision = _preview_route_decision(body)
 
         # Tests may inject MockTransport through app.state. Production has no
         # injected transport and therefore uses the provider's normal client.
@@ -943,7 +996,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 protocol=_protocol_for(decision.platform_provider_id,
                                        decision.selected_upstream_model,
                                        tools_declared=tools_declared),
-                streaming=True, requested_model_id=body["model"],
+                streaming=True,
+                requested_model_id=body.get("requested_model_id", body["model"]),
                 started_at=utc_now_iso(), origin=origin,
             )
         except Exception as ledger_exc:
@@ -1049,19 +1103,26 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         )
                     )
                 )
-                from .conversation_policy import turn_depth
+                from .conversation_policy import tier_default_depth, turn_depth
 
                 turn = body.get("business14", {}).get("conversation_options")
                 depth = turn_depth(selected_model, turn, selected_model=body["model"])
+                # #9652: same tier-default rule as the completed lane.
+                default_depth = (
+                    tier_default_depth(
+                        selected_model, body.get("business14", {}).get("product_tier"))
+                    if turn is None else None
+                )
                 iterator = stream_platform_chat_completions(
                     model_id=selected_model,
                     upstream_model=upstream_model,
                     provider=provider,
                     platform_provider_id=platform_provider_id,
-                    messages=body["messages"],
+                    messages=continuation.messages_for(body, selected_model),
                     temperature=body.get("temperature"),
                     max_tokens=body.get("max_tokens"),
-                    **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
+                    **({"conversation_depth": depth, "conversation_turn": True} if turn is not None
+                       else {"conversation_depth": default_depth} if default_depth is not None else {}),
                     **({"model_parameters": body["model_parameters"]}
                        if body.get("model_parameters") else {}),
                     **({"tools": body["tools"], "tool_choice": body.get("tool_choice")}
@@ -1070,6 +1131,8 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     native_plain_first=native_plain_first,
                 )
 
+                if partial := body["business14"].get("continuation"):
+                    iterator = continuation.trim_stream(iterator, partial)
                 initial_events: list[StreamEvent] = []
                 thought_chars = 0
                 priming_ttft_ms: int | None = None
@@ -1164,14 +1227,20 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     # failure, an upstream 5xx or an error-envelope first frame
                     # may be dispatched once more on this same route. The chain
                     # budget still has to cover the wait.
-                    if (
-                        retry_index < PRESTREAM_RETRY_LIMIT
+                    # #9865: Retry-After when the answer carried one, else the
+                    # fixed pause, both jittered; the retry only happens while
+                    # the remaining budget covers the pause it will take, and
+                    # otherwise falls through to the next candidate at once.
+                    delay = (
+                        retry_delay_for(exc, PRESTREAM_RETRY_DELAY_SECONDS)
+                        if retry_index < PRESTREAM_RETRY_LIMIT
                         and is_prestream_retryable(exc)
-                        # #6724: retry only the attempt with no successor left.
-                        # A candidate that still has an owner-roster candidate
-                        # behind it keeps #4317's one-call-per-candidate walk.
                         and attempt_index == len(attempt_candidates) - 1
-                        and chain_deadline - time.monotonic() > PRESTREAM_RETRY_DELAY_SECONDS
+                        else None
+                    )
+                    if (
+                        delay is not None
+                        and chain_deadline - time.monotonic() > delay
                     ):
                         retry_index += 1
                         logger.warning(
@@ -1179,13 +1248,16 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                             request_id,
                             physical_attempts,
                             exc.code,
-                            PRESTREAM_RETRY_DELAY_SECONDS,
+                            delay,
                         )
-                        await asyncio.sleep(PRESTREAM_RETRY_DELAY_SECONDS)
+                        await asyncio.sleep(delay)
                         continue
                     if (
                         attempt_index + 1 < len(attempt_candidates)
-                        and rcore.is_error_fallback_allowed(exc.code, reason=getattr(exc, "reason", None))
+                        and (
+                            (partial and exc.code == "empty_stream_answer")
+                            or rcore.is_error_fallback_allowed(exc.code, reason=getattr(exc, "reason", None))
+                        )
                     ):
                         logger.warning(
                             "stream_preview_pre_start_fallback request_id=%s attempt=%d code=%s",

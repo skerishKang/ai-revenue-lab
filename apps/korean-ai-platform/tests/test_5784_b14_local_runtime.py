@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 
 from app.factory import create_app
 from app.local_runtime import (
+    GENERIC_TASK_CLIENT_KEY_BINDING,
     LEDGER_PATH_ENV,
     SECRET_DIR_ENV,
     SECURITY_HEADERS,
@@ -166,9 +167,9 @@ def test_a_second_start_applies_nothing_and_records_the_same_migrations(host_dir
     """
     path, _ = host_dirs
     first = SqliteLedger(path)
-    assert first.apply_migrations() == 12
+    assert first.apply_migrations() == 17
     recorded = first.recorded_migrations()
-    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012"]
+    assert [name[:4] for name in recorded] == ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017"]
     first.close()
 
     restarted = SqliteLedger(path)
@@ -197,20 +198,24 @@ def test_a_later_migration_runs_once_and_in_order_after_the_first(host_dirs, tmp
     source = tmp_path / "migrations"
     shutil.copytree(APP_ROOT / "migrations", source)
     ledger = SqliteLedger(path, migrations_dir=source)
-    assert ledger.apply_migrations() == 12
+    assert ledger.apply_migrations() == 17
 
     # #9622 adds the real 0008 assistant tables, #2351 adds the real 0009
     # moderation tables, #9698 adds the real 0010 translate tables,
-    # #9702 adds the real 0011 scout reuse cache, and #9723 adds the real
-    # 0012 assistant feature column, so the synthetic "migration added
-    # later" becomes 0013 here.
-    (source / "0013_b14_local_marker.sql").write_text(
+    # #9702 adds the real 0011 scout reuse cache, #9723 adds the real
+    # 0012 assistant feature column, #9736 adds the real 0013 feature
+    # widening, Lovetree #2528 adds the real 0014 translate tier column,
+    # Lovetree #2538 adds the real 0015 ask-lane widening, the find /
+    # tree_review fix adds the real 0016 find+review widening, and #9938
+    # adds the real 0017 generic-task tables, so the synthetic
+    # "migration added later" becomes 0018 here.
+    (source / "0018_b14_local_marker.sql").write_text(
         "CREATE TABLE b14_local_marker (id INTEGER PRIMARY KEY CHECK (id = 1));",
         encoding="utf-8",
     )
     assert ledger.apply_migrations() == 1
     assert [name[:4] for name in ledger.recorded_migrations()] == [
-        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013",
+        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018",
     ]
     # A third start sees both names recorded and runs neither script again.
     assert ledger.apply_migrations() == 0
@@ -252,7 +257,7 @@ def test_the_credential_source_column_names_two_states_and_defaults_to_pool(host
     """
     path, _ = host_dirs
     ledger = SqliteLedger(path)
-    assert ledger.apply_migrations() == 12
+    assert ledger.apply_migrations() == 17
     import sqlite3
 
     connection = sqlite3.connect(str(path))
@@ -446,6 +451,25 @@ def test_credential_names_come_from_the_catalog_and_stay_inside_worker_scope() -
     # bridge, so it must not appear in that bridge's scope.
     assert GRAFANA_BINDING not in collected
     assert GRAFANA_BINDING in names
+
+
+def test_generic_task_client_key_is_a_host_binding(monkeypatch) -> None:
+    """#9938: the host runtime must collect the generic window's app key.
+
+    Without the name in credential_binding_names(), per-request collection
+    never builds its handle and the route resolves an empty secret (503)
+    even when the host env carries the key.
+    """
+    from app.pilot.generic_task_routes import GENERIC_TASK_APP_KEY_HEADER
+    from app.pilot.generic_task_runtime import GENERIC_CLIENT_KEY_ENV
+
+    assert GENERIC_TASK_CLIENT_KEY_BINDING == GENERIC_CLIENT_KEY_ENV
+    assert GENERIC_TASK_CLIENT_KEY_BINDING in set(credential_binding_names())
+    monkeypatch.setenv(GENERIC_CLIENT_KEY_ENV, "host-generic-key-for-test")
+    env = build_local_env()
+    handle = getattr(env, GENERIC_TASK_CLIENT_KEY_BINDING)
+    assert callable(getattr(handle, "get", None))
+    assert GENERIC_TASK_APP_KEY_HEADER == "x-padiem-app-key"
 
 
 # ---------------------------------------------------------------------------

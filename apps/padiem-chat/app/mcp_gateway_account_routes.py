@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from starlette.responses import JSONResponse
 
 from .auth_routes import current_user_id
-from .mcp_gateway_store import McpGatewayStoreError
+from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
 from .mcp_connector_address import request_connector
-from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, canonical_resource
+from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 MCP_TOKENS_PATH = "/api/account/mcp/tokens"
@@ -82,8 +86,11 @@ async def authenticate_mcp_request(request) -> dict | None:
             return None
         if identity.get("kind") == "oauth":
             # #9124: a token is good for the address it was issued for and no other.
-            expected_resource = canonical_resource(
-                getattr(request.app.state, "settings", None), request_connector(request))
+            # An alias address is one address: its own token, and nobody else's.
+            expected_resource = request_resource(
+                getattr(request.app.state, "settings", None),
+                served_path(request),
+                request_connector(request))
             if (not expected_resource or identity.get("resource") != expected_resource
                     or identity.get("scope") != MCP_OAUTH_SCOPE):
                 return None
@@ -116,7 +123,10 @@ async def mcp_tokens_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         return _response({"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes",
+            stage="mcp_tokens_get", exc=exc)
         return _unavailable()
 
 
@@ -129,13 +139,16 @@ async def mcp_tokens_post(request):
         return denied
     try:
         body = await _json(request)
-        if set(body) != {"name", "device_id"}:
+        if set(body) not in ({"name", "device_id"}, {"name", "device_id", "expires_in_days"}):
             raise McpGatewayStoreError("Unexpected credential fields")
+        if "expires_in_days" in body and (type(body["expires_in_days"]) is not int or body["expires_in_days"] not in MCP_PAT_EXPIRY_CHOICES):
+            return _error(400, "invalid_mcp_expiry", "만료 기간을 확인해 주세요.")
         if not isinstance(body["device_id"], str):
             raise McpGatewayStoreError("Invalid device")
         if not await _paired_device(request, owner, body["device_id"]):
             return _error(403, "pc_device_unavailable", "현재 연결된 내 PC를 선택해 주세요.")
-        issued = await _store(request).issue_token(user_id=owner, device_id=body["device_id"], name=body["name"])
+        options = {"expires_in_days": body["expires_in_days"]} if "expires_in_days" in body else {}
+        issued = await _store(request).issue_token(user_id=owner, device_id=body["device_id"], name=body["name"], **options)
     except (McpGatewayStoreError, ValueError):
         return _error(422, "invalid_mcp_token", "연결 이름과 내 PC를 확인해 주세요.")
     except Exception:
@@ -152,7 +165,9 @@ async def mcp_token_delete(request):
         return denied
     try:
         revoked = await _store(request).revoke_token(user_id=owner, token_id=request.path_params["token_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_token_delete", exc=exc)
         return _unavailable()
     if not revoked:
         return _error(404, "mcp_token_not_found", "연결을 찾을 수 없습니다.")

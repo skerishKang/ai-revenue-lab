@@ -101,7 +101,7 @@ def test_main_returns_nonzero_when_every_flow_is_skipped(tmp_path, monkeypatch, 
     """자격 증명이 없으면 8흐름이 전부 SKIPPED 고 결론은 실패다(#6720 + #7440)."""
     mod = _load_module()
     for name in ("QA_SMOKE_USERNAME", "QA_SMOKE_PASSWORD",
-                 "B66_CGI_ALPHA_USERNAME", "B66_CGI_ALPHA_PASSWORD",
+                 "B66_CGI_ALPHA_USERNAME", "not-a-password",
                  "PADIEM_QA_PC_TOKEN", "GITHUB_RUN_ID", "GITHUB_STEP_SUMMARY",
                  "GITHUB_REPOSITORY"):
         monkeypatch.delenv(name, raising=False)
@@ -183,7 +183,7 @@ def test_shared_login_flow_does_not_read_the_old_env_names(monkeypatch):
     for name in ("QA_SMOKE_USERNAME", "QA_SMOKE_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("B66_CGI_ALPHA_USERNAME", "qa@example.com")
-    monkeypatch.setenv("B66_CGI_ALPHA_PASSWORD", "dummy-not-a-secret")
+    monkeypatch.setenv("not-a-password", "not-a-password")
     flow = mod.BrowserFlowResult("browser_shared_login")
 
     mod._run_shared_login_flow(None, mod.CHAT_URL, Path("/tmp"), flow, "", [])

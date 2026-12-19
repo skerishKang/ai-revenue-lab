@@ -12,8 +12,6 @@ from starlette.responses import JSONResponse
 from _support.account_skill_fixture_8981 import BASE, OTHER, OWNER, world
 from app import history_reference as ref
 from app.auth import SESSION_COOKIE
-from app.claw_memory_suggestion_routes import MIN_USER_TURNS_FOR_SUGGESTION
-from app.approved_memory import MAX_APPROVED_MEMORIES
 from padiem_ai_core.pc_tool_limits import limits_for_admin
 from padiem_ai_core.tier_limits import for_pc_limits
 from sid_session_helper import sid_session_token
@@ -226,10 +224,12 @@ def call_memory(world, method="GET", path="/api/claw/memory/preferences", body=N
 
 
 def test_memory_preference_is_only_on_explicit_route_and_legacy_patch_is_405(world):
-    assert MIN_USER_TURNS_FOR_SUGGESTION == MAX_APPROVED_MEMORIES
-    assert call_memory(world).json()["enabled"] is True
+    initial = call_memory(world)
+    assert initial.status_code == 200
+    assert initial.json()["ok"] is True and initial.json()["enabled"] is True
     off = call_memory(world, "PATCH", body={"enabled": False})
-    assert off.status_code == 200 and off.json()["enabled"] is False
+    assert off.status_code == 200
+    assert off.json()["ok"] is True and off.json()["enabled"] is False
     assert call_memory(world).json()["enabled"] is False
     assert call_memory(world, uid=OTHER).json()["enabled"] is True
     assert call_memory(world, method="PATCH", body={"enabled": "false"}).status_code == 400
@@ -240,4 +240,6 @@ def test_memory_preference_is_only_on_explicit_route_and_legacy_patch_is_405(wor
     old_write = call_memory(world, "PATCH", path="/api/claw/memory", body={"enabled": True})
     assert old_write.status_code == 405
     assert call_memory(world).json()["enabled"] is False
-    assert call_memory(world, "PATCH", body={"enabled": True}).json()["enabled"] is True
+    on = call_memory(world, "PATCH", body={"enabled": True})
+    assert on.status_code == 200
+    assert on.json()["ok"] is True and on.json()["enabled"] is True

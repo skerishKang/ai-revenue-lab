@@ -13,12 +13,9 @@ import re
 from _support import claw_p0_ux_source as sheets
 
 APP = sheets.app()
-# R5 A5b: the preview transport and its bounded error copy moved to the form module.
-FORM = sheets.form()
 INDEX = sheets.index()
 LOCALE = sheets.locale()
 WORKSPACE_CSS = sheets.workspace_css()
-INTAKE_CSS = sheets.intake_css()
 
 
 APPROVED_MEMORY_KEYS = (
@@ -53,23 +50,10 @@ APPROVED_MEMORY_KEYS = (
 
 
 def test_claw_uses_shared_theme_tokens_for_all_typography() -> None:
-    for source in (WORKSPACE_CSS, INTAKE_CSS):
-        assert "--ink" not in source
-        assert "--text-muted" not in source
+    assert "--ink" not in WORKSPACE_CSS
+    assert "--text-muted" not in WORKSPACE_CSS
     assert "var(--text" in WORKSPACE_CSS
     assert "var(--muted" in WORKSPACE_CSS
-    assert "var(--text" in INTAKE_CSS
-    assert "var(--muted" in INTAKE_CSS
-
-
-def test_preview_transport_failures_are_retryable_errors() -> None:
-    assert "renderFallback" not in APP + FORM
-    assert "renderPreviewError" in FORM
-    assert FORM.count("renderPreviewError();") == 3
-    assert 'setClawStatus(deps.clawT("claw-error-preview"), "error", "claw-error-preview")' in FORM
-    assert 'setClawAreaState("error")' in FORM
-    assert FORM.count('setClawStatus(deps.clawT("claw-status-preview-success"), "success", "claw-status-preview-success")') == 1
-    assert 'setClawAreaState("success")' in FORM
 
 
 def test_preview_failure_does_not_echo_input_as_ai_result() -> None:
@@ -93,9 +77,11 @@ def test_approved_memory_dynamic_controls_do_not_use_hardcoded_korean() -> None:
     for phrase in ("메모리 저장 후보", "승인", "허락", "거절", "상세", "닫기"):
         assert f'"{phrase}"' not in review_source
 
-    detail_start = memory_mod.index("function renderApprovedMemoryDetail")
-    detail_end = memory_mod.index("// Unguarded fetch", detail_start)
-    detail_source = memory_mod[detail_start:detail_end]
+    # #9911: detail rendering moved to chat-memory-render-module.js.
+    render_mod = sheets.memory_render_module()
+    detail_start = render_mod.index("function renderApprovedMemoryDetail")
+    detail_end = render_mod.index("function buildApprovedMemoryEditForm", detail_start)
+    detail_source = render_mod[detail_start:detail_end]
     for phrase in ("유형", "이름", "노트", "채널", "상태", "생성", "수정", "닫기"):
         assert f'"{phrase}"' not in detail_source
 

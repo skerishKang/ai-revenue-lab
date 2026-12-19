@@ -17,6 +17,8 @@ from typing import Any
 
 from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
+from .project_files import project_file_trash_expired
+from .trash_cursor import trash_after_sql, trash_page
 from .workspace_storage import _row_to_dict
 
 _MEETING_REF = re.compile(r"^mtg_[0-9a-f]{32}$")
@@ -104,7 +106,7 @@ class D1ClawMeetingStore:
                 or row.get("mode") not in _MODES
                 or row.get("status") not in _MEETING_STATUS):
             raise MeetingRecordError("meeting record corrupt")
-        return {
+        payload: dict[str, object] = {
             "meeting_ref": row["meeting_ref"],
             "title": row.get("title"),
             "mode": row["mode"],
@@ -114,6 +116,9 @@ class D1ClawMeetingStore:
             "created_at": row.get("created_at"),
             "updated_at": row.get("updated_at"),
         }
+        if row.get("deleted_at"):
+            payload["deleted_at"] = row["deleted_at"]
+        return payload
 
     async def create(self, *, owner_id: str, workspace_id: str, title: str,
                      mode: str, now: str | None = None) -> dict[str, object]:
@@ -142,7 +147,8 @@ class D1ClawMeetingStore:
         size = limit if isinstance(limit, int) and 1 <= limit <= _MAX_LIST else 20
         rows = await self._all(
             "SELECT meeting_ref,title,mode,status,started_at,ended_at,created_at,updated_at "
-            "FROM claw_meetings WHERE user_id=? AND workspace_id=? AND status<>'discarded' "
+            "FROM claw_meetings WHERE user_id=? AND workspace_id=? "
+            "AND deleted_at IS NULL AND status<>'discarded' "
             "ORDER BY updated_at DESC,meeting_ref DESC LIMIT ?",
             owner, workspace, size)
         return [self._public(row) for row in rows]
@@ -153,7 +159,8 @@ class D1ClawMeetingStore:
             return None
         row = await self._one(
             "SELECT meeting_ref,title,mode,status,started_at,ended_at,created_at,updated_at "
-            "FROM claw_meetings WHERE meeting_ref=? AND user_id=? AND workspace_id=? LIMIT 1",
+            "FROM claw_meetings WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at IS NULL LIMIT 1",
             meeting_ref, _owner(owner_id), _workspace(workspace_id))
         return self._public(row) if row is not None else None
 
@@ -167,7 +174,8 @@ class D1ClawMeetingStore:
             return False
         await _await(self.db.prepare(
             "UPDATE claw_meetings SET title=?,updated_at=? "
-            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? AND status<>'discarded'"
+            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at IS NULL AND status<>'discarded'"
         ).bind(wanted, now or _now(), meeting_ref, owner, workspace).run())
         # Read back the scoped row: a mutation is only reported when the ledger
         # itself now carries the requested title.
@@ -188,7 +196,8 @@ class D1ClawMeetingStore:
             return False
         await _await(self.db.prepare(
             "UPDATE claw_meetings SET status=?,ended_at=?,updated_at=? "
-            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? AND status='active'"
+            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL "
+            "AND status='active'"
         ).bind(wanted, ended_at or stamp, stamp, meeting_ref, owner, workspace).run())
         row = await self._one(
             "SELECT status,ended_at FROM claw_meetings "
@@ -196,23 +205,132 @@ class D1ClawMeetingStore:
             meeting_ref, owner, workspace)
         return bool(row and row.get("status") == wanted and row.get("ended_at"))
 
-    async def delete(self, *, owner_id: str, workspace_id: str,
-                     meeting_ref: str) -> bool:
-        """Remove the ledger rows only. Drive files are a separate, explicit boundary."""
+    async def trash(self, *, owner_id: str, workspace_id: str,
+                    meeting_ref: str, now: str | None = None) -> bool:
+        """Move one live meeting to the 30-day trash; Drive files stay untouched."""
         owner, workspace = _owner(owner_id), _workspace(workspace_id)
         meeting = await self.load(owner_id=owner, workspace_id=workspace,
                                   meeting_ref=meeting_ref)
-        if meeting is None:
+        if meeting is None or meeting.get("status") == "discarded":
+            return False
+        stamp = now or _now()
+        await _await(self.db.prepare(
+            "UPDATE claw_meetings SET deleted_at=? WHERE meeting_ref=? AND user_id=? "
+            "AND workspace_id=? AND deleted_at IS NULL AND status<>'discarded'"
+        ).bind(stamp, meeting_ref, owner, workspace).run())
+        trashed = await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                         meeting_ref=meeting_ref)
+        return bool(trashed and trashed.get("deleted_at") == stamp)
+
+    async def delete(self, *, owner_id: str, workspace_id: str,
+                     meeting_ref: str, now: str | None = None) -> bool:
+        """Compatibility name for trash: deletion never hard-deletes a meeting."""
+        return await self.trash(owner_id=owner_id, workspace_id=workspace_id,
+                                meeting_ref=meeting_ref, now=now)
+
+    async def list_trashed(self, *, owner_id: str, workspace_id: str,
+                           limit: int | None = None) -> list[dict[str, object]]:
+        rows, _ = await self.list_trashed_page(owner_id=owner_id, workspace_id=workspace_id,
+                                               limit=limit)
+        return rows
+
+    async def list_trashed_page(self, *, owner_id: str, workspace_id: str,
+                                limit: int | None = None, cursor: str | None = None,
+                                ) -> tuple[list[dict[str, object]], str | None]:
+        """One trash page, newest deletion first, and the next (deleted_at, ref) cursor."""
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        size = limit if isinstance(limit, int) and 1 <= limit <= _MAX_LIST else 20
+        after, values = trash_after_sql(cursor, key="meeting_ref")
+        rows = await self._all(
+            "SELECT meeting_ref,title,mode,status,started_at,ended_at,created_at,updated_at,"
+            "deleted_at FROM claw_meetings WHERE user_id=? AND workspace_id=? "
+            "AND deleted_at IS NOT NULL AND status<>'discarded'" + after
+            + " ORDER BY deleted_at DESC,meeting_ref DESC LIMIT ?",
+            owner, workspace, *values, size + 1)
+        page, next_cursor = trash_page(
+            rows, size, lambda row: (row["deleted_at"], row["meeting_ref"]))
+        return [self._public(row) for row in page], next_cursor
+
+    async def get_trashed(self, *, owner_id: str, workspace_id: str,
+                          meeting_ref: str) -> dict[str, object] | None:
+        if not isinstance(meeting_ref, str) or not _MEETING_REF.fullmatch(meeting_ref):
+            return None
+        row = await self._one(
+            "SELECT meeting_ref,title,mode,status,started_at,ended_at,created_at,updated_at,"
+            "deleted_at,purging_at FROM claw_meetings "
+            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at IS NOT NULL LIMIT 1",
+            meeting_ref, _owner(owner_id), _workspace(workspace_id))
+        if row is None:
+            return None
+        payload = self._public(row)
+        payload["purging_at"] = row.get("purging_at")
+        return payload
+
+    async def restore(self, *, owner_id: str, workspace_id: str,
+                      meeting_ref: str) -> bool:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        trashed = await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                         meeting_ref=meeting_ref)
+        if trashed is None or trashed.get("purging_at"):
+            return False
+        deleted_at = str(trashed.get("deleted_at") or "")
+        if not deleted_at or project_file_trash_expired(deleted_at):
+            return False
+        await _await(self.db.prepare(
+            "UPDATE claw_meetings SET deleted_at=NULL WHERE meeting_ref=? AND user_id=? "
+            "AND workspace_id=? AND deleted_at=? AND purging_at IS NULL"
+        ).bind(meeting_ref, owner, workspace, deleted_at).run())
+        return await self.load(owner_id=owner, workspace_id=workspace,
+                               meeting_ref=meeting_ref) is not None
+
+    async def mark_meeting_purging(self, *, owner_id: str, workspace_id: str,
+                                   meeting_ref: str, now: str | None = None) -> str | None:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        stamp = now or _now()
+        await _await(self.db.prepare(
+            "UPDATE claw_meetings SET purging_at=? WHERE meeting_ref=? AND user_id=? "
+            "AND workspace_id=? AND deleted_at IS NOT NULL AND purging_at IS NULL"
+        ).bind(stamp, meeting_ref, owner, workspace).run())
+        trashed = await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                         meeting_ref=meeting_ref)
+        return stamp if trashed and trashed.get("purging_at") == stamp else None
+
+    async def unmark_meeting_purging(self, *, owner_id: str, workspace_id: str,
+                                     meeting_ref: str, purging_at: str | None = None) -> bool:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        if purging_at is None:
+            await _await(self.db.prepare(
+                "UPDATE claw_meetings SET purging_at=NULL WHERE meeting_ref=? AND user_id=? "
+                "AND workspace_id=? AND purging_at IS NOT NULL"
+            ).bind(meeting_ref, owner, workspace).run())
+        else:
+            await _await(self.db.prepare(
+                "UPDATE claw_meetings SET purging_at=NULL WHERE meeting_ref=? AND user_id=? "
+                "AND workspace_id=? AND purging_at=?"
+            ).bind(meeting_ref, owner, workspace, purging_at).run())
+        trashed = await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                         meeting_ref=meeting_ref)
+        return bool(trashed and not trashed.get("purging_at"))
+
+    async def purge_meeting(self, *, owner_id: str, workspace_id: str,
+                            meeting_ref: str, purging_at: str) -> bool:
+        """Hard-delete one claimed trashed meeting in actions -> artifacts -> meeting order."""
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        trashed = await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                         meeting_ref=meeting_ref)
+        if trashed is None or trashed.get("purging_at") != purging_at:
             return False
         await self._run("DELETE FROM claw_meeting_actions WHERE meeting_ref=? AND user_id=? "
                         "AND workspace_id=?", meeting_ref, owner, workspace)
         await self._run("DELETE FROM claw_meeting_artifacts WHERE meeting_ref=? AND user_id=? "
                         "AND workspace_id=?", meeting_ref, owner, workspace)
         await _await(self.db.prepare(
-            "DELETE FROM claw_meetings WHERE meeting_ref=? AND user_id=? AND workspace_id=?"
-        ).bind(meeting_ref, owner, workspace).run())
-        return await self.load(owner_id=owner, workspace_id=workspace,
-                               meeting_ref=meeting_ref) is None
+            "DELETE FROM claw_meetings WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
+            "AND deleted_at IS NOT NULL AND purging_at=?"
+        ).bind(meeting_ref, owner, workspace, purging_at).run())
+        return await self.get_trashed(owner_id=owner, workspace_id=workspace,
+                                      meeting_ref=meeting_ref) is None
 
     async def put_artifact(self, *, owner_id: str, workspace_id: str, meeting_ref: str,
                            kind: str, state: str,                            drive_file_id: str | None = None,
@@ -267,11 +385,14 @@ class D1ClawMeetingStore:
 
     async def list_artifacts(self, *, owner_id: str, workspace_id: str,
                              meeting_ref: str) -> list[dict[str, Any]]:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
         return await self._all(
-            "SELECT artifact_ref,kind,state,drive_file_id,filename,mime_type,byte_size,"
-            "created_at,updated_at FROM claw_meeting_artifacts "
-            "WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
-            "ORDER BY kind ASC", meeting_ref, _owner(owner_id), _workspace(workspace_id))
+            "SELECT a.artifact_ref,a.kind,a.state,a.drive_file_id,a.filename,a.mime_type,"
+            "a.byte_size,a.created_at,a.updated_at FROM claw_meeting_artifacts a "
+            "JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.meeting_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND m.deleted_at IS NULL ORDER BY a.kind ASC", meeting_ref, owner, workspace)
 
     async def add_action(self, *, owner_id: str, workspace_id: str, meeting_ref: str,
                          kind: str, summary: str, owner_label: str | None = None,
@@ -317,12 +438,27 @@ class D1ClawMeetingStore:
 
     async def list_actions(self, *, owner_id: str, workspace_id: str,
                            meeting_ref: str) -> list[dict[str, Any]]:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
         return await self._all(
-            "SELECT action_ref,kind,summary,owner_label,due_date,status,"
-            "evidence_offset_start,evidence_offset_end,created_at,updated_at "
-            "FROM claw_meeting_actions WHERE meeting_ref=? AND user_id=? AND workspace_id=? "
-            "ORDER BY created_at ASC,action_ref ASC",
-            meeting_ref, _owner(owner_id), _workspace(workspace_id))
+            "SELECT a.action_ref,a.kind,a.summary,a.owner_label,a.due_date,a.status,"
+            "a.evidence_offset_start,a.evidence_offset_end,a.created_at,a.updated_at "
+            "FROM claw_meeting_actions a JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.meeting_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND a.deleted_at IS NULL AND m.deleted_at IS NULL "
+            "ORDER BY a.created_at ASC,a.action_ref ASC", meeting_ref, owner, workspace)
+
+    async def get_live_action(self, *, owner_id: str, workspace_id: str,
+                              action_ref: str) -> dict[str, Any] | None:
+        if not isinstance(action_ref, str) or not _ACTION_REF.fullmatch(action_ref):
+            return None
+        return await self._one(
+            "SELECT a.action_ref FROM claw_meeting_actions a "
+            "JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.action_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND a.deleted_at IS NULL AND m.deleted_at IS NULL LIMIT 1",
+            action_ref, _owner(owner_id), _workspace(workspace_id))
 
     async def decide_action(self, *, owner_id: str, workspace_id: str, action_ref: str,
                             status: str, now: str | None = None) -> bool:
@@ -333,33 +469,79 @@ class D1ClawMeetingStore:
             return False
         owner, workspace = _owner(owner_id), _workspace(workspace_id)
         current = await self._one(
-            "SELECT status FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
-            "AND workspace_id=? LIMIT 1", action_ref, owner, workspace)
+            "SELECT a.status FROM claw_meeting_actions a "
+            "JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.action_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND a.deleted_at IS NULL AND m.deleted_at IS NULL LIMIT 1",
+            action_ref, owner, workspace)
         if current is None or current.get("status") != "candidate":
             return False
         await _await(self.db.prepare(
             "UPDATE claw_meeting_actions SET status=?,updated_at=? "
-            "WHERE action_ref=? AND user_id=? AND workspace_id=? AND status='candidate'"
+            "WHERE action_ref=? AND user_id=? AND workspace_id=? AND status='candidate' "
+            "AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM claw_meetings m "
+            "WHERE m.meeting_ref=claw_meeting_actions.meeting_ref "
+            "AND m.user_id=claw_meeting_actions.user_id "
+            "AND m.workspace_id=claw_meeting_actions.workspace_id AND m.deleted_at IS NULL)"
         ).bind(status, now or _now(), action_ref, owner, workspace).run())
         row = await self._one(
-            "SELECT status FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
-            "AND workspace_id=? LIMIT 1", action_ref, owner, workspace)
+            "SELECT a.status FROM claw_meeting_actions a "
+            "JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.action_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND a.deleted_at IS NULL AND m.deleted_at IS NULL LIMIT 1",
+            action_ref, owner, workspace)
         return bool(row and row.get("status") == status)
 
-    async def delete_action(self, *, owner_id: str, workspace_id: str,
-                            action_ref: str) -> bool:
-        if not isinstance(action_ref, str) or not _ACTION_REF.fullmatch(action_ref):
+    async def trash_action(self, *, owner_id: str, workspace_id: str,
+                           action_ref: str, now: str | None = None) -> bool:
+        if await self.get_live_action(owner_id=owner_id, workspace_id=workspace_id,
+                                      action_ref=action_ref) is None:
             return False
         owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        stamp = now or _now()
+        await _await(self.db.prepare(
+            "UPDATE claw_meeting_actions SET deleted_at=?,updated_at=? "
+            "WHERE action_ref=? AND user_id=? AND workspace_id=? AND deleted_at IS NULL"
+        ).bind(stamp, stamp, action_ref, owner, workspace).run())
         row = await self._one(
-            "SELECT action_ref FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
-            "AND workspace_id=? LIMIT 1", action_ref, owner, workspace)
-        if row is None:
+            "SELECT deleted_at FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
+            "AND workspace_id=? AND deleted_at IS NOT NULL LIMIT 1",
+            action_ref, owner, workspace)
+        return bool(row and row.get("deleted_at") == stamp)
+
+    async def get_trashed_action(self, *, owner_id: str, workspace_id: str,
+                                 action_ref: str) -> dict[str, Any] | None:
+        if not isinstance(action_ref, str) or not _ACTION_REF.fullmatch(action_ref):
+            return None
+        return await self._one(
+            "SELECT a.action_ref,a.deleted_at,a.purging_at FROM claw_meeting_actions a "
+            "JOIN claw_meetings m ON m.meeting_ref=a.meeting_ref "
+            "AND m.user_id=a.user_id AND m.workspace_id=a.workspace_id "
+            "WHERE a.action_ref=? AND a.user_id=? AND a.workspace_id=? "
+            "AND a.deleted_at IS NOT NULL AND m.deleted_at IS NULL LIMIT 1",
+            action_ref, _owner(owner_id), _workspace(workspace_id))
+
+    async def restore_action(self, *, owner_id: str, workspace_id: str,
+                             action_ref: str) -> bool:
+        owner, workspace = _owner(owner_id), _workspace(workspace_id)
+        trashed = await self.get_trashed_action(owner_id=owner, workspace_id=workspace,
+                                                action_ref=action_ref)
+        if trashed is None or trashed.get("purging_at"):
+            return False
+        deleted_at = str(trashed.get("deleted_at") or "")
+        if not deleted_at or project_file_trash_expired(deleted_at):
             return False
         await _await(self.db.prepare(
-            "DELETE FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
-            "AND workspace_id=?"
-        ).bind(action_ref, owner, workspace).run())
-        return await self._one(
-            "SELECT action_ref FROM claw_meeting_actions WHERE action_ref=? AND user_id=? "
-            "AND workspace_id=? LIMIT 1", action_ref, owner, workspace) is None
+            "UPDATE claw_meeting_actions SET deleted_at=NULL WHERE action_ref=? "
+            "AND user_id=? AND workspace_id=? AND deleted_at=? AND purging_at IS NULL"
+        ).bind(action_ref, owner, workspace, deleted_at).run())
+        return await self.get_live_action(owner_id=owner, workspace_id=workspace,
+                                         action_ref=action_ref) is not None
+
+    async def delete_action(self, *, owner_id: str, workspace_id: str,
+                            action_ref: str, now: str | None = None) -> bool:
+        """Compatibility name for trash_action: action delete never hard-deletes."""
+        return await self.trash_action(owner_id=owner_id, workspace_id=workspace_id,
+                                       action_ref=action_ref, now=now)

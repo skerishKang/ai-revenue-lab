@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,7 +11,10 @@ from .model_policy import (
     current_request_tier_id,
     model_policy_is_request_executable,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .usage_gate import UsageDecision
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -91,11 +95,12 @@ async def _close_delegated_stream(stream: Any) -> None:
         return
     try:
         await closer()
-    except Exception:
+    except Exception as exc:
         # Cleanup only. A close failure must not replace the stream result or the
         # bounded error already handed to the caller with raw transport detail;
         # real streaming exceptions still propagate through the ``async for``.
-        pass
+        log_swallowed_failure(
+            _LOG, event="dispatch_quota", stage="close_delegated_stream", exc=exc)
 
 
 class DispatchAwareUsageCounterStore:
@@ -123,6 +128,7 @@ class DispatchAwareUsageCounterStore:
         daily_limit: int,
         global_daily_limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         _clear_reservation()
         decision = await self.store.consume(
@@ -134,6 +140,7 @@ class DispatchAwareUsageCounterStore:
             daily_limit=daily_limit,
             global_daily_limit=global_daily_limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         if decision.allowed:
             _active_reservation.set(
@@ -148,6 +155,15 @@ class DispatchAwareUsageCounterStore:
                 )
             )
         return decision
+
+    async def consume_conversion(self, **kwargs):
+        return await self.store.consume_conversion(**kwargs)
+
+    async def _refund(self, **kwargs):
+        refund = getattr(self.store, "_refund", None)
+        if not callable(refund):
+            raise AttributeError("the usage store cannot refund")
+        await refund(**kwargs)
 
 
 class DispatchAwareB14Client(B14Client):

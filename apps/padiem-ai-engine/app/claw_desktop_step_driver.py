@@ -7,10 +7,15 @@ next validated Core ToolInvocation. It never interprets a fixed action plan.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any, Awaitable, Callable, Mapping
 
 from padiem_ai_core.agent_runtime import AgentStepContext, AgentStepDecision
 from padiem_ai_core.tool_runtime import ToolInvocation
+
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class DesktopStepContractError(ValueError):
@@ -353,7 +358,11 @@ async def _signed_run_status(*, service, request_factory, secret, subject_id, ru
         if int(response.status) != 200:
             return None
         data = json.loads(await response.text())
-    except Exception:
+    except Exception as exc:
+        # #10034: still None (unknown). A failed run-status read must not look like
+        # the owner did not stop the run: the stop check would be skipped.
+        log_swallowed_failure(
+            _LOG, event="claw_desktop_step_driver", stage="run_status", exc=exc)
         return None
     run = data.get("run") if isinstance(data, dict) else None
     if (not isinstance(run, dict) or run.get("run_id") != run_id

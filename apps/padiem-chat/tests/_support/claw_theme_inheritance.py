@@ -51,7 +51,8 @@ def _theme_blocks(tokens: str) -> dict[str, frozenset[tuple[str, str]]]:
 
 def facts() -> dict:
     workspace = read("claw-workspace.css")
-    manual = read("claw-manual-intake.css")
+    # #9663 stage 4: claw-manual-intake.css is removed with the manual form.
+    manual = ""
     tokens = read("padiem-tokens.css")
     capability = read("capability-nav.css")
     result_blocks = {}

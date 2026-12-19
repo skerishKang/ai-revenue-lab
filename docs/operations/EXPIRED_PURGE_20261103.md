@@ -107,3 +107,26 @@ state. 대화·메시지·첨부·프로젝트 파일·북AI 기록·PC 작업 �
 
 롤백: `sudo systemctl disable --now padiem-chat-expired-purge-com2.timer` —
 삭제된 행은 복구 대상이 아니므로 롤백은 "더 이상 지우지 않게 하는 것"만 의미한다.
+
+## 고아 첨부 정리 (#10018 다, 2026-12-17)
+
+고아 첨부는 `chat_attachments`에 행이 있는데 `chat_attachment_links`에 연결이 하나도
+없고, 만든 지 유예 기간이 지난 첨부다. 마이그레이션 184 전에 올린 첨부는 행이 없으므로
+대상이 아니다. 같은 일일 실행(`app.expired_purge`)이 처리한다. 구현:
+`apps/padiem-chat/app/orphan_attachment_purge.py`.
+
+| 스위치 | 값 | 동작 |
+| --- | --- | --- |
+| `PADIEM_CHAT_ORPHAN_ATTACHMENT_PURGE` | 없음(기본)·그 밖의 값 | 꺼짐. 아무것도 읽거나 지우지 않는다 |
+| | `count` | 대상 건수와 용량만 상태 줄에 남긴다(`orphan_attachments_found`, `orphan_attachment_bytes_found`). 지우지 않는다 |
+| | `delete` | 한 배치(대화 정리와 같은 상한)를 지운다(`deleted_orphan_attachments`, `deleted_orphan_attachment_bytes`, `failed_orphan_attachment_keys`). `--dry-run`에서는 세기만 한다 |
+| `PADIEM_CHAT_ORPHAN_ATTACHMENT_GRACE_DAYS` | 정수 일, 기본 7 | 0·음수·숫자가 아닌 값은 기본 7일로 돌아간다. 1일보다 짧게 줄 수 없다 |
+
+지우는 순서(#10027 30일 정리와 같은 방식): 행에 정리 중 표시(`purging_at`,
+마이그레이션 185)를 "아직 연결이 없음" 조건과 같은 문장으로 건다 → 저장소 `body`·
+`meta.json`을 지운다(실패하면 표시를 풀고 행을 남겨 다음 실행이 다시 시도) → 같은
+"아직 연결이 없음" 조건으로 행을 지운다. 정리 중 표시가 걸린 첨부는 새 대화 연결을
+받지 않는다. 표시를 건 뒤 1시간이 지나면 다음 실행이 다시 가져간다.
+
+**운영에서 `delete`로 켜는 것은 대표 승인 뒤에 한다.** 먼저 `count`로 며칠 건수와
+용량을 본 뒤 승인을 받는다.

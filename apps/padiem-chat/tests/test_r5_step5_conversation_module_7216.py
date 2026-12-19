@@ -495,6 +495,7 @@ results.safeFlag = api.safeLocalUiMessage({ uiMessageSafe: true, message: "m" },
 // 4. Approval/memory error copy maps status/code to the shipped keys.
 results.approval401 = api.approvalDecisionErrorMessage(null, { status: 401 });
 results.approval404 = api.approvalDecisionErrorMessage({ error: { code: "approval_not_available" } }, null);
+results.approvalForbidden = api.approvalDecisionErrorMessage({ error: { code: "canonical_b54_session_unavailable" } }, { status: 403 });
 results.approvalOther = api.approvalDecisionErrorMessage(null, null);
 results.memoryApproval = api.approvedMemoryErrorMessage({ error: { code: "explicit_approval_required" } }, null);
 results.memoryInvalid = api.approvedMemoryErrorMessage({ error: { code: "invalid_proposal" } }, null);
@@ -568,7 +569,7 @@ results.showLanding = {
   runsDestroyed: domRegistry.clawRunHistory.destroyed,
 };
 
-// 10. An ongoing thread keeps the landing frame without the hero rule alone.
+// 10. An ongoing thread with messages hides the landing hero (user polish 2026-12-11).
 convPanel.dataset.continuousThread = "true";
 live.emptyState.hidden = true;
 live.messageList.childElementCount = 3;
@@ -751,6 +752,23 @@ results.renderAnswer = {
   decoratedLabel: decorated.nodes.label.textContent,
   proposals: memoryReviewRenders[memoryReviewRenders.length - 1],
 };
+const saveNoticeArticle = makeArticle();
+api.renderAnswer(saveNoticeArticle, {
+  answer: "실패 안내 답변", save_notice: "<b>저장되지 않았습니다</b>",
+});
+const noSaveNoticeArticle = makeArticle();
+api.renderAnswer(noSaveNoticeArticle, { answer: "정상 답변" });
+results.renderAnswer.saveNotice = {
+  paragraph: saveNoticeArticle.nodes.content.children
+    .filter((node) => node.className !== "reference-note partial-answer-notice")
+    .map((node) => node.textContent),
+  notes: saveNoticeArticle.nodes.content.children
+    .filter((node) => node.className === "reference-note partial-answer-notice")
+    .map((node) => ({ text: node.textContent, role: node.getAttribute("role"), children: node.children.length })),
+  without: noSaveNoticeArticle.nodes.content.children
+    .filter((node) => String(node.className).includes("reference-note"))
+    .map((node) => node.textContent),
+};
 
 // 19. renderStreamError replaces the typing indicator with the retry box.
 const failed = makeArticle();
@@ -824,17 +842,19 @@ results.resetView = {
   inputFocused: live.input.focused,
 };
 
-// 21. resetConversation on the Claw screen switches product without a reset.
+// 21. resetConversation on the Claw screen switches product and resets the view.
 live.conversationProduct = "claw";
 live.shell.dataset.state = "claw";
 live.switchTo = null;
+live.stateReset = false;
 const epochBefore = live.conversationEpoch;
 api.resetConversation(true);
 results.resetFromClaw = {
   switched: live.switchTo,
   product: live.conversationProduct,
   state: live.shell.dataset.state,
-  epochUnchanged: live.conversationEpoch === epochBefore,
+  epochChanged: live.conversationEpoch !== epochBefore,
+  stateReset: live.stateReset,
 };
 // 21b. The ordinary path resets the view.
 api.resetConversation(true);
@@ -966,6 +986,7 @@ def test_module_pure_helpers_match_the_closed_over_originals(observed: dict) -> 
     assert observed["safeFlag"] is True
     assert observed["approval401"] == "claw-error-auth-needed"
     assert observed["approval404"] == "claw-approval-not-available"
+    assert observed["approvalForbidden"] == "claw-error-execute-forbidden"
     assert observed["approvalOther"] == "claw-approval-error"
     assert observed["memoryApproval"] == "claw-memory-error-approval"
     assert observed["memoryInvalid"] == "claw-memory-error-invalid"
@@ -1004,7 +1025,8 @@ def test_show_conversation_keeps_the_first_turn_landing(observed: dict) -> None:
     assert landing["panelsHidden"] == [True, True, True, True]
     assert landing["detailsClosed"] == [True, True]
     assert landing["runsDestroyed"] == 0
-    assert observed["showContinuing"] == {"thread": "true", "emptyHidden": False, "listHidden": False}
+    assert observed["showContinuing"].get("thread") is None
+    assert observed["showContinuing"] == {"emptyHidden": True, "listHidden": False}
     assert observed["showUsedSurface"] == {"thread": None, "emptyHidden": True, "listHidden": False}
 
 
@@ -1078,6 +1100,15 @@ def test_render_answer_renders_paragraph_notes_and_runtime_label(observed: dict)
     assert answer["referenceNote"] == ["project-files-used"]
     assert answer["decoratedLabel"] == "mock-response · Translate"
     assert answer["proposals"] == [{"id": "p1"}]
+    assert answer["saveNotice"] == {
+        "paragraph": ["실패 안내 답변"],
+        "notes": [{
+            "text": "<b>저장되지 않았습니다</b>",
+            "role": "status",
+            "children": 0,
+        }],
+        "without": [],
+    }
 
 
 def test_render_stream_error_replaces_typing_with_retry_box(observed: dict) -> None:
@@ -1125,11 +1156,11 @@ def test_reset_conversation_view_clears_the_shared_surface(observed: dict) -> No
     assert reset["inputFocused"] >= 1
 
 
-def test_reset_conversation_switches_claw_to_chat_without_resetting(observed: dict) -> None:
+def test_reset_conversation_from_claw_switches_and_resets(observed: dict) -> None:
     from_claw = observed["resetFromClaw"]
     assert from_claw == {"switched": "chat", "product": "chat", "state": "chat",
-                         "epochUnchanged": True}
-    assert observed["resetOrdinary"] == {"epoch": 43}
+                         "epochChanged": True, "stateReset": True}
+    assert observed["resetOrdinary"] == {"epoch": 44}
 
 
 def test_attachment_chips_render_locale_keys_and_wire_removal(observed: dict) -> None:

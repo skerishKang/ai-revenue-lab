@@ -10,12 +10,16 @@ non-administrative response.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
 
 from .d1_rows import rows_from_result
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 AUDIT_ID = re.compile(r"opsaud_[0-9a-f]{32}\Z")
 ACTION = re.compile(r"[a-z][a-z0-9_]{1,63}\Z")
@@ -77,7 +81,9 @@ class OpsAuditStore:
             ).bind(audit_id, actor_user_id, action, target_type, target_id,
                    detail_json, _now()).run()
             return True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="ops_audit_store", stage="append", exc=exc)
             return False
 
     async def list_recent(self, *, limit: int = 20) -> list[dict]:

@@ -1,10 +1,11 @@
 """Read the Claw lane's shipped sheets for the session-reopen contracts
 (#8060 40차, #8061 방향: 원문 읽기는 _support가 담당).
 
-``lane_source()`` keeps the exact five-sheet span the Claw run-card contracts
-pin counts over (app.js plus the run-history·claw-status·claw-run·claw-form
-modules). The other readers are single shipped sheets and the one test
-module whose scoped harness exemption is pinned.
+``lane_source()`` keeps the exact sheet span the Claw run-card contracts
+pin counts over (app.js plus the run-history·claw-status·claw-run modules;
+#9663 stage 4 removed the claw-form module with the manual form). The other
+readers are single shipped sheets and the one test module whose scoped
+harness exemption is pinned.
 """
 from __future__ import annotations
 
@@ -15,13 +16,12 @@ _STATIC = Path(__file__).resolve().parents[2] / "static"
 
 
 def lane_source() -> str:
-    """app.js + the four Claw lane modules, in the contracts' span order."""
+    """app.js + the three Claw lane modules, in the contracts' span order."""
     return "\n".join([
         (_STATIC / "app.js").read_text(encoding="utf-8"),
         (_STATIC / "chat-run-history-module.js").read_text(encoding="utf-8"),
         (_STATIC / "chat-claw-status-module.js").read_text(encoding="utf-8"),
         (_STATIC / "chat-claw-run-module.js").read_text(encoding="utf-8"),
-        (_STATIC / "chat-claw-form-module.js").read_text(encoding="utf-8"),
     ])
 
 

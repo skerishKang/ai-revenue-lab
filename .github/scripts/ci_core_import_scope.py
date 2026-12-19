@@ -280,19 +280,10 @@ def _core_test_map(
     return mapping
 
 
-def core_focused_plan(
-    root: Path, files: object, product: str
-) -> dict[str, object] | None:
-    """Return the focused plan for a Core-only change set, or ``None``.
-
-    ``None`` means "no proof": the caller must keep the full check path.
-    """
+def _parse_core_changes(files: object) -> tuple[set[str], set[str]] | None:
+    """(changed source modules, changed test files) or ``None`` if unprovable."""
     if not isinstance(files, list) or not 0 < len(files) <= MAX_CHANGED_FILES:
         return None
-    core_dir = root / CORE_PACKAGE
-    if not core_dir.is_dir():
-        return None
-
     source_modules: set[str] = set()
     test_files: set[str] = set()
     seen: set[str] = set()
@@ -308,15 +299,31 @@ def core_focused_plan(
         source = CORE_SOURCE_RE.fullmatch(path)
         test = CORE_TEST_RE.fullmatch(path)
         if source:
-            if source.group(1) == "__init__":
-                # The package surface itself is shared by every consumer.
-                return None
             source_modules.add(source.group(1))
         elif test:
             test_files.add(test.group(1))
         else:
             return None
+    return source_modules, test_files
 
+
+def core_focused_plan(
+    root: Path, files: object, product: str
+) -> dict[str, object] | None:
+    """Return the focused plan for a Core-only change set, or ``None``.
+
+    ``None`` means "no proof": the caller must keep the full check path.
+    """
+    core_dir = root / CORE_PACKAGE
+    if not core_dir.is_dir():
+        return None
+    parsed = _parse_core_changes(files)
+    if parsed is None:
+        return None
+    source_modules, test_files = parsed
+    if "__init__" in source_modules:
+        # The package surface itself is shared by every consumer.
+        return None
     if not source_modules and not test_files:
         return None
 
@@ -353,6 +360,106 @@ def core_focused_plan(
 
     return {
         "independent": True,
+        "modules": sorted(affected),
+        "tests": sorted(focused_tests),
+    }
+
+
+def _core_rows(files: object) -> list[dict] | None:
+    """The Core-package rows of a mixed change set, shape-checked fail-closed."""
+    if not isinstance(files, list) or not 0 < len(files) <= MAX_CHANGED_FILES:
+        return None
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for row in files:
+        if not isinstance(row, dict):
+            return None
+        path = row.get("filename")
+        if not isinstance(path, str) or not path:
+            return None
+        if "\\" in path or ".." in Path(path).parts or path in seen:
+            return None
+        seen.add(path)
+        if path.startswith("packages/padiem-ai-core/"):
+            rows.append(row)
+    return rows
+
+
+def core_change_touches_product(
+    root: Path, files: object, product: str
+) -> bool | None:
+    """True when a Core change reaches the product runtime import closure.
+
+    ``False`` is a proof of disjointness; ``None`` means unprovable and the
+    caller keeps the full check path. Test-only changes touch nothing.
+    Non-Core paths in a mixed change set are ignored here; other lanes
+    classify them.
+    """
+    rows = _core_rows(files)
+    parsed = None if rows is None else _parse_core_changes(rows)
+    if parsed is None:
+        return None
+    source_modules, _test_files = parsed
+    if "__init__" in source_modules:
+        return True
+    if not source_modules:
+        return False
+    closure_result = _product_closure(root, product)
+    if closure_result is None:
+        return None
+    closure, edges, module_names = closure_result
+    if not source_modules <= module_names:
+        return None
+    affected = _dependent_modules(source_modules, edges)
+    if not affected <= module_names:
+        return None
+    return bool(affected & closure)
+
+
+def core_affected_plan(
+    root: Path, files: object, product: str
+) -> dict[str, object] | None:
+    """Focused Core tests for the changed modules, closure or not.
+
+    Same selection as the independent plan, without the disjointness
+    requirement: the changed modules plus every Core module importing them,
+    mapped to the Core tests that exercise them. ``None`` stays fail-closed.
+    """
+    core_dir = root / CORE_PACKAGE
+    if not core_dir.is_dir():
+        return None
+    rows = _core_rows(files)
+    parsed = None if rows is None else _parse_core_changes(rows)
+    if parsed is None:
+        return None
+    source_modules, test_files = parsed
+    if "__init__" in source_modules:
+        return None
+    closure_result = _product_closure(root, product)
+    if closure_result is None:
+        return None
+    _closure, edges, module_names = closure_result
+    if not source_modules <= module_names:
+        return None
+    affected = _dependent_modules(source_modules, edges)
+    if not affected <= module_names:
+        return None
+    focused_tests: set[str] = set(test_files)
+    if affected:
+        test_map = _core_test_map(core_dir, module_names)
+        if test_map is None:
+            return None
+        for name in affected:
+            focused_tests |= test_map.get(name, set())
+            named = f"test_{name}.py"
+            if (core_dir.parent / "tests" / named).is_file():
+                focused_tests.add(named)
+    if len(focused_tests) > MAX_FOCUSED_TESTS:
+        return None
+    if not focused_tests and not affected:
+        return None
+    return {
+        "independent": False,
         "modules": sorted(affected),
         "tests": sorted(focused_tests),
     }

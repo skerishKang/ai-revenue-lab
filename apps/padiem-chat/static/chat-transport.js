@@ -24,6 +24,7 @@
     const message = streamErrorMessage(data, status);
     const error = new Error(message);
     if (data && data.error && typeof data.error.code === "string") error.code = data.error.code;
+    if (data && data.error && data.error.retryable === true) error.retryable = true;
     // #9632 후속: 실패로 저장된 턴의 대화 ID를 실어 재시도가 같은 대화에 닿는다.
     if (data && typeof data.conversation_id === "string") error.conversationId = data.conversation_id;
     if (status === 422 || (data && data.ok === false && data.error)) error.terminalRecord = true;
@@ -46,6 +47,12 @@
   function isStreamLoss(data) {
     return STREAM_LOSS_CODES.has(data?.error?.code);
   }
+
+  // #10045: a B14 refusal that proves the route or model itself is missing
+  // keeps the existing error shape and code. Its fixed sentence is the only
+  // signal, so it is matched exactly and returned like the other fixed copies
+  // in this network-only module.
+  const MODEL_ROUTE_NOT_READY_SERVER_COPY = "지금 이 요청을 처리할 수 있는 모델이 준비되어 있지 않습니다. 관리자에게 알려졌습니다.";
 
   function streamErrorMessage(data, status) {
     const code = data?.error?.code;
@@ -107,12 +114,21 @@
         // fallback could not finish. The user copy stays one general retry
         // sentence; the compact code note keeps the diagnostic detail.
         return "답변을 불러오지 못했습니다. 다시 시도해 주세요.";
+      case "provider_server_error":
+      case "provider_route_error":
+        // #10045: the server splits only the fixed sentence; a transient
+        // provider failure keeps the copy this code already had.
+        if (data?.error?.message === MODEL_ROUTE_NOT_READY_SERVER_COPY) {
+          return MODEL_ROUTE_NOT_READY_SERVER_COPY;
+        }
+        return code === "provider_server_error"
+          ? "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+          : "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
       case "entitlement_unavailable":
       case "live_abuse_gate_unavailable":
       case "orchestration_unavailable":
       case "ai_chat_unavailable":
       case "engine_not_configured":
-      case "provider_server_error":
         return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
       default:
         if (!code && status === 503) return "지금은 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.";
@@ -358,6 +374,23 @@
       : wire;
   }
 
+  // #9655 stage 2: cards are on by default (the same switch that lets this
+  // screen draw a2ui cards); ?a2ui=off declares nothing. While on, declare
+  // card capability on the request so the server may add the mail-card
+  // guide to its context. Off: the payload travels untouched, as before.
+  function cardCapabilityEnabled() {
+    try {
+      return new URLSearchParams(window.location.search).get("a2ui") !== "off";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function withCardCapability(payload) {
+    if (!payload || typeof payload !== "object" || !cardCapabilityEnabled()) return payload;
+    return { ...payload, a2ui_cards: true };
+  }
+
   // #2505: one attachment wire for both product lanes. A text document stays in
   // the JSON body; a binary original (PDF/DOCX/PPTX/XLSX) or an image travels as
   // the header+bytes frame the server decodes. Chat and Claw send the same
@@ -378,7 +411,7 @@
   }
 
   async function requestCompleted(payload, signal) {
-    const wire = withDeviceSelection(payload);
+    const wire = withDeviceSelection(withCardCapability(payload));
     const { body, contentType } = attachmentRequestBody(wire);
     const response = await fetch("/api/chat", {
       method: "POST",
@@ -421,7 +454,7 @@
     }
   }
 
-  async function postOrchestration(path, payload, signal) {
+  async function postOrchestration(path, payload, signal, requestPayload) {
     const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
@@ -431,7 +464,7 @@
     // 401·503은 로그인이나 가용성이 바뀌었다는 신호다. 캐시를 버리고 다음 턴에 다시 묻는다.
     if (response.status === 401 || response.status === 503) invalidateOrchestrationReady();
     if (response.ok && isStreamResponse(response)) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload === undefined ? payload : requestPayload);
       return response;
     }
     const data = await response.json().catch(() => null);
@@ -510,6 +543,7 @@
     // its own field. It rides the completion frame so the live answer shows
     // the same notice a reload would show; the answer text is untouched.
     if (typeof data.scope_notice === "string" && data.scope_notice) donePayload.scope_notice = data.scope_notice;
+    if (typeof data.save_notice === "string" && data.save_notice) donePayload.save_notice = data.save_notice;
     if (Array.isArray(data.evidence) && data.evidence.length) donePayload.evidence = data.evidence;
     if (data.tool && typeof data.tool === "object") donePayload.tool = data.tool;
     if (data.pc_pending === true || data.decision_status === "pc_command_pending") {
@@ -541,7 +575,7 @@
     }
   }
 
-  async function tryOrchestration(payload, signal, required = false) {
+  async function tryOrchestration(payload, signal, required = false, requestPayload = payload) {
     if (!required && sessionDefinitelyNotOrchestratable()) return null;
     if (!await orchestrationReady(signal)) {
       if (required) throw errorFor({error: {code: "orchestration_unavailable", message: "AI 작업 연결을 현재 사용할 수 없습니다."}});
@@ -549,7 +583,7 @@
     }
     let data;
     try {
-      data = await postOrchestration("/api/orchestration", payload, signal);
+      data = await postOrchestration("/api/orchestration", payload, signal, requestPayload);
     } catch (error) {
       if (error && error.code === "orchestration_not_applicable") return null;
       throw error;
@@ -558,7 +592,7 @@
       return data;
     }
     if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, payload);
+      notifyOrchestrationPause(data.orchestration, requestPayload);
       const paused = new Error("approval paused");
       paused.name = "AbortError";
       throw paused;
@@ -595,7 +629,7 @@
     const liveReady = await clawLiveEventsAvailable(signal);
     // Reuse the existing owner-scoped PC chooser; no manual device ID input.
     // The selected id is only a hint: canonical Identity/Broker decide authority.
-    const wired = withDeviceSelection(payload);
+    const wired = withDeviceSelection(withCardCapability(payload));
     // #2505: an attached document uses the same wire as Chat, including the
     // binary frame for a PDF/DOCX/PPTX/XLSX original.
     const { body, contentType: requestContentType } = attachmentRequestBody(wired);
@@ -613,8 +647,9 @@
       const error = errorFor(data, "AI 작업을 하지 못했습니다. 다시 시도해 주세요.");
       // #3566: preserve ONLY the closed, source-owned rate-limit classification
       // for Claw presentation. Never trust a provider message as the category.
-      if (response.status === 502 && data?.error?.code === "engine_execution_failed" &&
-          data?.error?.detail === "engine_provider_rate_limited") {
+      if ((response.status === 200 || response.status === 502)
+          && data?.error?.code === "engine_execution_failed"
+          && data?.error?.detail === "engine_provider_rate_limited") {
         error.clawFailureDetail = "engine_provider_rate_limited";
       }
       throw error;
@@ -622,7 +657,30 @@
     return response;
   }
 
+  // #9591 2단계: 끊긴 마지막 턴의 이어 쓰기 스트림. 서버가 저장된 일부 답의
+  // 끝을 이어 쓰기 자료로 보내므로 본문은 대화 지정뿐이다.
+  async function requestContinuation(payload, signal) {
+    const response = await fetch("/api/chat/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!response.ok || !contentType.startsWith("text/event-stream")) {
+      const data = await response.json().catch(() => null);
+      throw errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);
+    }
+    return response;
+  }
+
   async function requestStreaming(payload, signal) {
+    // #9655 stage 2: declare card capability before both lanes split, so the
+    // orchestration attempt and the direct-stream fallback carry it alike.
+    // The declared copy is the wire payload only: the pause handler keeps
+    // the caller's original object, passed along as the requestPayload.
+    const requestPayload = payload;
+    payload = withCardCapability(payload);
     const wire = withDeviceSelection(payload);
     // The server-owned opt-in defaults off; the legacy custom path stays exact.
     const byokViaB14 = payload && payload.custom && window.PadiemCustomSelection?.viaEngine?.() === true;
@@ -630,8 +688,8 @@
     const orchestrated = payload && payload.custom && !byokViaB14
       ? null
       : orchestrationStreamingEnabled()
-        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14)
-        : await tryOrchestration(orchestrationPayload, signal, byokViaB14);
+        ? await requestOrchestrationStream(orchestrationPayload, signal, byokViaB14, requestPayload)
+        : await tryOrchestration(orchestrationPayload, signal, byokViaB14, requestPayload);
     if (orchestrated) return orchestrated;
 
     const response = await fetch("/api/chat/stream", {
@@ -644,13 +702,14 @@
     if (!response.ok || !contentType.startsWith("text/event-stream")) {
       const data = await response.json().catch(() => null);
       const error = errorFor(data, "AI 연결이 잠시 불안정합니다. 다시 시도해 주세요.", response.status);
-      if (response.status === 502 && data?.error?.code === "engine_execution_failed" &&
-          data?.error?.detail === "engine_provider_rate_limited") {
+      if ((response.status === 200 || response.status === 502)
+          && data?.error?.code === "engine_execution_failed"
+          && data?.error?.detail === "engine_provider_rate_limited") {
         error.clawFailureDetail = "engine_provider_rate_limited";
       }
       throw error;
     }
-    orchestrationRequests.set(response, wire);
+    orchestrationRequests.set(response, requestPayload);
     return response;
   }
 
@@ -693,12 +752,12 @@
     }
   }
 
-  async function requestOrchestrationStream(payload, signal, required = false) {
+  async function requestOrchestrationStream(payload, signal, required = false, requestPayload = payload) {
     // #6799: the streaming lane owes the guest the same skip tryOrchestration
     // already has - a signed-out session can never be orchestration-ready, so
     // the probe would be one paid round trip before the refusal.
     if (!required && sessionDefinitelyNotOrchestratable()) return null;
-    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, required);
+    if (!orchestrationStreamingEnabled()) return tryOrchestration(payload, signal, required, requestPayload);
     if (!await orchestrationReady(signal)) {
       if (required) throw errorFor({ error: { code: "orchestration_unavailable" } });
       return null;
@@ -720,11 +779,11 @@
     // 플래그가 꺼져 있으면 서버는 지금과 같은 JSON을 준다: 호출자는 기존 경로를 쓴다.
     const contentType = (response.headers.get("content-type") || "").toLowerCase();
     if (response.ok && (contentType.includes("application/x-ndjson") || contentType.includes("application/ndjson"))) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload);
       return response;
     }
     if (response.ok && contentType.startsWith("text/event-stream")) {
-      orchestrationRequests.set(response, payload);
+      orchestrationRequests.set(response, requestPayload);
       return response;
     }
     const data = await response.json().catch(() => null);
@@ -733,7 +792,7 @@
       throw errorFor(data, streamErrorMessage(data), response.status);
     }
     if (data.orchestration && data.orchestration.approval_pause) {
-      notifyOrchestrationPause(data.orchestration, payload);
+      notifyOrchestrationPause(data.orchestration, requestPayload);
       const paused = new Error("approval paused");
       paused.name = "AbortError";
       throw paused;
@@ -757,6 +816,7 @@
     requestCompleted,
     requestClawGeneral,
     requestStreaming,
+    requestContinuation,
     orchestrationReady,
     orchestrationStreamingEnabled,
     invalidateOrchestrationReady,

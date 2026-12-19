@@ -79,6 +79,8 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "claim_oracle_mesh_dispatch",
     "cancel_oracle_mesh_dispatches_for_run",
     "consume_oracle_mesh_dispatch",
+    "supports_oracle_mesh_image_receipts",
+    "consume_oracle_mesh_image_receipt",
     "create_oracle_mesh_dispatch",
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
@@ -114,6 +116,13 @@ QUEUE_PAIRING_METHODS = frozenset({
     "links_for_owner",
     "pause_link",
     "peek_pairing_code",
+    "seal_install_ticket",
+    "open_install_ticket",
+    "seal_direct_migration_ticket",
+    "claim_direct_migration",
+    "start_direct_handoff",
+    "direct_handoff_output",
+    "direct_handoff_finish",
     "record_claim_failure",
     "redeem_code",
     "reissue_install_token",
@@ -575,7 +584,7 @@ class QueueBackedDriveStore:
 
 #: Reads whose rows arrive already scoped to one owner, so they may carry the handle.
 _OWNER_SCOPED_ROW_READS = frozenset({
-    "consume_oracle_mesh_dispatch", "get_oracle_mesh_dispatch_for_owner",
+    "consume_oracle_mesh_dispatch", "consume_oracle_mesh_image_receipt", "get_oracle_mesh_dispatch_for_owner",
     "get_oracle_mesh_dispatch_pin", "get_oracle_mesh_run_correlation",
     "get_oracle_mesh_run_command",
 })
@@ -699,7 +708,7 @@ class QueueForwardingHistoryStore:
         per_call = getattr(self._client, "pc_output_parts_per_call", 1)
         per_call = per_call if type(per_call) is int and per_call > 1 else 1
         batch, end = [], offset
-        async with contextlib.aclosing(_iter_output_parts(parts_at(offset))) as parts:
+        async with contextlib.aclosing(_iter_output_parts(parts_at(offset) if offset != size else ())) as parts:
             async for part in parts:
                 if (not isinstance(part, bytes) or not 0 < len(part) <= PC_OUTPUT_PART_BYTES
                         or end + len(part) > size):

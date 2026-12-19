@@ -93,6 +93,7 @@ class StreamEvent:
     signature: str | None = None
     # Internal transport evidence for the attempt ledger; never sent to clients.
     wire_protocol: str | None = None
+    continuation: bool = False
 
     def __post_init__(self) -> None:
         for name in ("response_id", "model", "delta_content", "delta_thought", "finish_reason"):

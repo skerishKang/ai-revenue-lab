@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -41,6 +42,9 @@ from padiem_control_plane.auth_sessions import AuthSessionSnapshot
 from padiem_control_plane.tenants import TenantMembership, TenantMembershipRole, TenantMembershipState
 
 from .claw_automation_rules_routes import _error, _require_owner
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "AutomationOwnerMutationContext",
@@ -89,7 +93,10 @@ async def _current_b54_session(request: Request) -> Any | None:
 
     try:
         return await resolve_current_b54_canonical_session(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_mutation_authority",
+            stage="current_b54_session", exc=exc)
         return None
 
 

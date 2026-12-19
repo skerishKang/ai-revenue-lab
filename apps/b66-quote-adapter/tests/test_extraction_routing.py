@@ -959,9 +959,15 @@ class B66CanonicalIntegrationTests(unittest.TestCase):
         self.assertIn("stream", allowed_chat)
         self.assertIn("business14", allowed_chat)
         # B14 auto routing and fallback controls were retired in #6265.
+        # Conversation options became part of the gateway contract in #9548.
         self.assertEqual(
             allowed_b14,
-            frozenset({"required_capabilities", "max_retries", "product_tier"}),
+            frozenset({
+                "required_capabilities",
+                "max_retries",
+                "product_tier",
+                "conversation_options",
+            }),
         )
         self.assertNotIn("allow_external_fallback", allowed_b14)
         self.assertNotIn("max_attempts", allowed_b14)

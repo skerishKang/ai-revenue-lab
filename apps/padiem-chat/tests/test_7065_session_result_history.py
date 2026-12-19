@@ -15,6 +15,7 @@ from app.history import PRODUCT_SCOPE_CHAT
 from app.queue_store_proxy import QueueForwardingHistoryStore
 from test_7065_chat_pc_session_integration import _queue_module
 from _support.confirmation_card import _fixture, UID, WORKSPACE
+from _support.pc_owner_crosscheck import verified_4139_owner
 from test_4139_mesh_command import _state, Request, SECRET, NODE, ACCOUNT, DEVICE
 
 SESSION = "a" * 32

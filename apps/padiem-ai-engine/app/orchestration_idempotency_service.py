@@ -7,6 +7,7 @@ keeping observability identifiers outside replay equality.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -28,6 +29,9 @@ from app.orchestration_service import (
     _validated_pc_gateway,
 )
 from app.service import build_execution_request
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def pc_tool_target_fingerprint(
@@ -125,7 +129,12 @@ def _initial_execution_fingerprint(payload: Any) -> str | None:
             require_evidence=require_evidence,
             require_verification=require_verification,
         )
-    except Exception:
+    except Exception as exc:
+        # #10034: still no fingerprint. A failed identity computation must not look
+        # like a request that simply has no fingerprint: replay protection drops out.
+        log_swallowed_failure(
+            _LOG, event="orchestration_idempotency_service",
+            stage="logical_fingerprint", exc=exc)
         return None
     try:
         target = _validated_pc_tool_arguments(payload)
@@ -133,12 +142,22 @@ def _initial_execution_fingerprint(payload: Any) -> str | None:
         action_context = _validated_pc_action_context(payload)
         delegation = _validated_pc_delegation(payload)
         gateway = _validated_pc_gateway(payload)
-    except Exception:
+    except Exception as exc:
+        # #10034: still no fingerprint. A failed PC argument check must not look
+        # like a request without a PC target.
+        log_swallowed_failure(
+            _LOG, event="orchestration_idempotency_service",
+            stage="pc_argument_validation", exc=exc)
         return None
     from app.pc_tools_turn import parse_pc_tools
     try:
         pc_tools = parse_pc_tools(payload)
-    except Exception:
+    except Exception as exc:
+        # #10034: still no fingerprint. A failed PC tool parse must not look like a
+        # request with no PC tools.
+        log_swallowed_failure(
+            _LOG, event="orchestration_idempotency_service",
+            stage="pc_tools_parse", exc=exc)
         return None
     if pc_tools is not None:
         logical = request_fingerprint({"logical_execution": logical, "pc_tools": pc_tools})

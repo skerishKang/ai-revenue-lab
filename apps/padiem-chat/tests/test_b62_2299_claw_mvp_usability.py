@@ -55,103 +55,16 @@ def test_claw_first_class_entry_via_sidebar_workspace() -> None:
 # ── 2 · Manual intake is the primary CTA ───────────────────────────────────
 
 
-def test_manual_intake_is_the_primary_cta() -> None:
-    assert 'id="clawManualForm"' in INDEX
-    # #2532: intake is a composer mode bar; #messageInput is the request input.
-    assert 'class="claw-mode-bar" id="clawManualForm"' in INDEX
-    assert 'id="clawRequestText"' not in INDEX
-    assert 'id="messageInput"' in INDEX
-    assert 'claw-request-placeholder' in (APP + CLAW_STATUS)
-    # Two action buttons present, with hint text explaining their difference
-    assert 'id="clawGenerateBtn"' in INDEX
-    assert 'id="clawExecuteButton"' in INDEX
-    assert 'data-locale-key="claw-btn-generate"' in INDEX
-    assert 'data-locale-key="claw-btn-execute"' in INDEX
-    assert 'id="clawActions"' not in INDEX  # no surprise containers
-    assert "claw-workspace-help" in INDEX or "claw-actions-hint" in INDEX
-    assert 'data-locale-key="claw-workspace-help"' in INDEX
-    assert 'data-locale-key="claw-actions-hint"' in INDEX
-
-
 # ── 3 · Four actions clearly available ─────────────────────────────────────
-
-
-def test_four_actions_clear_and_understandable() -> None:
-    assert INDEX.count('data-claw-action=') >= 4
-    for action in ('quote', 'order', 'reply', 'summary'):
-        assert f'data-claw-action="{action}"' in INDEX
-    # Visible chips with locale keys, not hidden carrier only
-    assert 'class="claw-chips" role="group"' in INDEX
-    assert 'data-locale-key="claw-chip-quote"' in INDEX
-    assert 'data-locale-key="claw-chip-order"' in INDEX
-    assert 'data-locale-key="claw-chip-reply"' in INDEX
-    assert 'data-locale-key="claw-chip-summary"' in INDEX
 
 
 # ── 4 · Preview vs execute distinction without jargon ───────────────────────
 
 
-def test_preview_execute_distinction_without_technical_jargon() -> None:
-    # Distinct user-visible phrases for each button and badge
-    assert 'data-locale-key="claw-btn-generate"' in INDEX
-    assert 'data-locale-key="claw-btn-execute"' in INDEX
-    assert 'data-locale-key="claw-result-badge"' in INDEX
-    # executed badge is set via JS localeKey switch (no second static element)
-    assert "claw-result-badge-run" in LOCALE
-    assert '"claw-result-badge-run"' in APP
-    # Expanded help/hints that explain without jargon
-    assert 'data-locale-key="claw-workspace-help"' in INDEX
-    assert 'data-locale-key="claw-actions-hint"' in INDEX
-    assert 'data-locale-key="claw-preview-empty-hint"' in INDEX
-    assert 'data-locale-key="claw-execute-hint"' in INDEX
-    # Code must use distinct badge states and endpoints
-    assert 'fetch("/api/claw/manual-intake/preview"' in CLAW_FORM
-    assert 'fetch("/api/claw/manual-intake/execute"' in CLAW_RUN
-    assert "revealClawCard(preview.title" in CLAW_FORM
-    assert "revealClawCard(result.title, true)" in CLAW_RUN
-    # No technical jargon leaks into user strings for the hints
-    for bad in ("P01", "B14", "Service Binding", "D1", "R2 bucket"):
-        assert bad not in LOCALE
-
-
 # ── 5 · Duplicate-submit guard / guarded primary action ────────────────────
 
 
-def test_duplicate_submit_guard_and_bounded_states() -> None:
-    # Single in-flight flag gates both actions
-    assert "clawInFlight" in APP
-    assert "setClawButtonsBusy" in CLAW_STATUS and "deps.setClawButtonsBusy(true)" in CLAW_RUN + CLAW_FORM
-    assert "aria-busy" in CLAW_STATUS
-    assert 'data-claw-state' in INDEX or 'clawStatus' in INDEX or 'claw-status' in WORKSPACE_CSS.lower()
-    # Buttons disabled via JS when busy
-    assert "clawGenerateBtn" in CLAW_STATUS
-    assert "clawExecuteButton" in APP
-    assert "clawGenerateBtn.disabled = busy" in CLAW_STATUS
-    assert "clawExecuteButton.disabled = blocked" in CLAW_STATUS
-    # CSS treats disabled/blocked state as not-allowed
-    assert "cursor: not-allowed" in WORKSPACE_CSS
-    # States: idle/submitting/success/failure must exist as data attributes/classes
-    assert "setClawAreaState" in CLAW_STATUS and "deps.setClawAreaState" in CLAW_RUN + CLAW_FORM
-    assert '"idle"' in APP or "'idle'" in APP
-    assert '"submitting"' in APP + CLAW_FORM or "'submitting'" in APP + CLAW_FORM
-    assert '"success"' in APP + CLAW_FORM or "'success'" in APP + CLAW_FORM
-    assert '"error"' in CLAW_FORM or "'error'" in CLAW_FORM
-
-
 # ── 6 · Clear bounded states exist (idle/submitting/success/failure) ───────
-
-
-def test_idle_submitting_success_failure_states_bounded() -> None:
-    assert 'data-claw-state="idle"' in INDEX
-    assert "claw-status" in INDEX or "clawStatus" in INDEX
-    assert 'role="status"' in INDEX
-    assert 'aria-live="polite"' in INDEX
-    # Status region exists and is used for all transitions
-    assert 'id="clawStatus"' in INDEX
-    assert "setClawStatus" in CLAW_STATUS and "deps.setClawStatus" in CLAW_RUN + CLAW_FORM
-    assert "claw-status-preview-running" in LOCALE
-    assert "claw-status-execute-running" in LOCALE
-    assert "claw-status-error" in LOCALE
 
 
 # ── 7 · Result is readable and separated from input ────────────────────────
@@ -223,20 +136,6 @@ def test_user_safe_error_copy_without_provider_details() -> None:
 
 
 # ── 10 · Keyboard / mobile / basic a11y for primary flow ────────────────────
-
-
-def test_keyboard_mobile_a11y_primary_flow() -> None:
-    assert 'role="group" aria-label="Claw 작업 선택"' in INDEX
-    # Chips are buttons (keyboard operable), composer input focusable, result aria-live
-    assert 'class="claw-chip"' in INDEX
-    assert 'id="messageInput"' in INDEX
-    assert 'aria-live="polite"' in INDEX
-    # 16px input avoids iOS zoom, touch targets >=44px
-    assert "font-size: 16px" in WORKSPACE_CSS
-    assert "min-height: 44px" in WORKSPACE_CSS
-    assert "min-height: 48px" in WORKSPACE_CSS
-    # Mobile single-column behavior
-    assert "@media (max-width:" in WORKSPACE_CSS
 
 
 # ── 11 · KO/EN parity for touched strings ───────────────────────────────────

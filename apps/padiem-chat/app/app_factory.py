@@ -170,7 +170,7 @@ from .auth_routes import (
     password_reset_request,
 )
 from .auto_grounding import AutoGroundingService
-from .feature_usage import recorder_for_db
+from .feature_usage import ai_error_recorder_for_db, ai_usage_recorder_for_db, recorder_for_db
 from .voice_stt_routes import IDENTITY_PATH as VOICE_IDENTITY_PATH
 from .voice_stt_routes import TRANSCRIBE_PATH as VOICE_TRANSCRIBE_PATH
 from .voice_stt_routes import LIVE_TOKEN_PATH as VOICE_LIVE_TOKEN_PATH
@@ -181,6 +181,7 @@ from .voice_stt_routes import voice_identity, voice_transcribe, voice_live_token
 from .voice_stt_rpc import VOICE_RPC_PATH, voice_stt_rpc
 from .voice_relay import RELAY_WS_PATH as VOICE_RELAY_WS_PATH, voice_relay_ws
 from .chat_routes import api_chat, api_chat_stream
+from .chat_continue_routes import api_chat_continue
 from .claw_general_routes import claw_general_execute, claw_general_capabilities
 from .chat_pc_session import API_PATH as PC_SESSION_PATH, session_card_request
 from .claw_office_preview_routes import (
@@ -261,7 +262,6 @@ from .claw_telegram_delivery_routes import (
 from .claw_routes import (
     claw_approval_decision,
     claw_manual_intake_artifact,
-    claw_manual_intake_preview,
     claw_manual_intake_execute,
     claw_manual_intake_quote_compare,
     claw_runs_history,
@@ -343,10 +343,12 @@ from .byok_routes import (
 from .connector_ticket_routes import google_connector_ticket
 from .meeting_drive_upload_routes import MEETING_DRIVE_SESSION_PATH, meeting_drive_upload_session
 from .claw_meeting_routes import (
-    MEETING_ACTION_PATH, MEETING_ACTIONS_PATH, MEETING_ARTIFACT_PATH, MEETING_END_PATH,
-    MEETING_PATH, MEETINGS_PATH,
-    claw_meeting_action, claw_meeting_action_create, claw_meeting_artifact,
-    claw_meeting_detail, claw_meeting_end, claw_meetings,
+    MEETING_ACTION_PATH, MEETING_ACTION_RESTORE_PATH, MEETING_ACTIONS_PATH,
+    MEETING_ARTIFACT_PATH, MEETING_END_PATH, MEETING_PATH, MEETING_PERMANENT_PATH,
+    MEETING_RESTORE_PATH, MEETINGS_PATH,
+    claw_meeting_action, claw_meeting_action_create, claw_meeting_action_restore,
+    claw_meeting_artifact, claw_meeting_detail, claw_meeting_end, claw_meeting_permanent_delete,
+    claw_meeting_restore, claw_meetings,
 )
 from .b66_drive_routes import (
     b66_drive_connect,
@@ -990,11 +992,16 @@ def install_platform_state(
         else control_plane_identity_authority
     )
     # B54 signed-session + exact-origin browser handlers use the SAME injected
-    # canonical Identity and Broker issue host; device credential redemption
-    # is absent from the HTTP route table (WSS owns that).
+    # canonical Identity and Broker issue host. PC device credential redemption
+    # is absent from the HTTP route table (WSS owns that); #9758 adds the phone
+    # redeem/disconnect port only when its own switch composed it (else None).
     app.state.connector_enrollment_async_host = (
         connector_owner_enrollment.host if connector_owner_enrollment is not None else None
     )
+    # #9758: only the armed phone switch adds this state name at all, so the
+    # default app state table stays exactly the recorded golden one.
+    if connector_owner_enrollment is not None and getattr(connector_owner_enrollment, "phone", None) is not None:
+        app.state.connector_phone_enrollment = connector_owner_enrollment.phone
     app.state.connector_enrollment_browser_csrf = (
         connector_owner_enrollment.csrf if connector_owner_enrollment is not None else None
     )
@@ -1013,7 +1020,18 @@ def install_platform_state(
     # #3190: owner-gated Project Drive case-folder routes. A missing client fails
     # closed with 503; there is no global/network fallback.
     app.state.drive_case_folder_engine_client = drive_case_folder_engine_client
-    app.state.usage_gate = UsageGate(resolved, usage_store)
+    # #9652 follow-up (+2026-12-12 18:30 decision): AI testers,
+    # administrators and approved plus/pro/max members record usage
+    # without ever being blocked by it; the resolver reads the same
+    # authorities the request already trusts.
+    from .usage_exemption import make_usage_exempt_check
+
+    app.state.usage_gate = UsageGate(
+        resolved, usage_store,
+        exempt_check=make_usage_exempt_check(
+            d1_binding, app.state.platform_admin_authority,
+            member_store=getattr(app.state, "b66_member_admin_store", None)),
+    )
 
 def install_auth_client_state(
     app,
@@ -1074,7 +1092,11 @@ def install_auth_client_state(
     # Fail closed until CP supplies verified user Drive WRITE grant and owner-scoped upload session.
     app.state.meeting_drive_upload_session_port = meeting_drive_upload_session_port
     app.state.google_oauth = GoogleOAuthClient(resolved, transport=auth_transport)
-    app.state.b14_client = PadiemTierB14Client(resolved, transport=transport)
+    app.state.b14_client = PadiemTierB14Client(
+        resolved, transport=transport,
+        ai_usage_recorder=ai_usage_recorder_for_db(d1_binding),
+        ai_error_recorder=ai_error_recorder_for_db(d1_binding),
+    )
     # B14 catalog source for the final dispatch guard (#4483).  Built from the
     # same base URL as the B14 client; absent when no B14 base URL is configured
     # (guard then degrades to unguarded dispatch).

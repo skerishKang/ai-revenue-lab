@@ -14,7 +14,9 @@ BODY_CHARS = 2000
 MEMO_CHARS = 2000
 PAGE_SIZE = 100
 STATUSES = frozenset({'new', 'reviewing', 'fixed', 'deferred'})
-SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai'})
+# #9554: council(의원 도구·chat.padiem.net/apps/council) 추가. 공개 접수
+# 창구를 쓰고, 서버-서버 수집 창구는 lovetree 전용 그대로다.
+SITE_KEYS = frozenset({'miraen-home', 'lovetree', 'bookai', 'council'})
 SITE_FEEDBACK_ID = re.compile(r'sf_[0-9a-f]{32}\Z')
 MIRAEN_IMPORT_KEY = re.compile(r'miraen-home:[^:\s]{1,40}:[0-9]{6}(?:_2)?:[0-9]{1,3}\Z')
 RATE_HASH = re.compile(r'[0-9a-f]{64}\Z')
@@ -172,7 +174,7 @@ class D1SiteFeedbackStore:
         await self._cleanup_rate(now)
         return record
 
-    async def list_entries(self, *, site=None, sites=None, status='all', cursor=None):
+    def _scope_predicates(self, site, sites, status):
         predicates, values = [], []
         if site is not None:
             predicates.append('site=?')
@@ -188,10 +190,26 @@ class D1SiteFeedbackStore:
         if status != 'all':
             predicates.append('status=?')
             values.append(status)
+        return predicates, values
+
+    async def list_entries(self, *, site=None, sites=None, status='all', cursor=None,
+                           page_limit=None, offset=0):
+        if page_limit is not None and cursor:
+            raise ValueError('feedback_invalid_request')
+        predicates, values = self._scope_predicates(site, sites, status)
         if cursor:
             predicates.append('(created_at,id) < (SELECT created_at,id FROM site_feedback WHERE id=?)')
             values.append(cursor)
         where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        if page_limit is not None:
+            rows = await self._rows('SELECT ' + _COLUMNS + ' FROM site_feedback' + where
+                                    + ' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?',
+                                    *values, page_limit, offset)
+            try:
+                records = [SiteFeedbackRecord.from_row(row) for row in rows]
+            except Exception:
+                raise FeedbackUnavailable() from None
+            return records, None
         rows = await self._rows('SELECT ' + _COLUMNS + ' FROM site_feedback' + where
                                 + ' ORDER BY created_at DESC,id DESC LIMIT ?',
                                 *values, PAGE_SIZE + 1)
@@ -200,6 +218,12 @@ class D1SiteFeedbackStore:
         except Exception:
             raise FeedbackUnavailable() from None
         return records, records[-1].id if len(rows) > PAGE_SIZE else None
+
+    async def count_entries(self, *, site=None, sites=None, status='all'):
+        predicates, values = self._scope_predicates(site, sites, status)
+        where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
+        rows = await self._rows('SELECT count(*) AS n FROM site_feedback' + where, *values)
+        return int(rows[0]['n'])
 
     async def get_record(self, feedback_id):
         if not SITE_FEEDBACK_ID.fullmatch(feedback_id):

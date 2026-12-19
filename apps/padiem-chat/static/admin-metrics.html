@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8fc">
+  <meta name="referrer" content="no-referrer">
+  <title>지표 · Padiem</title>
+  <link rel="icon" href="data:,">
+  <script src="./admin-theme-loader.js"></script>
+  <link rel="stylesheet" href="./padiem-tokens.css">
+  <link rel="stylesheet" href="./admin-models.css">
+  <link rel="stylesheet" href="./admin.css">
+  <link rel="stylesheet" href="./admin-theme.css">
+  <link rel="stylesheet" href="./admin-ops-scores.css">
+  <link rel="stylesheet" href="./credential-slots.css">
+  <link rel="stylesheet" href="./admin-model-theme.css">
+  <link rel="stylesheet" href="./admin-table-mobile.css">
+  <link rel="stylesheet" href="./admin-view-only.css">
+  <link rel="stylesheet" href="./admin-frame.css">
+  <script src="./admin-view-only.js" defer></script>
+  <script src="./admin-table-mobile.js" defer></script>
+<script src="./admin-metrics.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="side" aria-label="관리 메뉴">
+      <a class="brand" href="./" aria-label="Padiem 홈"><span class="brand-symbol" aria-hidden="true">P</span><strong>Padiem</strong></a>
+      <nav class="side-nav" aria-label="관리 메뉴">
+        <p class="nav-group-title">관리자 화면</p>
+        <a class="nav-link" href="./admin#overview"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span><span>개요</span></a>
+        <a class="nav-link" href="./admin#ops"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5h16v13H4z"/><path d="M4 14h5l1.5 2h3L15 14h5"/></svg></span><span>운영센터</span></a>
+        <a class="nav-link" href="./admin#alerts"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.6 2H4.4L6 16Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg></span><span>알림 채널</span></a>
+        <a class="nav-link" href="./admin#pc"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="11" rx="1.6"/><path d="M9 20h6M12 15.5V20"/></svg></span><span>PC</span></a>
+        <a class="nav-link" href="./admin#audit"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span>감사 기록</span></a>
+        <p class="nav-group-title">모델·키</p>
+        <a class="nav-link" href="./admin-models"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg></span><span>모델 관리</span></a>
+        <a class="nav-link" href="./credential-slots.html"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v4M15 12v3"/></svg></span><span>키 슬롯 상태</span></a>
+        <a class="nav-link selected" href="./admin-metrics.html" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span>지표</span></a>
+      </nav>
+      <div class="side-bottom"><span class="side-caption">Padiem Admin</span><span class="preview-pill" id="modeBadge">접속 확인 중</span><a class="nav-link" href="./"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></svg></span><span>서비스 홈</span></a></div>
+    </aside>
+    <main class="main">
+      <div class="content">
+        <div class="intro">
+          <div><p class="page-breadcrumb">관리자 화면 &gt; <strong data-frame-title>지표</strong></p><h1 data-frame-title>지표</h1><p data-frame-desc>최근 14일의 가입·접속·AI 호출·기능 사용 숫자를 확인합니다.</p></div>
+          <div class="header-actions"><span class="small-count"><strong id="dayCount">—</strong>일</span><button type="button" class="icon-button" id="refreshBtn" aria-label="새로고침" title="새로고침"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+        </div>
+        <div class="notice" id="accessNotice" role="status" aria-live="polite" hidden></div>
+
+        <section class="panel ops-panel" aria-labelledby="summaryHeading">
+          <div class="section-head"><h2 id="summaryHeading">요약</h2><span class="tiny-status" id="generatedStatus">확인 중</span></div>
+          <div class="ops-metrics" id="metricsSummary" aria-live="polite"></div>
+        </section>
+
+        <section class="panel ops-panel" aria-labelledby="dailyHeading">
+          <div class="section-head"><h2 id="dailyHeading">일별 지표</h2><span class="tiny-status" id="tableStatus">확인 중</span></div>
+          <div class="table-wrap">
+            <table class="ops-journal-table" id="metricsTable" data-admin-mobile-table>
+              <thead>
+                <tr>
+                  <th scope="col">날짜</th>
+                  <th scope="col">신규 가입</th>
+                  <th scope="col">접속자</th>
+                  <th scope="col">AI 성공</th>
+                  <th scope="col">AI 실패</th>
+                  <th scope="col" class="col-opt">누적 가입자</th>
+                  <th scope="col" class="col-opt">검색 성공</th>
+                  <th scope="col" class="col-opt">검색 실패</th>
+                  <th scope="col" class="col-opt">검색 결과 없음</th>
+                  <th scope="col" class="col-opt">자동 이어가기</th>
+                  <th scope="col" class="col-opt">PC 실행</th>
+                  <th scope="col" class="col-opt">PC 무응답</th>
+                  <th scope="col" class="col-opt">유틸별</th>
+                  <th scope="col" class="col-opt">오류 코드별</th>
+                </tr>
+              </thead>
+              <tbody id="metricsBody">
+                <tr><td colspan="14" class="placeholder">지표를 확인하고 있습니다.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="caption-note">읽기 전용입니다. "기록 없음"은 그날 집계가 쌓이기 전 날짜를 뜻하며 0과 다릅니다. 비용·토큰 금액은 이 화면에 표시하지 않습니다.</p>
+        </section>
+
+        <footer>© Padiem AI</footer>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

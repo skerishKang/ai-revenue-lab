@@ -222,8 +222,8 @@ def test_bright_theme_chat_state_regression():
         "var(--editorial-chat-avatar-shadow)"
     )
     assert sheets.rule_declarations("padiem-foundation.css", ".brand-mark,\n.assistant-avatar")["color"] == (
-        # #9612: 마크·아바타 공용 블록의 색을 원래 값으로 되돌린다.
-        # 바탕은 마크 바탕 토큰, 아바타 바탕·색은 테마 덮개가 다시 칠한다.
+        # #9572 직전 복원: 마크·아바타 공용 블록의 색은 아바타 잉크 토큰을
+        # 읽고 없으면 흰 글자를 쓴다. 테마 덮개가 테마별 마크·아바타를 칠한다.
         "var(--chat-avatar-ink, var(--foundation-strong-text))"
     )
 
@@ -238,7 +238,9 @@ def test_bright_theme_chat_state_regression():
     }
     for theme, fade in bright_fade.items():
         assert sheets.token_value(theme, "--rich-composer-fade") == fade, theme
-        assert sheets.token_value(theme, "--rich-composer-note") == "var(--muted)", theme
+        # #9555 readability: bright note ink strengthened for AA (painted
+        # contrast pinned by test_9555_readability_contrast_browser.py).
+        assert sheets.token_value(theme, "--rich-composer-note") == "var(--standalone-subtle-text)", theme
     chat = '.app-shell[data-state="chat"]'
     wrap = sheets.rules_with_selector("padiem-rich.css", f"{chat} .composer-wrap")
     assert any(sheets.decl_map(rule).get("background") == "var(--rich-composer-fade)" for rule in wrap)

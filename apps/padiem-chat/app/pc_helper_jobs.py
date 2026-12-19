@@ -26,6 +26,11 @@ time, the nonce and the SHA-256 of the body. The key must belong to the link of 
 
 A job's command text of a large command is the reference the queue stores, not its body;
 handing the body over is step six.
+
+#105: with MESH_QUEUE_PC_HELPER_BROWSER=on in the Chat host as well, a helper that sends
+``X-Padiem-Device-Browser: 1`` beside the stop opt-in says it runs browser steps; only then is
+that said to the queue, and a browser step it is handed carries ``"browser_op"`` (one of the
+four ops). Off, the header is never passed on and the answer is the one above.
 """
 from __future__ import annotations
 
@@ -37,12 +42,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from .claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS
 from .direct_door import door_host
 from .oracle_mesh_http import _error, _response
 from .pc_device_key_wire import JOBS_TAKE_PATH, hex_32_bytes
 from .pc_helper_door import bounded_body, door_proof, node_of_body, waiting_answer
 
 HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
+HELPER_BROWSER_ENV = "MESH_QUEUE_PC_HELPER_BROWSER"
+CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
+BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
     "dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
@@ -50,7 +59,8 @@ _JOB_FIELDS = (
 )
 
 __all__ = [
-    "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH", "helper_jobs_requested",
+    "BROWSER_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
+    "helper_jobs_requested",
     "install_pc_helper_jobs", "pc_helper_take",
 ]
 
@@ -69,6 +79,9 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
         return False
     app.router.routes.insert(0, Route(PC_HELPER_JOBS_TAKE_PATH, pc_helper_take, methods=["POST"]))
     app.state.pc_helper_jobs_enabled = True
+    # #105: Chat passes a helper's "I run browser steps" on only with its own switch on as well.
+    app.state.pc_helper_browser_enabled = (
+        str(env.get(HELPER_BROWSER_ENV, "") or "").strip().lower() == "on")
     return True
 
 
@@ -87,7 +100,7 @@ def _job(value: Any) -> dict[str, Any] | None:
     return job
 
 
-def _answer(outcome: Any) -> JSONResponse:
+def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -100,6 +113,13 @@ def _answer(outcome: Any) -> JSONResponse:
         return _response({"ok": True, "job": None, "server_time": moment})
     job = _job(outcome.get("job")) if word == "taken" else None
     if job is not None:
+        if cancel_opt_in:
+            original = outcome["job"]
+            url, token = original.get("cancel_poll_url"), original.get("cancel_token")
+            if isinstance(url, str) and url and isinstance(token, str) and token:
+                job.update(cancel_poll_url=url, cancel_token=token)
+        if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
+            job["browser_op"] = outcome["job"]["browser_op"]
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
 
@@ -122,9 +142,15 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     node = node_of_body(raw)
     if node is None:
         return _error(404, "not_found")
+    cancel_opt_in = request.headers.get(CANCEL_OPT_IN_HEADER) == "1"
+    browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
+                      and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     try:
+        options = {"cancel_opt_in": True} if cancel_opt_in else {}
+        if browser_opt_in:
+            options["browser_opt_in"] = True
         outcome = await call("take_pc_helper_job", node=node,
-                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof)
+                             body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options)
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
-    return _answer(outcome)
+    return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in)

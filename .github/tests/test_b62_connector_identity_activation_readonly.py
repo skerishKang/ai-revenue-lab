@@ -84,7 +84,7 @@ class IdentityActivationReadOnlyTest(unittest.TestCase):
     def test_live_api_get_exact_canonical_worker_and_sanitized_result(self):
         calls = []
         def requester(url, *, token):
-            self.assertEqual(token, "synthetic-secret-token")
+            self.assertEqual(token, "not-a-password")
             calls.append(url)
             return 200, envelope([
                 flag(gate.REQUIRED_GATES[0], "false"),
@@ -92,13 +92,13 @@ class IdentityActivationReadOnlyTest(unittest.TestCase):
                  "text": "CREDENTIAL_NEVER_OUTPUT"},
             ])
         x = gate.audit(account_id="syntheticaccount123",
-                       token="synthetic-secret-token", requester=requester)
+                       token="not-a-password", requester=requester)
         self.assertEqual(calls, [
             gate.API + "/accounts/syntheticaccount123/workers/scripts/" +
             "padiem-control-plane-identity/settings",
         ])
         self.assertNotIn("CREDENTIAL_NEVER_OUTPUT", json.dumps(x))
-        self.assertNotIn("synthetic-secret-token", json.dumps(x))
+        self.assertNotIn("not-a-password", json.dumps(x))
         self.assertNotIn("syntheticaccount123", json.dumps(x))
         self.assertFalse(x["production_connector_activation_authorized"])
         with self.assertRaises(ValueError):

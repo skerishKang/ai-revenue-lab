@@ -60,6 +60,10 @@ def _error(status: int, code: str) -> JSONResponse:
     return _json({"ok": False, "error": {"code": code}}, status)
 
 
+def _error_with_message(status: int, code: str, message: str) -> JSONResponse:
+    return _json({"ok": False, "error": {"code": code, "message": message}}, status)
+
+
 # The canonical server error code is retained for operator diagnosis.
 # LOCAL2 receives only a bounded S1-compatible refusal reason; no arbitrary
 # upstream error string is exposed to a device. Unknown failures fail closed.
@@ -73,6 +77,7 @@ _S2_REDEEM_REFUSALS = frozenset({
     "enrollment_duplicate_redeem_denied", "enrollment_rate_limited",
     "enrollment_duplicate_device_denied", "enrollment_binding_revoked_denied",
     "enrollment_dependency_unavailable", "enrollment_dependency_refused",
+    "enrollment_invalid_request",
 })
 _S2_REDEEM_REFUSAL_ALIASES = {
     "enrollment_consent_changed_during_redeem": "enrollment_consent_withdrawn",
@@ -81,9 +86,25 @@ _S2_REDEEM_REFUSAL_ALIASES = {
     "enrollment_credential_handoff_failed": "enrollment_dependency_refused",
     "enrollment_handoff_revoke_unconfirmed": "enrollment_dependency_unavailable",
     "enrollment_server_dependency_unavailable": "enrollment_dependency_unavailable",
+    # Known dependency outcomes keep their own name instead of collapsing into
+    # "refused": the Broker could not be reached, answered with an unusable
+    # store, or the timed-out redemption could not be confirmed.
+    "enrollment_redeem_recovered": "enrollment_dependency_unavailable",
+    "enrollment_redeem_unconfirmed": "enrollment_dependency_unavailable",
+    "canonical_broker_unavailable": "enrollment_dependency_unavailable",
+    "durable_pairing_store_unavailable": "enrollment_dependency_unavailable",
     "connector_enrollment_device_gateway_denied": "enrollment_dependency_refused",
-    "connector_enrollment_invalid_request": "enrollment_dependency_refused",
+    # A malformed redeem body is the caller's request problem, not a dependency
+    # refusal.
+    "connector_enrollment_invalid_request": "enrollment_invalid_request",
+    "invalid_enrollment_request": "enrollment_invalid_request",
+    # The Broker DO answers these canonical refusal codes itself; each names
+    # the same bounded reason the synchronous S1 table already uses.
+    "pairing_challenge_not_found": "enrollment_challenge_not_found",
+    "pairing_challenge_expired": "enrollment_challenge_expired",
+    "enrollment_bootstrap_scope_mismatch": "enrollment_binding_scope_mismatch",
     "invalid_pairing_proof": "enrollment_proof_invalid",
+    "invalid_pairing_code": "enrollment_proof_invalid",
     "pairing_challenge_already_redeemed": "enrollment_duplicate_redeem_denied",
 }
 
@@ -108,21 +129,25 @@ _PUBLIC_REDEEM_FIELDS = frozenset({
 })
 
 
-def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSONResponse:
-    """One strict, secret-free HTTP envelope for BOTH canonical host paths."""
+def public_redeem_receipt(receipt: dict[str, Any], *, expected_device_id: str) -> dict[str, Any] | None:
+    """Closed, secret-free public receipt, or None for any mismatch.
+
+    Shared by the canonical HTTP projection and the #9758 phone redeem route so
+    both publish the identical field set and server-side correlation checks.
+    """
     if type(receipt) is not dict or set(receipt) != _PUBLIC_REDEEM_FIELDS:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     for field in ("binding_ref", "device_id", "account_ref", "workspace_ref", "consent_id"):
         if not isinstance(receipt.get(field), str) or _SAFE_VALUE.fullmatch(receipt[field]) is None:
-            return _redeem_error(503, "enrollment_server_dependency_unavailable")
+            return None
     # Correlate the response to the exact authenticated request at this
     # server-owned HTTP boundary; never delegate a device-swap check solely
     # to a downstream client.
     if receipt["device_id"] != expected_device_id:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     generation = receipt.get("credential_generation")
     if type(generation) is not int or generation < 1:
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     try:
         expires = receipt["credential_expires_at"]
         if isinstance(expires, str):
@@ -132,7 +157,7 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
                 or expires.astimezone(timezone.utc) <= datetime.now(timezone.utc)):
             raise ValueError("expired or untrusted credential timestamp")
     except (KeyError, TypeError, ValueError, OverflowError):
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     if (
         receipt.get("credential_installed_by_canonical_handoff") is not True
         or receipt.get("raw_device_credential") is not False
@@ -141,7 +166,7 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
         or receipt.get("grants_read") is not False
         or receipt.get("grants_write") is not False
     ):
-        return _redeem_error(503, "enrollment_server_dependency_unavailable")
+        return None
     public = {field: receipt[field] for field in (
         "binding_ref", "device_id", "account_ref", "workspace_ref",
         "consent_id", "credential_generation",
@@ -155,6 +180,14 @@ def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSON
         "grants_read": False,
         "grants_write": False,
     })
+    return public
+
+
+def _redeem_success(receipt: dict[str, Any], *, expected_device_id: str) -> JSONResponse:
+    """One strict, secret-free HTTP envelope for BOTH canonical host paths."""
+    public = public_redeem_receipt(receipt, expected_device_id=expected_device_id)
+    if public is None:
+        return _redeem_error(503, "enrollment_server_dependency_unavailable")
     return _json({"ok": True, "enrollment": public}, 200)
 
 
@@ -299,6 +332,21 @@ async def _verified_owner_request(request: Request) -> tuple[AuthSessionSnapshot
         ):
             return None, _error(401, "canonical_session_required")
         return session, None
+    except IdentityBridgeError as exc:
+        # #9964: a missing scope/link is the caller's state, not a server
+        # outage. Permission-shaped codes stay 403; only a genuinely
+        # unreachable identity RPC is 503.
+        code = exc.code if isinstance(exc.code, str) else ""
+        if code in ("canonical_scope_not_established", "canonical_product_identity_link_not_found"):
+            return None, _error_with_message(
+                409, "pc_connection_required", "PC 연결을 먼저 마쳐 주세요.",
+            )
+        if code in (
+            "canonical_scope_invalid", "canonical_auth_session_not_found",
+            "connector_context_missing", "canonical_subject_mismatch",
+        ):
+            return None, _error(403, "connector_owner_forbidden")
+        return None, _error(503, "enrollment_server_dependency_unavailable")
     except Exception:
         return None, _error(503, "enrollment_server_dependency_unavailable")
 

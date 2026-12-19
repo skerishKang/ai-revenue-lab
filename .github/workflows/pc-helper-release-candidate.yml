@@ -38,10 +38,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Pinned patch version: a floating "3.12" makes the same commit build
+      # different bytes whenever a new CPython patch lands (#9942).
       - name: Set up build Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.10"
 
       - name: Verify release contract (stdlib only)
         run: python -m unittest discover -s tests -p test_9410_helper_release_candidate.py

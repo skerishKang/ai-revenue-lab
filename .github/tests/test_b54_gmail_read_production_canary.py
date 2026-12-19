@@ -33,7 +33,7 @@ CONNECTOR_GRANTS_BINDING_NAME = "ENGINE_CONNECTOR_GRANTS"
 CONNECTOR_GRANTS_DATABASE_ID = "6b77ad02-bc27-488f-bb97-6325f6750cba"
 GOOGLE_OAUTH_BINDING_NAME = "CONTROL_PLANE_GOOGLE_OAUTH"
 GOOGLE_OAUTH_SERVICE = "padiem-google-oauth-state"
-SENTINEL = "sentinel-secret-value-must-never-appear"
+SENTINEL = "not-a-password"
 
 spec = importlib.util.spec_from_file_location("a14_gmail_read_production_canary", SCRIPT_PATH)
 assert spec is not None and spec.loader is not None

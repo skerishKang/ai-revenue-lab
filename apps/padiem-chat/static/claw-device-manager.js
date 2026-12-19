@@ -36,6 +36,7 @@
       selectedMissing: "저장된 PC를 현재 목록에서 확인할 수 없습니다. 작업 대상을 다시 선택해 주세요.",
       saveFailed: "작업 대상 저장을 확인하지 못했습니다. 다시 선택해 주세요.",
       online: "온라인 · 바로 작업",
+      phoneOnline: "온라인",
       offline: "오프라인",
       revoked: "연결 해제",
       expired: "인증이 만료되었습니다 · 다시 연결해 주세요",
@@ -49,6 +50,7 @@
       drivesUnavailable: "드라이브 목록을 확인하지 못했습니다.",
       drivesEmpty: "현재 보고된 드라이브가 없습니다.",
       drivesUpdated: "마지막 확인",
+      phone: "휴대폰",
       driveFree: "여유 {size}",
       driveFreeUnknown: "여유 공간 확인 안 됨",
       driveKinds: { fixed: "내장 디스크", removable: "이동식 디스크", network: "네트워크 드라이브", cdrom: "CD/DVD", ramdisk: "메모리 디스크", unknown: "종류 확인 안 됨" },
@@ -76,6 +78,7 @@
       selectedMissing: "The saved PC is not in the current list. Choose a target again.",
       saveFailed: "Could not confirm the target selection. Please choose again.",
       online: "Online · ready",
+      phoneOnline: "Online",
       offline: "Offline",
       revoked: "Disconnected",
       expired: "Credential expired · reconnect",
@@ -89,6 +92,7 @@
       drivesUnavailable: "Could not read the drive list.",
       drivesEmpty: "No drives are currently reported.",
       drivesUpdated: "Last checked",
+      phone: "Phone",
       driveFree: "{size} free",
       driveFreeUnknown: "Free space not available",
       driveKinds: { fixed: "Fixed disk", removable: "Removable disk", network: "Network drive", cdrom: "CD/DVD", ramdisk: "RAM disk", unknown: "Unknown type" },
@@ -269,6 +273,17 @@
       status.textContent = t[value] || t.failed;
     }
 
+    function isPhoneDevice(device) {
+      const platform = typeof device?.platform === "string"
+        ? device.platform.trim().toLowerCase() : "";
+      return platform === "android" || platform === "phone" || platform === "휴대폰";
+    }
+
+    function platformLabel(device) {
+      const t = locale();
+      return isPhoneDevice(device) ? t.phone : (device?.platform || "");
+    }
+
     function deviceLabel(device) {
       const t = locale();
       if (device.revoked) return t.revoked;
@@ -276,6 +291,7 @@
       // problems with different fixes. The server already distinguishes them,
       // so the label names the real one.
       if (device.expired) return t.expired;
+      if (isPhoneDevice(device) && device.online) return t.phoneOnline;
       if (device.executable && device.selectable && !device.online) return t.executable;
       if (device.online) return t.online;
       return device.state === "OFFLINE" ? t.offline : t.required;
@@ -290,7 +306,7 @@
     }
 
     function primaryDevice() {
-      const devices = confirmedDevices();
+      const devices = confirmedDevices().filter((device) => !isPhoneDevice(device));
       if (!devices.length) return null;
       return devices.find((device) => device.online && !device.revoked) || devices[0];
     }
@@ -347,7 +363,8 @@
         const detail = element("div", "claw-device-manager-detail");
         const name = element("strong", "", device.deviceName || device.deviceId);
         name.title = device.deviceName || device.deviceId;
-        const meta = element("small", "", device.platform || "");
+        const phone = isPhoneDevice(device);
+        const meta = element("small", "", platformLabel(device));
         // The server-owned ID stays a detail value: truncated on screen and
         // readable in full on hover or focus, never a line of its own.
         if (device.deviceId && device.deviceId !== (device.deviceName || "")) {
@@ -369,56 +386,64 @@
           notice.dataset.compatibility = device.compatibility;
           detail.append(notice);
         }
-        const drives = element("div", "claw-device-manager-drives");
-        drives.setAttribute("aria-label", t.drivesTitle);
-        if (device.drivesStatus === "ready") {
-          if (!device.drives.length) {
-            drives.append(element("small", "claw-device-manager-drive-empty", t.drivesEmpty));
+        // Drives and PC target selection are PC-only surfaces. A phone row
+        // shows its name/platform/state without them.
+        if (!phone) {
+          const drives = element("div", "claw-device-manager-drives");
+          drives.setAttribute("aria-label", t.drivesTitle);
+          if (device.drivesStatus === "ready") {
+            if (!device.drives.length) {
+              drives.append(element("small", "claw-device-manager-drive-empty", t.drivesEmpty));
+            }
+            for (const drive of device.drives) {
+              const line = element("div", "claw-device-manager-drive");
+              const label = drive.name ? drive.name + " (" + drive.path + ")" : drive.path;
+              line.append(element("span", "claw-device-manager-drive-name", label));
+              line.append(element("small", "claw-device-manager-drive-kind", t.driveKinds[drive.kind]));
+              const free = drive.free_bytes === null ? t.driveFreeUnknown :
+                t.driveFree.replace("{size}", formatBytes(drive.free_bytes));
+              line.append(element("small", "claw-device-manager-drive-free", free));
+              drives.append(line);
+            }
+            drives.append(element("small", "claw-device-manager-drive-updated",
+              t.drivesUpdated + ": " + new Date(device.drivesUpdatedAt).toLocaleString(
+                locale() === COPY.en ? "en" : "ko")));
+          } else {
+            drives.append(element("small", "claw-device-manager-drive-status",
+              device.drivesStatus === "unavailable" ? t.drivesUnavailable : t.drivesPending));
           }
-          for (const drive of device.drives) {
-            const line = element("div", "claw-device-manager-drive");
-            const label = drive.name ? drive.name + " (" + drive.path + ")" : drive.path;
-            line.append(element("span", "claw-device-manager-drive-name", label));
-            line.append(element("small", "claw-device-manager-drive-kind", t.driveKinds[drive.kind]));
-            const free = drive.free_bytes === null ? t.driveFreeUnknown :
-              t.driveFree.replace("{size}", formatBytes(drive.free_bytes));
-            line.append(element("small", "claw-device-manager-drive-free", free));
-            drives.append(line);
-          }
-          drives.append(element("small", "claw-device-manager-drive-updated",
-            t.drivesUpdated + ": " + new Date(device.drivesUpdatedAt).toLocaleString(
-              locale() === COPY.en ? "en" : "ko")));
-        } else {
-          drives.append(element("small", "claw-device-manager-drive-status",
-            device.drivesStatus === "unavailable" ? t.drivesUnavailable : t.drivesPending));
+          detail.append(drives);
         }
-        detail.append(drives);
-        const pick = element("button", "claw-device-manager-select", t.choose);
-        pick.type = "button";
-        pick.disabled = !device.selectable;
-        pick.setAttribute("aria-pressed", String(Boolean(lastDirectory.canTarget &&
-          lastDirectory.selectedDeviceId === device.deviceId)));
-        pick.setAttribute("aria-label", t.choose + ": " + (device.deviceName || device.deviceId));
-        pick.addEventListener("click", async () => {
-          // The latest verified snapshot is only presentation evidence.
-          // The choice is saved server-side as a PREFERENCE; execution
-          // re-verifies owner, device and Mesh target.
-          if (!lastDirectory || !lastDirectory.available) return;
-          const candidate = projector(lastEnvelope, device.deviceId);
-          if (!candidate.canTarget) return;
-          pick.disabled = true;
-          const saved = await saveSelection(device.deviceId);
+        if (!phone) {
+          const pick = element("button", "claw-device-manager-select", t.choose);
+          pick.type = "button";
           pick.disabled = !device.selectable;
-          if (!saved) {
-            setStatus("saveFailed");
-            return;
-          }
-          selectedId = device.deviceId;
-          lastDirectory = candidate;
-          setStatus("selected");
-          renderDirectory();
-        });
-        item.append(detail, pick);
+          pick.setAttribute("aria-pressed", String(Boolean(lastDirectory.canTarget &&
+            lastDirectory.selectedDeviceId === device.deviceId)));
+          pick.setAttribute("aria-label", t.choose + ": " + (device.deviceName || device.deviceId));
+          pick.addEventListener("click", async () => {
+            // The latest verified snapshot is only presentation evidence.
+            // The choice is saved server-side as a PREFERENCE; execution
+            // re-verifies owner, device and Mesh target.
+            if (!lastDirectory || !lastDirectory.available) return;
+            const candidate = projector(lastEnvelope, device.deviceId);
+            if (!candidate.canTarget) return;
+            pick.disabled = true;
+            const saved = await saveSelection(device.deviceId);
+            pick.disabled = !device.selectable;
+            if (!saved) {
+              setStatus("saveFailed");
+              return;
+            }
+            selectedId = device.deviceId;
+            lastDirectory = candidate;
+            setStatus("selected");
+            renderDirectory();
+          });
+          item.append(detail, pick);
+        } else {
+          item.append(detail);
+        }
         list.appendChild(item);
       }
     }
@@ -591,7 +616,7 @@
                 )).map((link) => ({
                   deviceId: link.mesh_node_id,
                   deviceName: typeof link.label === "string" && link.label ? link.label : null,
-                  platform: null,
+                  platform: link.device_kind === "phone" ? "휴대폰" : null,
                   state: link.online === true ? "CONNECTED" : "ACTION_REQUIRED",
                   usable: link.online === true, revoked: false, expired: false,
                   executable: true, selectable: true,

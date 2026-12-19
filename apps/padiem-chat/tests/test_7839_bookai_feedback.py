@@ -112,6 +112,8 @@ def test_admin_ops_labels_bookai():
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed in this lane")
 def test_bookai_ui_button_and_form_fit():
+    # 의견 보내기 진입은 #8804부터 각 화면의 ⋯ 메뉴 항목이다(숨은 트리거 단추를 누른다).
+    # 지키던 뜻은 그대로다: 진입 항목이 화면 폭에 맞고, 창이 폭에 맞으며, 입력칸이 보인다.
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     import threading
 
@@ -138,11 +140,15 @@ def test_bookai_ui_button_and_form_fit():
                 context.route("**/*", route)
                 page = context.new_page()
                 page.goto(url, wait_until="domcontentloaded")
-                page.wait_for_timeout(600)
-                box = page.locator("#bookaiFeedbackOpen").bounding_box()
+                page.locator("#libOverflow").wait_for(state="visible", timeout=15000)
+                page.locator("#libOverflow").click()
+                item = page.locator(
+                    "#libOverflowMenu .bookai-feedback-menu-item", has_text="의견 보내기")
+                item.wait_for(state="visible", timeout=15000)
+                box = item.bounding_box()
                 assert box is not None
                 assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
-                page.click("#bookaiFeedbackOpen")
+                item.click()
                 assert page.locator("#bookaiFeedbackDialog").is_visible()
                 form_box = page.locator("#bookaiFeedbackDialog").bounding_box()
                 assert form_box is not None and form_box["x"] >= 0

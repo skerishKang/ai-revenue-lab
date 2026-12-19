@@ -202,10 +202,12 @@
     if (heading) heading.textContent = stalled
       ? copy("모델 응답이 멈췄습니다.", "The response stalled.")
       : copy("답이 늦었습니다.", "The response timed out.");
-    if (body && !stalled) body.textContent = copy(
-      "정해진 시간 안에 답이 완료되지 않았습니다. 다시 시도할 수 있습니다.",
-      "The response did not finish in time. You can try again."
-    );
+    if (body) body.textContent = stalled
+      ? copy("다시 시도하면 이어서 받습니다.", "Try again to continue.")
+      : copy(
+          "정해진 시간 안에 답이 완료되지 않았습니다. 다시 시도할 수 있습니다.",
+          "The response did not finish in time. You can try again."
+        );
   }
 
   function handleLifecycle(event) {

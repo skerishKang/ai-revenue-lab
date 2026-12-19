@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Protocol
 
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Bucket key for PDF→Markdown conversion takes. Kept apart from the chat
 #: minute/day/global buckets so a conversion never consumes chat capacity.
@@ -25,6 +29,7 @@ class UsageDecision:
     count: int | None = None
     limit: int | None = None
     retry_after_seconds: int | None = None
+    receipt: tuple[str, str, str, str, str] | None = field(default=None, repr=False, compare=False)
 
 
 class UsageCounterStore(Protocol):
@@ -39,6 +44,7 @@ class UsageCounterStore(Protocol):
         daily_limit: int,
         global_daily_limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision: ...
 
     async def consume_conversion(
@@ -49,6 +55,7 @@ class UsageCounterStore(Protocol):
         day_bucket: str,
         limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision: ...
 
 
@@ -167,6 +174,7 @@ class D1UsageCounterStore:
         day_bucket: str,
         limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         """Atomic single take on the conversion bucket; chat buckets untouched."""
         take = self._take_statement(
@@ -176,6 +184,7 @@ class D1UsageCounterStore:
             bucket_start=day_bucket,
             limit=limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         results = await self.db.batch([take])
         count = _batch_count(results[0]) if len(results) > 0 else None
@@ -191,8 +200,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume_conversion", exc=exc)
         return UsageDecision(
             allowed=True,
             subject_type=subject_type,
@@ -210,7 +220,19 @@ class D1UsageCounterStore:
         bucket_start: str,
         limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> Any:
+        if unlimited:
+            # Exempt recording take: the bucket is still counted, the count
+            # guard is the only part dropped.
+            return self.db.prepare(
+                "INSERT INTO live_usage_buckets "
+                "(subject_type, subject_key, bucket_type, bucket_start, request_count, updated_at) "
+                "VALUES (?, ?, ?, ?, 1, ?) "
+                "ON CONFLICT(subject_type, subject_key, bucket_type, bucket_start) DO UPDATE SET "
+                "request_count=live_usage_buckets.request_count + 1, updated_at=excluded.updated_at "
+                "RETURNING request_count"
+            ).bind(subject_type, subject_key, bucket_type, bucket_start, updated_at)
         return self.db.prepare(
             "INSERT INTO live_usage_buckets "
             "(subject_type, subject_key, bucket_type, bucket_start, request_count, updated_at) "
@@ -230,10 +252,22 @@ class D1UsageCounterStore:
         bucket_start: str,
         limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> Any:
         # Guarded by (SELECT changes()) > 0 on both the INSERT-SELECT branch and the
         # DO UPDATE WHERE clause: after a denied/no-op previous take inside the same
         # batch this statement changes nothing and returns no row.
+        if unlimited:
+            return self.db.prepare(
+                "INSERT INTO live_usage_buckets "
+                "(subject_type, subject_key, bucket_type, bucket_start, request_count, updated_at) "
+                "SELECT ?, ?, ?, ?, 1, ? "
+                "WHERE (SELECT changes()) > 0 "
+                "ON CONFLICT(subject_type, subject_key, bucket_type, bucket_start) DO UPDATE SET "
+                "request_count=live_usage_buckets.request_count + 1, updated_at=excluded.updated_at "
+                "WHERE (SELECT changes()) > 0 "
+                "RETURNING request_count"
+            ).bind(subject_type, subject_key, bucket_type, bucket_start, updated_at)
         return self.db.prepare(
             "INSERT INTO live_usage_buckets "
             "(subject_type, subject_key, bucket_type, bucket_start, request_count, updated_at) "
@@ -256,6 +290,7 @@ class D1UsageCounterStore:
         daily_limit: int,
         global_daily_limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         acquired: list[tuple[str, str, str, str]] = []
 
@@ -269,9 +304,9 @@ class D1UsageCounterStore:
                         bucket_start=bstart,
                         updated_at=updated_at,
                     )
-                except Exception:
+                except Exception as exc:
                     # Conservative over-counting is safer than allowing provider execution.
-                    pass
+                    log_swallowed_failure(_LOG, event="usage_gate", stage="refund_acquired", exc=exc)
 
         minute_stmt = self._take_statement(
             subject_type=subject_type,
@@ -280,6 +315,7 @@ class D1UsageCounterStore:
             bucket_start=minute_bucket,
             limit=burst_limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         day_stmt = self._chained_take_statement(
             subject_type=subject_type,
@@ -288,6 +324,7 @@ class D1UsageCounterStore:
             bucket_start=day_bucket,
             limit=daily_limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         global_stmt = self._chained_take_statement(
             subject_type="global",
@@ -296,6 +333,7 @@ class D1UsageCounterStore:
             bucket_start=day_bucket,
             limit=global_daily_limit,
             updated_at=updated_at,
+            unlimited=unlimited,
         )
         results = await self.db.batch([minute_stmt, day_stmt, global_stmt])
 
@@ -342,8 +380,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume", exc=exc)
 
         return UsageDecision(
             allowed=True,
@@ -372,6 +411,7 @@ class InMemoryUsageCounterStore:
         daily_limit: int,
         global_daily_limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         self.consume_calls += 1
         keys = [
@@ -382,7 +422,7 @@ class InMemoryUsageCounterStore:
         acquired: list[tuple[str, str, str, str]] = []
         for key, limit, code, retry_after in keys:
             current = self.counts.get(key, 0)
-            if current >= limit:
+            if not unlimited and current >= limit:
                 for acquired_key in acquired:
                     self.counts[acquired_key] = max(0, self.counts.get(acquired_key, 0) - 1)
                 return _limit_decision(
@@ -410,11 +450,12 @@ class InMemoryUsageCounterStore:
         day_bucket: str,
         limit: int,
         updated_at: str,
+        unlimited: bool = False,
     ) -> UsageDecision:
         self.consume_calls += 1
         key = (subject_type, subject_key, CONVERSION_BUCKET_TYPE, day_bucket)
         current = self.counts.get(key, 0)
-        if current >= limit:
+        if not unlimited and current >= limit:
             return _limit_decision(
                 "conversion_quota_exhausted",
                 subject_type=subject_type,
@@ -431,6 +472,19 @@ class InMemoryUsageCounterStore:
             limit=limit,
         )
 
+    async def _refund(
+        self,
+        *,
+        subject_type: str,
+        subject_key: str,
+        bucket_type: str,
+        bucket_start: str,
+        updated_at: str,
+    ) -> None:
+        del updated_at
+        key = (subject_type, subject_key, bucket_type, bucket_start)
+        self.counts[key] = max(0, self.counts.get(key, 0) - 1)
+
 
 class UsageGate:
     def __init__(
@@ -439,10 +493,22 @@ class UsageGate:
         store: UsageCounterStore | None,
         *,
         clock: Callable[[], datetime] | None = None,
+        exempt_check: Callable[[str], Any] | None = None,
     ):
         self.settings = settings
         self.store = store
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._exempt_check = exempt_check
+
+    async def _is_exempt(self, user_id: str | None) -> bool:
+        if not user_id or self._exempt_check is None:
+            return False
+        try:
+            return bool(await self._exempt_check(user_id))
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="is_exempt", exc=exc)
+            return False
 
     @property
     def quota_store_bound(self) -> bool:
@@ -511,8 +577,11 @@ class UsageGate:
                 daily_limit=daily_limit,
                 global_daily_limit=self.settings.global_daily_limit,
                 updated_at=updated_at,
+                unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_abuse_gate", exc=exc)
             return UsageDecision(
                 allowed=False,
                 code="live_abuse_gate_unavailable",
@@ -568,12 +637,36 @@ class UsageGate:
         updated_at = now.isoformat().replace("+00:00", "Z")
         limit = self._conversion_limit(normalized_grade)
         try:
-            return await self.store.consume_conversion(
+            decision = await self.store.consume_conversion(
                 subject_type="user",
                 subject_key=user_id,
                 day_bucket=day_bucket,
                 limit=limit,
                 updated_at=updated_at,
+                unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_conversion", exc=exc)
             return self._conversion_unavailable()
+        if decision.allowed and decision.count is not None:
+            return replace(decision, receipt=(
+                decision.subject_type or "user", user_id, CONVERSION_BUCKET_TYPE,
+                day_bucket, updated_at,
+            ))
+        return decision
+
+    async def refund_conversion(self, decision: UsageDecision) -> bool:
+        receipt = getattr(decision, "receipt", None)
+        refund = getattr(self.store, "_refund", None)
+        if receipt is None or not callable(refund):
+            return False
+        subject_type, subject_key, bucket_type, bucket_start, updated_at = receipt
+        await refund(
+            subject_type=subject_type,
+            subject_key=subject_key,
+            bucket_type=bucket_type,
+            bucket_start=bucket_start,
+            updated_at=updated_at,
+        )
+        return True

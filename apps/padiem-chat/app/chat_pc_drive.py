@@ -22,6 +22,7 @@ explicit code; nothing is ever claimed about an unverified PC.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import uuid
@@ -35,8 +36,10 @@ from padiem_ai_core.tool_channel import ToolDefinition
 
 from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
+from .feature_usage import PC_NO_RESPONSE, record_for_request
 from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
+from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
 from .history import (
     HistoryForbidden,
@@ -45,6 +48,25 @@ from .history import (
     is_multi_command_action,
     validate_chat_pc_run_id,
 )
+
+_LOG = logging.getLogger(__name__)
+
+SAVE_FAILED_NOTICE = "이 대화는 기록에 저장되지 못했습니다."
+
+
+class _UnsavedExchange(str):
+    """The original conversation id when the exchange could not be saved."""
+
+
+class ChatPCLaneOutcome(tuple):
+    """``(answer, conversation_id)`` with the save failure kept off the answer."""
+
+    def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False):
+        self = super().__new__(cls, (answer, conversation_id))
+        self.save_failed = bool(save_failed)
+        self.save_notice = SAVE_FAILED_NOTICE if save_failed else None
+        return self
+
 
 CHAT_PC_DRIVE_COMMAND = (
     "Get-PSDrive -PSProvider FileSystem | "
@@ -937,7 +959,9 @@ async def _owner_links_active(
         return False
     try:
         links = await pairing.links_for_owner(user_id=owner_ref)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="owner_links_active", exc=exc)
         return False
     for link in links if isinstance(links, list) else []:
         if (
@@ -1298,8 +1322,23 @@ async def _save_pair(
         )
     except HistoryForbidden:
         return None
-    except Exception:
-        return conversation_id
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="save_pair", exc=exc,
+        )
+        return _UnsavedExchange(conversation_id or "")
+
+
+def _lane_outcome(answer: str, saved_id: str) -> ChatPCLaneOutcome:
+    save_failed = isinstance(saved_id, _UnsavedExchange)
+    return ChatPCLaneOutcome(
+        answer, str(saved_id) or None, save_failed=save_failed,
+    )
+
+
+def lane_save_fields(outcome: object) -> dict[str, str]:
+    notice = getattr(outcome, "save_notice", None)
+    return {"save_notice": notice} if isinstance(notice, str) and notice else {}
 
 
 async def execute_chat_pc_drive_lane(
@@ -1471,7 +1510,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
     if not await _check_mesh_grant(request, session, device_id=device_id,
                                    owner_ref=uid):
         answer = _no_pc_lane_answer(files_only)
@@ -1481,7 +1520,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "\ub300\ud654\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
 
     pc_work_text = render_pc_work_context(pc_context)
 
@@ -1602,6 +1641,14 @@ async def _execute_chat_pc_files_lane(
             wait_seconds=result_wait_seconds,
         )
     except B62OrchestrationError as exc:
+        if exc.code == "pc_phone_unsupported":
+            # #9758: the phone answered first with its own refusal; the turn
+            # answers with that sentence, not with a PC failure card.
+            await _append_lane_notice(
+                request, store, uid=uid, run_id=lane_run_id,
+                content="휴대폰은 이 작업을 지원하지 않습니다.", status="failed",
+            )
+            return "휴대폰은 이 작업을 지원하지 않습니다.", staged_conversation_id
         if exc.code in PC_PATH_SCOPE_REFUSALS:
             # #7841: the place asked for is outside the owner's granted folders.
             # Nothing is widened and nothing failed: the turn answers with what
@@ -1655,6 +1702,8 @@ async def _execute_chat_pc_files_lane(
             content=notice_text, status="failed",
             summary=PC_RESULT_WINDOW_EXPIRED,
         )
+        if state == "failed":
+            await record_for_request(request, PC_NO_RESPONSE)
         return notice_text, staged_conversation_id
     orchestration_payload = getattr(outcome, "orchestration", None)
     if (
@@ -1722,9 +1771,21 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
     return notice if isinstance(notice, str) and notice else None
 
 
+def _accepts_store_kwarg(method: Any, name: str) -> bool:
+    """#9672: 저장소 메서드가 그 인자를 받을 때만 출처를 실어 준다."""
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
 async def _append_lane_answer(
     request: Request, store: HistoryStore, *, uid: str, run_id: str,
-    content: str, raise_errors: bool = False,
+    content: str, raise_errors: bool = False, sources: object = None,
 ) -> bool:
     """Append the lane's final answer beside the verified output message.
 
@@ -1766,11 +1827,17 @@ async def _append_lane_answer(
             sealed = await store.seal_run_terminal(
                 user_id=uid, run_id=run_id, message_id=run_id + "_final",
                 summary=summary, content=content, status="completed",
+                **({"sources": sources}
+                   if sources and _accepts_store_kwarg(store.seal_run_terminal, "sources")
+                   else {}),
             )
             return bool(sealed)
         appended = await store.append_local_task_result(
             user_id=uid, run_id=run_id, message_id=message_id,
             summary=summary, content=content, status="completed",
+            **({"sources": sources}
+               if sources and _accepts_store_kwarg(store.append_local_task_result, "sources")
+               else {}),
         )
         return bool(appended)
     except Exception:
@@ -1823,7 +1890,10 @@ __all__ = [
     "CHAT_PC_QUERY_TOOL_ID",
     "CHAT_PC_TOOL_DEFINITIONS",
     "ChatPCDriveError",
+    "ChatPCLaneOutcome",
+    "SAVE_FAILED_NOTICE",
     "build_chat_pc_agent_plan",
+    "lane_save_fields",
     "build_chat_pc_browser_agent_plan",
     "build_chat_pc_files_agent_plan",
     "chat_pc_plan_for_tool",

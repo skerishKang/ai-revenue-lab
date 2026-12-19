@@ -21,7 +21,6 @@ import json
 import logging
 import math
 import os
-import re
 import sqlite3
 import threading
 import time
@@ -29,14 +28,24 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .call_ledger_store import _maybe_await, ledger_binding
-from .conversation_policy import WireDepth
+from .generic_task_shared import (
+    ATTEMPT_SECONDS as SCOUT_ATTEMPT_SECONDS,
+    FIRST_BYTE_SECONDS as SCOUT_FIRST_BYTE_SECONDS,
+    JSON_MODE_PROVIDER_IDS as SCOUT_JSON_MODE_PROVIDER_IDS,
+    RESPONSE_FORMAT_JSON_OBJECT as SCOUT_RESPONSE_FORMAT_JSON_OBJECT,
+    WireDepth,
+    _SAFE_TOKEN,
+    _error_fields,
+    _response_format as _scout_response_format,
+    _safe_attr,
+    _safe_token,
+    extract_first_json_object,
+    free_rank_stream_kwargs,
+)
 from .scout_draft import (
-    SCOUT_ATTEMPT_SECONDS,
-    SCOUT_FIRST_BYTE_SECONDS,
     SCOUT_REUSE_MAX_ITEMS,
     SCOUT_REUSE_RETENTION_DAYS,
     ScoutModelUnavailable,
-    extract_first_json_object,
     model_response_text,
 )
 
@@ -49,66 +58,6 @@ SCOUT_ATTEMPT_ENV = "PADIEM_LOVETREE_SCOUT_ATTEMPT_SECONDS"
 SCOUT_BUDGET_ENV = "PADIEM_LOVETREE_SCOUT_BUDGET_SECONDS"
 SCOUT_MAX_OUTPUT_TOKENS = 1500  # tier-limit-keep: 3 bounded draft response sized so the draft JSON is not cut off even when a fieldless reply reasons by default, not a member grade
 DEFAULT_SCOUT_BUDGET_SECONDS = 40.0  # tier-limit-keep: 3 caller wait budget with progress shown
-
-# Providers whose chat-completions gateway is documented to accept
-# response_format {"type": "json_object"} for the routed models: the
-# gateway docs describe the field and each provider's model catalog lists
-# response_format among the routed model's supported parameters. Every
-# other provider keeps the prompt-only JSON instruction, so the field
-# never reaches a wire that has not accepted it.
-SCOUT_JSON_MODE_PROVIDER_IDS = frozenset({"tokenrouter", "openrouter", "kilo"})
-SCOUT_RESPONSE_FORMAT_JSON_OBJECT = {"type": "json_object"}
-
-_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
-
-
-def _safe_token(value: Any) -> str | None:
-    if isinstance(value, str) and _SAFE_TOKEN.fullmatch(value):
-        return value
-    return None
-
-
-def _safe_attr(target: Any, name: str) -> Any:
-    try:
-        return getattr(target, name, None)
-    except Exception:
-        return None
-
-
-def _error_fields(exc: BaseException) -> tuple[str, str | None, str | None, int | None]:
-    """(type name, error code, error reason, HTTP status) for one log line.
-
-    Only structured, allowlisted fields are read — never the exception
-    message, which can carry a response body or credential material.
-    """
-    error_type = type(exc).__name__
-    if not _SAFE_TOKEN.fullmatch(error_type):
-        error_type = "Error"
-    error_code = None
-    for attr in ("code", "error_code"):
-        error_code = _safe_token(_safe_attr(exc, attr))
-        if error_code is not None:
-            break
-    error_reason = None
-    for attr in ("reason", "timeout_reason"):
-        error_reason = _safe_token(_safe_attr(exc, attr))
-        if error_reason is not None:
-            break
-    http_status = None
-    for attr in ("upstream_status", "status_code", "status"):
-        status = _safe_attr(exc, attr)
-        if isinstance(status, int) and not isinstance(status, bool) \
-                and 100 <= status <= 599:
-            http_status = status
-            break
-    if http_status is None:
-        response = _safe_attr(exc, "response")
-        status = _safe_attr(response, "status_code") if response is not None else None
-        if isinstance(status, int) and not isinstance(status, bool) \
-                and 100 <= status <= 599:
-            http_status = status
-    return error_type, error_code, error_reason, http_status
-
 
 def _valid_count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) \
@@ -135,47 +84,6 @@ def _bad_json_shape(text: str, candidate: str | None,
         "truncated": safe_finish == "length"
             or (tokens is not None and tokens >= SCOUT_MAX_OUTPUT_TOKENS),
     }
-
-
-def _scout_response_format(platform_provider_id: Any) -> dict[str, str] | None:
-    """The json_object field for documented providers, else prompt-only."""
-    if isinstance(platform_provider_id, str) and \
-            platform_provider_id.strip().lower() in SCOUT_JSON_MODE_PROVIDER_IDS:
-        return dict(SCOUT_RESPONSE_FORMAT_JSON_OBJECT)
-    return None
-
-
-def free_rank_stream_kwargs(*, model_id: str, upstream_model: str, provider: str,
-                            platform_provider_id: str, messages: list[dict[str, Any]],
-                            max_tokens: int, transport: Any = None) -> dict[str, Any]:
-    """Streaming-call arguments shared by the free-rank JSON lanes.
-
-    Both lanes ask for a short bounded JSON reply and never ask for deep
-    reasoning on this path. The effort value "none" was rejected with
-    HTTP 400 by several free ranks in production (#9586 second
-    correction), and no smaller effort value is verified for those
-    endpoints, so no reasoning field is sent at all: an empty depth
-    suppresses the registry default on the platform lane while putting
-    nothing on the wire. A fieldless reply may still reason by the
-    provider default; the caller's raised output bound keeps its JSON
-    intact. Documented JSON-mode providers also get response_format;
-    every other provider keeps the prompt-only JSON instruction.
-    """
-    kwargs: dict[str, Any] = {
-        "model_id": model_id,
-        "upstream_model": upstream_model,
-        "provider": provider,
-        "platform_provider_id": platform_provider_id,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "conversation_depth": WireDepth(),
-    }
-    response_format = _scout_response_format(platform_provider_id)
-    if response_format is not None:
-        kwargs["response_format"] = response_format
-    if transport is not None:
-        kwargs["transport"] = transport
-    return kwargs
 
 
 def _setting_seconds(name: str, default: float) -> float:

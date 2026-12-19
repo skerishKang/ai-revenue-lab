@@ -7,14 +7,14 @@ tiles; only keyboard focus/hover gets the existing accent border. No new rule.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from css_rules import declaration, parse_rules
 from _support.claw_static import sheet
+from _support.glass_connect_card import (
+    capability_nav_css, padiem_tokens_css, standalone_views_css,
+)
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-STANDALONE_CSS = (STATIC / "standalone-views.css").read_bytes().decode("utf-8", errors="replace")
-CAPABILITY_CSS = (STATIC / "capability-nav.css").read_bytes().decode("utf-8", errors="replace")
+STANDALONE_CSS = standalone_views_css()
+CAPABILITY_CSS = capability_nav_css()
 
 MIX = "color-mix(in srgb, var(--text-deep-ink) 50%, transparent)"
 HAIRLINE = """color-mix(in srgb,
@@ -74,7 +74,7 @@ def test_glass_connector_dialog_mirror_matches_the_view() -> None:
 
 
 def test_glass_theme_defines_the_hairline_variable() -> None:
-    tokens = (STATIC / "padiem-tokens.css").read_bytes().decode("utf-8", errors="replace")
+    tokens = padiem_tokens_css()
     assert f"--connector-card-hairline: {MIX};" in tokens
 
 

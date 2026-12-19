@@ -177,13 +177,12 @@ def test_execute_omits_the_field_without_an_active_conversation() -> None:
 
 
 def test_preview_path_stays_free_of_conversation_authority() -> None:
+    # #9663 stage 4: the Claw-lane preview fetch is removed with the form;
+    # previews run through the Util quote route, which never carried
+    # conversation authority (pinned in test_9663_stage4_*).
     app = _app_source()
-    assert app.count('"/api/claw/manual-intake/preview"') == 1
-    assert app.count('fetch("/api/claw/manual-intake/preview"') == 1
-    at = app.index('"/api/claw/manual-intake/preview"')
-    preview_block = app[at : at + 700]
-    assert "conversation_id" not in preview_block
-    assert "executePayload" not in preview_block
+    assert app.count('"/api/claw/manual-intake/preview"') == 0
+    assert app.count('fetch("/api/claw/manual-intake/preview"') == 0
 
 
 # ── static structural contracts: success echo ──────────────────────────────
@@ -342,10 +341,11 @@ def test_execute_entry_anchors_are_unchanged() -> None:
     app = _app_source()
     # Pre-existing dispatch/anchors this issue must not disturb.
     assert definition_count("runClawExecution") == 1
-    assert app.count("void deps.runClawExecution();") == 2
+    # #9663 stage 4: the form's two explicit invocation sites are gone.
+    assert app.count("void deps.runClawExecution();") == 0
     assert app.count("deps.beginClawWait();") == 1
     assert "// explicit retry only after the pre-dispatch cooldown" in app
-    assert 'const senderText = (deps.clawSender?.value || "").trim();' in app
+    assert 'const senderText = (clawSender?.value || "").trim();' in app
     assert app.count('fetch("/api/claw/manual-intake/execute"') == 1
     assert (
         "'tier: selectedProductTier()'" in app
@@ -638,44 +638,10 @@ function cardWith(summary) {
   await tick(60);
   if (shell.dataset.state !== "claw") fail("CLAW_WORKSPACE_OPEN");
 
-  // ── execute 1: active conversation forwards exactly ──
-  byId.messageInput.value = "A업체 견적 요청";
-  executeResult = { ok: true, result: { title: "quote", result_text: "ran", artifact: null } };
-  byId.clawExecuteButton.click();
-  await tick(80);
-  if (execPosts().length !== 1) fail("EXECUTE1_NOT_DISPATCHED");
-  const body1 = execPosts()[0].body;
-  checks.CLAW_EXECUTE_ACTIVE_CONVERSATION_FORWARD =
-    !!body1 && body1.conversation_id === ACTIVE_ID;
-  if (!checks.CLAW_EXECUTE_ACTIVE_CONVERSATION_FORWARD) {
-    fail("CLAW_EXECUTE_ACTIVE_CONVERSATION_FORWARD: " + JSON.stringify(body1));
-  }
-  const keys1 = Object.keys(body1).sort();
-  const expected1 = ["action", "channel", "content", "conversation_id", "sender_hint", "tier"];
-  checks.EXECUTE_PAYLOAD_KEYS_EXACT =
-    keys1.length === expected1.length && keys1.every((k, i) => k === expected1[i]);
-  if (!checks.EXECUTE_PAYLOAD_KEYS_EXACT) fail("EXECUTE_PAYLOAD_KEYS_EXACT: " + JSON.stringify(keys1));
-  // No server echo → the store must not be written.
-  if (setCalls.length !== 0) fail("NO_ECHO_MUST_NOT_WRITE: " + JSON.stringify(setCalls));
-
-  // ── execute 2: no active conversation → field omitted; echo reused ──
+  // #9663 stage 4: the form execute scenarios are removed with the manual
+  // form; the run-history/session-action scenarios below remain.
   conversationState.reset();
   if (activeId !== null) fail("RESET_FAILED");
-  executeResult = { ok: true, result: { title: "quote", result_text: "ran2", artifact: null, conversation_id: ECHO_ID } };
-  byId.clawExecuteButton.click();
-  await tick(80);
-  if (execPosts().length !== 2) fail("EXECUTE2_NOT_DISPATCHED");
-  const body2 = execPosts()[1].body;
-  checks.CLAW_EXECUTE_NO_ACTIVE_CONVERSATION_OMITS_FIELD =
-    !!body2 && !Object.prototype.hasOwnProperty.call(body2, "conversation_id");
-  if (!checks.CLAW_EXECUTE_NO_ACTIVE_CONVERSATION_OMITS_FIELD) {
-    fail("CLAW_EXECUTE_NO_ACTIVE_CONVERSATION_OMITS_FIELD: " + JSON.stringify(body2));
-  }
-  checks.CANONICAL_CONVERSATION_REUSED =
-    setCalls.length === 1 && setCalls[0] === ECHO_ID && activeId === ECHO_ID;
-  if (!checks.CANONICAL_CONVERSATION_REUSED) {
-    fail("CANONICAL_CONVERSATION_REUSED: " + JSON.stringify({ setCalls, activeId }));
-  }
 
   // ── run history: exactly one session action, only on the valid projection ──
   // #9658: run history renders in the Library now; open it there first.
@@ -724,8 +690,8 @@ function cardWith(summary) {
     anyDetailGets.length === 1 &&
     shell.dataset.state === "chat" &&
     activeId === SID &&
-    setCalls.length === 2 &&
-    setCalls[1] === SID;
+    setCalls.length === 1 &&
+    setCalls[0] === SID;
   if (!checks.EXISTING_OPEN_SAVED_CONVERSATION_REUSED) {
     fail("EXISTING_OPEN_SAVED_CONVERSATION_REUSED: " + JSON.stringify({ detailGets, detailGetsAll: anyDetailGets.map((r) => r.url), state: shell.dataset.state, activeId, setCalls }));
   }
@@ -786,26 +752,6 @@ def test_behavioral_harness_passes() -> None:
     assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
 
 
-def test_behavioral_execute_conversation_authority() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "CLAW_EXECUTE_ACTIVE_CONVERSATION_FORWARD",
-        "CLAW_EXECUTE_NO_ACTIVE_CONVERSATION_OMITS_FIELD",
-        "CANONICAL_CONVERSATION_REUSED",
-        "EXECUTE_PAYLOAD_KEYS_EXACT",
-    ):
-        assert checks.get(name) is True, name
-    # Server echo is the only store write from execute; no echo, no write.
-    assert payload["setCalls"] and payload["setCalls"][0].startswith("conv_echo_")
-    # Forwarded ids in request bodies match the planted active handle only.
-    bodies = [r["body"] for r in payload["requests"] if r["url"].endswith("/execute") and r["method"] == "POST"]
-    assert len(bodies) == 2
-    forwarded = [b["conversation_id"] for b in bodies if b and "conversation_id" in b]
-    assert forwarded == ["conv_active_" + "1" * 12], forwarded
-
-
 def test_behavioral_run_history_session_action() -> None:
     payload = _run_harness()
     assert payload.get("ok") is True, payload
@@ -856,8 +802,6 @@ def test_behavioral_requests_stay_within_existing_authority() -> None:
         "/api/claw/manual-intake/execute",
     }
     assert urls <= allowed, urls - allowed
-    execute_posts = [r for r in payload["requests"] if r["url"] == "/api/claw/manual-intake/execute"]
-    assert execute_posts and all(r["method"] == "POST" for r in execute_posts)
 
 
 if __name__ == "__main__":
@@ -875,7 +819,6 @@ if __name__ == "__main__":
     test_b54_harness_exemption_is_pinned()
     test_execute_entry_anchors_are_unchanged()
     test_behavioral_harness_passes()
-    test_behavioral_execute_conversation_authority()
     test_behavioral_run_history_session_action()
     test_behavioral_open_saved_conversation_reused()
     test_behavioral_requests_stay_within_existing_authority()

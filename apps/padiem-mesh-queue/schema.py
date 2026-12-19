@@ -117,6 +117,11 @@ QUEUE_MIGRATIONS = (
     # #106: the search a PC search cursor belongs to (additive table).
     "150_pc_search_cursor.sql",
     "157_pc_device_keys.sql",
+    # #9758: the link kind column the pairing store writes on every claim and
+    # register reads back. Additive with a 'pc' default, so existing rows and
+    # older databases keep serving PCs until the ledger applies it.
+    "167_pc_device_link_kind.sql",
+    "170_oracle_mesh_content_is_image.sql",
 )
 
 QUEUE_TABLES = (
@@ -149,11 +154,11 @@ REQUIRED_COLUMNS = {
         "termination",
         "exit_code",
         "tool_call_ref",
-        "claimed_until",
+        "claimed_until", "content_is_image",
     ),
     "oracle_mesh_result_attempts": (
         "dispatch_id", "nonce_sha256", "receipt_kind", "user_id", "node_ref", "device_id",
-        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at",
+        "fingerprint", "receipt_ref", "disposition", "original_message_id", "finished_at", "content_is_image",
     ),
     "mesh_device_presence": (
         "device_id", "connected", "received_at", "source", "last_connected_at",
@@ -369,19 +374,86 @@ def _ensure_helper_report_inbox(connection) -> None:
     # #9124, queue-only: what one PC job's helper has reported so far. One row per job;
     # the output bytes are files beside the database. Kept out of QUEUE_TABLES for the
     # reason given above for the background table.
-    if "queue_helper_report_inbox" in _table_names(connection):
+    if "queue_helper_report_inbox" not in _table_names(connection):
+        connection.execute(
+            "CREATE TABLE queue_helper_report_inbox ("
+            "dispatch_id TEXT PRIMARY KEY NOT NULL "
+            "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE, "
+            "next_seq INTEGER NOT NULL CHECK(next_seq >= 1), "
+            "stdout_bytes INTEGER NOT NULL CHECK(stdout_bytes >= 0), "
+            "stderr_bytes INTEGER NOT NULL CHECK(stderr_bytes >= 0), "
+            "last_kind TEXT NOT NULL, last_sha256 TEXT NOT NULL, "
+            "final_json TEXT CHECK(final_json IS NULL OR json_valid(final_json)), "
+            "refused TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL, "
+            "attempt INTEGER)"
+        )
+        _settle(connection)
         return
+    # #9124-11: which helper attempt's pieces the row and files belong to, so a
+    # later attempt of the same job starts its stream over instead of splicing
+    # onto the old attempt's prefix.
+    columns = {str(row[1]) for row in connection.execute(
+        "PRAGMA table_info(queue_helper_report_inbox)"
+    )}
+    if "attempt" not in columns:
+        connection.execute(
+            "ALTER TABLE queue_helper_report_inbox ADD COLUMN attempt INTEGER")
+        _settle(connection)
+
+
+def _ensure_helper_install_tickets(connection) -> None:
+    """Queue-only handoff, deleted with the account's original pairing code."""
+    if "queue_helper_install_tickets" in _table_names(connection):
+        return
+    connection.execute("""
+        CREATE TABLE queue_helper_install_tickets (
+            code_id TEXT PRIMARY KEY NOT NULL REFERENCES pc_pairing_codes(code_id) ON DELETE CASCADE,
+            handle_sha256 TEXT NOT NULL UNIQUE CHECK(length(handle_sha256)=64),
+            sealed BLOB, failed_at TEXT, connected_at TEXT
+        )
+    """)
+    _settle(connection)
+
+
+def _ensure_helper_direct_tickets(connection) -> None:
+    """Queue-only one-use ticket: an existing link's key without a fresh pairing code."""
+    if "queue_helper_direct_tickets" in _table_names(connection):
+        return
+    connection.execute("""
+        CREATE TABLE queue_helper_direct_tickets (
+            ticket_id TEXT PRIMARY KEY NOT NULL,
+            link_id TEXT NOT NULL REFERENCES pc_device_links(link_id) ON DELETE CASCADE,
+            device_tag_sha256 TEXT NOT NULL CHECK(length(device_tag_sha256)=64),
+            handle_sha256 TEXT NOT NULL UNIQUE CHECK(length(handle_sha256)=64),
+            sealed BLOB, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+            used_at TEXT, failed_at TEXT, registered_at TEXT
+        )
+    """)
+    _settle(connection)
+
+
+def _ensure_helper_direct_handoffs(connection) -> None:
+    """#9124 A2: one two-round direct-migration attempt per link at a time."""
+    if "queue_helper_direct_handoffs" in _table_names(connection):
+        return
+    connection.execute("""
+        CREATE TABLE queue_helper_direct_handoffs (
+            handoff_id TEXT PRIMARY KEY NOT NULL,
+            link_id TEXT NOT NULL REFERENCES pc_device_links(link_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            device_tag_sha256 TEXT NOT NULL CHECK(length(device_tag_sha256)=64),
+            mesh_node_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            first_dispatch_id TEXT NOT NULL UNIQUE,
+            second_dispatch_id TEXT UNIQUE,
+            pc_public TEXT,
+            created_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            failed_at TEXT
+        )
+    """)
     connection.execute(
-        "CREATE TABLE queue_helper_report_inbox ("
-        "dispatch_id TEXT PRIMARY KEY NOT NULL "
-        "REFERENCES oracle_mesh_dispatch(dispatch_id) ON DELETE CASCADE, "
-        "next_seq INTEGER NOT NULL CHECK(next_seq >= 1), "
-        "stdout_bytes INTEGER NOT NULL CHECK(stdout_bytes >= 0), "
-        "stderr_bytes INTEGER NOT NULL CHECK(stderr_bytes >= 0), "
-        "last_kind TEXT NOT NULL, last_sha256 TEXT NOT NULL, "
-        "final_json TEXT CHECK(final_json IS NULL OR json_valid(final_json)), "
-        "refused TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL)"
-    )
+        "CREATE UNIQUE INDEX queue_helper_direct_handoffs_in_progress "
+        "ON queue_helper_direct_handoffs(link_id) WHERE stage IN ('key','sealed')")
     _settle(connection)
 
 
@@ -500,6 +572,9 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
 
     _ensure_background_metadata(connection)
     _ensure_helper_report_inbox(connection)
+    _ensure_helper_install_tickets(connection)
+    _ensure_helper_direct_tickets(connection)
+    _ensure_helper_direct_handoffs(connection)
     _ensure_helper_jobs(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)

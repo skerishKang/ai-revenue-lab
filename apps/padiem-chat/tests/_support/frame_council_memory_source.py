@@ -62,16 +62,16 @@ def memory_module_js() -> str:
     return (_STATIC / "chat-memory-module.js").read_text(encoding="utf-8")
 
 
+def memory_render_module_js() -> str:
+    return (_STATIC / "chat-memory-render-module.js").read_text(encoding="utf-8")
+
+
 def run_history_module_js() -> str:
     return (_STATIC / "chat-run-history-module.js").read_text(encoding="utf-8")
 
 
 def strict_deps_js() -> str:
     return (_TESTS / "_r5_strict_deps.js").read_text(encoding="utf-8")
-
-
-def claw_form_module_js() -> str:
-    return (_STATIC / "chat-claw-form-module.js").read_text(encoding="utf-8")
 
 
 def claw_run_module_js() -> str:

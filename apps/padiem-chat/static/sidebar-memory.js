@@ -1,5 +1,6 @@
-/* 2026-12-02: the recent-conversations list starts folded; whether the person opened it
- * is remembered in this browser so the next visit starts the same way.
+/* 2026-12-02: whether the person folded the recent-conversations list is
+ * remembered in this browser so the next visit starts the same way (#9612
+ * made expanded the default both zones share; a remembered fold is honored).
  *
  * ONE key, ONE boolean ("1" opened / "0" folded), nothing else. No account, title,
  * conversation or token is ever written. A browser that refuses storage (private mode,

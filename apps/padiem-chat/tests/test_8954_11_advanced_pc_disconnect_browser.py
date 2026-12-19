@@ -94,6 +94,45 @@ def browser():
 
 
 @pytest.mark.parametrize("width", (390, 1440))
+def test_expiry_choice_in_settings_is_sent_as_selected(browser, site, width):
+    from urllib.parse import urlsplit
+    page = browser.new_page(viewport={"width": width, "height": 844}, reduced_motion="reduce")
+    issued = []
+
+    def answer(route):
+        path = urlsplit(route.request.url).path
+        if route.request.method == "POST" and path == "/api/account/mcp/tokens":
+            issued.append(route.request.post_data_json)
+            body = {"ok": True, "id": "mcp_fixture", "name": "fixture", "device_id": "mesh_fixture",
+                    "token": "synthetic-only", "expires_at": "2030-01-01T00:00:00Z"}
+            route.fulfill(status=201, content_type="application/json", body=json.dumps(body))
+        else:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(API.get(path, {"ok": False})))
+
+    page.route("**/api/**", answer)
+    try:
+        page.goto(site, wait_until="domcontentloaded")
+        page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=12000)
+        if width == 390:
+            page.locator("#mobileMenu").click()
+        page.locator("#accountProfileButton").click()
+        page.locator("#settingsButton").click()
+        page.locator("#settingsAdvancedOpen").click()
+        page.locator('[data-advanced-menu="ai"]').click()
+        expiry = page.locator("#mcpGatewayExpiry")
+        expiry.wait_for(state="visible")
+        assert expiry.input_value() == "90"
+        assert expiry.locator("option").evaluate_all("items => items.map(item => item.value)") == ["30", "90", "365"]
+        page.locator("#mcpGatewayName").fill("fixture")
+        expiry.select_option("30")
+        page.locator("#mcpGatewayIssue").click()
+        page.wait_for_function("document.querySelector('#mcpGatewayIssued').hidden === false")
+        assert issued == [{"name": "fixture", "device_id": "mesh_fixture", "expires_in_days": 30}]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", (390, 1440))
 @pytest.mark.parametrize("theme", THEMES)
 def test_advanced_pc_disconnect_outline_without_click_or_write(browser, site, width, theme):
     from urllib.parse import urlsplit

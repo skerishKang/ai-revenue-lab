@@ -21,9 +21,14 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timezone
 import inspect
+import logging
 import re
 from typing import Any
 import zoneinfo
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 from .calendar_contracts import (
     AppointmentType,
@@ -64,6 +69,7 @@ def project_work_log(log: CalendarWorkLog) -> CalendarItemProjection:
         source_ref=f"work_log:{log.log_id}",
         created_at=log.created_at.isoformat(),
         updated_at=log.updated_at.isoformat(),
+        completed_at=log.completed_at.isoformat() if log.completed_at else None,
     )
 
 
@@ -92,6 +98,7 @@ def project_appointment(
         source_ref=f"appointment:{apt.appointment_id}",
         created_at=apt.created_at.isoformat(),
         updated_at=apt.updated_at.isoformat(),
+        completed_at=apt.completed_at.isoformat() if apt.completed_at else None,
     )
 
 
@@ -318,7 +325,9 @@ async def _safe_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
         if inspect.isawaitable(res):
             return await res
         return res
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_projection", stage="safe_call", exc=exc)
         return None
 
 

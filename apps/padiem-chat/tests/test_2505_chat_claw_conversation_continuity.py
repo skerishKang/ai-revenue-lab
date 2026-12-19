@@ -483,11 +483,12 @@ vm.runInContext(APP, sandbox, { filename: "app.js" });
     && clawPayloads[0].product === "claw";
   checks.CLAW_TURN_RENDERED = byId.messageList.children.length > 1;
 
-  // Returning to Chat keeps everything: same transcript, same id.
+  // "새 채팅" on the Claw screen moves to Chat AND starts a fresh
+  // conversation: the shared id and transcript are cleared.
   byId.newChatButton.click();
   checks.CHAT_STATE = shell.dataset.state === "chat";
-  checks.CHAT_TURN_STILL_THERE = byId.messageList.children.indexOf(chatTurn) >= 0;
-  checks.SAME_ID_IN_CHAT = state.getConversationId("chat") === CONV;
+  checks.CHAT_TURN_CLEARED = byId.messageList.children.indexOf(chatTurn) < 0;
+  checks.NEW_ID_IN_CHAT = state.getConversationId("chat") === null;
 
   const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
   if (failed.length) fail("failed checks: " + failed.join(", "));
@@ -531,10 +532,10 @@ def test_switching_screens_keeps_the_thread_and_continues_it() -> None:
     # The Claw submit is the same conversation, on the Claw lane.
     assert checks["CLAW_SUBMIT_CARRIED_ID"] is True
     assert checks["CLAW_TURN_RENDERED"] is True
-    # Coming back keeps the thread and the id.
+    # "새 채팅" on the Claw screen lands on Chat with a fresh conversation.
     assert checks["CHAT_STATE"] is True
-    assert checks["CHAT_TURN_STILL_THERE"] is True
-    assert checks["SAME_ID_IN_CHAT"] is True
+    assert checks["CHAT_TURN_CLEARED"] is True
+    assert checks["NEW_ID_IN_CHAT"] is True
 
 
 # ── server: one stored record, appended from both lanes ──────────────────────

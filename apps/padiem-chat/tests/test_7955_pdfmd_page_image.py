@@ -226,9 +226,18 @@ def _settings() -> Settings:
     )
 
 
+class _DefaultFreeMemberStore:
+    async def is_google_admin(self, user_id):
+        return False
+
+    async def runtime_access(self, user_id):
+        return {"status": "approved", "tier": "FREE"}
+
+
 async def _client(*, user_id=OWNER, signed_in=True):
     cfg = _settings()
     app = create_app(cfg, history_store=StubHistory(), d1_binding=FakeD1())
+    app.state.b66_member_admin_store = _DefaultFreeMemberStore()
     app.state.workspace_document_store = SimpleNamespace(r2_bucket=MemoryR2())
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url=BASE,
@@ -362,6 +371,7 @@ _BAND_HTML = """<!DOCTYPE html>
 <script src="./util-manifest.js"></script>
 <script src="./util-chat-mode.js"></script>
 <script src="./util-pdfmd-pages.js"></script>
+<script src="./util-pdfmd-recovery.js"></script>
 <script src="./util-pdfmd.js"></script>
 <script>
   const panel = document.createElement("div");
@@ -455,7 +465,9 @@ def _open_compare(page, url):
         body=_BAND_HTML))
     page.goto(url, wait_until="domcontentloaded")
     page.wait_for_selector(".pdfmd-history-fold summary", state="visible", timeout=8000)
-    page.locator(".pdfmd-history-fold summary").click()
+    # #8726(7eeea1aae): 지난 기록은 펼쳐진 채로 시작한다. 접힌 채 시작하도록
+    # 퇴행하면 이 단언이 실패해야 한다.
+    assert page.locator(".pdfmd-history-fold").evaluate("fold => fold.open") is True
     page.locator(".pdfmd-history-item").first.click()
     page.wait_for_selector(".pdfmd-item", state="visible", timeout=8000)
     page.locator(".pdfmd-item-actions button", has_text="비교").first.click()

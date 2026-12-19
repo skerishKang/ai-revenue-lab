@@ -73,7 +73,7 @@ UNKNOWN_RENOTIFY_INTERVAL_SECONDS = 21600  # tier-limit-keep: 3 six hours betwee
 #: on the operations host on its own, so nothing is imported from the Chat app.
 RESEND_EMAIL_URL = "https://api.resend.com/emails"
 EMAIL_USER_AGENT = "padiem-connector-watch/1.0"
-EMAIL_SUBJECT = "[B66] 커넥터 감시 알림"
+EMAIL_SUBJECT = "[컴2] 커넥터 감시 알림"
 
 OK, STALL, UNKNOWN = "ok", "stall", "unknown"
 _SEVERITY = {OK: 0, UNKNOWN: 1, STALL: 2}

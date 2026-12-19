@@ -543,3 +543,26 @@ def test_the_write_buttons_carry_the_marker_the_module_locks():
     for marker in ("providerResetBtn", "providerModelBtn", "modelResetBtn", "routeResetBtn"):
         line = next(line for line in models.splitlines() if f'id="{marker}"' in line)
         assert 'data-view-only-keep="1"' in line, marker
+
+
+def test_view_only_pc_versions_mask_device_label_and_the_super_admin_sees_it_as_is():
+    db = _seed_db()
+    app, _ = _app(db)
+
+    class Pairing:
+        async def list_active_device_ids(self):
+            return ["node//view-fixture"]
+
+        async def list_helper_update_preferences(self, *, user_id):
+            return [{"mesh_node_id": "node//view-fixture", "label": "민수 맥북"}]
+
+    from app.mesh_device_drive_store import D1MeshDeviceDriveStore
+
+    app.state.pc_device_pairing_store = Pairing()
+    app.state.mesh_device_drive_store = D1MeshDeviceDriveStore(SqliteD1(db))
+    view = _ask(app, "GET", "/api/admin/ops-pc-versions", VIEW)
+    assert view.status_code == 200
+    assert view.json()["devices"][0]["display_name"] == "민*"
+    super_response = _ask(app, "GET", "/api/admin/ops-pc-versions", SUPER)
+    assert super_response.status_code == 200
+    assert super_response.json()["devices"][0]["display_name"] == "민수 맥북"

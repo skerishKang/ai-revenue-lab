@@ -9,8 +9,8 @@ deployment, so these fixes ride the next Worker release.
 * a task card without a current stage must not render the
   ``.capability-current`` pill at all — both at render time and when the
   lifecycle transition clears a live label;
-* the error card's retry button borrows the compact answer-action geometry
-  (32px) on desktop; the mobile 44px touch-target rule stays authoritative;
+* the error card's retry button carries the 44px touch-target height on every
+  width (user polish 2026-12-11: the 32px compact size failed the touch rule);
 * the ``orchestration_not_applicable`` refusal, wherever it still surfaces,
   reads as one general retry sentence — the compact code note carries the
   diagnostic detail.
@@ -46,13 +46,13 @@ def test_a_stageless_task_card_hides_the_status_pill():
 
 
 def test_the_error_card_retry_button_is_a_compact_secondary_control():
-    """'다시 시도'는 카드 보조 버튼 크기(32px 토큰, 카드 폭 채우지 않음).
+    """'다시 시도'는 44px 터치 높이를 갖고 카드 폭은 채우지 않는다.
 
     The accepted base stylesheet (``static/styles.css``) is byte-pinned by the
     style contract, so the compact override lives in the polish layer file.
     """
     polish_block = POLISH_SOURCE.split(".app-shell .error-box .retry-button {")[1].split("}")[0]
-    assert "min-height: 32px" in polish_block
+    assert "min-height: 44px" in polish_block
     assert "width: fit-content" in polish_block
     assert "align-self: flex-start" in polish_block
     # The base stylesheet stays byte-pinned: it must not carry the override.

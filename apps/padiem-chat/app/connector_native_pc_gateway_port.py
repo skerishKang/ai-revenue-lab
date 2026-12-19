@@ -14,12 +14,16 @@ from __future__ import annotations
 import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
+import logging
 import re
 from typing import Any
 
 from .canonical_connector_gateway_handoff import GatewayBootstrapLease
 from .canonical_connector_credential_handoff import DeviceCredentialInstallAck
 from .connector_owner_identity_pc_completion import VerifiedCanonicalPcHandoff
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 REVIEW_ONLY_NATIVE_PC_GATEWAY_WIRED = False
 REVIEW_ONLY_NATIVE_PC_GATEWAY_PRODUCTION_ENABLED = False
@@ -150,7 +154,10 @@ class CanonicalNativePcTrustedGateway:
                 and response["authenticated"] is True
                 and response["credential_issued"] is False
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="connector_native_pc_gateway_port",
+                stage="authenticate_bootstrap_lease", exc=exc)
             return False
 
     async def confirm_completed_installation(self) -> None:

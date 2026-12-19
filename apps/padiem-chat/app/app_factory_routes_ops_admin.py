@@ -8,6 +8,7 @@ from .feedback_routes import (
     admin_feedback_status, feedback, feedback_read, feedback_reply,
 )
 from .news_routes import news, news_unread
+from .admin_metrics_routes import admin_metrics
 from .usage_log_routes import admin_usage_log
 from .site_feedback_routes import (
     admin_site_feedback, admin_site_feedback_reply,
@@ -128,6 +129,7 @@ def register_admin_routes(routes: list) -> None:
             for path, handler, method in MODEL_ADMIN_ROUTES
         ],
         Route(PROVIDER_REGISTER_ROUTE, model_admin_provider_register, methods=["POST"]),
+        Route("/api/admin/metrics", admin_metrics, methods=["GET"]),
         Route("/api/admin/session", platform_admin_session, methods=["GET"]),
         Route("/api/admin/roles", platform_admin_role_assign, methods=["POST"]),
         Route("/api/admin/roles/{user_id}", platform_admin_role_revoke, methods=["DELETE"]),

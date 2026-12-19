@@ -68,7 +68,8 @@ _TOP_LEVEL_ALLOWED = frozenset(
 _JUDGE_INSTRUCTION = (
     "Decide whether this conversation needs current public web evidence to answer "
     "accurately. Search only for facts that can have changed outside the model: news, "
-    "law or policy changes, prices, programme or application windows, and current state. "
+    "law or policy changes, prices, who currently holds an office, programme or application "
+    "windows, and current state. "
     "Do not search for general knowledge, writing, summarising, translation, arithmetic, "
     "or material the user already supplied. Use the conversation to resolve anaphora such "
     "as 'then' or 'this year' into a standalone public topic. If the conversation cannot "

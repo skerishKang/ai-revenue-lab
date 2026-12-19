@@ -465,3 +465,48 @@ async def test_quota_policy_fields_unchanged_on_denials():
     assert (minute.bucket_type, minute.limit) == ("minute", 1)
     assert (day.bucket_type, day.limit) == ("day", 1)
     assert (glob.bucket_type, glob.limit) == ("global_day", 1)
+
+
+@pytest.mark.asyncio
+async def test_d1_store_unlimited_records_beyond_every_limit_on_real_sqlite():
+    import sqlite3
+
+    from app.d1_sqlite import SqliteD1
+
+    conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE live_usage_buckets ("
+        "subject_type TEXT NOT NULL, subject_key TEXT NOT NULL, "
+        "bucket_type TEXT NOT NULL, bucket_start TEXT NOT NULL, "
+        "request_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, "
+        "PRIMARY KEY (subject_type, subject_key, bucket_type, bucket_start))"
+    )
+    store = D1UsageCounterStore(SqliteD1(conn))
+    tester = "usr_" + "a" * 32
+
+    async def exempt(uid):
+        return uid == tester
+
+    gate = UsageGate(
+        Settings.from_values(
+            runtime_mode="b14", b14_base_url="https://b14.example",
+            quota_salt=QUOTA_SALT, user_burst_limit=1, user_daily_limit=1,
+            global_daily_limit=2,
+        ),
+        store, clock=lambda: FIXED_NOW, exempt_check=exempt,
+    )
+    for _ in range(3):
+        assert (await gate.authorize(raw_ip=None, user_id=tester)).allowed is True
+
+    counts = dict(conn.execute(
+        "SELECT bucket_type, request_count FROM live_usage_buckets "
+        "WHERE subject_key IN (?, 'global')", (tester,)).fetchall())
+    assert counts == {"minute": 3, "day": 3, "global_day": 3}
+
+    # Exempt takes still recorded into the global bucket, so a regular
+    # user is now stopped by the (already exceeded) global limit.
+    regular = "usr_" + "c" * 32
+    denied = await gate.authorize(raw_ip=None, user_id=regular)
+    assert denied.allowed is False
+    assert denied.code == "service_limit_reached"

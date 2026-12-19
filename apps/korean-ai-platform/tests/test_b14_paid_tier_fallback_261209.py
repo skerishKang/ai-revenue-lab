@@ -210,6 +210,87 @@ def test_paid_primary_failure_advances_and_the_ledger_records_it(
     assert attempts == [WALK_PRIMARY, WALK_FIRST_FALLBACK]
 
 
+def test_paid_primary_advances_under_worker_scoped_secrets(
+    monkeypatch, tmp_path,
+):
+    """Worker-scope secrets: only route-loaded bindings count as present.
+
+    Outside a Worker request the credential check falls back to the process
+    environment, which masks a loading gap. Inside one, an unresolved
+    binding handle reads empty until ensure_route_secrets loads it — so a
+    paid roster whose bindings were never loaded must not silently shrink
+    to the primary alone.
+    """
+    from starlette.testclient import TestClient
+
+    from app.local_runtime import LocalEnv, create_local_app
+    from app.pilot import platform as plat
+    from app.pilot import platform_secrets as ps
+    from app.pilot.b14_runtime_config import runtime_config
+    from app.pilot.worker_env import (
+        bind_request_env, collect_request_bindings, reset_request_env,
+    )
+
+    monkeypatch.setattr(runtime_config, "provider_mode", "live")
+    # Only the selected model's credential status is stubbed; the roster
+    # secret-presence filter stays real, as it runs in production.
+    monkeypatch.setattr(
+        router_core, "_credential_status_for",
+        lambda cm: (True, "present", "platform_secret", cm.platform_provider_id),
+    )
+    bindings = sorted({
+        spec.credential_binding_name
+        for spec in (
+            ps.get_platform_provider(provider_of(m))
+            for m in (WALK_PRIMARY, *WALK_ROSTER)
+        )
+        if spec is not None and spec.credential_binding_name
+    })
+    assert bindings
+    secret_dir = tmp_path / "secrets"
+    secret_dir.mkdir()
+    for binding in bindings:
+        path = secret_dir / binding
+        path.write_text("synthetic-credential-not-a-secret", encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+        monkeypatch.delenv(binding, raising=False)
+    monkeypatch.setenv("B14_SECRET_DIR", str(secret_dir))
+
+    calls: list[str] = []
+
+    async def fake(*, model_id, upstream_model, provider, platform_provider_id,
+                   messages, temperature=0.2, max_tokens=300, transport=None):
+        calls.append(model_id)
+        if len(calls) == 1:
+            raise UpstreamEmptyAnswer("stop")
+        return _ok_payload(upstream_model)
+
+    monkeypatch.setattr(plat, "call_platform_chat_completions", fake)
+    handles = collect_request_bindings(LocalEnv(tuple(bindings), None), tuple(bindings))
+    token = bind_request_env(handles, host_files=True)
+    try:
+        with TestClient(create_local_app()) as client:
+            response = client.post(
+                CHAT_PATH,
+                json={
+                    "model": WALK_PRIMARY,
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "business14": {"product_tier": WALK_GRADE},
+                },
+            )
+    finally:
+        reset_request_env(token)
+
+    assert response.status_code == 200, response.text
+    assert calls == [WALK_PRIMARY, WALK_FIRST_FALLBACK]
+    business = response.json()["business14"]
+    assert business["fallback_used"] is True
+    assert business["attempt_count"] == 2
+
+
 def test_paid_manual_non_primary_stays_a_single_attempt(client, monkeypatch):
     """The same recoverable failure on a manual model advances nowhere."""
     from app.pilot import platform as plat

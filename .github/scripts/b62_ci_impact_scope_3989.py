@@ -8,7 +8,12 @@ modules, helpers those tests import, and plain docs -- run exactly the affected
 modules; a helper nothing imports or conftest.py falls back to the full suite.
 B14-only edits retain Chat pytest and Worker packaging but skip unchanged real
 Worker boots; source/runtime changes retain their full applicable gates.
-Unknown event/API/changes => full.
+Changes to package paths the Chat app imports (padiem-ai-core modules proved
+in its import closure, padiem-control-plane, padiem-auth-verify, the Engine
+client and the kagent adapter) select the full Chat suite and the focused
+Core tests covering the affected modules; docs/test-only edits there do not.
+Pull requests that touch no Chat path (complete, count-proven list) get the
+unrelated scope and run no Chat lane. Unknown event/API/changes => full.
 """
 from __future__ import annotations
 
@@ -22,7 +27,12 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ci_core_import_scope import core_focused_plan  # noqa: E402
+from ci_core_import_scope import (  # noqa: E402
+    core_affected_plan,
+    core_change_touches_product,
+    core_focused_plan,
+)
+from b62_chat_pr_paths import chat_pr_unrelated  # noqa: E402
 from b62_css_token_scope import (  # noqa: E402
     css_token_proof,
     is_css_token_evidence_change,
@@ -41,7 +51,23 @@ TESTS_ONLY = "tests_only"
 B14_ONLY = "b14_only"
 B14_TESTS_ONLY = "b14_tests_only"
 CORE_FOCUSED_ONLY = "core_focused_only"
+# The workflow runs on every ready PR so the Chat merge gate always reports.
+# A PR that touches no Chat path gets this scope and every Chat lane skips.
+UNRELATED = "unrelated"
 B14_ATTEMPT_ONLY = "b14_attempt_only"
+# B14 pilot fallback/retry/routing policy sources. A change here (or to the
+# direct B14 test modules) can alter the Chat-side B14 attempt contract, so it
+# selects the existing focused B14 attempt-policy lane.
+B14_ATTEMPT_POLICY_PATHS = frozenset({
+    "apps/korean-ai-platform/app/pilot/router_core.py",
+    "apps/korean-ai-platform/app/pilot/gateway.py",
+    "apps/korean-ai-platform/app/pilot/stream_gateway.py",
+    "apps/korean-ai-platform/app/pilot/prestream_retry.py",
+    "apps/korean-ai-platform/app/pilot/platform.py",
+    "apps/korean-ai-platform/app/pilot/errors.py",
+    "apps/korean-ai-platform/app/pilot/tier_fallback.py",
+})
+_B14_TEST_MODULE = re.compile(r"apps/korean-ai-platform/tests/test_[^/]+\.py")
 
 # #4459: source-invariant static UI and changed pytest modules. Run every
 # changed test in the UI-mixed job; no deploy/auth/Worker/CI script ever qualifies.
@@ -52,7 +78,9 @@ UI_MIXED_MAX_FILES = 25
 # real UI-contract scanner reached 401 valid modules with #7865's new test.
 # Raised 520 -> 640 when main reached the old cap exactly (#8742/#8749).
 # Raised 640 -> 800 when main reached 90% (577 modules, 11-28)
-UI_CONTRACT_MAX_MODULES = 800
+# Raised 800 -> 900 when main reached 720/800 (90%) and #9758's phone device-list
+# test (executes static/claw-local-handoff.js) brought it to 721 (12-18).
+UI_CONTRACT_MAX_MODULES = 900
 _UI_MIXED_STATIC = re.compile(
     r"apps/padiem-chat/static/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.(?:css|html|js)"
 )
@@ -185,6 +213,33 @@ def _has_static_change(files: object) -> bool:
     )
 
 
+# Package paths the Chat app actually imports or loads at runtime, beyond
+# its own tree: padiem-control-plane and the Engine client / kagent adapter
+# are path dependencies in apps/padiem-chat/pyproject.toml, and
+# padiem-auth-verify is imported (``auth_shadow_verify`` /
+# ``cpython_shared_login``) and loaded from the repo package by
+# ``session_revocation_guard``. A source change under one of these paths can
+# change what Chat runs, so the full Chat suite is load-bearing for it.
+# packages/padiem-ai-core is proved per module by import closure in main()
+# instead of a blanket prefix. Test files and docs under these paths carry
+# no runtime surface and keep the reduced lanes.
+_CHAT_USED_PACKAGE_PREFIXES = (
+    "packages/padiem-control-plane/",
+    "packages/padiem-auth-verify/",
+    "apps/padiem-ai-engine/clients/python/",
+    "apps/korean-ai-code-agent/",
+)
+
+
+def _is_chat_used_package_source(path: str) -> bool:
+    if not path.endswith(".py"):
+        return False
+    if not any(path.startswith(prefix) for prefix in _CHAT_USED_PACKAGE_PREFIXES):
+        return False
+    parts = path.split("/")
+    return "tests" not in parts and not parts[-1].startswith("test_")
+
+
 def chat_source_changed(files: object) -> bool:
     """True when a change touches the shipped Chat Python surface.
 
@@ -214,7 +269,7 @@ def chat_source_changed(files: object) -> bool:
             "packages/padiem-control-plane/internal_rpc_ingress.py",
         } or (
             path.startswith("apps/padiem-chat/app/") and path.endswith(".py")
-        ):
+        ) or _is_chat_used_package_source(path):
             return True
     return False
 
@@ -658,6 +713,11 @@ def impact_scope(files: object, repo_root: Path | None = None) -> str:
     }
     if "apps/padiem-chat/app/b14_client.py" in paths and set(paths) <= b14_attempt_paths:
         return B14_ATTEMPT_ONLY
+    if paths and all(
+        p in B14_ATTEMPT_POLICY_PATHS or _B14_TEST_MODULE.fullmatch(p)
+        for p in paths
+    ):
+        return B14_ATTEMPT_ONLY
     # #5341: a shared Core change that no product imports cannot change that
     # product's runtime. The static import-scope proof decides it; anything the
     # proof cannot establish stays on the full path.
@@ -737,6 +797,9 @@ def changed_files(event: dict, event_name: str, repository: str, token: str):
         head = (pr.get("head") or {}).get("sha")
     elif event_name == "push":
         base, head = event.get("before"), event.get("after")
+    elif event_name == "merge_group":
+        group = event.get("merge_group") or {}
+        base, head = group.get("base_sha"), group.get("head_sha")
     else:
         return None
     if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{40}", s) and set(s) != {"0"} for s in (base, head)):
@@ -834,6 +897,10 @@ def tests_only_runner(event, event_name, repository, scope, chat_source, attempt
     return "self-hosted" if head_repo == repository else "hosted"
 
 
+class _UnrelatedPullRequest(Exception):
+    """A complete PR file list that touches no Chat path."""
+
+
 def main() -> None:
     if "--print-ui-contract" in sys.argv[1:]:
         print(" ".join(ui_contract_tests(REPO_ROOT)))
@@ -867,6 +934,16 @@ def main() -> None:
     core_modules: tuple[str, ...] = ()
     try:
         event, event_name, files = _load_event_files()
+        if event_name == "pull_request":
+            pr = event.get("pull_request") if isinstance(event, dict) else None
+            count = pr.get("changed_files") if isinstance(pr, dict) else None
+            # Also require that no Chat-imported source changed and that no
+            # Chat test reads a changed file verbatim (#8212); an incomplete
+            # discovery (None) is never proof, so the normal lanes run.
+            if (chat_pr_unrelated(files, count)
+                    and not chat_source_changed(files)
+                    and source_read_tests(files, REPO_ROOT) == ()):
+                raise _UnrelatedPullRequest
         # An unprovable change set runs the full Chat suite (fail closed).
         chat_source = True if files is None else chat_source_changed(files)
         scope = impact_scope(files)
@@ -940,6 +1017,33 @@ def main() -> None:
             else:
                 core_tests = tuple(plan.get("tests") or ())
                 core_modules = tuple(plan.get("modules") or ())
+        if isinstance(files, list) and any(
+            isinstance(row, dict) and isinstance(row.get("filename"), str)
+            and row["filename"].startswith("packages/padiem-ai-core/padiem_ai_core/")
+            and row["filename"].endswith(".py")
+            for row in files
+        ):
+            # A Core source change that reaches the B62 runtime closure (or
+            # cannot be proved disjoint) is a Chat change: #9741 altered the
+            # exact system context Chat assembles, yet chat_source_changed
+            # stayed false and the full Chat suite was skipped. Run the full
+            # Chat suite for such changes, and select the Core tests that
+            # cover the affected modules either way; when no focused Core
+            # selection is provable, the full Chat suite is the backstop.
+            touches = core_change_touches_product(REPO_ROOT, files, "b62")
+            affected_plan = None
+            if scope != CORE_FOCUSED_ONLY:
+                affected_plan = core_affected_plan(REPO_ROOT, files, "b62")
+                if affected_plan is not None:
+                    core_tests = tuple(affected_plan.get("tests") or ())
+                    core_modules = tuple(affected_plan.get("modules") or ())
+            if touches is not False or (
+                scope != CORE_FOCUSED_ONLY and affected_plan is None
+            ):
+                chat_source = True
+    except _UnrelatedPullRequest:
+        scope = UNRELATED
+        chat_source = False
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
         scope = FULL
         chat_source = True

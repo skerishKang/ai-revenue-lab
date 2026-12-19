@@ -28,6 +28,7 @@ import weakref
 from typing import Any, Awaitable, Callable
 
 from . import worker_cache_generation as generation
+from .swallowed_failure_log import log_swallowed_failure
 
 _log = logging.getLogger(__name__)
 
@@ -73,7 +74,9 @@ def session_material_for(request: Any) -> str | None:
         token = cookies.get(SESSION_COOKIE) if hasattr(cookies, "get") else None
         if isinstance(token, str) and token:
             return token
-    except Exception:  # noqa: BLE001 - 재료가 없으면 캐시를 쓰지 않는 쪽이 안전하다
+    except Exception as exc:  # noqa: BLE001 - 재료가 없으면 캐시를 쓰지 않는 쪽이 안전하다
+        log_swallowed_failure(
+            _log, event="session_identity_cache", stage="session_material_for", exc=exc)
         return None
     return None
 
@@ -98,7 +101,7 @@ async def invalidate_for_target_change(db: Any, user_id: str) -> None:
     """저장소 변경 뒤: 로컬 전 인스턴스를 비우고 세대 번호를 올려 다른 워커에 알린다.
 
     세대 표가 없는 저장소에서는 번호 올리기가 조용히 실패하고 로컬 삭제만 남는다
-    (그 경우에도 짧은 수명 5초 안에 재해석된다).
+    (그 경우에도 기본 5초, 설정 상한 60초 안에 재해석된다).
     """
 
     invalidate_everywhere(user_id=user_id)
@@ -107,8 +110,10 @@ async def invalidate_for_target_change(db: Any, user_id: str) -> None:
     invalidate_pc_tool_limits(user_id)
     try:
         await generation.D1WorkerCacheGenerationStore(db).bump(_SCOPE)
-    except Exception:  # noqa: BLE001 - 신호 실패가 변경 자체를 되돌리지 않는다
-        pass
+    except Exception as exc:  # noqa: BLE001 - 신호 실패가 변경 자체를 되돌리지 않는다
+        log_swallowed_failure(
+            _log, event="session_identity_cache",
+            stage="invalidate_for_target_change_bump", exc=exc)
 
 
 class SessionIdentityCache:

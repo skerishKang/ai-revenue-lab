@@ -549,7 +549,63 @@ def choose_manual_lanes(
     return {job: job == lane for job in patterns_by_job}
 
 
+def _fetch_merge_group_paths(merge_group, environ, statuses=None):
+    """Changed paths for a merge-group tree via one compare listing.
+
+    Returns None on any doubt (bad SHAs, API error, truncation at the
+    compare file cap) so the caller falls back to running every QA job.
+    """
+    base = merge_group.get("base_sha")
+    head = merge_group.get("head_sha")
+    if not all(
+        isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
+        for value in (base, head)
+    ):
+        return None
+    api_url = environ.get("GITHUB_API_URL", "").rstrip("/")
+    repo = environ.get("GITHUB_REPOSITORY", "")
+    token = environ.get("GITHUB_TOKEN", "")
+    if not api_url.startswith("https://") or "/" not in repo or not token:
+        return None
+    url = f"{api_url}/repos/{repo}/compare/{base}...{head}"
+    request = Request(
+        url,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with urlopen(request, timeout=12) as response:
+            result = json.load(response)
+    except (HTTPError, URLError, OSError, ValueError, TimeoutError):
+        return None
+    if not isinstance(result, dict) or result.get("status") not in ("ahead", "identical"):
+        return None
+    items = result.get("files")
+    if not isinstance(items, list) or len(items) >= 300:
+        return None
+    names = set()
+    for entry in items:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            return None
+        filename = entry["filename"]
+        names.add(filename)
+        if statuses is not None:
+            statuses[filename] = entry.get("status", "")
+        if entry.get("status") == "renamed" and entry.get("previous_filename"):
+            previous = entry["previous_filename"]
+            names.add(previous)
+            if statuses is not None:
+                statuses[previous] = "renamed"
+    return names
+
+
 def fetch_changed_paths(event: dict, environ: dict[str, str], statuses: dict[str, str] | None = None) -> set[str] | None:
+    merge_group = event.get("merge_group") or {}
+    if merge_group:
+        return _fetch_merge_group_paths(merge_group, environ, statuses)
     pr = event.get("pull_request") or {}
     number = pr.get("number") or event.get("number")
     if not isinstance(number, int) or number < 1:
@@ -615,6 +671,8 @@ def main() -> int:
             event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
             expected_files = (event.get("pull_request") or {}).get("changed_files")
             changed = fetch_changed_paths(event, os.environ, statuses)
+            if os.environ.get("GITHUB_EVENT_NAME") == "merge_group" and changed is not None:
+                expected_files = len(changed)
         except (KeyError, ValueError, OSError, json.JSONDecodeError):
             changed = None
         chosen = choose_lanes(changed, patterns, statuses=statuses,

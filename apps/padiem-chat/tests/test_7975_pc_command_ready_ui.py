@@ -127,7 +127,7 @@ def test_a_narrow_card_keeps_the_pc_name_readable():
             name = row.locator(".pc-pairing-name")
             metrics = name.evaluate("""el => ({
               text: el.textContent, scrollWidth: el.scrollWidth,
-              clientWidth: el.clientWidth, badge: el.parentElement.dataset.commandReady
+              clientWidth: el.clientWidth, badge: el.closest("li.pc-pairing-link")?.dataset.commandReady
             })""")
             browser.close()
     finally:

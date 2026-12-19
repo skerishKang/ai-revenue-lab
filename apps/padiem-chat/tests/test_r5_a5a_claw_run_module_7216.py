@@ -364,6 +364,8 @@ assert.equal(mod.safeClawErrorMessage({ error: { code: "rate_limited" } }, { sta
   "claw-error-rate-limited");
 assert.equal(mod.safeClawErrorMessage({ error: { code: "auth_required" } }, { status: 401 }),
   "claw-error-auth-needed");
+assert.equal(mod.safeClawErrorMessage({ error: { code: "canonical_b54_session_unavailable" } }, { status: 403 }),
+  "claw-error-execute-forbidden");
 assert.equal(mod.safeClawErrorMessage(null, { status: 503 }), "claw-error-generic");
 
 // revealClawCard: 카드 종류·배지.

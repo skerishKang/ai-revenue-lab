@@ -172,6 +172,14 @@
  },
  {
   "type": "Route",
+  "path": "/api/ops/member-tier",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "member_tier_read"
+ },
+ {
+  "type": "Route",
   "path": "/api/ops/pc/self-heal",
   "methods": [
    "POST"
@@ -524,6 +532,15 @@
  },
  {
   "type": "Route",
+  "path": "/api/admin/metrics",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "admin_metrics"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/session",
   "methods": [
    "GET",
@@ -800,28 +817,28 @@
   ],
   "endpoint": "email_confirmation_rpc"
  },
-  {
-   "type": "Route",
-   "path": "/internal/email-confirmation/persona-key-status",
-   "methods": [
-    "DELETE",
-    "GET",
-    "HEAD",
-    "OPTIONS",
-    "PATCH",
-    "POST",
-    "PUT"
-   ],
-   "endpoint": "persona_key_status_rpc"
-  },
-  {
-   "type": "Route",
-   "path": "/internal/account-delete",
-   "methods": [
-    "POST"
-   ],
-   "endpoint": "chat_account_delete_rpc"
-  },
+ {
+  "type": "Route",
+  "path": "/internal/email-confirmation/persona-key-status",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "PATCH",
+   "POST",
+   "PUT"
+  ],
+  "endpoint": "persona_key_status_rpc"
+ },
+ {
+  "type": "Route",
+  "path": "/internal/account-delete",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "chat_account_delete_rpc"
+ },
  {
   "type": "Route",
   "path": "/api/auth/password/change",
@@ -909,6 +926,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meetings/{meeting_ref}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_meeting_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/meetings/{meeting_ref}/end",
   "methods": [
    "POST"
@@ -939,6 +972,14 @@
    "PATCH"
   ],
   "endpoint": "claw_meeting_action"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/meeting-actions/{action_ref}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_meeting_action_restore"
  },
  {
   "type": "Route",
@@ -1125,6 +1166,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/projects/{project_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "project_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "project_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/projects/{project_id}/files",
   "methods": [
    "GET",
@@ -1163,6 +1220,31 @@
  },
  {
   "type": "Route",
+  "path": "/api/projects/{project_id}/files/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "project_files_collection"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/files/{file_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "project_file_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/projects/{project_id}/files/{file_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "project_file_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/projects/{project_id}/files/{file_id}",
   "methods": [
    "DELETE",
@@ -1181,6 +1263,47 @@
    "POST"
   ],
   "endpoint": "convert_jobs_collection"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "convert_trash_list"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/{job_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "convert_trash_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/{job_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "convert_trash_permanent"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/items/{item_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "convert_trash_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/document-conversions/items/{item_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "convert_trash_permanent"
  },
  {
   "type": "Route",
@@ -1359,6 +1482,31 @@
  },
  {
   "type": "Route",
+  "path": "/api/outputs/{output_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "output_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/outputs/{output_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "output_permanent_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/trash",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "trash_collection"
+ },
+ {
+  "type": "Route",
   "path": "/api/conversations",
   "methods": [
    "GET",
@@ -1392,6 +1540,22 @@
    "PATCH"
   ],
   "endpoint": "api_conversation_update"
+ },
+ {
+  "type": "Route",
+  "path": "/api/conversations/{conversation_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "api_conversation_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/conversations/{conversation_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "api_conversation_permanent_delete"
  },
  {
   "type": "Route",
@@ -1513,6 +1677,22 @@
    "DELETE"
   ],
   "endpoint": "custom_credential_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/chat/custom/credential/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "custom_credential_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/chat/custom/credential/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "custom_credential_permanent_delete"
  },
  {
   "type": "Route",
@@ -1647,6 +1827,18 @@
  },
  {
   "type": "Route",
+  "path": "/api/mcp/{alias:path}",
+  "methods": [
+   "DELETE",
+   "GET",
+   "HEAD",
+   "OPTIONS",
+   "POST"
+  ],
+  "endpoint": "mcp_gateway_alias_endpoint"
+ },
+ {
+  "type": "Route",
   "path": "/.well-known/oauth-protected-resource",
   "methods": [
    "GET",
@@ -1658,6 +1850,16 @@
  {
   "type": "Route",
   "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "methods": [
+   "GET",
+   "HEAD",
+   "OPTIONS"
+  ],
+  "endpoint": "endpoint"
+ },
+ {
+  "type": "Route",
+  "path": "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
   "methods": [
    "GET",
    "HEAD",
@@ -1735,6 +1937,14 @@
    "POST"
   ],
   "endpoint": "endpoint"
+ },
+ {
+  "type": "Route",
+  "path": "/api/chat/continue",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "api_chat_continue"
  },
  {
   "type": "Route",
@@ -2349,14 +2559,6 @@
  },
  {
   "type": "Route",
-  "path": "/api/claw/manual-intake/preview",
-  "methods": [
-   "POST"
-  ],
-  "endpoint": "claw_manual_intake_preview"
- },
- {
-  "type": "Route",
   "path": "/api/util/quote/preview",
   "methods": [
    "POST"
@@ -2569,6 +2771,22 @@
  },
  {
   "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "claw_memory_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/memory/{memory_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "claw_memory_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/claw/skills/proposals",
   "methods": [
    "POST"
@@ -2619,6 +2837,22 @@
    "PATCH"
   ],
   "endpoint": "skill_detail"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "skill_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/claw/skills/{skill_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "skill_permanent_delete"
  },
  {
   "type": "Route",
@@ -2879,6 +3113,54 @@
  },
  {
   "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/completion",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_completion"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_appointment_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/appointments/{appointment_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_appointment_permanent_delete"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/restore",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "calendar_work_log_restore"
+ },
+ {
+  "type": "Route",
+  "path": "/api/calendar/work-logs/{log_id}/permanent",
+  "methods": [
+   "DELETE"
+  ],
+  "endpoint": "calendar_work_log_permanent_delete"
+ },
+ {
+  "type": "Route",
   "path": "/api/pc/pairings",
   "methods": [
    "POST"
@@ -2941,6 +3223,22 @@
    "POST"
   ],
   "endpoint": "pc_pairing_managed"
+ },
+ {
+  "type": "Route",
+  "path": "/api/pc/devices/{link_id}/direct-migration",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "pc_direct_migration"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/pc-devices/{link_id}/direct-handoff",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "pc_direct_handoff_start"
  },
  {
   "type": "Route",

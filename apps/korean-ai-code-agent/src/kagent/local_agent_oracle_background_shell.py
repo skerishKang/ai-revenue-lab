@@ -7,6 +7,7 @@ from contextlib import ExitStack, nullcontext
 from .local_agent_mesh_console_minute import console_exchange
 from .local_agent_mesh_silent_release import run_with_silent_retry, turn_released_cleanup
 from .local_agent_session_request import session_material
+from .swallowed_failure_log import log_and_return
 
 
 def _console(executor, node_ref):
@@ -30,6 +31,25 @@ class _Stacked:
 
     def __exit__(self, *exc):
         return self._open.pop().__exit__(*exc)
+
+
+def _stop_reader(probe):
+    """Ordinary lane stop reading: only a confirmed True stops (#105).
+
+    The executor's stop probe raises when the server gave no confirmed answer.
+    This lane keeps its former reading - an unreadable answer is not an owner's
+    stop - so the raise is False here; the browser send gate never uses this.
+    """
+
+    def stopped() -> bool:
+        if not callable(probe):
+            return False
+        try:
+            return probe() is True
+        except Exception as exc:
+            return log_and_return(exc, "local_agent_oracle_background_shell", "stop_reader", False)
+
+    return stopped
 
 
 def run_dispatch_command(executor, dispatch, *, renew_path, reconnect=False, **options):
@@ -75,7 +95,7 @@ def run_dispatch_command(executor, dispatch, *, renew_path, reconnect=False, **o
             _console(executor, dispatch.node_ref),
         ),
         on_started=release_console,
-        cancel_probe=options["cancel_probe"], phase_observer=options["phase_observer"],
+        cancel_probe=_stop_reader(options.get("cancel_probe")), phase_observer=options["phase_observer"],
         keep_dispatch_ids=tuple(dict.fromkeys((carrier_id, dispatch.dispatch_id, *executor.active_dispatch_ids()))),
         user_mode=user_mode,
         **({"system_lease": lease, "reconnect": reconnect} if lease is not None else {}),
@@ -98,12 +118,14 @@ def run_background_with_console(executor, dispatch, *, cancel_probe, reconnect=F
     shares_console = detached is False or not (dispatch.user_mode and not is_session)
     lock = executor._node_execution_lock(dispatch) if detached is not True and shares_console else None
     acquired = lock is None
+    caller_stop = _stop_reader(cancel_probe)
+    owner_stop = executor._owner_stop_reader(dispatch)
     try:
         while not acquired:
             acquired = lock.acquire(timeout=0.2)
-            if not acquired and (cancel_probe() or executor._cancel_probe(dispatch)()):
+            if not acquired and (caller_stop() or owner_stop()):
                 return {"termination": "cancelled", "exit_code": None, "body": b""}
-        if not reconnect and (cancel_probe() or executor._cancel_probe(dispatch)()):
+        if not reconnect and (caller_stop() or owner_stop()):
             return {"termination": "cancelled", "exit_code": None, "body": b""}
         executor._mark_active(dispatch)
         if dispatch.kind == "command":

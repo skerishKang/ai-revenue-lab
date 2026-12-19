@@ -35,6 +35,7 @@ from typing import Any
 
 from padiem_ai_core.pdf_markdown import convert_pdf_to_markdown
 
+from .document_convert_trash import DocumentConvertTrash, Target
 from .document_convert_store import (
     JOB_STATUS_DONE,
     JOB_STATUS_FAILED,
@@ -82,6 +83,7 @@ class Com2SqliteLedger:
     """
 
     def __init__(self, path: str | Path) -> None:
+        self.trash = DocumentConvertTrash(self)
         self._path = str(path)
         self._write_lock = asyncio.Lock()
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
@@ -188,19 +190,21 @@ class Com2SqliteLedger:
         )
 
     async def get_job(self, user_id: str, job_id: str) -> ConvertJobRecord | None:
+        visible = await self.trash.active(Target.JOB)
         row = await self._first(
             "SELECT id, mode, status, item_count, created_at, updated_at "
-            "FROM document_convert_jobs WHERE id = ? AND user_id = ?",
+            "FROM document_convert_jobs WHERE id = ? AND user_id = ?" + visible,
             job_id,
             user_id,
         )
         return _job_from_row(row) if row is not None else None
 
     async def list_jobs(self, user_id: str, *, limit: int) -> list[ConvertJobRecord]:
+        visible = await self.trash.active(Target.JOB)
         rows = await self._all(
             "SELECT id, mode, status, item_count, created_at, updated_at "
             "FROM document_convert_jobs WHERE user_id = ? "
-            "ORDER BY updated_at DESC LIMIT ?",
+            + visible + " ORDER BY updated_at DESC LIMIT ?",
             user_id,
             limit,
         )
@@ -215,9 +219,10 @@ class Com2SqliteLedger:
             return jobs
         wanted = [job.id for job in jobs]
         marks = ", ".join("?" for _ in wanted)
+        visible = await self.trash.active(Target.ITEM)
         rows = await self._all(
             "SELECT job_id, name, status, updated_at FROM document_convert_items "
-            f"WHERE user_id = ? AND job_id IN ({marks}) ORDER BY rowid",
+            f"WHERE user_id = ? AND job_id IN ({marks})" + visible + " ORDER BY rowid",
             user_id,
             *wanted,
         )
@@ -241,20 +246,22 @@ class Com2SqliteLedger:
         ]
 
     async def get_item(self, user_id: str, item_id: str) -> ConvertItemRecord | None:
+        visible = await self.trash.active(Target.ITEM)
         row = await self._first(
             "SELECT id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-            "FROM document_convert_items WHERE id = ? AND user_id = ?",
+            "FROM document_convert_items WHERE id = ? AND user_id = ?" + visible,
             item_id,
             user_id,
         )
         return _item_from_row(row) if row is not None else None
 
     async def list_items(self, user_id: str, job_id: str) -> list[ConvertItemRecord]:
+        visible = await self.trash.active(Target.ITEM)
         rows = await self._all(
             "SELECT id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-            "FROM document_convert_items WHERE job_id = ? AND user_id = ? ORDER BY rowid",
+            "FROM document_convert_items WHERE job_id = ? AND user_id = ?" + visible + " ORDER BY rowid",
             job_id,
             user_id,
         )
@@ -334,6 +341,8 @@ class Com2SqliteLedger:
         Returns ``None`` when the queue is empty.
         """
 
+        visible = await self.trash.active(Target.ITEM)
+
         def _claim_sync() -> dict[str, Any] | None:
             conn = self._connect()
             try:
@@ -341,8 +350,8 @@ class Com2SqliteLedger:
                 row = conn.execute(
                     "SELECT id, job_id, user_id, name, status, page_count, character_count, "
                     "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-                    "FROM document_convert_items WHERE status = ? "
-                    "ORDER BY created_at, rowid LIMIT 1",
+                    "FROM document_convert_items WHERE status = ?"
+                    + visible + " ORDER BY created_at, rowid LIMIT 1",
                     (JOB_STATUS_QUEUED,),
                 ).fetchone()
                 if row is None:
@@ -364,10 +373,11 @@ class Com2SqliteLedger:
 
     async def working_items(self) -> list[ConvertItemRecord]:
         """Items a previous worker left in ``working`` (crash recovery input)."""
+        visible = await self.trash.active(Target.ITEM)
         rows = await self._all(
             "SELECT id, job_id, user_id, name, status, page_count, character_count, "
             "original_key, markdown_key, report_json, error_code, created_at, updated_at "
-            "FROM document_convert_items WHERE status = ? ORDER BY updated_at",
+            "FROM document_convert_items WHERE status = ?" + visible + " ORDER BY updated_at",
             JOB_STATUS_WORKING,
         )
         return [QueuedClaim(_item_from_row(row), row["user_id"]) for row in rows]

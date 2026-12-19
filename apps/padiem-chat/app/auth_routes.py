@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 import html as html_module
 import json
+import logging
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -41,6 +42,7 @@ from .auth import (
     verified_oauth_return_target,
 )
 from .auth_abuse import UNAVAILABLE_WINDOW, AuthAbuseWindow
+from .feature_usage import record_active_user_for_request
 from .b66_signup_notifications import deliver_after_signup
 from .b54_canonical_session import (
     B54ServerAuthenticatedOwner,
@@ -74,6 +76,9 @@ from .password_reset import (
     PasswordResetToken,
 )
 from .session_revocation_guard import session_verdict
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def auth_ready(request: Request) -> bool:
@@ -246,7 +251,9 @@ async def _revoke_all_canonical_sessions(
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="revoke_all_canonical_sessions", exc=exc)
         return "session_revocation_failed"
     return None
 
@@ -282,7 +289,9 @@ async def end_sessions_for_credential_reset(
                     user_ids=(user_id,),
                 )
             await invalidate_auth_cache(request, user_id=user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes", stage="end_sessions_for_credential_reset", exc=exc)
             return "session_revocation_failed"
         from .pc_scope_cache import invalidate_owner_scope
         invalidate_owner_scope(user_id)
@@ -308,7 +317,9 @@ async def _account_method(store: HistoryStore | None, user_id: str) -> str:
         return "unknown"
     try:
         credential = await lookup(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="account_method", exc=exc)
         return "unknown"
     if credential is None:
         return "google"
@@ -375,8 +386,14 @@ async def auth_status(request: Request) -> JSONResponse:
         payload["persona_key_session"] = key_id is not None
         if key_id is not None:
             payload["persona_key_id"] = key_id      # #9377: 키 세션일 때만, 키 원본·해시 아님
-        payload["member_grade"] = await verified_member_grade(request, uid)
+        member_grade = await verified_member_grade(request, uid)
+        if isinstance(member_grade, JSONResponse):
+            return member_grade
+        payload["member_grade"] = member_grade
         payload["account_method"] = await _account_method(store, uid)
+        # #9679 3단계: 로그인 사용자의 첫 인증 확인을 그날 접속으로 센다.
+        # 지난 날 해시는 지우고, 기록 실패는 이 응답(로그인 상태 확인)을 막지 않는다.
+        await record_active_user_for_request(request, uid)
     # Keep the legacy unavailable payload stable. Once auth is actually ready,
     # expose a bounded presentation state so the browser does not infer expiry.
     if ready:
@@ -511,8 +528,10 @@ async def _write_identity_shadow_after_login(
                     product_id=bridged.auth_session.product_id,
                     session_id=bridged.auth_session.session_id,
                 )
-        except Exception:
-            pass
+        except Exception as revoke_exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes", stage="write_identity_shadow_after_login",
+                exc=revoke_exc)
         raise CanonicalSessionEstablishmentFailed(
             "canonical_session_establishment_failed",
         ) from exc
@@ -561,7 +580,9 @@ async def _write_shared_identity_shadow_after_login(
         )
         await shadow_store.save_projection(bridged)
         return bridged.auth_session.session_id
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="write_shared_identity_shadow_after_login", exc=exc)
         return None
 
 
@@ -592,7 +613,9 @@ async def establish_b54_canonical_session_after_login(
         return await producer.establish(
             B54ServerAuthenticatedOwner.from_password_credential(credential)
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="establish_b54_canonical_session_after_login", exc=exc)
         return None
 
 
@@ -628,11 +651,15 @@ async def establish_b54_canonical_session_after_google_login(
             product_user_id=profile_id,
             google_identity=google_identity,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="google_login_owner_build", exc=exc)
         return None
     try:
         return await producer.establish(owner)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="google_login_session_establish", exc=exc)
         return None
 
 
@@ -858,8 +885,9 @@ async def _decoy_failure_window(request: Request) -> None:
             identifier=_LOGIN_DECOY_IDENTIFIER,
             raw_ip=request.headers.get("cf-connecting-ip"),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="decoy_failure_window", exc=exc)
 
 
 async def _identifier_failure_window(
@@ -981,7 +1009,9 @@ async def password_register(request: Request) -> JSONResponse:
             "account_exists",
             "이미 사용 중인 이메일입니다.",
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_register_save", exc=exc)
         return _auth_error(
             503,
             "auth_storage_error",
@@ -1011,8 +1041,18 @@ async def password_register(request: Request) -> JSONResponse:
             "auth_storage_error",
             "회원가입 정보를 저장하지 못했습니다.",
         )
-    except Exception:
-        canonical_session_id = None
+    except Exception as exc:
+        # Same refusal as the branch above (internal audit H2): an unexpected
+        # failure while the canonical session is established must not mint a
+        # cookie without a canonical session id either. The account row stays.
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_register_canonical_session", exc=exc)
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "회원가입 정보를 저장하지 못했습니다.",
+        )
     # Preserve B62's recently merged canonical-session registration fix.
     try:
         registered_credential = await store.find_password_credential(login_identifier)
@@ -1022,13 +1062,76 @@ async def password_register(request: Request) -> JSONResponse:
             await establish_b54_canonical_session_after_login(
                 request, registered_credential,
             )
-    except Exception:
+    except Exception as exc:
         # B54 fails closed independently; do not roll back B62 signup.
-        pass
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_register_b54_session", exc=exc)
     await deliver_after_signup(request, profile.id)
     return _session_response(
         settings, profile, canonical_session_id=canonical_session_id
     )
+
+
+async def _revoke_credential_change_credentials(
+    request: Request, user_id: str, *, prefix: str
+) -> bool:
+    """Revoke shared sessions and external credentials before a password commits.
+
+    A failed revocation must leave the credential untouched so the member can
+    retry; only a confirmed revocation (or a deployment with nothing to revoke)
+    lets the password change proceed.
+    """
+    try:
+        from .shared_session_revoke import revoke_after_credential_change
+
+        shared_ok = await revoke_after_credential_change(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage=f"{prefix}_shared_session_revoke", exc=exc)
+        shared_ok = False
+    if not shared_ok:
+        return False
+    try:
+        from .external_token_revoke import revoke_after_credential_change
+
+        return await revoke_after_credential_change(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage=f"{prefix}_external_token_revoke", exc=exc)
+        return False
+
+
+async def _flush_pending_revocations_before_login(request: Request, user_id: str) -> bool:
+    """Retry pending credential-change revocations before issuing a login session.
+
+    A pending shared-session revocation means an old shared session may still be
+    accepted; issuing a fresh Chat session is not allowed until that retry succeeds.
+    The external credential retry follows the same gate so no old credential is
+    left beside a fresh login session.
+    """
+    try:
+        from .shared_session_revoke import flush_pending
+
+        shared_ok = await flush_pending(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_shared_session_revoke_flush", exc=exc)
+        shared_ok = False
+    if not shared_ok:
+        return False
+    try:
+        from .external_token_revoke import flush_pending as flush_external_tokens
+
+        return await flush_external_tokens(request, user_id) is True
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_external_token_revoke_flush", exc=exc)
+        return False
 
 
 async def password_login(request: Request) -> JSONResponse:
@@ -1062,7 +1165,9 @@ async def password_login(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         credential = await store.find_password_credential(identifier) if identifier else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_login_find_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "로그인 정보를 확인하지 못했습니다.")
 
     # Always execute the verifier, including for a missing identifier.
@@ -1102,8 +1207,15 @@ async def password_login(request: Request) -> JSONResponse:
                     lock_until_for=lambda: (now + timedelta(minutes=lock_minutes)).isoformat(),
                     lock_has_lapsed=_has_expired_lock(credential, now),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="auth_routes",
+                    stage="password_login_failure_record", exc=exc)
+                return _auth_error(
+                    503,
+                    "auth_storage_error",
+                    "로그인 정보를 갱신하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+                )
         else:
             await _decoy_failure_window(request)
         return _auth_error(
@@ -1119,18 +1231,13 @@ async def password_login(request: Request) -> JSONResponse:
 
     # #7078: a credential change whose shared-session revoke failed leaves a
     # durable marker; a successful email login is the next safe retry point.
-    try:
-        from .shared_session_revoke import flush_pending
-        await flush_pending(request, credential.user.id)
-    except Exception:
-        pass
-
-    # Same retry point for a failed external AI credential revocation.
-    try:
-        from .external_token_revoke import flush_pending as flush_external_tokens
-        await flush_external_tokens(request, credential.user.id)
-    except Exception:
-        pass
+    # Issue no login session while a pending revocation cannot be cleared.
+    if not await _flush_pending_revocations_before_login(request, credential.user.id):
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "이전 로그인 정보를 정리하지 못했습니다. 다시 시도해 주세요.",
+        )
 
     settings: Settings = request.app.state.settings
     authenticated_epoch = int(now.timestamp())
@@ -1155,8 +1262,18 @@ async def password_login(request: Request) -> JSONResponse:
             "auth_storage_error",
             "로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.",
         )
-    except Exception:
-        canonical_session_id = None
+    except Exception as exc:
+        # Same refusal as the branch above (internal audit H2): an unexpected
+        # failure while the canonical session is established must not mint a
+        # cookie without a canonical session id either.
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_canonical_session", exc=exc)
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.",
+        )
     # Establishing the session is the product outcome: it lands in the single
     # canonical Control Plane session store for the B54 product scope, where a
     # B54-scoped consumer resolves it. #2963 Step 3 is that consumer and remains a
@@ -1177,6 +1294,26 @@ async def password_login(request: Request) -> JSONResponse:
         canonical_session_id=canonical_session_id,
         extra={"handoff_return": handoff_return} if handoff_return else None,
     )
+
+
+async def _invalidate_canonical_session_cache(
+    request: Request, *, user_id: str, session_id: str,
+    confirm_generation: bool,
+) -> bool:
+    """Invalidate the canonical session cache, retrying one failed attempt."""
+    for _attempt in range(2):
+        try:
+            from .auth_validation_cache import invalidate_auth_cache
+
+            await invalidate_auth_cache(
+                request, user_id=user_id, session_id=session_id,
+                confirm_generation=confirm_generation)
+            return True
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes",
+                stage="revoke_canonical_session_cache_invalidate", exc=exc)
+    return False
 
 
 async def _revoke_canonical_session(
@@ -1203,15 +1340,12 @@ async def _revoke_canonical_session(
         # local cookie and succeeds — with or without a sid in the cookie.
         # #9565 검토: 로컬 캐시(등급·관리자 제한)는 권위 유무와 관계없이 여기서 비운다.
         if claims is not None:
-            try:
-                from .auth_validation_cache import invalidate_auth_cache
-
-                await invalidate_auth_cache(
-                    request, user_id=claims.user_id,
-                    session_id=canonical_session_id,
-                    confirm_generation=confirm_generation)
-            except Exception:  # noqa: BLE001 - 쿠키 정리 자체는 실패로 만들지 않는다
-                pass
+            if not await _invalidate_canonical_session_cache(
+                request, user_id=claims.user_id,
+                session_id=canonical_session_id,
+                confirm_generation=confirm_generation,
+            ):
+                return "session_revocation_failed"
         return None
     revoke = getattr(authority, "revoke_auth_session", None)
     if not callable(revoke):
@@ -1228,12 +1362,10 @@ async def _revoke_canonical_session(
             return "session_revocation_failed"
         # The canonical session is already gone, so the stored cookie can no
         # longer authenticate anything. The outcome is already true.
-    try:
-        from .auth_validation_cache import invalidate_auth_cache
-        await invalidate_auth_cache(request, user_id=claims.user_id,
-                                    session_id=canonical_session_id,
-                                    confirm_generation=confirm_generation)
-    except Exception:
+    if not await _invalidate_canonical_session_cache(
+        request, user_id=claims.user_id, session_id=canonical_session_id,
+        confirm_generation=confirm_generation,
+    ):
         return "session_revocation_failed"
     # #6460: the cached connector scope was derived from the session this call
     # just revoked, so it is dropped with it (logout and the password change
@@ -1246,8 +1378,10 @@ async def _revoke_canonical_session(
 
         record_denylist(canonical_session_id, None)
         record_denylist_from_access_cookie(request.cookies)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="revoke_canonical_session_record_denylist", exc=exc)
     return None
 
 
@@ -1354,36 +1488,30 @@ async def password_change(request: Request) -> JSONResponse:
             return _auth_error(
                 503,
                 failure,
-                "세션을 종료하지 못했습니다. 다시 시도해 주세요.",
+                "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
             )
         # #5441: end the sessions of this account on the other devices too. The
         # reviewed single-session revocation above stays in force; this is the
         # additional account-wide revocation, and it is best effort here so an
         # identity authority that predates the capability keeps the route working.
         await _revoke_all_canonical_sessions(request, user_id=user_id, strict=False)
+    # #7078/#10034: revoke shared sessions and external credentials before the
+    # credential commits. A failure leaves the password untouched so the member
+    # can retry.
+    if not await _revoke_credential_change_credentials(
+        request, user_id, prefix="password_change"
+    ):
+        return _auth_error(
+            503,
+            "session_revocation_failed",
+            "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        )
     try:
         await store.update_password_credential(user_id, encoded)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_change_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
-
-    # #7078: the shared login surface owns the sessions behind this credential.
-    # Best-effort by product decision: a failed revoke never fails the change;
-    # it is journaled and a durable marker retries on the next login/refresh.
-    try:
-        from .shared_session_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
-
-    # A changed credential also ends every external AI credential of this
-    # account: personal tokens and OAuth grants alike. Best-effort by product
-    # decision: a failed revocation never fails the change; it is journaled
-    # and a durable marker retries on the next login/refresh/change.
-    try:
-        from .external_token_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
@@ -1547,12 +1675,26 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
             "세션을 종료하지 못했습니다. 다시 시도해 주세요.",
         )
 
+    # #7555/#10034: revoke shared sessions and external credentials before the
+    # credential commits. A failure leaves the password and the link untouched.
+    user_id = peeked.user_id
+    if not await _revoke_credential_change_credentials(
+        request, user_id, prefix="password_reset_confirm"
+    ):
+        return _auth_error(
+            503,
+            "session_revocation_failed",
+            "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        )
+
     # #7555: store first, then consume. A failed store leaves the link open,
     # so the member retries with the same mail instead of being locked out.
-    user_id = peeked.user_id
     try:
         await store.update_password_credential(user_id, encoded)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_reset_confirm_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
     try:
         redeemed = await service.redeem(raw_token=raw_token)
@@ -1567,23 +1709,6 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
         return _auth_error(
             400, RESET_TOKEN_INVALID, "재설정 링크가 올바르지 않습니다."
         )
-
-    # #7078: same revocation point as the password change above.
-    try:
-        from .shared_session_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
-
-    # A changed credential also ends every external AI credential of this
-    # account: personal tokens and OAuth grants alike. Best-effort by product
-    # decision: a failed revocation never fails the change; it is journaled
-    # and a durable marker retries on the next login/refresh/change.
-    try:
-        from .external_token_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
 
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
@@ -1689,7 +1814,7 @@ async def logout(request: Request) -> JSONResponse:
         response = _auth_error(
             503,
             failure,
-            "로그아웃을 완료하지 못했습니다. 다시 시도해 주세요.",
+            "로그아웃을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.",
         )
         _clear_shared_family(response)
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax")

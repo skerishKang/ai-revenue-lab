@@ -24,10 +24,6 @@ def claw_run_source() -> str:
     return (_STATIC / "chat-claw-run-module.js").read_text(encoding="utf-8")
 
 
-def claw_form_source() -> str:
-    return (_STATIC / "chat-claw-form-module.js").read_text(encoding="utf-8")
-
-
 def claw_status_source() -> str:
     return (_STATIC / "chat-claw-status-module.js").read_text(encoding="utf-8")
 

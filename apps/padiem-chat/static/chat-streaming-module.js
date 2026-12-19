@@ -105,6 +105,10 @@
       used.textContent = deps.uiT("project-files-used", { count: data.project_files_used });
       article.querySelector(".assistant-content").appendChild(used);
     }
+    if (typeof data.save_notice === "string" && data.save_notice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: data.save_notice });
+      article.querySelector(".assistant-content").appendChild(note).setAttribute("role", "status");
+    }
     deps.renderWebGroundingNotice(article.querySelector(".assistant-content"), data.notice, data.metadata);
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(
@@ -518,9 +522,11 @@
             deps.conversationState.setConversationId?.(data.conversation_id, contextSnapshot.product);
             window.PadiemConversationOptions?.saveForNewConversation?.(data.conversation_id, contextSnapshot);
           }
-          const clawFailure = clawGeneralRequest
-            ? deps.clawGeneralFailure(data && data.error ? data.error.code : "")
-            : null;
+          // Retryability modifies only the closed Engine failure category.
+          const clawFailure = clawGeneralRequest && data && data.error
+              && data.error.code === "engine_execution_failed" && data.error.retryable === true
+            ? deps.clawGeneralFailure.retryableEngineFailure()
+            : clawGeneralRequest ? deps.clawGeneralFailure(data && data.error ? data.error.code : "") : null;
           const message = clawGeneralRequest
             ? clawFailure.message
             : deps.chatTransport.streamErrorMessage(data);
@@ -623,7 +629,9 @@
       if (contextSnapshot?.pcRunId && !terminalError) throw error;
       if (paragraph) {
         if (clawGeneralRequest) {
-          const clawFailure = deps.clawGeneralFailure(error && error.code);
+          const clawFailure = error && error.code === "engine_execution_failed" && error.retryable === true
+            ? deps.clawGeneralFailure.retryableEngineFailure()
+            : deps.clawGeneralFailure(error && error.code);
           deps.renderStreamError(article, clawFailure.message,
             outboundMessages, skill, contextSnapshot, true, deps.MESSAGE_LIFECYCLE.FAILED, clawFailure, "", true);
         } else {
@@ -670,7 +678,14 @@
     deps.activeRequestController.abort();
     if (!runId) deps.setNote(deps.uiT("answer-cancelled-note"), "error");
   }
-  async function requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, explicitRetry = false) {
+  async function requestAnswer(outboundMessages, skill, attachment, contextSnapshot, clawGeneralRequest, explicitRetry = false, continuationRequest = null) {
+    // #9591 2단계: 이어 받기는 새 턴이 아니라 이미 보이는 부분 답에 붙인다.
+    // 공개 표면(노출 5함수)은 그대로 두고 내부에서만 갈라진다.
+    if (continuationRequest) {
+      return requestContinuationAnswer(
+        continuationRequest.article, continuationRequest.paragraph, continuationRequest.conversationId,
+        continuationRequest.initialText || "");
+    }
     if (deps.inFlight) return false;
     deps.inFlight = true;
     deps.activeRequestCancelReason = null;
@@ -863,7 +878,9 @@
           if (recoveryError && recoveryError.name === "AbortError") return false;
         }
       }
-      const clawFailure = clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
+      const clawFailure = clawGeneralRequest && error && error.code === "engine_execution_failed" && error.retryable === true
+        ? deps.clawGeneralFailure.retryableEngineFailure()
+        : clawGeneralRequest ? deps.clawGeneralFailure(error && error.code) : null;
       deps.renderError(
         article,
         clawGeneralRequest && error?.clawFailureDetail === "engine_provider_rate_limited"
@@ -897,6 +914,78 @@
         deps.updateComposer();
         deps.input.focus();
       }
+    }
+  }
+  // #9591 2단계: 끊긴 마지막 턴을 이어 받아 이미 보이는 일부 답 뒤에 붙인다.
+  // 서버가 완성본을 저장하든 늘어난 일부 답을 남기든, 화면의 글은 스트림이
+  // 받은 그대로가 된다. 취소를 누르면 활성 컨트롤러가 함께 멈춘다.
+  async function requestContinuationAnswer(article, paragraph, conversationId, initialText = "") {
+    if (deps.inFlight) return { completed: false, error: new Error(deps.uiT("stream-continue-failed")) };
+    deps.inFlight = true;
+    const controller = new AbortController();
+    deps.activeRequestController = controller;
+    window.PadiemChatLifecycle?.set?.(article, deps.MESSAGE_LIFECYCLE.STREAMING);
+    let answerText = typeof initialText === "string" && initialText ? initialText : paragraph?.textContent || "";
+    let textNode = paragraph?.firstChild && paragraph.firstChild.nodeType === 3
+      ? paragraph.firstChild : null;
+    let completed = false;
+    let cancelled = false;
+    let failure = null;
+    try {
+      const response = await deps.chatTransport.requestContinuation(
+        { conversation_id: conversationId, tier: deps.selectedProductTier?.() },
+        controller.signal,
+      );
+      await deps.chatTransport.readSseEvents(response, async (frame) => {
+        if (frame.event === "delta") {
+          let data;
+          try { data = JSON.parse(frame.data); } catch (_) { throw new Error(deps.uiT("stream-format-invalid")); }
+          if (data && typeof data.delta === "string" && data.delta) {
+            answerText += data.delta;
+            if (paragraph?.classList?.contains?.("rich-response") && window.PadiemRichResponse?.render) {
+              window.PadiemRichResponse.render(paragraph, answerText);
+            } else if (textNode) {
+              textNode.appendData(data.delta);
+            } else if (paragraph) {
+              paragraph.textContent += data.delta;
+            }
+          }
+          return false;
+        }
+        if (frame.event === "error") {
+          let data = null;
+          try { data = JSON.parse(frame.data); } catch (_) { data = null; }
+          failure = deps.chatTransport.errorFor(data, deps.uiT("stream-continue-failed"));
+          return true;
+        }
+        if (frame.event === "done") {
+          let data = null;
+          try { data = JSON.parse(frame.data); } catch (_) { data = null; }
+          if (data && data.done === true) completed = true;
+          else failure = new Error(deps.uiT("stream-complete-invalid"));
+        }
+        return false;
+      });
+      if (failure) throw failure;
+      if (!completed) throw new Error(deps.uiT("stream-incomplete"));
+      return { completed: true };
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        cancelled = true;
+        return { completed: false, cancelled: true, error };
+      }
+      const failureError = error instanceof Error ? error : new Error(deps.uiT("stream-continue-failed"));
+      return { completed: false, error: failureError };
+    } finally {
+      if (deps.activeRequestController === controller) {
+        deps.activeRequestController = null;
+        deps.inFlight = false;
+        deps.updateComposer?.();
+      }
+      window.PadiemChatLifecycle?.set?.(
+        article,
+        cancelled ? deps.MESSAGE_LIFECYCLE.CANCELLED : deps.MESSAGE_LIFECYCLE.COMPLETED,
+      );
     }
   }
       return {

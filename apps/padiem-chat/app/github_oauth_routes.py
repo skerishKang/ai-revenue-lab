@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 from urllib.parse import urlencode
@@ -12,6 +13,9 @@ from .auth import SESSION_COOKIE
 from .auth_routes import auth_ready, current_user_id
 from .github_oauth_provider import GITHUB_CLIENT_ID
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATE_COOKIE = "padiem_claw_github_oauth_state"
 CALLBACK_PATH = "/api/connectors/github/callback"
@@ -31,7 +35,9 @@ async def _owner(request: Request) -> str | None:
         return None
     try:
         return uid if await store.get_user(uid) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="owner", exc=exc)
         return None
 
 def _callback(request: Request) -> str | None:
@@ -134,7 +140,9 @@ async def _credentials(request: Request):
         if actual_id != status["installation_id"]:
             return uid, None, None, "github_installation_changed"
         return uid, tokens["access_token"], status, None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="credentials", exc=exc)
         return uid, None, None, "github_authority_unavailable"
 
 async def github_installation_settings(request: Request) -> Response:
@@ -238,8 +246,9 @@ async def github_resume(request: Request):
     except Exception:
         try:
             await store.set_enabled(uid, False)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="github_oauth_routes", stage="github_resume", exc=exc)
         return _error("github_resume_failed")
     return JSONResponse({"ok": True, "state": "on", "linked": True}, headers=HEADERS)
 

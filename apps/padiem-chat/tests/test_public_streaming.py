@@ -339,7 +339,7 @@ def test_done_before_visible_content_is_an_instream_error_frame_not_a_fake_done(
     assert "event: done" not in response.text
 
 
-def test_post_start_error_emits_one_bounded_error_no_done_and_writes_failed_history():
+def test_post_start_error_emits_one_bounded_error_no_done_and_writes_partial_history():
     settings = _google_settings()
     store = MemoryHistoryStore()
     client = ScriptedClient(
@@ -358,7 +358,7 @@ def test_post_start_error_emits_one_bounded_error_no_done_and_writes_failed_hist
     assert "event: done" not in response.text
     # #9632 후속: 실패 턴도 저장한다(답변 자리에는 실패 문구).
     assert len(store.append_calls) == 1
-    assert store.append_calls[0]["assistant_text"] == "답변을 불러오지 못했습니다. 다시 시도해 주세요."
+    assert store.append_calls[0]["assistant_text"] == "부분 답변"
 
 
 def test_stream_end_without_done_emits_malformed_error_and_no_fake_done():
@@ -1008,12 +1008,16 @@ def test_public_route_returns_after_first_visible_token_and_consumer_close_close
         # TTFB: the meta frame flushes first; the answer-started progress and
         # the delta follow on the next reads, and the consumer close still
         # closes the upstream transport. (#stage-card: server-issued stage.)
-        meta_chunk = await asyncio.wait_for(anext(iterator), timeout=0.2)
+        # Read the body and close it in one Context: wait_for on Python 3.11 runs each
+        # ``anext`` in a new task, so a ContextVar token set there cannot be reset here.
+        async with asyncio.timeout(0.2):
+            meta_chunk = await anext(iterator)
         assert b"event: meta" in meta_chunk
         # Chunks may coalesce on the wire; accumulate until the first delta.
         wire = b""
         while b"event: delta" not in wire:
-            wire += await asyncio.wait_for(anext(iterator), timeout=0.2)
+            async with asyncio.timeout(0.2):
+                wire += await anext(iterator)
         assert b"event: progress" in wire
         assert b"answer_started" in wire
         assert wire.index(b"event: progress") < wire.index(b"event: delta")

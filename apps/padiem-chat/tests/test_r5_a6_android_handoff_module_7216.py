@@ -61,7 +61,7 @@ MOVED_MARKERS = (
 def test_index_loads_android_handoff_module_before_app() -> None:
     assert INDEX.count("./chat-android-handoff-module.js") == 1
     assert INDEX.index("./chat-android-handoff-module.js") < INDEX.index("./app.js")
-    assert INDEX.index("./chat-claw-form-module.js") < INDEX.index(
+    assert INDEX.index("./chat-claw-run-module.js") < INDEX.index(
         "./chat-android-handoff-module.js"
     )
 

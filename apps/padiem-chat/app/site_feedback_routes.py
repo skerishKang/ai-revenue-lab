@@ -1,6 +1,8 @@
 """Public site feedback: anonymous submit, CORS for the configured site, admin-only list."""
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import hmac
 import json
@@ -20,10 +22,15 @@ from .site_feedback_store import (ACCOUNT_NAME_CHARS, BODY_CHARS, EXTERNAL_CATEG
 from .lovetree_ops_outbox import (CHAT_STATUS_TO_EXTERNAL, outbox_state,
                                   reply_config, schedule_dispatch)
 from .view_only_privacy import view_only_masked
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SITE_ORIGINS = {
     'miraen-home': ('https://councillor-prototype-v2.pages.dev',),
     'bookai': ('https://bookai.padiem.net',),
+    # #9554: 의원 도구는 이 앱이 서빙하므로 같은 origin에서 접수한다.
+    'council': ('https://chat.padiem.net',),
 }
 _SCREEN_PATHS = frozenset({
     '/', '/index.html', '/about.html', '/about', '/activity.html', '/activity',
@@ -114,7 +121,10 @@ def _site_daily_limit(request):
     value = getattr(request.app.state.settings, 'site_feedback_daily_limit', _SITE_DAILY_LIMIT)
     try:
         return max(1, int(value))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="_site_daily_limit", exc=exc)
         return _SITE_DAILY_LIMIT
 
 
@@ -126,7 +136,10 @@ async def _body(request):
         value = json.loads(raw.decode('utf-8'))
     except RequestBodyTooLarge:
         return None, _error('feedback_too_large', 413)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="_body", exc=exc)
         return None, _error('feedback_invalid_request', 400)
     if not isinstance(value, dict):
         return None, _error('feedback_invalid_request', 400)
@@ -397,6 +410,21 @@ async def _site_access(request):
     return 'site', allowed, None
 
 
+def _page_window(query, cursor):
+    """받은함 페이지네이션 입력 검사: limit·offset는 한 쌍으로만, 커서와 함께 쓰지 않는다."""
+    raw_limit, raw_offset = query.get('limit'), query.get('offset')
+    if (raw_limit is None) != (raw_offset is None) or (cursor and raw_limit is not None):
+        return None
+    if raw_limit is None:
+        return (None, 0)
+    if not (raw_limit.isdigit() and raw_offset.isdigit()):
+        return None
+    limit, offset = int(raw_limit), int(raw_offset)
+    if not (1 <= limit <= 100 and 0 <= offset <= 100000):  # tier-limit-keep: 4 받은함 페이지 구간 물리 보호 상한
+        return None
+    return (limit, offset)
+
+
 async def admin_site_feedback(request):
     role, sites, denied = await _site_access(request)
     if denied is not None:
@@ -407,17 +435,22 @@ async def admin_site_feedback(request):
     site, status = ((request.query_params.get('site', 'all') or 'all'),
                     request.query_params.get('status', 'all'))
     cursor = request.query_params.get('cursor')
-    if (set(request.query_params) - {'site', 'status', 'cursor'}
+    window = _page_window(request.query_params, cursor)
+    if (set(request.query_params) - {'site', 'status', 'cursor', 'limit', 'offset'}
             or site not in SITE_KEYS | {'all'} or status not in STATUSES | {'all'}
+            or window is None
             or (cursor and not SITE_FEEDBACK_ID.fullmatch(cursor))):
         return _error('feedback_invalid_request', 400)
     if role == 'site' and site != 'all' and site not in sites:
         # Another site is never revealed, including through the site filter.
         return _error('feedback_not_found', 404)
+    page_limit, offset = window
+    scoped_site = None if site == 'all' else site
+    scoped_sites = sites if role == 'site' and site == 'all' else None
     rows, next_cursor = await store.list_entries(
-        site=None if site == 'all' else site,
-        sites=sites if role == 'site' and site == 'all' else None,
-        status=status, cursor=cursor)
+        site=scoped_site, sites=scoped_sites,
+        status=status, cursor=cursor, page_limit=page_limit, offset=offset)
+    total = await store.count_entries(site=scoped_site, sites=scoped_sites, status=status)
     items = []
     outbox_store = _outbox(request)
     configured = all(reply_config(request.app.state))
@@ -436,7 +469,7 @@ async def admin_site_feedback(request):
     # #9555: 보기 전용 세션의 받은함은 보낸 사람 이름(외부 계정 이름·표시)을
     # 가려 내보낸다. 의견 본문은 디자인에 필요하므로 그대로 둔다.
     return _response(view_only_masked(request, {'ok': True, 'feedback': items,
-                      'next_cursor': next_cursor,
+                      'total': total, 'next_cursor': next_cursor,
                       'sites': sorted(sites) if role == 'site' else sorted(SITE_KEYS)}))
 
 

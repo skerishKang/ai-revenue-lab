@@ -103,7 +103,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 class FirstScreenRequestBudget(unittest.TestCase):
-    def run_page(self, run_checks, route_overrides=None):
+    def run_page(self, run_checks, route_overrides=None, after_load=None):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         httpd.counts = {}
         httpd.route_overrides = dict(route_overrides or {})
@@ -114,6 +114,8 @@ class FirstScreenRequestBudget(unittest.TestCase):
                 browser = pw.chromium.launch(headless=True)
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="load", timeout=45000)
+                if after_load:
+                    after_load(page)
                 # observe the same window the issue uses: page load + 10s.
                 # The boot read, the auth-state re-read, the capabilitychange
                 # burst and the initial pageshow all fire naturally inside it
@@ -139,6 +141,19 @@ class FirstScreenRequestBudget(unittest.TestCase):
             self.assertEqual(counts.get("/api/auth/status", 0), 1,
                              f"auth/status reads: {counts}")
         self.run_page(checks)
+
+    def test_product_auth_late_focus_shares_account_reads(self):
+        def checks(counts, page):
+            self.assertEqual(counts.get("/api/account/model-selection", 0), 1,
+                             f"model-selection reads after focus: {counts}")
+            self.assertEqual(counts.get("/api/chat/custom/credential", 0), 1,
+                             f"custom credential reads after focus: {counts}")
+            self.assertEqual(counts.get("/api/auth/status", 0), 1,
+                             f"auth/status reads after focus: {counts}")
+        self.run_page(
+            checks,
+            after_load=lambda page: page.evaluate("window.dispatchEvent(new Event('focus'))"),
+        )
 
     def test_deployment_health_reads_once_per_screen_load(self):
         def checks(counts, page):

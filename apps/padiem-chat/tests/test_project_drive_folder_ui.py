@@ -11,7 +11,7 @@ assertions pin the same contract a browser QA pass would exercise.
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.file_preview_source import claw_form_module_js, claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, project_module_js, projects_css, run_history_module_js
+from _support.file_preview_source import claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, project_module_js, projects_css, run_history_module_js
 
 import pathlib
 

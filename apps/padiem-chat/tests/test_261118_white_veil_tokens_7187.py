@@ -24,7 +24,10 @@ help.css — help-tutorials 7페이지)는 원시 리터럴로 남는다 → 다
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.token_veil_source import admin_models_css, index_html, read, read_static, tokens_css
+from _support.token_veil_source import (
+    admin_models_css, glass_portrait_css, index_html, read, read_static, tokens_css,
+    util_app_css, util_menu_css,
+)
 
 import re
 from collections import Counter
@@ -183,7 +186,7 @@ CHANGED = {
     ],
     "padiem-rich.css": [
         ("background", "rgba(255, 255, 255, .05)", "var(--surface-veil-faint)"),
-        ("background", "rgba(255, 255, 255, .05)", "var(--surface-veil-faint)"),
+        # #9672: 표 머리 배경은 화면 밝기를 따르는 var(--bg)로 옮겼다.
         ("background", "rgba(255, 255, 255, .06) !important", "var(--surface-veil-soft) !important"),
         ("border-color", "rgba(255, 255, 255, .22)", "var(--line-veil-faint)"),
         ("background", "rgba(255, 255, 255, .035)", "var(--surface-veil-ghost)"),
@@ -388,8 +391,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     first-use 1선언은 #7811 C3(bright-readability)에서 --composer-home-edge를 읽게 되며 빠졌다.
     workspace primary hover 테두리 1선언은 7811 C5에서 칠하지 못하던 줄로 지워지며 빠졌다.
     설정 시트의 .34 mist 테두리 1선언은 7811 C6에서 칠하지 못하던 줄로 지워지며 빠졌다.
+    #9672에서 표 머리 베일 1선언이 --bg로 옮기며 빠졌다.
     C3에서 결과 카드와 문서·응답을 분리해 두 그룹이 같은 inset 값을 읽는다.)"""
-    assert sum(len(items) for items in CHANGED.values()) == 85
+    assert sum(len(items) for items in CHANGED.values()) == 84
     ghost = sum(
         1
         for items in CHANGED.values()
@@ -420,9 +424,9 @@ def test_this_round_replaced_exactly_44_declarations() -> None:
     assert mist == 7  # Tooltip mist border is pinned by test_7811_shared_tooltip_palette; one dead settings border removed in C6.
 
 
-UTIL_MENU_CSS = (STATIC / "util-menu.css").read_bytes().decode("utf-8", errors="replace")
-UTIL_APP_CSS = (STATIC / "util-app.css").read_bytes().decode("utf-8", errors="replace")
-GLASS_PORTRAIT_CSS = (STATIC / "padiem-glass-portrait.css").read_bytes().decode("utf-8", errors="replace")
+UTIL_MENU_CSS = util_menu_css()
+UTIL_APP_CSS = util_app_css()
+GLASS_PORTRAIT_CSS = glass_portrait_css()
 CARD_BG_PREFIX = "var(--card-bg"
 GLASS_CARD_PREFIX = "var(--glass-card-surface"
 BG_PROP = "background"

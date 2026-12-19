@@ -17,8 +17,13 @@ is ever written to a log line.
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import UTC, datetime
 from typing import Any
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _user_hash(user_id: str) -> str:
@@ -106,7 +111,9 @@ async def flush_pending(request: Any, user_id: str) -> bool:
         row = await db.prepare(
             "SELECT user_id FROM external_token_revoke_pending WHERE user_id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="external_token_revoke", stage="flush_pending", exc=exc)
         return False
     if row is None:
         return True
@@ -119,8 +126,9 @@ async def flush_pending(request: Any, user_id: str) -> bool:
         await db.prepare(
             "UPDATE external_token_revoke_pending SET attempts=attempts+1 WHERE user_id=?"
         ).bind(user_id).run()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="external_token_revoke", stage="flush_pending", exc=exc)
     return False
 
 

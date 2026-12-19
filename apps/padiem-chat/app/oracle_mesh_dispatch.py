@@ -22,6 +22,11 @@ from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
 from .mcp_pc_session_receipt import SessionInputReceipt
 from .pc_dispatch_ttl import dispatch_ttl_seconds, turn_bound_argument
+from .pc_command_scope_recovery import (
+    CommandScopeRecoveryError, command_owner_scope, final_link_denial,
+    missing_target_denial, owner_scope_failure, recovery_error,
+    validate_established_scope, verified_command_run,
+)
 from .request_telemetry import emit_stage_event
 from .oracle_mesh_contract import (
     EXECUTION_MODE_MESH, _COMMAND_FILE_SENTINEL, _COMMAND_PATH_RELATIVE,
@@ -127,19 +132,13 @@ async def dispatch_oracle_mesh_read_intent(
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
         return _error(503, "oracle_mesh_unconfigured")
     try:
-        scope = await mode_connector_read(
-            identity, "owner_scope", session_id=session.session_id,
+        account_ref, connector_workspace_ref, _ = await command_owner_scope(
+            request, identity=identity, session=session, owner_id=uid,
+            workspace_id=workspace_id, device_id=wire["device_id"],
+            stage="mesh.owner_scope",
         )
-    except Exception:
-        return _error(503, "oracle_mesh_device_directory_unavailable")
-    if (
-        not isinstance(scope, dict)
-        or not isinstance(scope.get("account_ref"), str) or not scope["account_ref"]
-        or not isinstance(scope.get("workspace_ref"), str) or not scope["workspace_ref"]
-    ):
-        return _error(503, "oracle_mesh_device_directory_unavailable")
-    account_ref = scope["account_ref"]
-    connector_workspace_ref = scope["workspace_ref"]
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
     if consent is not None and (
         consent.get("account_ref") != account_ref
         or consent.get("workspace_ref") != connector_workspace_ref
@@ -245,6 +244,13 @@ async def dispatch_oracle_mesh_read_intent(
         request_fingerprint = hashlib.sha256(
             f"{account_ref}|{wire['device_id']}|{wire['root_ref']}|{wire['path_relative']}".encode("utf-8")
         ).hexdigest()
+
+    link_denial = await final_link_denial(
+        request, owner_id=uid, target=target, required=True,
+        source=mesh_source, account_ref=account_ref, require_command_exec=False,
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
 
     now = datetime.now(timezone.utc)
     try:
@@ -380,42 +386,124 @@ async def _command_intent_target(
     )
 
 
+# Process-local capability: HTTP wire values cannot select the update-control lane.
+_UPDATE_CONTROL_CAPABILITY = object()
+
+
+class _CommandScopeRecoveryError(Exception):
+    pass
+
+
 async def _command_owner_scope(
     request: Request, *, identity: Any, session: Any,
     owner_id: str, workspace_id: str, device_id: str | None,
     trusted_owner: bool, user_mode: bool, files_target: dict[str, Any] | None,
-) -> tuple[str | None, str | None]:
-    """Resolve canonical scope, or verify the exact pairing on owner USER work."""
-    async def paired():
-        return await _paired_scope_without_subject(
-            request, owner_id=owner_id, workspace_id=workspace_id,
-            device_id=device_id, allowed=(
-                trusted_owner and (
-                    user_mode or (isinstance(files_target, dict)
-                                  and files_target.get("node_ref") == device_id)
-                )
-            ),
-        )
-
+) -> tuple[str, str, bool]:
+    """Resolve canonical scope, repairing only an established missing scope."""
+    from .connector_account_subject import remember_connector_session
+    remember_connector_session(session)
+    recovered_path = False
     try:
-        scope = await mode_connector_read(
-            identity, "owner_scope", session_id=session.session_id,
-        )
+        scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
     except Exception as exc:
         emit_stage_event(
             stage="mesh.command_owner_scope", outcome="error", duration_ms=0,
             code=getattr(exc, "code", None),
         )
-        scope = await paired()
+        if not isinstance(exc, IdentityBridgeError) or exc.code != "canonical_scope_not_established":
+            reason = await owner_scope_failure(
+                request, owner_id=owner_id, workspace_id=workspace_id, code=getattr(exc, "code", None),
+            )
+            raise _CommandScopeRecoveryError(reason) from exc
+        from .pc_command_scope_recovery import recover_command_scope
+        recovered, failure = await recover_command_scope(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            device_id=device_id if device_id is not None else (
+                files_target.get("node_ref") if isinstance(files_target, dict) else None
+            ),
+        )
+        if failure is not None or recovered is None:
+            raise _CommandScopeRecoveryError(failure or "unavailable")
+        scope = {"account_ref": recovered.account_ref, "workspace_ref": recovered.workspace_ref}
+        recovered_path = True
     account = scope.get("account_ref") if isinstance(scope, dict) else None
     workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    if (not isinstance(account, str) or not account
-            or not isinstance(workspace, str) or not workspace):
-        scope = await paired()
-        account = scope.get("account_ref") if isinstance(scope, dict) else None
-        workspace = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    return (account if isinstance(account, str) and account else None,
-            workspace if isinstance(workspace, str) and workspace else None)
+    if not isinstance(account, str) or not account or not isinstance(workspace, str) or not workspace:
+        raise _CommandScopeRecoveryError("unavailable")
+    if not recovered_path:
+        failure = await validate_established_scope(
+            request, owner_id=owner_id, workspace_id=workspace_id,
+            account_ref=account, connector_workspace=workspace,
+        )
+        if failure is not None:
+            raise _CommandScopeRecoveryError(failure)
+    return account, workspace, recovered_path
+
+async def _command_dispatch_correlation(
+    history_store: Any, uid: str, wire: dict[str, Any], *, tool_call_ref: str | None,
+    keyed_ref: str | None, retry_fingerprint: str | None,
+    file_retry_fingerprint: str | None, session_input_receipt: SessionInputReceipt | None,
+    account_ref: str, target: dict[str, Any], command: str,
+) -> tuple[str, str, str, str, Any, str]:
+    """Reuse an admitted correlation or construct one scoped to this command."""
+    bound: Any = None
+    if retry_fingerprint is None:
+        try:
+            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
+        except Exception:
+            pass
+    broker_admitted = (
+        tool_call_ref is None
+        and isinstance(bound, dict)
+        and all(isinstance(bound.get(name), str) and bound[name] for name in (
+            "command_id", "tool_request_ref", "request_id",
+            "revision_ref", "request_fingerprint",
+        ))
+    )
+    if broker_admitted:
+        cmd_id = bound["command_id"]
+        tool_request_ref = bound["tool_request_ref"]
+        request_id = bound["request_id"]
+        revision_ref = bound["revision_ref"]
+        evidence_ref = bound.get("evidence_ref")
+        request_fingerprint = bound["request_fingerprint"]
+    else:
+        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
+        cmd_id = "oracle_mesh_cmd_" + suffix
+        # A file tool call is keyed by its stable per-call reference, so the
+        # same call inside one run cannot execute twice. Other lanes keep the
+        # generated dispatch-scoped reference.
+        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
+        request_id = "oracle_mesh_req_" + suffix
+        revision_ref = "oracle_mesh_rev_" + suffix
+        evidence_ref = None
+        # The command is part of the correlation: a different command for the
+        # same run is a different request, never a silent retarget.
+        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
+            (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
+        ).hexdigest()
+    return cmd_id, tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint
+
+
+def _command_dispatch_response(
+    dispatch: dict[str, Any], wire: dict[str, Any], target: dict[str, Any], user_mode: bool,
+) -> JSONResponse:
+    return _response({
+        "ok": True,
+        "dispatch": {
+            "dispatch_id": dispatch["dispatch_id"],
+            "run_id": wire["run_id"],
+            "state": dispatch["state"],
+            "expires_at": dispatch["expires_at"],
+            "kind": "command",
+            # Echo the server-resolved target so the caller can prove the
+            # signed dispatch used the same PC it named to the model.
+            "device_id": target.get("device_id") or target["node_ref"],
+            "execution": "server_owned",
+            "broker_acknowledged": False,
+            "user_mode": user_mode,
+        },
+    })
 
 
 async def dispatch_oracle_mesh_command_intent(
@@ -430,6 +518,7 @@ async def dispatch_oracle_mesh_command_intent(
     read_only: bool = False,
     share_roots: list[str] | None = None,
     helper_update_control: bool = False,
+    update_control_capability=None,
     maintenance_before_write=None,
     updater_self_heal: bool = False,
     shell_retry_fingerprint: str | None = None,
@@ -496,6 +585,8 @@ async def dispatch_oracle_mesh_command_intent(
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
         return _error(503, "oracle_mesh_unconfigured")
 
+    if not uid:
+        return _error(401, "canonical_session_required")
     selected = wire.get("device_id")
     if selected is not None and (not isinstance(selected, str) or not selected):
         return _error(422, "oracle_mesh_device_invalid")
@@ -506,34 +597,67 @@ async def dispatch_oracle_mesh_command_intent(
             or not 1 <= ttl_seconds <= 3600):
         return _error(422, "oracle_mesh_ttl_invalid")
 
-    account_ref, connector_workspace_ref = await _command_owner_scope(
-        request, identity=identity, session=session, owner_id=uid,
-        workspace_id=workspace_id, device_id=selected,
-        trusted_owner=trusted_owner is not None, user_mode=user_mode,
-        files_target=files_target,
+    run_row, run_denial = await verified_command_run(
+        history_store, owner_id=uid, workspace_id=workspace_id, run_id=wire["run_id"],
     )
-    if account_ref is None or connector_workspace_ref is None:
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+    if run_denial is not None:
+        return _error(*run_denial)
 
-    try:
-        run_row = await history_store.get_claw_run(uid, wire["run_id"])
-    except Exception:
-        return _error(503, "oracle_mesh_run_unavailable")
-    if (
-        not isinstance(run_row, dict)
-        or run_row.get("run_id") != wire["run_id"]
-        or run_row.get("workspace_id") != workspace_id
-        or not isinstance(run_row.get("conversation_id"), str)
-        or not run_row["conversation_id"]
+    from .pc_helper_update_routes import is_control_command
+    update_maintenance = update_control_capability is _UPDATE_CONTROL_CAPABILITY
+    if update_control_capability is not None and not update_maintenance:
+        return _error(403, "oracle_mesh_command_unverified")
+    if update_maintenance and (
+        trusted_owner is None or user_mode is not True or not helper_update_control
+        or wire.get("confirmed") is not True or not is_control_command(command)
+        or not isinstance(files_target, dict) or files_target.get("node_ref") != selected
+        or files_target.get("device_id", selected) != selected
+        or background or read_only or job_operation is not None or tool_call_ref is not None
+        or ttl_seconds is not None or maintenance_before_write is not None or updater_self_heal
+        or share_roots is not None or shell_input or retry_fingerprint is not None
+        or file_retry_fingerprint is not None
     ):
-        return _error(404, "oracle_mesh_run_unavailable")
+        return _error(403, "oracle_mesh_command_unverified")
+
+    # Only the server's scheduled maintenance caller supplies this live
+    # authority recheck; user commands must still pass the strict cross-check.
+    maintenance = (trusted_owner is not None and not user_mode
+                   and callable(maintenance_before_write))
+    if maintenance or update_maintenance:
+        try:
+            scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
+        except Exception:
+            scope = None
+        if (not isinstance(scope, dict) or not scope.get("account_ref")
+                or not scope.get("workspace_ref")):
+            scope = await _paired_scope_without_subject(
+                request, owner_id=uid, workspace_id=workspace_id, device_id=selected,
+                allowed=isinstance(files_target, dict) and files_target.get("node_ref") == selected,
+            )
+        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
+        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
+        if not isinstance(account_ref, str) or not account_ref or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref:
+            return _error(503, "oracle_mesh_device_directory_unavailable")
+        recovered_path = False
+    else:
+        try:
+            account_ref, connector_workspace_ref, recovered_path = await _command_owner_scope(
+                request, identity=identity, session=session, owner_id=uid,
+                workspace_id=workspace_id, device_id=selected,
+                trusted_owner=trusted_owner is not None, user_mode=user_mode,
+                files_target=files_target,
+            )
+        except _CommandScopeRecoveryError as exc:
+            return _error(*recovery_error(str(exc)))
 
     target = await _command_intent_target(
         request, mesh_source, files_target=files_target, account_ref=account_ref,
         owner_id=uid, device_id=selected, user_mode=user_mode,
     )
     if target is None:
-        return _error(403, "oracle_mesh_command_unverified")
+        return _error(*(await missing_target_denial(
+            request, owner_id=uid, device_id=selected, recovered=recovered_path,
+        )))
 
     from .pc_helper_update_routes import command_update_denial
     fixed_install = False
@@ -560,42 +684,14 @@ async def dispatch_oracle_mesh_command_intent(
     if update_denial is not None:
         return _error(*update_denial)
 
-    bound = None
-    if retry_fingerprint is None:
-        try:
-            bound = await history_store.get_local_task_correlation(uid, wire["run_id"])
-        except Exception:
-            pass
-    broker_admitted = (
-        tool_call_ref is None
-        and isinstance(bound, dict)
-        and all(isinstance(bound.get(name), str) and bound[name] for name in (
-            "command_id", "tool_request_ref", "request_id",
-            "revision_ref", "request_fingerprint",
-        ))
+    (
+        cmd_id, tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint,
+    ) = await _command_dispatch_correlation(
+        history_store, uid, wire, tool_call_ref=tool_call_ref, keyed_ref=keyed_ref,
+        retry_fingerprint=retry_fingerprint, file_retry_fingerprint=file_retry_fingerprint,
+        session_input_receipt=session_input_receipt, account_ref=account_ref,
+        target=target, command=command,
     )
-    if broker_admitted:
-        cmd_id = bound["command_id"]
-        tool_request_ref = bound["tool_request_ref"]
-        request_id = bound["request_id"]
-        revision_ref = bound["revision_ref"]
-        evidence_ref = bound.get("evidence_ref")
-        request_fingerprint = bound["request_fingerprint"]
-    else:
-        suffix = session_input_receipt.suffix if session_input_receipt is not None else uuid.uuid4().hex
-        cmd_id = "oracle_mesh_cmd_" + suffix
-        # A file tool call is keyed by its stable per-call reference, so the
-        # same call inside one run cannot execute twice. Other lanes keep the
-        # generated dispatch-scoped reference.
-        tool_request_ref = keyed_ref or tool_call_ref or ("oracle_mesh_tool_" + suffix)
-        request_id = "oracle_mesh_req_" + suffix
-        revision_ref = "oracle_mesh_rev_" + suffix
-        evidence_ref = None
-        # The command is part of the correlation: a different command for the
-        # same run is a different request, never a silent retarget.
-        request_fingerprint = retry_fingerprint or file_retry_fingerprint or hashlib.sha256(
-            (account_ref + "|" + target["node_ref"] + "|" + command).encode("utf-8")
-        ).hexdigest()
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
@@ -620,8 +716,14 @@ async def dispatch_oracle_mesh_command_intent(
         command = staged_input.marker()
     now = datetime.now(timezone.utc)
     try:
-        # A maintenance row is the execution authority. Re-read all host-side
-        # authority facts here, after all awaits used to prepare the row.
+        link_denial = await final_link_denial(
+            request, owner_id=uid, target=target, required=not maintenance, source=mesh_source, account_ref=account_ref,
+        )
+        if link_denial is not None:
+            if staged_input is not None:
+                await discard_shell_input(request, staged_input)
+            return _error(*link_denial)
+        # Recheck the execution authority last, immediately before row creation.
         if maintenance_before_write is not None and await maintenance_before_write() is not True:
             return _error(403, "oracle_mesh_command_unverified")
         dispatch = await history_store.create_oracle_mesh_dispatch(
@@ -693,22 +795,7 @@ async def dispatch_oracle_mesh_command_intent(
     ):
         return _error(409, "pc_session_input_retry_conflict" if session_input_receipt is not None
                       else "pc_shell_retry_conflict")
-    return _response({
-        "ok": True,
-        "dispatch": {
-            "dispatch_id": dispatch["dispatch_id"],
-            "run_id": wire["run_id"],
-            "state": dispatch["state"],
-            "expires_at": dispatch["expires_at"],
-            "kind": "command",
-            # Echo the server-resolved target so the caller can prove the
-            # signed dispatch used the same PC it named to the model.
-            "device_id": target.get("device_id") or target["node_ref"],
-            "execution": "server_owned",
-            "broker_acknowledged": False,
-            "user_mode": user_mode,
-        },
-    })
+    return _command_dispatch_response(dispatch, wire, target, user_mode)
 
 
 async def dispatch_oracle_mesh_file_read_intent(
@@ -775,36 +862,14 @@ async def dispatch_oracle_mesh_file_read_intent(
     ):
         return _error(422, "oracle_mesh_file_call_invalid")
 
-    async def paired_scope():
-        return await _paired_scope_without_subject(
-            request, owner_id=uid, workspace_id=workspace_id,
-            device_id=selected, allowed=(
-                target.get("node_ref") == selected
-                and is_pc_device_id(selected)
-            ),
-        )
-
     try:
-        scope = await mode_connector_read(
-            identity, "owner_scope", session_id=session.session_id,
+        account_ref, connector_workspace_ref, _ = await command_owner_scope(
+            request, identity=identity, session=session, owner_id=uid,
+            workspace_id=workspace_id, device_id=selected, files_target=target,
+            stage="mesh.files_owner_scope",
         )
-    except Exception as exc:
-        emit_stage_event(
-            stage="mesh.files_owner_scope", outcome="error", duration_ms=0,
-            code=getattr(exc, "code", None),
-        )
-        scope = await paired_scope()
-    account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-    connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    if (
-        not isinstance(account_ref, str) or not account_ref
-        or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
-    ):
-        scope = await paired_scope()
-        account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-        connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-        if not account_ref or not connector_workspace_ref:
-            return _error(503, "oracle_mesh_device_directory_unavailable")
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
@@ -846,6 +911,12 @@ async def dispatch_oracle_mesh_file_read_intent(
 
     if ttl_seconds is None:
         ttl_seconds = dispatch_ttl_seconds(run_row)
+    link_denial = await final_link_denial(
+        request, owner_id=uid, target=target, required=True,
+        source=mesh_source, account_ref=account_ref, require_command_exec=False,
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
     now = datetime.now(timezone.utc)
     try:
         dispatch = await history_store.create_oracle_mesh_dispatch(
@@ -963,20 +1034,13 @@ async def dispatch_oracle_mesh_desktop_intent(
     canonical_op = "desktop:" + op + ("" if arg is None else "\n" + arg)
 
     try:
-        scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
-    except Exception as exc:
-        emit_stage_event(
-            stage="mesh.desktop_owner_scope", outcome="error", duration_ms=0,
-            code=getattr(exc, "code", None),
+        account_ref, connector_workspace_ref, _ = await command_owner_scope(
+            request, identity=identity, session=session, owner_id=uid,
+            workspace_id=workspace_id, device_id=selected,
+            stage="mesh.desktop_owner_scope",
         )
-        return _error(503, "oracle_mesh_device_directory_unavailable")
-    account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
-    connector_workspace_ref = scope.get("workspace_ref") if isinstance(scope, dict) else None
-    if (
-        not isinstance(account_ref, str) or not account_ref
-        or not isinstance(connector_workspace_ref, str) or not connector_workspace_ref
-    ):
-        return _error(503, "oracle_mesh_device_directory_unavailable")
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
@@ -1035,6 +1099,12 @@ async def dispatch_oracle_mesh_desktop_intent(
             (account_ref + "|" + target["node_ref"] + "|" + canonical_op).encode("utf-8")
         ).hexdigest()
 
+    link_denial = await final_link_denial(
+        request, owner_id=uid, target=target, required=True,
+        source=mesh_source, account_ref=account_ref,
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
     now = datetime.now(timezone.utc)
     try:
         dispatch = await history_store.create_oracle_mesh_dispatch(

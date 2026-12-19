@@ -20,6 +20,8 @@ from .tier_limits import ADMIN_LIMITS, MEMBER_LIMITS, TierLimits
 FIRECRAWL_ORIGIN = "https://api.firecrawl.dev"
 DAUM_SEARCH_ORIGIN = "https://dapi.kakao.com"
 DAUM_WEB_SEARCH_PATH = "/v2/search/web"
+DAUM_VIDEO_SEARCH_PATH = "/v2/search/vclip"
+_DAUM_VIDEO_PAGE_MAX = 30  # tier-limit-keep: 3 video search API page size maximum
 # #3385/#3622: TinyFish Search/Fetch origins are fixed constants, exactly like the
 # reviewed providers above. The parent issue declares them, and the in-repo
 # benchmark runner (`scripts/experiments/benchmark_padiem_search_providers.py`)
@@ -508,7 +510,11 @@ class DaumWebProvider:
         self._transport = transport
         self._firecrawl_api_key = config.firecrawl_api_key
 
-    async def _search_request(self, query: str, limit: int, sort: str) -> dict[str, Any]:
+    async def _search_request(
+        self, query: str, limit: int, sort: str, *, path: str = DAUM_WEB_SEARCH_PATH,
+    ) -> dict[str, Any]:
+        if path not in (DAUM_WEB_SEARCH_PATH, DAUM_VIDEO_SEARCH_PATH):
+            raise RuntimeError("unapproved Daum search path")
         timeout = httpx.Timeout(
             connect=min(self._timeout_seconds, 8.0),
             read=self._timeout_seconds,
@@ -519,7 +525,7 @@ class DaumWebProvider:
             async with httpx.AsyncClient(transport=self._transport, timeout=timeout, follow_redirects=False) as client:
                 async with client.stream(
                     "GET",
-                    DAUM_SEARCH_ORIGIN + DAUM_WEB_SEARCH_PATH,
+                    DAUM_SEARCH_ORIGIN + path,
                     headers={
                         "Authorization": f"KakaoAK {self._api_key}",
                         "Accept": "application/json",
@@ -594,6 +600,26 @@ class DaumWebProvider:
                 )
             )
         return result
+
+    async def search_video(self, query: str, limit: int = 5) -> list[Evidence]:  # tier-limit-keep: 5 same member default as search
+        safe_query = _query(query)
+        safe_limit = _limit(limit, provider_max=_DAUM_VIDEO_PAGE_MAX)
+        data = await self._search_request(
+            safe_query, safe_limit, self._search_sort, path=DAUM_VIDEO_SEARCH_PATH,
+        )
+        results: list[Evidence] = []
+        for item in data.get("documents", [])[:safe_limit]:
+            if not isinstance(item, dict):
+                continue
+            evidence = _evidence(
+                title=_daum_text(item.get("title"), MAX_TITLE_CHARS),
+                url=item.get("url"),
+                snippet=_daum_text(item.get("author"), _WEB_SEARCH_TIER.get().evidence_snippet_chars),
+                provider="daum", source_type="search",
+            )
+            if evidence is not None:
+                results.append(evidence)
+        return results
 
     async def search(self, query: str, limit: int = 5) -> list[Evidence]:
         return await self.search_with_sort(query, limit, sort=self._search_sort)

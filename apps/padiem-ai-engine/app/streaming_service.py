@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 import json
+import logging
 from typing import Any, Protocol
 
 from padiem_ai_core import (
@@ -38,6 +39,9 @@ from app.service import (
     _status_for_runtime_error,
     build_execution_request,
 )
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STREAM_PATH = "/internal/v1/stream"
 NDJSON_CONTENT_TYPE = "application/x-ndjson; charset=utf-8"
@@ -285,7 +289,10 @@ class StreamingEngineService:
                     "Idempotency key is already bound to a different execution request.",
                     status_code=409,
                 )
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="streaming_service",
+                    stage="idempotency_begin", exc=exc)
                 return _service_error(
                     "idempotency_unavailable",
                     "Trusted durable idempotency authority is unavailable.",

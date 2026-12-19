@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import re
 import time as _time
 from dataclasses import dataclass, replace
@@ -33,7 +34,11 @@ from .connector_account_shadow import mode_connector_read, note_pc_scope_check
 from .connector_account_subject import (
     account_key_mode_enabled, pc_scope_tenant_only_enabled, shadow_context_enabled,
 )
+from .control_plane_identity import IdentityBridgeError
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PC_WORK_CONTEXT_VERSION = "padiem-pc-work-context.v1"
 PC_DRIVE_TOOL_ID = "claw.pc.query_drives"
@@ -86,6 +91,7 @@ _MAPPING_UNKNOWN = "unknown"
 _PC_SCOPE_READY = "ready"
 _PC_SCOPE_OWNER_UNAVAILABLE = "owner_unavailable"
 PC_SCOPE_OWNER_UNAVAILABLE = _PC_SCOPE_OWNER_UNAVAILABLE
+_PC_SCOPE_NOT_ESTABLISHED = "not_established"
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,7 +239,9 @@ async def _resolve_owner_session(
         session = await resolve_refreshed_session(
             authority=authority, store=shadow_store, product_user_id=owner_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context", stage="resolve_owner_session", exc=exc)
         return None, None
     workspace = getattr(session, "tenant_id", None)
     if not isinstance(workspace, str) or not workspace.strip():
@@ -279,7 +287,10 @@ async def _resolve_execution_target(
         target = command_target(
             account_ref=account_ref, device_id=selected_device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context",
+            stage="resolve_execution_target_command_target", exc=exc)
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
     if not isinstance(target, Mapping):
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
@@ -297,6 +308,8 @@ async def _resolve_execution_target(
 
 async def resolve_pc_connector_scope(
     request: Any, *, owner_id: str, workspace_id: str,
+    selected_device_id: str | None = None, execution_device_id: str | None = None,
+    require_strict: bool = False,
 ) -> PcConnectorScope:
     """Resolve the B54 session and the canonical connector account/workspace.
 
@@ -318,9 +331,11 @@ async def resolve_pc_connector_scope(
     # The window only exists for a canonically composed identity (authority and
     # shadow store together, which is what makes this answer canonical at all).
     # A partially composed app resolves per request, exactly as before.
-    if authority is None or getattr(state, "identity_shadow_store", None) is None:
+    if require_strict or authority is None or getattr(state, "identity_shadow_store", None) is None:
         return await _resolve_connector_scope_now(
             request, owner_id=owner_id, workspace_id=workspace_id,
+            selected_device_id=selected_device_id, execution_device_id=execution_device_id,
+            require_strict=require_strict,
         )
     return await cached_connector_scope(
         state=state,
@@ -330,12 +345,73 @@ async def resolve_pc_connector_scope(
         kind=KIND_CONNECTOR_SCOPE,
         loader=lambda: _resolve_connector_scope_now(
             request, owner_id=owner_id, workspace_id=workspace_id,
+            selected_device_id=selected_device_id, execution_device_id=execution_device_id,
         ),
     )
 
 
+_SCOPE_NOT_ESTABLISHED = "canonical_scope_not_established"
+
+
+async def _ensure_scope_then_retry(
+    request: Any, *, owner_id: str,
+    resolve_scope: Any, selected_device_id: str | None = None,
+    execution_device_id: str | None = None,
+) -> PcConnectorScope | None:
+    """#9964 A: when the owner scope row is missing, ensure it once and retry.
+
+    Only an owner with at least one active, unpaused PC link qualifies —
+    the same condition the presence beat uses (``pairing_owner_connector_context``).
+    Every supplied device must also be among those owner-scoped active links.
+    The read and ensure are separate operations, so a pause can race the ensure.
+    One ensure and one re-resolve per request; any failure stays
+    owner-unavailable. The link check reads the pairing store directly; the
+    scope row itself is still created only by the identity authority.
+    """
+    pairing = getattr(
+        getattr(getattr(request, "app", None), "state", None),
+        "pc_device_pairing_store", None,
+    )
+    # Owner-scoped active-link read: the owner's own update-preference rows
+    # exist only for that owner's active, unpaused links, so a non-empty
+    # result is exactly the presence-beat condition. list_active_device_ids
+    # is deployment-wide and must not stand in for ownership.
+    reader = getattr(pairing, "list_helper_update_preferences", None)
+    if pairing is None or not callable(reader):
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
+    try:
+        rows = await reader(user_id=owner_id)
+    except Exception:
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
+    if not isinstance(rows, list) or any(
+        not isinstance(row, Mapping) or not isinstance(row.get("link_id"), str) or not row["link_id"]
+        or not isinstance(row.get("mesh_node_id"), str) or not row["mesh_node_id"] for row in rows
+    ):
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
+    if not rows:
+        return None
+    targets = (target for target in (selected_device_id, execution_device_id) if target is not None)
+    if any(not any(isinstance(row, Mapping) and row.get("mesh_node_id") == target for row in rows)
+           for target in targets):
+        return None
+    authority = getattr(
+        getattr(getattr(request, "app", None), "state", None),
+        "control_plane_identity_authority", None,
+    )
+    ensure = getattr(authority, "ensure_connector_context_for_product_user", None)
+    if not callable(ensure):
+        return None
+    try:
+        await ensure(product_user_id=owner_id)
+    except Exception:
+        return None
+    return await resolve_scope()
+
+
 async def _resolve_connector_scope_now(
     request: Any, *, owner_id: str, workspace_id: str,
+    selected_device_id: str | None = None, execution_device_id: str | None = None,
+    require_strict: bool = False,
 ) -> PcConnectorScope:
     """One uncached resolution; every check below still fails closed.
 
@@ -346,21 +422,40 @@ async def _resolve_connector_scope_now(
     additionally records, with closed codes only and no extra RPC, whether
     the single tenant check would have agreed with that verdict.
     """
-    if pc_scope_tenant_only_enabled():
-        # #7542: the dedicated switch returns the single tenant check's
-        # verdict from the same reads, and keeps the cross-check comparison
-        # journalled so a disagreement stays visible after the switch is on.
+    async def _run() -> PcConnectorScope:
+        if pc_scope_tenant_only_enabled():
+            # #7542: the dedicated switch returns the single tenant check's
+            # verdict from the same reads, and keeps the cross-check comparison
+            # journalled so a disagreement stays visible after the switch is on.
+            return await _resolve_connector_scope_crosscheck(
+                request, owner_id=owner_id, workspace_id=workspace_id,
+                pc_scope_tenant_only=True,
+            )
+        if account_key_mode_enabled():
+            return await _resolve_connector_scope_tenant_only(
+                request, owner_id=owner_id, workspace_id=workspace_id,
+            )
         return await _resolve_connector_scope_crosscheck(
             request, owner_id=owner_id, workspace_id=workspace_id,
-            pc_scope_tenant_only=True,
         )
-    if account_key_mode_enabled():
-        return await _resolve_connector_scope_tenant_only(
-            request, owner_id=owner_id, workspace_id=workspace_id,
+
+    # Command context and every repair require the strict B62/B54 verdict.
+    async def strict_crosscheck() -> PcConnectorScope:
+        return await _resolve_connector_scope_crosscheck(
+            request, owner_id=owner_id, workspace_id=workspace_id, pc_scope_tenant_only=False,
         )
-    return await _resolve_connector_scope_crosscheck(
-        request, owner_id=owner_id, workspace_id=workspace_id,
+
+    first = await strict_crosscheck() if require_strict else await _run()
+    if first.ready or first.status != _PC_SCOPE_NOT_ESTABLISHED:
+        return first
+    strict = first if require_strict else await strict_crosscheck()
+    if strict.ready or strict.status != _PC_SCOPE_NOT_ESTABLISHED:
+        return strict
+    retried = await _ensure_scope_then_retry(
+        request, owner_id=owner_id, resolve_scope=strict_crosscheck,
+        selected_device_id=selected_device_id, execution_device_id=execution_device_id,
     )
+    return retried if retried is not None else strict
 
 
 async def _resolve_connector_scope_tenant_only(
@@ -394,6 +489,10 @@ async def _resolve_connector_scope_tenant_only(
         return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     try:
         scope = await mode_connector_read(authority, "owner_scope", session_id=session_id)
+    except IdentityBridgeError as exc:
+        if exc.code == _SCOPE_NOT_ESTABLISHED:
+            return PcConnectorScope(status=_PC_SCOPE_NOT_ESTABLISHED)
+        return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     except Exception:
         return PcConnectorScope(status=_PC_SCOPE_OWNER_UNAVAILABLE)
     account_ref = scope.get("account_ref") if isinstance(scope, Mapping) else None
@@ -500,6 +599,9 @@ async def _resolve_connector_scope_crosscheck(
                     status=_PC_SCOPE_READY, account_ref=account_ref,
                     workspace_ref=workspace_ref, session_id=session_id,
                 )
+        except IdentityBridgeError as exc:
+            if exc.code == _SCOPE_NOT_ESTABLISHED:
+                outcome = PcConnectorScope(status=_PC_SCOPE_NOT_ESTABLISHED)
         except Exception:
             pass
     if shadow_context_enabled():
@@ -518,7 +620,8 @@ async def resolve_pc_mesh_target(
 ) -> PcExecutionTarget:
     """Read the existing owner-authorized Mesh target without inventing heartbeat."""
     scope = connector if connector is not None else await resolve_pc_connector_scope(
-        request, owner_id=owner_id, workspace_id=workspace_id,
+        request, owner_id=owner_id, workspace_id=workspace_id, selected_device_id=device_id,
+        require_strict=True,
     )
     if not scope.ready:
         return PcExecutionTarget(status=_EXEC_OWNER_UNAVAILABLE)
@@ -543,6 +646,14 @@ def _broker_devices(
         device_id = row.get("deviceId")
         state = row.get("state")
         usable = row.get("usable")
+        platform = row.get("platform")
+        if isinstance(platform, str) and platform.strip().lower() in {
+            "android", "phone", "휴대폰",
+        }:
+            # Phones are listed in the device directory, but PC-only work
+            # (shell commands, browser, installed execution profile) has no
+            # phone target. Leave them out of the PC work context.
+            continue
         if (
             not is_pc_device_id(device_id)
             or device_id in seen
@@ -788,6 +899,8 @@ async def resolve_pc_work_context(
     # scopes the saved preference and the user's authorization.
     connector = await resolve_pc_connector_scope(
         request, owner_id=owner, workspace_id=workspace,
+        selected_device_id=selected_device_id, execution_device_id=execution_device_id,
+        require_strict=True,
     )
     broker_owner = connector.account_ref if connector.ready else owner
     broker_workspace = connector.workspace_ref if connector.ready else workspace

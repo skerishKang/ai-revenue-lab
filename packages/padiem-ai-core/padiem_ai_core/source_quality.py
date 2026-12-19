@@ -21,6 +21,44 @@ MAX_QUALITY_CANDIDATES = 32
 MAX_DOMAIN_HINTS = 64
 MAX_SELECTED_SOURCES = 10
 
+# #9672: the default list of official and institutional hosts, ranked as primary sources.
+#
+# ``.go.kr`` and ``.gov`` (and ``gov.xx``) are not listed: `_is_generic_official_domain` already ranks
+# them primary, with the same score. The list stays narrow on purpose: every entry makes a whole
+# domain outrank general sites.
+#   * ``mil``, ``ac.kr`` (universities), ``re.kr`` (research institutes): a registry-controlled
+#     suffix that only that kind of institution can hold.
+#   * the public institutions below hold a ``.or.kr`` host, a suffix that anyone can register, so
+#     each is named by host. Add a host here only after checking its operator.
+DEFAULT_AUTHORITATIVE_DOMAINS = (
+    "mil",
+    "ac.kr",
+    "re.kr",
+    "bok.or.kr",  # 한국은행
+    "fss.or.kr",  # 금융감독원
+    "nps.or.kr",  # 국민연금공단
+    "nhis.or.kr",  # 국민건강보험공단
+    "hira.or.kr",  # 건강보험심사평가원
+    "comwel.or.kr",  # 근로복지공단
+    "kisa.or.kr",  # 한국인터넷진흥원
+    "lh.or.kr",  # 한국토지주택공사
+    "keco.or.kr",  # 한국환경공단
+)
+
+# Display names for the listed hosts, picked from the same list when a
+# supplementary official search needs an institution name (#9672).
+INSTITUTION_NAMES = {
+    "bok.or.kr": "한국은행",
+    "fss.or.kr": "금융감독원",
+    "nps.or.kr": "국민연금공단",
+    "nhis.or.kr": "국민건강보험공단",
+    "hira.or.kr": "건강보험심사평가원",
+    "comwel.or.kr": "근로복지공단",
+    "kisa.or.kr": "한국인터넷진흥원",
+    "lh.or.kr": "한국토지주택공사",
+    "keco.or.kr": "한국환경공단",
+}
+
 _TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣][0-9A-Za-z가-힣._+-]*", re.UNICODE)
 
 # #4469: a Korean request fuses its postposition onto the entity ("Meta의",
@@ -161,13 +199,14 @@ class SourceTier(str, Enum):
 class SourceQualityPolicy:
     """Bounded, product-neutral source selection policy.
 
-    Domain hints are optional caller-owned context. They let a product/task state
-    that a known official source (for example a central bank or the product's own
-    documentation) is authoritative without baking a giant global allowlist into
-    Core.
+    Domain hints are caller-owned context. They let a product/task state that a known
+    official source (for example a central bank or the product's own documentation) is
+    authoritative. A policy built without hints starts from the short
+    `DEFAULT_AUTHORITATIVE_DOMAINS` list; a caller that passes its own hints replaces it
+    (extend it with `DEFAULT_AUTHORITATIVE_DOMAINS + (...)` to keep it).
     """
 
-    authoritative_domains: tuple[str, ...] = ()
+    authoritative_domains: tuple[str, ...] = DEFAULT_AUTHORITATIVE_DOMAINS
     trusted_secondary_domains: tuple[str, ...] = ()
     min_relevance_score: float = 0.18
     max_candidates: int | None = MAX_QUALITY_CANDIDATES
@@ -305,6 +344,21 @@ def _tier_for(host: str, policy: SourceQualityPolicy) -> tuple[SourceTier, str]:
     if any(_domain_matches(host, suffix) for suffix in _COMMUNITY_SUFFIXES):
         return SourceTier.COMMUNITY, "community_domain"
     return SourceTier.GENERAL, "general_web_domain"
+
+
+def has_primary_source(
+    evidence_items: Sequence[Evidence],
+    policy: SourceQualityPolicy | None = None,
+) -> bool:
+    """Whether any item sits in the primary (official/institutional) tier."""
+    resolved_policy = policy or SourceQualityPolicy()
+    for item in evidence_items:
+        if not isinstance(item, Evidence):
+            continue
+        tier, _reason = _tier_for(_host_for(item), resolved_policy)
+        if tier is SourceTier.PRIMARY:
+            return True
+    return False
 
 
 def _tokens(value: str) -> tuple[str, ...]:
@@ -563,14 +617,34 @@ def select_grounding_evidence(
         for item in assessments
         if item.relevance_score >= resolved_policy.min_relevance_score
     ]
-    accepted.sort(
-        key=lambda item: (
-            -item.total_score,
-            -item.relevance_score,
-            item.evidence.url or "",
-            item.evidence.id,
+    # #9672: when the question must be answered from evidence, an official
+    # source leads even over a more relevant general one; the blended score
+    # alone let an exact-title blog outrank the institution.
+    if resolved_decision.disposition is SearchDisposition.MUST_SEARCH:
+        tier_order = {
+            SourceTier.PRIMARY: 0,
+            SourceTier.TRUSTED_SECONDARY: 1,
+            SourceTier.GENERAL: 2,
+            SourceTier.COMMUNITY: 3,
+        }
+        accepted.sort(
+            key=lambda item: (
+                tier_order[item.tier],
+                -item.total_score,
+                -item.relevance_score,
+                item.evidence.url or "",
+                item.evidence.id,
+            )
         )
-    )
+    else:
+        accepted.sort(
+            key=lambda item: (
+                -item.total_score,
+                -item.relevance_score,
+                item.evidence.url or "",
+                item.evidence.id,
+            )
+        )
     selected_assessments = tuple(accepted if resolved_limit is None else accepted[:resolved_limit])
     return SourceQualitySelection(
         evidence=tuple(item.evidence for item in selected_assessments),

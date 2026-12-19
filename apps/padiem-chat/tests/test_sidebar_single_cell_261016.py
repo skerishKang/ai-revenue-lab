@@ -17,8 +17,8 @@ SEARCH = sheets.search()
 
 
 def test_one_visual_row_has_two_distinct_keyboard_actions():
-    # #9612 머리 복원: 통합 칸(sidebar-unified-row) 대신 독립 칸 행으로 둔다.
-    start = HTML.index('class="sidebar-actions-row"')
+    # #9612 후속 머리 복원: 새 채팅과 검색 단추는 통합 칸을 쓴다.
+    start = HTML.index('class="sidebar-actions-row sidebar-unified-row"')
     end = HTML.index("</div>", start)
     region = HTML[start:end]
     # The notification bell left the sidebar with the inbox (PR2): the row
@@ -31,20 +31,33 @@ def test_one_visual_row_has_two_distinct_keyboard_actions():
     # The group announcement names both actions it now contains.
     assert 'aria-label="새 채팅, 대화 검색"' in region
     rules = rules_for_sheet("sidebar.css")
-    # #9612: 통합 칸 규칙을 독립 칸 행 규칙으로 교체(간격 8px, 새 채팅이 넓어진다).
-    outer_selector = ".sidebar .sidebar-actions-row"
+    # #9612 후속: 통합 칸 규칙으로 되돌린다(테두리 칸 하나, 새 채팅이 넓어진다).
+    outer_selector = ".sidebar .sidebar-actions-row.sidebar-unified-row"
     outer, = (rule.declarations for rule in rules if rule.selectors == [outer_selector])
     assert outer == {
-        "display": "flex", "align-items": "stretch", "gap": "8px", "min-width": "0",
+        "display": "flex", "align-items": "stretch", "gap": "0", "min-height": "44px",
+        "min-width": "0", "border": "1px solid var(--line)", "border-radius": "11px",
+        "background": "var(--editorial-chip-edge)", "overflow": "hidden",
     }
     new_chat, = (rule.declarations for rule in rules
                  if rule.selectors == [f"{outer_selector} > .new-chat"])
-    assert new_chat == {"flex": "1 1 auto", "min-width": "0"}
+    assert new_chat == {
+        "flex": "1 1 0", "min-width": "0", "min-height": "44px", "margin": "0",
+        "padding": "0 11px", "border": "0", "border-radius": "0",
+        "background": "transparent", "box-shadow": "none", "color": "inherit",
+        "display": "flex", "justify-content": "flex-start", "gap": "10px",
+        "text-align": "left",
+    }
     search_selector = f"{outer_selector} > .sidebar-search-item"
     search, = (rule.declarations for rule in rules if rule.selectors == [search_selector])
-    assert search == {"flex": "0 1 auto", "min-width": "0", "justify-content": "center"}
+    assert search == {
+        "flex": "0 0 44px", "width": "44px", "min-width": "44px", "max-width": "44px",
+        "min-height": "44px", "margin": "0", "padding": "0 11px", "border": "0",
+        "border-radius": "0", "background": "transparent", "box-shadow": "none",
+        "color": "inherit", "display": "grid", "place-items": "center",
+    }
     disabled, = (rule.declarations for rule in rules
-                 if rule.selectors == [f"{search_selector}:disabled"])
+                 if rule.selectors == [".sidebar .sidebar-actions-row > .sidebar-search-item:disabled"])
     assert disabled == {"opacity": ".78"}
     visually_hidden, = (rule.declarations for rule in rules
                         if rule.selectors == [".sidebar .visually-hidden"])

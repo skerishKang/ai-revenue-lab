@@ -211,6 +211,8 @@ async def conversation_turn(request: Request) -> JSONResponse:
             expected_model = b66_grade_model_id("max")
         else:
             known_member_tier = await verified_member_grade(request, uid, access)
+            if isinstance(known_member_tier, JSONResponse):
+                return known_member_tier
             if B66_GRADES.index(requested_tier) > B66_GRADES.index(known_member_tier):
                 return _error(403, "tier_not_available", "현재 이용 등급 이하의 AI 등급을 선택해 주세요.")
             expected_model = await b66_grade_model_id_for_request(request, requested_tier)

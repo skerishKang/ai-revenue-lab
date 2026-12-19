@@ -91,6 +91,7 @@ All agents (Web CTO, implementation workers and validators) must report to the P
 - **State real limitations directly**. When a material blocker or authorization boundary exists, say `미완료: <항목>. 이유: <검증된 원인>. 다음: <조치>.` Do **not** omit an actual safety, security or Production approval condition merely to sound decisive.
 - **Do not confuse evidence stages**: `테스트 완료`, `PR 병합 완료`, `운영 배포 완료`, `실서비스 검증 완료` are different claims. State exactly which stage was verified, without repetitive explanatory disclaimers.
 - **Respect delegated CTO execution**: proceed with authorized ordinary source reviews/merges instead of reflexively asking the owner again. Ask for approval only at an actual reserved decision or Production-mutation boundary; identify the **specific operation** needing approval.
+- **Web CTO lane prompts — no conditional prompts or sentences**: give the owner only a lane prompt that can be sent right now. Do not write timing/condition sentences or prompts such as "send this after it reports and stops", "when it finishes", "after merge", "next", "when X arrives, use this" (한국어: "~하면 보내 주세요", "보고하고 멈추면", "끝나면", "머지 뒤", "이다음에" 금지). If a lane has a waiting step, fold the work for that wait into one prompt now. Write the next lane prompt only in the reply to that lane's actual report.
 - **Match detail to the question**: a short question gets a short answer. A detailed audit request gets an evidence-backed report. Avoid inflated headings, repeated tables, ceremonial phrasing and multiple summaries of the same result.
 
 [Owner communication examples](docs/agents/OWNER_COMMUNICATION_EXAMPLES.md).
@@ -216,6 +217,24 @@ Do not turn every available/automatically-triggered test into a required gate. D
 - PR마다 push는 한 번만 한다 — 고칠 것을 다 끝낸 뒤 한 번에 보낸다. CI 수리 push만 추가할 수 있으며 강제 push는 금지한다.
 - Ready 전환으로 같은 커밋의 검사를 다시 돌리지 않는다. 초안에서 이미 돈 검사를 Ready 전환 때 다시 돌리는 워크플로는 두지 않는다(검사 종류는 줄이지 않고, 같은 커밋을 두 번 돌리는 것만 없앤다).
 - 무거운 검사(B62 Chat CI·통합 브라우저 QA)는 Ready에서만 돈다. 초안에서는 `DEV_FAST_GATE`와 로컬 시험으로 확인하고, 다 끝난 뒤 Ready로 바꾼다.
+
+## 캡처·CI 재실행·실패 원인 판단 (2026-12-11)
+
+- 화면 캡처·녹화 파일은 이 공개 저장소에 커밋하지 않는다(`docs/screenshots/` 포함). 지시받은 비공개 작업 기록 저장소에 올리고, 공개 PR 본문에는 "비공개 작업 기록에 올렸다"는 한 줄만 쓴다. 기존 `docs/screenshots/` 파일은 따라 할 관례가 아니다.
+- CI 실패를 재실행(rerun)하지 않는다. 실패 시험 이름과 첫 단언 줄을 먼저 보고한다. 고친 커밋을 push해서 CI가 새로 도는 것은 괜찮다.
+- "내 변경과 무관한 실패"라고 쓰려면 근거를 같이 적는다: 실패 시각의 `main` 상태, 같은 시각 다른 PR이나 `main`에서 같은 실패가 났다는 실행 링크. 근거가 없으면 먼저 `main`을 합쳐 다시 push 한다.
+- 브라우저 권한 창처럼 사람 손이 필요한 창에서 멈춰 기다리지 않는다. 권한을 미리 준 자동 브라우저로 바꾸거나 그 항목만 건너뛰고 나머지를 끝낸 뒤 보고한다.
+
+## 시험·기록·안전 (2026-12-14)
+
+- 줄 상한·구조 래칫을 피하려고 여러 문장을 `;`로 한 줄에 잇거나 식 모양을 바꾸지 않는다. 상한을 넘으면 멈추고 그 가드 이름과 숫자를 보고한다. 시험 파일을 나눌 때 공용 틀은 이름이 `test_`로 시작하지 않는 모듈에 두고 각 시험 파일이 그것을 가져온다(시험 파일끼리 import 금지).
+- 상태 코드 기대값을 바꿀 때(예: 502 → 200)는 숫자만 바꾸지 않는다. 성공 응답과 구별되게 본문(`ok`, 오류 코드, `retryable` 등)까지 같은 강도로 확인한다.
+- 시험은 이 PC에 실제로 설치된 PC 도우미·업데이트 프로그램을 실행하지 않는다. 가짜 실행 파일이나 저장소 안의 진입점을 쓴다. 설치된 프로그램을 띄우면 사람 화면에 오류 창이 뜰 수 있다.
+- Claw 일반 실행의 실패 안내는 원클릭 재전송을 주지 않는다. 실패 전에 PC 작업이 이미 실행됐을 수 있으므로 "기존 실행 확인" 안내를 유지한다(재시도 가능한 오류여도 같다).
+- 운영 기록 줄에 칸을 더할 때는 기존 칸 뒤에 붙인다. 기존 칸의 이름·순서를 바꾸지 않는다(운영 검색 호환). 기록에는 질문·답·제목·키 원문을 남기지 않는다.
+- 배포 스크립트(`deploy/host-com2`, `deploy/chat-release`)를 바꾼 PR은 PR CI에서 그 시험이 돌지 않을 수 있다. 리눅스에서 바꾼 시험을 직접 돌리고 기준 `main`과 실패 목록을 대조해 보고한다. 배포 장치는 이미 깔린 판의 스크립트로 돌므로 바꾼 동작은 그다음 배포부터 효력이 있다.
+- 전체 시험은 CI가 판정한다. 로컬에서 전체 시험과 기준 코드 대조를 함께 돌리느라 오래 붙잡지 않는다.
+- 보고는 작업 대화에 바로 쓴다. 임시 파일에 저장하고 경로만 알리지 않는다.
 
 ## Non-negotiable rules
 

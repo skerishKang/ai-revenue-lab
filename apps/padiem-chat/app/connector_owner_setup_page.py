@@ -6,6 +6,7 @@ calls the existing signed-session consent/issue APIs, never a redeem API.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 # Keep JavaScript packaged INSIDE this Python Worker module: Cloudflare's
 # Python dependency bundler need not ship unrelated sibling .js files.
@@ -226,6 +227,9 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 from padiem_control_plane.auth_sessions import AuthSessionSnapshot
 from .auth_routes import auth_ready, current_user_id
 from .b54_canonical_session import resolve_current_b54_canonical_session
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SETUP_PATH = "/api/claw/connector/enrollments/setup"
 SCRIPT_PATH = "/api/claw/connector/enrollments/setup.js"
@@ -295,7 +299,9 @@ async def _signed_b54_owner(request: Request) -> bool:
             and session.is_active(now=datetime.now(timezone.utc))
             and bool(session.tenant_id)
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_owner_setup_page", stage="signed_b54_owner", exc=exc)
         return False
 
 

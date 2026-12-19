@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -12,9 +13,12 @@ from starlette.responses import JSONResponse
 from . import mcp_gateway_session as transport
 from . import mcp_gateway_shell as shell
 from .mcp_pc_session_receipt import has_session_input
+from .swallowed_failure_log import log_swallowed_failure
 from .pc_command_confirmation import (
     direct_command_eligible, is_affirmative_reply, select_pending_command_row,
 )
+
+_LOG = logging.getLogger(__name__)
 
 API_PATH = "/api/chat/pc/session"
 _CARD_ACTIONS = ("pc_session_start", "pc_session_input")
@@ -137,7 +141,9 @@ async def _conversation(history, uid, cid, *, required):
             return None if not required else False
         owned = await history.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
         return cid if isinstance(owned, dict) else False
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_session", stage="conversation", exc=exc)
         return False
 
 

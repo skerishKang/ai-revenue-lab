@@ -244,6 +244,13 @@ def test_the_default_request_names_the_free_grade_model_of_its_own() -> None:
     assert not hasattr(smoke, "REQUESTED_ROUTE")
     assert body["business14"]["product_tier"] == smoke.PRODUCT_TIER
     assert body["business14"]["max_retries"] == 0
+    # #9661: the probe carries the real client's conversation turn, so the
+    # serving lane resolves depth normal to the model's reasoning effort.
+    turn = body["business14"]["conversation_options"]
+    assert turn["grade"] == smoke.PRODUCT_TIER
+    assert turn["depth"] == "normal"
+    assert turn["administrator"] is False
+    assert turn["model_override"] is False
     # #7071: bounded, but large enough that reasoning-capable grade probes can
     # return visible text (32 exhausted on reasoning in 07:45 KST run).
     assert body["max_tokens"] == 256
@@ -267,6 +274,8 @@ def test_the_tier_request_names_the_exact_model(tier) -> None:
     body = json.loads(raw)
     assert body["model"] == smoke.declared_tier_model(tier)
     assert body["business14"]["product_tier"] == tier
+    assert body["business14"]["conversation_options"]["grade"] == tier
+    assert body["business14"]["conversation_options"]["depth"] == "normal"
     assert url == "https://b14.example.test/api/pilot/v1/chat/completions"
     assert smoke.PROOF_HEADER in headers and smoke.PROOF_TIME_HEADER in headers
 
@@ -324,7 +333,8 @@ def test_the_grade_job_calls_the_serving_origin_from_every_runner() -> None:
     assert job["if"] == ("${{ github.event_name == 'schedule' || "
                          "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}")
     assert job["environment"] == "grade-smoke"
-    assert job["runs-on"] == ["self-hosted", "linux", "x64", "padiem-com2-ci"]
+    # The self-hosted pool is retired: the nightly smoke runs on the hosted image.
+    assert job["runs-on"] == "ubuntu-24.04"
     assert job["strategy"]["matrix"]["tier"] == ["free", "plus", "pro", "max"]
     assert job["env"]["PADIEM_B14_SERVICE_PROOF_SECRET"] == "${{ secrets.PADIEM_B14_SERVICE_PROOF_SECRET }}"
     call = next(step for step in job["steps"] if "b14_real_model_call_smoke.py" in step.get("run", ""))

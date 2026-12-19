@@ -101,28 +101,16 @@
   flex-direction: column;
   gap: 14px;
   padding: 4px 0 24px;
+  min-height: 0;
 }
 
 .connector-detail[hidden] {
   display: none;
 }
 
+/* #9566 PR6: 뒤로 단추는 공통 틀 .tool-secondary가 공급하고, 상세 열에서의 왼쪽 정렬만 화면 규칙으로 남는다. */
 .connector-back {
   align-self: flex-start;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.connector-back:hover {
-  border-color: var(--accent);
 }
 
 .connector-detail-head {
@@ -165,18 +153,7 @@
   display: none;
 }
 
-.connector-detail-connect {
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
-  cursor: pointer;
-}
+/* #9566 PR6: 연결 주요 단추는 공통 틀 .tool-primary가 공급한다. */
 
 .connector-detail-body .capability-card {
   width: 100%;
@@ -270,16 +247,7 @@
   flex-wrap: wrap;
 }
 
-.connector-detail-retry {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  text-decoration: underline;
-  cursor: pointer;
-  min-height: 44px;
-}
+/* #9566 PR6: 다시 확인 단추는 공통 틀 .tool-secondary가 공급한다. */
 
 /* The advanced lane shows its fold state: ▸ closed, ▾ open, closed by default. */
 .pc-connector-advanced-summary::before {

@@ -33,7 +33,6 @@ NAMES = (
     "switchConversationProduct",
     "openClawWorkspace",
     "openChatWorkspace",
-    "openClawManual",
     "openClawRunTarget",
 )
 
@@ -43,7 +42,6 @@ FORWARDERS = (
     "switchConversationProduct",
     "openClawWorkspace",
     "openChatWorkspace",
-    "openClawManual",
     "openClawRunTarget",
 )
 
@@ -489,7 +487,7 @@ assert.equal(shell.dataset.layoutVariant, "conversation"); // Claw general 화�
 assert.equal(windowStub.location.hash, "#padiem-claw");
 assert.equal(meetingView.hidden, true);
 assert.equal(clawWorkspace.hidden, false);
-assert.equal(clawManualForm.hidden, true);
+assert.equal(clawManualForm.hidden, false); // #9663: nav no longer touches the removed form
 assert.equal(clawManualEntryBar.hidden, false);
 assert.deepEqual(syncComposerCalls, [true]);
 assert.deepEqual(uiTCalls, ["nav-claw-hint"]);
@@ -558,7 +556,7 @@ assert.equal(shell.dataset.state, "claw");
 assert.equal(conversationProduct, "claw");
 assert.equal(clawWorkspace.dataset.view, "general");
 assert.equal(app.clawAutomation.hidden, true);
-assert.equal(clawManualForm.hidden, true);
+assert.equal(clawManualForm.hidden, false); // #9663: removed form stub stays untouched
 assert.equal(clawResultArea.hidden, false);
 assert.equal(input.focused, true);
 assert.deepEqual(closeSidebarCalls, [1]);
@@ -575,17 +573,8 @@ assert.equal(input.focused, true);
 assert.deepEqual(closeSidebarCalls, [1]);
 assert.equal(shell.dataset.pageId, "home");
 
-// (m) openClawManual: 문서 작업 흐름은 명시 진입에서만 연다.
-reset();
-mod.openClawManual();
-assert.equal(shell.dataset.state, "claw");
-assert.equal(clawWorkspace.dataset.view, "manual");
-assert.equal(clawManualForm.hidden, false);
-assert.equal(clawResultArea.hidden, false);
-assert.equal(shell.dataset.pageId, "claw");
-assert.equal(shell.dataset.layoutVariant, "workspace"); // manual 뷰는 hero 대상이 아니다
-assert.deepEqual(closeSidebarCalls, [1]);
-assert.deepEqual(memorySyncs, [1]);
+// (m) #9663 stage 4: the manual document entry is removed entirely.
+assert.equal(typeof mod.openClawManual, "undefined");
 
 // (n) openClawRunTarget: 실행 초점을 남기고 general Claw로 연다.
 reset();
@@ -612,9 +601,10 @@ routeListener({ detail: { kind: "artifact", targetId: "doc_" + doc32 } });
 assert.equal(shell.dataset.state, "claw");
 assert.deepEqual(artifactDownloads, [["doc_" + doc32, ""]]);
 
-// (p) wireNavEntryListeners: clawNavButton·meeting-open·clawManualEntryButton.
+// (p) wireNavEntryListeners: clawNavButton·meeting-open (manual entry removed).
 reset();
 mod.wireNavEntryListeners();
+assert.equal(typeof (windowListeners["padiem:claw-manual-open"] || [])[0], "undefined");
 assert.equal(typeof (clawNavButton.listeners.click || [])[0], "function");
 clawNavButton.click();
 assert.equal(shell.dataset.state, "claw");
@@ -633,10 +623,7 @@ assert.equal(meetingView.hidden, false);
 assert.deepEqual(closeSidebarCalls, [1]);
 
 reset();
-assert.equal(typeof (clawManualEntryButton.listeners.click || [])[0], "function");
-clawManualEntryButton.click();
-assert.equal(clawWorkspace.dataset.view, "manual");
-assert.equal(clawManualForm.hidden, false);
+assert.equal(typeof (clawManualEntryButton.listeners.click || [])[0], "undefined");
 
 // (q) strict deps: 정의되지 않은 deps 읽기는 즉시 예외(스텁 누락 시험 무효화 방지).
 assert.throws(() => deps.notARealDep);

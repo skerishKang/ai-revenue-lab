@@ -161,7 +161,13 @@ class MeetingResultsAndLegalLinks(unittest.TestCase):
             assert page.locator("#meetingHelpToggle").is_visible()
 
             page.click("#meetingStart")
-            page.wait_for_timeout(1500)
+            # The elapsed text lands on the first tick after recording starts;
+            # how soon the start settles varies with boot work still running,
+            # so wait for the text itself instead of a fixed slice of time.
+            page.wait_for_function(
+                "() => document.getElementById('meetingElapsed')?.textContent.includes(':')",
+                timeout=5000,
+            )
             assert not exports.is_visible(), "results stay hidden while recording"
             assert not page.locator("#meetingTranscriptBlock").is_visible(), (
                 "record-only mode never shows the transcript panel, even live")

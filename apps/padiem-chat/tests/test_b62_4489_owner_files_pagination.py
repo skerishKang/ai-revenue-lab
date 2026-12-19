@@ -98,7 +98,12 @@ def setup_database() -> sqlite3.Connection:
     db = sqlite3.connect(":memory:", check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    for name in ("001_auth_history.sql", "002_projects.sql", "003_project_files.sql"):
+    for name in (
+        "001_auth_history.sql", "002_projects.sql", "003_project_files.sql",
+        "171_project_files_trash.sql",
+        "172_project_files_purging_at.sql",
+        "173_project_trash.sql",
+    ):
         db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
     for owner, subject in (
         (OWNER, "subject-owner"), (FOREIGN, "subject-foreign"), (EMPTY_OWNER, "subject-empty"),

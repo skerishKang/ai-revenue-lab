@@ -65,16 +65,18 @@ def test_six_general_runs_are_visible_and_filter_remains_reversible(browser,site
     try:
         page.goto(f"{site}?theme={theme}",wait_until="domcontentloaded")
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=15000)
-        page.evaluate("document.getElementById('clawNavButton').click()")
-        page.wait_for_function("()=>document.querySelector('.app-shell')?.dataset.state==='claw'",
+        # #9658 (#9665): recent run history lives in the Library now, not in
+        # a Claw start-screen disclosure. The section is #clawRunHistory and
+        # it shows only while the library surface is open.
+        page.evaluate("document.getElementById('filesNavButton').click()")
+        page.wait_for_function("()=>document.querySelector('.app-shell')?.dataset.state==='library'",
                                timeout=15000)
         page.wait_for_function("""() => {
-          const d=document.getElementById('clawRunHistoryDisclosure');
-          return !d.hidden && getComputedStyle(d).display!=='none'
+          const d=document.getElementById('clawRunHistory');
+          return !!d && !d.hidden && getComputedStyle(d).display!=='none'
               && !!document.getElementById('clawRunHistoryList')?.children?.length;
         }""",timeout=15000)
-        page.evaluate("document.getElementById('clawRunHistoryDisclosure').open=true")
-        assert page.locator("#clawRunHistoryDisclosure").is_visible()
+        assert page.locator("#clawRunHistory").is_visible()
         assert page.locator("#clawRunHistoryList .claw-run-card").count()==6
         assert page.locator("#clawRunHistoryEmpty").is_hidden()
         assert page.locator("#clawRunHistoryFilter").get_attribute("aria-pressed")=="true"

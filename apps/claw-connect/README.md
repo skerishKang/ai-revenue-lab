@@ -35,6 +35,49 @@ Live enrollment remains disabled until the protected TLS/WSS gateway and a
 reviewed real-device release have been validated. Contract/mock tests alone do
 not demonstrate a production connection.
 
+## Android phone (Termux, stage 1)
+
+The phone lane runs the same direct door as the Windows helper, in the
+foreground, while Termux stays open — no tray, no autostart; closing it makes
+the phone offline. It accepts structured file jobs only (search, list, read,
+and move/rename after the Chat-side confirmation) inside the folders you
+allow. Shell, browser, write and delete jobs are refused.
+
+1. Install Python and the one crypto dependency Termux needs:
+
+   ```sh
+   pkg install python
+   python -m pip install cryptography
+   ```
+
+2. Grant shared-storage access once, so `~/storage/shared/...` exists:
+
+   ```sh
+   termux-setup-storage
+   ```
+
+3. Copy this `apps/claw-connect` folder to the phone (for example with
+   `git clone`), then create the state folder and start the connector with
+   the one-time pairing code and install token shown in Chat:
+
+   ```sh
+   cd ai-revenue-lab/apps/claw-connect
+   mkdir -p ~/.local/share/padiem/phone
+   python -m claw_connect.phone_connector --code <code> --install-token <token>
+   ```
+
+   The first run claims the device key through the existing pairing flow and
+   stores it in a user-only file (folder `0700`, file `0600`, never printed).
+   Later runs need neither flag. Stop with Ctrl-C.
+
+Allowed folders default to Termux shared `Download`, `Pictures` and
+`Documents`. Override with `--allowed-dir <folder>` (repeatable) or the
+`PADIEM_PHONE_ALLOWED_DIRS` environment variable (OS path separator). A move
+runs only inside those folders, only after confirmation, and leaves a record
+you can undo from. The door/report origins are read from
+`~/.local/share/padiem/phone/helper-direct.json` when present; without that
+file the connector reports its state and exits instead of guessing a server.
+
 ## Agent availability check (read-only)
 
 Run `python -m padiem_connector doctor` (or `padiem-connector doctor`).

@@ -11,6 +11,8 @@ on:
     types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
     paths-ignore:
       - "apps/padiem-chat/tests/**"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       lane:
@@ -145,6 +147,28 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         B62_MANUAL_LANE: ${{ inputs.lane }}
       run: python .github/scripts/b62_browser_qa_path_plan.py
+    - name: Record common gate plan
+      id: ci_gate_plan_record
+      if: ${{ always() && steps.classify.outcome == 'success' }}
+      continue-on-error: true
+      env:
+        CI_GATE_WORKFLOW: b62-browser-qa-unified.yml
+        CI_GATE_KIND: plan
+        CI_GATE_CHECKS_JSON: >-
+          [{"check_id":"qa-shell-visual","selected":${{ (steps.classify.outputs.browser_qa == 'true') }},"reason":${{ toJSON(format('browser={0}', steps.classify.outputs.browser_qa)) }}},
+           {"check_id":"qa-session-conversation","selected":${{ (steps.classify.outputs.auth_history_browser_qa == 'true' || steps.classify.outputs.conversation_delete_browser_qa == 'true' || steps.classify.outputs.conversation_export_browser_qa == 'true' || steps.classify.outputs.saved_outputs_browser_qa == 'true' || steps.classify.outputs.error_retry_browser_qa == 'true') }},"reason":${{ toJSON(format('auth={0}; delete={1}; export={2}; saved={3}; retry={4}', steps.classify.outputs.auth_history_browser_qa, steps.classify.outputs.conversation_delete_browser_qa, steps.classify.outputs.conversation_export_browser_qa, steps.classify.outputs.saved_outputs_browser_qa, steps.classify.outputs.error_retry_browser_qa)) }}},
+           {"check_id":"qa-project-workspace","selected":${{ (steps.classify.outputs.projects_browser_qa == 'true' || steps.classify.outputs.project_files_browser_qa == 'true' || steps.classify.outputs.project_delete_browser_qa == 'true') }},"reason":${{ toJSON(format('projects={0}; files={1}; delete={2}', steps.classify.outputs.projects_browser_qa, steps.classify.outputs.project_files_browser_qa, steps.classify.outputs.project_delete_browser_qa)) }}},
+           {"check_id":"qa-content-tools","selected":${{ (steps.classify.outputs.document_browser_qa == 'true' || steps.classify.outputs.image_browser_qa == 'true' || steps.classify.outputs.web_search_browser_qa == 'true' || steps.classify.outputs.deep_research_browser_qa == 'true' || steps.classify.outputs.structured_answer_browser_qa == 'true') }},"reason":${{ toJSON(format('document={0}; image={1}; search={2}; research={3}; structured={4}', steps.classify.outputs.document_browser_qa, steps.classify.outputs.image_browser_qa, steps.classify.outputs.web_search_browser_qa, steps.classify.outputs.deep_research_browser_qa, steps.classify.outputs.structured_answer_browser_qa)) }}},
+           {"check_id":"qa-a11y-contract","selected":${{ (steps.classify.outputs.accessibility_browser_qa == 'true' || steps.classify.outputs.mobile_touch_target_qa == 'true' || steps.classify.outputs.browser_contract_qa == 'true') }},"reason":${{ toJSON(format('accessibility={0}; touch={1}; contract={2}', steps.classify.outputs.accessibility_browser_qa, steps.classify.outputs.mobile_touch_target_qa, steps.classify.outputs.browser_contract_qa)) }}}]
+      run: python .github/scripts/ci_gate_artifact.py "${{ runner.temp }}/ci-gate-record.json"
+    - name: Upload common gate plan
+      if: ${{ always() && steps.classify.outcome == 'success' && steps.ci_gate_plan_record.outcome == 'success' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ci-gate-v1-${{ github.job }}-${{ strategy.job-index || '0' }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/ci-gate-record.json
+        if-no-files-found: error
     - name: Clean up job-local temporary files
       if: always()
       shell: bash
@@ -214,6 +238,8 @@ jobs:
       run: bash ../../.github/scripts/b62_playwright_host_platform.sh
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
+    - name: Disable Microsoft apt source for Playwright dependencies
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -572,6 +598,8 @@ jobs:
       run: bash ../../.github/scripts/b62_playwright_host_platform.sh
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
+    - name: Disable Microsoft apt source for Playwright dependencies
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -1478,6 +1506,8 @@ jobs:
       run: bash ../../.github/scripts/b62_playwright_host_platform.sh
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
+    - name: Disable Microsoft apt source for Playwright dependencies
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -2039,6 +2069,8 @@ jobs:
       run: bash ../../.github/scripts/b62_playwright_host_platform.sh
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
+    - name: Disable Microsoft apt source for Playwright dependencies
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\
@@ -2846,6 +2878,8 @@ jobs:
       run: bash ../../.github/scripts/b62_playwright_host_platform.sh
     - name: Select Ubuntu archive for Playwright OS dependencies
       run: bash ../../.github/scripts/b62_playwright_apt_mirror_3989.sh
+    - name: Disable Microsoft apt source for Playwright dependencies
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
     - name: Install Chromium system libraries
       if: runner.environment != 'self-hosted'
       run: "set +e\nuv run playwright install-deps chromium\nrc=$?\nset -e\nif [ \"$rc\" -ne 0 ]; then\n  mkdir -p ../../.tmp/b62-group-qa\n\

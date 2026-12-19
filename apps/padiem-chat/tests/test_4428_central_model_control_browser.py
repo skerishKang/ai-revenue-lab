@@ -272,8 +272,8 @@ def test_admin_brand_and_icons_match_chat_glass_without_ui_regressions(width):
             page.locator("#modelCount").get_attribute("id")
             assert page.locator(".brand-symbol").inner_text() == "P"
             # #9555 PR1: 한 메뉴. 모델 관리에 있어도 허브와 같은 왼쪽 메뉴를 쓴다
-            # (본체 7개 + 왼쪽 아래 서비스 홈 1개).
-            assert page.locator(".nav-link .nav-icon svg").count() == 8
+            # (본체 8개 + 왼쪽 아래 서비스 홈 1개). #9679에서 지표 메뉴가 본체에 추가됐다.
+            assert page.locator(".nav-link .nav-icon svg").count() == 9
             assert page.locator(".route-icon svg").count() == 3
             assert page.locator(".target-grid .product-icon").count() == 5
             assert page.locator("#helpBtn svg, #refreshBtn svg").count() == 2

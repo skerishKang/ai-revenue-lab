@@ -110,15 +110,44 @@
       link.type = "button";
       link.className = "mode-byok-settings-link";
       link.style.color = "var(--accent-strong)";
+      link.style.minHeight = "44px";
+      link.style.display = "inline-flex";
+      link.style.alignItems = "center";
+      link.style.gap = "6px";
       link.id = "modeByokSettingsLink";
       link.dataset.byokSettingsLink = "true";
       link.addEventListener("click", openByokSettings);
+      const icon = document.createElement("span");
+      icon.setAttribute("aria-hidden", "true");
+      const svgNs = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNs, "svg");
+      svg.setAttribute("width", "14");
+      svg.setAttribute("height", "14");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "2");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      const keyPath = document.createElementNS(svgNs, "path");
+      keyPath.setAttribute("d", "M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z");
+      const keyDot = document.createElementNS(svgNs, "circle");
+      keyDot.setAttribute("cx", "16.5");
+      keyDot.setAttribute("cy", "7.5");
+      keyDot.setAttribute("r", ".5");
+      keyDot.setAttribute("fill", "currentColor");
+      svg.append(keyPath, keyDot);
+      icon.append(svg);
+      const label = document.createElement("span");
+      label.className = "mode-byok-settings-label";
+      link.append(icon, label);
       const truth = panel.querySelector("[data-mode-truth]");
       if (truth) truth.after(link); else panel.appendChild(link);
     }
     // #9637: without a saved key the popover shows only the settings line.
     const hasKey = window.PadiemCustomSelection?.hasCredential?.() === true;
-    link.textContent = hasKey
+    const label = link.querySelector(".mode-byok-settings-label");
+    if (label) label.textContent = hasKey
       ? (english() ? "My API key (BYOK) in Settings →" : "내 API 키(BYOK) 설정 →")
       : (english() ? "Register your API key in Settings →" : "설정에서 키 등록 →");
     if (host && section && section.parentElement === host && panel.querySelector("#modeByokSettingsLink")) {
@@ -178,6 +207,41 @@
     banner.textContent = text;
   }
 
+  // #9814 후속(#9660): 늦은 응답으로 다시 그릴 때 선택지 목록이 같으면 기존
+  // option 요소를 그대로 둔다. 새로 만들면 펼쳐진 드롭다운과 확장된 라벨이
+  // 풀린다. 목록이 실제로 바뀔 때만 항목을 재사용하며 순서를 맞춘다.
+  function reconcileOptions(select, entries) {
+    const current = [...select.options];
+    const same = current.length === entries.length && entries.every((entry, index) => {
+      const option = current[index];
+      return option.value === entry.value
+        && (option.dataset.fullLabel || "") === (entry.fullLabel || "")
+        && (option.dataset.shortLabel || "") === (entry.shortLabel || "")
+        && (entry.fullLabel !== undefined || entry.shortLabel !== undefined
+          || option.textContent === entry.label);
+    });
+    if (same) return;
+    const byValue = new Map();
+    for (const option of current) {
+      if (!byValue.has(option.value)) byValue.set(option.value, option);
+    }
+    const next = entries.map((entry) => {
+      let option = byValue.get(entry.value);
+      if (option) byValue.delete(entry.value);
+      else option = new Option(entry.label, entry.value);
+      option.textContent = entry.label;
+      if (entry.fullLabel !== undefined) option.dataset.fullLabel = entry.fullLabel;
+      if (entry.shortLabel !== undefined) option.dataset.shortLabel = entry.shortLabel;
+      if (entry.title !== undefined) option.title = entry.title;
+      return option;
+    });
+    const keep = new Set(next);
+    for (const option of [...select.options]) {
+      if (!keep.has(option)) option.remove();
+    }
+    for (const option of next) select.appendChild(option);
+  }
+
   function display() {
     const policy = selectedPolicy();
     syncGradeBanner();
@@ -193,19 +257,24 @@
     if (modelField) modelField.hidden = !adminMenu;
     if (lengthField) lengthField.hidden = !adminMenu;
     if (adminMenu) {
-      model.replaceChildren(...data.models.map((item, index) => {
+      reconcileOptions(model, data.models.map((item, index) => {
         const fullLabel = index === 0 ? item.label + " (등급 기본)" : item.label;
-        const option = new Option(shortModelLabel(item.label, index === 0), index === 0 ? "" : item.ref);
-        option.dataset.fullLabel = fullLabel;
-        option.dataset.shortLabel = option.textContent;
-        option.title = fullLabel;
-        return option;
+        const shortLabel = shortModelLabel(item.label, index === 0);
+        return {
+          value: index === 0 ? "" : item.ref,
+          label: shortLabel,
+          fullLabel,
+          shortLabel,
+          title: fullLabel,
+        };
       }));
       syncModelTooltip();
       model.value = data.models[0].ref === selection?.model ? "" : selection?.model || "";
       length.min = policy.input_default ?? "";
       length.max = policy.input_max ?? "";
-      length.value = selection?.input_chars ?? policy.input_default ?? "";
+      if (document.activeElement !== length) {
+        length.value = selection?.input_chars ?? policy.input_default ?? "";
+      }
       $("conversationInputRange").textContent = policy.input_max === null ? ""
         : policy.input_default?.toLocaleString("ko-KR") + "–" + policy.input_max?.toLocaleString("ko-KR") + "자";
       setHidden(model, data.models.length < 2);
@@ -215,11 +284,14 @@
       length.disabled = true;
     }
     const choices = policy.depth_choices || [];
-    depth.replaceChildren(...choices.map((choice) => new Option(depthLabels[choice] || choice, choice)));
     const wantedDepth = selection?.depth || policy.depth_default || choices[0] || "";
+    const depthEntries = choices.map((choice) => ({
+      value: choice, label: depthLabels[choice] || choice,
+    }));
     if (wantedDepth && !choices.includes(wantedDepth)) {
-      depth.appendChild(new Option(depthLabels[wantedDepth] || wantedDepth, wantedDepth));
+      depthEntries.push({ value: wantedDepth, label: depthLabels[wantedDepth] || wantedDepth });
     }
+    reconcileOptions(depth, depthEntries);
     depth.value = wantedDepth;
     const synthesizedDepth = wantedDepth !== "" && !choices.includes(wantedDepth);
     setHidden(depth, depth.options.length === 0
@@ -262,7 +334,10 @@
       data = next;
       const draftPolicy = selectedPolicy();
       const matches = draftPolicy && selection?.basis === draftPolicy.basis;
-      selection = preserveDraft && !cid && matches && selection?.tier === tier ? selection : next.selection;
+      // #9814 후속: 같은 계정·같은 권한 재확인에서는 저장 안 한 선택(생각
+      // 깊이·등급 선택)을 지우지 않는다. 저장 중인 PUT은 위 saveQueue 대기로
+      // 끝난 뒤라, 서버가 돌려준 선택으로 덮을 필요가 없다.
+      selection = preserveDraft && matches && selection?.tier === tier ? selection : next.selection;
       display();
     } catch {
       if (ticket !== fetchGeneration) return;
@@ -343,13 +418,36 @@
     display();
     void refresh();
   });
+  // #9814 후속(#9548): 인증 재확인이 같은 계정·같은 권한을 확인한 것이면
+  // 선택을 지우지 않는다. 지우면 패널이 숨었다 다시 그려져 펼침과 스크롤
+  // 위치가 풀리고, 저장 안 한 생각 깊이도 기본값으로 돌아간다. 계정이나
+  // 권한(등급·관리자 여부)이 실제로 바뀔 때만 기본값으로 되돌린다.
+  function authSnapshot() {
+    const session = window.PadiemAuthSession?.get?.();
+    if (!session) return null;
+    const administrator = window.PadiemTierSelection?.isAdministrator?.() === true;
+    return [
+      session.ownerKey || "",
+      session.authenticated === true ? "in" : "out",
+      administrator ? "admin" : "member",
+      currentTier(),
+    ].join("|");
+  }
+  let authIdentity = authSnapshot();
   window.addEventListener("padiem:auth-state", () => {
+    const nextIdentity = authSnapshot();
+    if (authIdentity !== null && nextIdentity === authIdentity) {
+      void refresh({ preserveDraft: true });
+      return;
+    }
+    authIdentity = nextIdentity;
     data = selection = null;
     error.hidden = true;
     display();
     void refresh();
   });
   window.addEventListener("padiem:tierchange", () => {
+    authIdentity = authSnapshot();
     data = selection = null;
     display();
     void refresh();
@@ -370,12 +468,29 @@
   window.PadiemConversationOptions = Object.freeze({
     addToRequest(payload, contextSnapshot) {
       contextSnapshot.conversationOptionsDraft = null;
-      if (!data?.models?.length || !selection || selection.tier !== payload.tier || payload.custom || custom()) return;
+      if (!data?.models?.length || !selection || payload.custom || custom()) return;
       if (contextSnapshot.conversationId !== currentId()) return;
       // #9653: send the depth the picker shows, concretely. The selection
       // may still carry a null-for-default depth (older stored value); the
       // visible select value is what the user sees and what must be applied.
       const shownDepth = depth?.value || "";
+      if (selection.tier !== payload.tier) {
+        // The picker display follows the server-resolved grade, which can
+        // carry a different tier name than the pill in the payload. Skipping
+        // the attach here drops conversation_options entirely: on an
+        // existing conversation the server falls back to the stored
+        // selection (which is what is shown), but a NEW conversation has
+        // nothing stored, so the shown depth would never be sent or saved
+        // and the turn would silently apply the grade default instead.
+        // Send the shown depth concretely and let the server resolve it
+        // against the effective grade row, exactly as it already does for
+        // a picked tier name that differs from the effective grade.
+        if (contextSnapshot.conversationId || !shownDepth) return;
+        const mismatchSelection = { tier: payload.tier, depth: shownDepth };
+        payload.conversation_options = { ...mismatchSelection };
+        contextSnapshot.conversationOptionsDraft = mismatchSelection;
+        return;
+      }
       if (shownDepth) selection = { ...selection, depth: shownDepth };
       payload.conversation_options = { ...selection };
       if (!contextSnapshot.conversationId) contextSnapshot.conversationOptionsDraft = selection;
@@ -390,7 +505,12 @@
     afterTurn() {
       void refresh({ preserveDraft: true });
     },
-    syncBanner: syncGradeBanner,
+    preparePanel() {
+      // The options can load before the panel exists. Mount the existing
+      // controls before the open path moves keyboard focus into the panel.
+      place();
+      syncGradeBanner();
+    },
   });
   void refresh();
 })();

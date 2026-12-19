@@ -303,7 +303,9 @@ const live = {
   renderStreamError: (_a, msg) => { live.streamErrorRenders += 1; live.lastStreamErrorMsg = msg; },
   revealErrorState: () => {},
   lifecycleForError: () => "failed",
-  clawGeneralFailure: (code) => ({ message: `claw:${code}`, hint: "hint" }),
+  clawGeneralFailure: Object.assign((code) => ({ message: `claw:${code}`, hint: "hint" }), {
+    retryableEngineFailure: () => Object.freeze({ message: "claw:retryable", hint: "retry", retryable: true }),
+  }),
   handleCustomRequestFailure: () => { live.customFailures += 1; },
   openAuthDialog: () => { live.authDialogs += 1; },
   projectById: (id) => (id === "proj-1" ? { id: "proj-1", name: "P1" } : null),

@@ -69,6 +69,7 @@
     input.maxLength = 2000;
     input.placeholder = "고객에게 보일 답글(2000자까지)";
     input.setAttribute("aria-label", "고객에게 보일 답글 입력");
+    input.dataset.adminWrite = "1";
     const send = node("button", "답글 보내기", "ops-reply-send");
     send.type = "button";
     send.addEventListener("click", () => { void sendReply(item.id, input); });

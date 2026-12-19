@@ -18,6 +18,11 @@ ExecCondition=/opt/padiem/chat-com2/venv/bin/python /opt/padiem/chat-com2/check_
 ExecStart=/opt/padiem/chat-com2/venv/bin/python -m app.local_server --host 127.0.0.1 --port 8798 --no-server-header
 Restart=always
 RestartSec=5
+# #9705: a stop ends within 30 s. The default is 90 s, and 5 of 54 restarts measured in
+# #261202 ended at that kill. The server waits GRACEFUL_SHUTDOWN_SECONDS (app/local_server.py)
+# for open requests and then up to SHUTDOWN_DRAIN_SECONDS for document conversions, both
+# inside this limit (test_9705_stop_budget.py proves they fit).
+TimeoutStopSec=30
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

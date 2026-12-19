@@ -107,7 +107,9 @@ const state = {
     streamErrorMessage: () => "err",
     errorFor: (_d, m) => new Error(m),
   },
-  clawGeneralFailure: () => ({ message: "m", hint: "h" }),
+  clawGeneralFailure: Object.assign(() => ({ message: "m", hint: "h" }), {
+    retryableEngineFailure: () => Object.freeze({ message: "m", hint: "retry", retryable: true }),
+  }),
   conversationEpoch: 1,
   conversationProduct: "chat",
   conversationState: { setProduct() {}, commitAssistant() {}, setConversationId() {} },

@@ -99,7 +99,7 @@ html[data-theme="padiem-glass"] body .app-shell {
  * and the reserved artwork column, so the breathing room splits evenly instead
  * of opening one wide gap between the copy and the image. */
 @media (min-width: 1921px) {
-  html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed) :is(
+  html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed):not(.chat-wide-view) :is(
     .conversation, .calendar-view, .connectors-view,
     .library-view, .automation-view, .meeting-view, .util-view,
     .settings-advanced-view
@@ -134,10 +134,10 @@ html[data-theme="padiem-glass"] body .app-shell {
   }
   /* #5661: past 1920px the frame lane recenters (the margin in the 1921px block
      above), so the composer must recenter with it or the body and the input
-     split into two columns. Same lane start as the frame margin, plus the same
-     14px input inset — the composer stays frame-left + 14px at every width. */
+     split into two columns. The composer keeps the same 14px inner inset
+     from the recentered frame edge at every width. */
   @media (min-width: 1921px) {
-    html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed):is(
+    html[data-theme="padiem-glass"] body .app-shell:not(.sidebar-collapsed):not(.chat-wide-view):is(
       [data-state="home"], [data-state="chat"], [data-state="claw"]
     ) .composer-wrap {
       left: calc(
@@ -149,12 +149,26 @@ html[data-theme="padiem-glass"] body .app-shell {
   }
   /* Collapsing the sidebar changes the shared frame location once, for all
      destinations; it must not change between an empty and active conversation. */
-  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed :is(
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed:not(.chat-wide-view) :is(
     .conversation, .calendar-view, .connectors-view,
     .library-view, .automation-view, .meeting-view, .util-view,
     .settings-advanced-view
   ) {
     width: min(920px, calc(100% - 48px));
+  }
+  /* 전체로 보기: 유리 대화 카드가 사진 면 자리까지 넓어지고 입력창이 같은
+     안쪽 14px 경계에 맞는다(사진 면은 아래 display:none 규칙에서 감춘다). */
+  html[data-theme="padiem-glass"] body .app-shell[data-state="chat"].chat-wide-view {
+    --padiem-six-panel-left: 24px;
+    --padiem-six-panel-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
+    --padiem-six-panel-wide-frame-width: calc(100vw - var(--workspace-rail, 252px) - 48px);
+  }
+  /* 넓은 보기에서만 접힌 입력창을 넓은 카드의 양쪽 14px 안쪽 경계에 맞춘다.
+     꺼진 접힘 화면은 위에서 main과 같은 폭·위치·가운데 이동을 쓴다. */
+  html[data-theme="padiem-glass"] body .app-shell.sidebar-collapsed.chat-wide-view .composer-wrap {
+    left: calc(var(--workspace-rail, 252px) + var(--padiem-six-panel-left) + var(--padiem-six-panel-input-inset));
+    width: calc(var(--padiem-six-panel-wide-frame-width) - (2 * var(--padiem-six-panel-input-inset)));
+    transform: none;
   }
 }
 /* Reserve the scrollbar track before the async project/history rows arrive.
@@ -222,7 +236,8 @@ html[data-theme="padiem-glass"] body .sidebar .history-delete:is(:hover, :focus-
     min-height: 0;
     display: block;
   }
-  html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] #composerForm > .composer-actions {
+  html[data-theme="padiem-glass"] body .app-shell[data-state="chat"] #composerForm > .composer-actions,
+  html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > .composer-actions {
     margin-top: 0;
   }
 }
@@ -449,7 +464,10 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-tier-mo
   padding-top: 12px;
   border-top: 1px solid rgba(56,74,88,.19);
 }
-html[data-theme="padiem-glass"] body .app-shell:not([data-state="claw"]) .claw-tier-model-options {
+html[data-theme="padiem-glass"] body .app-shell:not([data-state="claw"]) .claw-tier-model-options,
+html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-tier-model-options > .claw-model-advanced,
+/* 전체로 보기에서는 유리 사진 면을 감춘다. */
+html[data-theme="padiem-glass"] body .app-shell.chat-wide-view .main-panel::before {
   display: none;
 }
 html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-tier-model-options > .claw-model-choice {
@@ -460,9 +478,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-tier-mo
   gap: 5px;
   color: #344756;
   font-size: 12px;
-}
-html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .claw-tier-model-options > .claw-model-advanced {
-  display: none;
 }
 html[data-theme="padiem-glass"] body .app-shell[data-state="claw"][data-claw-tier="plus"] .claw-tier-model-options > .claw-model-advanced {
   display: block;
@@ -478,9 +493,6 @@ html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] .mode-present
     box-sizing: border-box;
     display: block;
     min-height: 0;
-  }
-  html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > .composer-actions {
-    margin-top: 0;
   }
   html[data-theme="padiem-glass"] body .app-shell[data-state="claw"] #composerForm > #messageInput {
     flex: initial;

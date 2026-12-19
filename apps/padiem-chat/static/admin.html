@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="./admin-ops-scores.css">
   <link rel="stylesheet" href="./admin-ops-alerts.css">
   <link rel="stylesheet" href="./admin-ops-news.css">
+  <!-- #9555 PR-4: 공통 휴대폰 표 규칙(핵심 열·행 카드·시험 칩). -->
+  <link rel="stylesheet" href="./admin-table-mobile.css">
   <!-- #9494: 주제별 페이지 셸(페이지 전환·접힌 받은함·모바일 메뉴). -->
   <link rel="stylesheet" href="./admin-pages.css">
   <!-- #9555 0단계: 보기 전용 관리자 안내와 쓰기 단추 비활성 표시. -->
@@ -35,7 +37,10 @@
   <script src="./admin-ops-site-reply.js" defer></script>
   <!-- #9494: 감사 기록 페이지 모듈(운영센터에서 분리). -->
   <script src="./admin-ops-audit.js" defer></script>
+  <script src="./admin-time.js" defer></script>
+<script src="./admin-ops-inbox.js" defer></script>
   <script src="./admin-ops.js" defer></script>
+  <script src="./admin-table-mobile.js" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -51,6 +56,7 @@
         <p class="nav-group-title">모델·키</p>
         <a class="nav-link" href="./admin-models"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg></span><span>모델 관리</span></a>
         <a class="nav-link" href="./credential-slots.html"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v4M15 12v3"/></svg></span><span>키 슬롯 상태</span></a>
+        <a class="nav-link" href="./admin-metrics.html"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span>지표</span></a>
       </nav>
       <div class="side-bottom"><span class="side-caption">Padiem Admin</span><span id="roleCaption" hidden>권한 확인 중</span><a class="nav-link" href="./"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></svg></span><span>서비스 홈</span></a></div>
     </aside>
@@ -75,8 +81,7 @@
           </section>
 
           <div id="adminContent" hidden aria-label="관리 화면 목록">
-            <section class="admin-page" id="pageOverview" data-admin-page="overview" aria-labelledby="overviewHeading">
-              <h2 id="overviewHeading" class="page-heading">개요</h2>
+            <section class="admin-page" id="pageOverview" data-admin-page="overview">
               <div class="hub-grid" id="hubGrid"></div>
               <section class="panel capability-panel" aria-labelledby="capabilityHeading">
                 <div class="section-head"><h2 id="capabilityHeading">세션 권한</h2><span class="tiny-status" id="capabilityStatus">확인됨</span></div>
@@ -93,32 +98,42 @@
               </section>
             </section>
 
-            <section class="admin-page" id="pageOps" data-admin-page="ops" hidden aria-labelledby="opsCenterHeading">
+            <section class="admin-page" id="pageOps" data-admin-page="ops" hidden>
               <section class="panel ops-panel" id="opsCenterPanel">
-                <div class="section-head"><h2 id="opsCenterHeading">운영센터</h2><span class="tiny-status" id="opsCenterStatus"></span></div>
-                <div class="ops-tabs" role="tablist" aria-label="운영센터 탭">
-                  <button class="ops-tab selected" id="opsTabInbox" role="tab" aria-selected="true" aria-controls="opsInboxPane" type="button">받은함</button>
-                  <button class="ops-tab" id="opsTabMembers" role="tab" aria-selected="false" aria-controls="opsMembersPane" type="button">회원</button>
-                  <button class="ops-tab" id="opsTabJournal" role="tab" aria-selected="false" aria-controls="opsJournalPane" type="button">사용 일지</button>
-                  <button class="ops-tab" id="opsTabScores" role="tab" aria-selected="false" aria-controls="opsScoresPane" type="button">점수 입력</button>
-                  <button class="ops-tab" id="opsTabNews" role="tab" aria-selected="false" aria-controls="opsNewsPane" type="button">새 소식 관리</button>
+                <div class="ops-tabs-row">
+                  <div class="ops-tabs" role="tablist" aria-label="운영센터 탭">
+                    <button class="ops-tab selected" id="opsTabInbox" role="tab" aria-selected="true" aria-controls="opsInboxPane" type="button">받은함</button>
+                    <button class="ops-tab" id="opsTabMembers" role="tab" aria-selected="false" aria-controls="opsMembersPane" type="button">회원</button>
+                    <button class="ops-tab" id="opsTabJournal" role="tab" aria-selected="false" aria-controls="opsJournalPane" type="button">사용 일지</button>
+                    <button class="ops-tab" id="opsTabScores" role="tab" aria-selected="false" aria-controls="opsScoresPane" type="button">점수 입력</button>
+                    <button class="ops-tab" id="opsTabNews" role="tab" aria-selected="false" aria-controls="opsNewsPane" type="button">새 소식 관리</button>
+                  </div>
+                  <div class="ops-inbox-filters" id="opsInboxFilters">
+                    <select class="ops-filter-select" id="opsStatusFilter" aria-label="상태 거르기"></select>
+                    <select class="ops-filter-select" id="opsSourceFilter" aria-label="출처 거르기"></select>
+                  </div>
                 </div>
                 <div class="ops-pane" id="opsInboxPane" role="tabpanel" aria-labelledby="opsTabInbox">
-                  <div class="ops-inbox-bar">
-                    <div class="ops-filters" id="opsFilters" role="group" aria-label="상태 거르기"></div>
-                    <div class="ops-filters" id="opsSourceFilters" role="group" aria-label="출처 거르기"></div>
-                    <button class="ops-reload" id="opsReload" type="button">새로고침</button>
-                  </div>
                   <p class="ops-status" id="opsStatus" hidden></p>
                   <ul class="ops-inbox-list" id="opsInboxList"></ul>
-                  <button class="ops-more" id="opsMore" type="button" hidden>더 보기</button>
+                  <div class="ops-pager" id="opsPager" hidden>
+                    <button class="ops-reload" id="opsPagePrev" type="button">이전</button>
+                    <span id="opsPageNumbers"></span>
+                    <button class="ops-reload" id="opsPageNext" type="button">다음</button>
+                    <label>페이지당
+                      <select class="ops-filter-select" id="opsPageSize" aria-label="페이지당 개수">
+                        <option value="10">10개</option>
+                        <option value="30" selected>30개</option>
+                        <option value="50">50개</option>
+                        <option value="100">100개</option>
+                      </select></label>
+                  </div>
                   <p class="caption-note">Chat 의견(/api/admin/feedback)과 사이트 의견(/api/admin/site-feedback)을 함께 봅니다. 의견마다 "펼치기"를 눌러 메모·답글 입력칸을 엽니다. 사이트 의견은 답글을 보낼 수 없어 운영 메모만 가능해요. 상태 바꾸기·AI 테스터 표시도 여기서 할 수 있어요.</p>
                 </div>
                 <div class="ops-pane" id="opsMembersPane" role="tabpanel" aria-labelledby="opsTabMembers" hidden>
                   <div class="ops-inbox-bar">
                     <input class="ops-search" id="opsMemberSearch" type="search"
                       placeholder="이름·이메일·회원 번호로 찾기" aria-label="회원 검색">
-                    <button class="ops-reload" id="opsMembersReload" type="button">새로고침</button>
                   </div>
                   <p class="ops-status" id="opsMembersStatus" hidden></p>
                   <div id="opsMemberDetail" hidden></div>
@@ -129,23 +144,22 @@
                 <div class="ops-pane" id="opsScoresPane" role="tabpanel" aria-labelledby="opsTabScores" hidden>
                   <div class="ops-score-form">
                     <label class="ops-score-field"><span class="ops-score-label">고객 이름</span>
-                      <input class="ops-score-input" id="opsScoreName" type="text" maxlength="120" autocomplete="off"></label>
+                      <input class="ops-score-input" id="opsScoreName" type="text" maxlength="120" autocomplete="off" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">회차</span>
-                      <input class="ops-score-input" id="opsScoreRound" type="number" min="1" max="9999" step="1"></label>
+                      <input class="ops-score-input" id="opsScoreRound" type="number" min="1" max="9999" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">날짜</span>
-                      <input class="ops-score-input" id="opsScoreDay" type="date"></label>
+                      <input class="ops-score-input" id="opsScoreDay" type="date" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">출처</span>
-                      <select class="ops-score-input" id="opsScoreSource"></select></label>
+                      <select class="ops-score-input" id="opsScoreSource" data-admin-write="1"></select></label>
                     <label class="ops-score-field"><span class="ops-score-label">다시 올 점수(1~5)</span>
-                      <input class="ops-score-input" id="opsScoreReturn" type="number" min="1" max="5" step="1"></label>
+                      <input class="ops-score-input" id="opsScoreReturn" type="number" min="1" max="5" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field"><span class="ops-score-label">예쁜가(1~5)</span>
-                      <input class="ops-score-input" id="opsScorePretty" type="number" min="1" max="5" step="1"></label>
+                      <input class="ops-score-input" id="opsScorePretty" type="number" min="1" max="5" step="1" data-admin-write="1"></label>
                     <label class="ops-score-field ops-score-memo-field"><span class="ops-score-label">짧은 메모</span>
-                      <input class="ops-score-input" id="opsScoreMemo" type="text" maxlength="400" autocomplete="off"></label>
+                      <input class="ops-score-input" id="opsScoreMemo" type="text" maxlength="400" autocomplete="off" data-admin-write="1"></label>
                     <div class="ops-score-actions">
                       <button class="ops-reload" id="opsScoreSubmit" type="button" data-admin-write="1">점수 저장</button>
                       <button class="ops-reload" id="opsScoreCancel" type="button" hidden>고치기 취소</button>
-                      <button class="ops-reload" id="opsScoresReload" type="button">새로고침</button>
                     </div>
                   </div>
                   <p class="ops-status" id="opsScoreStatus" hidden></p>
@@ -157,11 +171,10 @@
                   <div class="ops-inbox-bar">
                     <label class="ops-score-field"><span class="ops-score-label">기간(일)</span>
                       <input class="ops-score-input" id="opsJournalDays" type="number" min="1" max="365" step="1" value="30"></label>
-                    <button class="ops-reload" id="opsJournalReload" type="button">새로고침</button>
                   </div>
                   <div class="ops-metrics" id="opsJournalMetrics"></div>
-                  <table class="ops-journal-table" aria-labelledby="opsJournalHeading">
-                    <thead><tr><th scope="col">고객</th><th scope="col">출처</th><th scope="col">회차 수</th><th scope="col">최근 점수</th><th scope="col">점수 흐름</th><th scope="col">마지막 회차</th></tr></thead>
+                  <table class="ops-journal-table" data-admin-mobile-table aria-labelledby="opsJournalHeading">
+                    <thead><tr><th scope="col">고객</th><th scope="col" class="col-opt">출처</th><th scope="col">회차 수</th><th scope="col">최근 점수</th><th scope="col" class="col-opt">점수 흐름</th><th scope="col" class="col-opt">마지막 회차</th></tr></thead>
                     <tbody id="opsJournalBody"></tbody>
                   </table>
                   <h3 id="opsJournalHeading" class="ops-score-label">고객별 회차 점수</h3>
@@ -170,22 +183,21 @@
                 <div class="ops-pane" id="opsNewsPane" role="tabpanel" aria-labelledby="opsTabNews" hidden>
                   <form class="ops-news-form" id="opsNewsForm">
                     <label class="ops-news-field"><span>배포 버전 (YYYY.MM.DD)</span>
-                      <input id="opsNewsVersion" class="ops-news-input" type="text" placeholder="2026.11.20" pattern="[0-9]{4}[.][0-9]{2}[.][0-9]{2}" maxlength="10"></label>
+                      <input id="opsNewsVersion" class="ops-news-input" type="text" placeholder="2026.11.20" pattern="[0-9]{4}[.][0-9]{2}[.][0-9]{2}" maxlength="10" data-admin-write="1"></label>
                     <label class="ops-news-field"><span>종류</span>
-                      <select id="opsNewsKind" class="ops-news-input"><option value="improved">좋아진 점</option><option value="fixed">고친 점</option></select></label>
+                      <select id="opsNewsKind" class="ops-news-input" data-admin-write="1"><option value="improved">좋아진 점</option><option value="fixed">고친 점</option></select></label>
                     <label class="ops-news-field"><span>출처</span>
-                      <select id="opsNewsSource" class="ops-news-input"><option value="none">없음</option><option value="ai_tester">AI 테스터</option><option value="user">사용자 의견</option></select></label>
+                      <select id="opsNewsSource" class="ops-news-input" data-admin-write="1"><option value="none">없음</option><option value="ai_tester">AI 테스터</option><option value="user">사용자 의견</option></select></label>
                     <label class="ops-news-field ops-news-wide"><span>제목</span>
-                      <input id="opsNewsTitle" class="ops-news-input" type="text" maxlength="120" required></label>
+                      <input id="opsNewsTitle" class="ops-news-input" type="text" maxlength="120" required data-admin-write="1"></label>
                     <label class="ops-news-field ops-news-wide"><span>설명</span>
-                      <textarea id="opsNewsDetail" class="ops-news-input" rows="4" maxlength="1000" required></textarea></label>
+                      <textarea id="opsNewsDetail" class="ops-news-input" rows="4" maxlength="1000" required data-admin-write="1"></textarea></label>
                     <label class="ops-news-field ops-news-wide"><span>추가 연결할 의견 번호 (쉼표 또는 줄바꿈으로 구분)</span>
-                      <textarea id="opsNewsFeedback" class="ops-news-input" rows="2" placeholder="fb_…"></textarea></label>
+                      <textarea id="opsNewsFeedback" class="ops-news-input" rows="2" placeholder="fb_…" data-admin-write="1"></textarea></label>
                     <p class="caption-note ops-news-wide" id="opsNewsLinked" hidden></p>
                     <div class="ops-news-actions ops-news-wide">
                       <button class="ops-reload" id="opsNewsSubmit" type="submit" data-admin-write="1">새 소식 작성</button>
                       <button class="ops-reload" id="opsNewsCancel" type="button" hidden>고치기 취소</button>
-                      <button class="ops-reload" id="opsNewsReload" type="button">새로고침</button>
                     </div>
                   </form>
                   <p class="ops-status" id="opsNewsStatus" role="status" hidden></p>
@@ -195,16 +207,15 @@
               </section>
             </section>
 
-            <section class="admin-page" id="pageAlerts" data-admin-page="alerts" hidden aria-labelledby="alertsPageHeading">
-              <h2 id="alertsPageHeading" class="page-heading">알림 채널</h2>
+            <section class="admin-page" id="pageAlerts" data-admin-page="alerts" hidden>
               <section class="panel ops-panel" id="alertsPanel">
                 <div class="ops-alert-block">
                   <div class="section-head compact"><h3 id="opsAlertHeading">알림 상태</h3>
-                    <button class="ops-reload" id="opsAlertReload" type="button">새로고침</button>
-                    <button class="ops-reload" id="opsAlertDispatch" type="button">다시 보내기</button></div>
+                    <span class="header-actions">
+                    <button class="ops-reload" id="opsAlertDispatch" type="button" data-admin-write="1">다시 보내기</button></span></div>
                   <p class="ops-alert-config" id="opsAlertConfig"></p>
-                  <table class="ops-alert-table" aria-labelledby="opsAlertHeading">
-                    <thead><tr><th scope="col">채널</th><th scope="col">마지막 성공</th><th scope="col">마지막 실패</th><th scope="col">시도</th><th scope="col">포기</th></tr></thead>
+                  <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsAlertHeading">
+                    <thead><tr><th scope="col">채널</th><th scope="col">마지막 성공</th><th scope="col" class="col-opt">마지막 실패</th><th scope="col">시도</th><th scope="col" class="col-opt">포기</th></tr></thead>
                     <tbody id="opsAlertBody"></tbody>
                   </table>
                   <p class="ops-status" id="opsAlertStatus" hidden></p>
@@ -213,12 +224,11 @@
               </section>
             </section>
 
-            <section class="admin-page" id="pagePc" data-admin-page="pc" hidden aria-labelledby="pcPageHeading">
-              <h2 id="pcPageHeading" class="page-heading">PC</h2>
-              <section class="panel note-panel" aria-labelledby="pcManagedHeading" id="pcManagedPanel" hidden>
+            <section class="admin-page" id="pagePc" data-admin-page="pc" hidden>
+              <section class="panel note-panel ops-panel" aria-labelledby="pcManagedHeading" id="pcManagedPanel" hidden>
                 <div class="section-head"><h2 id="pcManagedHeading">PC 관리(계약)</h2><span class="tiny-status" id="pcManagedStatus"></span></div>
                 <p class="caption-note">관리 PC에서는 관리자가 SYSTEM 권한으로 명령을 실행할 수 있습니다. 표시는 계약된 PC 연결에만 적용됩니다.</p>
-                <ul class="mcp-settings-list" id="pcManagedList"></ul>
+                <ul class="ops-inbox-list" id="pcManagedList"></ul>
                 <p class="caption-note" id="pcManagedError" hidden></p>
               </section>
               <section class="panel ops-panel" id="pcPanel">
@@ -230,40 +240,42 @@
                     <p id="opsPcRolloutSummary" class="caption-note"></p>
                     <p class="caption-note">내부 PC는 관리 PC 목록을 사용합니다. 새 버전을 올리기 전에 현재 안정 버전을 기준으로 등록하세요. 최소 지원 버전은 모든 PC에 적용됩니다.</p>
                     <label for="opsPcRolloutPercent">일부 배포 비율 (%)</label>
-                    <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3">
+                    <input id="opsPcRolloutPercent" type="number" min="1" max="99" step="1" size="3" data-admin-write="1">
                     <button class="ops-reload" id="opsPcRolloutInitialize" type="button" data-admin-write="1">기준 버전 등록</button>
                     <button class="ops-reload" id="opsPcRolloutSave" type="button" data-admin-write="1">비율 저장</button>
                     <button class="ops-reload" id="opsPcRolloutNext" type="button" data-admin-write="1">다음 단계로</button>
                     <button class="ops-reload" id="opsPcRolloutPause" type="button" data-admin-write="1">멈춤</button>
-                    <table class="ops-alert-table" aria-label="배포 단계별 PC 상태">
-                      <thead><tr><th scope="col">묶음</th><th scope="col">PC</th><th scope="col">새 버전</th><th scope="col">실패</th><th scope="col">롤백</th></tr></thead>
+                    <table class="ops-alert-table" data-admin-mobile-table aria-label="배포 단계별 PC 상태">
+                      <thead><tr><th scope="col" class="col-opt">묶음</th><th scope="col">PC</th><th scope="col">새 버전</th><th scope="col">실패</th><th scope="col" class="col-opt">롤백</th></tr></thead>
                       <tbody id="opsPcRolloutBody"></tbody>
                     </table>
                     <p class="ops-status" id="opsPcRolloutStatus" role="status" hidden></p>
                   </div>
-                  <div>
+                  <div class="ops-audit-block">
+                    <h4>업데이터 갱신</h4>
                     <button class="ops-reload" id="opsPcRefreshPreview" type="button" data-admin-write="1">업데이터 갱신 미리 보기</button>
                     <button class="ops-reload" id="opsPcRefreshApply" type="button" data-admin-write="1" disabled>갱신 실행</button>
                     <p class="ops-status" id="opsPcRefreshStatus" role="status" hidden></p>
                   </div>
-                  <table class="ops-alert-table" aria-labelledby="opsPcVersionsHeading">
-                    <thead><tr><th scope="col">PC</th><th scope="col">도우미 버전 / 빌드</th><th scope="col">Mesh Agent 버전</th><th scope="col">최근 상태 확인 (UTC)</th><th scope="col">업데이터 갱신</th></tr></thead>
+                  <div class="ops-audit-block">
+                    <h4>PC별 버전</h4>
+                  <table class="ops-alert-table" data-admin-mobile-table aria-labelledby="opsPcVersionsHeading">
+                    <thead><tr><th scope="col">PC</th><th scope="col">도우미 버전 / 빌드</th><th scope="col" class="col-opt">Mesh Agent 버전</th><th scope="col">최근 상태 확인 (한국 시간)</th><th scope="col" class="col-opt">업데이터 갱신</th></tr></thead>
                     <tbody id="opsPcVersionsBody"></tbody>
                   </table>
+                  </div>
                   <p class="ops-status" id="opsPcVersionsStatus" role="status" hidden></p>
                   <p class="caption-note">연결된 PC의 도우미 버전과 갱신 상태를 표시합니다. 값이 없으면 상태 보고가 아직 도착하지 않은 것입니다. 미리 보기는 읽기 전용이며 실제 PC를 변경하지 않습니다.</p>
                 </div>
               </section>
             </section>
 
-            <section class="admin-page" id="pageAudit" data-admin-page="audit" hidden aria-labelledby="auditPageHeading">
-              <h2 id="auditPageHeading" class="page-heading">감사 기록</h2>
+            <section class="admin-page" id="pageAudit" data-admin-page="audit" hidden>
               <section class="panel ops-panel" id="auditPanel">
                 <div class="ops-audit-block">
-                  <div class="section-head compact"><h3 id="opsAuditHeading">최근 감사 기록</h3>
-                    <button class="ops-reload" id="opsAuditReload" type="button">새로고침</button></div>
-                  <table class="ops-audit-table" aria-labelledby="opsAuditHeading">
-                    <thead><tr><th scope="col">시각</th><th scope="col">누가</th><th scope="col">무엇</th><th scope="col">대상</th></tr></thead>
+                  <div class="section-head compact"><h3 id="opsAuditHeading">최근 감사 기록</h3></div>
+                  <table class="ops-audit-table" data-admin-mobile-table aria-labelledby="opsAuditHeading">
+                    <thead><tr><th scope="col">시각</th><th scope="col">누가</th><th scope="col">무엇</th><th scope="col" class="col-opt">대상</th></tr></thead>
                     <tbody id="opsAuditBody"></tbody>
                   </table>
                   <p class="ops-status" id="opsAuditStatus" hidden></p>

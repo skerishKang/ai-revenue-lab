@@ -101,7 +101,9 @@ class UiOnlyCssScopeContract(unittest.TestCase):
             "project-files-browser-qa",
         }
         self.assertEqual(lanes({b66}), set())
-        self.assertEqual(lanes({claw}), claw_keep)
+        # #9663 stage 4: the manual sheet is removed; its path now fails
+        # open to the full lane set instead of the pinned five.
+        self.assertEqual(lanes({claw}), set(planner.load_paths()))
         for paths, statuses in (
             ({b66}, {b66: "modified"}),
             ({claw}, {claw: "modified"}),

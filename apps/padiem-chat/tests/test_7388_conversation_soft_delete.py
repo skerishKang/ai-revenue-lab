@@ -52,6 +52,23 @@ _MARKER_GUARD_ALLOWED = {
     "account_deletion.py": "탈퇴는 삭제 표시 여부와 무관하게 그 사용자의 모든 행을 지운다",
 }
 
+#: Functions whose conversation SELECT is allowed to skip the marker: permanent
+#: purge paths read marked rows on purpose because those rows are being deleted.
+_MARKER_GUARD_ALLOWED_FUNCTIONS = {
+    "history_store_conversations.py": {
+        "delete_project_conversations": "프로젝트 영구 삭제가 표시된 행을 포함해 대화와 메시지를 지운다",
+    },
+    "conversation_trash_store.py": {
+        "delete_project_conversations": "프로젝트 영구 삭제가 표시된 행을 포함해 대화와 메시지를 지운다",
+    },
+    "conversation_purge.py": {
+        "purge_deleted_conversations": "30일 만료 비우기는 표시된 행을 포함해 대화와 메시지를 지운다",
+    },
+    "project_file_purge.py": {
+        "purge_expired_trashed_projects": "30일 만료 프로젝트 영구 비우기가 표시된 행을 포함해 지운다",
+    },
+}
+
 #: Files whose DELETE on conversations is allowed without an adjacent messages
 #: DELETE: the account purge names `messages` as its own child-before-parent
 #: entry in `_USER_KEYED_TABLES`.
@@ -264,7 +281,7 @@ async def test_purge_waits_for_the_window_then_removes_rows_and_originals(store,
     early = await purge_deleted_conversations(
         SqliteD1(connection), now=NOW, delete_full_keys=await _delete_keys(bucket),
     )
-    assert early == {"conversations": 0, "messages": 0, "r2_keys": 0}
+    assert early == {"conversations": 0, "messages": 0, "r2_keys": 0, "failed_keys": 0}
     assert len(bucket.objects) == 1
 
     # 31 days: messages, the row and the stored original go together.
@@ -274,7 +291,7 @@ async def test_purge_waits_for_the_window_then_removes_rows_and_originals(store,
     late = await purge_deleted_conversations(
         SqliteD1(connection), now=NOW, delete_full_keys=await _delete_keys(bucket),
     )
-    assert late == {"conversations": 1, "messages": 2, "r2_keys": 1}
+    assert late == {"conversations": 1, "messages": 2, "r2_keys": 1, "failed_keys": 0}
     assert _scalar(
         connection, "SELECT COUNT(*) FROM conversations WHERE id=?", conversation
     ) == 0
@@ -312,7 +329,7 @@ async def test_a_dry_run_counts_what_it_would_shed_and_deletes_nothing(store, co
         delete_full_keys=await _delete_keys(bucket),
     )
 
-    assert counted == {"conversations": 1, "messages": 2, "r2_keys": 0}
+    assert counted == {"conversations": 1, "messages": 2, "r2_keys": 0, "failed_keys": 0}
     assert _scalar(
         connection, "SELECT COUNT(*) FROM conversations WHERE id=?", conversation
     ) == 1
@@ -356,7 +373,7 @@ async def test_purge_leaves_a_conversation_an_operator_just_restored(store, conn
 
     counts = await purge_deleted_conversations(SqliteD1(connection), now=NOW)
 
-    assert counts == {"conversations": 0, "messages": 0, "r2_keys": 0}
+    assert counts == {"conversations": 0, "messages": 0, "r2_keys": 0, "failed_keys": 0}
     assert _scalar(
         connection, "SELECT COUNT(*) FROM messages WHERE conversation_id=?", conversation
     ) == 2
@@ -462,6 +479,15 @@ def test_every_conversation_read_carries_the_marker_condition():
                 continue
             # Writes are the other guard's business; this one is about reads.
             if re.search(r"\b(?:DELETE|UPDATE|INSERT)\b", line, re.IGNORECASE):
+                continue
+            # Permanent-purge reads include marked rows on purpose.
+            enclosing = None
+            for above in range(index, -1, -1):
+                found = re.match(r"\s*(?:async\s+)?def\s+(\w+)\s*\(", lines[above])
+                if found:
+                    enclosing = found.group(1)
+                    break
+            if enclosing in _MARKER_GUARD_ALLOWED_FUNCTIONS.get(name, {}):
                 continue
             window = "\n".join(lines[index:index + 6])
             if "deleted_at" not in window:

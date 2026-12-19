@@ -15,7 +15,10 @@ from app.history import (
     D1HistoryStore, HistoryError, ORACLE_MESH_CLAIM_LEASE_SECONDS,
     ORACLE_MESH_CLAIMABLE_SQL, _changed_rows, _iso, _now_iso,
 )
-from app.history_constants import ORACLE_MESH_FAIR_ORDER_SQL, oracle_mesh_command_slot_sql
+from app.history_constants import (
+    ORACLE_MESH_COMMAND_FIFO_SQL, ORACLE_MESH_FAIR_ORDER_SQL,
+    oracle_mesh_command_fifo_sql, oracle_mesh_command_slot_sql,
+)
 from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
@@ -46,6 +49,15 @@ _HELPER_OWNED_BY_LINK_SQL = (
     "WHERE owned.dispatch_id=candidate.dispatch_id AND owned.link_id=? "
     "AND (owned.state='assigned' OR (owned.state='leased' AND owned.lease_until<=?)))"
 )
+
+# Only unclaimed writes enter the FIFO: helper ownership of such a row is
+# precisely an assigned job. Leased rows have already left the waiting line.
+_HELPER_FIFO_SQL = oracle_mesh_command_fifo_sql(same_side=(
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=waiting.dispatch_id "
+    "AND h.state='assigned') = "
+    "EXISTS (SELECT 1 FROM queue_helper_jobs AS h WHERE h.dispatch_id=candidate.dispatch_id "
+    "AND h.state='assigned')"
+))
 
 
 def _operation_json(operation):
@@ -132,6 +144,26 @@ class QueueHistoryStore(D1HistoryStore):
                 # The durable terminal row lets the poll cleanup retry later.
                 logging.getLogger(__name__).warning("pc_shell_input_cleanup=deferred")
 
+    #: #9124 A2: set only while the queue holds the direct-migration handoff store.
+    direct_handoffs = None
+
+    async def store_oracle_mesh_command_result(self, **kwargs):
+        key = await super().store_oracle_mesh_command_result(**kwargs)
+        advance, raw, dispatch_id = self.direct_handoffs, kwargs.get("raw"), kwargs.get("dispatch_id")
+        if advance is not None and isinstance(dispatch_id, str) and isinstance(raw, (str, bytes)):
+            try:
+                row = await self.db.prepare(
+                    "SELECT node_ref FROM oracle_mesh_dispatch WHERE dispatch_id=?"
+                ).bind(dispatch_id).first()
+                await advance.direct_handoff_output(
+                    dispatch_id=dispatch_id, output=raw,
+                    node=row["node_ref"] if row is not None else None,
+                    now=datetime.now(timezone.utc))
+            except Exception as failed:
+                logging.getLogger(__name__).warning(
+                    "direct_handoff_output=refused kind=%s", type(failed).__name__)
+        return key
+
     async def finish_oracle_mesh_dispatch(
         self, *, dispatch_id, outcome, receipt_ref=None, original_message_id=None,
     ):
@@ -139,6 +171,13 @@ class QueueHistoryStore(D1HistoryStore):
             dispatch_id=dispatch_id, outcome=outcome,
             receipt_ref=receipt_ref, original_message_id=original_message_id,
         )
+        if finished and self.direct_handoffs is not None:
+            try:
+                await self.direct_handoffs.direct_handoff_finish(
+                    dispatch_id=dispatch_id, outcome=outcome, now=datetime.now(timezone.utc))
+            except Exception as failed:
+                logging.getLogger(__name__).warning(
+                    "direct_handoff_finish=refused kind=%s", type(failed).__name__)
         if not finished and receipt_ref is None:
             # A page reply is inspected, not consumed, so its row is still pending (see page_expiry).
             finished = await finish_open_page(self, dispatch_id, outcome)
@@ -224,7 +263,8 @@ class QueueHistoryStore(D1HistoryStore):
                 # #9124 step six: in the same savepoint, so no poll claims it in between. A
                 # failure here leaves the command with the executor, never unstaged.
                 try:
-                    await self.helper_commands.offer(row, arguments, job_operation)
+                    await self.helper_commands.offer(row, arguments, job_operation,
+                                                     background=background)
                 except Exception:
                     logging.getLogger(__name__).warning("pc_helper_commands_assign=deferred")
             connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
@@ -305,6 +345,7 @@ class QueueHistoryStore(D1HistoryStore):
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
             "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
+            f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"{owned[0] + ' ' if owned[0] else ''}"
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1"
         ).bind(now, int(short_only is True), now, now, MAX_ACTIVE_PER_DEVICE, now, *owned[1]).first()
@@ -349,7 +390,8 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL "
             "AND (active.claimed_until IS NULL OR active.claimed_until>?) "
-            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id))"
+            "AND (active.node_ref=candidate.node_ref OR active.device_id=candidate.device_id)) "
+            f"AND {_HELPER_FIFO_SQL if self.helper_jobs is not None else ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"{' ' + owned_sql if owned_sql else ''}"
         ).bind(
             nonce_sha256, lease,
@@ -383,10 +425,12 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def consume_oracle_mesh_dispatch(
         self, *, dispatch_id, nonce, node_ref=None, inspect_result=False, result_receipt=None,
+        image_receipt_mode=None,
     ):
         accepted = await super().consume_oracle_mesh_dispatch(
             dispatch_id=dispatch_id, nonce=nonce, node_ref=node_ref,
-            inspect_result=inspect_result, result_receipt=result_receipt)
+            inspect_result=inspect_result, result_receipt=result_receipt,
+            image_receipt_mode=image_receipt_mode)
         if isinstance(accepted, dict) and accepted.get("claim") == "first":
             try:
                 await self.db.prepare(
@@ -497,7 +541,7 @@ class QueueHistoryStore(D1HistoryStore):
         if row is None or row.get("background") is not True:
             return row
         details = await self.db.prepare(
-            "SELECT device_id, node_ref, root_ref, "
+            "SELECT device_id, node_ref, root_ref, claimed_until, "
             "CASE WHEN nonce_sha256 IS NULL THEN 0 ELSE 1 END AS claimed "
             "FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?"
         ).bind(dispatch_id, user_id).first()

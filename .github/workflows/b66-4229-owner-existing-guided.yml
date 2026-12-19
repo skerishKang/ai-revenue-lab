@@ -90,6 +90,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install pinned headless browser
         run: |
           python -m pip install --disable-pip-version-check --quiet "playwright==1.55.0"

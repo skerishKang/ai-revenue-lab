@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import inspect
 import json
+import logging
 import re
 import time
 import uuid
@@ -62,6 +63,7 @@ from .auth_routes import (
     current_user_id,
 )
 from .history import _row_to_dict
+from .swallowed_failure_log import log_swallowed_failure
 from .pc_device_pairing_store import (
     mesh_presence_account_cleanup_statements,
     oracle_mesh_dispatch_identity_cleanup_statements,
@@ -73,6 +75,7 @@ from .pc_device_pairing_store import (
 #: records can be deleted with the account instead of waiting for a later step.
 #: The second mapping source, ``auth_account_link_cache``, is transient and is
 #: itself deleted by this batch, so it is read before the batch runs.
+_LOG = logging.getLogger(__name__)
 _SHARED_SUBJECT_PREFIX = "shared:"
 _SUBJECT_RE = re.compile(r"sub_[A-Za-z0-9_-]{1,128}")
 _CHAT_PRODUCTS = frozenset({"b62", "b54-padiem-claw"})
@@ -296,7 +299,9 @@ async def _drain_cleanup(request, db, targets: list[tuple[str, str]]) -> dict[st
             deadline=time.monotonic() + max(float(REQUEST_CLEANUP_BUDGET_SECONDS), 0.0),
             call_timeout=max(float(REQUEST_CLEANUP_CALL_TIMEOUT_SECONDS), 0.0),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="drain_cleanup", exc=exc)
         # The items are committed; the daily pass picks them up. The caller
         # still reports them as not finished.
         return {"done": 0, "failed": 0, "waiting": 0, "pending": len(ids)}
@@ -482,9 +487,15 @@ async def _account_link_subjects(db, user_id: str) -> list[str]:
 #: that subject so the records are deleted with the account.
 #: feature_usage_daily(#9679)는 사용자 식별 칸이 없는 일간 숫자 집계 표라
 #: 이 삭제 목록에 넣지 않는다. 남기는 이유는 운영 문서 2.3절에 적었다.
+#: ai_usage_daily(#9679 3단계)도 날짜·등급·작업 종류·개수·토큰뿐이라 넣지 않는다.
+#: active_user_hashes(#9679)는 그날만 남는 일일 해시 집합이라 날짜가 바뀌면
+#: 지난 날 행을 지우는 방식으로 정리하고, 비밀값 표도 그날 행만 남긴다.
 _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     # Children that only the parent row ties to the account.
     ("messages", "conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)"),
+    # #10018: attachment links and rows; the objects go with the user prefix.
+    ("chat_attachment_links", "user_id = ?"),
+    ("chat_attachments", "user_id = ?"),
     ("conversations", "user_id = ?"),
     ("projects", "user_id = ?"),
     ("project_files", "user_id = ?"),
@@ -556,6 +567,8 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     ("document_convert_jobs", "user_id = ?"),
     ("document_convert_items", "user_id = ?"),
     ("claw_push_subscription", "member_id = ?"),
+    # Includes legacy local IDs and canonical turns whose link has since expired.
+    ("chat_pc_work_turns", "product_user_id = ?"),
     ("pc_pairing_codes", "user_id = ?"),
     ("pc_install_tokens", "user_id = ?"),
     # The link deletion cascades to the device verifier and its replay rows (157).
@@ -612,6 +625,7 @@ _SUBJECT_KEYED_TABLES: tuple[tuple[str, str], ...] = (
      "rule_id IN (SELECT rule_id FROM claw_rules WHERE canonical_subject_id = ?)"),
     ("claw_proposals", "approved_by = ?"),
     ("claw_rules", "canonical_subject_id = ?"),
+    ("chat_pc_work_turns", "subject_ref = ?"),
 )
 
 #: Live user-keyed tables the batch deliberately does not ``DELETE``, with the
@@ -685,10 +699,12 @@ def _delete_batch(
     here, in the same transaction as the account: the BookAI records and the
     claw scheduled-automation chain reference the account only by subject.
     """
-    statements: list = []
     # Subject-keyed statements must run before the account-keyed rows remove
     # the mapping tables, and the claw chain reads claw_rules, so it goes
     # before the rules themselves.
+    from .pc_work_metrics_store import revoke_turn_proofs
+
+    statements = revoke_turn_proofs(db, user_id, bookai_subjects)
     for subject in bookai_subjects:
         statements.extend(
             db.prepare(f"DELETE FROM {table} WHERE {where}").bind(subject)
@@ -829,7 +845,8 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
     try:
         link_subjects = await _account_link_subjects(db, user_id) if user_id else []
         shadow_subject = await _shadow_canonical_subject(db, user_id) if user_id else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_subject_lookup", exc=exc)
         return _auth_error(503, "account_delete_unavailable", "지금 계정 탈퇴를 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.")
     subjects = bookai_subjects(
         (row or {}).get("provider_subject"),
@@ -909,7 +926,7 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
 
     failure = await _revoke_canonical_session(request) if bookai_subject_id is None else None
     if failure is not None:
-        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 다시 시도해 주세요.")
+        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.")
 
     queue_client = getattr(request.app.state, "queue_client", None)
     include_pc_queue_data = queue_client is None
@@ -960,20 +977,20 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 user_ids=(user_id,) if user_id else (),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         if user_id is not None:
             await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         if user_id is not None:
             invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_owner_scope", exc=exc)
 
     # #7557: Google grants, R2 objects and the file lane, now. Whatever fails
     # stays committed as a pending item and is retried; the answer says so.
@@ -1140,7 +1157,8 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
     try:
         if not await _consume_service_id(store, verified["service_id"], verified["at"]):
             return JSONResponse({"error": {"code": "rpc_replay_detected"}}, status_code=409)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_consume_service_id", exc=exc)
         return JSONResponse({"error": {"code": "account_delete_unavailable"}}, status_code=503)
     payload = verified["payload"]
     if (
@@ -1204,18 +1222,18 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
                 user_ids=(user_id,),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_owner_scope", exc=exc)
     # Same external cleanup as the self-service route (#7557). The signed
     # caller's answer shape is unchanged; unfinished items stay pending and
     # are retried by the daily pass.

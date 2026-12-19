@@ -19,6 +19,7 @@ from .central_model_control_routes import _central_admin
 from .email_confirmation import PersonaEmailConfirmationError, confirm_persona_key_email
 from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
                                 public_row, account_is_admin)
+from .swallowed_failure_log import log_swallowed_failure
 
 log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
@@ -49,10 +50,15 @@ async def _failure(request):
             ip = (request.headers.get("cf-connecting-ip") or "unavailable").strip()
             window = await gate.record_failure_window(
                 identifier="persona-key:" + ip, raw_ip=ip)
-            if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
-                return _json({"error": {"code": "persona_key_rate_limited"}}, 429)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="persona_key_routes",
+                stage="failure_rate_limit", exc=exc)
+            return _json({"error": {"code": "auth_storage_error"}}, 503)
+        if getattr(window, "reason", None) == "authority_unavailable":
+            return _json({"error": {"code": "auth_storage_error"}}, 503)
+        if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
+            return _json({"error": {"code": "persona_key_rate_limited"}}, 429)
     return _json({"error": {"code": "persona_key_invalid"}}, 401)
 
 
@@ -69,7 +75,9 @@ async def persona_key_login(request):
         if row is not None and await account_is_admin(
                 getattr(request.app.state, "central_model_admin_authorizer", None), row["user_id"]):
             row = None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="persona_key_login", exc=exc)
         return _json({"error": {"code": "auth_storage_error"}}, 503)
     if row is None:
         return await _failure(request)
@@ -90,14 +98,18 @@ async def persona_key_login(request):
             provider_subject=provider_subject, authenticated_at=now, expires_at=expires_at)
     except CanonicalSessionEstablishmentFailed:
         return _json({"error": {"code": "auth_storage_error"}}, 503)
-    except Exception:
-        sid = None
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes",
+            stage="persona_key_login_identity_shadow", exc=exc)
+        return _json({"error": {"code": "auth_storage_error"}}, 503)
     token = create_session_token(settings, row["user_id"], canonical_session_id=sid,
                                  persona_key_id=row["id"])
     try:
         await store.touch(row["id"])
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="persona_key_login_touch", exc=exc)
     audit = _audit(request)
     if audit is not None:
         await audit.append(actor_user_id=row["user_id"], action="persona_key_login",
@@ -126,7 +138,8 @@ async def admin_persona_keys_issue(request):
             admin_authority=getattr(request.app.state, "central_model_admin_authorizer", None))
     except PersonaKeyError as exc:
         return _error(exc.code, exc.status)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(log, event="persona_key_routes", stage="admin_persona_keys_issue", exc=exc)
         return _error("persona_key_unavailable", 503)
     confirmation = None
     # #9475 후속: 구글 정준 행의 이메일은 이미 구글 로그인에서 서버가 확인했다.

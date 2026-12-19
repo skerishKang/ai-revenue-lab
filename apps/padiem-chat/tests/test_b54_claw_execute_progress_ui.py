@@ -106,26 +106,6 @@ FORBIDDEN_PROGRESS_TOKENS = (
 # ── static structural contracts ────────────────────────────────────────────
 
 
-def test_wait_surface_is_declared_inside_the_claw_form() -> None:
-    html = index_html()
-    line = [ln for ln in html.splitlines() if 'id="clawWait"' in ln]
-    assert len(line) == 1, "exactly one elapsed wait node"
-    assert 'role="timer"' in line[0]
-    # A ticking clock must not chatter through a live region: role=timer is
-    # implicitly aria-live off and the surface states that explicitly.
-    assert 'aria-live="off"' in line[0]
-    assert 'aria-live="polite"' not in line[0]
-    assert "hidden" in line[0]
-    # It sits between the canonical status region and the recovery hint, inside
-    # the Claw manual form.
-    status_at = html.index('id="clawStatus"')
-    wait_at = html.index('id="clawWait"')
-    hint_at = html.index('id="clawRetryHint"')
-    form_at = html.index('id="clawManualForm"')
-    assert form_at < status_at < wait_at < hint_at
-    assert html.count('id="clawWait"') == 1
-
-
 def test_wait_is_local_elapsed_state_only() -> None:
     block = wait_block()
     # One ticker, fixed thresholds, and a documented grace delay.
@@ -155,7 +135,7 @@ def test_exactly_one_explicit_dispatch_path_starts_the_wait() -> None:
     assert definition_count("beginClawWait") == 1
     shipped = combined_source()
     execute_body = shipped[shipped.index("async function runClawExecution()"):]
-    execute_body = execute_body[: execute_body.index("if (deps.clawExecuteButton) {")]
+    execute_body = execute_body[: execute_body.index("\n      return {\n        setClawDocumentAction,")]
     # The timer starts only after the single-flight and cooldown guards, and only
     # for a payload the form actually accepted.
     guard = execute_body.index("if (deps.clawRetryRemaining() > 0) return;")
@@ -190,18 +170,9 @@ def test_wait_timer_lifecycle_is_closed() -> None:
     assert observed["conv"]["teardown"]["resetView"]["clearClawWait"] == 1
     # auth loss (claw-session.js owns the session teardown).
     assert observed["session"]["authLoss"]["waitCalls"] == 1
-    # dispatch + success/failure finally + automation navigation + the app.js
-    # wiring (clearWait: clearClawWait) run in the real-app.js journey above.
-    checks = _run_harness()["checks"]
-    for name in (
-        "SUCCESS_CLEARS_WAIT",
-        "RETRY_AFTER_HANDOFF_CLEARS_WAIT",
-        "AUTOMATION_NAVIGATION_CLEARS_WAIT",
-        "AUTH_LOSS_CLEARS_WAIT",
-        "CLEARED_WAIT_NEVER_RETURNS",
-        "STALE_COMPLETION_CANNOT_RESTART_WAIT",
-    ):
-        assert checks.get(name) is True, name
+    # #9663 stage 4: the real-app.js execute journey that observed the
+    # dispatch/finally/navigation clear paths is gone with the manual form;
+    # the module-owned teardown observations above remain the live proof.
     # Teardown only ever stops: it cannot start a timer, so a late completion
     # cannot resurrect a cleared wait. (금지 계약 — 이유는 docstring.)
     teardown = function_body("clearClawWait", end="\n      }")
@@ -922,89 +893,6 @@ def _run_harness() -> dict:
     assert result.returncode == 0, f"harness exited {result.returncode}: {result.stderr}"
     line = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else "{}"
     return json.loads(line)
-
-
-def test_behavioral_harness_passes() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, f"behavioral harness failed: {payload}"
-
-
-def test_behavioral_elapsed_wait_journey() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    checks = payload["checks"]
-    for name in (
-        "ONE_TIMER_PER_DISPATCH",
-        "IMMEDIATE_RUNNING_NO_ELAPSED_CLAIM",
-        "ELAPSED_HIDDEN_WITHIN_GRACE",
-        "ELAPSED_APPEARS_WITHOUT_NETWORK",
-        "LONG_WAIT_ANNOUNCED_AT_THRESHOLD",
-        "VERY_LONG_WAIT_ANNOUNCED_AT_THRESHOLD",
-        "WAIT_STAYS_LOCAL_AND_BOUNDED",
-        "BOUNDED_LIVE_ANNOUNCEMENTS",
-        "NO_PER_SECOND_STATUS_CHURN",
-        "LOCALE_SWITCH_PRESERVES_ELAPSED",
-        "ELAPSED_CONTINUES_AFTER_LOCALE_SWITCH",
-        "SUCCESS_CLEARS_WAIT",
-        "CLEARED_WAIT_NEVER_RETURNS",
-        "WAIT_VISIBLE_BEFORE_PRE_DISPATCH_DENIAL",
-        "RETRY_AFTER_HANDOFF_CLEARS_WAIT",
-        "WAIT_DOES_NOT_SURVIVE_THE_HANDOFF",
-        "LONG_WAIT_COPY_BEFORE_AMBIGUOUS_FAILURE",
-        "AMBIGUOUS_FAILURE_CLEARS_WAIT",
-        "NO_REPLAY_AFTER_AMBIGUOUS_FAILURE",
-        "NETWORK_FAILURE_CLEARS_WAIT",
-        "WAIT_VISIBLE_BEFORE_NAVIGATION",
-        "AUTOMATION_NAVIGATION_CLEARS_WAIT",
-        "NAV_CLEARED_WAIT_STAYS_CLEARED",
-        "NAVIGATION_RELEASES_WAIT",
-        "WAIT_VISIBLE_BEFORE_AUTH_LOSS",
-        "AUTH_LOSS_CLEARS_WAIT",
-        "STALE_COMPLETION_CANNOT_RESTART_WAIT",
-        "EXECUTE_POST_COUNT_MATCHES_USER_ACTIONS",
-        "NO_FABRICATED_COPY",
-        "NO_PLACEHOLDER_LEAK",
-        "NO_RUN_HISTORY_POLLING_DURING_WAIT",
-    ):
-        assert checks.get(name) is True, name
-    # The clock is the only rendered wait value, and it always carries a unit.
-    writes = payload["statusWrites"]
-    assert writes, writes
-    assert all("%" not in w for w in writes)
-    assert not any(re.search(r"\d+\s*(?:경과|Elapsed)", w) for w in writes)
-    # The elapsed readout rendered real values from the shipped template.
-    clock_writes = [w for w in payload["waitWrites"] if w]
-    assert clock_writes, payload["waitWrites"]
-    table = locale_table()
-    templates = [table[language]["claw-wait-elapsed"] for language in ("ko", "en")]
-    expected = re.compile(
-        "^(?:"
-        + "|".join(re.escape(t).replace(re.escape("{seconds}"), r"\d+") for t in templates)
-        + ")$"
-    )
-    # Both languages were exercised, so both templates must have rendered.
-    assert all(expected.match(w) for w in clock_writes), clock_writes
-    assert any("\uac00" <= ch <= "\ud7a3" for w in clock_writes for ch in w)
-    assert any("Elapsed" in w for w in clock_writes)
-
-
-def test_behavioral_wait_stays_within_existing_authority() -> None:
-    payload = _run_harness()
-    assert payload.get("ok") is True, payload
-    allowed = {
-        "/api/auth/status",
-        "/api/auth/logout",
-        "/api/projects",
-        "/api/conversations",
-        "/api/claw/runs",
-        "/api/claw/memory",
-        "/api/claw/automation/rules",
-        "/api/claw/manual-intake/execute",
-    }
-    urls = {r["url"].split("?")[0] for r in payload["requests"]}
-    assert urls <= allowed, urls - allowed
-    execute_posts = [r for r in payload["requests"] if r["url"] == "/api/claw/manual-intake/execute"]
-    assert execute_posts and all(r["method"] == "POST" for r in execute_posts)
 
 
 if __name__ == "__main__":

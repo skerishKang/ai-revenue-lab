@@ -22,6 +22,10 @@ from .oracle_mesh_desktop_ops import _desktop_text_ref
 from .oracle_mesh_helper_report import helper_report_fields
 from .mesh_presence_diagnostics import BeatTrace
 from .oracle_mesh_presence import _read_presence, _record_mesh_presence
+from .swallowed_failure_log import log_swallowed_failure
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _oracle_mesh_poll_max_bytes(dispatch: dict[str, Any]) -> int | None:
@@ -114,6 +118,16 @@ def _cancel_poll_base(request: Request) -> str:
     if base is None:
         base = getattr(settings, "public_base_url", "")
     return base if isinstance(base, str) else ""
+
+
+def cancel_poll_fields(base: str, mesh_source: Any, dispatch_id: str) -> dict[str, Any]:
+    """Return the existing per-dispatch cancel capability when its public base is enabled."""
+    if not base or mesh_source is None:
+        return {}
+    return {
+        "cancel_poll_url": base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
+        "cancel_token": mesh_source.cancel_check_token(dispatch_id),
+    }
 
 
 def beat_trace(request: Request) -> BeatTrace:
@@ -271,12 +285,7 @@ async def _oracle_mesh_read_poll_answer(request: Request) -> JSONResponse:
     # and the client simply never self-cancels (the backstop still bounds it).
     cancel_fields: dict[str, Any] = {}
     if user_mode:
-        public_base = _cancel_poll_base(request)
-        if public_base:
-            cancel_fields = {
-                "cancel_poll_url": public_base.rstrip("/") + ORACLE_MESH_READ_CANCEL_POLL_PATH,
-                "cancel_token": mesh_source.cancel_check_token(pending["dispatch_id"]),
-            }
+        cancel_fields = cancel_poll_fields(_cancel_poll_base(request), mesh_source, pending["dispatch_id"])
     detached = pending.get("shell_detached")
     system_detached = detached is True and not user_mode
     return _response({
@@ -340,9 +349,11 @@ async def oracle_mesh_read_cancel_check(request: Request) -> JSONResponse:
     client-side deadline, so a command that never answers would otherwise hold that
     PC - and every operation queued behind it - open indefinitely.
 
-    Anything unreadable answers ``cancelled: false``. A transport or store problem
-    is not an owner's stop, and the one thing this must never do is end a real
-    command on a real PC because a read failed.
+    Anything unreadable is an error, never ``cancelled: false``. A transport or
+    store problem is not an owner's stop, and it is also not a confirmed "not
+    cancelled": the caller that releases a held PC command on this answer
+    (#105) must be able to tell the two apart, or it would send work on a read
+    that never happened. A failed read never ends a real command either.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -365,8 +376,10 @@ async def oracle_mesh_read_cancel_check(request: Request) -> JSONResponse:
     try:
         cancelled = await reader(dispatch_id=dispatch_id)
     except Exception:
-        return _response({"ok": True, "cancelled": False})
-    return _response({"ok": True, "cancelled": cancelled is True})
+        return _error(503, "oracle_mesh_cancel_unavailable")
+    if not isinstance(cancelled, bool):
+        return _error(503, "oracle_mesh_cancel_unavailable")
+    return _response({"ok": True, "cancelled": cancelled})
 
 
 async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
@@ -382,7 +395,12 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
     The token is the whole authority. A request whose token is not this dispatch's own
     answers 404 with a fixed body, so a caller without it learns nothing — not even
     whether the dispatch exists. An unreadable store answers ``cancelled: false``
-    (never end a real command on a read failure), exactly like the executor leg.
+    so a read failure never ends a real command; lifecycle then cannot be verified.
+
+    #105: a caller that releases work on this answer (a PC helper about to send a browser
+    step) asks with ``"strict": true``. Then an unreadable store is an error, never
+    ``cancelled: false``, the rule #9994 gave the executor's own stop read. Without it the
+    answer is the one above.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -399,15 +417,21 @@ async def oracle_mesh_read_cancel_poll(request: Request) -> JSONResponse:
         return _error(404, "not_found")
     if not mesh_source.cancel_check_token_matches(dispatch_id, token):
         return _error(404, "not_found")
+    unconfirmed = (_error(503, "oracle_mesh_cancel_unavailable") if body.get("strict") is True
+                   else _response({"ok": True, "cancelled": False}))
     history_store = getattr(request.app.state, "history_store", None)
     reader = getattr(history_store, "oracle_mesh_dispatch_cancellation", None)
     if not callable(reader):
-        return _response({"ok": True, "cancelled": False})
+        return unconfirmed
     try:
-        cancelled = await reader(dispatch_id=dispatch_id)
+        cancelled = await reader(dispatch_id=dispatch_id, active_only=True)
     except Exception:
-        return _response({"ok": True, "cancelled": False})
-    return _response({"ok": True, "cancelled": cancelled is True})
+        return unconfirmed
+    if cancelled is None:
+        return _error(404, "not_found")
+    if type(cancelled) is not bool:
+        return unconfirmed
+    return _response({"ok": True, "cancelled": cancelled})
 
 
 async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
@@ -428,7 +452,9 @@ async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
     opposite default from cancel-check, for the same reason read the other way: an
     unreadable answer must never be what ends a command on a customer machine. The
     cost of the safe reading is one more minute of a wedged line, and the line is
-    retried on the next command anyway.
+    retried on the next command anyway. The degraded answer carries ``ok: false``
+    so it cannot read as a normal successful read; the executor only clears a
+    line on ``ok: true`` and ``working: false``.
     """
     mesh_source = _channel_source(request)
     if mesh_source is None:
@@ -455,8 +481,11 @@ async def oracle_mesh_read_busy_check(request: Request) -> JSONResponse:
         return _error(503, "oracle_mesh_unconfigured")
     try:
         live = await reader(node_ref=node_ref, except_dispatch_id=dispatch_id)
-    except Exception:
-        return _response({"ok": True, "working": True, "live_claims": 1})
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_poll",
+            stage="oracle_mesh_read_busy_check", exc=exc)
+        return _response({"ok": False, "working": True, "live_claims": 1})
     return _response({"ok": True, "working": live > 0, "live_claims": live})
 
 
@@ -518,7 +547,7 @@ async def oracle_mesh_read_lane_status(request: Request) -> JSONResponse:
     if callable(loader):
         for device_id in device_ids:
             try:
-                row = await loader(device_id)
+                row = await loader(device_id=device_id)
             except Exception:
                 row = None
             beats.append({

@@ -189,4 +189,6 @@ def test_separate_generic_chat_retry_policy_preserved():
     assert "if (clawGeneralRequest)" in definition_source("buildRetryBox")
     assert 'hint.textContent = deps.uiT("claw-general-check-runs")' in definition_source("buildRetryBox")
     assert 'requestAnswer(retryMessages, retrySkill' in definition_source('buildRetryBox')
-    assert "runClawExecution" in APP
+    # #9663 stage 4: the execute entry lives in the run module (the form
+    # wiring that referenced it from app.js is removed).
+    assert "async function runClawExecution()" in definition_source("runClawExecution")

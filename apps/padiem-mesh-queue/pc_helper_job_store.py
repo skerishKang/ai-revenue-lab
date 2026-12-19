@@ -29,6 +29,13 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   secret and not an authority: who may act on an attempt is decided by the device key and
   this table. It lets step six name any attempt, old or current, without storing more.
 
+* #105: a browser step is a console-mode command the helper may also run (step six's browser
+  switch). It is assigned by its own conditional INSERT (``assign_browser_job``, not an RPC
+  name), only to a link whose last ask within one lease said its helper runs browser steps
+  and takes the per-job stop read; any other ask, or no ask for a lease, hands a step that is
+  still waiting back to the executor untouched. A taken step keeps the PC's console line, so
+  browser steps on one PC still run one at a time, as they do on the console.
+
 Audit lines (standard output, like the door): ``pc_helper_job action=<take|assign> result=...``
 with the internal reason, the PC's last six characters, a short source digest and the attempt
 number. Never a key, a signature, a nonce, a token or a command body.
@@ -40,6 +47,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 
+from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
@@ -79,6 +87,32 @@ _ASSIGN = """
     ON CONFLICT(dispatch_id) DO NOTHING RETURNING link_id
 """
 
+#: #105: one browser step. The same INSERT for a console-mode, foreground, one-attempt command
+#: whose reference is a browser step's; the command store checked the bytes before it asks.
+_ASSIGN_BROWSER = """
+    INSERT INTO queue_helper_jobs(dispatch_id, link_id, mesh_node_id, state, attempt, assigned_at)
+    SELECT d.dispatch_id, l.link_id, l.mesh_node_id, 'assigned', 0, ?
+    FROM oracle_mesh_dispatch AS d
+    JOIN pc_device_links AS l ON l.user_id=d.user_id AND l.mesh_node_id=d.node_ref
+    JOIN pc_device_keys AS k ON k.link_id=l.link_id
+    WHERE d.dispatch_id=? AND d.state='pending' AND d.nonce_sha256 IS NULL
+      AND d.kind='command' AND COALESCE(d.user_mode,0)=0 AND COALESCE(d.read_only,0)=0
+      AND substr(d.tool_request_ref, 1, 11)='pc_browser:'
+      AND NOT EXISTS (SELECT 1 FROM queue_background_dispatch AS b
+                      WHERE b.dispatch_id=d.dispatch_id AND b.background=1)
+      AND COALESCE(d.termination,'')<>'cancelled'
+      AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
+    LIMIT 1
+    ON CONFLICT(dispatch_id) DO NOTHING RETURNING link_id
+"""
+
+#: Browser steps still waiting for a helper. Only browser steps are console-mode rows here.
+_WAITING_BROWSER = """
+    SELECT h.dispatch_id, h.link_id, d.node_ref FROM queue_helper_jobs AS h
+    JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
+    WHERE h.state='assigned' AND COALESCE(d.user_mode,0)=0
+"""
+
 _LIVE_LINK = """
     EXISTS (SELECT 1 FROM pc_device_links AS l JOIN pc_device_keys AS k ON k.link_id=l.link_id
             WHERE l.link_id=queue_helper_jobs.link_id AND l.state='active'
@@ -102,14 +136,16 @@ _SWEEP = f"""
 """
 
 _CANDIDATES = f"""
-    SELECT h.dispatch_id, h.attempt FROM queue_helper_jobs AS h
+    SELECT h.dispatch_id, h.attempt, COALESCE(candidate.user_mode,0) AS user_mode
+    FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS candidate ON candidate.dispatch_id=h.dispatch_id
     WHERE h.link_id=? AND h.state IN ('assigned', 'leased') AND candidate.state='pending'
     ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT ?
 """
 
 _JOB = """
-    SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at,
+    SELECT d.dispatch_id, d.kind, d.command_text, d.expires_at, d.tool_request_ref,
+           COALESCE(d.user_mode,0) AS user_mode,
            COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END) AS read_only,
            b.job_operation_json
     FROM oracle_mesh_dispatch AS d
@@ -125,25 +161,47 @@ class PcHelperJobStore:
         self.door = door
         #: When each link's helper last asked this door, verified and within budget (step six).
         self._asked: dict[str, int] = {}
+        #: #105: the links whose last ask said their helper runs browser steps.
+        self._browser: set[str] = set()
+        #: #105: set only while the helper browser switch is on (and the stop read with it).
+        self.browser_jobs = False
         #: Step six: a job the helper runs itself never holds the PC's console, so its take marks
         #: the console released and another command for the same PC may run beside it. Set only
         #: while the helper commands switch is on; off, the one-command-per-console rule stands.
         self.release_console = False
+        self.cancel_fields = None
 
-    def present(self, link_id) -> bool:
-        """Whether this link's helper asked its jobs door within one claim lease."""
+    def present(self, link_id, *, browser=False) -> bool:
+        """Whether this link's helper asked its jobs door within one claim lease (and, for a
+        browser step, said at that ask that it runs them)."""
         asked = self._asked.get(link_id)
         epoch = int(self.door._now().timestamp())
-        return asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
+        return (asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
+                and (not browser or link_id in self._browser))
 
-    def _note_asked(self, link_id, epoch) -> None:
+    def _note_asked(self, link_id, epoch, *, browser=False) -> None:
         self._asked = {link: at for link, at in self._asked.items()
                        if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         self._asked[link_id] = epoch
+        self._browser = {link for link in self._browser if link in self._asked and link != link_id}
+        if browser:
+            self._browser.add(link_id)
 
     async def sweep(self) -> None:
         """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
         await self.db.prepare(_SWEEP).run()
+        # #105: a waiting browser step goes back to the executor, untouched, as soon as its
+        # link's helper has not said within one lease that it runs browser steps.
+        for row in await self.db.prepare(_WAITING_BROWSER).all():
+            if self.present(row["link_id"], browser=True):
+                continue
+            written = await self.db.prepare(
+                "UPDATE queue_helper_jobs SET state='ended' "
+                "WHERE dispatch_id=? AND link_id=? AND state='assigned'"
+            ).bind(row["dispatch_id"], row["link_id"]).run()
+            if _changed_rows(written) == 1:
+                self.door._audit("handed_back", "browser_not_offered", row["node_ref"], "",
+                                 head="pc_helper_job action=assign", tail=" attempt=none")
 
     async def assign_pc_helper_job(self, *, dispatch_id):
         """Give one never-claimed user-mode command to the helper path (internal RPC, step six calls it)."""
@@ -156,6 +214,20 @@ class PcHelperJobStore:
             return {"outcome": "assigned"}
         reason = await self._assign_refusal(dispatch_id)
         self.door._audit("refused", reason, await self._node_of(dispatch_id), "",
+                         head="pc_helper_job action=assign", tail=" attempt=none")
+        return {"outcome": "unknown"}
+
+    async def assign_browser_job(self, *, dispatch_id):
+        """Give one never-claimed browser step to the helper path (#105; not an RPC name)."""
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            return {"outcome": "unknown"}
+        written = await self.db.prepare(_ASSIGN_BROWSER).bind(_now_iso(), dispatch_id).first()
+        node = await self._node_of(dispatch_id)
+        if written is not None:
+            self.door._audit("assigned", "browser", node, "",
+                             head="pc_helper_job action=assign", tail=" attempt=0")
+            return {"outcome": "assigned"}
+        self.door._audit("refused", "browser_refused", node, "",
                          head="pc_helper_job action=assign", tail=" attempt=none")
         return {"outcome": "unknown"}
 
@@ -187,14 +259,23 @@ class PcHelperJobStore:
             return "not_a_user_mode_command"
         return "no_live_link" if not row["live_link"] else "refused"
 
-    async def take_pc_helper_job(self, *, node, body_sha256, device_proof):
+    async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
+                                 browser_opt_in=False):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
+        if type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool:
+            return {"outcome": "unknown"}
+        # #105: a helper runs browser steps only with the confirmed stop read before the send.
+        browser = (self.browser_jobs and browser_opt_in and cancel_opt_in
+                   and self.cancel_fields is not None)
+
         async def take(link_id, epoch):
-            self._note_asked(link_id, epoch)
+            self._note_asked(link_id, epoch, browser=browser)
             job = await self._take(link_id)
             if job is None:
                 reply = {"outcome": "empty", "server_time": epoch}
                 return reply, "empty", "none_waiting", " attempt=none"
+            if cancel_opt_in and self.cancel_fields is not None:
+                job.update(self.cancel_fields(job["dispatch_id"]))
             reply = {"outcome": "taken", "job": job, "server_time": epoch}
             return reply, "taken", "leased", " attempt=%d" % job["attempt"]
 
@@ -227,7 +308,8 @@ class PcHelperJobStore:
                     ).bind(attempt, digest, lease, _now_iso(), dispatch_id, link_id,
                            row["attempt"]).run()
                     kept = _changed_rows(written) == 1
-                if kept and self.release_console:
+                # #105: a browser step keeps the console line, one step per PC at a time.
+                if kept and self.release_console and row["user_mode"] == 1:
                     await self.db.prepare(
                         "UPDATE queue_background_dispatch SET console_released=1, "
                         "console_released_at=COALESCE(console_released_at, ?) WHERE dispatch_id=?"
@@ -246,9 +328,15 @@ class PcHelperJobStore:
     async def _job(self, dispatch_id, attempt, lease):
         row = await self.db.prepare(_JOB).bind(dispatch_id).first()
         operation = row["job_operation_json"]
-        return {
+        job = {
             "dispatch_id": dispatch_id, "attempt": attempt, "lease_until": _epoch(lease),
             "kind": row["kind"], "command_text": row["command_text"],
             "operation": json.loads(operation) if operation else None,
             "read_only": bool(row["read_only"]), "expires_at": row["expires_at"],
         }
+        if row["user_mode"] == 0:
+            # #105: only a browser step is a console-mode row here; say which, never guess.
+            op = browser_step_op(row["tool_request_ref"], row["command_text"])
+            if op is not None:
+                job["browser_op"] = op
+        return job

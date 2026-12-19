@@ -100,8 +100,8 @@
 ## 5. 도우미 0.4 배포
 
 1. 0.4 소스 머지(스위치 꺼짐). 도우미 빌드 고정 의존성(`requirements-pc-document-parser-build.txt`)에 `cryptography`를 고정 버전으로 더하고 제3자 고지를 갱신한다. Windows 기본 암호 API에는 Ed25519가 없다. 의존성이 없는 빌드에서는 키를 쓰지 못해 문 클라이언트가 꺼진 채로 남는다(7단계 접속 클라이언트가 그렇게 동작한다).
-2. 정식 빌드(`build-windows-helper.ps1`)와 짝 릴리스 후보(CI `pc-helper-release-candidate`).
-3. #9523·#9484 순서: 릴리스 호스트에 바이트를 먼저 올리고 해시를 확인한 뒤, 서버의 고정 해시·manifest를 바꾸는 PR을 머지·배포한다.
+2. 짝 릴리스 후보는 CI `pc-helper-release-candidate`에서만 만든다. 빌드 Python은 패치 판까지 고정되어(현재 3.12.10) 같은 커밋이면 같은 바이트가 나오고, 빌드 도구는 `requirements-pc-document-parser-build.txt`의 고정 판을 쓴다. 로컬 빌드는 바이트가 달라질 수 있어 정본으로 쓰지 않는다.
+3. 게시와 검증은 `tools/helper_release.ps1 -RunId <CI 실행 번호>` 한 명령으로 한다(#9942). 기본값은 드라이런이다: 후보 산출물을 내려받아 manifest 해시와 대조하고, 서버 `.env`의 `PC_USER_HELPER_INSTALL_URL`·`PC_USER_HELPER_SHA256`·`PC_USER_HELPER_PARSER_SHA256`·`PC_USER_HELPER_MANIFEST_SHA256`에 넣을 값을 출력한다. "이미 있음" 검사는 공개 주소가 아니라 게시 저장소(R2)를 직접 내려받아 해시로 대조한다(공개 주소는 저장소보다 늦게 보일 수 있어, 404를 없음의 근거로 쓰지 않는다). 이미 같은 버전 경로에 다른 바이트가 있으면 덮어쓰지 않고 멈춘다. 실제로 올릴 때만 `-Publish`를 붙이며, 그때도 기존 게시 스크립트(`release-windows-paired-publish.ps1`)로 부족한 파일만 올리고 공개 주소에서 다시 내려받아 해시를 대조한다. `helper_release.ps1`은 공개 주소 확인을 36회(5초 간격, 약 3분)까지 기다리고, 그래도 404이면 `helper_release_public_url_delayed`(업로드는 됐고 공개 확인만 지연 — 같은 명령 재실행은 이미 서빙되는 파일을 건너뛴다)로 멈춘다. 서빙된 바이트가 다르면 재시도 없이 `paired_served_digest_mismatch`로 멈춘다. `-ApplyEnv`를 함께 붙이면 게시·대조 뒤에 서버 쪽 `deploy/host-com2/helper_env_apply.sh`를 ssh로 `--apply` 호출한다. COM2의 ssh는 sudo가 없는 Windows 셸에 닿으므로 `ssh $Com2Host wsl -u root -- bash -s -- …`로 스크립트를 stdin에 실어 리눅스 쪽에서 돌린다. 이 스크립트는 공용 배포 잠금을 잡고, `.env`를 `.bak-helper-<시각>`으로 백업하고, 4키만 교체한 뒤 Chat 서비스를 재시작해 `/health`를 확인하며, 실패하면 백업으로 되돌리고 재시작한다(기본값은 드라이런으로 현재 값과 바뀔 값만 출력).
 4. 기존 롤아웃 단계로 넓힌다: `internal`(관리 PC) → `percentage`(기본 10%) → `all`. 문제가 보이면 `paused`.
 5. 업데이터의 짝 교체(유예 10분 → 정상 종료 요청 → 강제 종료, #9484)로 0.4가 들어가고 준비 신호를 낸다.
 
@@ -124,6 +124,7 @@
 | 4 | `MESH_QUEUE_PC_HELPER_DOOR`(#9520) | 큐 먼저, Chat 나중 | off | 3, 터널 경로 식에 접속 경로 | #9520 실측 계획 8항목 |
 | 5 | `MESH_QUEUE_PC_HELPER_JOBS`(#9533) | Chat·큐 | off | 4 | 받기 200 `"job": null`, #9533 실측 계획 |
 | 6 | 명령 실행(6단계) | Chat·큐 | off | 5 | 아래 마지막 확인 |
+| 6-1 | 브라우저 단계(`MESH_QUEUE_PC_HELPER_BROWSER`, 12절) | 큐 먼저, Chat 나중 | off | 6, `MESH_QUEUE_CANCEL_POLL`, 브라우저 받는 도우미 | 관리 PC에서 열기·읽기·캡처·누르기 각 1회, 결과 한 번 기록 |
 | 7 | 도우미 0.4 롤아웃 단계 | 서버 manifest | stable 유지 | 0.4 바이트 게시·해시 확인 | internal → percentage → all |
 | 8 | 도우미 직접 문 설정 파일(결정 7) | PC 잠긴 도우미 폴더 | 없음 | 4, 7 | 감사 줄 `accepted`, 간격 |
 | 9 | 설치기 발급 표(8단계) | exe·서버 | 없음 | 3 | 새 설치 PC가 사람 손 없이 키를 받음 |
@@ -176,3 +177,55 @@
 | 5 | 도우미 빌드에 `cryptography`를 넣는다 | 키 발급 PR에서 한다 |
 
 실측 계획(관리 PC 한 대): 설정 파일과 키를 넣은 뒤 긴 명령 3개와 짧은 명령 3개를 한꺼번에 보낸다. 큐 감사 줄의 `taken` 시각과 `%LOCALAPPDATA%\Padiem\helper-direct-status.json`의 `running`·`limit`으로 동시에 돈 수를 확인한다. 여섯 결과가 모두 한 번씩 기록되고, 그동안 Mesh 콘솔이 SYSTEM 작업에 그대로 쓰이는지 본다.
+
+## 12. 브라우저 단계를 직접 경로로 (#105)
+
+브라우저 열기·읽기·캡처·누르기(`pc_browser_*`)도 직접 경로로 보낼 수 있게 한다. 서버는 스위치 `MESH_QUEUE_PC_HELPER_BROWSER`(큐와 Chat 둘 다, 기본 꺼짐)로 열고, 도우미 쪽은 다음 PR이다. 스위치가 하나라도 꺼져 있거나 도우미가 브라우저 단계를 받는다고 말하지 않으면 지금과 똑같이 Mesh 경로다.
+
+### 배정
+
+- 브라우저 단계 행은 지금처럼 콘솔 모드(`user_mode` 0)로 남는다. user 모드 표시를 붙이면 실행기가 그 단계를 거절하므로(#9980), 직접 경로에서 되돌아온 단계가 옛 길로 돌 수 없다. 직접 경로 몫이라는 표시는 작업 표의 배정 행 하나다.
+- 배정은 큐가 명령을 쌓는 savepoint 안에서 6단계 명령과 같은 자리(`PcHelperCommandStore.offer`)에서 정한다. 조건은 넷이다.
+  1. 서버 빌더가 만든 단계와 바이트 단위로 같다(`browser_step_op`: 명령 안의 요청을 꺼내 빌더로 다시 만들어 비교). 참조 `pc_browser:<op>:<ref>`의 op와 요청의 op가 같고, 백그라운드가 아니고, 읽기 전용이 아니다.
+  2. 관리 표시가 있는, 그 계정·그 PC의 활성 링크(명령과 같은 링크 조건).
+  3. 그 링크 도우미의 한 임대 안 마지막 받기 요청이 `X-Padiem-Device-Cancel: 1`과 `X-Padiem-Device-Browser: 1`을 함께 보냈다. Chat은 자기 스위치가 켜져 있을 때만 이 표시를 큐에 넘기고, 큐는 자기 스위치와 공개 취소 조회(`MESH_QUEUE_CANCEL_POLL`)가 켜져 있을 때만 받아들인다.
+  4. 배정문(`assign_browser_job`, RPC 이름 아님)이 행을 다시 확인한다: 아무도 claim하지 않은 콘솔 모드·전경·쓰기 명령, 참조가 `pc_browser:`로 시작.
+- 배정됐지만 아직 받지 않은 단계는, 그 링크 도우미가 표시 없이 묻거나 한 임대 동안 묻지 않으면 손대지 않은 채 실행기로 돌아간다(작업 표 sweep, 감사 줄 `result=handed_back reason=browser_not_offered`).
+- 받은 단계는 PC 콘솔 줄을 놓지 않는다. 한 PC에서 브라우저 단계는 지금처럼 한 번에 하나다.
+- 받기 답에는 `browser_op`(네 op 가운데 하나)가 더해진다. 표시를 보낸 도우미에게만 실린다.
+- 보고 서명 확인과 수신함은 그 링크의 도우미 시도가 claim을 쥔 콘솔 모드 행(받은 브라우저 단계)만 더 받는다. 다른 콘솔 모드 작업은 지금처럼 보고하지 못한다.
+- 결과는 6단계와 같은 길(수신함 final → 실행기 → 결과 경로)로 한 번만 기록되고, 브라우저 경로의 원본 해시 확인이 그대로 읽는다.
+
+### 안전장치 대조
+
+| 옛 길 장치 | 새 길에서 지키는 곳 | 담당 |
+| --- | --- | --- |
+| 검증된 묶음일 때만 브라우저 자식 실행(#9907): 잠긴 도우미 폴더·파일 ACL, reparse 거부, manifest 능력 표시, 상태 파일·해시 대조, 옛 도우미는 실패로 닫힘 | 명령 문자열 안(`browser_bundle_trust_ps`). 서버가 빌더 바이트와 같은 단계만 넘기므로 그대로 실린다. 도우미는 문자열을 바꾸지 않고 실행한다 | 서버(바이트 대조), 도우미(그대로 실행) |
+| 바꿔치기 방지·해시 대조(#9994): 도우미 exe를 `FileShare.Read`로 고정한 채 그 스트림을 해시하고, 실행이 끝날 때까지 고정 유지 | 명령 문자열 안. 위와 같음 | 서버(바이트 대조) |
+| 브라우저 자식을 자기 Job에 넣고 실행 허가 줄을 그 뒤에 보냄(브로커, #105) | 명령 문자열 안(`browser_helper_process_ps`) | 서버(바이트 대조) |
+| 디스패치 Job 없이는 본문을 돌리지 않음(#9980), 자식은 Job에 넣은 뒤 재개(#9970) | 도우미: 단계를 돌리는 PowerShell을 일시정지로 만들어 kill-on-close Job에 넣은 뒤 재개(`launch_helper_child`). Job이 없으면 `browser_job_unavailable`로 끝내고 시작하지 않는다 | 도우미 PR |
+| 보내기 전 취소 조회는 확정된 "취소 안 됨"일 때만(#9994) | Chat 공개 취소 조회에 `"strict": true`를 더했다. 저장소를 못 읽거나 답이 불분명하면 503 `oracle_mesh_cancel_unavailable`(없으면 지금처럼 `cancelled: false`). 도우미는 strict 답이 `cancelled: false`일 때만 시작한다 | 서버(strict), 도우미 PR |
+| 답이 없는 전송은 다시 보내지 않고 결과 미확인으로 남김(#9994, #7562) | 작업 표: 임대가 끝난 쓰기는 `no_reply`로 마감하고 다시 내주지 않는다. 브라우저 단계는 쓰기로만 배정한다 | 서버(기존 규칙 + 배정 조건) |
+| 맞는 PC·맞는 실행 계정에만 보냄(Mesh 보내기 관문의 노드·runAs 대조) | 기기 키와 링크(계정 × PC). 배정·받기·보고가 모두 그 링크로 묶인다 | 기존(#9480·#9533) |
+| 실행할 스크립트를 임시 파일로 쓰지 않음(메모리 로더, #9994) | 도우미: 명령을 임시 `.ps1`로 쓰지 않고 표준 입력으로 넘긴다 | 도우미 PR |
+| PC당 브라우저 단계 하나(콘솔 줄) | 큐: 받은 단계가 콘솔 줄을 놓지 않는다 | 서버 |
+
+### 도우미 쪽(구현됨: `helper_browser_step.py`, `helper_direct_jobs.py`)
+
+아래 1~5가 구현이다. 실행기는 고정 로더 한 줄(`-EncodedCommand`, 약 0.8KB)만 명령줄에 싣고 서버 명령은 표준 입력으로 넘긴다. 빌드 명세(`padiem-user-helper.spec`)의 필수 hidden import에 `claw_connect.helper_browser_step`을 더했다. 도우미 EXE가 바뀌므로 배포에는 도우미 버전 올리기가 따로 필요하다(#9979 방식의 출시 후보 PR).
+
+1. 받기 요청에 `X-Padiem-Device-Browser: 1`을 취소 표시와 함께 보낸다. 서버 스위치가 꺼져 있으면 효과가 없다.
+2. `JobsDoor.take`가 `browser_op`이 있는 답을 받아들인다(지금은 필드 집합이 다르면 받기를 거절로 읽는다).
+3. `DirectHelper._start`: `browser_op`이 네 op 가운데 하나이고 `command_text`가 `BROWSER_COMMAND_PREFIX`로 시작하고 취소 필드가 있을 때만 브라우저 실행기로 보낸다. 아니면 지금처럼 오류로 끝낸다.
+4. 브라우저 실행기:
+   - 시작 전 strict 취소 조회. `cancelled: false` 확정일 때만 시작하고, 오류·시간 초과·알 수 없는 답은 `cancel_query_unconfirmed`로 끝낸다. 실행 중 감시는 지금처럼 확정된 `cancelled: true`에서만 멈춘다.
+   - 시스템 디렉터리의 Windows PowerShell 전체 경로, `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -`, 명령은 표준 입력으로 넘기고 닫는다. 빌더 결과가 약 13.8KB여서 `-EncodedCommand`로는 Windows 명령줄 한도(32,767자)를 넘는다. 임시 파일은 쓰지 않는다.
+   - `launch_helper_child`로 일시정지 → Job → 재개. Job을 만들거나 붙이지 못하면 시작하지 않는다.
+   - 종료 코드 0이면 Job의 kill-on-close를 풀고 닫아 열린 브라우저를 남긴다(옛 길 `dispatch_job_release_ps`와 같다). 취소·실패·도우미 종료면 Job으로 트리 전체를 끝낸다.
+   - 표준 출력은 자식의 JSON 한 문서 그대로 보고한다. 진행 기록이 표준 오류로 새지 않게 `$ProgressPreference='SilentlyContinue'`를 앞에 둔다(표준 오류가 섞이면 원본 JSON 확인이 실패한다).
+   - 같은 단계를 다시 실행하지 않는다. 보고가 끊기면 결과 미확인으로 남는다.
+5. 시험: 가짜 서버와 가짜 실행 파일로 위 각 장치를 본다(취소 미확정이면 시작 안 함, Job이 없으면 시작 안 함, 성공 시 Job 해제·취소 시 트리 종료, 표시 없는 답이나 접두가 다른 명령은 거절, 표준 입력 전달). 설치된 도우미와 실제 브라우저는 실행하지 않는다.
+
+### 켜는 순서와 끄기
+
+큐를 먼저 배포하고 큐 스위치를 켠 뒤 Chat 스위치를 켠다. Chat이 표시를 넘길 때 옛 큐는 모르는 인자로 실패하므로 순서를 바꾸지 않는다. 도우미 PR을 롤아웃한 뒤 관리 PC 한 대에서 7절 표의 6-1 실측을 한다. 끄면 다음 받기부터 표시가 큐에 넘어가지 않고, 대기 중인 단계는 실행기로 돌아가며, 새 단계는 모두 Mesh 경로다.

@@ -320,7 +320,10 @@ async def test_per_grade_daily_cap_and_429_contract(tier, cap):
 async def test_conversion_bucket_does_not_consume_chat_budget():
     store = InMemoryUsageCounterStore()
     settings = _settings(user_daily_limit=1)
-    client, app = await build_client(settings=settings, store=store)
+    client, app = await build_client(
+        settings=settings, store=store,
+        member_store=_MemberStore(tiers={OWNER: "free"}),
+    )
     try:
         job_id = await _open_job(client)
         uploaded = await _upload(client, job_id, pdf_bytes(texts=["separated"]), name="sep.pdf")

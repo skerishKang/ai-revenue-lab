@@ -15,6 +15,13 @@
        font has arrived, which is the waiting that swap exists to remove). -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <!-- #9565: the first sign-in status read (/api/auth/status) is sent from here, before the stylesheets
+       and the ~130 scripts below have finished, and auth-session.js takes the answer over. It used to
+       leave from app.js, among the last scripts to run. async + fetchpriority="high": the script is
+       fetched at once and runs without holding the parser (a plain script would stop the parsing for
+       one round trip and the first paint came later), and it skips itself if auth-session.js is
+       already there. -->
+  <script async fetchpriority="high" src="./auth-preread.js"></script>
   <title>Padiem Chat</title>
   <!-- #5080 the glass theme belongs to the first paint. theme-init.js used to
        append these two stylesheets at runtime, which put them ahead of
@@ -37,6 +44,7 @@
   <link rel="stylesheet" href="./documents.css" />
   <link rel="stylesheet" href="./outputs.css" />
   <link rel="stylesheet" href="./rich-response.css" />
+  <link rel="stylesheet" href="./a2ui-surface.css" />
   <link rel="stylesheet" href="./search-sources.css" />
   <link rel="stylesheet" href="./chat-pc-session.css" />
   <link rel="stylesheet" href="./chat-feedback.css" />
@@ -66,7 +74,6 @@
   <link rel="stylesheet" href="./pc-delegation-settings.css" />
   <link rel="stylesheet" href="./pc-delegation-empty-guidance.css" />
   <link rel="stylesheet" href="./mcp-gateway-settings.css" />
-  <link rel="stylesheet" href="./claw-manual-intake.css" />
   <link rel="stylesheet" href="./claw-queue-line.css" />
   <link rel="stylesheet" href="./claw-workspace.css" />
   <link rel="stylesheet" href="./claw-memory-edit.css" />
@@ -154,10 +161,11 @@
 <body>
   <div class="app-shell" data-state="home" data-page-id="home" data-layout-variant="conversation">
     <aside class="sidebar" id="sidebar" data-locale-aria-label="main-menu" aria-label="주요 메뉴">
-      <!-- #9612: 위쪽 묶음은 스크롤 통로이고, 고정 칸(머리·하단)은 스크롤 밖이다. -->
-      <div class="sidebar-upper">
+      <!-- 위 고정부(머리): 스크롤 밖에 두어 목록을 굴려도 새 채팅이 제자리에 남는다.
+           가운데(.sidebar-upper)가 유일한 스크롤 통로다. -->
+      <div class="sidebar-head">
       <div class="brand-row">
-        <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" aria-label="메뉴 닫기">×</button>
+        <button class="mobile-close" id="mobileClose" data-locale-aria-label="close-menu" data-locale-title="close-menu" aria-label="메뉴 닫기" title="메뉴 닫기">×</button>
         <a class="brand" href="./" data-locale-aria-label="home-aria" aria-label="Padiem Chat 홈"><span class="brand-mark" aria-hidden="true">P</span><span>Padiem Chat</span></a>
         <button class="sidebar-collapse-button" id="sidebarCollapseButton" type="button" aria-controls="sidebar" aria-expanded="true" data-locale-aria-label="sidebar-collapse" aria-label="사이드바 접기" data-locale-title="sidebar-collapse" title="사이드바 접기"><span aria-hidden="true">⇤</span></button>
       </div>
@@ -165,7 +173,7 @@
            empty/text area starts a chat; the right icon invokes existing #4471 Search. -->
       <!-- Chat + Claw: one top-level interaction group. -->
       <div class="sidebar-chat-claw-group">
-        <div class="sidebar-actions-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
+        <div class="sidebar-actions-row sidebar-unified-row" role="group" data-locale-aria-label="sidebar-actions-group" aria-label="새 채팅, 대화 검색">
         <button class="new-chat" id="newChatButton" type="button"><span aria-hidden="true">＋</span><span data-locale-key="new-chat">새 채팅</span></button>
         <button class="side-item sidebar-search-item" id="sidebarSearchButton" type="button" disabled aria-disabled="true" data-locale-aria-label="search" aria-label="검색" data-locale-title="search" title="검색"><span class="side-icon" aria-hidden="true">⌕</span><span class="visually-hidden" data-locale-key="search">검색</span></button>
       </div>
@@ -173,6 +181,8 @@
           <button class="side-item" id="clawNavButton" type="button"><span class="side-icon" aria-hidden="true">◆</span><span data-locale-key="nav-claw">Claw</span></button>
         </nav>
       </div>
+      </div>
+      <div class="sidebar-upper">
       <!-- #7365 대표 결정(2026-11-10): the sidebar groups into 대화 / 도구·일정 /
            내 자료 / 아래 계정. Tools order: Util · Calendar · Automation ·
            Library. The meeting entry lives in the Util tab's meeting tool
@@ -201,21 +211,26 @@
       <section class="recent-section" id="historySection" aria-labelledby="historyTitle" hidden>
         <div class="section-heading-row">
           <button class="sidebar-section-toggle" id="historyToggleButton" type="button" aria-controls="historyList historyEmpty" aria-expanded="true" aria-label="최근 대화 접기" title="최근 대화 접기"><span class="sidebar-disclosure-icon" aria-hidden="true"></span><span class="sidebar-section-toggle-label" id="historyTitle" data-locale-key="history-title">최근 대화</span></button>
+          <button class="side-item" id="historyTrashToggleButton" type="button" data-locale-key="conversation-trash-toggle" aria-pressed="false" aria-label="휴지통 보기">휴지통 보기</button>
         </div>
         <div id="historyList"></div>
         <p class="history-action-status" id="historyActionStatus" role="status" aria-live="polite" hidden></p>
         <p class="history-empty" id="historyEmpty" data-locale-key="history-empty" hidden>저장된 대화가 없습니다.</p>
       </section>
-      </div>
+      <!-- 아래 고정부(계정·약관)는 스크롤 밖에 두고, 그 위 도구 묶음은 이 스크롤 통로 끝에 둔다.
+           짧은 화면에서는 스크롤을 내리면 닿고, 높은 화면에서는 tail 이 자동 여백으로 아래에 붙는다. -->
       <div class="sidebar-trailing-space" aria-hidden="true"></div>
+      <div class="sidebar-tail">
       <div class="sidebar-footer"><span class="preview-dot" aria-hidden="true"></span><span data-locale-key="footer">편하게 질문해 보세요</span> <a href="./third-party-licenses.html">오픈소스 고지</a></div>
-      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
       <div class="sidebar-bottom-tools">
         <button class="side-item" id="newsButton" type="button" aria-haspopup="dialog" aria-controls="newsDialog" aria-expanded="false" hidden><span class="side-icon" aria-hidden="true">✦</span><span data-locale-key="news-entry">새 소식</span><span class="news-dot" id="newsDot" aria-hidden="true" hidden></span><span class="visually-hidden" id="newsDotText" role="status" aria-live="polite" hidden></span></button>
         <button class="side-item" id="feedbackButton" type="button" aria-haspopup="dialog" aria-controls="feedbackDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">✎</span><span data-locale-key="feedback-entry">의견 보내기</span></button>
         <a class="side-item" id="helpNavLink" href="./help.html"><span class="side-icon" aria-hidden="true">?</span><span data-locale-key="nav-help">사용 안내</span></a>
         <hr class="sidebar-bottom-divider" aria-hidden="true">
       </div>
+      </div>
+      </div>
+      <div class="sidebar-bottom" data-locale-aria-label="account-settings" aria-label="서비스, 계정 및 설정">
         <!-- #7780: 설정·앱 연결·Padiem Home·로그아웃은 프로필 메뉴(위로 열림) 안으로 모았다. -->
         <div class="sidebar-account account-controls" data-account-state="pending">
           <span class="account-avatar" id="accountAvatar" aria-hidden="true" hidden></span>
@@ -239,31 +254,31 @@
     <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
     <main class="main-panel">
       <div id="pcHelperUpdateBanner" class="pc-helper-update-banner" role="status" aria-live="polite" hidden></div>
-      <dialog class="feedback-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
-        <div class="feedback-panel">
-          <header class="feedback-header">
-            <h2 id="feedbackTitle" data-locale-key="feedback-entry">의견 보내기</h2>
-            <button class="feedback-button" id="feedbackClose" type="button" data-locale-aria-label="feedback-close" aria-label="의견 창 닫기">×</button>
+      <dialog class="feedback-dialog tool-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
+          <header class="tool-dialog-head feedback-header">
+            <h2 class="tool-dialog-title" id="feedbackTitle" data-locale-key="feedback-entry">의견 보내기</h2>
+            <div class="feedback-tools">
+              <button class="feedback-button feedback-refresh-button" id="feedbackOwnRefresh" type="button" data-locale-aria-label="feedback-refresh" aria-label="새로 보기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg></button>
+              <button class="feedback-button" id="feedbackClose" type="button" data-locale-aria-label="feedback-close" aria-label="의견 창 닫기">×</button>
+            </div>
           </header>
-          <nav class="feedback-tabs" role="tablist" data-locale-aria-label="feedback-sections" aria-label="의견 메뉴">
-            <button class="feedback-button" id="feedbackComposeTab" type="button" role="tab" aria-selected="true" aria-controls="feedbackComposePanel" data-locale-key="feedback-compose">의견 쓰기</button>
-            <button class="feedback-button" id="feedbackOwnTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackOwnPanel" data-locale-key="feedback-own">내 의견</button>
-            <button class="feedback-button" id="feedbackAdminTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackAdminPanel" data-locale-key="feedback-inbox" hidden>받은 의견</button>
-            <button class="feedback-button" id="feedbackUsageTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackUsagePanel" data-locale-key="usage-tab" hidden>사용 일지</button>
+          <nav class="feedback-tabs tool-tabs" role="tablist" data-locale-aria-label="feedback-sections" aria-label="의견 메뉴">
+            <button class="tool-tab" id="feedbackComposeTab" type="button" role="tab" aria-selected="true" aria-controls="feedbackComposePanel" data-locale-key="feedback-compose">의견 쓰기</button>
+            <button class="tool-tab" id="feedbackOwnTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackOwnPanel" data-locale-key="feedback-own">내 의견</button>
+            <button class="tool-tab" id="feedbackAdminTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackAdminPanel" data-locale-key="feedback-inbox" hidden>받은 의견</button>
+            <button class="tool-tab" id="feedbackUsageTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackUsagePanel" data-locale-key="usage-tab" hidden>사용 일지</button>
           </nav>
+          <div class="tool-dialog-body feedback-body">
           <section id="feedbackComposePanel" aria-labelledby="feedbackComposeTab">
             <p class="feedback-help" data-locale-key="feedback-help">불편했던 점이나 바라는 기능을 알려 주세요.</p>
             <button class="feedback-button" id="feedbackLogin" type="button" data-locale-key="feedback-login">로그인 후 의견을 보낼 수 있습니다.</button>
             <form id="feedbackForm">
-              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea></label>
-              <p class="feedback-count" id="feedbackCount" aria-live="polite"></p>
-              <label class="feedback-consent" for="feedbackConsent"><input id="feedbackConsent" type="checkbox" /><span data-locale-key="feedback-consent">현재 화면 정보도 함께 보내기 (선택): 화면 URL, 화면 크기, 앱 버전만 포함하며 대화 내용과 계정 정보는 포함하지 않습니다.</span></label>
+              <label class="feedback-field" for="feedbackBody"><span data-locale-key="feedback-body">의견</span><textarea id="feedbackBody" rows="6" autocomplete="off" required></textarea><span class="feedback-count" id="feedbackCount" aria-live="polite"></span></label>
+              <label class="feedback-consent" for="feedbackConsent"><input id="feedbackConsent" type="checkbox" /><span><span data-locale-key="feedback-consent">현재 화면 정보도 함께 보내기 (선택)</span><span class="feedback-consent-help" data-locale-key="feedback-consent-help">화면 주소·크기·앱 버전만 포함합니다. 대화 내용과 계정 정보는 포함하지 않습니다.</span></span></label>
               <p class="feedback-help" id="feedbackLimit"></p>
-              <button class="feedback-button" id="feedbackSubmit" type="submit" data-locale-key="feedback-send">의견 보내기</button>
             </form>
           </section>
           <section id="feedbackOwnPanel" aria-labelledby="feedbackOwnTab" hidden>
-            <button class="feedback-button" id="feedbackOwnRefresh" type="button" data-locale-key="feedback-refresh">새로 보기</button>
             <ul class="feedback-list" id="feedbackOwnList"></ul>
             <button class="feedback-button" id="feedbackOwnMore" type="button" data-locale-key="feedback-more" hidden>더 보기</button>
           </section>
@@ -281,8 +296,11 @@
             <p class="usage-empty" data-locale-key="usage-empty" hidden>사용 기록이 아직 없습니다. AI 명예회원이 첫 질문을 보내면 여기에 표시됩니다.</p>
             <ol class="usage-list" hidden></ol>
           </section>
+          </div>
           <p class="feedback-status-line" id="feedbackStatus" role="status" aria-live="polite"></p>
-        </div>
+          <div class="tool-dialog-foot feedback-foot" id="feedbackFoot">
+            <button class="feedback-button feedback-button-primary tool-primary" id="feedbackSubmit" type="submit" form="feedbackForm" data-locale-key="feedback-send">의견 보내기</button>
+          </div>
       </dialog>
       <dialog class="news-dialog" id="newsDialog" aria-labelledby="newsTitle">
         <div class="news-panel">
@@ -306,14 +324,15 @@
         </div>
       </dialog>
       <header class="topbar">
-        <button class="mobile-menu" id="mobileMenu" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="open-menu" aria-label="메뉴 열기">☰</button>
+        <button class="mobile-menu" id="mobileMenu" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="open-menu" data-locale-title="open-menu" aria-label="메뉴 열기" title="메뉴 열기">☰</button>
         <button class="sidebar-restore-button" id="sidebarRestoreButton" type="button" aria-controls="sidebar" aria-expanded="false" data-locale-aria-label="sidebar-expand" aria-label="사이드바 펼치기" data-locale-title="sidebar-expand" title="사이드바 펼치기"><span aria-hidden="true">☰</span></button>
+        <button class="chat-wide-toggle" id="chatWideToggle" type="button" aria-controls="conversation" aria-pressed="false" data-locale-aria-label="chat-wide-view" data-locale-title="chat-wide-view" aria-label="전체로 보기" title="전체로 보기"><span aria-hidden="true">⛶</span></button>
       </header>
-      <!-- #8056: 모바일 폭에서는 알림이 흐름 안에서 자리를 차지해 인사말을 덮지 않는다.
-           데스크톱(1440)은 chat-feedback.css 의 fixed 규칙 그대로라 DOM 위치가 그림에 없다. -->
+      <!-- 알림이 머리 줄 다음의 흐름에 자리를 차지해 단추와 인사말을 덮지 않는다. -->
       <aside class="feedback-notice" id="feedbackNotice" role="status" aria-live="polite" hidden>
         <p id="feedbackNoticeText" data-locale-key="feedback-fixed-notice">보내주신 의견의 상태가 ‘고침’으로 바뀌었습니다. 내 의견에서 확인해 주세요.</p>
         <button type="button" id="feedbackNoticeOpen" data-locale-key="feedback-own">내 의견</button>
+        <button class="feedback-button" type="button" id="feedbackNoticeClose" data-locale-aria-label="capability-close-aria" aria-label="닫기">×</button>
       </aside>
       <dialog class="auth-dialog" id="authDialog" aria-labelledby="authDialogTitle">
         <div class="auth-panel">
@@ -445,6 +464,17 @@
           <section class="settings-section" id="byokSettingsSection" aria-labelledby="modeCustomTitle">
             <div id="byokSettingsHost"></div>
           </section>
+          <section class="settings-section" id="trashSettingsSection" aria-labelledby="trashSettingsTitle" hidden>
+            <h3 id="trashSettingsTitle" data-locale-key="trash-title">휴지통</h3>
+            <p class="claw-push-status" data-locale-key="trash-note">삭제한 항목은 30일 동안 보관된 뒤 자동으로 지워집니다.</p>
+            <p class="claw-approved-loading" id="trashStatus" role="status" aria-live="polite" hidden></p>
+            <p class="claw-approved-error" id="trashError" role="alert" hidden></p>
+            <div class="claw-approved-list" id="trashList" hidden></div>
+            <p class="claw-approved-empty" id="trashEmpty" data-locale-key="trash-empty" hidden>휴지통이 비어 있습니다.</p>
+            <div class="settings-actions">
+              <button type="button" class="settings-action settings-action-secondary" id="trashMore" data-locale-key="trash-more" hidden>더 보기</button>
+            </div>
+          </section>
           <section class="settings-section" aria-labelledby="adminSettingsTitle" id="adminSettingsSection" hidden>
             <h3 id="adminSettingsTitle" data-locale-key="admin-settings-title">관리자</h3>
             <a class="settings-action settings-action-secondary settings-link" id="adminHubLink" href="./admin" data-locale-aria-label="admin-hub-aria" data-locale-title="admin-hub-aria" aria-label="총관리자 페이지" title="총관리자 페이지" hidden><span aria-hidden="true">◈</span><span data-locale-key="admin-hub">총관리자</span></a>
@@ -533,8 +563,8 @@
               <h3 id="clawAutomationTitle" data-locale-key="claw-automation-title">자동화 규칙</h3>
             </div>
             <div class="claw-inbox-header-actions">
-              <button class="claw-inbox-primary" id="clawAutomationCreateOpen" type="button" aria-expanded="false" aria-controls="clawAutomationCreate" data-locale-key="claw-automation-create-summary">+ 자동화 만들기</button>
-              <button class="claw-inbox-retry" id="clawAutomationRetry" type="button" data-locale-key="retry" hidden>다시 시도</button>
+              <button class="claw-inbox-primary tool-primary" id="clawAutomationCreateOpen" type="button" aria-expanded="false" aria-controls="clawAutomationCreate" data-locale-key="claw-automation-create-summary">+ 자동화 만들기</button>
+              <button class="claw-inbox-retry tool-secondary" id="clawAutomationRetry" type="button" data-locale-key="retry" hidden>다시 시도</button>
             </div>
           </div>
           <details class="calendar-record claw-automation-create" id="clawAutomationCreate">
@@ -605,8 +635,8 @@
               </label>
               <p class="claw-inbox-help" data-locale-key="claw-automation-create-notification-note">결과는 이 자동화의 대화에 저장됩니다.</p>
               <div class="calendar-record-actions">
-                <button type="button" class="calendar-record-cancel" id="clawAutomationCreateCancel" data-locale-key="claw-automation-create-cancel">취소</button>
-                <button type="submit" class="calendar-record-submit" id="clawAutomationCreateSubmit" data-locale-key="claw-automation-create-submit">자동화 만들기</button>
+                <button type="button" class="calendar-record-cancel tool-secondary" id="clawAutomationCreateCancel" data-locale-key="claw-automation-create-cancel">취소</button>
+                <button type="submit" class="calendar-record-submit tool-primary" id="clawAutomationCreateSubmit" data-locale-key="claw-automation-create-submit">자동화 만들기</button>
               </div>
             </form>
             <p class="calendar-record-status" id="clawAutomationCreateStatus" role="status" aria-live="polite" hidden></p>
@@ -615,7 +645,7 @@
             <p id="clawAutomationLoading" data-locale-key="claw-automation-loading" hidden>자동화 규칙을 불러오는 중…</p>
             <p id="clawAutomationError" data-locale-key="claw-automation-error" hidden>자동화 규칙을 불러오지 못했습니다.</p>
             <p id="clawAutomationForbidden" data-locale-key="claw-automation-forbidden" hidden>이 워크스페이스의 자동화 규칙을 볼 권한이 없습니다.</p>
-            <p class="claw-inbox-empty" id="clawAutomationEmpty" data-locale-key="claw-automation-empty" hidden>등록된 자동화 규칙이 없습니다.</p>
+            <p class="claw-inbox-empty tool-empty" id="clawAutomationEmpty" data-locale-key="claw-automation-empty" hidden>등록된 자동화 규칙이 없습니다.</p>
           </div>
           <p class="claw-inbox-help" id="clawAutomationToggleStatus" role="status" aria-live="polite" hidden></p>
           <form class="calendar-record-form claw-automation-edit-form" id="clawAutomationEditForm" hidden novalidate aria-labelledby="clawAutomationEditTitle">
@@ -661,8 +691,8 @@
               <input type="text" id="clawAutomationEditTimezone" name="schedule_timezone" autocomplete="off" spellcheck="false" placeholder="Asia/Seoul" />
             </label>
             <div class="calendar-record-actions">
-              <button type="button" class="calendar-record-cancel" id="clawAutomationEditCancel" data-locale-key="claw-automation-edit-cancel">취소</button>
-              <button type="submit" class="calendar-record-submit" id="clawAutomationEditSubmit" data-locale-key="claw-automation-edit-submit">수정 저장</button>
+              <button type="button" class="calendar-record-cancel tool-secondary" id="clawAutomationEditCancel" data-locale-key="claw-automation-edit-cancel">취소</button>
+              <button type="submit" class="calendar-record-submit tool-primary" id="clawAutomationEditSubmit" data-locale-key="claw-automation-edit-submit">수정 저장</button>
             </div>
           </form>
           <p class="claw-inbox-help" id="clawAutomationEditStatus" role="status" aria-live="polite" hidden></p>
@@ -790,6 +820,7 @@
           <button type="button" class="calendar-range-button" id="calendarNextRange" data-locale-aria-label="calendar-next-aria" aria-label="다음 기간">→</button>
         </div>
         <div class="calendar-panel" id="calendarPanel" role="tabpanel" aria-labelledby="calendarMonthTab">
+          <p class="calendar-record-status" id="calendarTrashNotice" role="status" aria-live="polite" hidden></p>
           <p class="calendar-loading" id="calendarLoading" role="status" aria-live="polite" data-locale-key="calendar-loading" hidden>불러오는 중…</p>
           <div class="calendar-error" id="calendarErrorBox" role="alert" hidden>
             <p class="calendar-error-copy" id="calendarError" data-locale-key="calendar-error">캘린더를 불러오지 못했습니다.</p>
@@ -805,13 +836,13 @@
            element stays in the DOM for contract compatibility but is never
            opened as a popup. Connection logic, endpoints and auth are reused
            unchanged; no permission or login state is reset by the move. -->
-      <section class="standalone-view connectors-view" id="connectorsView" aria-labelledby="connectorsViewTitle" hidden>
-        <header class="standalone-view-header">
-          <div>
+      <section class="standalone-view connectors-view tool-view" id="connectorsView" aria-labelledby="connectorsViewTitle" hidden>
+        <header class="standalone-view-header tool-head">
+          <div class="tool-head-text">
             <!-- Connector unification: the same header component every other
                  standalone page uses (kicker + Korean title + one-line line). -->
-            <p class="standalone-view-kicker" data-locale-key="connectors-kicker">Padiem Connectors</p>
-            <h2 class="standalone-view-title" id="connectorsViewTitle" data-locale-key="connectors-title">연결</h2>
+            <p class="tool-kicker" data-locale-key="connectors-kicker">Padiem Connectors</p>
+            <h2 class="tool-title" id="connectorsViewTitle" data-locale-key="connectors-title">연결</h2>
           </div>
         </header>
         <p class="standalone-view-tagline" data-locale-key="connectors-note">연결된 서비스와 기기를 관리합니다.</p>
@@ -819,7 +850,7 @@
              connector; opening a tile moves that connector's existing card
              here. No second connection authority is introduced. -->
         <div class="connector-detail" id="connectorDetail" hidden>
-          <button class="connector-back" id="connectorDetailBack" type="button">← 뒤로</button>
+          <button class="connector-back tool-secondary" id="connectorDetailBack" type="button">← 뒤로</button>
           <div class="connector-detail-head">
             <span class="connector-detail-mark" id="connectorDetailMark" aria-hidden="true"></span>
             <div class="connector-detail-copy">
@@ -828,7 +859,7 @@
             </div>
           </div>
           <div class="connector-detail-actions" id="connectorDetailActions" hidden>
-            <button class="connector-detail-connect" id="connectorDetailConnect" type="button">+ 이 PC 연결하기</button>
+            <button class="connector-detail-connect tool-primary" id="connectorDetailConnect" type="button">+ 이 PC 연결하기</button>
           </div>
           <div class="connector-detail-body" id="connectorDetailBody"></div>
         </div>
@@ -913,6 +944,12 @@
               <input id="mcpGatewayName" type="text" autocomplete="off" data-locale-placeholder="mcp-settings-name-placeholder" placeholder="예: 내 개발 도구" disabled />
               <label for="mcpGatewayDevice" data-locale-key="mcp-settings-device">연결할 PC</label>
               <select id="mcpGatewayDevice" disabled></select>
+              <label for="mcpGatewayExpiry" data-locale-key="mcp-settings-expiry">유효 기간</label>
+              <select id="mcpGatewayExpiry" disabled>
+                <option value="30" data-locale-key="mcp-settings-expiry-30">30일</option>
+                <option value="90" data-locale-key="mcp-settings-expiry-90" selected>90일</option>
+                <option value="365" data-locale-key="mcp-settings-expiry-365">365일</option>
+              </select>
               <button type="button" class="settings-action mcp-ai-primary" id="mcpGatewayIssue" data-locale-key="mcp-settings-issue" disabled>개인 토큰 발급</button>
             </div>
             <div class="mcp-settings-issued" id="mcpGatewayIssued" hidden>
@@ -973,31 +1010,32 @@
            moved here on first open by the main script. List, create, edit,
            enable/disable, status, alerts and permission checks are reused
            unchanged against the same APIs and store. -->
-      <section class="standalone-view automation-view" id="automationView" aria-labelledby="automationViewTitle" hidden>
-        <header class="standalone-view-header">
-          <div>
-            <p class="standalone-view-kicker" data-locale-key="automation-view-kicker">Padiem Automation</p>
-            <h2 class="standalone-view-title" id="automationViewTitle" data-locale-key="automation-view-title">자동화</h2>
+      <section class="standalone-view automation-view tool-view" id="automationView" aria-labelledby="automationViewTitle" hidden>
+        <header class="standalone-view-header tool-head">
+          <div class="tool-head-text">
+            <p class="tool-kicker" data-locale-key="automation-view-kicker">Padiem Automation</p>
+            <h2 class="tool-title" id="automationViewTitle" data-locale-key="automation-view-title">자동화</h2>
           </div>
         </header>
-        <p class="standalone-view-tagline" id="automationViewSignedOut" data-locale-key="claw-automation-signed-out" hidden>자동화 규칙은 로그인 후 확인할 수 있습니다. 로그인해도 규칙은 이 워크스페이스 안에서만 조회됩니다.</p>
+        <p class="standalone-view-tagline tool-desc" id="automationViewSignedOut" data-locale-key="claw-automation-signed-out" hidden>자동화 규칙은 로그인 후 확인할 수 있습니다. 로그인해도 규칙은 이 워크스페이스 안에서만 조회됩니다.</p>
         <div class="standalone-view-body" id="automationViewBody"></div>
       </section>
       <!-- #4489: Library is its own destination, driven by static/library.js.
            All copy is set by that module so it follows the document language. -->
-      <section class="library-view" id="libraryView" aria-labelledby="libraryTitle" hidden>
-        <header class="library-header">
-          <div class="library-heading">
-            <p class="library-kicker standalone-view-kicker" id="libraryKicker"></p>
-            <h2 id="libraryTitle" class="standalone-view-title"></h2>
-            <p class="library-subtitle standalone-view-tagline" id="librarySubtitle"></p>
+      <section class="library-view tool-view" id="libraryView" aria-labelledby="libraryTitle" hidden>
+        <header class="library-header tool-head">
+          <div class="library-heading tool-head-text">
+            <p class="tool-kicker" id="libraryKicker"></p>
+            <h2 id="libraryTitle" class="tool-title"></h2>
+            <p class="library-subtitle tool-desc" id="librarySubtitle"></p>
           </div>
           <button class="library-close" id="libraryCloseButton" type="button"></button>
         </header>
-        <div class="library-tabs" role="tablist">
-          <button class="library-tab" id="libraryFilesTab" type="button" role="tab" aria-selected="true" aria-controls="libraryFilesPanel"></button>
-          <button class="library-tab" id="libraryImagesTab" type="button" role="tab" aria-selected="false" aria-controls="libraryImagesPanel"></button>
-          <button class="library-tab" id="librarySkillsTab" type="button" role="tab" aria-selected="false" aria-controls="librarySkillsPanel">내 스킬</button>
+        <div class="library-tabs tool-tabs" role="tablist">
+          <button class="library-tab tool-tab" id="libraryFilesTab" type="button" role="tab" aria-selected="true" aria-controls="libraryFilesPanel"></button>
+          <button class="library-tab tool-tab" id="libraryImagesTab" type="button" role="tab" aria-selected="false" aria-controls="libraryImagesPanel"></button>
+          <button class="library-tab tool-tab" id="librarySkillsTab" type="button" role="tab" aria-selected="false" aria-controls="librarySkillsPanel">내 스킬</button>
+          <button class="library-tab tool-tab" id="libraryOutputsTab" type="button" role="tab" aria-selected="false" aria-controls="libraryOutputsPanel">저장한 답변</button>
         </div>
         <p class="library-note" id="libraryNote" role="status" aria-live="polite" hidden></p>
         <div class="library-panel" id="libraryFilesPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryFilesTab">
@@ -1009,8 +1047,16 @@
         <div class="library-panel" id="librarySkillsPanel" role="tabpanel" tabindex="-1" aria-labelledby="librarySkillsTab" hidden>
           <section class="account-skill-library" aria-labelledby="accountSkillLibraryHeading">
             <h3 id="accountSkillLibraryHeading" data-skill-locale="skill-library-heading">내 스킬</h3>
+            <button type="button" id="accountSkillTrashToggle" class="account-skill-library-action" data-skill-locale="skill-library-trash-toggle" aria-pressed="false">휴지통 보기</button>
             <p id="accountSkillLibraryStatus" class="account-skill-status" role="status" aria-live="polite"></p>
             <div id="accountSkillList" class="account-skill-library-list" role="list"></div>
+          </section>
+        </div>
+        <div class="library-panel" id="libraryOutputsPanel" role="tabpanel" tabindex="-1" aria-labelledby="libraryOutputsTab" hidden>
+          <section class="library-list" id="librarySavedSection" aria-labelledby="librarySavedTitle" hidden>
+            <h3 class="library-item-title" id="librarySavedTitle">저장한 답변</h3>
+            <div class="library-file-list" id="librarySavedList" role="list"></div>
+            <p class="history-empty" id="librarySavedEmpty" hidden>저장한 답변이 없습니다.</p>
           </section>
         </div>
         <!-- #9658: 최근 작업 기록 (was the Claw start-screen disclosure) -->
@@ -1031,7 +1077,7 @@
           <p class="claw-run-history-empty" id="clawRunHistoryEmpty" data-locale-key="claw-runs-empty" hidden>최근 작업 기록이 없습니다.</p>
         </section>
       </section>
-      <section class="conversation" aria-live="polite">
+      <section class="conversation" id="conversation" aria-live="polite">
         <div class="empty-state" id="emptyState">
           <p class="eyebrow"><span class="chat-hero-eyebrow">Padiem Chat</span><span class="claw-hero-eyebrow">Padiem Claw</span></p>
           <h1>
@@ -1238,7 +1284,7 @@
         </section>
       </section>
       <section class="composer-wrap" data-locale-aria-label="composer" aria-label="메시지 작성">
-        <button type="button" class="claw-mobile-composer-toggle" id="clawMobileComposerToggle" aria-expanded="true" aria-controls="clawManualForm clawVerifiedModelHint">등급 설정 접기</button>
+        <button type="button" class="claw-mobile-composer-toggle" id="clawMobileComposerToggle" aria-expanded="true" aria-controls="clawVerifiedModelHint">등급 설정 접기</button>
         <div class="project-banner" id="projectBanner" hidden>
           <div class="project-banner-copy"><span data-locale-key="project-banner">프로젝트</span><strong id="activeProjectName"></strong><small id="activeProjectFiles" hidden></small></div>
           <div class="project-banner-actions">
@@ -1246,56 +1292,8 @@
             <button id="exitProjectButton" type="button" data-locale-key="project-exit">나가기</button>
           </div>
         </div>
-        <!-- #9658 minimal B: 문서 초안 작성 단추는 시작 화면에 두지 않는다.
-             수동 양식은 유틸의 클로에서 이어서 작업하기 경로로만 열린다. -->
-        <form class="claw-mode-bar" id="clawManualForm" data-locale-aria-label="claw-form-aria" aria-label="수동 인입 양식" hidden>
-          <div class="claw-mode-bar-row">
-            <div class="claw-chips" role="group" aria-label="Claw 작업 선택">
-              <button type="button" class="claw-chip" id="clawQuoteCard" data-claw-action="quote" aria-pressed="false"><span data-locale-key="claw-chip-quote">견적서</span></button>
-              <button type="button" class="claw-chip" id="clawOrderCard" data-claw-action="order" aria-pressed="false"><span data-locale-key="claw-chip-order">발주서</span></button>
-              <button type="button" class="claw-chip" id="clawReplyCard" data-claw-action="reply" aria-pressed="false"><span data-locale-key="claw-chip-reply">답장</span></button>
-              <button type="button" class="claw-chip" id="clawRequestsCard" data-claw-action="summary" aria-pressed="false"><span data-locale-key="claw-chip-summary">요청 정리</span></button>
-            </div>
-            <div class="claw-actions">
-              <button type="submit" class="claw-generate-button" id="clawGenerateBtn" data-locale-key="claw-btn-generate">초안 만들기</button>
-              <button type="button" class="claw-execute-button" id="clawExecuteButton" data-locale-key="claw-btn-execute">실제 작업 시작</button>
-            </div>
-          </div>
-          <details class="claw-meta">
-            <summary data-locale-key="claw-meta-summary">출처 · 거래처 (선택)</summary>
-            <div class="claw-meta-fields">
-              <label class="claw-field">
-                <span data-locale-key="claw-field-channel">원문 채널</span>
-                <select id="clawChannel">
-                  <option value="kakao">KakaoTalk</option>
-                  <option value="sms">SMS</option>
-                  <option value="email">Email</option>
-                  <option value="telegram">Telegram</option>
-                  <option value="discord">Discord</option>
-                  <option value="other">Other</option>
-                </select>
-              </label>
-              <label class="claw-field">
-                <span data-locale-key="claw-field-sender">보낸 사람 또는 거래처 (선택)</span>
-                <input type="text" id="clawSender" maxlength="120" autocomplete="off" data-locale-placeholder="claw-sender-placeholder" placeholder="예: 고객사 또는 담당자 이름" />
-              </label>
-            </div>
-          </details>
-          <select id="clawAction" class="claw-action-carrier" aria-hidden="true" tabindex="-1">
-            <option value="quote" data-locale-key="claw-opt-quote">견적서 초안</option>
-            <option value="order" data-locale-key="claw-opt-order">발주서 초안</option>
-            <option value="reply" data-locale-key="claw-opt-reply">답장 초안</option>
-            <option value="summary" data-locale-key="claw-opt-summary">요청사항 정리</option>
-          </select>
-          <p class="claw-actions-hint" data-locale-key="claw-actions-hint" hidden>미리보기: 저장 없이 바로 확인 · 실제 작업: AI가 완성하고 필요하면 문서로 저장</p>
-          <p class="claw-status" id="clawStatus" role="status" aria-live="polite" hidden></p>
-          <p class="claw-wait" id="clawWait" role="timer" aria-live="off" hidden></p>
-          <p class="claw-recovery-hint" id="clawRetryHint" hidden></p>
-          <div class="claw-retry" id="clawRetryBox" hidden>
-            <p class="claw-retry-copy" id="clawRetryCopy"></p>
-            <button type="button" class="claw-retry-button" id="clawRetryButton" data-locale-key="claw-btn-retry" disabled aria-disabled="true">다시 시도</button>
-          </div>
-        </form>
+        <!-- #9663 4단계: Claw 수동 문안 양식은 제거됐다. 견적서·발주서·답장은
+             유틸의 견적 도구에서 만들고 시작한다. -->
         <form class="composer" id="composerForm">
           <div class="attachment-tray" id="attachmentTray" hidden>
             <ul class="attachment-chip-list" id="attachmentChipList"></ul>
@@ -1362,7 +1360,7 @@
        </div>
        <section class="meeting-records" aria-labelledby="meetingRecordsTitle">
         <h3 id="meetingRecordsTitle" data-locale-key="meeting-records-title">회의 기록</h3>
-        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button></div>
+        <div class="meeting-records-new"><label for="meetingTitleInput" data-locale-key="meeting-record-title-label">회의 제목</label><input id="meetingTitleInput" type="text" maxlength="80" autocomplete="off" placeholder="예: 10월 운영 회의" /><button type="button" id="meetingSaveTitle" disabled>제목 저장</button><button type="button" id="meetingTrashToggle" aria-pressed="false">휴지통 보기</button></div>
         <div class="meeting-records-list" id="meetingRecordsList"></div>
         <p class="meeting-records-empty" id="meetingRecordsEmpty" hidden data-locale-key="meeting-records-empty">저장된 회의 기록이 없습니다.</p>
         <p class="meeting-records-status" id="meetingRecordsStatus" role="status" aria-live="polite"></p>
@@ -1417,6 +1415,11 @@
         </div>
         <div class="project-files-list" id="projectFilesList"></div>
         <p class="project-files-empty" id="projectFilesEmpty" data-locale-key="project-files-empty" hidden>저장된 프로젝트 파일이 없습니다.</p>
+        <button id="projectTrashToggle" type="button" class="project-secondary" data-locale-key="project-trash">휴지통</button>
+        <div id="projectTrashPanel" hidden>
+          <div class="project-files-list" id="projectTrashList"></div>
+          <p class="project-files-empty" id="projectTrashEmpty" data-locale-key="project-trash-empty" hidden>휴지통이 비어 있습니다.</p>
+        </div>
         <p class="project-files-status" id="projectFileStatus" role="status" aria-live="polite" hidden></p>
         <p class="project-files-note" data-locale-key="project-files-note">PDF·DOCX는 텍스트만 추출해 저장하며 원본은 저장하지 않습니다. PPTX·XLSX는 미지원.</p>
       </section>
@@ -1541,6 +1544,7 @@
   <!-- R5 B1: the local PC handoff panel (isolated zone) moves to a module. -->
   <script src="./chat-local-pc-panel-module.js"></script>
   <!-- R5 A2: approved memory and Claw run-history card/cache modules. -->
+  <script src="./chat-memory-render-module.js"></script>
   <script src="./chat-memory-module.js"></script>
   <script src="./chat-run-history-module.js"></script>
   <!-- R5 A3: PC execution wait, unfinished-run resume and stored-result recovery. -->
@@ -1549,8 +1553,6 @@
   <script src="./chat-claw-status-module.js"></script>
   <!-- R5 A5a: Claw manual run artifacts, approval controls, and the single execute entry point. -->
   <script src="./chat-claw-run-module.js"></script>
-  <!-- R5 A5b: Claw manual form submit/preview and the execute/retry control wiring. -->
-  <script src="./chat-claw-form-module.js"></script>
   <!-- R5 A6: Android WebView login handoff start/claim/poll and its controls. -->
   <script src="./chat-android-handoff-module.js"></script>
   <script src="./chat-core-module.js"></script>
@@ -1566,8 +1568,10 @@
        routing, no network; the surface CSS is mobile-header-collapse.css. -->
   <script src="./mobile-header-collapse.js"></script>
   <script src="./meeting-drive-upload.js"></script>
+  <script src="./meeting-trash.js"></script>
   <script src="./meeting-capture.js"></script>
   <script src="./sidebar-memory.js"></script>
+  <script src="./chat-wide-view.js"></script>
   <script src="./sidebar-sections.js"></script>
   <script src="./sidebar-history-scrollbar.js"></script>
   <script src="./claw-home-choices.js"></script>
@@ -1583,6 +1587,9 @@
   <script src="./mode-panel-keys.js"></script>
   <script src="./admin-tier-select.js"></script>
   <script src="./product-capabilities.js"></script>
+<script src="./byok-one-screen.js"></script>
+<script src="./byok-trash.js"></script>
+  <script src="./chat-key-card.js"></script>
   <!-- #5108: admin hub entry, revealed only by the server-attested session role. -->
   <script src="./admin-entry.js" defer></script>
   <script src="./conversation-search.js" defer></script>
@@ -1597,6 +1604,8 @@
   <script src="./a11y.js"></script>
   <script src="./search-sources.js"></script>
   <script src="./rich-response.js"></script>
+  <script src="./a2ui-renderer.js"></script>
+  <script src="./a2ui-chat-mount.js"></script>
   <script src="./outputs.js"></script>
   <script src="./conversation-export.js"></script>
   <script src="./claw-quote-compare.js"></script>
@@ -1611,12 +1620,15 @@
   <script src="./pc-pairing-detail.js"></script>
   <!-- #8898: 오프라인 PC 행의 다시 연결 버튼 — 카드가 그린 뒤에 붙인다. -->
   <script src="./pc-pairing-reconnect.js"></script>
+  <!-- #9758: 휴대폰 연결 코드를 발급받아 한 번만 보여 준다. -->
+  <script src="./pc-pairing-phone-code.js"></script>
   <script src="./pc-command-ready.js"></script>
   <script src="./pc-helper-update-ui.js"></script>
   <script src="./shared-session-retry.js"></script>
   <script src="./pc-connect-flow.js"></script>
   <script src="./pc-delegation-settings.js"></script>
   <script src="./mcp-gateway-settings.js"></script>
+  <script src="./trash-settings.js"></script>
   <!-- The composer computer connection status. It is a view over the snapshot
        the existing device directory module published and it opens the existing
        management panel; it adds no endpoint, no pairing and no polling loop. -->

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 import re
 import time
 from types import MappingProxyType
@@ -77,6 +78,8 @@ _MODEL_POLICY_FIELDS = frozenset(
         # no such field is sent; there is no synthesized value in this layer.
         "model_parameters",
         "conversation_options",
+        # #9591: tail of an interrupted answer to continue at the gateway.
+        "continuation",
     }
 )
 
@@ -222,13 +225,18 @@ def _normalize_additional_system_context(value: str | None) -> str | None:
     return text
 
 
-def _compose_system_instruction(request: "ExecutionRequest") -> str | None:
+def _compose_system_instruction(
+    request: "ExecutionRequest", wall_clock: Callable[[], datetime] | None = None
+) -> str | None:
     # #4465/#4468: every model call carries the one trusted per-dispatch server
     # clock, so "오늘/최신" is resolved from the executing server rather than the
     # model's training cutoff or a browser clock. The product's own instruction
     # is preserved and still follows it. The context is sampled exactly once
     # here, which is the single dispatch point for this runtime.
-    parts: list[str] = [render_dispatch_preinstruction(server_wall_clock())]
+    # #9672: a runtime may be built with its own clock (a test seam, or a product that owns one);
+    # the sample is still taken once, here, per dispatch. No other layer adds this text.
+    sample = (wall_clock or server_wall_clock)()
+    parts: list[str] = [render_dispatch_preinstruction(sample)]
     if request.agent.system_instruction is not None:
         parts.append(request.agent.system_instruction)
     if request.additional_system_context is not None:
@@ -240,7 +248,7 @@ def _compose_system_instruction(request: "ExecutionRequest") -> str | None:
 
 def _normalize_model_policy(
     agent: AgentProfile,
-) -> tuple[str, float | None, B14RoutingOptions]:
+) -> tuple[str | None, float | None, B14RoutingOptions]:
     policy = agent.model_policy
     unknown = set(policy) - _MODEL_POLICY_FIELDS
     if unknown:
@@ -248,10 +256,21 @@ def _normalize_model_policy(
             "unsupported model_policy fields: " + ", ".join(sorted(unknown))
         )
 
-    # #2101: omitted model must fail closed. There is no implicit default in
-    # any product-facing contract, and no automatic route exists at all.
+    # #2101: omitted model must fail closed unless the caller also declared
+    # the trusted product tier. In that one case B14 resolves the grade's
+    # current primary from its registry and walks that grade's roster; there
+    # is no implicit default and no automatic route otherwise.
     model = policy.get("model")
-    if not isinstance(model, str) or not model.strip():
+    product_tier = policy.get("product_tier")
+    if model is None or (isinstance(model, str) and not model.strip()):
+        if not isinstance(product_tier, str) or product_tier not in (
+            "free", "plus", "pro", "max", "admin"
+        ):
+            raise ValueError(
+                "model_policy.model is required and must be an explicit non-empty model route"
+            )
+        model = None
+    elif not isinstance(model, str):
         raise ValueError(
             "model_policy.model is required and must be an explicit non-empty model route"
         )
@@ -269,6 +288,10 @@ def _normalize_model_policy(
     ):
         raise ValueError("model_policy.max_retries must be an integer or None")
 
+    continuation = policy.get("continuation")
+    if continuation is not None and not isinstance(continuation, str):
+        raise ValueError("model_policy.continuation must be text or None")
+
     from .conversation_bounds import ConversationTurnOptions
 
     options = policy.get("conversation_options")
@@ -278,9 +301,10 @@ def _normalize_model_policy(
             agent.required_capabilities if agent.required_capabilities else None
         ),
         max_retries=max_retries,
-        product_tier=policy.get("product_tier"),
+        product_tier=product_tier,
+        continuation=continuation,
     )
-    return model.strip(), (float(temperature) if temperature is not None else None), routing
+    return (model.strip() if isinstance(model, str) else None), (float(temperature) if temperature is not None else None), routing
 
 
 def _native_model_parameters(agent: AgentProfile) -> Mapping[str, Any]:
@@ -534,6 +558,7 @@ class ExecutionRuntime:
         app_id: str,
         b14_client: B14Executor,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._app_id = _safe_identifier("app_id", app_id)
         execute = getattr(b14_client, "execute", None)
@@ -541,8 +566,11 @@ class ExecutionRuntime:
             raise ValueError("b14_client must expose async execute(request)")
         if not callable(clock):
             raise ValueError("clock must be callable")
+        if wall_clock is not None and not callable(wall_clock):
+            raise ValueError("wall_clock must be callable")
         self._b14_client = b14_client
         self._clock = clock
+        self._wall_clock = wall_clock
 
     @property
     def app_id(self) -> str:
@@ -626,7 +654,7 @@ class ExecutionRuntime:
                 )
 
         try:
-            system_instruction = _compose_system_instruction(request)
+            system_instruction = _compose_system_instruction(request, self._wall_clock)
             model, temperature, routing = _normalize_model_policy(request.agent)
             model_parameters = _native_model_parameters(request.agent)
             messages = request.messages

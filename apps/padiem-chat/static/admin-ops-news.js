@@ -147,10 +147,16 @@
       state.wired = true;
       $("opsNewsForm").addEventListener("submit", save);
       $("opsNewsCancel").addEventListener("click", reset);
-      $("opsNewsReload").addEventListener("click", () => { status(""); void load(); });
     }
     if (!state.loaded) void load();
   }
 
-  window.PadiemOpsNews = Object.freeze({ activate });
+  window.PadiemOpsNews = Object.freeze({
+    activate,
+    reload() {
+      if (!allowed()) return;
+      status("");
+      return load();
+    },
+  });
 })();

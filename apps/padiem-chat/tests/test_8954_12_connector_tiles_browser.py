@@ -130,6 +130,26 @@ def test_card_grid_theme_surface_neutral_edges_and_aligned_titles(browser,site,w
         page.locator("#connectorsView").wait_for(state="visible",timeout=12000)
         page.wait_for_function("() => document.querySelectorAll('#connectorsGrid .connector-tile').length>=7")
         page.evaluate("async () => await document.fonts.ready")
+        # A font swap (or a late connectors-status banner) can settle the
+        # grid after rectangles are read; the screenshot then shows the
+        # border a few rows away from the sampled rows and only panel
+        # is measured. Wait for the font condition itself (#9826 precedent)
+        # and for the first tile rect to stay put before sampling.
+        page.wait_for_function("document.fonts.status === 'loaded'", timeout=30000)
+        assert page.evaluate("""async () => {
+            const start = Date.now();
+            let last = "", since = Date.now();
+            while (Date.now() - start < 12000) {
+                const tile = document.querySelector('#connectorsGrid .connector-tile');
+                const rect = tile && tile.getBoundingClientRect();
+                const cur = rect ? [rect.top, rect.left, rect.height].join(',') : "";
+                const now = Date.now();
+                if (cur !== last) { last = cur; since = now; }
+                if (cur && now - since >= 600) return true;
+                await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            return false;
+        }"""), (theme, width, "connector tile layout did not settle")
         page.screenshot(animations="disabled")  # settle layout before measuring raster coordinates
         details=page.evaluate("""() => {
             const tiles=[...document.querySelectorAll('#connectorsGrid .connector-tile')];

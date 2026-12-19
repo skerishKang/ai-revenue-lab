@@ -37,6 +37,7 @@ from .password_reset import (
 )
 from .password_reset_delivery import RESET_MAIL_SUBJECT, build_reset_mail_text
 from .password_rpc import _consume_service_id, _verify_service_proof
+from .swallowed_failure_log import log_swallowed_failure
 
 PREFIX = "/internal/password-recovery/"
 RECOVERY_PATHS = tuple(PREFIX + action for action in ("status", "request", "inspect", "complete"))
@@ -309,6 +310,19 @@ async def _complete_reset(request, db, pepper: str, payload: dict, row: dict) ->
     ) is not None:
         _LOG.warning("password_recovery reason=session_revocation_failed")
         return _error(503, "password_recovery_unavailable", "지금은 복구를 완료할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    # Revoke external AI credentials after the session gate and before the
+    # password change commits. A failure must not leave a changed password
+    # beside live old credentials; the same mailed proof can retry both steps.
+    try:
+        from .external_token_revoke import revoke_after_credential_change
+        revoked = await revoke_after_credential_change(request, user_id)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="password_recovery",
+            stage="complete_reset_external_token_revoke", exc=exc)
+        revoked = False
+    if revoked is not True:
+        return _error(503, "password_recovery_unavailable", "지금은 복구를 완료할 수 없습니다. 잠시 후 다시 시도해 주세요.")
     current = _clock(request)  # hashing must not extend the token's deadline
     operation = str(uuid.uuid4())
     digest = _digest(pepper, "token", payload["token"])
@@ -338,13 +352,6 @@ async def _complete_reset(request, db, pepper: str, payload: dict, row: dict) ->
     ])
     if _batch_returned_row(results, 0) is None:
         return _invalid()
-    # A changed credential also ends every external AI credential of this
-    # account, best-effort, as in the password change and reset routes.
-    try:
-        from .external_token_revoke import revoke_after_credential_change
-        await revoke_after_credential_change(request, user_id)
-    except Exception:
-        pass
     return _answer({"ok": True, "product_user_id": user_id, "account_id": row["account_id"],
                     "credential_epoch": row["credential_epoch"]})
 

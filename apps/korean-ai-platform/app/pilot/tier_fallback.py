@@ -44,6 +44,36 @@ def effective_tier_default() -> str:
     return tier["primary"] if tier else ""
 
 
+def _snapshot_rosters(registry) -> dict[str, tuple[str, ...]]:
+    rosters = {}
+    for grade in _ROSTER_GRADES:
+        tier = registry.tiers.get(grade)
+        if tier is None:
+            continue
+        rosters[grade] = (tuple(tier["fallback"]) if grade == "free"
+                          else (tier["primary"], *tier["fallback"]))
+    return rosters
+
+
+def selectable_tier_fallback() -> dict[str, tuple[str, ...]]:
+    """Private snapshot rosters for member selection, without recovery-only appends."""
+    registry = _private_registry()
+    return _snapshot_rosters(registry) if registry is not None else {}
+
+
+def fallback_only_model_ids() -> set[str]:
+    """New overlay candidates have no member-selection authority."""
+    registry = _private_registry()
+    if registry is None:
+        return set()
+    from .model_registry_file import read_overlay
+
+    rows = read_overlay().get("models", [])
+    base_ids = {row["id"] for row in registry.models}
+    return {row["id"] for row in rows if "visible_tiers" not in row
+            and row.get("default_candidate") is False and row["id"] not in base_ids}
+
+
 def effective_tier_fallback() -> dict:
     """Per-grade roster, in the shape this module always had.
 
@@ -55,14 +85,57 @@ def effective_tier_fallback() -> dict:
     registry = _private_registry()
     if registry is None:
         return {}
-    rosters = {}
-    for grade in _ROSTER_GRADES:
-        tier = registry.tiers.get(grade)
-        if tier is None:
-            continue
-        rosters[grade] = (tuple(tier["fallback"]) if grade == "free"
-                          else (tier["primary"], *tier["fallback"]))
+    from .model_registry_file import _validated_fallback_append, read_overlay
+
+    additions = _validated_fallback_append(read_overlay().get("tier_fallback_append", {}))
+    rosters = _snapshot_rosters(registry)
+    for grade, base_roster in rosters.items():
+        tier = registry.tiers[grade]
+        roster = list(base_roster)
+        seen = {tier["primary"], *roster}
+        for model_id in additions.get(grade, ()):
+            if model_id not in seen:
+                roster.append(model_id)
+                seen.add(model_id)
+        rosters[grade] = tuple(roster)
     return rosters
+
+
+def tier_primary_for_grade(grade: str) -> str:
+    """The exact model id routing compares against for one grade's roster.
+
+    The four product grades answer from ``effective_tier_primaries`` (the
+    same authority the proven-caller model detail projects). ``admin`` is the
+    verified administrator grade: only a service-proven caller may name it
+    (see the gateway), and it routes on the registry's administrator roster
+    like any other grade while staying out of the public projection.
+    """
+    if grade != "admin":
+        return effective_tier_primaries().get(grade, "")
+    registry = _private_registry()
+    if registry is None:
+        return ""
+    tier = registry.tiers.get("admin")
+    if tier is None:
+        return ""
+    model_id = tier["primary"]
+    return model_id if isinstance(model_id, str) else ""
+
+
+def tier_image_order(grade: str) -> tuple[str, ...]:
+    """The grade's ordered image models (Owner decision 2026-12-17), or ``()``.
+
+    Read from the private registry document only, through the same loader the
+    text rosters use. No switch, an unusable document, a grade the document does
+    not name and a grade without the field all answer empty: the gateway then
+    refuses an image request it would have to move, instead of guessing a model.
+    """
+    registry = _private_registry()
+    if registry is None:
+        return ()
+    from .model_registry_file import _private_module
+
+    return tuple(_private_module().tier_image_order(registry, grade))
 
 
 def effective_tier_primaries() -> dict[str, str]:

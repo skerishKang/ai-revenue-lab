@@ -20,6 +20,8 @@ on:
       # packages/padiem-ai-core, so a Core edit must re-run this lane too.
       - "packages/padiem-ai-core/**"
       - ".github/workflows/padiem-chat-contract-tests.yml"
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -32,8 +34,8 @@ concurrency:
 jobs:
   chat-contract-tests:
     name: Chat browser contract, stale client and Node harness (offline)
-    # 같은 저장소 PR만 COM2/CGI 실행기로 보낸다. 포크 PR과 dispatch는 기존 호스티드 이미지 유지.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","padiem-com2-ci"]') || (github.event_name == 'pull_request' && 'ubuntu-24.04' || 'ubuntu-latest') }}
+    # GitHub-hosted image for every event: the self-hosted runner pool is retired.
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     defaults:
       run:

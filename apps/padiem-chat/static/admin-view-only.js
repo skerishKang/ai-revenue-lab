@@ -63,7 +63,8 @@
     if (!locked()) return;
     ensureNotice();
     for (const el of document.querySelectorAll(LOCK_SELECTORS)) {
-      if (el.dataset.viewOnlyLocked || KEEP(el)) continue;
+      if (KEEP(el)) continue;
+      // 렌더 코드가 disabled를 되돌릴 수 있어 이미 잠긴 요소도 매번 다시 잠근다.
       lock(el);
     }
   }

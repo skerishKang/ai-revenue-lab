@@ -54,9 +54,11 @@ from .document_convert_store import (
     scan_page_markdown_key,
 )
 from .pdfmd_scan_ocr import (
+    B14_CHAT_PATH,
     DEFAULT_MAX_SCAN_PAGES,
     READ_STATUS_OK,
     READ_STATUS_PARTIAL_LENGTH,
+    B14PageReader,
     PageReadResult,
     ScanPage,
 )
@@ -89,10 +91,38 @@ ERROR_UNEXPECTED = "scan_page_failed"
 #: The B14 lane's scan-only path. Its own 120-second policy lives there, chosen
 #: by the path and its caller proof, never by a field in this request.
 B14_SCAN_READ_PATH = "/api/pilot/v1/scan-pages/read"
+CHAT_SCAN_READ_ENABLED_ENV = "PADIEM_CHAT_SCAN_READ_ENABLED"
 
 #: The Core conversion marks each page with this anchor. Splitting on it keeps
 #: the review UI's page addressing intact while one page's body is replaced.
 _PAGE_ANCHOR = re.compile(r"(?m)^<!-- padiem:page (\d+) -->[ \t]*\r?\n?")
+
+
+def scan_page_reader(
+    *, model: str, proof_secret: str | None, environ: Mapping[str, str] | None = None,
+    accepted_models: tuple[str, ...] = (), product_tier: str | None = None,
+) -> B14PageReader:
+    """Select one destination for this conversion, after the existing OCR gate.
+
+    The ordinary router keeps its own deadlines. Never retry a page on the
+    other path: a timed-out read may already have incurred a charge.
+
+    ``accepted_models`` is the grade's image order and ``product_tier`` the
+    grade itself (Owner decision 2026-12-17): B14 reads that grade's order and
+    may answer with any model in it.
+    """
+    source = os.environ if environ is None else environ
+    value = source.get(CHAT_SCAN_READ_ENABLED_ENV, "")
+    use_chat = isinstance(value, str) and value.strip().lower() == "true"
+    return B14PageReader(
+        model=model,
+        proof_secret=proof_secret,
+        path=B14_CHAT_PATH if use_chat else B14_SCAN_READ_PATH,
+        check_scan_request=use_chat,
+        timeout_seconds=SCAN_PAGE_TIMEOUT_SECONDS,
+        accepted_models=accepted_models,
+        product_tier=product_tier,
+    )
 
 
 def scan_daily_page_limit(
@@ -221,6 +251,10 @@ def _page_report(rows: list[ScanPageRecord], total: int, page_count: int) -> dic
     }
 
 
+class ScanPublicationUncertain(Exception):
+    """The Markdown is durable but publishing its pointer may have failed."""
+
+
 class _ScanRun:
     """One document's page loop. Holds no state beyond this run."""
 
@@ -292,17 +326,23 @@ class _ScanRun:
         markdown = await self.store_draft()
         rows = sorted(self.rows.values(), key=lambda row: row.page_number)
         report = _page_report(rows, len(self.scan_pages), self.plan.page_count)
-        await self.ledger.complete_item(
-            self.user_id,
-            self.item.id,
-            status=JOB_STATUS_FAILED if failed else JOB_STATUS_REVIEWED,
-            page_count=self.plan.page_count,
-            character_count=len(markdown),
-            markdown_key=self.markdown_key,
-            report=report,
-            error_code=error_code,
-        )
-        await self.ledger.refresh_job(self.user_id, self.job.id)
+        try:
+            await self.ledger.complete_item(
+                self.user_id,
+                self.item.id,
+                status=JOB_STATUS_FAILED if failed else JOB_STATUS_REVIEWED,
+                page_count=self.plan.page_count,
+                character_count=len(markdown),
+                markdown_key=self.markdown_key,
+                report=report,
+                error_code=error_code,
+            )
+        except Exception as error:
+            raise ScanPublicationUncertain from error
+        try:
+            await self.ledger.refresh_job(self.user_id, self.job.id)
+        except Exception:
+            pass
         # The whole Markdown now holds every read page, so the per-page copies
         # are only cleanup. A failed delete must not change the item's state.
         for row in rows:
@@ -508,4 +548,5 @@ __all__ = [
     "scan_daily_limit_for_grade",
     "scan_daily_page_limit",
     "scan_page_ceiling",
+    "scan_page_reader",
 ]

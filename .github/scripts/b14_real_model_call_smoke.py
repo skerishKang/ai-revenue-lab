@@ -50,6 +50,7 @@ import hmac
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -155,13 +156,31 @@ def proof_headers(
 
 def request_body(*, model: str, max_tokens: int = MAX_TOKENS,
                  product_tier: str = PRODUCT_TIER) -> bytes:
-    """The one bounded completion request."""
+    """The one bounded completion request.
+
+    It carries the same conversation turn shape the real Chat client sends
+    (``conversation_options`` with depth ``normal``), so the serving lane
+    resolves the normal depth to the model's reasoning effort exactly as
+    production traffic does. Without it the primary was called with no
+    reasoning effort at all and could answer empty (#9661).
+    """
     return json.dumps(
         {
             "model": model,
             "messages": [{"role": "user", "content": PROMPT}],
             "max_tokens": max_tokens,
-            "business14": {"product_tier": product_tier, "max_retries": 0},
+            "business14": {
+                "product_tier": product_tier,
+                "max_retries": 0,
+                "conversation_options": {
+                    "grade": product_tier,
+                    "administrator": False,
+                    "text_length": len(PROMPT),
+                    "depth": "normal",
+                    "input_chars": None,
+                    "model_override": False,
+                },
+            },
         },
         separators=(",", ":"),
         ensure_ascii=True,
@@ -290,6 +309,130 @@ def decide(status: int, raw: bytes,
     if text is None or not text.strip():
         return "FAIL", resolved_model(payload, fallback)
     return "PASS", resolved_model(payload, fallback)
+
+
+def candidate_probe_models(payload: Any) -> tuple[str, str]:
+    """The Free grade's primary and first fallback from the serving detail.
+
+    #5002/#7238: the repository ships no model values. The proven candidate
+    detail carries ``tier_routes.free`` (the serving primary) and
+    ``conversation_tier_rosters.free`` (the ordered fallback roster, first
+    entry first). A missing or malformed pair raises so the live gate fails
+    closed instead of guessing or keeping a repository copy.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("admin_models_unavailable")
+    routes = payload.get("tier_routes")
+    rosters = payload.get("conversation_tier_rosters")
+    primary = routes.get("free") if isinstance(routes, dict) else None
+    free_roster = rosters.get("free") if isinstance(rosters, dict) else None
+    fallback = free_roster[0] if isinstance(free_roster, (list, tuple)) and free_roster else None
+    if not isinstance(primary, str) or _SAFE_MODEL_ID.match(primary) is None:
+        raise ValueError("free_primary_unavailable")
+    if not isinstance(fallback, str) or _SAFE_MODEL_ID.match(fallback) is None:
+        raise ValueError("free_fallback_unavailable")
+    return primary, fallback
+
+
+CandidateProbeResult = tuple[bool, list[str]]
+_CANDIDATE_PROBE_SPECS = (
+    ("primary", "Say hello in one short sentence.", 48),
+    ("fallback", "Synthetic release check: one word.", 64),
+)
+
+
+def _candidate_probe_request(model: str, prompt: str, max_tokens: int) -> bytes:
+    return json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "business14": {
+                "product_tier": PRODUCT_TIER,
+                "allow_external_fallback": False,
+                "max_retries": 0,
+            },
+        },
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+
+
+def _candidate_probe_line(role: str, outcome: str, code: str, *, transient: bool = False) -> str:
+    suffix = " transient=yes" if transient else ""
+    return f"B14_CANDIDATE_MODEL_E2E={outcome} role={role}{suffix} code={code}"
+
+
+def _candidate_probe_is_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    return (
+        isinstance(exc, urllib.error.URLError)
+        and isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout))
+    )
+
+
+def run_candidate_probe(
+    authority: Any, *, base_url: str, transport: Transport,
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
+) -> CandidateProbeResult:
+    """Probe the declared Free primary, then its first fallback (#5002).
+
+    Only role names and closed result codes leave this function: no model id
+    appears in a line, a failure code, or a raised error. The primary must
+    answer 200 with a non-empty text answer. The fallback also passes on a
+    transient 429, 5xx, or timeout and records that with its role name only;
+    a malformed answer or any other 4xx still fails. The returned boolean is
+    the gate verdict; the gate stops at the first failing role.
+    """
+    try:
+        primary, fallback = candidate_probe_models(authority)
+    except Exception:
+        return False, [_candidate_probe_line("pair", "FAIL", "declared_pair_unavailable")]
+    models = (primary, fallback)
+    lines: list[str] = []
+    for index, (role, prompt, max_tokens) in enumerate(_CANDIDATE_PROBE_SPECS):
+        body = _candidate_probe_request(models[index], prompt, max_tokens)
+        status, raw = 0, b""
+        code: str | None = None
+        try:
+            status, raw = transport(
+                base_url.rstrip("/") + COMPLETIONS_PATH, body, {}, timeout
+            )
+        except urllib.error.HTTPError as exc:
+            status = int(getattr(exc, "code", 0) or 0)
+        except Exception as exc:
+            code = "timeout" if _candidate_probe_is_timeout(exc) else "transport_error"
+        if code is not None:
+            if code == "timeout" and role == "fallback":
+                lines.append(_candidate_probe_line(role, "PASS", code, transient=True))
+                continue
+            lines.append(_candidate_probe_line(role, "FAIL", code))
+            return False, lines
+        if status == 200:
+            if len(raw) > MAX_RESPONSE_BYTES:
+                code = "response_too_large"
+            else:
+                text = assistant_text(_payload(raw))
+                if text is None:
+                    code = "invalid_response"
+                elif not text.strip():
+                    code = "empty_answer"
+        elif status == 429 or 500 <= status <= 599:
+            if role == "fallback":
+                transient_code = "rate_limited" if status == 429 else "server_error"
+                lines.append(_candidate_probe_line(role, "PASS", transient_code, transient=True))
+                continue
+            code = "rate_limited" if status == 429 else "server_error"
+        elif 400 <= status < 500:
+            code = "http_4xx"
+        else:
+            code = "http_unexpected"
+        if code is not None:
+            lines.append(_candidate_probe_line(role, "FAIL", code))
+            return False, lines
+        lines.append(_candidate_probe_line(role, "PASS", "ok"))
+    return True, lines
 
 
 def route_from_admin_models(

@@ -1,0 +1,732 @@
+/* A2UI v1.0 read-only surface renderer (#9655 pilot).
+ *
+ * A2UI is a description (JSON), never code. This module draws that
+ * description with a closed allowlist of components and nothing else:
+ *   - every string reaches the page through textContent, never as markup;
+ *   - class names come from fixed tables, never from model text;
+ *   - no network, no storage, no image, no script, no style attribute, and
+ *     no link except the one mailto escape below;
+ *   - any component, function or message type outside the allowlist is not
+ *     drawn and is reported in the result instead.
+ * Product-neutral: no Chat globals are read. The host passes copyText and
+ * onAction; the host stylesheet maps the --a2ui-* design tokens.
+ * Pilot catalog: Text, Row, Column, Card, Divider, Button, Table; functions
+ * formatString (absolute ${/path} only) and copyText({target}). copyText
+ * copies only the text that the target component actually drew, like every
+ * other copy button in Chat: a card can never copy a hidden string.
+ * The one link escape (#9655 stage 2, CTO decision): a button labelled
+ * exactly "메일로 보내기" may carry openMail({to, subject, body}) whose
+ * values are data-model paths only; the renderer itself builds the mailto
+ * URL (URL-encoded) and draws it as an anchor. No model-supplied URL is
+ * ever used, and every other scheme stays refused.
+ */
+(function (root, factory) {
+  "use strict";
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.PadiemA2ui = api;
+})(typeof globalThis !== "undefined" ? globalThis : null, function () {
+  "use strict";
+
+  const VERSION = "padiem-a2ui-render-v1";
+  const PROTOCOL_VERSION = "1.0";
+  const OWN_CATALOG_ID = "padiem-chat-v1";
+  const BASIC_CATALOG_SUFFIX = "/catalogs/basic/catalog.json";
+  const BLOCKED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const MAX_INPUT_CHARS = 200000; // tier-limit-keep: 1 모델이 보낸 JSON 한 덩어리의 읽기 크기 보호
+  const MAX_MESSAGES = 64; // tier-limit-keep: 1 한 번에 처리하는 메시지 수 보호
+  const MAX_COMPONENTS = 200; // tier-limit-keep: 1 화면 하나가 만드는 DOM 노드 수 보호
+  const MAX_DEPTH = 12; // tier-limit-keep: 1 재귀 깊이 보호
+  const MAX_TEXT_CHARS = 20000; // tier-limit-keep: 1 글 하나가 만드는 DOM 크기 보호
+  const MAX_TABLE_ROWS = 50; // tier-limit-keep: 1 표 행 수 보호
+  const MAX_TABLE_COLS = 8; // tier-limit-keep: 1 표 열 수 보호
+  const MAX_TABLE_CELL_CHARS = 2000; // tier-limit-keep: 1 표 칸 한 개 글자 수 보호
+  const MAX_DETAIL_CHARS = 40; // tier-limit-keep: 1 오류 보고에 담기는 모델 글자의 길이 보호
+  const MAX_EVENT_LABEL_CHARS = 40; // tier-limit-keep: 1 확인 카드 단추 글자 길이 보호
+  const MIN_CHOICE_OPTIONS = 2; // tier-limit-keep: 1 선택지 카드 선택지 수 하한
+  const MAX_CHOICE_OPTIONS = 6; // tier-limit-keep: 1 선택지 카드 선택지 수 상한
+  const MIN_INPUT_FIELDS = 2; // tier-limit-keep: 1 입력 카드 칸 수 하한
+  const MAX_INPUT_FIELDS = 4; // tier-limit-keep: 1 입력 카드 칸 수 상한
+  const INPUT_TYPES = new Set(["text", "date", "number"]);
+  const MIN_PROGRESS_STEPS = 2; // tier-limit-keep: 1 진행 상황 카드 단계 수 하한
+  const MAX_PROGRESS_STEPS = 8; // tier-limit-keep: 1 진행 상황 카드 단계 수 상한
+  const PROGRESS_STATES = new Set(["pending", "active", "done", "failed"]);
+  // Shape and word per state, so a state is never told by colour alone.
+  const PROGRESS_MARKS = Object.freeze({
+    pending: "○", active: "◐", done: "✓", failed: "✕",
+  });
+  const SENSITIVE_INPUT_RX = /비밀\s*번호|패스\s*워드|카드\s*번호|신용\s*카드|주민\s*(?:등록\s*)?번호|계좌\s*번호|password|passcode|card\s*number|credit\s*card|\bssn\b|social\s*security|resident\s*registration/i;
+  const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
+  const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
+  const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
+  const BUTTON_VARIANTS = new Set(["default", "primary", "borderless"]);
+  const TEXT_VARIANTS = new Set(["body", "caption"]);
+  const DEFAULT_LABELS = Object.freeze({
+    copied: "복사됨", copyFailed: "복사 실패",
+    progress: Object.freeze({
+      pending: "대기", active: "진행 중", done: "끝", failed: "실패",
+    }),
+  });
+  const MAIL_BUTTON_LABEL = "메일로 보내기";
+  const MAIL_ARG_KEYS = new Set(["to", "subject", "body"]);
+
+  const own = (target, key) => Object.prototype.hasOwnProperty.call(target, key);
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const fail = (code, detail) => ({ code, detail: typeof detail === "string" ? detail.slice(0, MAX_DETAIL_CHARS) : "" });
+
+  // ---- input -------------------------------------------------------------
+  // One message object, an array of messages, or JSON lines.
+  function parse(input) {
+    const text = String(input == null ? "" : input).trim();
+    if (!text || text.length > MAX_INPUT_CHARS) return { messages: [], error: "INPUT_SIZE" };
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch (_) {
+      try {
+        value = text.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
+      } catch (__) {
+        return { messages: [], error: "INVALID_JSON" };
+      }
+    }
+    const messages = Array.isArray(value) ? value : [value];
+    if (!messages.length || messages.length > MAX_MESSAGES || !messages.every(isObject)) {
+      return { messages: [], error: "INVALID_ENVELOPE" };
+    }
+    return { messages, error: null };
+  }
+
+  // ---- data model (RFC 6901 absolute pointers only) ------------------------
+  function pointerParts(path) {
+    if (typeof path !== "string" || path[0] !== "/") return null;
+    if (path === "/") return [];
+    const parts = path.slice(1).split("/").map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
+    return parts.some((part) => BLOCKED_KEYS.has(part)) ? null : parts;
+  }
+
+  function readPath(model, path) {
+    const parts = pointerParts(path);
+    if (!parts) return undefined;
+    let cursor = model;
+    for (const part of parts) {
+      if (cursor === null || typeof cursor !== "object" || !own(cursor, part)) return undefined;
+      cursor = cursor[part];
+    }
+    return cursor;
+  }
+
+  function writePath(surface, path, value) {
+    const parts = pointerParts(path == null ? "/" : path);
+    if (!parts) return false;
+    if (!parts.length) {
+      surface.data = isObject(value) ? value : {};
+      return true;
+    }
+    let cursor = surface.data;
+    for (const part of parts.slice(0, -1)) {
+      if (!own(cursor, part) || cursor[part] === null || typeof cursor[part] !== "object") cursor[part] = {};
+      cursor = cursor[part];
+    }
+    const last = parts[parts.length - 1];
+    if (value === null) delete cursor[last];
+    else cursor[last] = value;
+    return true;
+  }
+
+  function toText(value) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    try {
+      return JSON.stringify(value);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  // ${/absolute/path} only. Function-call and relative forms are not run.
+  function interpolate(template, surface, errors) {
+    return template.replace(/\\\$\{|\$\{([^{}]*)\}/g, (match, expression) => {
+      if (expression === undefined) return "${";
+      const path = expression.trim();
+      if (path[0] === "/") return toText(readPath(surface.data, path));
+      errors.push(fail("UNSUPPORTED_EXPRESSION", path));
+      return "";
+    });
+  }
+
+  // DynamicString: literal, {"@path"} or formatString over a literal template.
+  function resolve(value, surface, errors) {
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (!isObject(value)) return "";
+    if (own(value, "@path")) return toText(readPath(surface.data, value["@path"]));
+    if (own(value, "@call")) {
+      const args = value.args;
+      if (value["@call"] === "formatString" && isObject(args) && typeof args.value === "string") {
+        return interpolate(args.value, surface, errors);
+      }
+      errors.push(fail("UNSUPPORTED_FUNCTION", String(value["@call"])));
+    }
+    return "";
+  }
+
+  // ---- components ----------------------------------------------------------
+  function element(ctx, tag, className) {
+    const node = ctx.doc.createElement(tag);
+    node.className = className;
+    return node;
+  }
+
+  function accessibleLabel(def, ctx) {
+    const access = def["@accessibility"];
+    return isObject(access) && own(access, "label") ? resolve(access.label, ctx.surface, ctx.errors) : "";
+  }
+
+  function childNodes(def, ctx, depth) {
+    if (!Array.isArray(def.children)) {
+      if (def.children !== undefined) ctx.errors.push(fail("UNSUPPORTED_CHILD_LIST", def.id));
+      return [];
+    }
+    return def.children.map((id) => ctx.draw(id, depth + 1)).filter(Boolean);
+  }
+
+  function layout(kind, def, ctx, depth) {
+    const node = element(ctx, "div", "a2ui-" + kind);
+    if (LAYOUT_ALIGN.has(def.align)) node.setAttribute("data-align", def.align);
+    if (LAYOUT_JUSTIFY.has(def.justify)) node.setAttribute("data-justify", def.justify);
+    childNodes(def, ctx, depth).forEach((child) => node.appendChild(child));
+    return node;
+  }
+
+  // The text a drawn component shows, read back from the DOM that was drawn.
+  function shownText(node) {
+    if (node.classList && node.classList.contains("a2ui-table")) {
+      const lines = [];
+      for (const row of Array.from(node.querySelectorAll("tr"))) {
+        lines.push(Array.from(row.children).map((cell) => cell.textContent).join(" | "));
+      }
+      return lines.join("\n");
+    }
+    if (node.classList.contains("a2ui-text")) return node.textContent;
+    if (node.classList.contains("a2ui-divider")) return "";
+    if (node.classList.contains("a2ui-table-wrap")) {
+      const table = node.querySelector(".a2ui-table");
+      return table ? shownText(table) : null;
+    }
+    if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card")) return null;
+    const parts = Array.from(node.children).map(shownText).filter((part) => part !== null);
+    if (!parts.length) return null;
+    const labelled = node.classList.contains("a2ui-row") && parts.length !== 1 && node.children[0].classList.contains("a2ui-text--caption");
+    if (labelled) return parts[0] + ": " + parts.slice(1).join(" ");
+    return parts.join(node.classList.contains("a2ui-row") ? " " : "\n");
+  }
+
+  function copyAction(def, node, ctx) {
+    const call = def.action.functionCall;
+    const target = isObject(call.args) ? call.args.target : undefined;
+    if (call["@call"] !== "copyText" || typeof ctx.options.copyText !== "function" || typeof target !== "string") return false;
+    const label = node.textContent;
+    node.addEventListener("click", () => {
+      const shown = ctx.drawn.get(target);
+      const text = shown ? shownText(shown) : null;
+      Promise.resolve()
+        .then(() => (text ? ctx.options.copyText(text) : false))
+        .then((copied) => copied === true, () => false)
+        .then((copied) => {
+          node.textContent = copied ? ctx.labels.copied : ctx.labels.copyFailed;
+          ctx.win.setTimeout(() => {
+            if (node.isConnected) node.textContent = label;
+          }, 1200);
+        });
+    });
+    return true;
+  }
+
+  function eventAction(def, node, ctx, userMessage) {
+    const event = def.action.event;
+    if (!isObject(event) || typeof event.name !== "string" || typeof ctx.options.onAction !== "function") return false;
+    node.setAttribute("data-a2ui-component-id", def.id);
+    node.addEventListener("click", () => {
+      const context = {};
+      const given = isObject(event.context) ? event.context : {};
+      for (const key of Object.keys(given)) {
+        if (!BLOCKED_KEYS.has(key)) context[key] = isObject(given[key]) ? resolve(given[key], ctx.surface, ctx.errors) : given[key];
+      }
+      ctx.options.onAction({
+        version: PROTOCOL_VERSION,
+        action: {
+          name: event.name,
+          surfaceId: ctx.surface.id,
+          sourceComponentId: def.id,
+          timestamp: new Date().toISOString(),
+          userMessage: event.userMessage === undefined ? undefined : userMessage,
+          context,
+        },
+      });
+    });
+    return true;
+  }
+
+  // The mailto escape: the URL is built here, never taken from the model.
+  // Every supplied field must be a data-model path ({"@path": "/mail/to"});
+  // a literal, a URL-shaped extra key or any other scheme is refused.
+  function mailField(value, ctx) {
+    if (!isObject(value) || !own(value, "@path")) return null;
+    return resolve(value, ctx.surface, ctx.errors);
+  }
+
+  // The mail "to" field doubles as the card's recipient label, so the model
+  // often puts a name ("거래처 담당자") there. Only values shaped like one or
+  // more comma-separated addresses (local@domain, no spaces, angle brackets
+  // or scheme punctuation) may fill the mailto address slot; anything else
+  // leaves the slot empty (mailto:?subject=…) and the user fills the
+  // recipient in their mail app. The card still shows the name as written.
+  function mailAddressSlot(value) {
+    if (typeof value !== "string") return "";
+    const encoded = [];
+    for (const part of value.split(",")) {
+      const addr = part.trim();
+      if (!addr || /[\s<>:\/?#\[\]\\]/.test(addr)) return "";
+      const at = addr.split("@");
+      if (at.length !== 2) return "";
+      const local = at[0];
+      const domain = at[1];
+      if (!local || !domain || !domain.includes(".")
+        || local.startsWith(".") || local.endsWith(".")
+        || domain.startsWith(".") || domain.endsWith(".")) return "";
+      encoded.push(encodeURIComponent(addr));
+    }
+    return encoded.join(",");
+  }
+
+  function mailHref(def, ctx) {
+    const args = def.action.functionCall.args;
+    if (!isObject(args)) return null;
+    const keys = Object.keys(args);
+    if (!own(args, "to") || keys.some((key) => !MAIL_ARG_KEYS.has(key))) return null;
+    const fields = {};
+    for (const key of keys) {
+      fields[key] = mailField(args[key], ctx);
+      if (fields[key] === null) return null;
+    }
+    if (!fields.to) return null;
+    const query = [];
+    if (fields.subject) query.push("subject=" + encodeURIComponent(fields.subject));
+    if (fields.body) query.push("body=" + encodeURIComponent(fields.body));
+    return "mailto:" + mailAddressSlot(fields.to) + (query.length ? "?" + query.join("&") : "");
+  }
+
+  const BUILDERS = Object.freeze({
+    Table(def, ctx) {
+      if (!Array.isArray(def.columns) || !Array.isArray(def.rows)) {
+        ctx.errors.push(fail("TABLE_SHAPE", def.id));
+        return null;
+      }
+      if (def.columns.length < 1 || def.columns.length > MAX_TABLE_COLS) {
+        ctx.errors.push(fail("TABLE_COLS", def.id));
+        return null;
+      }
+      if (def.rows.length < 1 || def.rows.length > MAX_TABLE_ROWS) {
+        ctx.errors.push(fail("TABLE_ROWS", def.id));
+        return null;
+      }
+      const width = def.columns.length;
+      const resolveCell = (value) => {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+          return resolve(value, ctx.surface, ctx.errors);
+        }
+        if (isObject(value) && own(value, "@path")) {
+          return resolve(value, ctx.surface, ctx.errors);
+        }
+        ctx.errors.push(fail("TABLE_CELL", def.id));
+        return null;
+      };
+      const headCells = [];
+      for (const column of def.columns) {
+        const text = resolveCell(column);
+        if (text === null || text.length > MAX_TABLE_CELL_CHARS) {
+          ctx.errors.push(fail("TABLE_CELL_TOO_LONG", def.id));
+          return null;
+        }
+        headCells.push(text);
+      }
+      const bodyRows = [];
+      for (const row of def.rows) {
+        if (!Array.isArray(row) || row.length !== width) {
+          ctx.errors.push(fail("TABLE_ROW_WIDTH", def.id));
+          return null;
+        }
+        const cells = [];
+        for (const value of row) {
+          const text = resolveCell(value);
+          if (text === null || text.length > MAX_TABLE_CELL_CHARS) {
+            ctx.errors.push(fail("TABLE_CELL_TOO_LONG", def.id));
+            return null;
+          }
+          cells.push(text);
+        }
+        bodyRows.push(cells);
+      }
+      const wrap = element(ctx, "div", "a2ui-table-wrap");
+      const table = element(ctx, "table", "a2ui-table");
+      const thead = element(ctx, "thead", "a2ui-table-head");
+      const headRow = element(ctx, "tr", "a2ui-table-row");
+      for (const text of headCells) {
+        const th = element(ctx, "th", "a2ui-table-cell");
+        th.setAttribute("scope", "col");
+        th.textContent = text;
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      const tbody = element(ctx, "tbody", "a2ui-table-body");
+      for (const cells of bodyRows) {
+        const tr = element(ctx, "tr", "a2ui-table-row");
+        for (const text of cells) {
+          const td = element(ctx, "td", "a2ui-table-cell");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(thead);
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      return wrap;
+    },
+    Text(def, ctx) {
+      const text = resolve(def.text, ctx.surface, ctx.errors);
+      if (text.length > MAX_TEXT_CHARS) {
+        ctx.errors.push(fail("TEXT_TOO_LONG", def.id));
+        return null;
+      }
+      const variant = TEXT_VARIANTS.has(def.variant) ? def.variant : "body";
+      const node = element(ctx, ctx.inline ? "span" : "p", "a2ui-text a2ui-text--" + variant);
+      node.textContent = text;
+      return node;
+    },
+    Row: (def, ctx, depth) => layout("row", def, ctx, depth),
+    Column: (def, ctx, depth) => layout("column", def, ctx, depth),
+    Card(def, ctx, depth) {
+      const node = element(ctx, "div", "a2ui-card");
+      const child = typeof def.child === "string" ? ctx.draw(def.child, depth + 1) : null;
+      if (child) node.appendChild(child);
+      return node;
+    },
+    Divider(def, ctx) {
+      const vertical = def.axis === "vertical";
+      const node = element(ctx, vertical ? "div" : "hr", "a2ui-divider" + (vertical ? " a2ui-divider--vertical" : ""));
+      if (vertical) node.setAttribute("role", "separator");
+      return node;
+    },
+    Input(def, ctx) {
+      const rawLabel = resolve(def.label, ctx.surface, ctx.errors);
+      const label = rawLabel.trim();
+      if (!label || /[\r\n]/.test(rawLabel) || label.length > MAX_EVENT_LABEL_CHARS) {
+        ctx.errors.push(fail("INVALID_INPUT_LABEL", def.id));
+        return null;
+      }
+      const placeholder = def.placeholder === undefined
+        ? ""
+        : resolve(def.placeholder, ctx.surface, ctx.errors);
+      const placeholderText = placeholder.trim();
+      if (/[\r\n]/.test(placeholder) || placeholderText.length > MAX_EVENT_LABEL_CHARS) {
+        ctx.errors.push(fail("INVALID_INPUT_PLACEHOLDER", def.id));
+        return null;
+      }
+      if (!INPUT_TYPES.has(def.type)) {
+        ctx.errors.push(fail("INVALID_INPUT_TYPE", def.id));
+        return null;
+      }
+      if (def.required !== undefined && typeof def.required !== "boolean") {
+        ctx.errors.push(fail("INVALID_INPUT_REQUIRED", def.id));
+        return null;
+      }
+      if (SENSITIVE_INPUT_RX.test(label + " " + placeholderText)) {
+        ctx.errors.push(fail("SENSITIVE_INPUT", def.id));
+        return null;
+      }
+      ctx.inputFields.push(def.id);
+      const wrap = element(ctx, "div", "a2ui-column");
+      wrap.setAttribute("data-a2ui-field", "true");
+      const labelNode = element(ctx, "p", "a2ui-text a2ui-text--caption");
+      labelNode.textContent = label;
+      const input = element(ctx, "input", "saved-output-title-input");
+      input.type = def.type;
+      input.setAttribute("data-a2ui-input", "true");
+      input.setAttribute("data-a2ui-input-label", label);
+      input.setAttribute("data-a2ui-input-type", def.type);
+      input.setAttribute("data-a2ui-input-required", def.required === false ? "false" : "true");
+      input.setAttribute("aria-label", label);
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("spellcheck", "false");
+      if (placeholderText) input.placeholder = placeholderText;
+      const error = element(ctx, "p", "a2ui-text a2ui-text--caption");
+      error.setAttribute("data-a2ui-input-error", "true");
+      error.hidden = true;
+      wrap.appendChild(labelNode);
+      wrap.appendChild(input);
+      wrap.appendChild(error);
+      return wrap;
+    },
+    Progress(def, ctx) {
+      if (!Array.isArray(def.steps)) {
+        ctx.errors.push(fail("INVALID_PROGRESS_STEPS", def.id));
+        return null;
+      }
+      if (def.steps.length < MIN_PROGRESS_STEPS || def.steps.length > MAX_PROGRESS_STEPS) {
+        ctx.errors.push(fail("INVALID_PROGRESS_COUNT", def.id));
+        return null;
+      }
+      const rows = [];
+      let active = 0;
+      for (const step of def.steps) {
+        if (!isObject(step)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STEP", def.id));
+          return null;
+        }
+        const rawLabel = resolve(step.label, ctx.surface, ctx.errors);
+        const label = rawLabel.trim();
+        if (!label || /[\r\n]/.test(rawLabel) || label.length > MAX_EVENT_LABEL_CHARS) {
+          ctx.errors.push(fail("INVALID_PROGRESS_LABEL", def.id));
+          return null;
+        }
+        if (!PROGRESS_STATES.has(step.state)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STATE", def.id));
+          return null;
+        }
+        if (step.state === "active") active += 1;
+        rows.push({ label, state: step.state });
+      }
+      if (active > 1) {
+        ctx.errors.push(fail("INVALID_PROGRESS_ACTIVE", def.id));
+        return null;
+      }
+      ctx.progressCards.push(def.id);
+      const wrap = element(ctx, "div", "a2ui-column");
+      wrap.setAttribute("data-a2ui-progress", "true");
+      const words = ctx.labels.progress || DEFAULT_LABELS.progress;
+      for (const row of rows) {
+        const line = element(ctx, "div", "a2ui-row");
+        line.setAttribute("data-a2ui-progress-step", row.state);
+        const mark = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        mark.setAttribute("data-a2ui-progress-mark", row.state);
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = PROGRESS_MARKS[row.state];
+        const name = element(ctx, "span", "a2ui-text");
+        name.textContent = row.label;
+        const state = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        state.setAttribute("data-a2ui-progress-state", row.state);
+        state.textContent = words[row.state] || row.state;
+        line.appendChild(mark);
+        line.appendChild(name);
+        line.appendChild(state);
+        wrap.appendChild(line);
+      }
+      return wrap;
+    },
+    Button(def, ctx, depth) {
+      ctx.buttons.push(def.id);
+      const label = typeof def.child === "string" ? ctx.draw(def.child, depth + 1, true) : null;
+      if (!label || !label.textContent || !isObject(def.action)) {
+        ctx.errors.push(fail("BUTTON_INCOMPLETE", def.id));
+        return null;
+      }
+      const variant = BUTTON_VARIANTS.has(def.variant) ? def.variant : "default";
+      const call = isObject(def.action.functionCall) ? def.action.functionCall : null;
+      const event = !call && isObject(def.action.event) ? def.action.event : null;
+      let eventUserMessage;
+      if (event) {
+        ctx.eventButtons.push(def.id);
+        const labelText = label.textContent;
+        const refuseEvent = (code) => {
+          ctx.errors.push(fail(code, def.id));
+          const refused = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
+          refused.type = "button";
+          refused.disabled = true;
+          refused.textContent = labelText;
+          return refused;
+        };
+        if (/[\r\n]/.test(labelText) || labelText.length > MAX_EVENT_LABEL_CHARS) {
+          return refuseEvent("INVALID_EVENT_LABEL");
+        }
+        if (own(event, "userMessage")) {
+          eventUserMessage = resolve(event.userMessage, ctx.surface, ctx.errors);
+          if (eventUserMessage.trim() !== labelText.trim()) {
+            return refuseEvent("INVALID_EVENT_ACTION");
+          }
+        }
+      }
+      // The mailto escape is label-bound: only the exact "메일로 보내기"
+      // button may become a link, and the href is built from data paths.
+      if (call && call["@call"] === "openMail") {
+        const href = label.textContent === MAIL_BUTTON_LABEL ? mailHref(def, ctx) : null;
+        if (!href) {
+          ctx.errors.push(fail("INVALID_MAIL_ACTION", def.id));
+          const refused = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
+          refused.type = "button";
+          refused.disabled = true;
+          refused.textContent = label.textContent;
+          return refused;
+        }
+        const node = element(ctx, "a", "a2ui-button a2ui-button--" + variant);
+        node.setAttribute("href", href);
+        node.textContent = label.textContent;
+        return node;
+      }
+      const node = element(ctx, "button", "a2ui-button a2ui-button--" + variant);
+      node.type = "button";
+      node.textContent = label.textContent;
+      const bound = call ? copyAction(def, node, ctx) : eventAction(def, node, ctx, eventUserMessage);
+      if (!bound) node.disabled = true;
+      return node;
+    },
+  });
+
+  // ---- surfaces ------------------------------------------------------------
+  function catalogAllowed(catalogId) {
+    return typeof catalogId === "string"
+      && (catalogId === OWN_CATALOG_ID || catalogId.endsWith(BASIC_CATALOG_SUFFIX));
+  }
+
+  function ingest(surface, components, errors) {
+    if (!Array.isArray(components)) {
+      errors.push(fail("INVALID_MESSAGE", "components"));
+      return;
+    }
+    for (const def of components) {
+      if (!isObject(def) || typeof def.id !== "string" || !def.id || typeof def.component !== "string") {
+        errors.push(fail("INVALID_COMPONENT"));
+        continue;
+      }
+      if (!surface.components.has(def.id) && surface.components.size >= MAX_COMPONENTS) {
+        errors.push(fail("TOO_MANY_COMPONENTS", def.id));
+        continue;
+      }
+      surface.components.set(def.id, def);
+    }
+  }
+
+  function applyMessage(state, message, errors) {
+    const problem = (code, detail) => errors.push(fail(code, detail));
+    if (message.version !== PROTOCOL_VERSION) return problem("UNSUPPORTED_VERSION");
+    const keys = Object.keys(message).filter((key) => key !== "version");
+    if (keys.length !== 1 || !SURFACE_KEYS.includes(keys[0])) return problem("UNSUPPORTED_MESSAGE", keys[0]);
+    const body = message[keys[0]];
+    if (!isObject(body) || typeof body.surfaceId !== "string" || !body.surfaceId) return problem("INVALID_MESSAGE", keys[0]);
+    const id = body.surfaceId;
+    if (keys[0] === "createSurface") {
+      if (state.surfaces.has(id)) return problem("INTEGRITY_ERROR", id);
+      if (!catalogAllowed(body.catalogId)) return problem("UNSUPPORTED_CATALOG", id);
+      if (own(body, "theme")) return problem("INVALID_MESSAGE", "theme");
+      const surface = { id, components: new Map(), data: isObject(body.dataModel) ? body.dataModel : {} };
+      state.surfaces.set(id, surface);
+      if (body.components !== undefined) ingest(surface, body.components, errors);
+      return undefined;
+    }
+    const surface = state.surfaces.get(id);
+    if (!surface) return problem("UNKNOWN_SURFACE", id);
+    if (keys[0] === "deleteSurface") state.surfaces.delete(id);
+    else if (keys[0] === "updateComponents") ingest(surface, body.components, errors);
+    else if (!writePath(surface, body.path, body.value === undefined ? null : body.value)) problem("INVALID_PATH", id);
+    return undefined;
+  }
+
+  function paintSurface(surface, doc, options, errors) {
+    const ctx = {
+      doc, surface, errors, options,
+      win: doc.defaultView,
+      labels: Object.assign({}, DEFAULT_LABELS, options.labels),
+      inline: false,
+      drawn: new Map(),
+      eventButtons: [],
+      inputFields: [],
+      progressCards: [],
+      buttons: [],
+      draw: null,
+    };
+    const active = new Set();
+    ctx.draw = (id, depth, inline) => {
+      const def = typeof id === "string" ? surface.components.get(id) : undefined;
+      const refuse = (code) => {
+        errors.push(fail(code, String(id)));
+        return null;
+      };
+      if (!def) return refuse("MISSING_COMPONENT");
+      if (depth > MAX_DEPTH) return refuse("DEPTH_EXCEEDED");
+      if (active.has(id)) return refuse("CYCLE");
+      if (!own(BUILDERS, def.component)) {
+        errors.push(fail("UNSUPPORTED_COMPONENT", def.component));
+        return null;
+      }
+      active.add(id);
+      ctx.inline = inline === true;
+      const node = BUILDERS[def.component](def, ctx, depth);
+      active.delete(id);
+      if (node) ctx.drawn.set(id, node);
+      const label = node ? accessibleLabel(def, ctx) : "";
+      if (label) node.setAttribute("aria-label", label);
+      return node;
+    };
+    if (!surface.components.has("root")) {
+      errors.push(fail("MISSING_ROOT", surface.id));
+      return null;
+    }
+    const content = ctx.draw("root", 0);
+    if (ctx.inputFields.length) {
+      if (ctx.inputFields.length < MIN_INPUT_FIELDS || ctx.inputFields.length > MAX_INPUT_FIELDS) {
+        errors.push(fail("INVALID_INPUT_COUNT", surface.id));
+      }
+      if (ctx.eventButtons.length !== 1) {
+        errors.push(fail("INVALID_INPUT_SUBMIT", surface.id));
+      }
+    } else if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
+      errors.push(fail("INVALID_CHOICE_COUNT", surface.id));
+    }
+    // A progress card is view-only: any button in the same surface refuses the card.
+    if (ctx.progressCards.length && ctx.buttons.length) {
+      errors.push(fail("PROGRESS_HAS_BUTTON", surface.id));
+    }
+    if (!content) return null;
+    const section = doc.createElement("section");
+    section.className = "a2ui-surface";
+    section.setAttribute("data-a2ui-surface", surface.id);
+    section.appendChild(content);
+    return section;
+  }
+
+  // Draws every surface the messages describe into container. With strict set,
+  // any reported problem draws nothing: the host keeps its fallback visible.
+  function render(container, messages, options) {
+    const opts = isObject(options) ? options : {};
+    const errors = [];
+    const state = { surfaces: new Map() };
+    const doc = (container && container.ownerDocument) || null;
+    if (!doc) return { ok: false, surfaces: [], errors: [fail("NO_CONTAINER")] };
+    try {
+      if (!Array.isArray(messages) || !messages.length || messages.length > MAX_MESSAGES) {
+        return { ok: false, surfaces: [], errors: [fail("INVALID_ENVELOPE")] };
+      }
+      messages.forEach((message) => (isObject(message) ? applyMessage(state, message, errors) : errors.push(fail("INVALID_MESSAGE"))));
+      const sections = [];
+      for (const surface of state.surfaces.values()) {
+        const section = paintSurface(surface, doc, opts, errors);
+        if (section) sections.push(section);
+      }
+      if (opts.strict === true && errors.length) return { ok: false, surfaces: [], errors };
+      sections.forEach((section) => container.appendChild(section));
+      return { ok: sections.length !== 0, surfaces: sections.map((section) => section.getAttribute("data-a2ui-surface")), errors };
+    } catch (_) {
+      return { ok: false, surfaces: [], errors: errors.concat(fail("RENDER_FAILED")) };
+    }
+  }
+
+  return Object.freeze({
+    VERSION,
+    PROTOCOL_VERSION,
+    CATALOG_ID: OWN_CATALOG_ID,
+    COMPONENTS: Object.freeze(Object.keys(BUILDERS)),
+    parse,
+    render,
+  });
+});

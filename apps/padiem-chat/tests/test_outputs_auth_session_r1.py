@@ -54,54 +54,54 @@ sandbox.PadiemBootIdle.flush(); // #9565 PR1: 미뤄진 부팅 읽기를 즉시 
 (async()=>{
  const checks={};
  pending[0].resolve(list('OWNER_A')); await flush();
- checks.initial=pending.length===1 && text(nodes.outputsList).includes('OWNER_A');
- const row=nodes.outputsList.children[0];
+ checks.initial=pending.length===1 && text(nodes.librarySavedList).includes('OWNER_A');
+ const row=nodes.librarySavedList.children[0];
  login('owner-a@example.test');
  sandbox.PadiemAuthSession.update({...status('owner-a@example.test'),project_files_ready:false,user:{email:'owner-a@example.test',name:'Renamed'}},++gen);
  sandbox.dispatchEvent({type:'padiem:localechange'});
  nodes.loginButton.textContent='Log out';
  observers.filter(o=>o.node===nodes.loginButton).forEach(o=>o.fn());
  await flush();
- checks.same_owner=pending.length===1 && nodes.outputsList.children[0]===row;
+ checks.same_owner=pending.length===1 && nodes.librarySavedList.children[0]===row;
  checks.no_auth_observer=observers.length===1 && observers[0].node===nodes.messageList;
  row.click();
  login('owner-b@example.test');
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
- checks.switch_clear=nodes.outputsList.children.length===0 && pending.length===3;
+ checks.switch_clear=nodes.librarySavedList.children.length===0 && pending.length===3;
  pending[1].resolve(detail('STALE_A_DETAIL')); await flush();
  checks.stale_detail=!nodes.savedOutputDialog.open;
  pending[2].resolve(list('OWNER_B')); await flush();
- checks.switch_fresh=text(nodes.outputsList).includes('OWNER_B') && !text(nodes.outputsList).includes('OWNER_A');
+ checks.switch_fresh=text(nodes.librarySavedList).includes('OWNER_B') && !text(nodes.librarySavedList).includes('OWNER_A');
  login('owner-c@example.test');
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
  login('owner-d@example.test');
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[4].resolve(list('OWNER_D','cursor-next')); await flush();
  pending[3].resolve(list('STALE_C')); await flush();
- checks.stale_list=text(nodes.outputsList).includes('OWNER_D') && !text(nodes.outputsList).includes('STALE_C');
- nodes.outputsList.children.find(n=>n.id==='outputsMore').click();
+ checks.stale_list=text(nodes.librarySavedList).includes('OWNER_D') && !text(nodes.librarySavedList).includes('STALE_C');
+ nodes.librarySavedList.children.find(n=>n.id==='outputsMore').click();
  login('owner-e@example.test');
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[5].resolve(list('STALE_D_PAGE')); await flush();
- checks.stale_page=nodes.outputsList.children.length===0;
+ checks.stale_page=nodes.librarySavedList.children.length===0;
  login(null);
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[6].resolve(list('STALE_E')); await flush();
  sandbox.dispatchEvent({type:'padiem:localechange'});
- checks.logout=nodes.outputsList.children.length===0 && !nodes.savedOutputDialog.open && nodes.outputsNavButton.disabled;
+ checks.logout=nodes.librarySavedList.children.length===0 && !nodes.savedOutputDialog.open && nodes.librarySavedSection.hidden;
  login('owner-f@example.test');
  sandbox.PadiemBootIdle.flush(); // #9565 PR1
  pending[7].resolve(list('OWNER_F')); await flush();
- checks.relogin=pending.length===8 && text(nodes.outputsList).includes('OWNER_F');
- nodes.outputsList.children[0].click();
+ checks.relogin=pending.length===8 && text(nodes.librarySavedList).includes('OWNER_F');
+ nodes.librarySavedList.children[0].click();
  pending[8].resolve(detail('OWNER_F')); await flush();
  nodes.savedOutputTitleInput.value='Renamed';
  nodes.savedOutputRename.click();
  login('owner-g@example.test');
  pending[10].resolve(list('OWNER_G')); await flush();
  pending[9].resolve(detail('STALE_RENAME_F')); await flush();
- checks.stale_rename=pending.length===11 && !nodes.savedOutputDialog.open && text(nodes.outputsList).includes('OWNER_G');
- nodes.outputsList.children[0].click();
+ checks.stale_rename=pending.length===11 && !nodes.savedOutputDialog.open && text(nodes.librarySavedList).includes('OWNER_G');
+ nodes.librarySavedList.children[0].click();
  pending[11].resolve(detail('OWNER_G')); await flush();
  nodes.savedOutputDelete.click();
  login('owner-h@example.test');

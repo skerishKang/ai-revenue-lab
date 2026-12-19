@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from starlette.requests import Request
@@ -11,6 +12,9 @@ from .auth_routes import current_user_id
 from .b66_member_admin import MemberConflict, MemberMissing
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .platform_admin_authority import platform_authority_for
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store, max-age=0"}
 _USER_ID = re.compile(r"usr_[0-9a-f]{32}\Z")
@@ -30,7 +34,9 @@ async def _admin(request: Request) -> tuple[object | None, str | None, JSONRespo
     try:
         if not await store.is_google_admin(uid):
             return None, None, _error(403, "admin_forbidden")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="admin_is_google_admin", exc=exc)
         return None, None, _error(503, "admin_unavailable")
     return store, uid, None
 
@@ -159,7 +165,9 @@ async def b66_admin_member_access(request: Request) -> JSONResponse:
         return _error(404, "member_not_found")
     except MemberConflict:
         return _error(409, "membership_version_conflict")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="member_access_set", exc=exc)
         return _error(503, "membership_store_unavailable")
     return JSONResponse({"ok": True, "access": result}, headers=_NO_STORE)
 
@@ -171,7 +179,9 @@ async def _registered_models(request: Request) -> list[dict] | None:
         return None
     try:
         result = await list_fn()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="registered_models", exc=exc)
         return None
     if not isinstance(result, list):
         return None

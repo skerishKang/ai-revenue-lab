@@ -285,9 +285,11 @@ def _request(bridge):
     )
 
 
-async def _lane_text(store):
+async def _lane_text(store, db=None):
+    request = _request(_NoResultBridge())
+    request.app.state.account_data_db = db
     result = await _execute_chat_pc_files_lane(
-        _request(_NoResultBridge()), store=store,
+        request, store=store,
         uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
         user_text="내 PC D드라이브 목록 보여줘",
         skill=SimpleNamespace(id="auto"), model_id="test/model",
@@ -295,6 +297,32 @@ async def _lane_text(store):
         result_wait_seconds=0.02,
     )
     return result
+
+
+@pytest.mark.asyncio
+async def test_pc_no_response_counts_only_failed_dispatch():
+    from _support.account_isolation_sweep import ThreadSafeSqliteD1, apply_all_migrations
+    from app.feature_usage import kst_day
+
+    db = ThreadSafeSqliteD1()
+    apply_all_migrations(db)
+    for store in (_Store(), _Store(pending_dispatch=True), _Store(failed_dispatch=True)):
+        await asyncio.wait_for(_lane_text(store, db), timeout=5)
+        rows = db.conn.execute("SELECT day, feature, count FROM feature_usage_daily")
+        expected = [(kst_day(), "pc_no_response", 1)] if store.failed_dispatch else []
+        assert [tuple(row) for row in rows] == expected
+
+
+@pytest.mark.asyncio
+async def test_pc_no_response_notice_survives_counter_failure(caplog):
+    from _support.account_isolation_sweep import ThreadSafeSqliteD1
+
+    # No migrations: the counter write must fail without interrupting the lane.
+    store = _Store(failed_dispatch=True)
+    text, _ = await asyncio.wait_for(_lane_text(store, ThreadSafeSqliteD1()), timeout=5)
+    assert text == window.PC_DISPATCH_NO_RESULT_TEXT
+    assert len(store.records) == 1
+    assert "feature usage record failed feature=pc_no_response" in caplog.messages
 
 
 @pytest.mark.asyncio

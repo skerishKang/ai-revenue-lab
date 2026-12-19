@@ -78,9 +78,9 @@ def test_the_module_takes_the_list_from_the_shared_reader_and_never_reads_at_boo
 
 
 def test_the_card_and_locale_files_stay_where_they_were():
-    # #8915: the install deadline is judged in server time (skew capture plus
-    # the no-paint-over guard). #9057: owner-approved cap now matches 1007 lines.
-    assert len(card_js().splitlines()) == 1007
+    # #9124: the card and dialog now share installer reads and deadline tracking
+    # in pc-install-deadline.js. This pins the measured size, not the #9057 cap.
+    assert len(card_js().splitlines()) == 984
     assert len(locale_js().splitlines()) <= 1217
     assert len(module_js().splitlines()) < 500
 

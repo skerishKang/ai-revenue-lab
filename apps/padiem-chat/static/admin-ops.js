@@ -20,7 +20,7 @@
     new: "새 의견(미처리)", reviewing: "고치는 중", fixed: "고침", deferred: "나중에",
   });
   const FILTERS = Object.freeze([
-    ["all", "전체"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
+    ["all", "모든 상태"], ["new", "새 의견(미처리)"], ["reviewing", "고치는 중"],
     ["fixed", "고침"], ["deferred", "나중에"],
   ]);
   // #7690 후속: 받은함은 Chat 의견과 사이트 의견을 함께 본다. 사이트 이름은
@@ -30,7 +30,7 @@
     lovetree: "러브트리", "miraen-home": "임미란 홈페이지", bookai: "북AI",
   });
   const SOURCES = Object.freeze([
-    ["all", "전체"], ["chat", "Chat"],
+    ["all", "모든 사이트"], ["chat", "Chat"],
     ["lovetree", "러브트리"], ["miraen-home", "임미란 홈페이지"], ["bookai", "북AI"],
   ]);
   const INBOX_HASH = "#ops-inbox";
@@ -39,7 +39,7 @@
   const SCORES_HASH = "#ops-scores";
   const NEWS_HASH = "#ops-news";
   const state = {
-    filter: "all", source: "all", cursors: { chat: null, site: null },
+    filter: "all", source: "all", pageSize: 30, page: 1, total: null,
     inboxItems: [], busy: false,
     membersQuery: "", membersCursor: null, membersBusy: false,
     memberDetailId: "", membersLoaded: false, opsWired: false,
@@ -60,13 +60,7 @@
     el.textContent = message || "";
   }
 
-  function fmtDate(iso) {
-    if (typeof iso !== "string" || iso.length < 10) return "";
-    const [d, t] = iso.split("T");
-    const parts = d.split("-");
-    return `${Number(parts[0])}. ${Number(parts[1])}. ${Number(parts[2])}.` +
-      (t ? ` ${t.slice(0, 5)}` : "");
-  }
+  const fmtDate = window.PadiemAdminFmtDate;
 
   async function call(url, options) {
     const response = await fetch(url, {
@@ -98,6 +92,9 @@
       tab.setAttribute("aria-selected", on ? "true" : "false");
       pane.hidden = !on;
     }
+    /* 받은함 거르기 드롭다운은 받은함 탭일 때만 보인다. */
+    const filters = $("opsInboxFilters");
+    if (filters) filters.hidden = name !== "inbox";
     /* #9494: 회원 탭은 열 때 처음 한 번만 읽는다(운영센터 진입만으로는 0건). */
     if (name === "members" && !state.membersLoaded) void loadMembers(true);
     /* #8035 ③: 점수·일지 탭은 자기 모듈이 배선·읽기를 맡는다(#7216). */
@@ -112,18 +109,22 @@
   function applyHash() {
     /* #9494: 탭 해시는 운영센터 페이지가 열린 뒤에만 반영한다. */
     if (!state.opsWired || $("adminContent").hidden) return;
+    const base = location.hash.split("?")[0];
     const known = [INBOX_HASH, MEMBERS_HASH, JOURNAL_HASH, SCORES_HASH, NEWS_HASH];
-    if (known.includes(location.hash)) {
+    if (known.includes(base)) {
       const panel = $("opsCenterPanel");
       if (panel) panel.scrollIntoView({ block: "start" });
     }
-    if (location.hash === MEMBERS_HASH) {
+    if (base === INBOX_HASH) {
+      selectTab("inbox");
+      if (window.PadiemOpsInbox) window.PadiemOpsInbox.fromHash();
+    } else if (base === MEMBERS_HASH) {
       selectTab("members");
-    } else if (location.hash === JOURNAL_HASH) {
+    } else if (base === JOURNAL_HASH) {
       selectTab("journal");
-    } else if (location.hash === SCORES_HASH) {
+    } else if (base === SCORES_HASH) {
       selectTab("scores");
-    } else if (location.hash === NEWS_HASH) {
+    } else if (base === NEWS_HASH) {
       selectTab("news");
     }
   }
@@ -221,6 +222,7 @@
     input.value = item.ops_memo || "";
     input.placeholder = "운영 메모(고객에게 보이지 않습니다)";
     input.setAttribute("aria-label", "운영 메모 입력");
+    input.dataset.adminWrite = "1";
     const save = node("button", "메모 저장", "ops-reply-send");
     save.type = "button";
     save.addEventListener("click", () => { void saveSiteMemo(item.id, input, li); });
@@ -238,7 +240,7 @@
   if (window.PadiemOpsSiteReply) {
     window.PadiemOpsSiteReply.bind({
       node, call, setStatus, fmtDate,
-      refreshInbox: () => { void loadInbox(true); },
+      refreshInbox: () => { window.PadiemOpsInbox?.load(true); },
     });
   }
 
@@ -263,10 +265,16 @@
     if (item.is_ai_tester) {
       head.append(node("span", "AI 테스터", "ops-chip ops-chip-ai"));
     }
-    const sender = node("button", senderName(item), "ops-row-sender ops-link");
-    sender.type = "button";
-    sender.title = "회원 상세 열기";
-    sender.addEventListener("click", () => { void openMemberDetail(item.sender_user_id); });
+    /* 보기 전용 관리자: 이름은 글자만 보인다(회원 상세로 가지 않는다). */
+    const viewOnly = document.documentElement.dataset.adminViewOnly === "1";
+    const sender = viewOnly
+      ? node("span", senderName(item), "ops-row-sender")
+      : node("button", senderName(item), "ops-row-sender ops-link");
+    if (!viewOnly) {
+      sender.type = "button";
+      sender.title = "회원 상세 열기";
+      sender.addEventListener("click", () => { void openMemberDetail(item.sender_user_id); });
+    }
     head.append(sender);
     const select = document.createElement("select");
     select.className = "ops-status-select";
@@ -304,6 +312,7 @@
     input.rows = 2;
     input.placeholder = "답글 달기(고객에게 보입니다)";
     input.setAttribute("aria-label", "답글 입력");
+    input.dataset.adminWrite = "1";
     const send = node("button", "답글 달기", "ops-reply-send");
     send.type = "button";
     send.addEventListener("click", () => { void sendReply(item.id, input, li); });
@@ -472,140 +481,6 @@
     return ["site"];
   }
 
-  function paintInboxList() {
-    const list = $("opsInboxList");
-    list.replaceChildren();
-    for (const item of state.inboxItems) list.append(paintAny(item));
-  }
-
-  async function loadInbox(reset) {
-    if (state.busy) return;
-    state.busy = true;
-    setStatus("opsStatus", "불러오는 중…");
-    try {
-      const kinds = inboxSources();
-      const results = [];
-      for (const kind of kinds) {
-        const params = new URLSearchParams({ status: state.filter });
-        if (kind === "site" && state.source !== "all") params.set("site", state.source);
-        if (!reset && state.cursors[kind]) params.set("cursor", state.cursors[kind]);
-        const url = (kind === "site" ? SITE_ENDPOINT : "/api/admin/feedback")
-          + "?" + params.toString();
-        const fetched = await call(url);
-        results.push({ kind, ...fetched });
-      }
-      const failed = results.find((entry) => entry.status !== 200 || entry.body?.ok !== true);
-      const list = $("opsInboxList");
-      if (failed) {
-        // Fail closed: the guard codes pass through, no data is rendered.
-        list.replaceChildren();
-        state.inboxItems = [];
-        state.cursors = { chat: null, site: null };
-        $("opsMore").hidden = true;
-        setStatus("opsStatus", "받은함을 열 수 없습니다(" +
-          (failed.body?.error?.code || failed.status) + ").");
-        return;
-      }
-      if (reset) {
-        state.inboxItems = [];
-        state.expanded.clear();
-      }
-      for (const entry of results) {
-        for (const item of entry.body.feedback || []) {
-          if (!state.inboxItems.some((old) => old.id === item.id)) {
-            state.inboxItems.push(item);
-          }
-        }
-        state.cursors[entry.kind] = entry.body.next_cursor || null;
-        if (entry.kind === "site" && Array.isArray(entry.body.sites)) {
-          syncSourceFilters(entry.body.sites);
-        }
-      }
-      state.inboxItems.sort((a, b) =>
-        String(b.created_at || "").localeCompare(String(a.created_at || ""))
-        || String(b.id || "").localeCompare(String(a.id || "")));
-      paintInboxList();
-      $("opsMore").hidden = !state.cursors.chat && !state.cursors.site;
-      setStatus("opsStatus", "");
-    } catch (_) {
-      setStatus("opsStatus", "받은함을 불러오는 중 연결이 끊겼습니다.");
-    } finally {
-      state.busy = false;
-    }
-  }
-
-  function syncSourceFilters(sites) {
-    const host = $("opsSourceFilters");
-    if (!host) return;
-    for (const site of sites) {
-      if (host.querySelector(`[data-source="${CSS.escape(site)}"]`)) continue;
-      const button = sourceButton(site, siteName(site));
-      button.dataset.source = site;
-      host.append(button);
-    }
-  }
-
-  function sourceButton(value, label) {
-    const button = node("button", label, "ops-filter" +
-      (value === state.source ? " selected" : ""));
-    button.type = "button";
-    button.dataset.source = value;
-    button.setAttribute("aria-pressed", value === state.source ? "true" : "false");
-    button.addEventListener("click", () => {
-      if (state.source === value) return;
-      state.source = value;
-      state.cursors = { chat: null, site: null };
-      const host = $("opsSourceFilters");
-      for (const other of host.querySelectorAll(".ops-filter")) {
-        const on = other.dataset.source === value;
-        other.classList.toggle("selected", on);
-        other.setAttribute("aria-pressed", on ? "true" : "false");
-      }
-      void loadInbox(true);
-    });
-    return button;
-  }
-
-  function resetInboxCursors() {
-    state.cursors = { chat: null, site: null };
-  }
-
-  function wireInbox() {
-    const filters = $("opsFilters");
-    filters.replaceChildren();
-    const sources = $("opsSourceFilters");
-    if (sources) {
-      sources.replaceChildren();
-      for (const [value, label] of SOURCES) sources.append(sourceButton(value, label));
-    }
-    for (const [value, label] of FILTERS) {
-      const button = node("button", label, "ops-filter" +
-        (value === state.filter ? " selected" : ""));
-      button.type = "button";
-      button.dataset.filter = value;
-      button.setAttribute("aria-pressed", value === state.filter ? "true" : "false");
-      if (value === "new") button.title = "아직 아무도 손대지 않은 의견만 봅니다.";
-      button.addEventListener("click", () => {
-        if (state.filter === value) return;
-        state.filter = value;
-        resetInboxCursors();
-        for (const other of filters.querySelectorAll(".ops-filter")) {
-          const on = other.dataset.filter === value;
-          other.classList.toggle("selected", on);
-          other.setAttribute("aria-pressed", on ? "true" : "false");
-        }
-        void loadInbox(true);
-      });
-      filters.append(button);
-    }
-    $("opsReload").addEventListener("click", () => {
-      resetInboxCursors();
-      void loadInbox(true);
-    });
-    $("opsMore").addEventListener("click", () => { void loadInbox(false); });
-    void loadInbox(true);
-  }
-
   /* ---- members tab ------------------------------------------------------ */
 
   function memberRow(member) {
@@ -705,6 +580,8 @@
 
   async function openMemberDetail(user_id) {
     if (!user_id) return;
+    /* 받은함에서 눌러도 회원 탭으로 가야 상세가 보인다. */
+    selectTab("members");
     setStatus("opsMembersStatus", "회원 상세를 불러오는 중…");
     try {
       const { status: code, body } = await call(
@@ -725,11 +602,6 @@
     const search = $("opsMemberSearch");
     search.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
-      state.membersQuery = search.value.trim();
-      state.membersCursor = null;
-      void loadMembers(true);
-    });
-    $("opsMembersReload").addEventListener("click", () => {
       state.membersQuery = search.value.trim();
       state.membersCursor = null;
       void loadMembers(true);
@@ -782,8 +654,8 @@
     for (const name of ["internal", "percentage", "remaining"]) {
       const group = plan.groups[name];
       const row = node("tr");
-      for (const value of [labels[name], group.total, group.updated, group.failed, group.rollback]) {
-        row.append(node("td", value));
+      for (const [index, value] of [labels[name], group.total, group.updated, group.failed, group.rollback].entries()) {
+        row.append(node("td", value, ["col-opt", "col-name", "", "", "col-opt"][index] || undefined));
       }
       body.append(row);
     }
@@ -905,9 +777,9 @@
           ? version + " · " + updateLabels[item.update_result] +
             (item.update_registration_error ? " (" + item.update_registration_error + ")" : "") : version;
         const deviceLabel = item.display_name || (item.device_id ? "…" + item.device_id.slice(-6) : "정보 없음");
-        for (const value of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
-          (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)]) {
-          row.append(node("td", value));
+        for (const [index, value] of [deviceLabel, reportedVersion, meshVersion(item.mesh_agent_version) || missing,
+          (item.received_at || item.last_healthy_at) ? fmtDate(item.received_at || item.last_healthy_at) : missing, registrationLabel(item.updater_registration)].entries()) {
+          row.append(node("td", value, ["col-name", "", "col-opt", "", "col-opt"][index] || undefined));
         }
         body.append(row);
       }
@@ -924,7 +796,7 @@
   /* #9494: 각 페이지는 열 때 자기 데이터만 읽는다(개요·다른 페이지 0건). */
 
   function wireOps() {
-    wireInbox();
+    if (window.PadiemOpsInbox) window.PadiemOpsInbox.wire();
     wireMembers();
     selectTab("inbox");
     // #9554: 탭 클릭은 해시만 바꾸고 창을 옮기지 않는다(replaceState는
@@ -943,7 +815,8 @@
       if (!tab) continue;
       tab.addEventListener("click", () => {
         selectTab(key);
-        setHashNoScroll(hash);
+        setHashNoScroll(key === "inbox"
+          ? (window.PadiemOpsInbox?.hash() || hash) : hash);
       });
     }
   }
@@ -981,6 +854,12 @@
     window.PadiemOpsAudit.bind({ node, call, setStatus, fmtDate });
   }
 
+  if (window.PadiemOpsInbox) {
+    window.PadiemOpsInbox.bind({
+      $, node, call, setStatus, siteName, inboxSources, paintAny, FILTERS, SOURCES, state,
+    });
+  }
+
   const content = $("adminContent");
   const observer = new MutationObserver(() => {
     if (content.hidden) return;
@@ -993,5 +872,24 @@
   if (window.PadiemAdminPages) {
     window.PadiemAdminPages.onShow((page) => openPage(page));
   }
+  /* 머리 새로고침 아이콘 하나로 지금 탭을 다시 읽는다(패널별 단추 대체).
+     게이트가 닫힌 동안(게스트·일반 회원)은 아무것도 읽지 않는다. */
+  $("refreshBtn")?.addEventListener("click", () => {
+    if (content.hidden) return;
+    const page = window.PadiemAdminPages ? window.PadiemAdminPages.current() : "overview";
+    if (page === "ops") {
+      const active = document.querySelector(".ops-tab.selected");
+      const tabId = active ? active.id : "";
+      if (tabId === "opsTabMembers") void loadMembers(true);
+      else if (tabId === "opsTabScores" || tabId === "opsTabJournal") {
+        window.PadiemOpsScores?.reload();
+      } else if (tabId === "opsTabNews") window.PadiemOpsNews?.reload();
+      else window.PadiemOpsInbox?.load(true);
+    } else if (page === "alerts") {
+      window.PadiemOpsAlerts?.reload();
+    } else if (page === "audit") {
+      window.PadiemOpsAudit?.refreshIfOpen();
+    }
+  });
   window.addEventListener("hashchange", applyHash);
 })();

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import json
 
 from starlette.requests import Request
@@ -10,13 +12,19 @@ from padiem_ai_core.tier_limits import for_pc_limits
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .member_grade_access import verified_pc_tool_limits
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
+from .project_files import project_file_trash_expired
+from .trash_cursor import TrashCursorError
 from .history_conversation_page import (
     CONVERSATION_KINDS, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, ConversationCursorError,
     TOOL_PEEK_ROWS,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # #7175: a rename/pin body is two short fields, never an attachment.
 MAX_CONVERSATION_UPDATE_BODY_BYTES = 4096
@@ -24,6 +32,18 @@ MAX_CONVERSATION_UPDATE_BODY_BYTES = 4096
 
 def _history_unavailable() -> JSONResponse:
     return JSONResponse({"error": {"code": "history_unavailable", "message": "저장된 대화를 현재 사용할 수 없습니다."}}, status_code=503)
+
+
+def _trash_unavailable() -> JSONResponse:
+    return JSONResponse({"error": {"code": "conversation_trash_unavailable", "message": "대화 휴지통을 현재 사용할 수 없습니다."}}, status_code=503)
+
+
+def _conversation_not_found() -> JSONResponse:
+    return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
+
+
+def _conversation_conflict(code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=409)
 
 
 async def api_conversations(request: Request) -> JSONResponse:
@@ -34,12 +54,33 @@ async def api_conversations(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "unauthorized", "message": "로그인이 필요합니다."}}, status_code=401)
     store: HistoryStore = request.app.state.history_store
     params = request.query_params
+    if params.get("trashed") == "1":
+        # #9911: one trash page, newest deletion first; ``cursor`` is the shared
+        # (deleted_at, id) trash cursor and ``next_cursor`` the next page's.
+        page_fn = getattr(store, "list_trashed_conversations_page", None)
+        if not callable(page_fn):
+            return _trash_unavailable()
+        try:
+            trashed, next_cursor = await page_fn(
+                uid, product_scope=PRODUCT_SCOPE_CHAT, cursor=(params.get("cursor") or "").strip() or None,
+            )
+        except TrashCursorError:
+            return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="conversation_routes",
+                stage="conversations_trashed_list", exc=exc)
+            return _history_unavailable()
+        return JSONResponse({"conversations": trashed, "next_cursor": next_cursor})
     page_fn = getattr(store, "list_conversations_page", None)
     if callable(page_fn) and any(name in params for name in ("limit", "cursor", "kind")):
         return await _conversation_page(store, page_fn, uid, params)
     try:
         conversations = await store.list_conversations(uid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversations_list", exc=exc)
         return _history_unavailable()
     return JSONResponse({"conversations": conversations})
 
@@ -78,7 +119,10 @@ async def _conversation_page(store, page_fn, uid: str, params) -> JSONResponse:
     except ConversationCursorError:
         # 이 상점이 발급하지 않은 위치는 내용을 되풀이하지 않고 400으로만 답한다.
         return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_page", exc=exc)
         return _history_unavailable()
     return JSONResponse(body)
 
@@ -205,18 +249,138 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
     store: HistoryStore = request.app.state.history_store
     if request.method == "DELETE":
+        trash = getattr(store, "trash_conversation", None)
+        if not callable(trash):
+            return _trash_unavailable()
         try:
-            deleted = await store.delete_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+            deleted = await trash(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
         except Exception:
             return _history_unavailable()
         if not deleted:
-            return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
-        return JSONResponse({"deleted": True, "conversation_id": cid})
+            return _conversation_not_found()
+        return JSONResponse({"deleted": True, "conversation_id": cid, "trashed": True})
     try:
         conversation = await store.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_detail", exc=exc)
         return _history_unavailable()
     if conversation is None:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
-    from .chat_failed_turn import annotate_failed_messages
-    return JSONResponse({"conversation": annotate_failed_messages(conversation)})
+    from .chat_failed_turn import annotate_failed_messages, continuation_capable
+    return JSONResponse({"conversation": annotate_failed_messages(
+        conversation, continuable=continuation_capable(store))})
+
+
+async def _conversation_owner_and_id(request: Request):
+    """(store, uid, cid) or a ready JSONResponse verdict."""
+    if not auth_ready(request):
+        return None, None, None, _history_unavailable()
+    uid = current_user_id(request)
+    if uid is None:
+        return None, None, None, JSONResponse(
+            {"error": {"code": "unauthorized", "message": "로그인이 필요합니다."}}, status_code=401)
+    try:
+        cid = validate_conversation_id(request.path_params.get("conversation_id"))
+    except ValueError:
+        cid = None
+    if cid is None:
+        return None, None, None, _conversation_not_found()
+    return request.app.state.history_store, uid, cid, None
+
+
+async def api_conversation_restore(request: Request) -> JSONResponse:
+    """POST /api/conversations/{conversation_id}/restore — undo a trash move."""
+    store, uid, cid, failure = await _conversation_owner_and_id(request)
+    if failure is not None:
+        return failure
+    get_trashed = getattr(store, "get_trashed_conversation", None)
+    restore = getattr(store, "restore_conversation", None)
+    unmark = getattr(store, "unmark_conversation_purging", None)
+    if not callable(get_trashed) or not callable(restore):
+        return _trash_unavailable()
+    try:
+        record = await get_trashed(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+        if record is None:
+            return _conversation_not_found()
+        if record.get("purging_at") and not await release_stale_marker(
+                record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+                event="conversation_routes", stage="conversation_restore_release_stale_marker"):
+            return _conversation_conflict(
+                "conversation_purge_in_progress", "삭제 중인 대화는 되살릴 수 없습니다.")
+        deleted_at = str(record.get("deleted_at") or "")
+        if deleted_at and project_file_trash_expired(deleted_at):
+            return _conversation_conflict(
+                "conversation_trash_expired", "휴지통 보관 기간이 지났습니다.")
+        if not await restore(uid, cid, product_scope=PRODUCT_SCOPE_CHAT):
+            return _conversation_not_found()
+        restored = await store.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+    except Exception:
+        return _history_unavailable()
+    if restored is None:
+        return _conversation_not_found()
+    return JSONResponse({"restored": True, "conversation_id": cid, "conversation": restored})
+
+
+async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
+    """DELETE /api/conversations/{conversation_id}/permanent — erase for good."""
+    store, uid, cid, failure = await _conversation_owner_and_id(request)
+    if failure is not None:
+        return failure
+    get_trashed = getattr(store, "get_trashed_conversation", None)
+    mark = getattr(store, "mark_conversation_purging", None)
+    purge = getattr(store, "purge_conversation", None)
+    unmark = getattr(store, "unmark_conversation_purging", None)
+    if None in (get_trashed, mark, purge, unmark):
+        return _trash_unavailable()
+    try:
+        record = await get_trashed(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_permanent_delete_get_trashed", exc=exc)
+        return _history_unavailable()
+    if record is None:
+        return _conversation_not_found()
+    if record.get("purging_at") and not await release_stale_marker(
+            record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            event="conversation_routes", stage="conversation_permanent_delete_release_stale_marker"):
+        return _conversation_conflict(
+            "conversation_purge_in_progress", "이미 삭제 중인 대화입니다.")
+    try:
+        body = await read_bounded_request_body(request, max_bytes=MAX_CONVERSATION_UPDATE_BODY_BYTES)
+    except RequestBodyTooLarge:
+        return JSONResponse(
+            {"error": {"code": "conversation_body_too_large", "message": "요청이 너무 큽니다."}},
+            status_code=413,
+        )
+    try:
+        raw = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raw = None
+    if (
+        not isinstance(raw, dict)
+        or set(raw) != {"title"}
+        or not isinstance(raw.get("title"), str)
+        or raw["title"] != record.get("title")
+    ):
+        return _invalid("conversation_title_confirmation_failed", "대화 제목을 확인해 주세요.")
+    try:
+        marked_at = await mark(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
+    except Exception:
+        return _history_unavailable()
+    if not marked_at:
+        return _conversation_conflict(
+            "conversation_purge_in_progress", "이미 삭제 중인 대화입니다.")
+    try:
+        purged = await purge(
+            uid, cid, product_scope=PRODUCT_SCOPE_CHAT, marked_at=marked_at)
+    except Exception:
+        purged = False
+    if not purged:
+        await unmark_after_failure(
+            unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            event="conversation_routes", stage="conversation_permanent_delete_unmark_not_purged")
+        return _trash_unavailable()
+    return JSONResponse({"purged": True, "conversation_id": cid})

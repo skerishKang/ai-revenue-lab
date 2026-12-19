@@ -43,6 +43,7 @@ import asyncio
 from dataclasses import replace
 import inspect
 import json
+import logging
 import time
 from .native_calendar_intent import parse_native_calendar_intent
 from .native_calendar_adapter import execute_native_calendar_plan
@@ -52,7 +53,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .feature_usage import CLAW_RUN, record_for_request
+from .feature_usage import CLAW_RUN, ERROR_HTTP_5XX, record_for_request
 from .member_grade_access import claw_execution_tier_denial
 from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
 from types import SimpleNamespace
@@ -82,7 +83,8 @@ from .claw_attachment_context import (
     AttachmentValidationError,
     parse_claw_turn_attachments_async,
 )
-from .request_contract import BrowserRequestError, parse_custom_selection
+from .request_contract import BrowserRequestError, declared_a2ui_cards, parse_custom_selection
+from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .claw_first_turn_authority import (
     B54VerifiedCodingContextV1,
     FirstTurnAuthorityError,
@@ -330,6 +332,40 @@ from .claw_general_capabilities import (
 
 
 
+_LOG = logging.getLogger(__name__)
+_ENGINE_TEMPORARY_MESSAGE = "잠시 뒤 다시 시도해 주세요."
+
+
+async def _engine_temporary_response(request: Request, detail: str, *, reason_code: str):
+    """Return a retryable application error that the edge passes through.
+
+    The Chat streaming lanes keep their HTTP response successful and carry the
+    failure in the application frame. A 5xx here can be replaced by the edge's
+    own gateway document before the browser's JSON reader sees it, so this
+    bounded temporary failure uses the same successful transport shape.
+    """
+    code = reason_code if isinstance(reason_code, str) and re.fullmatch(
+        r"[a-z][a-z0-9_]{0,63}", reason_code
+    ) else "p01_execution_failed"
+    _LOG.warning("claw_general engine failure code=%s detail=%s", code, detail)
+    # The public transport is HTTP 200, but this remains the same server-side
+    # failure for the existing daily 5xx administrator metric.
+    await record_for_request(request, ERROR_HTTP_5XX)
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": {
+                "code": "engine_execution_failed",
+                "message": _ENGINE_TEMPORARY_MESSAGE,
+                "detail": detail,
+                "retryable": True,
+            },
+        },
+        status_code=200,
+        headers=_NO_STORE_HEADERS,
+    )
+
+
 async def _claw_general_run_claim(
     request: Request,
     model_user_text: str,
@@ -412,17 +448,8 @@ async def _claw_general_terminal(
     if status_value != "completed" or not outcome.answer:
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행이 완료되지 않았습니다.",
-                    "detail": P01_FAILURE_DETAIL_CONTRACT,
-                },
-            },
-            status_code=502,
-            headers=_NO_STORE_HEADERS,
+        return await _engine_temporary_response(
+            request, P01_FAILURE_DETAIL_CONTRACT, reason_code="p01_execution_incomplete",
         ), None
 
     # Preserve the existing completed-path persistence contract; the live
@@ -433,7 +460,7 @@ async def _claw_general_terminal(
         user_text=user_text, answer=outcome.answer,
         authorized_workspace_id=authorized_workspace_id,
         first_turn_grant=first_turn_context,
-        staged_conversation_id=staged_conversation_id,
+        staged_conversation_id=staged_conversation_id, sources=search_sources,
     )
     _claw_stage(CLAW_STAGE_PERSIST, persist_started)
     # #6460 step 3: the owner's stop control uses the run id the live SSE
@@ -469,6 +496,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
         return intake_error
     turn_started = intake["turn_started"]
     data = intake["data"]
+    request.state.chat_attachments = data.get("attachments") if isinstance(data, dict) else None  # #10018: linked when the turn is saved
     user_text = intake["user_text"]
     document_context = intake["document_context"]
     attachment_conflict = intake["attachment_conflict"]
@@ -590,6 +618,11 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
     combined_system_context = combine_claw_skill_context(context["combined_system_context"], skill_use)
     if history_context:
         combined_system_context = (combined_system_context + "\n\n" if combined_system_context else "") + history_context
+    # #9655 stage 2: declared-only mail-card guide, same as the Chat lanes.
+    if declared_a2ui_cards(data):
+        combined_system_context = (
+            combined_system_context + "\n\n" if combined_system_context else ""
+        ) + MAIL_CARD_GUIDE
     pc_action_context = context["pc_action_context"]
     pc_delegation = context["pc_delegation"]
     await record_used_skill(request, skill_use, run.run_id, user_text)
@@ -630,7 +663,7 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 user_text=user_text, answer=answer,
                 authorized_workspace_id=authorized_workspace_id,
                 first_turn_grant=first_turn_context,
-                staged_conversation_id=staged_conversation_id,
+                staged_conversation_id=staged_conversation_id, sources=search_sources,
             )
 
         async def after_live_terminal_without_answer(terminal_class: str) -> None:
@@ -690,38 +723,24 @@ async def claw_general_execute(request: Request) -> JSONResponse | Response:
                 status_code=503,
                 headers=hold_headers,
             )
-        failure_headers = dict(_NO_STORE_HEADERS)
+        failure = await _engine_temporary_response(
+            request, _safe_engine_failure_detail(exc), reason_code=exc.code,
+        )
+        failure.headers.update({
+            name: value for name, value in _NO_STORE_HEADERS.items()
+            if name not in failure.headers
+        })
         if evidence_requested:
             # The outcome never materialized, so only the route-minted Claw run
             # id is available as the correlation ref on this path.
-            failure_headers.update(_claw_evidence_response_headers(run.run_id, None))
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행에 실패했습니다.",
-                    "detail": _safe_engine_failure_detail(exc),
-                },
-            },
-            status_code=502,
-            headers=failure_headers,
-        )
+            failure.headers.update(_claw_evidence_response_headers(run.run_id, None))
+        return failure
     except Exception:
         _clear_reservation()
         if staged_conversation_id is not None:
             await _mark_staged_run_failed(request, run.run_id)
-        return JSONResponse(
-            {
-                "ok": False,
-                "error": {
-                    "code": "engine_execution_failed",
-                    "message": "Engine 실행에 실패했습니다.",
-                    "detail": P01_FAILURE_DETAIL_UNKNOWN,
-                },
-            },
-            status_code=502,
-            headers=_NO_STORE_HEADERS,
+        return await _engine_temporary_response(
+            request, P01_FAILURE_DETAIL_UNKNOWN, reason_code="p01_execution_failed",
         )
     _clear_reservation()
 

@@ -44,6 +44,7 @@ from starlette.responses import Response
 
 from .attachments import AttachmentValidationError
 from .binary_documents import BinaryDocumentValidationError, parse_binary_document_item_async
+from .chat_attachment_links import attachment_object_keys, record_attachment
 from .documents import DocumentAttachment, _validate_text
 from .file_lane import KINDS, owner
 from .local_r2 import put_stream
@@ -153,6 +154,40 @@ class ChatAttachmentStore:
                               json.dumps(meta, ensure_ascii=False).encode("utf-8"),
                               "application/json")
         return meta
+
+    async def read_owner_attachment(
+        self, user_id: str, attachment_id: str,
+    ) -> tuple[dict[str, Any], bytes] | None:
+        """Read one owner's stored attachment metadata and original bytes.
+
+        ``None`` for a foreign, unknown, or malformed id: another account's
+        attachment behaves exactly like one that does not exist. The parsed
+        document view above stays the read path for model context; this method
+        only returns what was stored, so a binary save can send the exact
+        uploaded bytes without reparsing them.
+        """
+
+        if not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
+            return None
+        try:
+            segment = _safe_segment(user_id)
+            base = _base_key(segment, attachment_id)
+        except ValueError:
+            return None
+        raw = await self._get_bytes(base + "/meta.json")
+        if raw is None:
+            return None
+        try:
+            meta = json.loads(raw)
+        except ValueError:
+            return None
+        if (not isinstance(meta, dict) or meta.get("attachment_id") != attachment_id
+                or meta.get("user_id") != segment):
+            return None
+        body = await self._get_bytes(base + "/body")
+        if body is None:
+            return None
+        return meta, body
 
     async def resolve(self, user_id: str, attachment_id: str) -> DocumentAttachment | None:
         """Read one attachment back as the model's document context.
@@ -264,6 +299,22 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
             "code": "invalid_document", "message": INVALID_TYPE_MESSAGE}}}
     except Exception:
         return _unavailable()
+    # #10018: the row lets a later conversation delete find this upload. A row
+    # that cannot be written leaves no object behind it.
+    binding = getattr(getattr(request.app.state, "history_store", None), "db", None)
+    if binding is not None:
+        try:
+            await record_attachment(
+                binding, attachment_id=saved["attachment_id"],
+                user_id=saved["user_id"], size_bytes=saved["size_bytes"],
+            )
+        except Exception:
+            for key in attachment_object_keys(saved["user_id"], saved["attachment_id"]):
+                try:
+                    await _awaitable(store.r2_bucket.delete(key))
+                except Exception:
+                    pass
+            return _unavailable()
     return {"status": 201, "body": {"ok": True, "file": {
         "file_id": saved["attachment_id"],
         "name": saved["name"],

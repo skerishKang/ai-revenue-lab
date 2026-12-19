@@ -71,7 +71,10 @@ REMAINING = {
     'html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer': {
         "background": HOME_COMPOSER_BG_RULE,
     },
-    'html[data-theme="padiem-home"] .composer textarea::placeholder': {"color": "#7a869a"},
+    # #261211 readability: the hard-coded gray painted under AA on the
+    # home photo; the note now reads the per-theme muted ink (painted
+    # contrast pinned by test_261211_placeholder_contrast_browser.py).
+    'html[data-theme="padiem-home"] .composer textarea::placeholder': {"color": "var(--muted)"},
 }
 
 #: token → {theme: value} for every theme value this pass added. Themes not
@@ -92,7 +95,13 @@ THEME_VALUES = {
         "padiem-home": HOME_COMPOSER_SHADOW,
         "cinematic": "var(--composer-film-glow)",
     },
-    "--rich-composer-note": {"light": "var(--muted)", "padiem-home": "var(--muted)"},
+    # #9555 readability: var(--muted) painted under AA on the bright panels,
+    # so the note reads the stronger subtle ink; the painted contrast is
+    # pinned by test_9555_readability_contrast_browser.py.
+    "--rich-composer-note": {
+        "light": "var(--standalone-subtle-text)",
+        "padiem-home": "var(--standalone-subtle-text)",
+    },
     "--surfaces-composer-text": {
         "light": "var(--input-text)",
         "padiem-home": "var(--text-deep-ink)",

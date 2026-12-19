@@ -6,6 +6,8 @@ API도 화면도 없다.
 """
 from __future__ import annotations
 
+import logging
+
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
@@ -13,6 +15,9 @@ from .central_model_control_routes import _central_admin
 from .ops_alert_delivery import dispatch_pending_alerts, notifier_of, schedule_event_delivery
 from .ops_alert_store import OpsAlertUnavailable
 from .ops_notify_event import KEY_HEADER, authorized, read_event, valid_event
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -74,7 +79,10 @@ async def admin_ops_alerts_dispatch(request):
         return _error('ops_alert_not_configured', 503)
     try:
         result = await dispatch_pending_alerts(request.app.state, limit=5)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="ops_alert_routes",
+            stage="admin_ops_alerts_dispatch", exc=exc)
         return _error('ops_alert_dispatch_failed', 503)
     await _audit(request, action='ops_alert_dispatch', detail=result)
     return _response({'ok': True, 'result': result})
@@ -117,3 +125,6 @@ def register_ops_alert_routes(routes: list) -> None:
               methods=['POST']),
         Route('/api/ops/notify-event', ops_notify_event, methods=['POST']),
     ])
+    # #2592: 러브트리 전용 등급 읽기. 운영 알림과 같은 등록 자리에 붙인다.
+    from .member_tier_read_routes import register_member_tier_read_routes
+    register_member_tier_read_routes(routes)

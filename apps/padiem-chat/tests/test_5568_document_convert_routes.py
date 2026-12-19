@@ -452,6 +452,9 @@ async def test_job_delete_removes_the_whole_bundle_and_only_that_bundle():
         removed = await client.delete(f"/api/document-conversions/{job_id}")
         assert removed.status_code == 200, removed.text
         assert removed.json()["deleted_items"] == 2
+        assert doomed <= set(r2.objects)
+        permanent = await client.delete(f"/api/document-conversions/{job_id}/permanent")
+        assert permanent.status_code == 204, permanent.text
         assert not (doomed & set(r2.objects))
         assert (await client.get(f"/api/document-conversions/{job_id}")).status_code == 404
         assert (await client.get(

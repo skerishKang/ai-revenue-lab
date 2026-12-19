@@ -44,23 +44,24 @@ def shell_state_facts() -> dict:
 def composer_facts() -> dict:
     html = sheet("index.html")
     css = sheet("claw-workspace.css")
-    intake = sheet("claw-manual-intake.css")
     return {
         "unexpected_markup": _present(html, ('class="claw-intake-hero"', 'id="clawRequestText"')),
-        "missing_markup": _missing(html, ('class="claw-mode-bar" id="clawManualForm"',)),
+        # #9663 stage 4: the intake mode bar left with the manual form.
+        "missing_markup": _missing(html, ()),
         "missing_css": _missing(css, ('.app-shell[data-state="claw"] .composer textarea',)),
         "workspace_font_16": "font-size: 16px" in css,
-        "intake_font_16": "font-size: 16px" in intake,
-        "old_small_control": "0.85rem" in intake,
+        "intake_absent": 'id="clawManualForm"' not in html,
+        "old_small_control": "0.85rem" in css,
     }
 
 
 def action_facts() -> dict:
     html = sheet("index.html")
+    chips_at = html.find('class="claw-chips"')
     return {
-        "chips_present": 'class="claw-chips"' in html,
+        "chips_present": chips_at >= 0,
         "action_count": html.count("data-claw-action="),
-        "aria_pressed": 'aria-pressed="false"' in html,
+        "aria_pressed": chips_at >= 0 and 'aria-pressed="false"' in html[chips_at:chips_at + 1200],
         "old_grid": "claw-actions-grid" in html,
     }
 
@@ -118,12 +119,15 @@ def single_h1_facts() -> dict:
 
 def preview_facts() -> dict:
     app = sheet("app.js")
-    form = sheet("chat-claw-form-module.js")
-    combined = app + form
+    # #9663 stage 4: previews run through the Util quote route; the result
+    # sink lives in the run module.
+    run = sheet("chat-claw-run-module.js")
+    util = sheet("util-quote.js")
+    combined = app + run
     assert_session_storage_is_handoff_only(app)
     return {
-        "preview_endpoint": "/api/claw/manual-intake/preview" in form,
-        "text_content_sink": "clawResultPreview.textContent =" in form,
+        "preview_endpoint": "/api/util/quote/preview" in util,
+        "text_content_sink": "clawResultPreview.textContent =" in run,
         "inner_html_present": "clawResultPreview.innerHTML" in combined,
         "forbidden_tokens": _present(app, ("localStorage", "indexedDB", "cookieStore", "caches.open")),
     }

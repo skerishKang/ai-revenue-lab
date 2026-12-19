@@ -32,6 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any
 
 from padiem_control_plane.b54_identity_bridge import (
@@ -46,6 +47,9 @@ from padiem_control_plane.b54_identity_bridge import (
 )
 
 from .history import PasswordCredential
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "B54CanonicalSessionProducer",
@@ -244,5 +248,8 @@ async def resolve_current_b54_canonical_session(
         return await resolve_current_b54_canonical_session_from_authority(
             authority, uid
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b54_canonical_session",
+            stage="resolve_current_b54_canonical_session", exc=exc)
         return None

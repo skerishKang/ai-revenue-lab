@@ -67,13 +67,15 @@ def _quota_denied(decision) -> JSONResponse:
     return JSONResponse(body, status_code=decision.status_code or 429)
 
 
-async def _grade_for_caps(request: Request, user_id: str) -> str:
-    """Verified grade for the size cap; any failure falls back to free (pdfmd)."""
+async def _grade_for_caps(request: Request, user_id: str) -> str | JSONResponse:
+    """Verified grade for the size cap; a store outage stays unavailable."""
 
     try:
         grade = await verified_member_grade(request, user_id)
     except Exception:
         return "free"
+    if isinstance(grade, JSONResponse):
+        return grade
     normalized = str(grade or "").strip().lower()
     return normalized if normalized in _GRADE_KEYS else "free"
 
@@ -122,6 +124,8 @@ async def util_excel_review(request: Request) -> JSONResponse:
     grade: str | None = None
     if settings is not None or usage_gate_enforced:
         grade = await _grade_for_caps(request, user_id)
+        if isinstance(grade, JSONResponse):
+            return grade
     size_limit = None
     if settings is not None and grade is not None:
         size_limit = _policy_size_limit(settings, grade)

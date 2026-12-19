@@ -158,6 +158,116 @@ async def jobs_gate(make_gate, **flags):
     return gate, await gate.enrolled()
 
 
+@pytest.mark.parametrize("state,expiry", [("done", "2099-01-01T00:00:00Z"),
+                                         ("failed", "2099-01-01T00:00:00Z"),
+                                         ("pending", "2000-01-01T00:00:00Z")])
+def test_signed_helper_cancel_token_follows_dispatch_lifecycle(make_gate, state, expiry):
+    from app.oracle_mesh_poll import ORACLE_MESH_READ_CANCEL_POLL_PATH, oracle_mesh_read_cancel_poll
+    from app.queue_store_proxy import QueueForwardingHistoryStore
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        gate.chat.router.routes.append(Route(ORACLE_MESH_READ_CANCEL_POLL_PATH,
+                                             oracle_mesh_read_cancel_poll, methods=["POST"]))
+        gate.chat.state.history_store = QueueForwardingHistoryStore(object(), gate.client)
+        try:
+            dispatch = stage(gate)
+            assert await assign(gate, dispatch) == {"outcome": "assigned"}
+            body = gate.body()
+            headers = _headers(gate, key, body)
+            headers["X-Padiem-Device-Cancel"] = "1"
+            response = await gate.post_door(headers, body, path=TAKE)
+            assert response.status_code == 200, response.text
+            job = response.json()["job"]
+            assert job["dispatch_id"] == dispatch
+            assert job["cancel_poll_url"] == "https://chat.invalid" + ORACLE_MESH_READ_CANCEL_POLL_PATH
+            payload = {"dispatch_id": dispatch, "token": job["cancel_token"]}
+            active = await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload)
+            assert active.status_code == 200 and active.json() == {"ok": True, "cancelled": False}
+            assert await gate.queue.state.history_store.cancel_oracle_mesh_dispatches_for_run(
+                user_id=OWNER, run_id="run-" + dispatch) == 1
+            assert claim_of(gate, dispatch)[0] == "pending"
+            stopped = await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload)
+            assert stopped.status_code == 200 and stopped.json() == {"ok": True, "cancelled": True}
+            gate.db.execute("UPDATE oracle_mesh_dispatch SET state=?, expires_at=? WHERE dispatch_id=?",
+                            (state, expiry, dispatch))
+            assert tuple(gate.db.execute("SELECT state, expires_at FROM oracle_mesh_dispatch "
+                                         "WHERE dispatch_id=?", (dispatch,)).fetchone()) == (state, expiry)
+            _refused(await gate.post_front(ORACLE_MESH_READ_CANCEL_POLL_PATH, json=payload))
+        finally:
+            await gate.client.aclose()
+    _run(run())
+
+
+def test_opted_in_helper_receives_cancel_fields_for_its_leased_job(make_gate):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        dispatch = stage(gate)
+        await assign(gate, dispatch)
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        headers["X-Padiem-Device-Cancel"] = "1"
+        response = await gate.post_door(headers, body, path=TAKE)
+        job = response.json()["job"]
+        assert job["dispatch_id"] == dispatch
+        assert job["cancel_poll_url"] == "https://chat.invalid/api/claw/connector/mesh-reads/cancel-poll"
+        assert job["cancel_token"] == gate.queue.state.oracle_mesh_return_source.cancel_check_token(dispatch)
+        await gate.client.aclose()
+    _run(run())
+
+
+@pytest.mark.parametrize("cancel_poll,header", [(True, None), (False, "1"), (True, "0")])
+def test_cancel_fields_absent_without_both_switch_and_opt_in(make_gate, cancel_poll, header):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=cancel_poll)
+        dispatch = stage(gate)
+        await assign(gate, dispatch)
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        if header is not None:
+            headers["X-Padiem-Device-Cancel"] = header
+        response = await gate.post_door(headers, body, path=TAKE)
+        job = _taken(response, gate, dispatch)
+        from app.pc_helper_jobs import _answer
+        expected = _answer({"outcome": "taken", "job": job, "server_time": int(gate.now.timestamp())})
+        assert response.content == expected.body
+        await gate.client.aclose()
+    _run(run())
+
+
+def test_cancel_token_is_only_in_its_leased_job_not_logs_or_other_jobs(make_gate, capsys, caplog):
+    async def run():
+        gate, key = await jobs_gate(make_gate, cancel_poll=True)
+        other_key = await gate.enrolled(owner=OTHER, node=SECOND_NODE)
+        first = stage(gate)
+        second = stage(gate, owner=OTHER, node=SECOND_NODE)
+        await assign(gate, first)
+        await assign(gate, second)
+        stolen_body = gate.body()
+        stolen_headers = _headers(gate, other_key, stolen_body)
+        stolen_headers["X-Padiem-Device-Cancel"] = "1"
+        _refused(await gate.post_door(stolen_headers, stolen_body, path=TAKE))
+        body = gate.body()
+        headers = _headers(gate, key, body)
+        headers["X-Padiem-Device-Cancel"] = "1"
+        result = await gate.post_door(headers, body, path=TAKE)
+        job = result.json()["job"]
+        token = job["cancel_token"]
+        assert job["dispatch_id"] == first
+        other_body = gate.body(SECOND_NODE)
+        other_headers = _headers(gate, other_key, other_body)
+        other_headers["X-Padiem-Device-Cancel"] = "1"
+        other_result = await gate.post_door(other_headers, other_body, path=TAKE)
+        assert other_result.json()["job"]["dispatch_id"] == second
+        assert token not in other_result.text
+        assert token not in capsys.readouterr().out
+        assert token not in caplog.text
+        for table in ("queue_helper_jobs", "oracle_mesh_dispatch"):
+            for record in gate.db.execute(f"SELECT * FROM {table}"):
+                assert token not in str(tuple(record))
+        await gate.client.aclose()
+    _run(run())
+
+
 def test_a_helper_takes_the_job_assigned_to_its_own_pc(make_gate, capsys):
     async def run():
         gate, key = await jobs_gate(make_gate)
@@ -221,6 +331,60 @@ def test_the_oldest_assigned_job_goes_first_and_the_pc_console_line_is_kept(make
     _run(run())
 
 
+def test_helper_user_mode_commands_cannot_jump_by_id(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        first, second = stage(gate, age=30), stage(gate, age=10)
+        await assign(gate, first)
+        await assign(gate, second)
+        link = row(gate, first)[4]
+        history = gate.queue.state.history_store
+        assert await history.claim_for_helper_link(
+            dispatch_id=second, nonce_sha256="later", link_id=link) is None
+        assert await history.claim_for_helper_link(
+            dispatch_id=first, nonce_sha256="first", link_id=link) is not None
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (first,))
+        assert await history.claim_for_helper_link(
+            dispatch_id=second, nonce_sha256="later", link_id=link) is not None
+        await gate.client.aclose()
+
+    _run(run())
+
+
+def test_unassigned_user_mode_commands_join_executor_fifo(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        first, second = stage(gate, age=30), stage(gate, age=10)
+        assert not await executor_claim(gate, second)
+        assert await executor_claim(gate, first)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (first,))
+        assert await executor_claim(gate, second)
+        await gate.client.aclose()
+
+    _run(run())
+
+
+def test_waiting_commands_on_different_sides_do_not_block_each_other(make_gate):
+    async def run():
+        gate, _key = await jobs_gate(make_gate)
+        helper_first = stage(gate, age=40)
+        executor_second = stage(gate, age=30)
+        await assign(gate, helper_first)
+        assert await executor_claim(gate, executor_second)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (executor_second,))
+        executor_first = stage(gate, age=20)
+        helper_second = stage(gate, age=10)
+        await assign(gate, helper_second)
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='done' WHERE dispatch_id=?", (helper_first,))
+        link = row(gate, helper_second)[4]
+        assert await gate.queue.state.history_store.claim_for_helper_link(
+            dispatch_id=helper_second, nonce_sha256="helper", link_id=link) is not None
+        assert claim_of(gate, executor_first)[1] is None
+        await gate.client.aclose()
+
+    _run(run())
+
+
 # -- who may take what ------------------------------------------------------------
 def test_a_key_takes_only_its_own_pcs_jobs_and_never_names_another_pc(make_gate):
     async def run():
@@ -244,7 +408,10 @@ def test_two_accounts_on_one_pc_each_take_only_their_own_link_jobs(make_gate):
     async def run():
         gate, first = await jobs_gate(make_gate)
         second = await gate.enrolled(owner=OTHER, node=NODE)
-        for_first, for_second = stage(gate), stage(gate, owner=OTHER)
+        # Both accounts share one physical PC. Stage the second account's job
+        # first so the FIFO lets its link take it; the first account's claim
+        # then waits for the one console, exactly as the comment below says.
+        for_second, for_first = stage(gate, owner=OTHER, age=20), stage(gate, age=10)
         await assign(gate, for_first)
         await assign(gate, for_second)
         links = {user: (await gate.pairing.link_for(user_id=user, mesh_node_id=NODE))["link_id"]
@@ -533,7 +700,7 @@ def test_the_helper_claim_gate_itself_refuses_a_job_that_is_not_owned_by_that_li
         history = gate.queue.state.history_store
         link = (await gate.pairing.link_for(user_id=OWNER, mesh_node_id=NODE))["link_id"]
         other_link = (await gate.pairing.link_for(user_id=OTHER, mesh_node_id=SECOND_NODE))["link_id"]
-        unassigned, assigned = stage(gate, age=20), stage(gate, age=10)
+        unassigned, assigned = stage(gate, age=20), stage(gate, age=30)
         await assign(gate, assigned)
         digest = "d" * 64
         for dispatch, held_by in ((unassigned, link), (assigned, other_link)):

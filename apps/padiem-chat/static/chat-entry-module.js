@@ -52,15 +52,15 @@
         if (item.role === "user") deps.addUserMessage(item.content, null, { restored: true });
         if (item.role === "assistant") {
           // #9632 후속: 실패로 저장된 턴은 그 턴까지의 메시지로 한 번 다시 보낸다.
-          const retry = item.failed === true ? {
+          const retry = item.failed === true || item.partial === true ? {
             messages: historyItems.slice(0, index).map((entry) => ({ role: entry.role, content: entry.content })),
             context: { product: targetProduct, conversationId: data.conversation.id, project: restoredProject },
           } : null;
           deps.renderStoredAssistant(item.content, item, retry);
         }
         // #9632 후속: 실패 안내 문구는 지난 답이 아니므로 모델 맥락에 넣지 않는다.
-        // 그 턴의 사용자 질문은 같은 세션 실패 때와 마찬가지로 유지한다.
-        if (!(item.role === "assistant" && item.failed === true)) {
+        // #9591: 부분 답도 지난 답이 아니다. 사용자 질문은 유지한다.
+        if (!(item.role === "assistant" && (item.failed === true || item.partial === true))) {
           deps.conversationState.appendMessage({ role: item.role, content: item.content }, targetProduct);
         }
       });
@@ -79,7 +79,9 @@
     }
   }
   function clawGeneralRequestActive() {
-    return deps.shell.dataset.state === "claw" && !(deps.clawManualForm && !deps.clawManualForm.hidden);
+    // #9663 stage 4: the manual document form is gone, so the general Claw
+    // lane is active whenever the Claw screen is.
+    return deps.shell.dataset.state === "claw";
   }
   function storedRegenerateRequest(article) {
     const stored = deps.lastCompletedAnswerRequest;

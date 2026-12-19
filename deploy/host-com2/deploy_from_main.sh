@@ -14,7 +14,7 @@
 # zero files the service user cannot read, or the run stops before that point.
 #
 # The production checkout is an operator setting, never a shared folder. The
-# script refuses a SHA that is not origin/main, a checkout that is the staging
+# script refuses a SHA that is not part of origin/main history, a checkout that is the staging
 # checkout, a dirty tracked tree, a Chat database it cannot read, and a new
   # but an --apply run backs the Chat database up and applies it first.
 #
@@ -25,7 +25,12 @@
 #   PADIEM_COM2_OPS_CHECKOUT     production checkout (required)
 #   PADIEM_COM2_STAGING_CHECKOUT staging checkout to stay apart (default below)
 #   PADIEM_COM2_STATE_DIR        private execution state (default below)
-#   PADIEM_COM2_DEPLOY_LOCK      one-run lock (default <state dir>/deploy.lock)
+#   PADIEM_COM2_DEPLOY_LOCK      shared COM2 deploy lock (default
+#                                /run/lock/padiem-com2-deploy.lock; every COM2
+#                                auto-deploy takes this same file — see the
+#                                "동시 실행" section of this folder's README)
+#   PADIEM_COM2_DEPLOY_LOCK_WAIT seconds to wait for that lock (default 900);
+#                                on timeout the run stops with LOCK=timeout
 #   PADIEM_COM2_PREVIOUS_DIR     root-owned, service-readable rollback worktrees
 #   PADIEM_COM2_COPY_PRUNE       after a successful apply, old per-release copies (#9696):
 #                                1 or on (default) removes them; dry-run only reports what
@@ -199,30 +204,53 @@ say() { printf 'COM2_DEPLOY_%s\n' "$*"; }
 # install, start until ready) is read back from the journal instead of guessed. Whole
 # seconds, the same clock the readiness deadlines above use. The record never changes
 # a result: the status passes through, and a missing or failing logger is ignored.
-# deploy_chat and rollback_chat fill the two marks; every other service reports its
-# total only.
+# deploy_chat and rollback_chat fill the marks; every other service reports its total only.
+#   total           the whole step, including any preparation done beside the running unit
+#   prepare         work done BEFORE the stop (only when the step has such a part)
+#   down            from the stop until ready: the window the service was away
+#   stop            stop command plus waiting for the old process and its port to go
+#   install         what runs between the stop and the start (the link switch)
+#   start_to_ready  start command until the readiness ladder passes
+restart_prepared_at=''
 restart_stopped_at=''
 restart_installed_at=''
 logger_bin=${PADIEM_COM2_LOGGER:-logger}
+# What a deploy_* function returns when it failed before it touched the running service:
+# the loop must not roll back (a rollback stops the unit), and it ends the run as failed.
+deploy_untouched_rc=3
 timed_restart() {
-  local label=$1 began=$SECONDS status=0 ended line
+  local label=$1 began=$SECONDS status=0 ended line down_from
   shift
+  restart_prepared_at=''
   restart_stopped_at=''
   restart_installed_at=''
   "$@" || status=$?
   ended=$SECONDS
   line="RESTART_TIMING=$label total=$((ended - began))"
   if [[ -n $restart_stopped_at && -n $restart_installed_at ]]; then
-    line+=" stop=$((restart_stopped_at - began))"
+    down_from=$began
+    if [[ -n $restart_prepared_at ]]; then
+      down_from=$restart_prepared_at
+      line+=" prepare=$((restart_prepared_at - began))"
+    fi
+    line+=" down=$((ended - down_from))"
+    line+=" stop=$((restart_stopped_at - down_from))"
     line+=" install=$((restart_installed_at - restart_stopped_at))"
     line+=" start_to_ready=$((ended - restart_installed_at))"
   fi
   line+=" status=$status"
-  say "$line"
-  if command -v -- "$logger_bin" >/dev/null 2>&1; then
-    "$logger_bin" -t padiem-restart -- "$line" >/dev/null 2>&1 || true
-  fi
+  say_journal "$line"
   return "$status"
+}
+
+# One result line on stdout (the deploy unit's journal) and, under the padiem-restart tag,
+# in the journal itself, so a run started by hand leaves the record too. A missing or
+# failing logger changes no result.
+say_journal() {
+  say "$1"
+  if command -v -- "$logger_bin" >/dev/null 2>&1; then
+    "$logger_bin" -t padiem-restart -- "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 usage() {
@@ -303,44 +331,114 @@ cleanup_deploy() {
 }
 
 acquire_deploy_lock() {
-  local lock_path=${PADIEM_COM2_DEPLOY_LOCK:-"$state_dir/deploy.lock"} holder
+  # #9894: one shared lock for every COM2 auto-deploy (this unit and the
+  # other service's periodic deploy alike). Wait bounded instead of walking
+  # away: the other lane's deploy finishes in minutes, and a second lane
+  # that stops at once would either retry-storm or, worse, race the switch.
+  # The lock is held from here until the EXIT trap, i.e. across the whole
+  # run including any rollback at its end.
+  local lock_path=${PADIEM_COM2_DEPLOY_LOCK:-/run/lock/padiem-com2-deploy.lock}
+  local wait=${PADIEM_COM2_DEPLOY_LOCK_WAIT:-900}
+  [[ $wait =~ ^[0-9]+$ ]] || wait=900
   if command -v flock >/dev/null 2>&1; then
     exec 9>>"$lock_path" || fail DEPLOY_LOCK_UNWRITABLE
-    if ! flock -n 9; then
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
+    if ! flock -w "$wait" 9; then
+      say "LOCK=timeout PATH=$lock_path"
+      fail DEPLOY_LOCK_TIMEOUT
     fi
     say "LOCK=ACQUIRED PATH=$lock_path"
     return 0
   fi
   deploy_lock_dir="$lock_path.d"
-  if ! mkdir -- "$deploy_lock_dir" 2>/dev/null; then
+  local deadline=$((SECONDS + wait)) holder=''
+  while ! mkdir -- "$deploy_lock_dir" 2>/dev/null; do
     holder=$(cat -- "$deploy_lock_dir/pid" 2>/dev/null || true)
     if [[ -z $holder ]]; then
       # The holder may be between mkdir and writing its PID; never steal it.
       sleep 0.2
       holder=$(cat -- "$deploy_lock_dir/pid" 2>/dev/null || true)
     fi
-    if [[ $holder =~ ^[0-9]+$ ]] && kill -0 -- "$holder" 2>/dev/null; then
-      say "LOCK=BUSY PATH=$lock_path HOLDER=$holder"
-      fail DEPLOY_IN_PROGRESS
-    fi
-    if [[ -z $holder ]]; then
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
-    fi
     # A killed holder cannot keep the lock forever.
-    rm -rf -- "$deploy_lock_dir"
-    mkdir -- "$deploy_lock_dir" 2>/dev/null || {
-      say "LOCK=BUSY PATH=$lock_path"
-      fail DEPLOY_IN_PROGRESS
-    }
-  fi
+    if [[ -n $holder && $holder =~ ^[0-9]+$ ]] && ! kill -0 -- "$holder" 2>/dev/null; then
+      rm -rf -- "$deploy_lock_dir"
+      continue
+    fi
+    if (( SECONDS >= deadline )); then
+      say "LOCK=timeout PATH=$lock_path${holder:+ HOLDER=$holder}"
+      fail DEPLOY_LOCK_TIMEOUT
+    fi
+    sleep 0.2
+  done
   if ! printf '%s\n' "$$" > "$deploy_lock_dir/pid"; then
     release_deploy_lock
     fail DEPLOY_LOCK_UNWRITABLE
   fi
   say "LOCK=ACQUIRED PATH=$lock_path"
+}
+
+# One result line per attempted rollback, next to the SUMMARY tokens.
+report_rollback() { printf 'ROLLBACK=%s service=%s reason=%s\n' "$1" "$2" "$3"; }
+
+# #10022: the restart order b14 -> p01 -> chat -> queue -> executor is a dependency
+# order, so the services on the new release must always be a front part of it: a new
+# B14 under the old Chat is the safe mix, a new Chat on the old B14 is the one the
+# order exists to prevent. The run keeps that shape with two rules:
+#   * forward: the first service that fails ends the run. It is rolled back (or left
+#     untouched, PREPARE_FAILED) and every service behind it stays on its previous
+#     release, NOT_ATTEMPTED. The services in front of it keep the new release.
+#   * back (a failed post-deploy check): this run's services go back in the exact
+#     reverse order, the executor first. A rollback that fails stops the walk: the
+#     services in front of it stay on the new release (HELD), since putting them back
+#     under a service whose state is unknown could make exactly the mix above.
+# Both stops print one HALT line and a "halt:<service>" token in SUMMARY, and a
+# service the script could not put back asks for a person (ROLLBACK_ACTION).
+# These helpers read and set run_deploy's result, was_active and halt_service
+# (bash dynamic scope).
+
+# $1 the reason recorded with each rollback.
+rollback_this_run() {
+  local reason=$1 line held=''
+  for line in executor queue chat p01 b14; do
+    [[ ${result[$line]} == PASS ]] || continue
+    if [[ -n $halt_service ]]; then
+      result[$line]=HELD
+      held+="${held:+,}$line"
+    elif (( ! was_active[$line] )); then
+      # Not running before this run: a rollback would start it, so the code stays
+      # for a person to put back, as before.
+      result[$line]=ROLLBACK_REQUIRED
+    elif timed_restart "$line-rollback" "rollback_$line"; then
+      result[$line]=ROLLBACK
+      report_rollback done "$line" "$reason"
+    else
+      result[$line]=ROLLBACK_FAILED
+      report_rollback failed "$line" "$reason"
+      halt_service=$line
+    fi
+  done
+  if [[ -n $halt_service ]]; then
+    say_journal "HALT=$halt_service result=${result[$halt_service]} stage=rollback held=${held:-none}"
+  fi
+}
+
+# Which release each service runs when the run ends, in the restart order:
+#   new        this run's release (PASS, HELD, ROLLBACK_REQUIRED)
+#   previous   what it ran before this run (ROLLBACK; PREPARE_FAILED and NOT_ATTEMPTED
+#              were never switched)
+#   unknown    its rollback failed part way; only a person can tell
+#   unchanged  not part of this run (SKIP)
+final_state_line() {
+  local line word out=''
+  for line in b14 p01 chat queue executor; do
+    case ${result[$line]} in
+      PASS|HELD|ROLLBACK_REQUIRED) word=new ;;
+      ROLLBACK|PREPARE_FAILED|NOT_ATTEMPTED) word=previous ;;
+      ROLLBACK_FAILED) word=unknown ;;
+      *) word=unchanged ;;
+    esac
+    out+="${out:+ }$line:$word"
+  done
+  printf 'FINAL_STATE=%s new=%s previous=%s' "$out" "$resolved" "$old"
 }
 
 # The script moves the checkout it lives in, and bash keeps reading this file as
@@ -751,6 +849,51 @@ assert_service_readable() {
   (( files == 0 && dirs == 0 ))
 }
 
+# #9705: compile the Chat runtime's bytecode into the mirror, once, here. The mirror is root
+# owned and the service may not write to it (ProtectSystem=strict), so without these files
+# every start compiled the app's modules from source again (a 56 s cold import is on record
+# above). Compiled by the interpreter the service runs, because bytecode carries that
+# interpreter's tag; checked-hash, so a file whose timestamp changed is still accepted when
+# its content matches (a timestamp pyc that goes stale is silently recompiled at every start
+# and can never be written back). The caller stays correct without it: any failure is a
+# warning and the service compiles as it always did.
+# $1 the mirror. Permissions follow the mirror's own rule: readable by every service.
+precompile_bytecode() {
+  local dir=$1 py=$chat_venv_python began=$SECONDS rel count status=0
+  local targets=()
+  if [[ ! -x $py ]]; then
+    say 'BYTECODE=SKIPPED reason=NO_CHAT_PYTHON'
+    return 0
+  fi
+  for rel in \
+    apps/padiem-chat/app \
+    packages/padiem-ai-core/padiem_ai_core \
+    packages/padiem-control-plane/padiem_control_plane \
+    packages/padiem-control-plane/com2_edge_proof.py \
+    packages/padiem-auth-verify/verify.py \
+    apps/korean-ai-code-agent/src/kagent \
+    apps/padiem-ai-engine/clients/python/padiem_ai_engine_client; do
+    [[ -e $dir/$rel ]] && targets+=("$dir/$rel")
+  done
+  if (( ${#targets[@]} == 0 )); then
+    say 'BYTECODE=SKIPPED reason=NO_TARGETS'
+    return 0
+  fi
+  "$py" -m compileall -q -j 0 --invalidation-mode checked-hash -- "${targets[@]}" \
+    >/dev/null 2>&1 || status=$?
+  find "$dir" -name __pycache__ -type d -exec chmod -R a+rX,u+w,go-w {} + 2>/dev/null || true
+  if [[ ${EUID} -eq 0 ]]; then
+    find "$dir" -name __pycache__ -type d -exec chown -R root:root {} + 2>/dev/null || true
+  fi
+  count=$(find "$dir" -name '*.pyc' | wc -l)
+  if (( status == 0 )); then
+    say "BYTECODE=COMPILED FILES=$((count + 0)) SECONDS=$((SECONDS - began))"
+  else
+    say "BYTECODE=PARTIAL FILES=$((count + 0)) COMPILE_STATUS=$status"
+  fi
+  return 0
+}
+
 stage_source() {
   # Mirror the target tree onto Linux storage. git archive reads objects, not
   # the working tree, so a 0600 checkout cannot poison the result.
@@ -759,6 +902,8 @@ stage_source() {
   if [[ -f "$target/$marker" && $(cat -- "$target/$marker") == "$resolved" ]]; then
     staged=$target
     say "SOURCE_STAGED=CACHED PATH=$target"
+    # A mirror staged before the bytecode step existed gets it now; one that has it keeps it.
+    precompile_bytecode "$target"
     return 0
   fi
   [[ ! -L $source_stage_dir ]] || fail STAGE_DIR_INVALID
@@ -776,6 +921,8 @@ stage_source() {
     rm -rf -- "$temp"
     fail STAGE_ARCHIVE_FAILED
   fi
+  # Before the permission pass below, so the bytecode gets the same ones.
+  precompile_bytecode "$temp"
   # The mirror is code only: readable by every service, writable by nobody else.
   chmod -R a+rX,u+w,go-w "$temp" || { rm -rf -- "$temp"; fail STAGE_CHMOD_FAILED; }
   if [[ ${EUID} -eq 0 ]]; then chown -R root:root "$temp" || true; fi
@@ -902,14 +1049,31 @@ PY
   say "CHECKOUT=$ops_checkout"
 }
 
+# #9705: everything a Chat restart can do beside the running unit: the venv and hashed
+# requirements, the unit files, the proof that the service user can import the NEW tree
+# (through a candidate link set, so the live links are not touched) and the readability
+# check of that tree. None of it changes what the running process imports.
+prepare_chat() {
+  bash "$staged/deploy/host-com2/chat/install.sh" \
+    --prepare --source-root "$staged" || return 1
+  assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
+}
+
 deploy_chat() {
   local before_active=0
   if unit_running_or_restarting "$CHAT_UNIT"; then before_active=1; fi
+  # A failure here leaves the unit running exactly as it was: nothing is stopped, nothing
+  # is replaced, so there is nothing to roll back and the caller must not try.
+  if ! prepare_chat; then
+    say 'CHAT_PREPARE=FAILED SERVICE_UNTOUCHED=YES'
+    return "$deploy_untouched_rc"
+  fi
+  restart_prepared_at=$SECONDS
+  # The stop window is: stop, the link switch, start, readiness. Nothing else.
   with_service_stopped "$CHAT_UNIT" CHAT "$chat_port" || return 1
   restart_stopped_at=$SECONDS
   bash "$staged/deploy/host-com2/chat/install.sh" \
-    --apply --source-root "$staged" || return 1
-  assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
+    --switch --source-root "$staged" || return 1
   restart_installed_at=$SECONDS
   if (( before_active )); then
     "$systemctl_bin" start "$CHAT_UNIT" || return 1
@@ -1724,6 +1888,82 @@ rollback_queue() {
   wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh"
 }
 
+# Keep only the newest CHAT_BACKUP_KEEP Chat SQLite backups beside the live
+# database. Only regular files whose names start exactly with
+# chat.sqlite3.pre- or chat.sqlite3.bak- are targets; a stale backup's -shm and
+# -wal companions are removed with it. The live database, its -shm/-wal and lock
+# files never match either prefix. A prune failure is recorded, never fatal.
+CHAT_BACKUP_KEEP=10
+
+prune_chat_backups() {
+  local db_path=${1:-${chat_db:-}} created=${2:-}
+  local py=${python_bin:-python3}
+  if [[ -z $db_path ]]; then
+    say 'CHAT_BACKUP_PRUNE=SKIPPED reason=no_db_path'
+    return 0
+  fi
+  if [[ -n $created && ! -s $created ]]; then
+    say 'CHAT_BACKUP_PRUNE=SKIPPED reason=created_backup_missing_or_empty'
+    return 0
+  fi
+  if ! "$py" - "$db_path" "$CHAT_BACKUP_KEEP" <<'PY'
+from pathlib import Path
+import sys
+
+db_path = Path(sys.argv[1])
+keep = int(sys.argv[2])
+try:
+    folder = db_path.parent
+    base = db_path.name
+    prefixes = (base + ".pre-", base + ".bak-")
+    candidates = []
+    if folder.is_dir():
+        for entry in folder.iterdir():
+            name = entry.name
+            if not name.startswith(prefixes):
+                continue
+            if name.endswith("-shm") or name.endswith("-wal"):
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                candidates.append((entry.stat().st_mtime_ns, name, entry))
+            except OSError:
+                continue
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    stale = candidates[keep:]
+    deleted = 0
+    failed = False
+    for _, _, path in stale:
+        try:
+            path.unlink()
+            deleted += 1
+        except OSError:
+            failed = True
+            continue
+        for suffix in ("-shm", "-wal"):
+            sidecar = path.with_name(path.name + suffix)
+            try:
+                if sidecar.is_symlink() or not sidecar.is_file():
+                    continue
+                sidecar.unlink()
+            except OSError:
+                failed = True
+    remaining = sum(1 for _, _, path in candidates if path.exists() and not path.is_symlink())
+except Exception:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=ERROR DELETED=0 REMAINING=unknown reason=prune_failed")
+    raise SystemExit(0)
+if failed:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=ERROR DELETED=%d REMAINING=%d reason=unlink_failed" % (deleted, remaining))
+else:
+    print("COM2_DEPLOY_CHAT_BACKUP_PRUNE=DELETED=%d REMAINING=%d" % (deleted, remaining))
+PY
+  then
+    say 'CHAT_BACKUP_PRUNE=ERROR DELETED=0 REMAINING=unknown reason=prune_failed'
+  fi
+  return 0
+}
+
 # Chat migrations used to stop the run and wait for an operator to apply them. The
 # application applies them on start anyway, so the script now does what the operator
 # did: one consistent backup beside the database, then exactly the files that were
@@ -1768,6 +2008,11 @@ PY
   then
     return 1
   fi
+  if [[ ! -s $backup ]]; then
+    say "CHAT_MIGRATION_BACKUP=EMPTY PATH=$backup"
+    return 1
+  fi
+  prune_chat_backups "$chat_db" "$backup"
   # shellcheck disable=SC2086  # the pending names arrive newline-separated
   for name in $pending; do
     if ! sql=$("$git_bin" -C "$ops_checkout" show \
@@ -1960,7 +2205,9 @@ run_deploy() {
   origin=$("$git_bin" -C "$ops_checkout" rev-parse origin/main) || fail GIT_FETCH_FAILED
   resolved=$("$git_bin" -C "$ops_checkout" rev-parse --verify --quiet "$sha^{commit}") \
     || fail SHA_UNKNOWN
-  [[ $resolved == "$origin" ]] || fail SHA_NOT_ORIGIN_MAIN
+  [[ $resolved == "$origin" ]] \
+    || "$git_bin" -C "$ops_checkout" merge-base --is-ancestor "$resolved" "$origin" \
+    || fail SHA_NOT_ORIGIN_MAIN
   old=$("$git_bin" -C "$ops_checkout" rev-parse HEAD) || fail GIT_FAILED
 
   say "MODE=$(if ((stage_only)); then echo STAGE_ONLY; elif ((apply)); then echo APPLY; else echo DRY_RUN; fi)"
@@ -2263,9 +2510,16 @@ run_deploy() {
   # mirror and its permissions must already be proven.
   verify_staged_source
 
-  local failed=0 ai_status=SKIP ai_code=none ai_output
+  local failed=0 ai_status=SKIP ai_code=none ai_output deploy_status=0 halt_service='' not_attempted=''
   declare -A was_active=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
-  for line in chat p01 b14 queue executor; do
+  # Restart in the order the services depend on each other: B14, then the engine
+  # (p01), then Chat (#10002, #9998). A Chat release can need the contract the
+  # new B14 speaks (default model from the registry, admin grade) while the new
+  # B14 still takes the old Chat's explicit model requests. Chat must never run
+  # against the old B14, so Chat is not restarted first. queue and executor read
+  # the trees the three above ship, so they stay behind them as before.
+  # #10022: the first service that fails ends this loop, see rollback_this_run.
+  for line in b14 p01 chat queue executor; do
     if (( ! wanted[$line] )); then continue; fi
     case "$line" in
       chat) if unit_running_or_restarting "$CHAT_UNIT"; then was_active[chat]=1; fi ;;
@@ -2277,16 +2531,39 @@ run_deploy() {
     if [[ -z $maintenance_id && ( $line == chat || $line == queue || $line == executor ) ]]; then
       begin_deploy_maintenance
     fi
-    if timed_restart "$line" "deploy_$line"; then
+    deploy_status=0
+    timed_restart "$line" "deploy_$line" || deploy_status=$?
+    if (( deploy_status == 0 )); then
       result[$line]=PASS
+      continue
+    fi
+    failed=1
+    if (( deploy_status == deploy_untouched_rc )); then
+      # #9705: the service was never stopped, so there is nothing to roll back, and a
+      # rollback would stop the one thing that is still serving.
+      result[$line]=PREPARE_FAILED
     elif timed_restart "$line-rollback" "rollback_$line"; then
       result[$line]=ROLLBACK
-      failed=1
+      report_rollback done "$line" deploy_failed
     else
       result[$line]=ROLLBACK_FAILED
-      failed=1
+      report_rollback failed "$line" deploy_failed
     fi
+    # #10022: whatever became of this service, the ones behind it would start on a
+    # release the service in front of them does not run. End the run here; the next
+    # run redeploys what did not land.
+    halt_service=$line
+    break
   done
+  if [[ -n $halt_service ]]; then
+    for line in b14 p01 chat queue executor; do
+      if (( wanted[$line] )) && [[ ${result[$line]} == SKIP ]]; then
+        result[$line]=NOT_ATTEMPTED
+        not_attempted+="${not_attempted:+,}$line"
+      fi
+    done
+    say_journal "HALT=$halt_service result=${result[$halt_service]} stage=deploy not_attempted=${not_attempted:-none}"
+  fi
 
   tools_serialization=SKIP
   if (( ! failed )) && [[ ${result[chat]} == PASS ]] && [[ -x "$chat_venv_python" ]]; then
@@ -2310,6 +2587,15 @@ run_deploy() {
       TOOLS_SERIALIZATION=ERROR*) tools_serialization=ERROR ;;
       *) tools_serialization=ERROR; say 'TOOLS_SERIALIZATION_ERROR=no_verdict_line' ;;
     esac
+    # #9894: a FAIL verdict is a failed post-deploy check like any other —
+    # the new code goes back before the run ends, instead of staying live
+    # under a failed summary the lock then protects from the next deploy.
+    if [[ $tools_serialization == FAIL ]]; then
+      # The exact reverse of the forward order: the executor and the queue go back
+      # first, then Chat comes off the new B14 before the engine and B14 go back, so
+      # new Chat never sits on the old B14.
+      rollback_this_run tools_serialization_failed
+    fi
   fi
 
   if (( ! failed )); then
@@ -2340,16 +2626,8 @@ run_deploy() {
     fi
     if [[ $ai_status == FAIL && $ai_check == required ]]; then
       failed=1
-      for line in queue b14 p01 chat; do
-        [[ ${result[$line]} == PASS ]] || continue
-        if (( ! was_active[$line] )); then
-          result[$line]=ROLLBACK_REQUIRED
-        elif timed_restart "$line-rollback" "rollback_$line"; then
-          result[$line]=ROLLBACK
-        else
-          result[$line]=ROLLBACK_FAILED
-        fi
-      done
+      # Same reverse of the forward order as the rollback above.
+      rollback_this_run ai_check_failed
     fi
   fi
   local ai_word="ai:$ai_status"
@@ -2366,8 +2644,20 @@ run_deploy() {
   end_deploy_maintenance
   # Reported only: an installer this run does not call may be behind the code.
   report_sidecar_drift || true
+  # #10022: one line for what each service runs now, and a person for anything the
+  # script could not put back. Both reach the journal when the run failed.
+  local manual=''
+  for line in b14 p01 chat queue executor; do
+    case ${result[$line]} in
+      ROLLBACK_FAILED|ROLLBACK_REQUIRED) manual+="${manual:+,}$line:${result[$line]}" ;;
+    esac
+  done
+  if [[ -n $manual ]]; then
+    say_journal "ROLLBACK_ACTION=OPERATOR_REQUIRED services=$manual"
+  fi
+  if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
-  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization $ai_word $file_lane_word"
+  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization $ai_word $file_lane_word${halt_service:+ halt:$halt_service}"
   if [[ $file_lane_word == file-lane:FAIL ]] && (( file_lane_changed )); then failed=1; fi
   if (( extended_smoke )); then
     "$python_bin" "$staged/deploy/host-com2/post_deploy_smoke.py" \

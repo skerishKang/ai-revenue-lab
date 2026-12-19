@@ -7,7 +7,7 @@ against minimal DOM fixtures. No provider, authority, storage, or network use.
 from __future__ import annotations
 
 # #8060: shipped reads live in _support; assertions stay here.
-from _support.file_preview_source import app_js, claw_form_module_js, claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, projects_css, run_history_module_js
+from _support.file_preview_source import app_js, claw_run_module_js, claw_session_js, claw_workspace_css, history_module_js, index_html, locale_source, pdf_preview_js, project_drive_folder_js, projects_css, run_history_module_js
 import locale_bundle
 
 import subprocess

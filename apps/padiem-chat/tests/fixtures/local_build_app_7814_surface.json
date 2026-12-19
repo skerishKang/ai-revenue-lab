@@ -5,6 +5,19 @@
    []
   ],
   [
+   "/internal/chat/pc-turn-metrics",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/pc-work-turns",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/health",
    [
     "GET",
@@ -131,6 +144,12 @@
   ],
   [
    "/api/ops/notify-event",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/ops/member-tier",
    [
     "POST"
    ]
@@ -404,6 +423,13 @@
    ]
   ],
   [
+   "/api/admin/metrics",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/admin/session",
    [
     "GET",
@@ -621,24 +647,24 @@
     "PUT"
    ]
   ],
+  [
+   "/internal/email-confirmation/persona-key-status",
    [
-    "/internal/email-confirmation/persona-key-status",
-    [
-     "DELETE",
-     "GET",
-     "HEAD",
-     "OPTIONS",
-     "PATCH",
-     "POST",
-     "PUT"
-    ]
-   ],
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "PATCH",
+    "POST",
+    "PUT"
+   ]
+  ],
+  [
+   "/internal/account-delete",
    [
-    "/internal/account-delete",
-    [
-     "POST"
-    ]
-   ],
+    "POST"
+   ]
+  ],
   [
    "/api/auth/password/change",
    [
@@ -705,6 +731,18 @@
    ]
   ],
   [
+   "/api/claw/meetings/{meeting_ref}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/meetings/{meeting_ref}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/claw/meetings/{meeting_ref}/end",
    [
     "POST"
@@ -727,6 +765,12 @@
    [
     "DELETE",
     "PATCH"
+   ]
+  ],
+  [
+   "/api/claw/meeting-actions/{action_ref}/restore",
+   [
+    "POST"
    ]
   ],
   [
@@ -871,6 +915,18 @@
    ]
   ],
   [
+   "/api/projects/{project_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/projects/{project_id}/files",
    [
     "GET",
@@ -901,6 +957,25 @@
    ]
   ],
   [
+   "/api/projects/{project_id}/files/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/files/{file_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/projects/{project_id}/files/{file_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/projects/{project_id}/files/{file_id}",
    [
     "DELETE",
@@ -915,6 +990,37 @@
     "GET",
     "HEAD",
     "POST"
+   ]
+  ],
+  [
+   "/api/document-conversions/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/document-conversions/{job_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/document-conversions/{job_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/document-conversions/items/{item_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/document-conversions/items/{item_id}/permanent",
+   [
+    "DELETE"
    ]
   ],
   [
@@ -1053,6 +1159,25 @@
    ]
   ],
   [
+   "/api/outputs/{output_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/outputs/{output_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/trash",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
    "/api/conversations",
    [
     "GET",
@@ -1078,6 +1203,18 @@
    "/api/conversations/{conversation_id}",
    [
     "PATCH"
+   ]
+  ],
+  [
+   "/api/conversations/{conversation_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/conversations/{conversation_id}/permanent",
+   [
+    "DELETE"
    ]
   ],
   [
@@ -1169,6 +1306,18 @@
   ],
   [
    "/api/chat/custom/credential",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/chat/custom/credential/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/chat/custom/credential/permanent",
    [
     "DELETE"
    ]
@@ -1275,6 +1424,16 @@
    ]
   ],
   [
+   "/api/mcp/{alias:path}",
+   [
+    "DELETE",
+    "GET",
+    "HEAD",
+    "OPTIONS",
+    "POST"
+   ]
+  ],
+  [
    "/.well-known/oauth-protected-resource",
    [
     "GET",
@@ -1284,6 +1443,14 @@
   ],
   [
    "/.well-known/oauth-protected-resource/api/mcp",
+   [
+    "GET",
+    "HEAD",
+    "OPTIONS"
+   ]
+  ],
+  [
+   "/.well-known/oauth-protected-resource/api/mcp/{alias:path}",
    [
     "GET",
     "HEAD",
@@ -1342,6 +1509,12 @@
    "/oauth/revoke",
    [
     "OPTIONS",
+    "POST"
+   ]
+  ],
+  [
+   "/api/chat/continue",
+   [
     "POST"
    ]
   ],
@@ -1817,12 +1990,6 @@
    ]
   ],
   [
-   "/api/claw/manual-intake/preview",
-   [
-    "POST"
-   ]
-  ],
-  [
    "/api/util/quote/preview",
    [
     "POST"
@@ -1985,6 +2152,18 @@
    ]
   ],
   [
+   "/api/claw/memory/{memory_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/memory/{memory_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/claw/skills/proposals",
    [
     "POST"
@@ -2023,6 +2202,18 @@
     "GET",
     "HEAD",
     "PATCH"
+   ]
+  ],
+  [
+   "/api/claw/skills/{skill_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/claw/skills/{skill_id}/permanent",
+   [
+    "DELETE"
    ]
   ],
   [
@@ -2223,6 +2414,42 @@
    ]
   ],
   [
+   "/api/calendar/appointments/{appointment_id}/completion",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/completion",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/appointments/{appointment_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/appointments/{appointment_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/restore",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/calendar/work-logs/{log_id}/permanent",
+   [
+    "DELETE"
+   ]
+  ],
+  [
    "/api/pc/pairings",
    [
     "POST"
@@ -2267,6 +2494,18 @@
   ],
   [
    "/api/pc/devices/{link_id}/managed",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/pc/devices/{link_id}/direct-migration",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/pc-devices/{link_id}/direct-handoff",
    [
     "POST"
    ]

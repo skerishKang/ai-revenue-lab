@@ -425,9 +425,11 @@ def test_unsupported_artifact_format_fails_closed(client: TestClient) -> None:
         assert resp.json()["error"]["code"] == "invalid_artifact_format"
 
 
-def test_existing_manual_intake_preview_is_unchanged(client: TestClient) -> None:
-    resp = client.post(
-        "/api/claw/manual-intake/preview",
+def test_existing_manual_intake_preview_is_unchanged() -> None:
+    # #9663 stage 4: the manual preview route is removed; the same handler
+    # contract is served by the signed-in Util preview route.
+    resp = _signed_in_client().post(
+        "/api/util/quote/preview",
         json={
             "content": "가상 테스트: A업체가 9월 말까지 샘플 20개 견적서를 요청함.",
             "channel": "kakao",
@@ -545,4 +547,7 @@ class TestRouteSourceBoundary:
         factory = factory_area_source()
         assert factory.count('"/api/claw/manual-intake/quote-compare"') == 1
         assert "claw_manual_intake_quote_compare" in factory
-        assert 'Route("/api/claw/manual-intake/preview", claw_manual_intake_preview, methods=["POST"])' in factory
+        # #9663 stage 4: the manual preview route is deregistered; the Util
+        # preview route (same handler) is the registered entry.
+        assert 'Route("/api/claw/manual-intake/preview", claw_manual_intake_preview, methods=["POST"])' not in factory
+        assert "Route(UTIL_QUOTE_PREVIEW_PATH, util_quote_preview, methods=[\"POST\"])" in factory

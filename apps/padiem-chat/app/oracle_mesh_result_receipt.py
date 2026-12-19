@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 
 from .history_errors import HistoryError
@@ -22,16 +23,39 @@ async def receive_result_attempt(history, wire, bundle):
     digest = hashlib.sha256(raw).hexdigest()
     if type(wire["content_bytes"]) is not int or wire["content_bytes"] != len(raw) or wire["content_sha256"] != digest:
         return _error(400, "oracle_mesh_result_untrusted"), None, b""
+    fingerprint_fields = [digest, len(raw), wire["termination"], wire["exit_code"], bundle["desktop_note"]]
+    if "content_is_image" in wire:
+        fingerprint_fields.append(wire["content_is_image"])
     fingerprint = hashlib.sha256(json.dumps(
-        [digest, len(raw), wire["termination"], wire["exit_code"], bundle["desktop_note"]],
+        fingerprint_fields,
         separators=(",", ":"),
     ).encode()).hexdigest()
     try:
-        attempt = await history.consume_oracle_mesh_dispatch(
+        consume = history.consume_oracle_mesh_dispatch
+        if "content_is_image" in wire:
+            support = getattr(history, "supports_oracle_mesh_image_receipts", None)
+            consume = getattr(history, "consume_oracle_mesh_image_receipt", None)
+            if callable(support) and callable(consume):
+                if await support() is not True:
+                    return _error(503, "oracle_mesh_dispatch_unavailable"), None, b""
+            else:
+                # The direct D1 store keeps its pinned public surface. Only a
+                # method explicitly declaring the new mode opts into this path;
+                # a legacy **kwargs forwarder is not evidence of capability.
+                direct_consume = history.consume_oracle_mesh_dispatch
+                if "image_receipt_mode" not in inspect.signature(direct_consume).parameters:
+                    return _error(503, "oracle_mesh_dispatch_unavailable"), None, b""
+                if await direct_consume(dispatch_id="", nonce="", image_receipt_mode="probe") is not True:
+                    return _error(503, "oracle_mesh_dispatch_unavailable"), None, b""
+                async def consume_image(**arguments):
+                    return await direct_consume(**arguments, image_receipt_mode="consume")
+                consume = consume_image
+        attempt = await consume(
             dispatch_id=wire["dispatch_id"], nonce=wire["nonce"], node_ref=wire["node_ref"],
             result_receipt={
                 "content_sha256": digest, "content_bytes": len(raw), "fingerprint": fingerprint,
                 "termination": wire["termination"], "exit_code": wire["exit_code"],
+                **({"content_is_image": wire["content_is_image"]} if "content_is_image" in wire else {}),
             },
         )
     except Exception:
@@ -40,6 +64,10 @@ async def receive_result_attempt(history, wire, bundle):
         return _error(409, "oracle_mesh_dispatch_rejected"), None, b""
     if attempt.get("claim") == "conflict":
         return _error(409, "oracle_mesh_result_fingerprint_mismatch"), None, b""
+    if "content_is_image" in wire:
+        stored_image = attempt.get("content_is_image")
+        if type(stored_image) is not int or stored_image != int(wire["content_is_image"]):
+            return _error(503, "oracle_mesh_dispatch_unavailable"), None, b""
     return None, attempt, raw
 
 

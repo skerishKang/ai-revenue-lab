@@ -27,10 +27,12 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
+from .chat_key_intake import chat_key_card_turn
 from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOLS_PRESENT_NOTE, pc_note_applies, pc_turn_note
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
-from .chat_failed_turn import TurnSaveGuard, failure_copy_for
+from .chat_attachment_links import keep_saved_turn
+from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failure_copy_for
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -40,18 +42,20 @@ from .documents import DocumentAttachment, build_documents_context, build_projec
 from .feature_usage import record_util_for_request
 from .grounding import GroundedChatService, GroundingError, grounding_fallback_fields
 from .history import HISTORY_PREVIEW_SUFFIX, MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, HistoryContextIncomplete, HistoryForbidden, HistoryStore, PRODUCT_SCOPE_CHAT, build_project_context
-from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
+from .model_policy import model_supports, request_tier_context, resolve_request_model_policy, tier_image_model_ids, FREE_B14_MODEL_ID, FREE_FALLBACK_B14_MODEL_ID
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
-from .central_model_route_runtime import chat_request_tier_context
-from .conversation_model_options import prepare_conversation_turn, turn_options_for_request
+from .central_model_route_runtime import CentralRouteUnavailable, chat_request_tier_context
+from .conversation_model_options import options_unavailable, prepare_conversation_turn, turn_options_for_request
 from .final_dispatch_guard_wiring import apply_guard_to_client, create_guard_from_request
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
 from .public_chat import public_chat_result
-from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_product_surface, declared_util_scope
+from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_a2ui_cards, declared_product_surface, declared_util_scope
+from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .request_telemetry import emit_stage_event
+from .swallowed_failure_log import log_swallowed_failure
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
 from .web_tools import WebToolError
@@ -179,24 +183,6 @@ async def _stream_with_keepalive(stream, *, interval: float = SSE_KEEPALIVE_SECO
         # no-op.
         if pending is not None and not pending.done():
             pending.cancel()
-
-
-def _stream_json_error(exc: ChatRuntimeError) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"code": exc.code, "message": exc.user_message}},
-        status_code=exc.status_code,
-    )
-
-
-def _empty_stream_json_error() -> JSONResponse:
-    return JSONResponse(
-        {"error": {"code": "empty_upstream_answer", "message": "AI가 표시할 답변을 만들지 못했습니다. 다시 시도해 주세요."}},
-        status_code=502,
-    )
-# TTFB note: the stream route no longer returns these JSON errors after the
-# first frame — once headers are on the wire the same code/message pair travels
-# as an in-stream ``error`` frame the browser already renders. The helpers
-# stay for callers that answer JSON before any streaming response exists.
 
 
 async def _no_pc_tools() -> tuple[Any, ...]:
@@ -612,6 +598,9 @@ async def api_chat_stream(request: Request):
             # this request got. A streaming response logs from its own body.
             timing.emit()
         return response
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        timing.emit()
+        return options_unavailable()
     except Exception:
         timing.emit()
         raise
@@ -682,6 +671,9 @@ async def _api_chat_stream_intake(request: Request, timing: ChatStreamTiming):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=True, timing=timing)
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:
@@ -782,7 +774,7 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
     if history_error is not None: return history_error, None
     return None, (effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use)
 
-async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context):
+async def _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, a2ui_cards: bool = False):
     # PADIEM Custom: the owner's key goes directly to the explicitly selected
     # provider. No B14 binding/router/registry/default/fallback/secret lookup
     # happens on this path, so it stays usable while B14 is unavailable.
@@ -793,7 +785,7 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=reference_context,
+                reference_context=join_system_context(reference_context, MAIL_CARD_GUIDE if a2ui_cards else ""),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -849,6 +841,21 @@ async def _api_chat_stream_custom(request, timing, custom, uid, store, conversat
         )
     return None
 
+async def _pc_work_context_preflight(request, uid):
+    """Best-effort PC work context for a chat preflight; failure is logged."""
+    if uid is None:
+        return None
+    from .pc_work_context import build_pc_work_context_text
+
+    try:
+        result = await build_pc_work_context_text(request, owner_id=uid)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_routes", stage="pc_preflight", exc=exc)
+        return None
+    return result if isinstance(result, str) else None
+
+
 async def _api_chat_stream_preflight(request, timing, uid, messages, reference_context):
     latest_user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
     identity_question = is_padiem_identity_question(latest_user_text)
@@ -859,15 +866,7 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
         return await drive_general_grounding(request, latest_user_text)
 
     async def _pc_preflight() -> str | None:
-        if uid is None:
-            return None
-        from .pc_work_context import build_pc_work_context_text
-
-        try:
-            result = await build_pc_work_context_text(request, owner_id=uid)
-        except Exception:
-            return None
-        return result if isinstance(result, str) else None
+        return await _pc_work_context_preflight(request, uid)
 
     async def _usage_preflight():
         if not request.app.state.usage_gate_enforced:
@@ -1070,7 +1069,7 @@ async def _api_chat_stream_grounding(request, timing, messages, skill, reference
     timing.mark("grounding")
     return grounding_notice, auto_plan, reference_context, client
 
-async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding):
+async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards: bool = False):
     tier_id, route_model = tier_binding
     policy = resolve_request_model_policy(messages)
     # The dispatch guard, the PC tool offer and the connector READ offer
@@ -1133,9 +1132,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     stream = client.stream_text_auto(
         messages,
         skill=skill,
-        additional_system_context=join_system_context(
-            reference_context, pc_note, connector_note
-        ),
+        additional_system_context=join_system_context(reference_context, pc_note, connector_note, MAIL_CARD_GUIDE if a2ui_cards else ""),
         **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
     )
     timing.mark("lane")
@@ -1161,7 +1158,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
     context_response, context_values = await _api_chat_stream_context(request, timing, uid, store, project_file_store, messages, conversation_id, browser_project_id, raw)
     if context_response is not None: return context_response
     effective_project_id, project, project_context, project_files_context, project_files_used, reference_context, messages, history_use = context_values
-    custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context)
+    custom_response = await _api_chat_stream_custom(request, timing, custom, uid, store, conversation_id, effective_project_id, messages, reference_context, a2ui_cards=declared_a2ui_cards(raw))
     if custom_response is not None: return with_history_reference_header(custom_response, history_use)
     preflight_response, preflight_values = await _api_chat_stream_preflight(request, timing, uid, messages, reference_context)
     if preflight_response is not None: return preflight_response
@@ -1175,7 +1172,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         return skill_error
     async with chat_request_tier_context(request, raw.get("tier", "free")) as tier_binding:
         tier_id, route_model = tier_binding
-        tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding)
+        tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards=declared_a2ui_cards(raw))
 
         guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id)  # #9673
 
@@ -1194,8 +1191,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 async def _fail(code: str, *, started: bool, message=None):
                     # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
+                    # #9591: 이미 받은 답이 있으면 실패 문구 대신 부분 답을 남긴다.
                     frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved = await guard.fail(copy)
+                    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
                     payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
                     if saved: payload["conversation_id"] = saved
                     return payload
@@ -1287,7 +1285,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                                     try:
                                         # #9632 후속: 방금 실패로 저장된 턴의 답변 자리를
                                         # 성공 답변으로 바꾼다(질문 중복 방지).
-                                        saved_id = await guard.success(answer)
+                                        saved_id = await guard.success(answer, done_payload.get("evidence"))
                                     except HistoryForbidden:
                                         yield _public_sse(
                                             "error",
@@ -1326,7 +1324,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         from .chat_pc_drive import (
                             ChatPCDriveError,
                             chat_pc_plan_for_tool,
-                            execute_chat_pc_drive_lane,
+                            execute_chat_pc_drive_lane, lane_save_fields,
                         )
 
                         selected_tool = getattr(tool_call, "name", None)
@@ -1431,7 +1429,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # field, so the live answer states "목록만 조회합니다"
                             # without the notice being folded into the answer text.
                             tool_done["scope_notice"] = lane_scope_notice
-                        yield _public_sse("done", tool_done)
+                        yield _public_sse("done", {**tool_done, **lane_save_fields(lane_outcome)})
                         return
 
 
@@ -1441,7 +1439,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
 
                 except (asyncio.CancelledError, GeneratorExit) as exc:
                     timing.set_outcome("cancelled")
-                    await guard.interrupt(exc)  # #9673: 끊긴 턴은 질문과 실패 표시를 남긴다
+                    await guard.interrupt(exc, partial=strip_turn_status_footer("".join(answer_parts)))  # #9673/#9591: 끊긴 턴은 받은 부분 답 또는 실패 표시를 남긴다
                     raise
                 except Exception:
                     timing.set_outcome("error")
@@ -1502,7 +1500,11 @@ async def _api_chat_intake(request: Request):
     if selected_model == FREE_B14_MODEL_ID and any(isinstance(item, ImageAttachment) for item in attachments) and not model_supports(selected_model, "image") and model_supports(FREE_FALLBACK_B14_MODEL_ID, "image"):
         selected_model = FREE_FALLBACK_B14_MODEL_ID
     if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
-        if not model_supports(selected_model, "image"):
+        # Owner decision 2026-12-17: B14 moves an image turn to the grade's own
+        # image order, so a grade with an order is served whatever its text
+        # model is. A caller's own model keeps the model check alone.
+        image_grade = raw.get("tier", "free") if custom is None else None
+        if not model_supports(selected_model, "image") and not tier_image_model_ids(image_grade):
             return JSONResponse(
                 {
                     "error": {
@@ -1538,6 +1540,9 @@ async def _api_chat_intake(request: Request):
             tier_denial = await selected_grade_denial(request, uid, raw["tier"])
             if tier_denial is not None:
                 return tier_denial, None
+    key_card_response = await chat_key_card_turn(request, messages, uid, conversation_id, browser_project_id, stream=False)
+    if key_card_response is not None:
+        return key_card_response, None
     if custom is None:
         refusal, plan = await prepare_conversation_turn(request, uid, raw, _last_user_text(messages), conversation_id)
         if refusal is not None:
@@ -1621,7 +1626,7 @@ async def api_chat(request: Request) -> JSONResponse:
                 uid=uid,
                 selection=custom,
                 messages=messages,
-                reference_context=reference_context,
+                reference_context=join_system_context(reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else ""),
                 conversation_id=conversation_id,
             )
         except CustomProviderSelectionError as exc:
@@ -1649,7 +1654,7 @@ async def api_chat(request: Request) -> JSONResponse:
             except Exception:
                 saved_id = None
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
         from .claw_general_run_history import project_completed_chat_turn as _p7297; await _p7297(request, user_text=latest_user, answer=result["answer"], conversation_id=saved_id)  # #7297 공통 실행 기록 투영
@@ -1664,15 +1669,7 @@ async def api_chat(request: Request) -> JSONResponse:
         return await drive_general_grounding(request, latest_user_text)
 
     async def _pc_preflight() -> str | None:
-        if uid is None:
-            return None
-        from .pc_work_context import build_pc_work_context_text
-
-        try:
-            result = await build_pc_work_context_text(request, owner_id=uid)
-        except Exception:
-            return None
-        return result if isinstance(result, str) else None
+        return await _pc_work_context_preflight(request, uid)
 
     drive_result, pc_work_result = await asyncio.gather(_drive_preflight(), _pc_preflight(), return_exceptions=True)
 
@@ -1743,10 +1740,10 @@ async def api_chat(request: Request) -> JSONResponse:
                     saved_id = None
             else:
                 saved_id = None
-            if saved_id is not None:
-                result["conversation_id"] = saved_id
+            await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
             return with_history_reference_header(JSONResponse(public_chat_result(result)), history_use)
     await record_util_for_request(request, util_scope)
+    reference_context = join_system_context(reference_context, MAIL_CARD_GUIDE if declared_a2ui_cards(raw) else "")
     try:
         async with chat_request_tier_context(request, raw.get("tier", "free")):
             if tool_request is None:
@@ -1810,6 +1807,8 @@ async def api_chat(request: Request) -> JSONResponse:
 
     except (ChatRuntimeError, GroundingError, WebToolError) as exc:
         return JSONResponse({"error": {"code": exc.code, "message": exc.user_message}}, status_code=exc.status_code)
+    except CentralRouteUnavailable:  # #10034: blocks unread, refused as "try again"
+        return options_unavailable()
 
     if drive_sources:
         result["evidence"] = [
@@ -1828,10 +1827,10 @@ async def api_chat(request: Request) -> JSONResponse:
         if latest_user:
             try:
                 if effective_project_id is None:
-                    saved_id = await store.append_exchange(uid, conversation_id, latest_user, result["answer"], product_scope=PRODUCT_SCOPE_CHAT)
+                    saved_id = await append_exchange_with_sources(store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), product_scope=PRODUCT_SCOPE_CHAT)
                 else:
-                    saved_id = await store.append_exchange(
-                        uid, conversation_id, latest_user, result["answer"], project_id=effective_project_id,
+                    saved_id = await append_exchange_with_sources(
+                        store, uid, conversation_id, latest_user, result["answer"], sources=result.get("evidence"), project_id=effective_project_id,
                         product_scope=PRODUCT_SCOPE_CHAT,
                     )
             except HistoryForbidden:
@@ -1839,7 +1838,7 @@ async def api_chat(request: Request) -> JSONResponse:
             except Exception:
                 saved_id = None
             if saved_id is not None:
-                result["conversation_id"] = saved_id
+                await keep_saved_turn(result, store, saved_id, attachments)  # #10018 첨부를 이 대화에 잇는다
                 if effective_project_id is not None:
                     result["project_id"] = effective_project_id
                     result["project"] = {"id": project.id, "name": project.name} if project is not None else None

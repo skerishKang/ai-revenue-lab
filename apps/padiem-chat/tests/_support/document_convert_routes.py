@@ -78,7 +78,7 @@ class _Statement:
 class FakeD1:
     """D1-shaped facade over SQLite running the shipped 066 migration."""
 
-    def __init__(self):
+    def __init__(self, *, trash=True):
         self.conn = sqlite3.connect(":memory:", isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
@@ -89,6 +89,8 @@ class FakeD1:
         )
         self.conn.executescript(MIGRATION.read_text(encoding="utf8"))
         self.conn.executescript(SCAN_PAGES_MIGRATION.read_text(encoding="utf8"))
+        if trash:
+            self.conn.executescript(MIGRATION.with_name("178_document_convert_trash.sql").read_text(encoding="utf8"))
 
     def prepare(self, sql):
         return _Statement(self, sql)
@@ -164,9 +166,20 @@ def zip_bytes(entries: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+class _DefaultFreeMemberStore:
+    """Approved free member row; no test relies on a store outage as a grade."""
+
+    async def is_google_admin(self, user_id):
+        return False
+
+    async def runtime_access(self, user_id):
+        return {"status": "approved", "tier": "FREE"}
+
+
 async def build_client(*, d1=None, r2=None, user_id=OWNER):
     cfg = settings()
     app = create_app(cfg, history_store=StubHistory(), d1_binding=d1 if d1 is not None else FakeD1())
+    app.state.b66_member_admin_store = _DefaultFreeMemberStore()
     app.state.workspace_document_store = SimpleNamespace(
         r2_bucket=r2 if r2 is not None else MemoryR2()
     )

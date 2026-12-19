@@ -134,7 +134,14 @@ test("a refused connection never re-dispatches an answer", async () => {
     async fetch() { fallbackCalls += 1; return new Response("python-answer", { status: 200 }); },
   };
   const refused = async () => { const e = new Error("connect ECONNREFUSED"); e.code = "ECONNREFUSED"; throw e; };
-  const handle = createFront({ fetchImpl: refused });
+  // #9705: the ordinary write below is retried inside the 35s refused
+  // budget; drive it with a fake clock so the wait never really happens.
+  let clockNow = 0;
+  const handle = createFront({
+    fetchImpl: refused,
+    now: () => clockNow,
+    sleep: async (ms) => { clockNow += ms; },
+  });
 
   const response = await handle(post("/api/chat/stream"), {
     FRONT_ORIGIN: "https://host.example", FALLBACK_MODE: "service", COM2_CANONICAL: "off",

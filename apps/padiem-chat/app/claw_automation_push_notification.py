@@ -36,10 +36,15 @@ Invariants
 
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 from typing import Any
 
 from .claw_push_subscriptions import deliver_inbox_push
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # 대표 결정(2026-11-07): 알림 클릭은 그 자동화의 대화를 연다. The reference is
 # the server-derived conversation id only — no title, no document, no ERP
@@ -118,7 +123,10 @@ async def notify_terminal_run(
             body=body,
             url=url,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_push_notification",
+            stage="notify_terminal_run", exc=exc)
         # A push must never fail the automation lane.
         return AutomationPushOutcome(state="failed")
     return AutomationPushOutcome(

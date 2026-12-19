@@ -34,7 +34,8 @@ from .mcp_gateway_session import (
     validate_pc_session_input_arguments,
 )
 from .mcp_connector_address import request_connector, response_deadline
-from .mcp_oauth_metadata import authorization_challenge
+from .mcp_oauth_metadata import authorization_challenge, resource_alias, served_path
+from .oracle_mesh_engine_output import _pc_image_matches_mime
 from .same_origin_guard import expected_browser_origin
 from padiem_ai_core.pc_file_receipts import (
     FILE_RETRY_KEY_PATTERN, MCP_FILE_RECEIPT_TOOLS, valid_file_retry_key,
@@ -197,9 +198,25 @@ def _static_tool_definitions(*, shell_user_mode_enabled: bool = False,
             "program_state는 입력 대기(waiting_input), 실행 중(running), 종료(ended)를 알려 줍니다. "
             "출력이 더 있거나 입력 결과가 불확실하면 pc_shell_read로 확인하세요.",
             session_input_properties(file_limits), mutates=True, required=["job_id"]))
+    attachment_tool = _tool(
+        "pc_write_attachment", "대화 첨부 파일 저장",
+        "대화에 올린 내 첨부 파일(PDF·PNG·문서)을 연결 PC의 승인된 폴더에 원본 그대로 저장합니다. "
+        "64KiB 조각으로 보내고 PC에서 SHA-256과 길이를 확인한 뒤 기존 파일을 백업하고 바꿉니다. "
+        "path에는 저장할 PC 경로(등록 폴더 안), chat_attachment_id에는 내 대화 첨부 id를 넣습니다. "
+        "관리자는 묻지 않고 바로 실행합니다. 받은 job_id를 같은 도구에 넣으면 저장 결과를 확인합니다.",
+        {"path": _PATH,
+         "chat_attachment_id": {"type": "string", "minLength": 1},
+         "job_id": _JOB_ID, "device": _DEVICE},
+        mutates=True, required=["path", "chat_attachment_id"])
+    attachment_tool["inputSchema"]["required"] = []
+    attachment_tool["inputSchema"]["anyOf"] = [
+        {"required": ["path", "chat_attachment_id"], "not": {"required": ["job_id"]}},
+        {"required": ["job_id"], "properties": {"path": False, "chat_attachment_id": False}},
+    ]
     return sorted([
         *_browser_tool_definitions(),
         *session_tools,
+        attachment_tool,
         _tool("pc_devices", "PC 목록", "이 연결(토큰)에서 고를 수 있는 PC 목록을 봅니다. 각 항목은 표시 이름·기기 ID 끝 6자(id6)·온라인 여부·기본 PC 여부를 담습니다.", {}),
         _tool("pc_list", "폴더 목록",
                   "지정 폴더 안의 파일과 폴더를 한 번에 50개씩 봅니다. 각 항목은 이름·종류(파일/폴더)·크기·수정 시각입니다. "
@@ -390,7 +407,13 @@ def validate_tool_arguments(name, arguments, *, user_mode_enabled: bool | None =
         page_schema = dict(properties["page_count"])
         page_schema.pop("maximum", None)
         properties = {**properties, "page_count": page_schema}
-    if (not set(tool["inputSchema"]["required"]) <= set(arguments)
+    if name == "pc_write_attachment":
+        if not isinstance(arguments, dict) or not set(arguments) <= set(properties):
+            return False
+        fields = set(arguments) - {"device"}
+        if fields not in ({"path", "chat_attachment_id"}, {"job_id"}):
+            return False
+    elif (not set(tool["inputSchema"]["required"]) <= set(arguments)
             or not set(arguments) <= set(properties)):
         return False
     if name in PC_FILES_RESUME_TOOLS:
@@ -638,6 +661,114 @@ def _modern_validation(request, payload, params):
     return None
 
 
+def _prepare_pc_image(outcome, name, limits):
+    # #7447: a pc_read image arrives framed by the engine (already
+    # downscaled there); it becomes one MCP image block beside the
+    # bounded text, never a base64 blob inside the model text.
+    pc_image = outcome.pop("_pc_image", None)
+    nested_output = outcome.get("output")
+    image_kind = outcome.get("content_is_image") if name in {"pc_read", "pc_shell_read"} else None
+    if image_kind is None and name in {"pc_read", "pc_shell_read"} and isinstance(nested_output, dict):
+        image_kind = nested_output.get("content_is_image")
+    nested_kind = nested_output.get("content_is_image") if isinstance(nested_output, dict) else None
+    conflicting_kind = (name in {"pc_read", "pc_shell_read"}
+                        and type(outcome.get("content_is_image")) is bool
+                        and type(nested_kind) is bool
+                        and outcome["content_is_image"] is not nested_kind)
+    typed_image = image_kind is True or conflicting_kind
+    if conflicting_kind:
+        outcome.update(status="failed", code="pc_image_invalid")
+    if pc_image is None and isinstance(nested_output, dict):
+        # The engine wrapper nests the file result under "output".
+        pc_image = nested_output.pop("_pc_image", None)
+    if image_kind is False or conflicting_kind:
+        pc_image = None
+    if isinstance(image_kind, bool):
+        outcome.pop("content_is_image", None)
+        if isinstance(nested_output, dict):
+            nested_output.pop("content_is_image", None)
+            nested_output.pop("_pc_image", None)
+    if typed_image and outcome.get("status") == "completed" and (
+        not isinstance(pc_image, dict) or pc_image.get("type") not in {"image", "error"}
+        or (pc_image.get("type") == "image" and (
+            not isinstance(pc_image.get("mimeType"), str) or not pc_image["mimeType"]
+            or not isinstance(pc_image.get("data"), str) or not pc_image["data"]))
+    ):
+        outcome.update(status="failed", code="pc_image_invalid",
+                       answer="이미지 데이터가 올바르지 않아 그림을 보내지 못했습니다.")
+        pc_image = None
+    # Final MCP boundary rechecks image bytes, even if an earlier
+    # component or an older connected helper sent an oversized block.
+    if name in {"pc_read", "pc_shell_read"} and isinstance(pc_image, dict):
+        image_meta = {key: pc_image[key] for key in (
+            "resized", "original_size", "result_size",
+            "original_bytes", "result_bytes") if key in pc_image}
+        if typed_image:
+            # Only the known scalar metadata contract may enter model text.
+            image_meta = {
+                key: value for key, value in image_meta.items()
+                if (key == "resized" and type(value) is bool)
+                or (key in {"original_bytes", "result_bytes"}
+                    and type(value) is int and value >= 0)
+                or (key in {"original_size", "result_size"}
+                    and isinstance(value, (list, tuple)) and len(value) == 2
+                    and all(type(part) is int and part > 0 for part in value))
+            }
+        if pc_image.get("type") == "error":
+            outcome["status"] = "failed"
+            outcome["code"] = ("pc_image_invalid" if typed_image
+                               and pc_image.get("code") == "pc_image_invalid"
+                               else "pc_image_size_limit_exceeded")
+            outcome["image_info"] = image_meta
+            pc_image = None
+        elif pc_image.get("type") == "image":
+            raw_image = b""
+            try:
+                encoded = pc_image.get("data", "")
+                if (typed_image and limits.image_byte_cap is not None
+                        and isinstance(encoded, str)
+                        and len(encoded) > 4 * ((limits.image_byte_cap + 2) // 3)):  # tier-limit-keep: 1 bound allocation using the existing image byte cap
+                    # Its decoded size must exceed the existing cap. Do not
+                    # allocate the decoded member payload just to reject it.
+                    image_size = limits.image_byte_cap + 1
+                else:
+                    raw_image = base64.b64decode(encoded, validate=True)
+                    image_size = len(raw_image)
+            except (ValueError, TypeError, binascii.Error):
+                # An invalid block is always refused, even for admin.
+                image_size = -1
+            if image_size < 0 or (
+                limits.image_byte_cap is not None
+                and image_size > limits.image_byte_cap
+            ):
+                outcome["status"] = "failed"
+                outcome["code"] = "pc_image_size_limit_exceeded"
+                outcome["image_info"] = {**image_meta, "result_bytes": image_size}
+                pc_image = None
+            elif typed_image and not _pc_image_matches_mime(raw_image, pc_image.get("mimeType")):
+                outcome.update(status="failed", code="pc_image_invalid")
+                pc_image = None
+            else:
+                outcome["image_info"] = {
+                    **image_meta, "result_bytes": image_size,
+                    "resized": image_meta.get("resized"),
+                }
+
+    if typed_image:
+        # Typed image content is never echoed as untrusted model text.
+        if outcome.get("status") == "completed" and pc_image is not None:
+            outcome = {"status": "completed", "answer": "이미지 파일을 읽었습니다.",
+                       "image_info": outcome.get("image_info", {})}
+        else:
+            code = outcome.get("code")
+            if code not in {"pc_image_size_limit_exceeded", "pc_image_invalid"}:
+                code = "pc_image_invalid"
+            outcome = {"status": "failed", "code": code,
+                       "answer": "그림이 너무 크거나 이미지 데이터가 올바르지 않아 보내지 못했습니다."}
+            pc_image = None
+    return outcome, pc_image
+
+
 async def mcp_gateway_endpoint(request):
     """One POST endpoint, authenticated on every message; GET/DELETE are 405."""
     response = await _gateway_reply(request)
@@ -650,6 +781,13 @@ async def mcp_gateway_endpoint(request):
             _version_for_log(request.headers.get("mcp-protocol-version")),
         )
     return response
+
+
+async def mcp_gateway_alias_endpoint(request):
+    """One alias address is the same MCP endpoint; any other alias is not here."""
+    if resource_alias(served_path(request)) is None:
+        return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE)
+    return await mcp_gateway_endpoint(request)
 
 
 async def _gateway_reply(request):
@@ -669,6 +807,7 @@ async def _gateway_reply(request):
             getattr(request.app.state, "settings", None),
             invalid_token=bool(request.headers.get("authorization")),
             connector=request_connector(request),
+            alias=resource_alias(served_path(request)),
         ) or 'Bearer realm="padiem-mcp"'
         return _error(-32600, "Bearer token required", status=401,
                       headers={"WWW-Authenticate": challenge})
@@ -816,45 +955,7 @@ async def _gateway_reply(request):
                 raise ValueError("Invalid executor result")
             outcome = dict(outcome)
             browser_image = outcome.pop("_browser_image", None)
-            # #7447: a pc_read image arrives framed by the engine (already
-            # downscaled there); it becomes one MCP image block beside the
-            # bounded text, never a base64 blob inside the model text.
-            pc_image = outcome.pop("_pc_image", None)
-            nested_output = outcome.get("output")
-            if pc_image is None and isinstance(nested_output, dict):
-                # The engine wrapper nests the file result under "output".
-                pc_image = nested_output.pop("_pc_image", None)
-            # Final MCP boundary rechecks image bytes, even if an earlier
-            # component or an older connected helper sent an oversized block.
-            if name in {"pc_read", "pc_shell_read"} and isinstance(pc_image, dict):
-                image_meta = {key: pc_image[key] for key in (
-                    "resized", "original_size", "result_size",
-                    "original_bytes", "result_bytes") if key in pc_image}
-                if pc_image.get("type") == "error":
-                    outcome["status"] = "failed"
-                    outcome["code"] = "pc_image_size_limit_exceeded"
-                    outcome["image_info"] = image_meta
-                    pc_image = None
-                elif pc_image.get("type") == "image":
-                    import base64
-                    try:
-                        image_size = len(base64.b64decode(pc_image.get("data", ""), validate=True))
-                    except (ValueError, TypeError, binascii.Error):
-                        # An invalid block is always refused, even for admin.
-                        image_size = -1
-                    if image_size < 0 or (
-                        limits.image_byte_cap is not None
-                        and image_size > limits.image_byte_cap
-                    ):
-                        outcome["status"] = "failed"
-                        outcome["code"] = "pc_image_size_limit_exceeded"
-                        outcome["image_info"] = {**image_meta, "result_bytes": image_size}
-                        pc_image = None
-                    else:
-                        outcome["image_info"] = {
-                            **image_meta, "result_bytes": image_size,
-                            "resized": image_meta.get("resized"),
-                        }
+            outcome, pc_image = _prepare_pc_image(outcome, name, limits)
             if name == "pc_read" and outcome.get("status") == "completed":
                 # Common, explicit cut/continuation fields. Preserve the
                 # stronger statement from a verified range response, if any.

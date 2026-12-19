@@ -21,6 +21,8 @@ import sqlite3
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 QUEUE = pathlib.Path(__file__).resolve().parents[1]
 _REPO = QUEUE.parents[1]
 for _root in (
@@ -87,10 +89,95 @@ class _Request:
         return b"{}"
 
 
+SUBJECT = "sub_" + "c" * 32
+B62_SESSION = "session.canonical.owner.1"
+B54_SESSION = "session.b54.canonical.owner.1"
+
+
 class _Identity:
+    """Canonical identity authority with the owner's active session per product."""
+
     async def resolve_connector_owner_scope(self, *, session_id):
-        del session_id
+        assert session_id in {B62_SESSION, B54_SESSION}
         return {"account_ref": ACCOUNT, "workspace_ref": WORKSPACE}
+
+    async def resolve_current_auth_session(self, *, product_id, product_user_id):
+        assert product_user_id == OWNER
+        return _owner_snapshot(
+            product_id=product_id,
+            session_id=B62_SESSION if product_id == "b62" else B54_SESSION,
+        )
+
+    async def resolve_auth_session(self, *, session_id):
+        if session_id == B62_SESSION:
+            return _owner_snapshot(product_id="b62", session_id=session_id)
+        assert session_id == B54_SESSION
+        return _owner_snapshot(product_id="b54-padiem-claw", session_id=session_id)
+
+
+def _owner_snapshot(*, product_id, session_id):
+    from datetime import datetime, timedelta, timezone
+
+    from padiem_control_plane.auth_sessions import AuthSessionSnapshot
+    from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
+
+    now = datetime.now(timezone.utc)
+    return AuthSessionSnapshot(
+        session_id=session_id, product_id=product_id,
+        subject=CanonicalSubjectRef(subject_type=SubjectType.USER, subject_id=SUBJECT),
+        issued_at=now - timedelta(minutes=1), expires_at=now + timedelta(hours=1),
+        tenant_id=TENANT_WS,
+    )
+
+
+class _IdentityShadowStore:
+    """In-memory projection of the owner's active canonical session pointer."""
+
+    def __init__(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        self.record = _projection(
+            product_user_id=OWNER, canonical_subject_id=SUBJECT,
+            auth_session_id=B62_SESSION, session_revision=1, session_state="active",
+            session_expires_at=now + timedelta(hours=1), observed_at=now,
+        )
+
+    async def save_projection(self, bridged):
+        from datetime import datetime, timezone
+
+        session = bridged.auth_session
+        self.record = _projection(
+            product_user_id=bridged.product_user_id,
+            canonical_subject_id=bridged.canonical_subject.subject_id,
+            auth_session_id=session.session_id, session_revision=session.revision,
+            session_state=session.state.value, session_expires_at=session.expires_at,
+            observed_at=datetime.now(timezone.utc),
+        )
+
+    async def load_projection(self, product_user_id):
+        if self.record.product_user_id == product_user_id:
+            return self.record
+        return None
+
+
+def _projection(**fields):
+    """The production projection shape, for whatever id the fixture owner uses."""
+    try:
+        from app.control_plane_identity_shadow import IdentityShadowRecord
+
+        return IdentityShadowRecord(**fields)
+    except Exception:
+        return SimpleNamespace(**fields)
+
+
+class _Pairing:
+    """The owner's active PC link, read the way the strict check reads it."""
+
+    async def list_helper_update_preferences(self, *, user_id):
+        if user_id != OWNER:
+            return []
+        return [{"link_id": "fixture-link", "mesh_node_id": DEVICE}]
 
 
 class _History:
@@ -137,7 +224,26 @@ def _helper_reply(stdout: bytes) -> bytes:
 
 
 def _session():
-    return SimpleNamespace(session_id="session.canonical.owner.1", tenant_id="tenant-1")
+    return SimpleNamespace(session_id=B62_SESSION, tenant_id=TENANT_WS)
+
+
+@pytest.fixture(autouse=True)
+def _canonical_b54_session(monkeypatch):
+    """This fixture's owner id is not a product user id (#9976).
+
+    The B54 bridge refuses an id outside the `usr_` namespace before it reads a
+    session. The owner here is a product user resolved by the mesh map, so the
+    bridge is answered with the same canonical session the authority serves.
+    """
+    import padiem_control_plane.b54_identity_bridge as bridge
+
+    async def session(authority, product_user_id):
+        snapshot = await authority.resolve_current_auth_session(
+            product_id="b54-padiem-claw", product_user_id=product_user_id,
+        )
+        return SimpleNamespace(product_user_id=product_user_id, auth_session=snapshot)
+
+    monkeypatch.setattr(bridge, "resolve_current_b54_canonical_session", session)
 
 
 def _mcp_state(history):
@@ -145,6 +251,10 @@ def _mcp_state(history):
         oracle_mesh_return_source=routes.build_oracle_mesh_return_source(
             OWNERSHIP, SECRET, routes.EXECUTION_MODE_MESH),
         control_plane_identity_authority=_Identity(),
+        # #9976: the strict owner cross-check re-reads both canonical sessions
+        # and the owner's active link.
+        identity_shadow_store=_IdentityShadowStore(),
+        pc_device_pairing_store=_Pairing(),
         history_store=history,
     )
 

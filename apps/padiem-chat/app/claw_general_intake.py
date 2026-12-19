@@ -20,6 +20,7 @@ from .binary_attachment_frame import decode_binary_attachment_frame
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .byok_client import CustomProviderError, complete_request_custom
 from .byok_credentials import CustomProviderSelectionError
+from .chat_key_intake import key_registration_card, mask_chat_key_candidates, mask_user_messages
 from .claw_attachment_context import (
     CLAW_IMAGE_ATTACHMENT_UNSUPPORTED,
     AttachmentValidationError,
@@ -177,6 +178,21 @@ async def _claw_general_intake(request: Request) -> tuple[JSONResponse | Respons
     if text_error is not None:
         return text_error, None
 
+    # #9864 PR1: a pasted provider key is masked before staging or dispatch,
+    # and a key in the newest turn ends here with the confirmation card.
+    # Nothing is staged, dispatched or saved as a credential at this point.
+    latest_candidates = mask_user_messages(data.get("messages") or ())
+    masked_user_text = mask_chat_key_candidates(user_text)
+    user_text = masked_user_text.masked_text
+    candidates = latest_candidates or masked_user_text.candidates
+    if candidates:
+        card_text, _card_payload = key_registration_card(candidates)
+        resolved_id, resolve_error = await _resolve_intake_session_reference(request, data)
+        card_conversation_id = resolved_id if resolve_error is None else None
+        return _claw_general_sse(
+            card_text, None, conversation_id=card_conversation_id,
+        ), None
+
     # #2505: an attached file is read with the SAME Chat attachment contract, and
     # a document becomes the same untrusted reference context Chat builds. It
     # travels on the existing `additional_system_context` seam below, so the
@@ -188,7 +204,7 @@ async def _claw_general_intake(request: Request) -> tuple[JSONResponse | Respons
             data.get("attachments"), file_resolver=file_resolver(request)
         )
     except AttachmentValidationError as exc:
-        return _error(422, "invalid_attachment", str(exc)), None
+        return _error(422, getattr(exc, "code", "invalid_attachment"), str(exc)), None
     if image_attachments:
         return _error(
             422, "claw_image_attachment_unsupported",

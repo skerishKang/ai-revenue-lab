@@ -19,9 +19,10 @@ from _r5_function_source import definition_source
 
 # #8060: shipped reads live in _support; assertions stay here.
 from _support.frame_council_memory_source import (
-    app_factory_source, app_js, chat_app_context_js, claw_form_module_js,
+    app_factory_source, app_js, chat_app_context_js,
     claw_run_module_js, council_app_js, glass_gutter_css, glass_portrait_css,
-    index_html, memory_module_js, run_history_module_js, strict_deps_js,
+    index_html, memory_module_js, memory_render_module_js,
+    run_history_module_js, strict_deps_js,
     util_app_js, util_menu_css, util_menu_js,
 )
 
@@ -35,6 +36,7 @@ STATIC = Path(__file__).resolve().parents[1] / "static"
 APP = app_js()
 CONTEXT = chat_app_context_js()
 MEMORY = memory_module_js()
+RENDER = memory_render_module_js()
 RUN_HISTORY = run_history_module_js()
 INDEX = index_html()
 STRICT = strict_deps_js()
@@ -45,13 +47,18 @@ MEMORY_NAMES = (
     "proposalBody",
     "approveProposal",
     "rejectProposal",
-    "renderApprovedMemoryCard",
-    "renderApprovedMemoryDetail",
     "fetchApprovedMemoryList",
     "loadApprovedMemoryList",
     "loadMoreApprovedMemories",
     "loadApprovedMemoryDetail",
     "syncApprovedMemoryVisibility",
+)
+
+# #9911: card/detail rendering lives in chat-memory-render-module.js, composed
+# by the memory module so its public API is unchanged.
+RENDER_NAMES = (
+    "renderApprovedMemoryCard",
+    "renderApprovedMemoryDetail",
 )
 
 RUN_HISTORY_NAMES = (
@@ -115,7 +122,6 @@ REGISTRY_CALLS = (
     'app.provide("memory",',
     'app.provide("runHistory",',
     "app.syncApprovedMemoryVisibility();",
-    "app.renderMemoryProposalReview(",
 )
 
 # #7216 R5 A5a: 이 두 호출은 실행 본문과 함께 chat-claw-run-module.js로 옮겨졌고
@@ -148,10 +154,11 @@ SHARED_READS = (
 
 
 def test_index_loads_a2_modules_before_app() -> None:
-    for name in ("./chat-memory-module.js", "./chat-run-history-module.js"):
+    for name in ("./chat-memory-module.js", "./chat-memory-render-module.js", "./chat-run-history-module.js"):
         assert INDEX.count(name) == 1, name
         assert INDEX.index("./chat-app-context.js") < INDEX.index(name)
         assert INDEX.index(name) < INDEX.index("./app.js")
+    assert INDEX.index("./chat-memory-render-module.js") < INDEX.index("./chat-memory-module.js")
 
 
 def test_moved_bodies_and_declarations_live_only_in_the_modules() -> None:
@@ -179,20 +186,25 @@ def test_listeners_and_window_contract_register_from_module_wire_not_app() -> No
 def test_registry_replaces_one_line_forwarders_and_modules_fit_budget() -> None:
     for name in MEMORY_NAMES + RUN_HISTORY_NAMES:
         assert f"function {name}(" not in APP, name
-    # R5 A5b: the preview-success call site moved into chat-claw-form-module.js
-    # (deps.app.renderMemoryProposalReview) and stays exactly one call.
-    form_module = claw_form_module_js()
+    # #9663 stage 4: the form module's preview-success call site is gone with
+    # the manual form; renderMemoryProposalReview keeps its module contract.
     for call in REGISTRY_CALLS:
-        assert call in APP + form_module or call.replace("app.", "deps.", 1) in definition_source("openSavedConversation"), call
+        assert call in APP or call.replace("app.", "deps.", 1) in definition_source("openSavedConversation"), call
     run_module = claw_run_module_js()
     for call in RUN_MODULE_REGISTRY_CALLS:
         assert call in run_module, call
     assert "window.PadiemChatMemoryModule = {" in MEMORY
+    assert "window.PadiemChatMemoryRenderModule = {" in RENDER
     assert "window.PadiemChatRunHistoryModule = {" in RUN_HISTORY
     assert len(MEMORY.splitlines()) <= 500
+    assert len(RENDER.splitlines()) <= 500
     assert len(RUN_HISTORY.splitlines()) <= 500
     for name in MEMORY_NAMES:
         assert f"function {name}(" in MEMORY, name
+        assert f"function {name}(" not in RENDER, name
+    for name in RENDER_NAMES:
+        assert f"function {name}(" in RENDER, name
+        assert f"function {name}(" not in MEMORY, name
     for name in RUN_HISTORY_NAMES:
         assert f"function {name}(" in RUN_HISTORY, name
     for name in RUN_HISTORY_PANEL_NAMES:
@@ -363,6 +375,7 @@ sandbox.r5StrictDeps = r5StrictDeps;
 sandbox.__SHARED__ = __SHARED_JSON__;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(__CONTEXT__, "utf8"), sandbox, { filename: "chat-app-context.js" });
+vm.runInContext(fs.readFileSync(__MEMORY_RENDER__, "utf8"), sandbox, { filename: "chat-memory-render-module.js" });
 vm.runInContext(fs.readFileSync(__MEMORY__, "utf8"), sandbox, { filename: "chat-memory-module.js" });
 vm.runInContext(fs.readFileSync(__RUN_HISTORY__, "utf8"), sandbox, { filename: "chat-run-history-module.js" });
 vm.runInContext(`
@@ -659,6 +672,7 @@ def test_vm_executes_all_16_a2_functions_and_wire_contracts() -> None:
         .replace("__STRICT__", STRICT)
         .replace("__SHARED_JSON__", json.dumps(list(SHARED_READS)))
         .replace("__CONTEXT__", json.dumps(str(STATIC / "chat-app-context.js")))
+        .replace("__MEMORY_RENDER__", json.dumps(str(STATIC / "chat-memory-render-module.js")))
         .replace("__MEMORY__", json.dumps(str(STATIC / "chat-memory-module.js")))
         .replace("__RUN_HISTORY__", json.dumps(str(STATIC / "chat-run-history-module.js")))
     )

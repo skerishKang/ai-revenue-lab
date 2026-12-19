@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class PilotError(Exception):
     """Base pilot error with a stable error code."""
@@ -10,6 +12,9 @@ class PilotError(Exception):
         self.code = code
         self.message = message
         self.status_code = status_code
+        # #9865: headers of the failed upstream response, for the retry
+        # policy's Retry-After read. Server-side only; never serialized.
+        self.retry_after_headers: Any = None
         super().__init__(message)
 
     def to_dict(self) -> dict[str, str]:
@@ -101,12 +106,14 @@ class UpstreamAuthFailed(PilotError):
 
 
 class UpstreamRateLimited(PilotError):
-    def __init__(self) -> None:
+    def __init__(self, headers: Any = None) -> None:
         super().__init__(
             code="upstream_rate_limited",
             message="Provider rate limit에 도달했습니다. 잠시 후 다시 시도하십시오.",
             status_code=429,
         )
+        # #9865: failed-response headers for the retry policy; server-side only.
+        self.retry_after_headers = headers
 
 
 class KiloFreeRateLimited(PilotError):
@@ -200,11 +207,14 @@ class UpstreamClientError(PilotError):
     route/model (404: this candidate cannot serve) from a request-content
     rejection (409/413/422: repeating it elsewhere would hide the defect).
     #7389: 404 advances to the next candidate; the other 4xx stay terminal.
+    #10054: 402 and an upstream ``insufficient_quota`` binding carry their own
+    reason (``upstream_http_402`` / ``upstream_insufficient_quota``) so the
+    policy advances while the public code and status stay unchanged.
     """
 
-    def __init__(self, upstream_status: int = 400) -> None:
+    def __init__(self, upstream_status: int = 400, *, reason: str | None = None) -> None:
         self.upstream_status = upstream_status
-        self.reason = f"upstream_http_{upstream_status}"
+        self.reason = reason or f"upstream_http_{upstream_status}"
         super().__init__(
             code="upstream_client_error",
             message=f"Provider가 요청을 거부했습니다 (upstream HTTP {upstream_status}).",
@@ -344,6 +354,25 @@ class NoSafeRoute(PilotError):
         self.upstream_called = upstream_called
         # Value-free diagnostic token; never contains secret material.
         self.credential_reason = credential_reason
+
+
+class ImageModelUnassigned(PilotError):
+    """An image request whose grade has no image model order to move it to.
+
+    Owner decision 2026-12-17: a request that carries an image follows its
+    grade's own image order. When that order is empty and the request would
+    need it, the refusal names the missing assignment instead of the generic
+    no-route answer. Raised while the body is validated, so no credential is
+    read and no Provider request is built.
+    """
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(
+            code="image_model_unassigned",
+            message=message or "이 등급에는 사진을 읽을 AI 모델이 지정되지 않았습니다.",
+            status_code=503,
+        )
+        self.upstream_called = False
 
 
 class RoutingError(PilotError):

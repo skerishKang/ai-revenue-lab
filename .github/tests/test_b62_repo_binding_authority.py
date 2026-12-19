@@ -58,6 +58,10 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
     #     signed /internal/rpc/voice_stt calls the COM2 host makes. It is
     #     already stored and served live (2026-11-09); the 2026-10-26 served
     #     fixture predates it, so it shows here as a pending addition.
+    #   - #9758/#10112 declares the owner-approved phone (Android) enrollment
+    #     switch ON in [vars] so every reviewed deploy keeps the served state
+    #     (live since 2026-12-19 on the edge Worker). The 2026-10-26 fixture
+    #     predates it, so it shows here as a pending addition.
     # Each one is named here as a pending addition - never unexplained drift, and
     # never a silent removal of something serving traffic. Each returns to an empty
     # diff as its own deploy lands.
@@ -79,6 +83,7 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
                   {'name': 'PADIEM_CHAT_SHARED_AUTH_COMPARE_STATE_KEY', 'type': 'secrets_store_secret'},
                   {'name': 'PADIEM_CHAT_SHARED_LOGIN_ENABLED', 'type': 'plain_text'},
                   {'name': 'PADIEM_CHAT_VOICE_RPC_SECRET', 'type': 'secret_text'},
+                  {'name': 'PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED', 'type': 'plain_text'},
                   {'name': 'PC_AGENT_INSTALL_URL', 'type': 'plain_text'},
                   {'name': 'PC_QUEUE_BACKEND', 'type': 'plain_text'},
                   {'name': 'PC_QUEUE_ORIGIN', 'type': 'plain_text'},
@@ -117,7 +122,10 @@ def test_rollback_job_and_automatic_rollback_are_unchanged():
     # assertions themselves are unchanged: any further edit still goes red.
     # (2026-10-29): the job gained one env line, TARGET_SHA from the target_sha
     # guard's normalized output; the Auto-rollback step below is byte-identical.
-    assert hashlib.sha256(after.split('\n  rollback-production-code:',1)[1].encode()).hexdigest() == '26aa913b37cecc5301fef890a1c705e9ea5582f825a89dd1c8cfafc7744c5763'
+    # (pin dispatch): the reconfirm step now proves main ancestry through the
+    # currency guard instead of an origin/main equality test, so the pinned
+    # bytes moved again; the Auto-rollback step below is still byte-identical.
+    assert hashlib.sha256(after.split('\n  rollback-production-code:',1)[1].encode()).hexdigest() == '6c8a834940fe8eb187811c1e1d706991551907d0e2c8d932c022a1e90328c1f4'
     assert hashlib.sha256(re.search(r'      - name: Auto-rollback.*?(?=\n      - name:)',after,re.S).group().encode()).hexdigest() == '4f9afbff0a519c9e5be995bc72bb5020ea68153f7f32221ebdf0ff52984cd532'
 
 

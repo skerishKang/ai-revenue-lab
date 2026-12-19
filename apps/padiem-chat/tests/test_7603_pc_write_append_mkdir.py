@@ -37,7 +37,6 @@ from app.oracle_mesh_read_return_routes import (  # noqa: E402
     PC_BACKUP_FOLDER,
     PC_WRITE_ACCOUNT_PREFIX,
     _PC_WRITE_OPS,
-    _pc_backup_dir,
     _pc_write_command,
 )
 
@@ -247,6 +246,15 @@ def test_a_batch_of_a_mkdir_is_held_before_it_runs():
 SANDBOX = Path("E:" + BS + "pc-append-sandbox-7603")
 ROOT = SANDBOX / "work"
 TODAY = "2026-11-09"
+# 주입한 backup_dir는 샌드박스 안에 둔다. 실제 드라이브 루트의 백업 폴더는
+# 읽거나 쓰지 않고, 시험이 그 폴더를 새로 만들거나 바꾸지 않았는지만 본다.
+SANDBOX_BACKUP_DIR = str(SANDBOX / PC_BACKUP_FOLDER / TODAY)
+REAL_BACKUP_ROOT = Path(ROOT.drive + BS + PC_BACKUP_FOLDER)
+REAL_BACKUP_PATHS = (
+    REAL_BACKUP_ROOT,
+    REAL_BACKUP_ROOT / TODAY,
+    REAL_BACKUP_ROOT / ".last-prune",
+)
 POWERSHELL = ["powershell", "-NoProfile", "-NonInteractive", "-nologo", "-command", "-"]
 
 
@@ -268,23 +276,41 @@ def _real(op, *, relative, content=None, append=False):
     root = str(ROOT)
     return _pc_write_command(
         op=op, root=root, target=root + BS + relative.replace("/", BS),
-        relative=relative, backup_dir=_pc_backup_dir(root + BS, TODAY),
+        relative=relative, backup_dir=SANDBOX_BACKUP_DIR,
         content_b64=(base64.b64encode(content).decode("ascii")
                      if content is not None else None),
         append=append,
     )
 
 
+def _real_backup_state() -> tuple:
+    state = []
+    for path in REAL_BACKUP_PATHS:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            state.append((str(path), None, None))
+        else:
+            state.append((str(path), info.st_mtime_ns, info.st_size))
+    return tuple(state)
+
+
 @pytest.fixture()
 def sandbox():
     import shutil
 
+    before = _real_backup_state()
     shutil.rmtree(SANDBOX, ignore_errors=True)
     (ROOT / "docs").mkdir(parents=True, exist_ok=True)
     try:
         yield ROOT
     finally:
         shutil.rmtree(SANDBOX, ignore_errors=True)
+        after = _real_backup_state()
+        assert after == before, (
+            "the real drive backup folder changed during the sandboxed test: "
+            f"before={before!r} after={after!r}"
+        )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="real Windows PowerShell only")

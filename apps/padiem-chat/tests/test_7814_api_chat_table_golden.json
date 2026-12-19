@@ -877,7 +877,16 @@
         "user_text": "요약해줘 fake",
         "answer": "fake model answer",
         "kwargs": {
-          "product_scope": "b62-chat"
+          "product_scope": "b62-chat",
+          "assistant_sources": [
+            {
+              "id": "drive-1",
+              "title": "fake source",
+              "url": "https://example.test/fake",
+              "retrieved_at": "2026-01-01T00:00:00Z",
+              "source_type": "google_drive"
+            }
+          ]
         }
       },
       {

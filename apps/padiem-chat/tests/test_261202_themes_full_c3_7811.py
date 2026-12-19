@@ -135,7 +135,7 @@ def test_bright_eyebrow_and_chat_targets_share_original_roles() -> None:
     assert role_value(":root", "--themes-message-stripe") == (
         "linear-gradient(to bottom, rgba(101,87,232,.18), rgba(0,0,0,.04), transparent)"
     )
-    # #9612: 로고 마크가 테마별 덮개로 돌아와 ::after 끔 규칙도 마크를 포함한다.
+    # #9572 직전 복원: 로고 마크도 테마 덮개를 쓴다(::after 끔 포함).
     assert declarations(
         'html:is([data-theme="light"],[data-theme="dark"]) :is(.brand-mark,.assistant-avatar)::after'
     ) == {"display": "none"}

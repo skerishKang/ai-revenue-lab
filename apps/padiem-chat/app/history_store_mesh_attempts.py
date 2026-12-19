@@ -64,6 +64,38 @@ async def inspect_attempt(store, dispatch_id, nonce_digest, node_ref):
     return _tagged({**rows, "claim": "preview"}) if rows else None
 
 
+async def prepare_image_receipt(store, mode, result, inspect_result) -> bool:
+    """Check the typed receipt contract and return whether this is only a probe."""
+    if mode not in ("probe", "consume"):
+        raise HistoryError("invalid image receipt mode")
+    if mode == "consume" and (
+        not isinstance(result, dict)
+        or type(result.get("content_is_image")) is not bool
+        or inspect_result
+    ):
+        raise HistoryError("content_is_image must be a boolean")
+    # Check both schemas on the actual operation; the distinct queue RPC
+    # prevents an old queue from accepting a write after a successful probe.
+    await store._first("SELECT content_is_image FROM oracle_mesh_dispatch LIMIT 1")
+    await store._first("SELECT content_is_image FROM oracle_mesh_result_attempts LIMIT 1")
+    return mode == "probe"
+
+
+async def legacy_pin_matches(store, dispatch_id, content_sha256, content_bytes) -> bool:
+    """An untyped result can replay only an identical untyped pin."""
+    pinned = await store._first(
+        "SELECT result_sha256, result_bytes, content_is_image FROM oracle_mesh_dispatch "
+        "WHERE dispatch_id=?",
+        dispatch_id,
+    )
+    return (
+        pinned is not None
+        and pinned.get("result_sha256") == content_sha256
+        and pinned.get("result_bytes") == content_bytes
+        and pinned.get("content_is_image") is None
+    )
+
+
 async def receive_attempt(store, dispatch_id, nonce_digest, node_ref, result):
     """Bind one immutable observation; only the current claim can change the job."""
     digest = result["content_sha256"]
@@ -71,6 +103,11 @@ async def receive_attempt(store, dispatch_id, nonce_digest, node_ref, result):
     termination = result["termination"]
     exit_code = result["exit_code"]
     fingerprint = result["fingerprint"]
+    image = result.get("content_is_image")
+    if "content_is_image" in result and type(image) is not bool:
+        raise HistoryError("content_is_image must be a boolean")
+    if image is not None:
+        image = int(image)
     receipt_kind = "cancel_ack" if termination == "cancelled" else "result"
     receipt = "mpr_" + hashlib.sha256(f"{dispatch_id}:{nonce_digest}:{receipt_kind}".encode()).hexdigest()
     await store._batch_run([
@@ -87,31 +124,31 @@ async def receive_attempt(store, dispatch_id, nonce_digest, node_ref, result):
         ),
         (
             "UPDATE oracle_mesh_result_attempts SET fingerprint=?, receipt_ref=?, "
-            "result_sha256=?, result_bytes=?, termination=?, exit_code=?, "
+            "result_sha256=?, result_bytes=?, termination=?, exit_code=?, content_is_image=?, "
             "disposition=CASE WHEN EXISTS (SELECT 1 FROM oracle_mesh_dispatch d "
             f"WHERE {_SAME_ATTEMPT} AND {_ACTIVE}) THEN 'current' ELSE 'history' END "
             "WHERE dispatch_id=? AND nonce_sha256=? AND receipt_kind=? AND node_ref=? "
-            "AND fingerprint IS NULL AND EXISTS (SELECT 1 FROM oracle_mesh_dispatch d "
+            "AND fingerprint IS NULL AND (? IS NULL OR kind='read') AND EXISTS (SELECT 1 FROM oracle_mesh_dispatch d "
             "WHERE d.dispatch_id=oracle_mesh_result_attempts.dispatch_id "
             "AND d.user_id=oracle_mesh_result_attempts.user_id) "
             "AND NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch d "
             f"WHERE {_SAME_ATTEMPT} AND d.result_sha256 IS NOT NULL "
             "AND NOT (?='result' AND d.termination='cancelled' AND d.result_bytes=0) "
-            "AND (d.result_sha256<>? OR d.result_bytes IS NOT ? OR "
+            "AND (d.result_sha256<>? OR d.result_bytes IS NOT ? OR d.content_is_image IS NOT ? OR "
             "(d.termination IS NOT NULL AND "
             "(d.termination<>? OR d.exit_code IS NOT ?))))",
-            (fingerprint, receipt, digest, size, termination, exit_code, receipt_kind,
-             dispatch_id, nonce_digest, receipt_kind, node_ref, receipt_kind,
-             digest, size, termination, exit_code),
+            (fingerprint, receipt, digest, size, termination, exit_code, image, receipt_kind,
+             dispatch_id, nonce_digest, receipt_kind, node_ref, image, receipt_kind,
+             digest, size, image, termination, exit_code),
         ),
         (
             "UPDATE oracle_mesh_dispatch SET state='received', result_sha256=?, result_bytes=?, "
-            "termination=?, exit_code=? WHERE dispatch_id=? AND nonce_sha256=? "
+            "termination=?, exit_code=?, content_is_image=? WHERE dispatch_id=? AND nonce_sha256=? "
             "AND EXISTS (SELECT 1 FROM oracle_mesh_result_attempts a "
             "WHERE a.dispatch_id=oracle_mesh_dispatch.dispatch_id "
             "AND a.nonce_sha256=oracle_mesh_dispatch.nonce_sha256 AND a.user_id=oracle_mesh_dispatch.user_id "
             "AND a.fingerprint=? AND a.disposition='current' AND a.finished_at IS NULL)",
-            (digest, size, termination, exit_code, dispatch_id, nonce_digest, fingerprint),
+            (digest, size, termination, exit_code, image, dispatch_id, nonce_digest, fingerprint),
         ),
     ])
     row = await store._first(

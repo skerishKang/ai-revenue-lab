@@ -3,8 +3,7 @@
 390 폭 홈에서 .feedback-notice 의 고정 배치 규칙이 '안녕하세요. 무엇을
 도와드릴까요?' 인사말 제목을 덧대는 결함(#8056)을 잡는다. 계약 3가지:
 
-1. 데스크톱 규칙은 그대로다 — base .feedback-notice 는 position:fixed 유지
-   (1440 우측 위 띄움은 바뀌지 않는다).
+1. 데스크톱 알림도 상단 머리 줄 아래 흐름에 자리를 차지한다(#9913).
 2. (max-width: 920px) 범위에서는 position:static 으로 흐름에 들어와 자리를
    차지하고, 고정 배치의 덮기 좌표(top·right)를 다시 선언하지 않는다.
 3. aside#feedbackNotice 는 상단 topbar 다음, 화면 섹션들 앞에 놓여 흐름
@@ -19,8 +18,8 @@ import re
 from pathlib import Path
 
 from _support.mobile_notice_expectations import (
-    ARIA_LIVE, FIXED, HIDDEN, HIDDEN_RULE, MARGIN, MAX_WIDTH, NONE,
-    POSITION, RIGHT, ROLE_STATUS, STATIC, TOP, MOBILE_MARGIN, TWENTY_PX,
+    ARIA_LIVE, HIDDEN, HIDDEN_RULE, MARGIN, MAX_WIDTH, NONE,
+    POSITION, RIGHT, ROLE_STATUS, STATIC, TOP, MOBILE_MARGIN,
 )
 from css_rules import declaration, find_rules_with_selector, parse_rules
 
@@ -28,14 +27,15 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = ROOT / "static"
 
 
-def test_desktop_fixed_rule_unchanged():
+def test_desktop_notice_reserves_flow_space():
     css = (STATIC_DIR / "chat-feedback.css").read_text(encoding="utf-8")
     base = [rule for rule in find_rules_with_selector(parse_rules(css), ".feedback-notice")
             if rule.media is None]
     assert len(base) == 1
-    assert declaration(base[0], POSITION) == FIXED
-    assert declaration(base[0], RIGHT) == TWENTY_PX
-    assert declaration(base[0], TOP) == TWENTY_PX
+    assert declaration(base[0], POSITION) == STATIC
+
+    assert declaration(base[0], RIGHT) is None
+    assert declaration(base[0], TOP) is None
 
 
 def test_mobile_rule_takes_flow_space():

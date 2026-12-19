@@ -76,19 +76,28 @@ def test_desktop_sidebar_history_and_help_do_not_overlap(browser, local_url, the
         page.goto(local_url+"?theme="+theme,wait_until="domcontentloaded")
         page.locator(".sidebar-account[data-account-state='signed_in']").wait_for(timeout=10000)
         _populate(page)
+        # 한 줄기 스크롤: 안내 단추는 통로 끝(.sidebar-tail)에 있으니 끝까지 내린 뒤 잰다.
+        page.evaluate("""() => { const upper=document.querySelector('.sidebar-upper');
+          if (upper) upper.scrollTop = upper.scrollHeight; }""")
+        page.wait_for_timeout(150)
         result=page.evaluate("""() => {
           const help=document.getElementById('helpNavLink');
-          // #9612: 사용 안내는 프로필 묶음(.sidebar-bottom) 안에 있고 프로필 행 위에 있다.
           const account=document.querySelector('.sidebar-bottom .sidebar-account');
           const bundle=document.querySelector('.sidebar-bottom');
+          const tail=document.querySelector('.sidebar-tail');
           const list=document.getElementById('historyList');
+          const scrollport=document.querySelector('.sidebar-upper');
           const h=help.getBoundingClientRect(),a=account.getBoundingClientRect();
-          const s=getComputedStyle(list);
+          const s=getComputedStyle(scrollport);
           const visible=[...list.querySelectorAll(':scope > *')]
             .filter(el=>!el.hidden&&el.offsetParent!==null).length;
+          const ids=['newsButton','feedbackButton','helpNavLink'].map(id=>!!document.getElementById(id));
+          const order=['newsButton','feedbackButton','helpNavLink'].map(id=>
+            Math.round(document.getElementById(id).getBoundingClientRect().top));
           return {helpBottom:h.bottom, accountTop:a.top, mask:s.maskImage,
             visibleRows:visible,
-            helpInBundle: !!bundle && bundle.contains(help),
+            helpInBundle: !!tail && tail.contains(help) && ids.every(Boolean)
+              && order[0] < order[1] && order[1] < order[2] && order[2] < a.top,
             accountPosition:getComputedStyle(bundle).position};
         }""")
         # #9612 표시 규칙: 펼친 최근 대화는 최근 3개 + 더 보기 행만 보인다.

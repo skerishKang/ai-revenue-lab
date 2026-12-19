@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import inspect
+import logging
 from urllib.parse import unquote
 
 from starlette.requests import Request
@@ -19,6 +20,7 @@ from padiem_ai_core.document_parser_boundary import (
     production_worker_runtime,
 )
 from .documents import DocumentValidationError, validate_document_fields
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryStore, validate_project_id
 from .request_contract import COUNTRIES
 from .project_files import (
@@ -30,12 +32,19 @@ from .project_files import (
     ProjectFileLimitError,
     ProjectFileStore,
     UTIL_DOC_KINDS,
+    original_object_missing,
+    project_file_trash_expired,
     _extracted_media_type,
     decode_owner_file_cursor,
     encode_owner_file_cursor,
     image_media_type_matches,
     validate_file_id,
 )
+from .trash_cursor import TrashCursorError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
+
 
 def _project_original_object_key(user_id: str, project_id: str, file_id: str) -> str:
     # All identifiers originate from an authenticated session and validated IDs.
@@ -181,6 +190,73 @@ def _not_found() -> JSONResponse:
     )
 
 
+_ORIGINAL_MEDIA = frozenset({
+    "extracted/pdf", "extracted/docx", "extracted/hwpx",
+    "image/png", "image/jpeg", "image/webp",
+})
+
+
+def _trash_conflict(code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=409)
+
+
+def _original_delete_failed() -> JSONResponse:
+    return JSONResponse(
+        {"error": {
+            "code": "project_file_original_delete_failed",
+            "message": "삭제하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+            "retryable": True,
+        }},
+        status_code=502,
+    )
+
+
+async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | None:
+    """Whether a stored original is present, without reading its body."""
+    if bucket is None:
+        return None
+    key = _project_original_object_key(uid, pid, file_id)
+    head = getattr(bucket, "head", None)
+    if callable(head):
+        try:
+            return await _r2_call(bucket, "head", key) is not None
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
+            return None
+    list_objects = getattr(bucket, "list", None)
+    if callable(list_objects):
+        try:
+            listing = await _r2_call(bucket, "list", {"prefix": key, "limit": 1})  # tier-limit-keep: 1 exact-key existence probe, not a member limit
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
+            return None
+        objects = listing.get("objects") if isinstance(listing, dict) else getattr(listing, "objects", [])
+        for item in objects or []:
+            item_key = item.get("key") if isinstance(item, dict) else getattr(item, "key", item)
+            if item_key == key:
+                return True
+        return False
+    get_object = getattr(bucket, "get", None)
+    if callable(get_object):
+        try:
+            return await _r2_call(bucket, "get", key) is not None
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
+            return None
+    return None
+
+
+async def _trashed_record(store, uid: str, pid: str, fid: str):
+    getter = getattr(store, "get_trashed_file", None)
+    if callable(getter):
+        return await getter(uid, pid, fid)
+    record = await store.get_file(uid, pid, fid)
+    return record if record is not None and getattr(record, "deleted_at", None) else None
+
+
 async def _identity(request: Request):
     if not auth_ready(request) or request.app.state.project_file_store is None:
         return None, None, _unavailable()
@@ -302,14 +378,61 @@ async def project_files_collection(request: Request) -> JSONResponse:
                 {"error": {"code": "invalid_country", "message": "국가 식별자가 올바르지 않습니다."}},
                 status_code=400,
             )
+        trash_value = request.query_params.get("trashed")
+        if trash_value not in (None, "", "1", "true"):
+            return JSONResponse(
+                {"error": {"code": "invalid_trash", "message": "휴지통 조회 값이 올바르지 않습니다."}},
+                status_code=400,
+            )
+        wants_trash = (
+            request.url.path.rstrip("/").endswith("/files/trash")
+            or trash_value in ("1", "true")
+        )
+        # #9911: without ``limit``/``cursor`` the whole trash list answers as before;
+        # with either, one page and the shared (deleted_at, id) trash cursor.
+        raw_limit = request.query_params.get("limit") if wants_trash else None
+        page_cursor = (request.query_params.get("cursor") or "").strip() if wants_trash else ""
+        trash_limit = MAX_OWNER_FILES_PAGE
+        if raw_limit is not None:
+            try:
+                trash_limit = int(raw_limit)
+            except ValueError:
+                trash_limit = None
+            if trash_limit is None or trash_limit < 1:
+                return JSONResponse(
+                    {"error": {"code": "invalid_limit", "message": "limit 은 1 이상의 정수여야 합니다."}},
+                    status_code=400,
+                )
+        next_cursor = None
         try:
+            if wants_trash and (raw_limit is not None or page_cursor):
+                page_fn = getattr(store, "list_trashed_files_page", None)
+                if not callable(page_fn):
+                    return _unavailable()
+                files, next_cursor = await page_fn(uid, pid, limit=trash_limit, cursor=page_cursor or None)
+                if country_filter is not None:
+                    files = [item for item in files if getattr(item, "country", "kr") == country_filter]
+            elif wants_trash:
+                list_trashed = getattr(store, "list_trashed_files", None)
+                if not callable(list_trashed):
+                    return _unavailable()
+                files = await list_trashed(uid, pid)
+                if country_filter is not None:
+                    files = [item for item in files if getattr(item, "country", "kr") == country_filter]
             # 국가 필터를 요구한 경우에만 인자를 넘긴다: 필터 없는 호출은 오늘과 같은 호출 계약이다.
-            if country_filter is None:
+            elif country_filter is None:
                 files = await store.list_files(uid, pid)
             else:
                 files = await store.list_files(uid, pid, country=country_filter)
+        except TrashCursorError:
+            return JSONResponse(
+                {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
+                status_code=400,
+            )
         except Exception:
             return _unavailable()
+        if wants_trash:
+            return JSONResponse({"files": [item.public_dict() for item in files], "next_cursor": next_cursor})
         return JSONResponse({"files": [item.public_dict() for item in files]})
 
     is_binary_upload = request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/octet-stream"
@@ -474,6 +597,112 @@ async def project_file_original(request: Request) -> Response:
         return _unavailable()
 
 
+async def project_file_restore(request: Request) -> JSONResponse:
+    uid, pid, error = await _identity(request)
+    if error is not None:
+        return error
+    try:
+        fid = validate_file_id(request.path_params.get("file_id"))
+    except ValueError:
+        fid = None
+    if fid is None:
+        return _not_found()
+    store = request.app.state.project_file_store
+    try:
+        record = await _trashed_record(store, uid, pid, fid)
+        if record is None:
+            return _not_found()
+        if getattr(record, "purging_at", None) and not await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                event="project_file_routes", stage="project_file_restore_release_stale_marker"):
+            return _trash_conflict(
+                "project_file_purge_in_progress", "삭제 중인 파일은 되살릴 수 없습니다.")
+        if project_file_trash_expired(record.deleted_at):
+            return _trash_conflict(
+                "project_file_trash_expired", "휴지통 보관 기간이 지난 파일은 되살릴 수 없습니다.")
+        if record.media_type in _ORIGINAL_MEDIA:
+            workspace_store = getattr(request.app.state, "workspace_document_store", None)
+            bucket = getattr(workspace_store, "r2_bucket", None)
+            exists = await _original_exists(bucket, uid, pid, fid)
+            if exists is None:
+                return _unavailable()
+            if not exists:
+                return _trash_conflict(
+                    "project_file_upload_incomplete",
+                    "업로드가 끝나지 않은 파일은 되살릴 수 없습니다.")
+        restore = getattr(store, "restore_file", None)
+        if not callable(restore):
+            return _unavailable()
+        if not await restore(uid, pid, fid):
+            return _not_found()
+        restored = await store.get_file(uid, pid, fid)
+        if restored is None:
+            return _not_found()
+        return JSONResponse({"file": restored.public_dict()})
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_restore", exc=exc)
+        return _unavailable()
+
+
+async def project_file_permanent_delete(request: Request) -> Response:
+    uid, pid, error = await _identity(request)
+    if error is not None:
+        return error
+    try:
+        fid = validate_file_id(request.path_params.get("file_id"))
+    except ValueError:
+        fid = None
+    if fid is None:
+        return _not_found()
+    store = request.app.state.project_file_store
+    try:
+        record = await _trashed_record(store, uid, pid, fid)
+        if record is None:
+            return _not_found()
+        if getattr(record, "purging_at", None):
+            # A claim older than the retention purge's reclaim window is a leftover:
+            # release it so the claim below can be taken. A fresh one stays and the
+            # claim below refuses as before.
+            await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                event="project_file_routes", stage="project_file_permanent_delete_release_stale_marker")
+        # Claim the row first, then the original goes: a restore racing the
+        # delete is refused while the claim stands, and a failed original
+        # delete releases the claim so the row stays restorable. Only a
+        # deleted original lets the row follow.
+        if record.media_type in _ORIGINAL_MEDIA:
+            workspace_store = getattr(request.app.state, "workspace_document_store", None)
+            bucket = getattr(workspace_store, "r2_bucket", None)
+            if bucket is not None:
+                mark = getattr(store, "mark_file_purging", None)
+                marked = False
+                if callable(mark):
+                    if not await mark(uid, pid, fid):
+                        return _trash_conflict(
+                            "project_file_purge_in_progress", "이미 삭제 중인 파일입니다.")
+                    marked = True
+                exists = await _original_exists(bucket, uid, pid, fid)
+                if exists is not False:
+                    try:
+                        await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
+                    except Exception as exc:
+                        if not original_object_missing(exc):
+                            if marked:
+                                await unmark_after_failure(
+                                    getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                                    event="project_file_routes",
+                                    stage="project_file_permanent_delete_unmark_after_original_failed")
+                            return _original_delete_failed()
+        purge = getattr(store, "purge_file", None)
+        deleted = await purge(uid, pid, fid) if callable(purge) else await store.delete_file(uid, pid, fid)
+        if not deleted:
+            return _not_found()
+        return Response(status_code=204)
+    except Exception:
+        return _unavailable()
+
+
 async def project_file_detail(request: Request):
     uid, pid, error = await _identity(request)
     if error is not None:
@@ -548,16 +777,22 @@ async def project_file_detail(request: Request):
         })
 
     try:
-        # An original exists only for the new raw-binary project upload path.
+        # The user-facing delete is only the trash mark: the stored original
+        # stays for a possible restore. Stores without trash support keep the
+        # previous permanent-delete behavior.
         record = await store.get_file(uid, pid, fid)
         if record is None:
             return _not_found()
-        if record.media_type in {"extracted/pdf", "extracted/docx", "extracted/hwpx"} or record.media_type in IMAGE_PROJECT_FILE_MEDIA:
-            workspace_store = getattr(request.app.state, "workspace_document_store", None)
-            bucket = getattr(workspace_store, "r2_bucket", None)
-            if bucket is not None:
-                await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
-        deleted = await store.delete_file(uid, pid, fid)
+        trash = getattr(store, "trash_file", None)
+        if callable(trash):
+            deleted = await trash(uid, pid, fid)
+        else:
+            if record.media_type in _ORIGINAL_MEDIA:
+                workspace_store = getattr(request.app.state, "workspace_document_store", None)
+                bucket = getattr(workspace_store, "r2_bucket", None)
+                if bucket is not None:
+                    await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
+            deleted = await store.delete_file(uid, pid, fid)
     except Exception:
         return _unavailable()
     if not deleted:

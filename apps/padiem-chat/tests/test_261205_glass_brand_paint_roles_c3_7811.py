@@ -53,7 +53,7 @@ NEW_ROLES = {
 REUSED_ROLES = {
     "--glass-control-mist": "rgba(255, 255, 255, .26)",
     "--glass-control-ink": "#25333e",
-    "--glass-input-placeholder-ink": "rgba(37, 48, 58, .48)",
+    "--glass-input-placeholder-ink": "#53606c",
     # 첫 화면 입력창 그림자 — 유리 대화 상태가 첫 화면 값을 그대로 쓴다(#8007).
     "--composer-home-shadow": (
         "inset 0 1px 0 rgba(255, 255, 255, .07), 0 22px 64px rgba(0, 0, 0, .22), "

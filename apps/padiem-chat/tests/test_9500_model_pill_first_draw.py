@@ -20,6 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CAPABILITIES = ROOT / "static" / "product-capabilities.js"
+BYOK_ONE_SCREEN = ROOT / "static" / "byok-one-screen.js"
 GATE = ROOT / "static" / "tier-label-gate.js"
 
 # The verified label per account shape, in the shipped Korean copy.
@@ -35,6 +36,7 @@ const fs = require("fs");
 const vm = require("vm");
 
 const CAPABILITIES = process.env.HARNESS_CAPABILITIES;
+const BYOK_ONE_SCREEN = process.env.HARNESS_BYOK_ONE_SCREEN;
 const GATE = process.env.HARNESS_GATE;
 
 function makeEl(tag) {
@@ -265,6 +267,7 @@ function boot(fixture) {
     vm.runInContext(fs.readFileSync(GATE, "utf8"), sandbox, { filename: "tier-label-gate.js" });
   }
   vm.runInContext(fs.readFileSync(CAPABILITIES, "utf8"), sandbox, { filename: "product-capabilities.js" });
+  vm.runInContext(fs.readFileSync(BYOK_ONE_SCREEN, "utf8"), sandbox, { filename: "byok-one-screen.js" });
 
   return {
     state,
@@ -371,6 +374,7 @@ def runner():
             env={
                 "PATH": __import__("os").environ.get("PATH", ""),
                 "HARNESS_CAPABILITIES": str(CAPABILITIES),
+                "HARNESS_BYOK_ONE_SCREEN": str(BYOK_ONE_SCREEN),
                 "HARNESS_GATE": str(GATE),
                 "SystemRoot": __import__("os").environ.get("SystemRoot", ""),
             },

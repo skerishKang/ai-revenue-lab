@@ -4,9 +4,14 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import time
 from typing import Any
 from padiem_control_plane.cloudflare_aes_gcm import CloudflareAesGcmPort
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -106,7 +111,9 @@ class D1GitHubOAuthStore:
                 return None
             return {**value, "access_expires_at": int(row["access_expires_at"]),
                     "refresh_expires_at": int(row["refresh_expires_at"])}
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="github_oauth_store", stage="token_pair", exc=exc)
             return None
 
     async def set_enabled(self, user_id: str, enabled: bool):

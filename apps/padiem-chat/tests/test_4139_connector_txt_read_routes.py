@@ -10,6 +10,8 @@ import pytest
 
 from app import connector_txt_read_routes as routes
 from app.control_plane_identity import IdentityBridgeError
+from _support.pc_owner_crosscheck import verified_4139_owner  # noqa: F401
+from _support.pc_recovery_pairing import active_owner_pairing
 from padiem_control_plane.auth_sessions import AuthSessionSnapshot, AuthSessionState
 from padiem_control_plane.contracts import CanonicalSubjectRef, SubjectType
 
@@ -52,6 +54,13 @@ class FakeIdentity:
     async def resolve_connector_workspace(self, *, session_id):
         del session_id
         return self._connector_workspace
+    async def resolve_connector_owner_scope(self, *, session_id):
+        del session_id
+        if self._consent is not None:
+            return {"account_ref": self._consent["account_ref"],
+                    "workspace_ref": self._consent["workspace_ref"]}
+        return {"account_ref": "account-canonical-1",
+                "workspace_ref": self._connector_workspace}
 
 
 class FakeBrokerSource:
@@ -125,6 +134,7 @@ def state(*, broker=None, identity=None, history=None):
         connector_txt_read_source=broker or FakeBrokerSource(),
         control_plane_identity_authority=identity or FakeIdentity(),
         history_store=history or FakeHistory(),
+        pc_device_pairing_store=active_owner_pairing("product-user-1", "device-1"),
     )
 
 
@@ -313,3 +323,140 @@ def test_an_account_with_a_context_row_reaches_the_directory_and_gets_no_usable_
     assert denial.status_code == 409
     assert json.loads(denial.body)["error"]["code"] == "txt_read_no_usable_device"
     assert broker.calls == [("directory", "account-canonical-1", "connector-ws-1")]
+
+
+class _LinkStore:
+    def __init__(self, devices, *, fail=False):
+        self.devices = list(devices)
+        self.fail = fail
+
+    async def list_helper_update_preferences(self, *, user_id):
+        if self.fail:
+            raise OSError("synthetic link store failure")
+        if user_id != "product-user-1":
+            return []
+        return [{"link_id": "link-" + d, "mesh_node_id": d} for d in self.devices]
+
+
+def _enqueue_calls(broker):
+    return [call for call in broker.calls if call[0] == "enqueue"]
+
+
+def test_foreign_pc_link_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    broker = FakeBrokerSource(devices=[
+        {"binding_ref": "binding-2", "device_id": "device-2", "credential_generation": 1},
+    ], enqueue={"binding_ref": "binding-2"})
+    st = state(broker=broker, identity=FakeIdentity(consent("device-2")),
+               history=FakeHistory(run_row()))
+    st.pc_device_pairing_store = _LinkStore(["device-1"])
+    status, result, _ = run(routes.connector_txt_read_request,
+                            Request(body(device_id="device-2"), st))
+    assert status == 409
+    assert result["error"]["code"] == "pc_connection_required"
+    assert _enqueue_calls(broker) == []
+
+
+def test_link_paused_after_strict_scope_is_not_queued(monkeypatch):
+    setup_auth(monkeypatch)
+    links = _LinkStore(["device-1"])
+    broker = FakeBrokerSource(devices=devices(), enqueue={"binding_ref": "binding-1"})
+
+    class BreakingIdentity(FakeIdentity):
+        def __init__(self):
+            super().__init__(consent())
+            self.scope_reads = 0
+
+        async def resolve_connector_owner_scope(self, *, session_id):
+            value = await super().resolve_connector_owner_scope(session_id=session_id)
+            self.scope_reads += 1
+            if self.scope_reads >= 2:
+                links.devices = []
+            return value
+
+    st = state(broker=broker, identity=BreakingIdentity(),
+               history=FakeHistory(run_row()))
+    st.pc_device_pairing_store = links
+    status, result, _ = run(routes.connector_txt_read_request, Request(body(), st))
+    assert status == 409
+    assert result["error"]["code"] == "pc_connection_required"
+    assert _enqueue_calls(broker) == []
+
+
+def test_link_store_failure_is_503_not_missing_link(monkeypatch):
+    setup_auth(monkeypatch)
+    broker = FakeBrokerSource(devices=devices(), enqueue={"binding_ref": "binding-1"})
+    st = state(broker=broker, identity=FakeIdentity(consent()),
+               history=FakeHistory(run_row()))
+    st.pc_device_pairing_store = _LinkStore(["device-1"], fail=True)
+    status, result, _ = run(routes.connector_txt_read_request, Request(body(), st))
+    assert status == 503
+    assert result["error"]["code"] == "oracle_mesh_device_directory_unavailable"
+    assert _enqueue_calls(broker) == []
+
+
+def test_mismatched_canonical_subjects_are_refused_before_queue(monkeypatch):
+    from padiem_control_plane import b54_identity_bridge
+
+    setup_auth(monkeypatch)
+
+    async def mismatched(_authority, owner_id):
+        assert owner_id == "product-user-1"
+        return SimpleNamespace(auth_session=SimpleNamespace(
+            session_id="session.canonical.owner.1", tenant_id="tenant-ws-1",
+            subject=SimpleNamespace(subject_id="foreign.subject"),
+        ))
+
+    monkeypatch.setattr(
+        b54_identity_bridge, "resolve_current_b54_canonical_session", mismatched,
+    )
+    from app import pc_command_scope_recovery
+
+    async def b62(_request, owner_id):
+        assert owner_id == "product-user-1"
+        return "tenant-ws-1", SimpleNamespace(
+            session_id="session.canonical.owner.1",
+            tenant_id="tenant-ws-1",
+            subject=SimpleNamespace(subject_id="product-user-1"),
+        )
+
+    monkeypatch.setattr(
+        pc_command_scope_recovery, "resolve_current_b54_canonical_session", mismatched,
+    )
+    monkeypatch.setattr(pc_command_scope_recovery, "_resolve_owner_session", b62)
+    broker = FakeBrokerSource(devices=devices(), enqueue={"binding_ref": "binding-1"})
+    st = state(broker=broker, identity=FakeIdentity(consent()),
+               history=FakeHistory(run_row()))
+    status, result, _ = run(routes.connector_txt_read_request, Request(body(), st))
+    assert status == 403, result
+    assert result["error"]["code"] == "connector_owner_forbidden"
+    assert _enqueue_calls(broker) == []
+
+
+def test_missing_scope_recovers_through_active_link_before_queue(monkeypatch):
+    setup_auth(monkeypatch)
+    broker = FakeBrokerSource(devices=devices(), enqueue={"binding_ref": "binding-1"})
+
+    class RecoveringIdentity(FakeIdentity):
+        def __init__(self):
+            super().__init__(consent())
+            self.ready = False
+            self.ensure_calls = []
+
+        async def resolve_connector_owner_scope(self, *, session_id):
+            if not self.ready:
+                raise IdentityBridgeError(
+                    503, "canonical_scope_not_established", "missing scope",
+                )
+            return await super().resolve_connector_owner_scope(session_id=session_id)
+
+        async def ensure_connector_context_for_product_user(self, *, product_user_id):
+            self.ensure_calls.append(product_user_id)
+            self.ready = True
+
+    identity = RecoveringIdentity()
+    st = state(broker=broker, identity=identity, history=FakeHistory(run_row()))
+    status, result, _ = run(routes.connector_txt_read_request, Request(body(), st))
+    assert status == 200, result
+    assert identity.ensure_calls == ["product-user-1"]
+    assert len(_enqueue_calls(broker)) == 1

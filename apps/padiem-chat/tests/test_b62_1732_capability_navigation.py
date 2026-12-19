@@ -148,14 +148,25 @@ def test_auth_status_controls_account_session_visibility_while_health_controls_c
 
 def test_capability_projection_only_mutates_the_custom_credential_surface() -> None:
     cap = source_view("product-capabilities.js")
-    # #5824 permits only the two owner-authenticated BYOK verification POSTs.
-    auto = function_view("product-capabilities.js", "detectAndRegister")
-    assert auto["method_counts"] == {"POST": 2}
-    assert '"/api/byok/detect"' in auto["fetch_first_args"]
-    assert '"/api/byok/register"' in auto["fetch_first_args"]
-    assert ("credentials", "same-origin") in auto["property_pairs"]
-    assert auto["call_counts"].get("JSON.stringify") == 2
-    assert cap["method_counts"]["POST"] == auto["method_counts"]["POST"]
+    # CTO 정정: exactly two owner-authenticated POSTs remain in this surface —
+    # detect (fills the provider only) and verify; the save is the existing
+    # credential PUT. The old auto-register POST is gone.
+    detect = function_view("byok-one-screen.js", "detectProviderFromKey")
+    assert detect["method_counts"] == {"POST": 1}
+    assert '"/api/byok/detect"' in detect["fetch_first_args"]
+    assert ("credentials", "same-origin") in detect["property_pairs"]
+    assert detect["call_counts"].get("JSON.stringify") == 1
+    verify = function_view("byok-one-screen.js", "verifyCustomKey")
+    assert verify["method_counts"] == {"POST": 1}
+    assert '"/api/chat/custom/credential/verify"' in verify["fetch_first_args"]
+    assert ("credentials", "same-origin") in verify["property_pairs"]
+    assert verify["call_counts"].get("JSON.stringify") == 1
+    one_screen = source_view("byok-one-screen.js")
+    assert one_screen["method_counts"]["POST"] == 2
+    assert cap["method_counts"].get("POST", 0) == 0
+    save = function_view("byok-one-screen.js", "saveCustomKey")
+    assert save["method_counts"] == {"PUT": 1}
+    assert '"/api/chat/custom/credential"' in save["fetch_first_args"]
     assert cap["method_counts"].get("PATCH", 0) == 0
     # #5121: exactly one DELETE, scoped to the custom credential route, no body.
     delete = function_view("product-capabilities.js", "deleteCustomKey")

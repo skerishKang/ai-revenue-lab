@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse
 from starlette.requests import Request
 
 from app.pilot.config import pilot_settings
+from app.pilot import continuation
 from app.pilot.errors import (
     InvalidRequest,
     MissingProviderKey,
@@ -57,6 +58,7 @@ from app.pilot.provider_timeout_diagnostics import log_gateway_deadline
 from app.pilot.prestream_retry import (
     PRESTREAM_RETRY_LIMIT,
     is_prestream_retryable,
+    retry_delay_for,
 )
 from app.pilot.b14_timeout_policy import (
     DEFAULT_CHAIN_BUDGET_SECONDS,
@@ -185,6 +187,7 @@ _ALLOWED_CHAT_FIELDS = frozenset({
     "user_credential_ref", "user_credential",
 })
 _ALLOWED_B14_FIELDS = frozenset({
+    "continuation",
     "required_capabilities",
     "max_retries", "product_tier", "conversation_options",
 })
@@ -270,11 +273,33 @@ def _validate_body(raw: Any) -> dict:
     # a fixed message that never repeat what was sent.
     credential = credential_from_body(raw)
 
-    # model
-    if not isinstance(raw.get("model"), str) or not raw["model"].strip():
+    # model. An omitted model is accepted only with an explicit validated
+    # product tier: B14 resolves that grade's current registry primary and
+    # walks its owner-pinned roster. The retired automatic route still has no
+    # special case anywhere; every other unknown id keeps its ordinary refusal.
+    b14_opts = _validate_b14_options(raw.get("business14"))
+    raw_model = raw.get("model")
+    omitted_model = raw_model is None or (
+        isinstance(raw_model, str) and not raw_model.strip()
+    )
+    if omitted_model:
+        if credential is not None:
+            raise _InvalidBody("model must be a non-empty string")
+        tier = b14_opts.get("product_tier")
+        if not tier:
+            raise _InvalidBody("model must be a non-empty string")
+        from . import tier_fallback
+        primary_for = getattr(tier_fallback, "tier_primary_for_grade", None)
+        model = (
+            primary_for(tier) if callable(primary_for)
+            else tier_fallback.effective_tier_primaries().get(tier, "")
+        )
+        if not model:
+            raise _InvalidBody("model must be a non-empty string")
+    elif isinstance(raw_model, str):
+        model = raw_model.strip()
+    else:
         raise _InvalidBody("model must be a non-empty string")
-
-    model = raw["model"].strip()
     # The retired automatic route has no special case anywhere: an id that is
     # not a registered catalog model is refused by the ordinary unknown-model
     # handling like any other string.
@@ -354,8 +379,13 @@ def _validate_body(raw: Any) -> dict:
         "model_parameters": native_options,
         "tools": declared_tools,
         "tool_choice": tool_choice,
-        "business14": _validate_b14_options(raw.get("business14")),
+        "business14": b14_opts,
     }
+    if omitted_model:
+        # Internal ledger marker only: the caller named no model, so the ledger
+        # requested_model_id stays empty while body["model"] holds the resolved
+        # execution winner's route primary.
+        body["requested_model_id"] = None
     # Absent, not None: a request that carried no credential keeps the exact
     # body shape it had before this field existed.
     if credential is not None:
@@ -388,10 +418,15 @@ def _validate_b14_options(raw: Any) -> dict:
         )
 
     opts: dict = {}
+    if "continuation" in raw:
+        opts["continuation"] = continuation.validate_partial(raw["continuation"])
 
     tier = raw.get("product_tier")
     if tier is not None:
-        if not isinstance(tier, str) or tier not in ("free", "plus", "pro", "max"):
+        # ``admin`` is the verified administrator grade: the product resolves
+        # it server-side, and the gateway accepts it only on a service-proven
+        # caller (see pilot_chat_completions and the stream preview gate).
+        if not isinstance(tier, str) or tier not in ("free", "plus", "pro", "max", "admin"):
             raise _InvalidBody("business14.product_tier must be a supported product tier")
         opts["product_tier"] = tier
 
@@ -449,6 +484,9 @@ def _registered_route_dicts() -> list[dict]:
     ``public`` marks the CATALOG_MODELS auto lane, ``explicit_only`` the
     manual-pin lane, ``auto_eligible`` the free public lane.
     """
+    from .tier_fallback import fallback_only_model_ids
+
+    fallback_only = fallback_only_model_ids()
     public_ids = {model.model_id for model in CATALOG_MODELS}
     entries = []
     for model in sorted(CATALOG_BY_ID.values(), key=lambda m: m.model_id):
@@ -467,6 +505,7 @@ def _registered_route_dicts() -> list[dict]:
             # models as auto-eligible for B66 or another product consumer.
             "owner_excluded": owner_excluded,
             "auto_eligible": is_public and is_free and not owner_excluded,
+            **({"fallback_only": True} if model.model_id in fallback_only else {}),
             **({"conversation_policy": model.conversation_policy} if model.conversation_policy is not None else {}),
             **({"visible_tiers": list(model.visible_tiers),
                 "default_candidate": model.default_candidate} if model.visible_tiers is not None else {}),
@@ -581,11 +620,11 @@ async def _pilot_health_detail(request: Request):
 
 def _conversation_model_detail() -> dict:
     from .model_registry_file import CONVERSATION_MODEL_SELECTION
-    from .tier_fallback import effective_tier_fallback
+    from .tier_fallback import selectable_tier_fallback
 
     return {
         "conversation_model_selection": dict(CONVERSATION_MODEL_SELECTION),
-        "conversation_tier_rosters": effective_tier_fallback(),
+        "conversation_tier_rosters": selectable_tier_fallback(),
     }
 
 
@@ -779,8 +818,13 @@ async def pilot_router_resolve(
             )
 
         from .platform_secrets import ensure_route_secrets
-        await ensure_route_secrets(model_id)
-        decision = rcore.resolve_route(model_id, b14_opts)
+        image_route = {"image_input": True} if body.get("image_input") is True else {}
+        await ensure_route_secrets(
+            model_id,
+            product_tier=b14_opts.get("product_tier", "free"),
+            **image_route,
+        )
+        decision = rcore.resolve_route(model_id, b14_opts, **image_route)
 
         return JSONResponse({
             "request_id": request_id,
@@ -1003,11 +1047,15 @@ async def _handle_alpha_chat(
         require_tool_capability(model_id)
 
     from .platform_secrets import ensure_route_secrets
+    # Owner decision 2026-12-17: a request that carries an image walks its
+    # grade's image order. A text request passes exactly the arguments it did.
+    image_route = {"image_input": True} if body.get("image_input") is True else {}
     await ensure_route_secrets(
         model_id,
         product_tier=b14_opts.get("product_tier", "free"),
+        **image_route,
     )
-    decision = rcore.resolve_route(model_id, b14_opts)
+    decision = rcore.resolve_route(model_id, b14_opts, **image_route)
 
     candidate = rcore.RouteCandidate(
         model_id=decision.selected_model,
@@ -1073,8 +1121,8 @@ async def _handle_alpha_chat(
             log_id=new_log_id(), request_id=request_id,
             endpoint="/api/pilot/v1/chat/completions",
             protocol=_protocol_for(decision.platform_provider_id, candidate.upstream_model),
-            streaming=False, requested_model_id=model_id, started_at=utc_now_iso(),
-            origin=origin,
+            streaming=False, requested_model_id=body.get("requested_model_id", model_id),
+            started_at=utc_now_iso(), origin=origin,
         )
     except Exception as ledger_exc:
         skipped(request_id, ledger_exc)
@@ -1098,20 +1146,28 @@ async def _handle_alpha_chat(
         require_tool_capability(candidates[0]["model_id"])
 
     async def _invoke_upstream_raw(current: dict[str, str]) -> dict[str, Any]:
-        from .conversation_policy import turn_depth
+        from .conversation_policy import tier_default_depth, turn_depth
 
         turn = b14_opts.get("conversation_options")
         depth = turn_depth(current["model_id"], turn, selected_model=model_id)
+        # #9652: a request with no signed turn still gets the tier default
+        # depth on a reasoning-capable model, so the primary is called
+        # under the same condition as an explicit-depth request.
+        default_depth = (
+            tier_default_depth(current["model_id"], b14_opts.get("product_tier"))
+            if turn is None else None
+        )
         if decision.credential_source == "platform_secret":
             return await plat.call_platform_chat_completions(
                 model_id=current["model_id"],
                 upstream_model=current["upstream_model"],
                 provider=current["provider"],
                 platform_provider_id=current.get("platform_provider_id") or decision.platform_provider_id,
-                messages=body["messages"],
+                messages=continuation.messages_for(body, current["model_id"]),
                 temperature=body.get("temperature"),
                 max_tokens=body.get("max_tokens"),
-                **({"conversation_depth": depth, "conversation_turn": True} if turn is not None else {}),
+                **({"conversation_depth": depth, "conversation_turn": True} if turn is not None
+                   else {"conversation_depth": default_depth} if default_depth is not None else {}),
                 **({"model_parameters": body["model_parameters"]}
                    if body.get("model_parameters") else {}),
                 # #5536: the tool declaration travels to the provider with the
@@ -1130,6 +1186,7 @@ async def _handle_alpha_chat(
         started = time.perf_counter()
         try:
             result = await _invoke_upstream_raw(current)
+            continuation.trim_completed(body, result)
         except Exception as exc:
             code = "timeout" if isinstance(exc, TimeoutError) else "provider_error"
             # Use only fixed buckets. Never emit provider exception messages.
@@ -1393,6 +1450,10 @@ async def _handle_alpha_chat(
                         provider=current["provider"], model_id=current["model_id"],
                         upstream_model=current["upstream_model"], route_id=current["route_id"],
                         outcome="error", error_code=error.code, retry_index=retry_index,
+                        # #10054: the failed upstream status is the reason a
+                        # candidate was skipped (402 insufficient balance),
+                        # recorded in the ledger's existing http_status column.
+                        http_status=getattr(error, "upstream_status", None),
                         dispatched=not rejected_before_dispatch,
                         timeout_reason=getattr(error, "timeout_reason", None),
                         elapsed_ms=int((time.perf_counter() - attempt_started) * 1000),
@@ -1434,18 +1495,26 @@ async def _handle_alpha_chat(
                 backoff = _UPSTREAM_RETRY_BACKOFF_SECONDS[
                     min(retry_index, len(_UPSTREAM_RETRY_BACKOFF_SECONDS) - 1)
                 ]
+                # #9865: the pause is the answer's own Retry-After when it
+                # carried one, else the fixed backoff — both jittered. If the
+                # pause (or even the fixed backoff when no header was sent)
+                # no longer fits the remaining walk budget, the retry is
+                # skipped and the walk advances to the next candidate at
+                # once instead of waiting out a budget it cannot keep.
                 if deadline - time.monotonic() > backoff:
-                    retry_index += 1
-                    decision.reason_codes.append(f"upstream_retry:{retry_index}")
-                    logger.info(
-                        "alpha_upstream_retry request_id=%s attempt=%d code=%s backoff_s=%.1f",
-                        request_id,
-                        retry_index,
-                        error.code,
-                        backoff,
-                    )
-                    await asyncio.sleep(backoff)
-                    continue
+                    delay = retry_delay_for(error, backoff)
+                    if deadline - time.monotonic() > delay:
+                        retry_index += 1
+                        decision.reason_codes.append(f"upstream_retry:{retry_index}")
+                        logger.info(
+                            "alpha_upstream_retry request_id=%s attempt=%d code=%s backoff_s=%.1f",
+                            request_id,
+                            retry_index,
+                            error.code,
+                            delay,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
 
             if not rcore.is_error_fallback_allowed(error.code, reason=getattr(error, "reason", None)):
                 break
@@ -1569,6 +1638,8 @@ async def _handle_alpha_chat(
 
     if actual_response_model:
         response_data["model"] = actual_response_model
+    if "continuation" in b14_opts:
+        biz14["continuation"] = True
     response_data["business14"] = biz14
     for internal_key in [k for k in response_data if k.startswith("_")]:
         del response_data[internal_key]
@@ -1697,13 +1768,14 @@ async def _handle_user_credential_chat(
         reasoning_effort = body.get("reasoning_effort")
         response_data = await call_user_credential_chat_completions(
             credential=credential,
-            messages=body["messages"],
+            messages=continuation.messages_for(body),
             temperature=body.get("temperature"),
             max_tokens=body.get("max_tokens"),
             **({"reasoning_effort": reasoning_effort}
              if reasoning_effort is not None else {}),
             **({"transport": transport} if transport is not None else {}),
         )
+        continuation.trim_completed(body, response_data)
     except PilotError as exc:
         evidence["error_code"] = exc.code
         if ledger is not None:
@@ -1844,6 +1916,8 @@ async def _handle_user_credential_chat(
 
     if actual_response_model:
         response_data["model"] = actual_response_model
+    if "continuation" in body["business14"]:
+        biz14["continuation"] = True
     response_data["business14"] = biz14
     for internal_key in [k for k in response_data if k.startswith("_")]:
         del response_data[internal_key]
@@ -1909,11 +1983,16 @@ async def pilot_chat_completions(
         # schema/route/secret checks, including no-fallback single-attempt.
         # No automatic stream=false upgrade or BYOK/b14-auto promotion.
         # This is a streaming wire opt-in, never an in-memory JSON cap bypass.
-        if (
-            isinstance(raw_body, dict)
-            and raw_body.get("stream") is True
-            and isinstance(raw_body.get("model"), str)
-            and _is_alpha_model(raw_body["model"])
+        stream_body = isinstance(raw_body, dict) and raw_body.get("stream") is True
+        raw_model_value = raw_body.get("model") if isinstance(raw_body, dict) else None
+        raw_b14 = raw_body.get("business14") if isinstance(raw_body, dict) else None
+        raw_tier_value = raw_b14.get("product_tier") if isinstance(raw_b14, dict) else None
+        omitted_raw_model = raw_model_value is None or (
+            isinstance(raw_model_value, str) and not raw_model_value.strip()
+        )
+        if stream_body and (
+            (isinstance(raw_model_value, str) and _is_alpha_model(raw_model_value))
+            or (omitted_raw_model and isinstance(raw_tier_value, str))
         ):
             from .stream_gateway import pilot_stream_preview
 
@@ -1921,14 +2000,19 @@ async def pilot_chat_completions(
 
         body = _validate_body(raw_body)
 
-        # Alpha mode: a registered Business 14 catalog model
-        if _is_alpha_model(body["model"]):
-            # Platform-owned credentials are spent on this lane. Refuse an
-            # unproven caller before any credential is resolved or any
-            # Provider request is built.
+        # Platform-owned credentials are spent on the catalog lane. Refuse an
+        # unproven caller before any credential is resolved or any Provider
+        # request is built. The administrator grade is a proven-caller-only
+        # value on every lane, so an unproven request that names it is refused
+        # here rather than served on another lane.
+        admin_grade = body["business14"].get("product_tier") == "admin"
+        if _is_alpha_model(body["model"]) or admin_grade:
             denial = await _platform_caller_denial(request, request_id)
             if denial is not None:
                 return denial
+
+        # Alpha mode: a registered Business 14 catalog model
+        if _is_alpha_model(body["model"]):
             return await _handle_alpha_chat(request_id, body, origin_headers=request.headers)
 
         # BYOK mode (legacy flow — unchanged)
@@ -1956,7 +2040,7 @@ async def pilot_chat_completions(
         start_time = time.monotonic()
         response_data = await prv.call_chat_completions(
             api_key=api_key,
-            messages=body["messages"],
+            messages=continuation.messages_for(body),
             temperature=body.get("temperature"),
             max_tokens=body.get("max_tokens"),
             base_url=route.base_url,
@@ -1966,7 +2050,10 @@ async def pilot_chat_completions(
         )
         latency_ms = int((time.monotonic() - start_time) * 1000)
 
+        continuation.trim_completed(body, response_data)
         response_data.setdefault("business14", {})
+        if "continuation" in body["business14"]:
+            response_data["business14"]["continuation"] = True
         response_data["business14"]["mode"] = mode
         response_data["business14"]["provider"] = route.provider_id
         response_data["business14"]["model_route"] = body["model"]

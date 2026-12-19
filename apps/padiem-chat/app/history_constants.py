@@ -116,10 +116,34 @@ ORACLE_MESH_COMMAND_SLOT_SQL = oracle_mesh_command_slot_sql()
 #: back for good: once the command is older than the newest read by more than this
 #: head start, the command is handed out first.
 ORACLE_MESH_READ_HEAD_START_SECONDS = 5  # tier-limit-keep: 2 claim-order head start between reads and commands, not a quota
+#: #9124 item 3 - a command reaches a PC only when no older command for the same
+#: PC is still waiting unclaimed. The fair order above moves a light read ahead
+#: only within its head start, so among commands it is acceptance order; this
+#: fragment keeps that order even when a claim is attempted by id, as a poll
+#: that skipped the older row would. It binds no time and holds no count.
+#: Chat has only the executor; the queue supplies its existing helper ownership
+#: predicate to keep separate lines for its two processing sides.
+def oracle_mesh_command_fifo_sql(*, same_side: str = "1") -> str:
+    return (
+        "(COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
+        "OR NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS waiting "
+        "WHERE waiting.dispatch_id<>candidate.dispatch_id AND waiting.state='pending' "
+        "AND waiting.nonce_sha256 IS NULL AND waiting.kind='command' "
+        "AND COALESCE(waiting.read_only,0)=0 AND COALESCE(waiting.termination,'')<>'cancelled' "
+        f"AND ({same_side}) "
+        "AND (waiting.created_at<candidate.created_at "
+        "OR (waiting.created_at=candidate.created_at AND waiting.rowid<candidate.rowid)) "
+        "AND (waiting.node_ref=candidate.node_ref OR waiting.device_id=candidate.device_id)))"
+    )
+
+
+ORACLE_MESH_COMMAND_FIFO_SQL = oracle_mesh_command_fifo_sql()
+
+
 ORACLE_MESH_FAIR_ORDER_SQL = (
     "julianday(candidate.created_at) - CASE WHEN "
     "COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1 "
-    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC"
+    f"THEN {ORACLE_MESH_READ_HEAD_START_SECONDS}.0/86400.0 ELSE 0.0 END, candidate.created_at ASC, candidate.rowid ASC"
 )
 
 
@@ -161,15 +185,19 @@ KNOWN_PRODUCT_SCOPES = frozenset({PRODUCT_SCOPE_CHAT, PRODUCT_SCOPE_B66})
 # The `next_sequence` CTE is read once for the statement, so the user row takes
 # `n` and the assistant row takes `n + 1` — adjacent, with no gap and no
 # duplicated number. `COALESCE(MAX(...), -1) + 1` keeps a first turn at 0.
-_APPEND_EXCHANGE_SQL = (
+_APPEND_EXCHANGE_TEMPLATE = (
     "WITH next_sequence AS ("
     " SELECT COALESCE(MAX(sequence_number), -1) + 1 AS n"
     " FROM messages WHERE conversation_id = ?"
     ") "
-    "INSERT INTO messages (id, conversation_id, sequence_number, role, content, created_at) "
-    "SELECT ?, ?, n, 'user', ?, ? FROM next_sequence "
+    "INSERT INTO messages (id, conversation_id, sequence_number, role, content, created_at{column}) "
+    "SELECT ?, ?, n, 'user', ?, ?{user_status} FROM next_sequence "
     "UNION ALL "
-    "SELECT ?, ?, n + 1, 'assistant', ?, ? FROM next_sequence"
+    "SELECT ?, ?, n + 1, 'assistant', ?, ?{answer_status} FROM next_sequence"
+)
+_APPEND_EXCHANGE_SQL = _APPEND_EXCHANGE_TEMPLATE.format(column="", user_status="", answer_status="")
+_APPEND_PARTIAL_EXCHANGE_SQL = _APPEND_EXCHANGE_TEMPLATE.format(
+    column=", status", user_status=", 'complete'", answer_status=", 'partial'",
 )
 
 

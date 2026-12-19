@@ -1,6 +1,6 @@
 /* #8035 ② — 회원 탭·감사 표 스타일: 새 모듈에 둔다(#8058 래칫 원칙). */
 /* [hidden]은 display:grid보다 특정성이 높아 강제 규칙 없이도 이긴다. */
-.ops-inbox-list[hidden],.ops-pane[hidden],#opsMemberDetail[hidden]{display:none}
+.ops-inbox-list[hidden],.ops-pane[hidden],#opsMemberDetail[hidden],#opsInboxFilters[hidden],#opsPager[hidden]{display:none}
 .ops-link{appearance:none;border:none;background:transparent;padding:0;font:inherit;color:var(--ops-text);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .ops-back{border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));border-radius:9px;padding:6px 11px;text-decoration:none;font-size:10px;font-weight:750}
 .ops-search{flex:1 1 240px;appearance:none;border:1px solid var(--ops-line);background:var(--ops-field,var(--ops-panel-bg));color:var(--ops-text);border-radius:9px;padding:9px 11px;font:inherit;font-size:11px}

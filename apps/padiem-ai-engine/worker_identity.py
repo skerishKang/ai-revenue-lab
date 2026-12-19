@@ -14,6 +14,7 @@ from app.pc_tools_turn import CatalogToolCapabilities
 
 import asyncio
 import inspect
+import logging
 
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -167,6 +168,7 @@ from app.service import (
     ServiceResponse,
 )
 from app.streaming_service import StreamingEngineService
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_execution_service import ToolExecutionEngineService
 from app.tool_projection import (
     EngineToolProjectionError,
@@ -181,6 +183,8 @@ from app.auth_session_scope_authority import (
 )
 from app.evidence_storage_d1 import CloudflareD1EvidenceStoragePort
 from app.trusted_document_resolver import DurableDocumentStoragePort, TrustedDocumentResolver
+
+_LOG = logging.getLogger(__name__)
 
 ENGINE_CONTINUATION_BINDING_NAME = "ENGINE_CONTINUATION"
 # #2010: the canonical Calendar Production composition no longer reads
@@ -694,7 +698,10 @@ def _telegram_port_for_env(env: Any) -> HttpxTelegramReadPort | None:
         if not paired_chat_ids:
             return None
         return HttpxTelegramReadPort(bot_token=bot_token, paired_chat_ids=paired_chat_ids)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="worker_identity",
+            stage="telegram_port", exc=exc)
         return None
 
 
@@ -740,7 +747,10 @@ def _slack_port_for_env(env: Any) -> HttpxSlackReadPort | None:
             allowed_channel_ids=allowed_channel_ids,
             explicitly_private_channel_ids=private_channel_ids,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="worker_identity",
+            stage="slack_port", exc=exc)
         return None
 
 
@@ -1019,7 +1029,10 @@ async def _resolve_b14_proof_secret(env: Any) -> str | None:
         resolved = getter()
         if hasattr(resolved, "__await__"):
             resolved = await resolved
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="worker_identity",
+            stage="resolve_b14_proof_secret", exc=exc)
         # Never chain or publish the binding exception: it may carry secret
         # material, account identifiers, or internal endpoints.
         return None
@@ -1115,13 +1128,14 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
         )
 
     b14_upstream = b14_upstream_from_bindings(env)
+    proof_secret = await _resolve_b14_proof_secret(env)
     transport = build_b14_transport(
         binding=binding,
         request_factory=Request,
         # B14 spends platform-owned Provider credentials on its catalog
         # execution lane. The deployment-owned proof secret lets B14 verify
         # this server-to-server caller before it resolves one.
-        proof_secret=await _resolve_b14_proof_secret(env),
+        proof_secret=proof_secret,
         upstream=b14_upstream,
     )
     completed_config, stream_config = build_b14_execution_configs(
@@ -1130,9 +1144,9 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
     )
     b14_client = B14ExecutionClient(completed_config, transport=transport)
     b14_stream_client = B14StreamingClient(stream_config, transport=transport)
-    from app.pc_work_metrics_reporter import PcWorkMetricsReporter
-    pc_work_metrics_reporter = PcWorkMetricsReporter(
-        transport=transport, base_url=completed_config.base_url,
+    from app.pc_work_metrics_reporter import reporter_for
+    pc_work_metrics_reporter = reporter_for(
+        env, request_factory=Request, proof_secret=proof_secret,
     )
     continuation_store = _continuation_store_for_env(env)
     idempotency_adapter = legacy_worker._idempotency_adapter_for_env(env)

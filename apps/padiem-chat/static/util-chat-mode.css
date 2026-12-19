@@ -262,13 +262,13 @@ textarea.util-chat-input {
 
 @media (max-width: 720px) {
   .util-mode-tab {
-    min-height: 40px;
+    min-height: 44px;
   }
   .util-chat-intake {
     padding: 14px;
   }
   .util-chat-open-form {
-    min-height: 38px;
+    min-height: 44px;
   }
   .util-chat-file-pick {
     min-height: 44px;

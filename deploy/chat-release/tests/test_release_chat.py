@@ -456,14 +456,19 @@ try {{ Assert-DeployFolder $repo $repo $true $dirty $unknown; Write-Output "DRY_
         """2026-11-09: three releases aborted at STEP2 with SHA_NOT_ORIGIN_MAIN
         because COM1's origin/main was stale while COM2 had already fetched a
         newer one. The release must (a) refresh COM1's own refs before
-        pinning, and (b) compare the pinned SHA against COM2-side fetched
-        origin/main before launching any deploy unit."""
+        pinning, and (b) verify the pinned SHA is part of COM2-side fetched
+        origin/main history before launching any deploy unit. Main moving
+        ahead of the pin is fine; only an off-main pin stops."""
         # Local fetch happens before the pin is resolved (order matters).
         fetch_at = self.text.find("git -C $RepoRoot fetch -q origin")
         pin_at = self.text.find("$mainCommit = Resolve-CommitRef")
         self.assertGreaterEqual(fetch_at, 0)
         self.assertGreaterEqual(pin_at, 0)
         self.assertLess(fetch_at, pin_at)
+        # The pin must be main history locally, not necessarily the tip.
+        self.assertIn("merge-base --is-ancestor $shaCommit $mainCommit", self.text)
+        self.assertIn("function Test-Com2ShaOnMain", self.text)
+        self.assertIn("merge-base --is-ancestor $ShaCommit origin/main", self.text)
         # COM2-side comparison runs before any systemd unit is created.
         compare_at = self.text.find("COM2 origin/main")
         unit_at = self.text.find('Invoke-Com2 "bash $remoteShPath"')
@@ -471,7 +476,7 @@ try {{ Assert-DeployFolder $repo $repo $true $dirty $unknown; Write-Output "DRY_
         self.assertGreaterEqual(unit_at, 0)
         self.assertLess(compare_at, unit_at)
         self.assertIn("rev-parse origin/main", self.text)
-        self.assertIn("COM2 origin/main ($com2Main) != pinned release SHA", self.text)
+        self.assertIn("is not part of COM2 origin/main ($com2Main) history", self.text)
         self.assertIn("Rerun release_chat.ps1 to re-fetch and re-pin", self.text)
         # A failed fetch must not silently pin stale refs on a real run.
         self.assertIn("refusing to pin from stale refs", self.text)

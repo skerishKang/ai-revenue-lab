@@ -89,6 +89,7 @@ from app.streaming_service import (
     PreparedStream,
     StreamingEngineService,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_execution_service import ToolExecutionEngineService
 from app.tool_projection import (
     TOOL_CANCEL_PATH,
@@ -402,7 +403,10 @@ async def _resolve_b14_proof_secret(env: Any) -> str | None:
         resolved = getter()
         if hasattr(resolved, "__await__"):
             resolved = await resolved
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logging.getLogger(__name__), event="worker",
+            stage="resolve_b14_proof_secret", exc=exc)
         return None
     if isinstance(resolved, str) and resolved:
         return resolved
@@ -461,12 +465,13 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
         )
 
     b14_upstream = b14_upstream_from_bindings(env)
+    proof_secret = await _resolve_b14_proof_secret(env)
     transport = build_b14_transport(
         binding=binding,
         request_factory=Request,
         # B14 spends platform-owned Provider credentials on this lane.
         # The proof binds this exact body to this deployment.
-        proof_secret=await _resolve_b14_proof_secret(env),
+        proof_secret=proof_secret,
         upstream=b14_upstream,
     )
     completed_config, stream_config = build_b14_execution_configs(
@@ -475,9 +480,9 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
     )
     b14_client = B14ExecutionClient(completed_config, transport=transport)
     b14_stream_client = B14StreamingClient(stream_config, transport=transport)
-    from app.pc_work_metrics_reporter import PcWorkMetricsReporter
-    pc_work_metrics_reporter = PcWorkMetricsReporter(
-        transport=transport, base_url=completed_config.base_url,
+    from app.pc_work_metrics_reporter import reporter_for
+    pc_work_metrics_reporter = reporter_for(
+        env, request_factory=Request, proof_secret=proof_secret,
     )
     idempotency_adapter = _idempotency_adapter_for_env(env)
 

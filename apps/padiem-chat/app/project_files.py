@@ -4,10 +4,12 @@ import base64
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from .conversation_purge import DEFAULT_RETENTION_DAYS as _TRASH_RETENTION_DAYS
 from .documents import validate_document_fields
+from .trash_cursor import trash_after_sql, trash_page
 
 PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -105,9 +107,13 @@ class ProjectFileRecord:
     doc_kind: str = ""
     # When set, this row holds the body a later save displaced from that file.
     doc_version_of: str | None = None
+    deleted_at: str | None = None
+    # Set only while a permanent delete owns this row (migration 172).
+    # Internal claim state: never part of the public projection.
+    purging_at: str | None = None
 
     def public_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "id": self.id,
             "project_id": self.project_id,
             "name": self.name,
@@ -119,6 +125,9 @@ class ProjectFileRecord:
             "doc_kind": self.doc_kind,
             "doc_version_of": self.doc_version_of,
         }
+        if self.deleted_at:
+            payload["deleted_at"] = self.deleted_at
+        return payload
 
 
 class ProjectFileStore(Protocol):
@@ -126,10 +135,49 @@ class ProjectFileStore(Protocol):
     async def get_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None: ...
     async def create_file(self, user_id: str, project_id: str, name: str, media_type: str, text: str, country: str = "kr") -> ProjectFileRecord: ...
     async def delete_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def trash_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def restore_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def purge_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]: ...
+    async def list_trashed_files_page(self, user_id: str, project_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
+    async def list_trashed_owner_files_page(self, user_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
+    async def get_trashed_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None: ...
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def project_file_trash_expired(deleted_at: str | None, *, now: datetime | None = None) -> bool:
+    """Whether a trash timestamp is already beyond the shared retention window."""
+    if not deleted_at:
+        return False
+    try:
+        deleted = datetime.fromisoformat(str(deleted_at).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if deleted.tzinfo is None:
+        deleted = deleted.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return deleted < current - timedelta(days=_TRASH_RETENTION_DAYS)
+
+
+def original_object_missing(exc: BaseException) -> bool:
+    """Whether a storage error only says the original is already gone.
+
+    Permanent deletion treats that answer as success: an absent original
+    needs no second attempt. Every other storage error keeps the trash row
+    so the next attempt (manual or a later purge round) can retry.
+    """
+    for attr in ("code", "status_code", "status", "statusCode"):
+        if getattr(exc, attr, None) == 404:
+            return True
+    text = str(exc).lower()
+    return any(token in text for token in ("nosuchkey", "no such key", "not found"))
 
 
 def _file_id() -> str:
@@ -178,6 +226,20 @@ def _row_to_dict(row: Any) -> dict[str, Any] | None:
         return None
 
 
+def _changed_row_count(result: Any) -> int | None:
+    """How many rows one ``statement.run()`` changed, or ``None`` if unprovable.
+
+    ``meta.changes`` is the D1 counter for rows a statement actually modified.
+    A result that cannot answer stays ``None`` so the caller keeps its older,
+    weaker evidence instead of guessing.
+    """
+    meta = result.get("meta") if isinstance(result, dict) else getattr(result, "meta", None)
+    changes = meta.get("changes") if isinstance(meta, dict) else getattr(meta, "changes", None)
+    if isinstance(changes, bool) or not isinstance(changes, int) or changes < 0:
+        return None
+    return changes
+
+
 def _rows_from_result(result: Any) -> list[dict[str, Any]]:
     if result is None:
         return []
@@ -208,6 +270,8 @@ def _from_row(row: dict[str, Any]) -> ProjectFileRecord:
         country=str(row.get("country") or "kr"),   # 컬럼이 없는 예전 행도 kr
         doc_kind=str(row.get("doc_kind") or ""),   # 078 이전 행은 기타('')
         doc_version_of=(str(row["doc_version_of"]) if row.get("doc_version_of") else None),
+        deleted_at=(str(row["deleted_at"]) if row.get("deleted_at") else None),
+        purging_at=(str(row["purging_at"]) if row.get("purging_at") else None),
     )
 
 
@@ -313,35 +377,80 @@ class D1ProjectFileStore:
         return _rows_from_result(await statement.run())
 
     async def list_files(self, user_id: str, project_id: str, country: str | None = None) -> list[ProjectFileRecord]:
+        return await self._list_files(user_id, project_id, country=country)
+
+    async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]:
+        return await self._list_files(user_id, project_id, trashed=True)
+
+    async def list_trashed_files_page(
+        self, user_id: str, project_id: str, *, limit: int = MAX_OWNER_FILES_PAGE, cursor: str | None = None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        """One project's trashed files, one keyset page at a time (newest deletion first)."""
+        return await self._trashed_page("f.project_id=? AND ", (project_id,), user_id, limit, cursor)
+
+    async def list_trashed_owner_files_page(
+        self, user_id: str, *, limit: int = MAX_OWNER_FILES_PAGE, cursor: str | None = None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        """Every trashed file of this owner's projects, live or trashed, one page at a time.
+
+        Only files deleted on their own are here: a file that went to the trash with
+        its project keeps ``deleted_at`` empty and returns with the project.
+        """
+        return await self._trashed_page("", (), user_id, limit, cursor)
+
+    async def _trashed_page(
+        self, scope: str, scope_values: tuple[str, ...], user_id: str, limit: int, cursor: str | None,
+    ) -> tuple[list[ProjectFileRecord], str | None]:
+        size = MAX_OWNER_FILES_PAGE if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 else min(limit, MAX_OWNER_FILES_PAGE)
+        after, values = trash_after_sql(cursor, deleted="f.deleted_at", key="f.id")
+        rows = await self._all(
+            "SELECT f.id, f.project_id, f.name, f.media_type, '' AS content_text, f.content_chars, "
+            "f.created_at, f.updated_at, f.country, f.doc_kind, f.doc_version_of, f.deleted_at "
+            "FROM project_files f JOIN projects p ON p.id=f.project_id AND p.user_id=f.user_id "
+            "WHERE " + scope + "f.user_id=? AND f.deleted_at IS NOT NULL" + after
+            + " ORDER BY f.deleted_at DESC, f.id DESC LIMIT ?",
+            *scope_values, user_id, *values, size + 1,
+        )
+        page, next_cursor = trash_page(rows, size)
+        return [_from_row(row) for row in page], next_cursor
+
+    async def _list_files(
+        self, user_id: str, project_id: str, *, country: str | None = None, trashed: bool = False,
+    ) -> list[ProjectFileRecord]:
         # D1 queries must remain page-sized; project ownership is bound on every page.
         # No artificial total file count: retrieve all pages with stable keyset ordering.
         records: list[ProjectFileRecord] = []
         after: tuple[str, str] | None = None
+        marker = "deleted_at IS NOT NULL" if trashed else "deleted_at IS NULL"
+        sort_column = "deleted_at" if trashed else "created_at"
+        order = "DESC" if trashed else "ASC"
+        comparator = "<" if trashed else ">"
         while True:
+            country_sql = "AND country=? " if country else ""
             if after is None:
                 rows = await self._all(
                     "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
-                    "doc_kind, doc_version_of "
-                    "FROM project_files WHERE user_id=? AND project_id=? "
-                    + ("AND country=? " if country else "")
-                    + "ORDER BY created_at ASC, id ASC LIMIT ?",
+                    "doc_kind, doc_version_of, deleted_at "
+                    f"FROM project_files WHERE user_id=? AND project_id=? AND {marker} "
+                    + country_sql
+                    + f"ORDER BY {sort_column} {order}, id {order} LIMIT ?",
                     *((user_id, project_id, country, MAX_OWNER_FILES_PAGE) if country else (user_id, project_id, MAX_OWNER_FILES_PAGE)),
                 )
             else:
                 rows = await self._all(
                     "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
-                    "doc_kind, doc_version_of "
-                    "FROM project_files WHERE user_id=? AND project_id=? "
-                    + ("AND country=? " if country else "")
-                    + "AND (created_at > ? OR (created_at = ? AND id > ?)) "
-                    + "ORDER BY created_at ASC, id ASC LIMIT ?",
+                    "doc_kind, doc_version_of, deleted_at "
+                    f"FROM project_files WHERE user_id=? AND project_id=? AND {marker} "
+                    + country_sql
+                    + f"AND ({sort_column} {comparator} ? OR ({sort_column} = ? AND id {comparator} ?)) "
+                    + f"ORDER BY {sort_column} {order}, id {order} LIMIT ?",
                     *((user_id, project_id, country, after[0], after[0], after[1], MAX_OWNER_FILES_PAGE)
                       if country else (user_id, project_id, after[0], after[0], after[1], MAX_OWNER_FILES_PAGE)),
                 )
             records.extend(_from_row(row) for row in rows)
             if len(rows) < MAX_OWNER_FILES_PAGE:
                 return records
-            after = (str(rows[-1]["created_at"]), str(rows[-1]["id"]))
+            after = (str(rows[-1][sort_column]), str(rows[-1]["id"]))
 
     async def list_owner_files(
         self, user_id: str, *, after: tuple[str, str] | None = None, limit: int
@@ -364,12 +473,14 @@ class D1ProjectFileStore:
         )
         tail = " ORDER BY f.updated_at DESC, f.id DESC LIMIT ?"
         if after is None:
-            rows = await self._all(head + "WHERE f.user_id = ?" + tail, user_id, limit)
+            rows = await self._all(
+                head + "WHERE f.user_id = ? AND f.deleted_at IS NULL AND (p.id IS NULL OR p.deleted_at IS NULL)" + tail,
+                user_id, limit)
             return [_owner_projection_from_row(row) for row in rows]
         after_updated_at, after_id = after
         rows = await self._all(
             head
-            + "WHERE f.user_id = ? AND (f.updated_at < ? OR (f.updated_at = ? AND f.id < ?))"
+            + "WHERE f.user_id = ? AND f.deleted_at IS NULL AND (p.id IS NULL OR p.deleted_at IS NULL) AND (f.updated_at < ? OR (f.updated_at = ? AND f.id < ?))"
             + tail,
             user_id,
             after_updated_at,
@@ -382,11 +493,96 @@ class D1ProjectFileStore:
     async def get_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None:
         row = await self._first(
             "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
-            "doc_kind, doc_version_of "
+            "doc_kind, doc_version_of, deleted_at "
+            "FROM project_files WHERE id=? AND user_id=? AND project_id=? AND deleted_at IS NULL",
+            file_id, user_id, project_id,
+        )
+        return _from_row(row) if row else None
+
+    async def get_trashed_file(self, user_id: str, project_id: str, file_id: str) -> ProjectFileRecord | None:
+        row = await self._first(
+            "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
+            "doc_kind, doc_version_of, deleted_at, purging_at "
+            "FROM project_files WHERE id=? AND user_id=? AND project_id=? AND deleted_at IS NOT NULL",
+            file_id, user_id, project_id,
+        )
+        return _from_row(row) if row else None
+
+    async def _record_including_trashed(
+        self, user_id: str, project_id: str, file_id: str,
+    ) -> ProjectFileRecord | None:
+        row = await self._first(
+            "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
+            "doc_kind, doc_version_of, deleted_at, purging_at "
             "FROM project_files WHERE id=? AND user_id=? AND project_id=?",
             file_id, user_id, project_id,
         )
         return _from_row(row) if row else None
+
+    async def trash_file(self, user_id: str, project_id: str, file_id: str) -> bool:
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        if record is None:
+            return False
+        if record.deleted_at:
+            return True
+        await self._run(
+            "UPDATE project_files SET deleted_at=? WHERE id=? AND user_id=? AND project_id=? "
+            "AND deleted_at IS NULL",
+            _now_iso(), file_id, user_id, project_id,
+        )
+        return True
+
+    async def restore_file(self, user_id: str, project_id: str, file_id: str) -> bool:
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        if record is None or not record.deleted_at or record.purging_at or project_file_trash_expired(record.deleted_at):
+            return False
+        await self._run(
+            "UPDATE project_files SET deleted_at=NULL WHERE id=? AND user_id=? AND project_id=? "
+            "AND deleted_at=? AND purging_at IS NULL",
+            file_id, user_id, project_id, record.deleted_at,
+        )
+        return await self.get_file(user_id, project_id, file_id) is not None
+
+    async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
+        """Claim a trashed row for permanent deletion, or report it taken.
+
+        The claim is proven by the guarded write itself (``meta.changes``), not
+        by comparing the stored stamp: ``_now_iso`` has millisecond resolution,
+        so two callers in the same millisecond write the same value and the
+        second one would read its own look-alike stamp back as a win (#9911).
+        """
+        marked_at = _now_iso()
+        result = await self._run(
+            "UPDATE project_files SET purging_at=? WHERE id=? AND user_id=? AND project_id=? "
+            "AND deleted_at IS NOT NULL AND purging_at IS NULL",
+            marked_at, file_id, user_id, project_id,
+        )
+        changed = _changed_row_count(result)
+        if changed is not None:
+            return changed == 1
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        return record is not None and record.purging_at == marked_at
+
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
+        """Release a permanent-delete claim after its original delete failed."""
+        await self._run(
+            "UPDATE project_files SET purging_at=NULL WHERE id=? AND user_id=? AND project_id=? "
+            "AND purging_at IS NOT NULL",
+            file_id, user_id, project_id,
+        )
+        record = await self._record_including_trashed(user_id, project_id, file_id)
+        return record is not None and record.purging_at is None
+
+    async def purge_file(self, user_id: str, project_id: str, file_id: str) -> bool:
+        record = await self.get_trashed_file(user_id, project_id, file_id)
+        if record is None:
+            return False
+        await self._run(
+            "DELETE FROM project_files WHERE id=? AND user_id=? AND project_id=? "
+            "AND deleted_at IS NOT NULL",
+            file_id, user_id, project_id,
+        )
+        return await self._record_including_trashed(user_id, project_id, file_id) is None
 
     async def find_current_by_name(
         self, user_id: str, project_id: str, name: str, doc_kind: str,
@@ -401,7 +597,7 @@ class D1ProjectFileStore:
             "SELECT id, project_id, name, media_type, content_text, content_chars, created_at, updated_at, country, "
             "doc_kind, doc_version_of "
             "FROM project_files WHERE user_id=? AND project_id=? AND name=? AND doc_kind=? "
-            "AND (doc_version_of IS NULL OR doc_version_of='') "
+            "AND deleted_at IS NULL AND (doc_version_of IS NULL OR doc_version_of='') "
             "ORDER BY created_at ASC LIMIT 1",
             user_id, project_id, name, doc_kind,
         )
@@ -506,7 +702,7 @@ class D1ProjectFileStore:
             + "".join(", " + column for column, _ in optional)
             + ") SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?"
             + ", ?" * len(optional)
-            + " FROM projects p WHERE p.id = ? AND p.user_id = ? RETURNING id"
+            + " FROM projects p WHERE p.id = ? AND p.user_id = ? AND p.deleted_at IS NULL RETURNING id"
         )
         written = await self._run(
             sql,

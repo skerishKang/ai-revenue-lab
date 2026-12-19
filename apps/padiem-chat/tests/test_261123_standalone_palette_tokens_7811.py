@@ -50,6 +50,11 @@ def test_standalone_sheet_reads_through_tokens_not_literals():
             # The old near-white Connectors surface cannot set the unselected
             # border anymore. Keep its token definition, forbid its old usage.
             assert not any(f"var({name})" in value for value in values), name
+        elif name == "--standalone-card-soft-bg":
+            # #9566 PR4: the automation empty state moved to the common
+            # frame (.tool-empty in tool-frame.css reads this token), so
+            # this sheet no longer reads it. Keep the definition.
+            assert not any(f"var({name})" in value for value in values), name
         else:
             assert any(f"var({name})" in value for value in values), name
     assert unthemed_standalone_literals() == []

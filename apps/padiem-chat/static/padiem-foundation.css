@@ -13,8 +13,8 @@
   --danger: #ff9d9d;
   --shadow: 0 24px 80px rgba(0, 0, 0, .34);
   --radius-md: 16px;
-  --font-body: "SUIT Variable", "IBM Plex Sans KR", system-ui, sans-serif;
-  --font-display: "SUITE Variable", "SUIT Variable", system-ui, sans-serif;
+  --font-body: "Padiem Arrow", "SUIT Variable", "IBM Plex Sans KR", system-ui, sans-serif;
+  --font-display: "Padiem Arrow", "SUITE Variable", "SUIT Variable", system-ui, sans-serif;
   --font-label: Manrope, "SUIT Variable", system-ui, sans-serif;
 }
 
@@ -40,6 +40,17 @@
   font-weight: 300 900;
   font-display: swap;
   src: url('https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/variable/woff2/SUITE-Variable.woff2') format('woff2-variations');
+}
+
+/* #9654: SUIT/SUITE draw U+2192 as a chevron, so a sentence arrow reads as >.
+   This arrow-only face sits first in the stacks above; unicode-range keeps
+   every other glyph on SUIT/SUITE. Sources are local fonts whose arrow has a shaft. */
+@font-face {
+  font-family: 'Padiem Arrow';
+  font-display: swap;
+  src: local('Segoe UI'), local('Noto Sans KR'), local('IBM Plex Sans KR'),
+    local('Apple SD Gothic Neo'), local('Helvetica Neue'), local('DejaVu Sans'), local('Noto Sans');
+  unicode-range: U+2192;
 }
 
 html {
@@ -149,11 +160,13 @@ a:focus-visible {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: .02em;
+  white-space: nowrap;
 }
 
-/* #9612: 로고 P 마크 색을 원래 값으로 되돌린다. 원래 foundation 블록은
-   마크와 아바타가 함께 읽었고, 테마 덮개가 둘을 테마별로 다시 칠했다.
-   아바타 바탕·색은 다섯 테마 덮개가 이미 다시 칠하므로 별도 규칙이 없다. */
+/* #9572 직전 복원: 마크와 아바타가 함께 읽는 공용 블록이다. 바탕은
+   그라데이션 위에 로고 전용 토큰(--foundation-mark-base)을 얹고
+   강조색(--accent)은 읽지 않는다. 테마별 마크·아바타 모양은 각 테마
+   덮개 규칙(padiem-themes.css·padiem-glass.css)이 다시 칠한다. */
 .brand-mark,
 .assistant-avatar {
   position: relative;

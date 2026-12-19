@@ -540,7 +540,7 @@ class PcConnectorCanarySignInTests(unittest.TestCase):
 
         env = {
             canary.QA_USERNAME_ENV: "qa@example.invalid",
-            canary.QA_PASSWORD_ENV: "stub-password-not-a-real-value",
+            canary.QA_PASSWORD_ENV: "not-a-password",
         }
         with mock.patch.dict(os.environ, env), mock.patch.object(
             canary, "login_session_cookie", lambda *a, **k: "stub-session-value",
@@ -557,7 +557,7 @@ class PcConnectorCanarySignInTests(unittest.TestCase):
 
         env = {
             canary.QA_USERNAME_ENV: "qa@example.invalid",
-            canary.QA_PASSWORD_ENV: "stub-password-not-a-real-value",
+            canary.QA_PASSWORD_ENV: "not-a-password",
         }
         with mock.patch.dict(os.environ, env), mock.patch.object(
             canary, "login_session_cookie",
@@ -639,7 +639,7 @@ class PcConnectorCanaryRunPathTests(unittest.TestCase):
 
         buffer = io.StringIO()
         env = {canary.QA_USERNAME_ENV: "qa@example.invalid",
-               canary.QA_PASSWORD_ENV: "stub-password-not-a-real-value"}
+               canary.QA_PASSWORD_ENV: "not-a-password"}
         with mock.patch.dict(os.environ, env), mock.patch.object(
             canary, "sign_in", lambda *a, **k: None,
         ), mock.patch.object(

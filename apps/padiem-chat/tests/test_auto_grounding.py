@@ -21,6 +21,7 @@ from app.grounding import GroundedChatService
 from app.main import create_app
 import app.model_policy as model_policy_module
 from app.model_policy import DEFAULT_B14_MODEL_ID
+from app.task_modes import get_task_mode
 from padiem_ai_core.dispatch_preinstruction import render_product_identity_instruction
 
 
@@ -199,6 +200,36 @@ async def test_stable_concept_does_not_over_search() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prompt", "expected_search"),
+    [
+        ("거래처 담당자 님께 볼 연말 감사 인사 메일 초안 써줘", False),
+        ("오늘 환율로 견적 메일 써줘", True),
+    ],
+)
+async def test_writing_grounding_controls_the_provider_and_evidence_boundary(
+    prompt: str, expected_search: bool,
+) -> None:
+    provider = RecordingProvider()
+    service = AutoGroundingService(provider)
+
+    plan = await service.prepare(
+        [{"role": "user", "content": prompt}], skill=get_task_mode(),
+        additional_system_context=None, official_supplement=False,
+    )
+
+    assert plan.searched is expected_search
+    assert plan.error is None
+    assert provider.search_calls == ([(prompt, 5)] if expected_search else [])
+    # Only a prepared search can later attach evidence / a web_search envelope.
+    if expected_search:
+        assert plan.prepared is not None and plan.prepared.evidence
+    else:
+        assert plan.decision.reason == "writing_request_no_search"
+        assert plan.prepared is None
+
+
+@pytest.mark.asyncio
 async def test_required_search_with_web_off_continues_with_a_notice() -> None:
     b14_calls = 0
 
@@ -264,7 +295,9 @@ async def test_current_question_streams_after_search_and_done_exposes_safe_evide
     assert "provider" not in done["evidence"][0]
     assert provider.search_calls == [(CURRENT[0]["content"], 5)]
     assert len(seen) == 1
-    assert seen[0]["model"] == DEFAULT_B14_MODEL_ID
+    # A default turn omits the model so B14 follows the free grade order.
+    assert "model" not in seen[0]
+    assert seen[0]["business14"]["product_tier"] == "free"
     # B5: the retired fallback knob no longer travels on the wire.
     assert "allow_external_fallback" not in seen[0]["business14"]
     assert "max_attempts" not in seen[0]["business14"]

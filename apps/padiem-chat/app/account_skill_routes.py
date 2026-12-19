@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.responses import JSONResponse
 
@@ -18,6 +19,9 @@ from .history_project_cursor import ProjectCursorError
 from .member_grade_access import verified_pc_tool_limits
 from .saved_output_routes import MAX_OUTPUT_BODY_BYTES
 from .saved_outputs import MAX_OUTPUT_LIST
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def reply(value, status=200):
@@ -41,6 +45,15 @@ async def _body(request):
 def _exact(data, fields):
     if set(data) != set(fields):
         raise SkillError("invalid_skill_payload")
+
+
+def _store_method(store, name):
+    method = getattr(store, name, None)
+    return method if callable(method) else None
+
+
+def _trash_unavailable():
+    return SkillError("skill_trash_unavailable", 503)
 
 
 async def _authority(request):
@@ -178,6 +191,13 @@ async def _list(request, uid, workspace, store, limits):
         raise SkillError("invalid_limit")
     if limits.saved_output_list is not None:
         page_size = min(page_size, limits.saved_output_list)
+    if request.query_params.get("trashed") == "1":
+        list_trashed = _store_method(store, "list_trashed")
+        if list_trashed is None:
+            raise _trash_unavailable()
+        skills, cursor = await list_trashed(
+            uid, page_size=page_size, cursor=request.query_params.get("cursor"))
+        return reply({"ok": True, "skills": skills, "next_cursor": cursor})
     skills, cursor = await store.list_skills(uid, page_size=page_size,
                                             cursor=request.query_params.get("cursor"))
     return reply({"ok": True, "skills": skills, "next_cursor": cursor})
@@ -194,9 +214,12 @@ async def _detail(request, uid, workspace, store, limits):
             raise SkillError("skill_not_found", 404)
         return reply({"ok": True, "skill": await store.detail(uid, sid)})
     if request.method == "DELETE":
-        if not await store.delete(uid, sid):
+        trash = _store_method(store, "trash")
+        if trash is None:
+            raise _trash_unavailable()
+        if not await trash(uid, sid):
             raise SkillError("skill_not_found", 404)
-        return reply({"ok": True, "deleted": True})
+        return reply({"ok": True, "deleted": True, "trashed": True})
     if request.query_params.get("view") == "versions":
         result = await list_versions(
             store, uid, sid, limits=limits,
@@ -212,6 +235,54 @@ async def _detail(request, uid, workspace, store, limits):
     if skill is None:
         raise SkillError("skill_not_found", 404)
     return reply({"ok": True, "skill": skill})
+
+
+async def _restore(request, uid, workspace, store, limits):
+    sid = require_ref(request.path_params.get("skill_id"), "skl")
+    restore = _store_method(store, "restore")
+    if restore is None:
+        raise _trash_unavailable()
+    if not await restore(uid, sid):
+        raise SkillError("skill_not_found", 404)
+    return reply({"ok": True, "restored": True, "skill": await store.detail(uid, sid)})
+
+
+async def _permanent_delete(request, uid, workspace, store, limits):
+    sid = require_ref(request.path_params.get("skill_id"), "skl")
+    get_trashed = _store_method(store, "get_trashed")
+    mark = _store_method(store, "mark_skill_purging")
+    purge = _store_method(store, "purge_skill")
+    unmark = _store_method(store, "unmark_skill_purging")
+    if None in (get_trashed, mark, purge, unmark):
+        raise _trash_unavailable()
+    record = await get_trashed(uid, sid)
+    if record is None:
+        raise SkillError("skill_not_found", 404)
+    if record.get("purging_at"):
+        raise SkillError("skill_purge_in_progress", 409)
+    data = await _body(request)
+    _exact(data, {"name"})
+    if not isinstance(data["name"], str) or data["name"] != record.get("name"):
+        raise SkillError("skill_name_confirmation_failed", 400)
+    marked_at = await mark(uid, sid)
+    if not marked_at:
+        raise SkillError("skill_purge_in_progress", 409)
+    try:
+        purged = await purge(uid, sid, marked_at)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_skill_routes",
+            stage="permanent_delete_purge", exc=exc)
+        purged = False
+    if not purged:
+        try:
+            await unmark(uid, sid, marked_at)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_skill_routes",
+                stage="permanent_delete_unmark", exc=exc)
+        raise SkillError("skill_store_unavailable", 503)
+    return reply({"ok": True, "purged": True})
 
 
 async def _route(request, action):
@@ -259,3 +330,11 @@ async def skill_list(request):
 
 async def skill_detail(request):
     return await _route(request, _detail)
+
+
+async def skill_restore(request):
+    return await _route(request, _restore)
+
+
+async def skill_permanent_delete(request):
+    return await _route(request, _permanent_delete)

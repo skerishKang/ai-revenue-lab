@@ -23,6 +23,7 @@ import asyncio
 import inspect
 import io
 import json
+import logging
 import os
 import zipfile
 from dataclasses import dataclass
@@ -39,13 +40,13 @@ from .bounded_request_body import (
     open_bounded_spooled_request,
     read_bounded_request_body,
 )
-from .b66_grade_models import b66_grade_model_id_for_request
+from .b66_grade_models import b66_grade_image_model_ids, b66_grade_model_id_for_request
 from .document_convert_scan import (
-    B14_SCAN_READ_PATH,
-    SCAN_PAGE_TIMEOUT_SECONDS,
     run_scan_pages,
+    ScanPublicationUncertain,
     scan_daily_limit_for_grade,
     scan_page_ceiling,
+    scan_page_reader,
 )
 from .document_convert_store import (
     ConvertItemRecord,
@@ -60,9 +61,14 @@ from .document_convert_store import (
     validate_item_id,
     validate_job_id,
 )
+from .document_convert_trash_routes import (
+    convert_item_delete as convert_item_delete,
+    convert_job_delete as convert_job_delete,
+)
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
+from .swallowed_failure_log import log_swallowed_failure
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS, TierLimits
-from .pdfmd_scan_ocr import B14PageReader, plan_scan_pages, scan_ocr_enabled
+from .pdfmd_scan_ocr import plan_scan_pages, scan_ocr_enabled
 from .platform_model_authority import is_model_admin
 from .usage_gate import UsageDecision
 from padiem_ai_core.document_normalization import (
@@ -80,6 +86,8 @@ from padiem_ai_core.pdf_markdown import (
     convert_pdf_to_markdown,
     read_pdf_page_count,
 )
+
+_LOG = logging.getLogger(__name__)
 
 PDF_MEDIA_TYPE = "application/pdf"
 ZIP_MEDIA_TYPE = "application/zip"
@@ -110,6 +118,7 @@ class _BackgroundRun:
     user_id: str
     item: ConvertItemRecord
     job: ConvertJobRecord
+    refund_quota: object | None = None
 
 
 #: Background conversions started by convert_item_run, keyed by the task that
@@ -121,8 +130,13 @@ _BACKGROUND_RUNS: dict[asyncio.Task, _BackgroundRun] = {}
 #: How long a normal shutdown (restart, deploy) waits for in-flight conversions
 #: before it stops them. A conversion that answers inside this window writes its
 #: own terminal state, so nothing is still writing when the host closes D1, R2
-#: and the SQLite reader pool.
-SHUTDOWN_DRAIN_SECONDS = 25.0
+#: and the SQLite reader pool. A conversion still running after it is stopped and
+#: recorded as ``convert_interrupted`` (a finished state the owner can run again).
+#: The stop shares the unit's 30 s limit with the wait for open requests
+#: (GRACEFUL_SHUTDOWN_SECONDS, app/local_server.py, 20 s): conversions are rare and
+#: answer streams are constant, so the conversions get the small share (owner
+#: decision 12-11). test_9705_stop_budget.py fails when the two stop fitting.
+SHUTDOWN_DRAIN_SECONDS = 7.0  # tier-limit-keep: 3 받는 쪽 한계: 서비스 관리자의 정지 제한(유닛 TimeoutStopSec 30초) 안에 열린 요청 대기 20초와 함께 들어가야 하는 문서 변환 종료 대기 시간, 대표 결정 12-11
 
 #: The error code recorded for an item whose conversion the shutdown had to
 #: stop. It is a finished state, not a working row: the owner can run it again.
@@ -276,13 +290,18 @@ def _markdown_name(name: str) -> str:
 _CONVERSION_GRADES = ("free", "plus", "pro", "max", "admin")
 
 
-async def _conversion_grade(request: Request, user_id: str) -> str:
-    """Verified grade for the conversion caps; any failure falls back to free."""
+async def _conversion_grade(request: Request, user_id: str) -> str | JSONResponse:
+    """Verified grade for the conversion caps; a store outage stays unavailable."""
     try:
         if await is_model_admin(request, user_id):
             return "admin"
-        return await verified_member_grade(request, user_id)
-    except Exception:
+        grade = await verified_member_grade(request, user_id)
+        if isinstance(grade, JSONResponse):
+            return grade
+        return grade
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="conversion_grade", exc=exc)
         return "free"
 
 
@@ -319,6 +338,26 @@ def _conversion_quota_denied(decision: UsageDecision) -> JSONResponse:
     if decision.limit is not None:
         body["conversion"] = {"daily_limit": decision.limit, "remaining": 0}
     return JSONResponse(body, status_code=decision.status_code or 429)
+
+
+def _conversion_refund(usage_gate, decision: UsageDecision):
+    done = False
+
+    async def refund() -> None:
+        nonlocal done
+        if done:
+            return
+        done = True
+        refund_conversion = getattr(usage_gate, "refund_conversion", None)
+        if not callable(refund_conversion):
+            return
+        try:
+            await refund_conversion(decision)
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+
+    return refund
 
 
 async def convert_jobs_collection(request: Request):
@@ -453,8 +492,10 @@ async def convert_job_files(request: Request):
     settings = getattr(request.app.state, "settings", None)
     size_limit = None
     if settings is not None:
-        size_limit = _conversion_policy_value(settings, "conversion_max_bytes",
-                                             await _conversion_grade(request, uid))
+        grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
+        size_limit = _conversion_policy_value(settings, "conversion_max_bytes", grade)
     created = []
     rejected: list[dict[str, str]] = []
     try:
@@ -482,25 +523,20 @@ async def convert_job_files(request: Request):
                         "document_size_limit",
                         f"ZIP 안 PDF 용량 합계가 회원 등급의 변환 크기 상한({size_limit // (1024 * 1024)}MB)을 넘었습니다.",
                     )
-                item = None
+                async def put_original(key):
+                    await _r2_call(bucket, "put", key, payload, httpMetadata={"contentType": PDF_MEDIA_TYPE})
+
+                async def discard_original(key):
+                    await _r2_call(bucket, "delete", key)
+
                 try:
-                    # #5568 CPU offload: keep the hot upload path at the magic
-                    # check + R2 + D1. The expensive pypdf inspection (page
-                    # count, native-text state) is deferred to the explicit
-                    # conversion step, so a PDF upload cannot push the Worker
-                    # past its resource budget. A magic-valid but unreadable
-                    # body becomes a queued item that fails at conversion time,
-                    # exactly as the module contract already describes.
                     item = await ledger.add_item(
-                        uid, job.id, name=name, page_count=0, probe=None
+                        uid, job.id, name=name, page_count=0, probe=None,
+                        put_original=put_original, discard_original=discard_original,
                     )
-                    await _r2_call(
-                        bucket, "put", item.original_key, payload,
-                        httpMetadata={"contentType": PDF_MEDIA_TYPE},
-                    )
+                except LookupError:
+                    return _not_found()
                 except Exception:
-                    if item is not None:
-                        await _discard(ledger, bucket, uid, item.id, item.original_key)
                     return _unavailable()
                 created.append(item)
     except RequestBodyTooLarge:
@@ -530,20 +566,6 @@ async def convert_job_files(request: Request):
         },
         status_code=201,
     )
-
-
-async def _discard(
-    ledger, bucket, uid: str, item_id: str, original_key: str) -> None:
-    """Roll back a half-written item so no ledger row points at absent bytes."""
-
-    try:
-        await ledger.delete_item(uid, item_id)
-    except Exception:
-        pass
-    try:
-        await _r2_call(bucket, "delete", original_key)
-    except Exception:
-        pass
 
 
 async def _resolve_item(request: Request):
@@ -607,7 +629,9 @@ async def _exceeds_page_limit(bucket, item, page_limit: int) -> bool:
             media_type=PDF_MEDIA_TYPE,
             payload=payload,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="exceeds_page_limit", exc=exc)
         return False
     return page_count > page_limit
 
@@ -621,6 +645,8 @@ async def _run_conversion(
     page_limit: int | None = None,
     scan_model_id: str | None = None,
     scan_limits: TierLimits = MEMBER_LIMITS,
+    scan_grade: str | None = None,
+    refund_quota=None,
 ) -> None:
     """Convert, store, record failure and roll the job up — the request-free
     half of convert_item_run. Every state change is the same ledger path the
@@ -631,6 +657,12 @@ async def _run_conversion(
     the conversion it was before the scan slice: one Core conversion, no page
     rows, no model call.
     """
+
+    async def fail_item(code: str, status: int, **kwargs):
+        response = await _fail(ledger, uid, item, job, code, status, **kwargs)
+        if refund_quota is not None:
+            await refund_quota()
+        return response
 
     try:
         try:
@@ -652,15 +684,18 @@ async def _run_conversion(
                         mode=job.mode, notices=_PRODUCT_NOTICES,
                     )
                     if page_limit is not None and result.page_count > page_limit:
-                        await _fail(ledger, uid, item, job, "document_page_limit", 422)
+                        await fail_item("document_page_limit", 422)
                         return
-                    reader = B14PageReader(
+                    # Owner decision 2026-12-17: the page names its grade so B14
+                    # reads that grade's image order, and an answer from a model
+                    # in that order is this page's answer.
+                    reader = scan_page_reader(
                         model=scan_model_id,
                         proof_secret=os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
-                        path=B14_SCAN_READ_PATH,
-                        timeout_seconds=SCAN_PAGE_TIMEOUT_SECONDS,
+                        accepted_models=b66_grade_image_model_ids(scan_grade),
+                        product_tier=scan_grade,
                     )
-                    await run_scan_pages(
+                    scan_result = await run_scan_pages(
                         ledger=ledger,
                         bucket=bucket,
                         user_id=uid,
@@ -671,6 +706,10 @@ async def _run_conversion(
                         base_markdown=result.markdown,
                         daily_limit=scan_daily_limit_for_grade(scan_limits.scan_daily_pages),
                     )
+                    if (isinstance(scan_result, dict)
+                            and scan_result.get("status") == JOB_STATUS_FAILED
+                            and refund_quota is not None):
+                        await refund_quota()
                     return
             result = await asyncio.to_thread(
                 convert_pdf_to_markdown,
@@ -681,23 +720,24 @@ async def _run_conversion(
                 # Checked on the conversion result: over-limit items fail
                 # before markdown or completion state is written, nothing
                 # is stored, and the reason travels with the item.
-                await _fail(ledger, uid, item, job, "document_page_limit", 422)
+                await fail_item("document_page_limit", 422)
                 return
             if _has_no_readable_text(result):
                 # A scan has no result to compare. Recorded as the failure it
                 # is, before any markdown object is written, so the history
                 # shows 실패 with the reason instead of 검토중 over an empty
                 # comparison.
-                await _fail(
-                    ledger, uid, item, job, SCANNED_NO_TEXT_CODE, 422,
-                    page_count=result.page_count,
+                await fail_item(
+                    SCANNED_NO_TEXT_CODE, 422, page_count=result.page_count,
                 )
                 return
         except DocumentNormalizationError as exc:
-            await _fail(ledger, uid, item, job, exc.code, 422)
+            await fail_item(exc.code, 422)
+            return
+        except ScanPublicationUncertain:
             return
         except Exception:
-            await _fail(ledger, uid, item, job, "convert_failed", 503)
+            await fail_item("convert_failed", 503)
             return
         key = markdown_object_key(uid, job.id, item.id)
         try:
@@ -705,6 +745,10 @@ async def _run_conversion(
                 bucket, "put", key, result.markdown.encode("utf-8"),
                 httpMetadata={"contentType": "text/markdown"},
             )
+        except Exception:
+            await fail_item("convert_store_unavailable", 503)
+            return
+        try:
             await ledger.complete_item(
                 uid,
                 item.id,
@@ -715,18 +759,21 @@ async def _run_conversion(
                 report=result.public_dict(),
                 error_code=None,
             )
+        except Exception:
+            # The UPDATE might have committed. Retain bytes and let the ledger
+            # decide whether a later run needs to recover the working claim.
+            return
+        # A summary failure cannot roll back a result that is already readable
+        # or that the owner may have just moved to the trash.
+        try:
             await ledger.refresh_job(uid, job.id)
         except Exception:
-            try:
-                await _r2_call(bucket, "delete", key)
-            except Exception:
-                pass
-            await _fail(ledger, uid, item, job, "convert_store_unavailable", 503)
+            pass
     except Exception:
         # _fail swallows its own ledger errors; an escape here would leave the
         # row working until the restart deadline takes it over, so the net
         # still records the failure instead of leaking the exception.
-        await _fail(ledger, uid, item, job, "convert_failed", 503)
+        await fail_item("convert_failed", 503)
 
 
 async def drain_background_runs(timeout: float | None = None) -> int:
@@ -777,6 +824,8 @@ async def _record_stopped_run(run: _BackgroundRun) -> None:
         await _fail(
             run.ledger, run.user_id, current, run.job, SHUTDOWN_INTERRUPTED_CODE, 503
         )
+        if run.refund_quota is not None:
+            await run.refund_quota()
     except Exception:
         pass
 
@@ -823,6 +872,8 @@ async def convert_item_run(request: Request):
     grade: str | None = None
     if settings is not None or usage_gate_enforced:
         grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
     page_limit = None
     if settings is not None and grade is not None:
         page_limit = _conversion_policy_value(
@@ -841,6 +892,7 @@ async def convert_item_run(request: Request):
         # Another request changed the row first: it owns this run.
         return await _run_already_claimed(ledger, uid, item, job)
     envelope: dict | None = None
+    refund_quota = None
     if usage_gate_enforced:
         started = False
         try:
@@ -876,6 +928,7 @@ async def convert_item_run(request: Request):
                     )
                 return _conversion_quota_denied(decision)
             envelope = _conversion_quota_payload(decision)
+            refund_quota = _conversion_refund(usage_gate, decision)
             started = True
         finally:
             if not started:
@@ -897,7 +950,8 @@ async def convert_item_run(request: Request):
     task = asyncio.create_task(
         _run_conversion(
             ledger, bucket, uid, working, job, page_limit, scan_model_id,
-            scan_limits,
+            scan_limits, grade if scan_model_id else None,
+            refund_quota=refund_quota,
         )
     )
 
@@ -907,7 +961,8 @@ async def convert_item_run(request: Request):
 
     task.add_done_callback(_release_run)
     _BACKGROUND_RUNS[task] = _BackgroundRun(
-        task=task, ledger=ledger, user_id=uid, item=working, job=job
+        task=task, ledger=ledger, user_id=uid, item=working, job=job,
+        refund_quota=refund_quota,
     )
     body = {"item": working.public_dict(), "job": job.public_dict()}
     if envelope is not None:
@@ -1082,63 +1137,6 @@ async def convert_item_detail(request: Request):
         return resolved[-1]
     _uid, _ledger, _bucket, item, job, _error = resolved
     return JSONResponse({"item": item.public_dict(), "job": job.public_dict()})
-
-
-async def convert_item_delete(request: Request):
-    """Drop one item's rows and objects; the ledger and its other results stay."""
-
-    resolved = await _resolve_item(request)
-    if resolved[-1] is not None:
-        return resolved[-1]
-    uid, ledger, bucket, item, job, _error = resolved
-    try:
-        removed = await ledger.delete_item(uid, item.id)
-    except Exception:
-        return _unavailable()
-    if not removed:
-        return _not_found()
-    for key in (item.original_key, item.markdown_key):
-        if key:
-            try:
-                await _r2_call(bucket, "delete", key)
-            except Exception:
-                pass
-    try:
-        refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
-        refreshed = None
-    return JSONResponse({"job": (refreshed or job).public_dict()})
-
-
-async def convert_job_delete(request: Request):
-    """Drop one upload's whole bundle: every item row and every stored object.
-
-    The owner check is the one the single-item delete already uses
-    (``_resolve_job`` reads the ledger by the verified owner id), and the order
-    is the same: the rows go first and the objects they named are removed
-    afterwards, so a bundle whose rows are gone never keeps serving a name the
-    owner believes is deleted. An object that cannot be removed is not put
-    back, exactly as the single-item delete already behaves.
-    """
-
-    resolved = await _resolve_job(request)
-    if resolved[-1] is not None:
-        return resolved[-1]
-    uid, ledger, bucket, job, _error = resolved
-    try:
-        removed = await ledger.delete_job(uid, job.id)
-    except Exception:
-        return _unavailable()
-    if removed is None:
-        return _not_found()
-    for item in removed:
-        for key in (item.original_key, item.markdown_key):
-            if key:
-                try:
-                    await _r2_call(bucket, "delete", key)
-                except Exception:
-                    pass
-    return JSONResponse({"job_id": job.id, "deleted_items": len(removed)})
 
 
 async def convert_job_detail(request: Request):

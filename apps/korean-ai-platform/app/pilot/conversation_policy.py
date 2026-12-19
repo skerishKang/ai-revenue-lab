@@ -1,7 +1,6 @@
 """Validate owner registry options and translate product depth to the installed wire."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from padiem_ai_core.conversation_bounds import (
@@ -17,6 +16,7 @@ from padiem_ai_core.conversation_bounds import (
 from padiem_ai_core.tier_limits import limits_for_admin
 
 from .errors import PilotError
+from .generic_task_shared import WireDepth
 
 
 class ConversationInputTooLong(PilotError):
@@ -119,30 +119,6 @@ def _validate_depth(row: dict, wires: tuple[str, ...], context: int) -> None:
         raise ValueError("only off uses a zero depth budget")
 
 
-@dataclass(frozen=True, slots=True)
-class WireDepth:
-    effort: str | None = None
-    level: str | None = None
-    budget: int | None = None
-
-    def compatible(self) -> dict:
-        if self.effort is not None:
-            return {"reasoning_effort": self.effort}
-        config = {}
-        if self.level is not None:
-            config = {"thinking_level": self.level.lower()}
-        elif self.budget is not None:
-            config = {"thinking_budget": self.budget}
-        return {"extra_body": {"google": {"thinking_config": config}}} if config else {}
-
-    def native(self) -> dict:
-        if self.level is not None:
-            return {"thinkingLevel": self.level}
-        if self.budget is not None:
-            return {"thinkingBudget": self.budget}
-        return {}
-
-
 def turn_depth(
     model_id: str, turn: ConversationTurnOptions | None, *, selected_model: str | None,
 ) -> WireDepth | None:
@@ -156,10 +132,10 @@ def turn_depth(
     on_selected_model = model_id == selected_model
     if turn.model_override and on_selected_model:
         from .model_registry_file import CONVERSATION_MODEL_SELECTION
-        from .tier_fallback import effective_tier_fallback
+        from .tier_fallback import selectable_tier_fallback
 
         visible = model.visible_tiers if model is not None else ()
-        eligible = turn.grade in visible if visible is not None else model_id in effective_tier_fallback().get(turn.grade, ())
+        eligible = turn.grade in visible if visible is not None else model_id in selectable_tier_fallback().get(turn.grade, ())
         if not eligible or not model_selection_enabled(CONVERSATION_MODEL_SELECTION, turn.grade):
             raise PilotError("conversation_options_changed", "모델 설정이 바뀌었어요. 다시 시도해 주세요.", 422)
     requested_length = turn.input_chars if on_selected_model else None
@@ -175,9 +151,40 @@ def turn_depth(
     depth = thinking_depth(row, turn.depth)
     if depth is None:
         return WireDepth()
+    return _wire_depth(row, depth)
+
+
+def _wire_depth(row: dict, depth: str) -> WireDepth:
     wire = row["depth_wire"]
     if wire == "effort":
         return WireDepth(effort=_EFFORT[depth])
     if wire == "level":
         return WireDepth(level=_LEVEL[depth])
     return WireDepth(budget=row["depth_budgets"][depth])
+
+
+def tier_default_depth(model_id: str, grade: str | None) -> WireDepth | None:
+    """#9652: the tier default depth for a request that carried no depth.
+
+    Only a model the catalog declares reasoning-capable takes the tier
+    default; an unsupported model keeps today's wire (nothing sent). A
+    model with no row for the grade, or a row that does not support
+    depth, also answers None so the caller's existing fallback stands.
+    No input-length or selection rule runs here: those guard a signed
+    turn, and an unsigned request has neither.
+    """
+    if grade is None:
+        return None
+    from .catalog import get_catalog_by_id
+    from .reasoning_policy import reasoning_effort_for_model
+
+    if reasoning_effort_for_model(model_id) is None:
+        return None
+    model = get_catalog_by_id(model_id)
+    row = (model.conversation_policy or {}).get(grade) if model is not None else None
+    if row is None:
+        return None
+    depth = thinking_depth(row, None)
+    if depth is None:
+        return None
+    return _wire_depth(row, depth)

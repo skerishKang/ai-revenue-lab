@@ -4,11 +4,11 @@
  */
 (function (root, factory) {
   "use strict";
-  const api = factory();
+  const api = factory(root);
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (root) root.PadiemMeetingCapture = api;
   if (root && root.document) api.mount(root, root.document);
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   "use strict";
   const MODES = Object.freeze(["record", "transcribe", "both"]);
   const MAX_AUDIO_BYTES = 180 * 1024 * 1024;
@@ -543,8 +543,8 @@
     function startElapsed() {
       stopElapsed();
       elapsed.hidden = false;
-      tickElapsed();
       elapsedTimer = win.setInterval(tickElapsed, 1000);
+      tickElapsed();
     }
     // Results exist only after the meeting stops: before that the export row
     // stays hidden entirely (대표 결정 2026-11-08 — disabled gray buttons
@@ -616,6 +616,7 @@
       // Owner decision: a visitor may open the page. Recording, drafting and
       // Drive saving still require a session, so the note says what is missing
       // instead of the click doing nothing.
+      signedIn = win.PadiemAuthSession?.get?.()?.authenticated === true || signedIn;
       if (!signedIn) say("파디엠 로그인 후 회의 정리를 이용할 수 있습니다.");
       // Use the same app.js view synchronizer as Claw, Calendar, Connectors.
       win.dispatchEvent(new win.CustomEvent("padiem:meeting-open"));
@@ -659,6 +660,7 @@
           if (recordsDetail) recordsDetail.replaceChildren();
           if (recordsStatus) recordsStatus.textContent = "";
           if (saveTitleButton) saveTitleButton.disabled = true;
+          trashUi?.reset();
           controller.discard();
           applyResultVisibility();
         };
@@ -722,7 +724,9 @@
     const recordsList = find("meetingRecordsList"), recordsEmpty = find("meetingRecordsEmpty");
     const recordsStatus = find("meetingRecordsStatus"), recordsDetail = find("meetingRecordsDetail");
     const titleInput = find("meetingTitleInput"), saveTitleButton = find("meetingSaveTitle");
-    let meetingRef = "", recordsInFlight = false;
+    const trashApi = root && root.PadiemMeetingTrash ? root.PadiemMeetingTrash
+      : (typeof require === "function" ? require("./meeting-trash.js") : null);
+    let meetingRef = "", recordsInFlight = false, trashUi = null;
     const note = (value) => { if (recordsStatus) recordsStatus.textContent = value; };
     async function ledger(method, path, payload) {
       const response = await win.fetch(path, {
@@ -759,6 +763,7 @@
       });
     }
     async function loadRecords() {
+      if (trashUi && trashUi.showingTrash()) return trashUi.loadTrash();
       if (!signedIn || !recordsList || recordsInFlight) return;
       recordsInFlight = true;
       try {
@@ -827,25 +832,7 @@
       }
     }
     async function removeRecord(ref) {
-      // Deletion is ledger-only by contract; the customer's Drive object is a
-      // separate boundary that this page never touches.
-      if (typeof win.confirm === "function" && !win.confirm(
-          "Padiem 회의 기록만 삭제합니다. Google Drive에 저장된 파일은 삭제되지 않습니다.")) return;
-      try {
-        const data = await ledger("DELETE", LEDGER + "/" + encodeURIComponent(ref));
-        if (data.record_deleted !== true || data.drive_files_deleted !== false) {
-          throw new Error("ledger_delete_unverified");
-        }
-        if (meetingRef === ref) {
-          meetingRef = "";
-          if (recordsDetail) recordsDetail.replaceChildren();
-          if (saveTitleButton) saveTitleButton.disabled = true;
-        }
-        note("회의 기록을 삭제했습니다. Google Drive 파일은 사용자 Drive에 남아 있습니다.");
-        await loadRecords();
-      } catch (_) {
-        note("회의 기록을 삭제하지 못했습니다.");
-      }
+      if (trashUi) return trashUi.removeRecord(ref);
     }
     async function startLedger(mode) {
       if (!signedIn) return;
@@ -883,6 +870,13 @@
         note("Google Drive 파일은 저장됐지만 회의 기록에 참조를 남기지 못했습니다.");
       }
     }
+    trashUi = trashApi ? trashApi.mount({
+      win, doc, ledgerPath: LEDGER, ledger, status: recordsStatus, list: recordsList,
+      empty: recordsEmpty, detail: recordsDetail, toggle: find("meetingTrashToggle"),
+      getMeetingRef: () => meetingRef, setMeetingRef: (value) => { meetingRef = value; },
+      setSaveTitleDisabled: (value) => { if (saveTitleButton) saveTitleButton.disabled = value; },
+      loadLive: loadRecords,
+    }) : null;
     if (saveTitleButton) saveTitleButton.addEventListener("click", async () => {
       if (!meetingRef || !titleInput) return;
       saveTitleButton.disabled = true;

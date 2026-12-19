@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -48,6 +49,9 @@ from typing import Any
 
 from .conversation_purge import retention_days_from_env as conversation_retention_days_from_env
 from .local_cron import _entry_mode
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATUS_PREFIX = "CHAT_EXPIRED_PURGE="
 
@@ -223,11 +227,11 @@ async def purge_expired_rows(
 def _full_key_deleter(bucket: Any):
     """Delete stored full originals, tolerating an absent object.
 
-    The rows are already committed at this point, so a failed object delete is a
-    leaked object, never a restored conversation. It is reported by count only
-    when it succeeds; the retention pass never turns a storage hiccup into a
-    red daily unit.
+    A non-missing delete error propagates so each retention pass can release
+    its claim, count the failed keys and retry them on the next run.
     """
+
+    from .project_files import original_object_missing
 
     async def delete(keys: list[str]) -> None:
         for key in keys:
@@ -235,8 +239,9 @@ def _full_key_deleter(bucket: Any):
                 result = bucket.delete(key)
                 if hasattr(result, "__await__"):
                     await result
-            except Exception:
-                pass
+            except Exception as exc:
+                if not original_object_missing(exc):
+                    raise
 
     return delete
 
@@ -344,6 +349,120 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
                 ThreadedLocalDiskR2(data_dir / "objects")
             ),
         )
+        from .project_file_purge import (
+            purge_expired_project_files,
+            purge_expired_trashed_projects,
+        )
+
+        project_purged = await purge_expired_project_files(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+            delete_object_keys=_full_key_deleter(
+                ThreadedLocalDiskR2(data_dir / "objects")
+            ),
+        )
+        # #9911 keys: trashed custom keys whose 30-day window closed. Same
+        # marker-and-claim shape as the project-file pass above; a failure
+        # here never stops the other passes.
+        try:
+            from .credential_trash_purge import purge_expired_credentials
+
+            credential_purged = await purge_expired_credentials(
+                binding,
+                retention_days=conversation_retention_days,
+                batch_size=CONVERSATION_BATCH,
+                dry_run=dry_run,
+            )
+        except Exception:
+            credential_purged = {"credentials": 0}
+        # #9911: expired trashed projects go with everything inside them.
+        project_trash_purged = await purge_expired_trashed_projects(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+            delete_object_keys=_full_key_deleter(
+                ThreadedLocalDiskR2(data_dir / "objects")
+            ),
+        )
+        # #9911: expired trashed approved memories go last in the same pass.
+        from .approved_memory_purge import purge_expired_approved_memories
+
+        memory_trash_purged = await purge_expired_approved_memories(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
+        # #9911: expired trashed calendar items go in the same pass.
+        from .calendar_trash_purge import purge_expired_calendar_items
+
+        calendar_trash_purged = await purge_expired_calendar_items(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
+        # #9911: expired trashed meeting records go actions -> artifacts ->
+        # meetings; Google Drive files are never touched.
+        from .meeting_trash_purge import purge_expired_meetings
+
+        meeting_trash_purged = await purge_expired_meetings(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
+        # #9911: expired trashed account skills go usage -> proposals ->
+        # versions -> skill; no other pass reads this table.
+        from .account_skill_trash_purge import purge_expired_account_skills
+
+        skill_trash_purged = await purge_expired_account_skills(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
+        from .document_convert_store import D1DocumentConvertStore
+
+        pdfmd_purged = await D1DocumentConvertStore(binding).trash.expire(
+            ThreadedLocalDiskR2(data_dir / "objects"), batch_size=batch_size, dry_run=dry_run,
+        )
+        # #9911: trashed saved outputs past their 30-day window. The body is
+        # the row itself, so there is no external object to remove.
+        from .saved_output_purge import purge_expired_saved_outputs
+
+        output_trash_purged = await purge_expired_saved_outputs(
+            binding,
+            retention_days=conversation_retention_days,
+            batch_size=CONVERSATION_BATCH,
+            dry_run=dry_run,
+        )
+        # #10018 (다): chat attachments no conversation links, past their
+        # grace window. Off unless PADIEM_CHAT_ORPHAN_ATTACHMENT_PURGE names
+        # count or delete; a dry run only counts. A failure here never stops
+        # the other passes.
+        from .orphan_attachment_purge import (
+            grace_days_from_env as orphan_grace_days_from_env,
+            mode_from_env as orphan_mode_from_env,
+            purge_orphan_attachments,
+        )
+
+        orphan_mode = orphan_mode_from_env(environ)
+        try:
+            orphan_purged = await purge_orphan_attachments(
+                binding,
+                mode="count" if dry_run and orphan_mode == "delete" else orphan_mode,
+                grace_days=orphan_grace_days_from_env(environ),
+                batch_size=CONVERSATION_BATCH,
+                delete_object_keys=_full_key_deleter(
+                    ThreadedLocalDiskR2(data_dir / "objects")
+                ),
+            )
+        except Exception:
+            orphan_purged = {}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -376,6 +495,37 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_conversations"] = purged["conversations"]
     counts["deleted_messages"] = purged["messages"]
     counts["deleted_r2_keys"] = purged["r2_keys"]
+    counts["failed_conversation_purge_keys"] = purged.get("failed_keys", 0)
+    counts["deleted_project_files"] = project_purged["project_files"]
+    counts["deleted_project_r2_keys"] = project_purged["r2_keys"]
+    counts["failed_project_r2_keys"] = project_purged.get("failed_keys", 0)
+    counts["deleted_credentials"] = credential_purged.get("credentials", 0)
+    counts["deleted_trashed_projects"] = project_trash_purged["projects"]
+    counts["deleted_project_conversations"] = project_trash_purged["conversations"]
+    counts["failed_project_purge_keys"] = project_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_memories"] = memory_trash_purged["memories"]
+    counts["failed_memory_purge_keys"] = memory_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_calendar_items"] = calendar_trash_purged["calendar_items"]
+    counts["failed_calendar_purge_keys"] = calendar_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_meetings"] = meeting_trash_purged["meetings"]
+    counts["deleted_meeting_actions"] = meeting_trash_purged["actions"]
+    counts["deleted_meeting_artifacts"] = meeting_trash_purged["artifacts"]
+    counts["failed_meeting_purge_keys"] = meeting_trash_purged.get("failed_keys", 0)
+    counts["deleted_trashed_account_skills"] = skill_trash_purged["skills"]
+    counts["deleted_account_skill_versions"] = skill_trash_purged["versions"]
+    counts["deleted_account_skill_usage"] = skill_trash_purged["usage"]
+    counts["deleted_account_skill_proposals"] = skill_trash_purged["proposals"]
+    counts["failed_account_skill_purge_keys"] = skill_trash_purged.get("failed_keys", 0)
+    counts["deleted_pdfmd_jobs"] = pdfmd_purged["jobs"]
+    counts["deleted_pdfmd_items"] = pdfmd_purged["items"]
+    counts["failed_pdfmd_purges"] = pdfmd_purged["failed"]
+    counts["deleted_trashed_outputs"] = output_trash_purged["outputs"]
+    counts["failed_output_purge_keys"] = output_trash_purged.get("failed_keys", 0)
+    counts["orphan_attachments_found"] = orphan_purged.get("found", 0)
+    counts["orphan_attachment_bytes_found"] = orphan_purged.get("found_bytes", 0)
+    counts["deleted_orphan_attachments"] = orphan_purged.get("deleted", 0)
+    counts["deleted_orphan_attachment_bytes"] = orphan_purged.get("deleted_bytes", 0)
+    counts["failed_orphan_attachment_keys"] = orphan_purged.get("failed_keys", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"
@@ -391,15 +541,19 @@ def run_once(environ: dict[str, str] | None = None, *, dry_run: bool = False) ->
     env = os.environ if environ is None else environ
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
         # A missing host flag is a bounded state, not a traceback on the
         # timer's stdout and never a claimed purge.
+        log_swallowed_failure(
+            _LOG, event="expired_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     try:
         return asyncio.run(_run_once_async(env, dry_run=dry_run))
     except sqlite3.OperationalError:
         return STATUS_PREFIX + "STORAGE_ERROR reason=database_unavailable"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="expired_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "ERROR reason=purge_failed"
 
 

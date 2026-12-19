@@ -13,9 +13,13 @@ That is fail-closed for everyone else: no role, no platform authority.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any
 
 from .platform_admin_roles import POWER_ROLES, ROLE_SUPER_ADMIN, ROLES
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def _call(authority: object, method: str, *args: Any, keyword: bool = False) -> bool:
@@ -25,7 +29,9 @@ async def _call(authority: object, method: str, *args: Any, keyword: bool = Fals
     try:
         result = verify(user_id=args[0]) if keyword else verify(args[0])
         result = await result if inspect.isawaitable(result) else result
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="platform_admin_authority", stage="call", exc=exc)
         return False
     return result is True
 
@@ -41,7 +47,9 @@ class PlatformAdminAuthority:
             return None
         try:
             role = await self._role_store.role_for(user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="platform_admin_authority", stage="stored_role", exc=exc)
             return None
         return role if role in ROLES else None
 

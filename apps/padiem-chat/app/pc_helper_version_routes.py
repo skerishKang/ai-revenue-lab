@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .central_model_control_routes import _central_admin
+from .view_only_privacy import view_only_masked
 from .pc_device_pairing_routes import _body, _now, user_helper_config
 from .auth_routes import current_user_id
 from .pc_helper_rollout import DEVICE_HEADER, change_plan, device_offer, load_plan, summarize
@@ -161,7 +162,11 @@ async def admin_ops_pc_versions(request):
     except Exception:
         return JSONResponse({"error": "pc_versions_unavailable"}, status_code=503,
                             headers=_NO_STORE)
-    return JSONResponse({"ok": True, "devices": rows, "rollout": rollout}, headers=_NO_STORE)
+    # #9555: 보기 전용 세션에는 기기 라벨(display_name)도 회원 식별 값처럼 가린다.
+    return JSONResponse(
+        view_only_masked(request, {"ok": True, "devices": rows, "rollout": rollout}),
+        headers=_NO_STORE,
+    )
 
 
 def register_pc_helper_version_routes(routes: list) -> None:

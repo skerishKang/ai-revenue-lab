@@ -1,0 +1,114 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "mail_card",
+      "catalogId": "padiem-chat-v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "child": "mail"
+        },
+        {
+          "id": "mail",
+          "component": "Column",
+          "children": [
+            "to_row",
+            "subject_row",
+            "divider",
+            "body",
+            "actions"
+          ]
+        },
+        {
+          "id": "to_row",
+          "component": "Row",
+          "children": [
+            "to_label",
+            "to_value"
+          ]
+        },
+        {
+          "id": "to_label",
+          "component": "Text",
+          "text": "받는 사람",
+          "variant": "caption"
+        },
+        {
+          "id": "to_value",
+          "component": "Text",
+          "text": {
+            "@path": "/mail/to"
+          }
+        },
+        {
+          "id": "subject_row",
+          "component": "Row",
+          "children": [
+            "subject_label",
+            "subject_value"
+          ]
+        },
+        {
+          "id": "subject_label",
+          "component": "Text",
+          "text": "제목",
+          "variant": "caption"
+        },
+        {
+          "id": "subject_value",
+          "component": "Text",
+          "text": {
+            "@path": "/mail/subject"
+          }
+        },
+        {
+          "id": "divider",
+          "component": "Divider"
+        },
+        {
+          "id": "body",
+          "component": "Text",
+          "text": {
+            "@path": "/mail/body"
+          }
+        },
+        {
+          "id": "actions",
+          "component": "Row",
+          "children": [
+            "copy_button"
+          ],
+          "justify": "end"
+        },
+        {
+          "id": "copy_label",
+          "component": "Text",
+          "text": "복사"
+        },
+        {
+          "id": "copy_button",
+          "component": "Button",
+          "child": "copy_label",
+          "variant": "primary",
+          "action": {
+            "functionCall": {
+              "@call": "copyText",
+              "args": {
+                "target": "mail"
+              }
+            }
+          }
+        }
+      ],
+      "dataModel": {
+        "mail": {
+          "to": "김민수 팀장님",
+          "subject": "정기 회의 일정 변경 안내",
+          "body": "김민수 팀장님께,\n\n안녕하세요. 이번 주 목요일 오후 2시로 잡혀 있던 정기 회의를 금요일 오전 10시로 옮기려고 합니다.\n\n참석이 어려우시면 편하신 시간을 알려 주세요. 가능한 한 맞춰 다시 조정하겠습니다.\n\n감사합니다.\n박지훈 드림"
+        }
+      }
+    }
+  }
+]

@@ -8,20 +8,25 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 from typing import Any
 
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
 from .chat_failed_turn import category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
+from .swallowed_failure_log import log_swallowed_failure
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
 from .history_ids import validate_conversation_id
 from .history_mesh_original import ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_RESULT_MESSAGE_ID_RE, _oracle_mesh_original_max_bytes
 from .history_rows import _row_to_dict, _rows_from_result
+from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
 from .history_text import _bounded_text, _is_bounded_preview
 from .history_types import VerifiedDispatch, _VERIFIED_FOR
+
+_LOG = logging.getLogger(__name__)
 
 
 #: #9098: the run-scoped ids that the terminal, notice, session, step and answer
@@ -85,7 +90,9 @@ class StoreCore:
             return MEMBER_LIMITS
         try:
             verified = await self._verified_pc_limits_for_owner(user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_store_core", stage="history_tier_limits", exc=exc)
             # A failed or unreadable grade is the member row, never the admin row.
             return MEMBER_LIMITS
         return for_pc_limits(verified)
@@ -194,7 +201,10 @@ class StoreCore:
         for message_id, key in keys:
             try:
                 landed = await self._first("SELECT id FROM messages WHERE id=?", message_id)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="delete_orphan_full_keys", exc=exc)
                 continue
             if not isinstance(landed, dict):
                 orphan_keys.append(key)
@@ -254,7 +264,7 @@ class StoreCore:
         if not conv:
             return None
         rows = await self._all(
-            "SELECT id, role, content, sequence_number FROM messages "
+            "SELECT * FROM messages "
             "WHERE conversation_id=? ORDER BY sequence_number ASC", conversation_id,
         )
         full_messages: list[dict[str, str]] = []
@@ -264,7 +274,11 @@ class StoreCore:
                 continue
             # #9632 후속: 실패 안내 문구는 지난 답이 아니다. 모델 맥락에서 빼고
             # 그 턴의 사용자 질문은 그대로 남긴다.
-            if row.get("role") == "assistant" and category_for_copy(row.get("content")):
+            # #9591: 부분 답(partial)과 상태 칸의 실패도 지난 답이 아니다.
+            if row.get("role") == "assistant" and (
+                row.get("status") in ("partial", "failed")
+                or category_for_copy(row.get("content"))
+            ):
                 continue
             content = strip_pc_session_confirmation_marker(
                 await self._read_full_message(conversation_id, row))
@@ -367,3 +381,21 @@ class StoreCore:
             else:
                 raise
         return _rows_from_result(result)
+
+    async def _stamp_assistant_sources(self, sources: object, message_id: Any, conversation_id: str, status: str | None = None) -> None:
+        """#9672: 들어간 메시지에 출처를 따로 찍는다. 칸이 없는 DB에서는 조용히
+        빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고 한 줄만 남긴다.
+        #9673: 상태(partial/failed)도 같은 자리에서 찍는다."""
+        if status in ("partial", "failed") and isinstance(message_id, str) and message_id:
+            try:
+                await self._run("UPDATE messages SET status=? WHERE id=? AND conversation_id=?", status, message_id, conversation_id)
+            except Exception:
+                pass
+        sources_json = dump_assistant_sources(sources)
+        if sources_json is None or not isinstance(message_id, str) or not message_id:
+            return
+        try:
+            await self._run("UPDATE messages SET sources=? WHERE id=? AND conversation_id=?", sources_json, message_id, conversation_id)
+        except Exception as exc:
+            if not sources_column_missing(exc):
+                _LOG.warning("assistant sources save skipped error_type=%s conversation=%s", type(exc).__name__, conversation_log_ref(conversation_id))

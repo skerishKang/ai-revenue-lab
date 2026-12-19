@@ -25,8 +25,9 @@ import sys
 import threading
 from typing import Any, Callable, Sequence
 
+from .helper_child_process import ChildJobError, WindowsKillOnCloseJob
 from .session_output_text import TerminalTextFilter
-from .user_session_manager import BACKEND_CONPTY, SESSION_KEYS, _job_for
+from .user_session_manager import BACKEND_CONPTY, SESSION_KEYS
 
 _PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -35,6 +36,8 @@ _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _STARTF_USESTDHANDLES = 0x00000100
 _INFINITE = 0xFFFFFFFF
 _WAIT_OBJECT_0 = 0
+_PRIMARY_THREAD_SUSPENDED = 1  # tier-limit-keep: 1 initial suspend count from CREATE_SUSPENDED
+_FAILED_CHILD_WAIT_MS = 5000  # tier-limit-keep: 1 bounded wait when a suspended launch fails
 _ERROR_FILE_NOT_FOUND = 2
 _ERROR_PATH_NOT_FOUND = 3
 _ERROR_DIRECTORY = 267
@@ -231,11 +234,30 @@ class ConptyBackend:
                     raise FileNotFoundError(error, "the program is not on this PC")
                 raise OSError(error, "the program could not be started on a pseudo console")
             self._process = info.hProcess
-            self._job = _job_for(info.hProcess)
-            api.ResumeThread(info.hThread)
-            api.CloseHandle(info.hThread)
-        except BaseException:
-            self._close_handles(include_process=True)
+            try:
+                self._job = WindowsKillOnCloseJob()
+                if not self._job.assign(info.hProcess):
+                    raise ChildJobError("the console child could not be assigned to its job")
+                if api.ResumeThread(info.hThread) != _PRIMARY_THREAD_SUSPENDED:
+                    raise ChildJobError("the console child could not resume in its job")
+            except BaseException as exc:
+                # Only the native process handle is sufficient if assignment failed.
+                terminated = api.TerminateProcess(info.hProcess, 1)
+                wait_ms = _FAILED_CHILD_WAIT_MS if terminated else 0  # tier-limit-keep: 1 only poll if termination was not accepted
+                if api.WaitForSingleObject(info.hProcess, wait_ms) != _WAIT_OBJECT_0:
+                    raise ChildJobError("the failed console child could not be reaped") from exc
+                if isinstance(exc, OSError) and not isinstance(exc, ChildJobError):
+                    raise ChildJobError("the console child job could not be created") from exc
+                raise
+            finally:
+                api.CloseHandle(info.hThread)
+        except BaseException as exc:
+            try:
+                self._close_handles(include_process=True)
+            except OSError as cleanup:
+                if isinstance(exc, ChildJobError):
+                    raise ChildJobError("the failed console job could not be closed") from cleanup
+                raise
             raise
         finally:
             if attributes is not None:
@@ -329,7 +351,7 @@ class ConptyBackend:
         return None
 
     def terminate(self) -> None:
-        if self._job is not None and self._job.terminate():
+        if self._job is not None and self._job.terminate_tree():
             return
         handle = self._process
         if handle is not None:

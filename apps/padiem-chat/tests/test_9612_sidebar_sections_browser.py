@@ -252,12 +252,15 @@ class SidebarSections9612(unittest.TestCase):
     def test_bottom_tools_inside_profile_bundle_above_profile(self):
         ctx, page, _seen = self.open()
         try:
+            page.evaluate("""() => { const upper=document.querySelector('.sidebar-upper');
+              if (upper) upper.scrollTop = upper.scrollHeight; }""")
+            page.wait_for_timeout(150)
             placement = page.evaluate("""() => {
-              const bottom = document.querySelector('.sidebar-bottom');
+              const tail = document.querySelector('.sidebar-tail');
               const account = document.querySelector('.sidebar-account');
               const ids = ['newsButton', 'feedbackButton', 'helpNavLink'];
               return {
-                inside: ids.map(id => !!bottom.querySelector('#' + id)),
+                inside: ids.map(id => !!tail && !!tail.querySelector('#' + id)),
                 aboveProfile: ids.every(id => {
                   const el = document.getElementById(id);
                   return el && account && el.getBoundingClientRect().bottom <= account.getBoundingClientRect().top + 1;
@@ -295,11 +298,20 @@ class SidebarSections9612(unittest.TestCase):
                     groupGap: group ? getComputedStyle(group).gap : null,
                   };
                 }""")
-                # 로고 크기 32x32(예전 값)
+                # 로고 크기 32x32 + 테마별 로고 바탕 — #9572 직전 값으로 되돌린다.
                 self.assertEqual((head["markW"], head["markH"]), (32, 32), (theme, head))
-                # 새 채팅 칸: 독립 칸(48px, radius 14px) — styles.css 원래 값
-                self.assertIn(head["newChatMinH"], ("48px",), (theme, head))
-                self.assertEqual(head["newChatRadius"], "14px", (theme, head))
+                expected_mark_bg = {
+                    "padiem-home": "rgba(255, 255, 255, 0.72)|none",
+                    "light": "rgba(0, 0, 0, 0)|linear-gradient(135deg, rgb(119, 104, 238), rgb(79, 64, 206)",
+                    "dark": "rgb(26, 27, 31)|none",
+                    "cinematic": "rgba(8, 12, 20, 0.78)|linear-gradient(145deg, rgba(210, 235, 255, 0.14), rgba(255,",
+                    "padiem-glass": "rgba(239, 244, 247, 0.2)|none",
+                }[theme]
+                self.assertEqual(head["markBg"], expected_mark_bg, (theme, head))
+                # 새 채팅 칸: 통합 칸 안의 평면 칸(최소 높이 44px, 모서리 없음)
+                # — #9667 직전 값으로 복원했다.
+                self.assertIn(head["newChatMinH"], ("44px",), (theme, head))
+                self.assertEqual(head["newChatRadius"], "0px", (theme, head))
                 # 로고 아래 여백: 유리 테마는 머리 줄 안에 새 채팅이 붙어 0이 될 수 있다.
                 # 나머지 테마는 예전 배치(간격) 수준이어야 한다.
                 if theme != "padiem-glass":
@@ -363,6 +375,7 @@ class SidebarSections9612(unittest.TestCase):
                 page.wait_for_timeout(300)
                 geo = page.evaluate("""() => {
                   const hist = document.getElementById('historySection');
+                  const tail = document.querySelector('.sidebar-tail');
                   const bottom = document.querySelector('.sidebar-bottom');
                   const trailing = document.querySelector('.sidebar-trailing-space');
                   const upper = document.querySelector('.sidebar-upper');
@@ -370,14 +383,19 @@ class SidebarSections9612(unittest.TestCase):
                     expanded: document.getElementById('historyToggleButton')
                       .getAttribute('aria-expanded'),
                     gap: Math.round(
-                      (bottom.getBoundingClientRect().top
+                      (tail.getBoundingClientRect().top
                        - hist.getBoundingClientRect().bottom) * 10) / 10,
+                    tailToBottom: Math.round(
+                      (bottom.getBoundingClientRect().top
+                       - tail.getBoundingClientRect().bottom) * 10) / 10,
                     upperGrow: getComputedStyle(upper).flexGrow,
                     trailingGrow: getComputedStyle(trailing).flexGrow,
                   };
                 }""")
                 self.assertEqual(geo["expanded"], "false", (width, geo))
+                # 접히면 남는 공간 없이 최근 대화 아래 도구 묶음이 바로 붙는다.
                 self.assertLessEqual(geo["gap"], 24.5, (width, geo))
+                self.assertLessEqual(geo["tailToBottom"], 24.5, (width, geo))
                 self.assertEqual(geo["upperGrow"], "0", (width, geo))
                 self.assertEqual(geo["trailingGrow"], "0", (width, geo))
                 page.locator("#historyToggleButton").click()
@@ -391,6 +409,62 @@ class SidebarSections9612(unittest.TestCase):
                 self.assertEqual(restored, ["1", "1"], (width, restored))
             finally:
                 ctx.close()
+
+    def test_first_recent_row_visible_at_900_and_folded_blank_zero(self):
+        # 1440x900 펼침: 한 줄기 스크롤 통로(.sidebar-upper) 안에서 첫 최근 대화 행이
+        # 화면 밖으로 밀려나지 않고 스크롤로 닿는다(안쪽 칸 자체 스크롤 없음).
+        ctx, page, _seen = self.open(1440, 900)
+        try:
+            geo = page.evaluate("""() => {
+              const box = el => { const b = el.getBoundingClientRect();
+                return {top: b.top, bottom: b.bottom, height: b.height}; };
+              const upper = document.querySelector('.sidebar-upper');
+              const first = document.querySelector('#historyList > *');
+              const sec = document.getElementById('historySection');
+              const btn = document.getElementById('historyToggleButton');
+              if (first) first.scrollIntoView({block: 'nearest'});
+              return {
+                upper: box(upper), first: first ? box(first) : null,
+                upperOverflow: getComputedStyle(upper).overflowY,
+                listOverflow: getComputedStyle(document.getElementById('historyList')).overflowY,
+                secH: Math.round(sec.getBoundingClientRect().height),
+                btnH: Math.round(btn.getBoundingClientRect().height),
+                trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
+              };
+            }""")
+            self.assertIsNotNone(geo["first"], geo)
+            self.assertEqual(geo["upperOverflow"], "auto", geo)
+            self.assertNotEqual(geo["listOverflow"], "auto", geo)
+            self.assertGreaterEqual(geo["first"]["top"], geo["upper"]["top"] - 0.5, geo)
+            self.assertLessEqual(geo["first"]["bottom"], geo["upper"]["bottom"] + 0.5, geo)
+            # 접으면 구역 높이가 제목 줄과 같고 빈 여백이 없다.
+            page.locator("#historyToggleButton").click()
+            page.wait_for_timeout(300)
+            folded = page.evaluate("""() => {
+              const sec = document.getElementById('historySection');
+              return {
+                secH: Math.round(sec.getBoundingClientRect().height),
+                btnH: Math.round(document.getElementById('historyToggleButton').getBoundingClientRect().height),
+                trailingH: Math.round(document.querySelector('.sidebar-trailing-space').getBoundingClientRect().height),
+              };
+            }""")
+            self.assertEqual(folded["secH"] - folded["btnH"], 0, folded)
+            self.assertEqual(folded["trailingH"], 0, folded)
+        finally:
+            ctx.close()
+        # 390: 사이드바를 열어도 가로 넘침이 없고 최근 대화 구역이 보인다.
+        ctx, page, _seen = self.open(390, 844)
+        try:
+            mobile = page.evaluate("""() => ({
+              overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              historyVisible: !!document.getElementById('historySection'),
+              sidebarW: Math.round(document.querySelector('.sidebar').getBoundingClientRect().width),
+            })""")
+            self.assertLessEqual(mobile["overflow"], 0, mobile)
+            self.assertTrue(mobile["historyVisible"], mobile)
+            self.assertGreater(mobile["sidebarW"], 200, mobile)
+        finally:
+            ctx.close()
 
     def test_folded_history_sends_no_request_on_first_load(self):
         ctx, page, seen = self.open(history_memory=False)

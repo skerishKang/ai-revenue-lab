@@ -47,7 +47,9 @@ def test_desktop_scrollport_and_nonoverlapping_account_are_explicit():
     assert ("overflow-y", "auto") in declarations
     assert "html body .app-shell .sidebar .sidebar-bottom" in selectors
     assert ("margin-top", "auto") in declarations
-    assert ("max-height", "min(32dvh, 290px)") in declarations
+    # #9612 후속: 900px 높이에서 최근 대화 첫 항목이 보이게 프로젝트·메뉴
+    # 공용 상한을 낮췄다(목록은 구역 안에서 스크롤된다).
+    assert ("max-height", "min(26dvh, 240px)") in declarations
 
 
 def test_mobile_drawer_can_scroll_both_level_and_recent_history():

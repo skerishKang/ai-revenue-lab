@@ -61,12 +61,16 @@ anything outbound.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any, Mapping
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .control_plane_identity import IdentityBridgeError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 from kagent.claw_automation import (
     ClawAutomationRule,
@@ -159,7 +163,9 @@ def _require_owner(request: Request) -> str | None:
         return None
     try:
         uid = current_user_id(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rules_routes", stage="require_owner", exc=exc)
         return None
     return uid if uid else None
 

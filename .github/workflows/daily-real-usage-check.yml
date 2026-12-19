@@ -74,6 +74,8 @@ jobs:
       # Run 42635577928 failed with voice_ffmpeg_missing: the hosted runner
       # image no longer ships ffmpeg on every lane, so install it explicitly
       # instead of letting the flow degrade into a false FAIL.
+      - name: Disable Microsoft apt source for Playwright dependencies
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/playwright_apt_disable_microsoft_prod.sh"
       - name: Install ffmpeg for the voice transcode
         run: sudo apt-get update --quiet && sudo apt-get install --quiet --yes ffmpeg
       # 2차 브라우저 흐름: 저장소가 이미 쓰는 고정 버전·캐시 키·APT 미러 교체를

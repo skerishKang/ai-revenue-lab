@@ -29,12 +29,16 @@ Denylist (설계 2판 §2.3): 같은 호스트에서 폐기가 일어나면 폐�
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import time
 from typing import Any
 
 from .shared_login_flow import ACCESS_COOKIE
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Same 20-minute floor as the design (§2.3): 15 min access + 60 s leeway + margin.
 DENYLIST_TTL_SECONDS = 20 * 60
@@ -132,7 +136,11 @@ def record_denylist_from_access_cookie(cookies) -> None:
 
 
 def is_denylisted(session_id: Any = None, account_id: Any = None) -> bool:
-    """Whether a verified token's sid/account_id is in the local denylist."""
+    """Whether a verified token's sid/account_id is in the local denylist.
+
+    A lookup failure cannot prove the token is absent from the denylist, so it
+    answers denied instead of allowing an unknown result through.
+    """
     try:
         now = _denylist_clock()
         with _LOCK:
@@ -141,8 +149,10 @@ def is_denylisted(session_id: Any = None, account_id: Any = None) -> bool:
                 if isinstance(value, str) and value and _denylist_key(value) in _denylist:
                     return True
         return False
-    except Exception:
-        return False
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="is_denylisted", exc=exc)
+        return True
 
 
 def clear_denylist_for_tests() -> None:
@@ -215,7 +225,9 @@ def _schedule_jwks_refresh(verifier: Any, *, now: float | None = None) -> bool:
             keys = getattr(verifier, "_keys", None)
             if callable(keys):
                 keys(True)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_shadow_verify", stage="jwks_refresh_thread", exc=exc)
             return
 
     thread = threading.Thread(target=_run, daemon=True, name="shadow-jwks-refresh")
@@ -247,7 +259,9 @@ def _decode_header_kid(token: Any) -> str | None:
         header = _json.loads(decoded)
         kid = header.get("kid") if isinstance(header, dict) else None
         return kid if isinstance(kid, str) and kid else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="decode_header_kid", exc=exc)
         return None
 
 

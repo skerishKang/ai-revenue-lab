@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
-import pytest
+from _project_module_test_support import _DOM_SETUP, _node
 from _r5_b6_wiring import context_names, create_receives_app_context
 from _r5_function_source import definition_source
 from _support.r5_module_source_7216 import app_js, index_html
@@ -40,104 +38,6 @@ DOM_IDS = (
 )
 API_NAMES = FUNCTIONS + ("projectsBadge", "projectFileStatus", "editProjectButton", "exitProjectButton")
 SHARED_STATE = ("projectsReady", "activeProject", "activeProjectFileCount")
-
-_DOM_SETUP = r"""
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const modulePath = process.argv[1];
-const strictPath = process.argv[2];
-const byId = new Map();
-const created = [];
-const registrationLog = [];
-const formActions = makeElement("div");
-
-function makeElement(tag) {
-  const el = {
-    tagName: String(tag || "div").toUpperCase(),
-    id: "", className: "", textContent: "", hidden: false, disabled: false,
-    open: false, isConnected: true, value: "", files: [], dataset: {}, attrs: {},
-    children: [], listeners: {}, focused: 0, scrolled: 0,
-    setAttribute(k, v) { this.attrs[k] = String(v); },
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
-    removeAttribute(k) { delete this.attrs[k]; },
-    addEventListener(type, fn) {
-      (this.listeners[type] ??= []).push(fn);
-      registrationLog.push(this.id + " " + type);
-    },
-    append(...xs) { this.children.push(...xs); },
-    appendChild(x) { this.children.push(x); return x; },
-    prepend(...xs) { this.children.unshift(...xs); },
-    replaceChildren(...xs) { this.children = xs; },
-    querySelector(selector) { return selector === ".project-form-actions" ? formActions : null; },
-    querySelectorAll(selector) {
-      if (selector !== ".project-item") return [];
-      const out = [];
-      const walk = (node) => {
-        for (const child of node.children || []) {
-          if (child.className.split(/\s+/).includes("project-item")) out.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return out;
-    },
-    focus() { this.focused += 1; },
-    scrollIntoView() { this.scrolled += 1; },
-    showModal() { this.open = true; },
-    close() { this.open = false; },
-  };
-  el.classList = {
-    add(name) { if (!el.className.split(/\s+/).includes(name)) el.className = (el.className + " " + name).trim(); },
-    remove(name) { el.className = el.className.split(/\s+/).filter((x) => x !== name).join(" "); },
-    contains(name) { return el.className.split(/\s+/).includes(name); },
-  };
-  return el;
-}
-
-const documentStub = {
-  getElementById(id) {
-    if (!byId.has(id)) {
-      const el = makeElement("div");
-      el.id = id;
-      byId.set(id, el);
-    }
-    return byId.get(id);
-  },
-  createElement(tag) { const el = makeElement(tag); created.push(el); return el; },
-  querySelector() { return null; },
-  querySelectorAll() { return []; },
-  addEventListener() {}, removeEventListener() {},
-};
-const sandbox = {
-  document: documentStub,
-  console,
-  setTimeout,
-  requestAnimationFrame(fn) { fn(); return 1; },
-};
-sandbox.window = sandbox;
-const window = sandbox;
-sandbox.PadiemSharedTooltip = { label() {} };
-sandbox.PadiemConfirmDialog = { confirm: async () => true };
-sandbox.padiemProjectDriveFolder = { reset() {}, loadStatus() {} };
-sandbox.PadiemProjectFileUpload = { upload: async () => ({ file: { id: "uploaded" } }) };
-vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(strictPath, "utf8"), sandbox, { filename: "_r5_strict_deps.js" });
-vm.runInContext(fs.readFileSync(modulePath, "utf8"), sandbox, { filename: "chat-project-module.js" });
-assert.equal(Object.prototype.propertyIsEnumerable.call(window, "PadiemChatProjectModule"), false);
-assert.equal(typeof window.PadiemChatProjectModule.create, "function");
-"""
-
-
-def _node(script: str, *args: Path) -> subprocess.CompletedProcess:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is not installed in this runner")
-    return subprocess.run(
-        [node, "-e", script, *(str(arg) for arg in args)],
-        capture_output=True, text=True, encoding="utf-8", timeout=60,
-    )
-
 
 def test_index_registration_and_app_owned_seams() -> None:
     assert INDEX.count("./chat-project-module.js") == 1
@@ -223,6 +123,7 @@ assert.equal(deleteButton.textContent, "T:project-delete");
 assert.equal(deleteButton.getAttribute("aria-label"), "T:project-delete-aria");
 assert.equal(formActions.children[0], deleteButton);
 assert.deepEqual(registrationLog, [
+  "projectTrashToggle click",
   "projectsNavButton click", "projectCreateButton click", "editProjectButton click",
   "exitProjectButton click", "projectDialogClose click", "projectDialogCancel click",
   "projectForm submit", "projectDeleteButton click", "projectFileInput change",

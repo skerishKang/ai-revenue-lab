@@ -213,6 +213,36 @@ async def test_shutdown_records_the_item_it_had_to_stop_instead_of_leaving_it_wo
 
 
 @pytest.mark.asyncio
+async def test_the_shutdown_hook_without_an_argument_uses_the_stop_window_and_stops_what_outlasts_it(monkeypatch):
+    # The hook is registered bare, so the window it uses is SHUTDOWN_DRAIN_SECONDS (#9705: 7 s,
+    # the small share of the unit's 30 s stop). A conversion that outlasts it ends as a
+    # finished, rerunnable item, the same as with an explicit window.
+    calls: list = []
+    monkeypatch.setattr(
+        document_convert_routes, "convert_pdf_to_markdown", _conversion_stand_in(0.5, calls)
+    )
+    monkeypatch.setattr(document_convert_routes, "SHUTDOWN_DRAIN_SECONDS", 0.05)
+    client, _app = await build_client()
+    try:
+        job_id = await open_job(client)
+        created = await upload(client, job_id, pdf_bytes(texts=["Hook page 1"]), name="hook.pdf")
+        item_id = created.json()["items"][0]["id"]
+        assert (await run_item(client, item_id)).status_code == 202
+
+        stopped = await document_convert_routes.drain_background_runs()
+
+        assert stopped == 1
+        item = (await client.get(
+            f"/api/document-conversions/items/{item_id}"
+        )).json()["item"]
+        assert item["status"] == "failed"
+        assert item["error_code"] == "convert_interrupted"
+        await asyncio.sleep(0.6)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_fresh_working_is_not_restarted_but_a_stale_row_is(monkeypatch):
     calls: list = []
     monkeypatch.setattr(

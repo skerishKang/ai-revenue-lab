@@ -21,6 +21,9 @@ from .oracle_mesh_contract import (
 )
 from .oracle_mesh_http import _text_value
 from .oracle_mesh_pc_paths import _pc_files_approved_root
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def legacy_map_lane_enabled(env: Any) -> bool:
@@ -172,16 +175,19 @@ class OracleMeshReturnSource:
 
     def command_target_matches(
         self, *, account_ref: str, device_id: str | None = None,
+        require_command_exec: bool = True,
     ) -> list[dict[str, Any]]:
         """Every command-capable row this account and optional pin select.
 
         command_target collapses this to the single-row verdict, so a
         refusal cannot say whether the grant row was missing or ambiguous.
         The count is exactly that difference, and a diagnostic code needs it.
+        A read-only lane may pass ``require_command_exec=False`` for alias
+        identity proof over its own read grant row.
         """
         return [
             row for row in self._rows
-            if row["command_exec"] is True
+            if (not require_command_exec or row["command_exec"] is True)
             and row["account_ref"] == account_ref
             and (
                 device_id is None
@@ -193,6 +199,7 @@ class OracleMeshReturnSource:
 
     def command_target(
         self, *, account_ref: str, device_id: str | None = None,
+        require_command_exec: bool = True,
     ) -> dict[str, Any] | None:
         """The single command-capable Mesh target for this verified account.
 
@@ -202,7 +209,10 @@ class OracleMeshReturnSource:
         is therefore never a command grant, and two competing rows stay a
         refusal rather than an arbitrary pick.
         """
-        matches = self.command_target_matches(account_ref=account_ref, device_id=device_id)
+        matches = self.command_target_matches(
+            account_ref=account_ref, device_id=device_id,
+            require_command_exec=require_command_exec,
+        )
         return dict(matches[0]) if len(matches) == 1 else None
 
     def device_hint_for(
@@ -447,7 +457,9 @@ async def _resolve_optional_secret(raw: Any) -> Any:
         resolved = getter()
         if hasattr(resolved, "__await__"):
             resolved = await resolved
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="oracle_mesh_source", stage="resolve_optional_secret", exc=exc)
         return None
     return resolved if isinstance(resolved, str) else None
 

@@ -20,15 +20,13 @@ import re
 
 from _r5_function_source import function_body
 from _support.claw_flow_accessibility_source import (
-    index_html, app_js, claw_run_js, claw_form_js, claw_status_js, workspace_css,
+    index_html, app_js, claw_run_js, claw_status_js, workspace_css,
 )
 
 INDEX = index_html()
 APP = app_js()
 # #7216 R5 A5a: Claw 실행·결과 본문은 chat-claw-run-module.js에 있다(핀은 정의 본문 기준).
 CLAW_RUN = claw_run_js()
-# R5 A5b: the manual form submit/preview handler lives in its own module.
-CLAW_FORM = claw_form_js()
 CLAW_STATUS = claw_status_js()
 WORKSPACE_CSS = workspace_css()
 
@@ -68,24 +66,6 @@ def test_outer_result_container_is_not_a_live_region() -> None:
     assert 'data-claw-state="idle"' in line
 
 
-def test_status_region_is_the_single_canonical_live_region() -> None:
-    line = _line(INDEX, 'id="clawStatus"')
-    assert 'role="status"' in line
-    assert 'aria-live="polite"' in line
-    live_regions = re.findall(r'aria-live="([^"]+)"', INDEX)
-    assert live_regions.count("polite") >= 2
-    assert 'aria-live="polite"' not in _line(INDEX, 'id="clawResultArea"')
-
-
-# ── A3 — input error association ──────────────────────────────────────────
-
-
-def test_request_input_is_described_by_status_region() -> None:
-    # #2532: aria-describedby moves onto the shared composer input while in claw state.
-    assert 'id="clawRequestText"' not in INDEX
-    assert 'input.setAttribute("aria-describedby", "clawStatus")' in (APP + CLAW_STATUS)
-
-
 def test_aria_invalid_set_on_error_and_cleared_otherwise() -> None:
     status_fn = function_body("setClawStatus", end="\n      }")
     assert 'input.setAttribute("aria-invalid", "true")' in status_fn
@@ -116,17 +96,10 @@ def test_mobile_breakpoint_preserved() -> None:
 
 def test_execute_and_artifact_flow_contract_unchanged() -> None:
     assert '"/api/claw/manual-intake/execute"' in CLAW_RUN
-    assert '"/api/claw/manual-intake/preview"' in CLAW_FORM
     assert re.search(r"/\^doc_\[A-Za-z0-9\]\{32\}\$/", CLAW_RUN)
     # B7: renderClawArtifactMeta 본문은 claw-run 모듈에 살고 app.js는
     # 등록부(app.provide("clawRun")) 경유로 연결된다(이중 소유 금지).
     assert "renderClawArtifactMeta" in CLAW_RUN
     assert 'app.provide("clawRun",' in APP
-    assert "downloadClawArtifact" in CLAW_RUN and "deps.downloadClawArtifact" in CLAW_FORM
-
-
-def test_action_chip_semantics_unchanged() -> None:
-    assert INDEX.count('data-claw-action=') >= 4
-    assert 'aria-pressed="false"' in INDEX
-    assert 'other.setAttribute("aria-pressed"' in CLAW_FORM
-    assert 'clawForm.wireModeChips(' in APP
+    # #9663 stage 4: the result-card download wiring lives in the run module.
+    assert "downloadClawArtifact(docId, fname)" in CLAW_RUN

@@ -9,10 +9,18 @@ tier against this map server-side and refuses anything else.
 """
 from __future__ import annotations
 
+import logging
+
 from starlette.requests import Request
 
 from padiem_control_plane.product_tier_routes import ProductTierLabel
-from padiem_control_plane.product_tier_routes_private import effective_active_route_for
+from padiem_control_plane.product_tier_routes_private import (
+    effective_active_route_for,
+    tier_image_order,
+)
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 B66_GRADES = ("free", "plus", "pro", "max")
 
@@ -43,6 +51,18 @@ def b66_grade_model_id(tier: object) -> str | None:
     return B66_GRADE_MODEL_IDS.get(tier)
 
 
+def b66_grade_image_model_ids(tier: object) -> tuple[str, ...]:
+    """The grade's ordered image models (Owner decision 2026-12-17), or ``()``.
+
+    Read from the private registry with the grade routes above. B14 moves an
+    image request to this order, so a reader that checks which model answered
+    accepts any model in it.
+    """
+    if not isinstance(tier, str) or tier not in B66_GRADES:
+        return ()
+    return tier_image_order(tier)
+
+
 async def b66_grade_model_id_for_request(request: Request, tier: object) -> str | None:
     """Return the centrally routed B66 grade model, or ``None`` when denied.
 
@@ -69,7 +89,9 @@ async def b66_verified_admin(request: Request, user_id: str) -> bool:
     if callable(is_admin) and isinstance(user_id, str) and user_id:
         try:
             return await is_admin(user_id) is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_grade_models", stage="b66_verified_admin", exc=exc)
             return False
     return False
 
@@ -103,6 +125,7 @@ __all__ = [
     "B66_GRADE_MODEL_IDS",
     "B66_GRADE_NAMES",
     "B66_GRADES",
+    "b66_grade_image_model_ids",
     "b66_grade_model_id",
     "b66_grade_model_id_for_request",
     "b66_tier_grant_permits",

@@ -383,7 +383,7 @@ class TestEmailChannel(unittest.TestCase):
         self.assertTrue(request.get_header("User-agent"), "a named user agent is required")
         self.assertEqual(json.loads(request.data), {
             "from": self.FROM, "to": [self.TO],
-            "subject": "[B66] 커넥터 감시 알림", "text": self.TEXT,
+            "subject": "[컴2] 커넥터 감시 알림", "text": self.TEXT,
         })
 
     def test_a_missing_name_sends_no_mail(self) -> None:

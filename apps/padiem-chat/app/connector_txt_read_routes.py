@@ -46,6 +46,9 @@ from .connector_txt_approval_material import (
     mint_txt_read_receipt,
 )
 from .history import HistoryError, HistoryForbidden
+from .pc_command_scope_recovery import (
+    CommandScopeRecoveryError, command_owner_scope, final_link_denial, recovery_error,
+)
 from .control_plane_broker_pairing_client import CloudflareCanonicalBrokerPairingClient
 from .control_plane_identity import IdentityBridgeError
 from .request_telemetry import emit_stage_event
@@ -97,6 +100,27 @@ class BrokerTxtReadSource:
             account_ref=account_ref, workspace_ref=workspace_ref,
             device_id=device_id, binding_ref=binding_ref,
         )
+
+    async def android_device_ids(
+        self, *, account_ref: str, workspace_ref: str,
+    ) -> set[str]:
+        """#9758: devices the Broker declares as Android phones."""
+        method = getattr(self._broker_client, "android_saf_profiles", None)
+        if not callable(method):
+            return set()
+        try:
+            profiles = await method(
+                account_ref=account_ref, workspace_ref=workspace_ref,
+            )
+        except Exception:
+            return set()
+        if not isinstance(profiles, list):
+            return set()
+        return {
+            item["device_id"] for item in profiles
+            if isinstance(item, dict)
+            and isinstance(item.get("device_id"), str) and item["device_id"]
+        }
 
     async def resolve_android_saf_profile(
         self, *, account_ref: str, workspace_ref: str, device_id: str,
@@ -160,6 +184,23 @@ def _response(payload: dict[str, Any], status: int = 200) -> JSONResponse:
 
 def _error(status: int, code: str) -> JSONResponse:
     return _response({"ok": False, "error": {"code": code}}, status)
+
+
+async def _android_device_ids(
+    broker: Any, *, account_ref: str, workspace_ref: str,
+) -> set[str]:
+    method = getattr(broker, "android_device_ids", None)
+    if not callable(method):
+        return set()
+    try:
+        ids = method(account_ref=account_ref, workspace_ref=workspace_ref)
+        if inspect.isawaitable(ids):
+            ids = await ids
+    except Exception:
+        return set()
+    if not isinstance(ids, (set, frozenset, list, tuple)):
+        return set()
+    return {value for value in ids if isinstance(value, str) and value}
 
 
 def _read_body(raw: bytes) -> dict[str, Any] | None:
@@ -228,6 +269,10 @@ async def choose_verified_txt_device(
             or not isinstance(directory.get("devices"), list)
             or len(directory["devices"]) > 24):
         return None, _error(409, "txt_read_no_usable_device")
+    android_ids = await _android_device_ids(
+        broker, account_ref=scope["account_ref"],
+        workspace_ref=scope["workspace_ref"],
+    )
     usable = []
     for item in directory["devices"]:
         if not isinstance(item, dict) or not isinstance(item.get("binding"), dict):
@@ -236,12 +281,19 @@ async def choose_verified_txt_device(
         if (binding.get("account_ref") != scope["account_ref"]
                 or binding.get("workspace_ref") != scope["workspace_ref"]):
             return None, _error(503, "txt_read_device_directory_unavailable")
+        platform = item.get("platform")
+        if isinstance(platform, str) and platform.strip().lower() in {
+            "android", "phone", "휴대폰",
+        }:
+            continue
         # The Broker directory never claims ONLINE: paired_offline means an
         # unrevoked registered device eligible for outbound queueing, not an
         # assertion that the Resident is currently running.
         if item.get("canonical_state") == "paired_offline":
-            if isinstance(binding.get("device_id"), str) and binding["device_id"]:
-                usable.append(binding["device_id"])
+            device_id = binding.get("device_id")
+            if (isinstance(device_id, str) and device_id
+                    and device_id not in android_ids):
+                usable.append(device_id)
     usable = sorted(set(usable))
     candidate = selected_device_id or (usable[0] if len(usable) == 1 else None)
     if candidate is not None:
@@ -360,6 +412,13 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
     ):
         return _error(404, "txt_read_run_unavailable")
 
+    if wire["device_id"] in await _android_device_ids(
+        broker_source, account_ref=account_ref,
+        workspace_ref=connector_workspace_ref,
+    ):
+        # The Resident execution profile is PC-only; a phone is refused
+        # before that lookup instead of failing as an unavailable profile.
+        return _error(409, "txt_read_no_usable_device")
     try:
         executable = await broker_source.installed_txt_execution_profile(
             account_ref=account_ref, workspace_ref=connector_workspace_ref,
@@ -386,6 +445,24 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         )
     except TxtApprovalMaterialError:
         return _error(400, "txt_read_refused")
+
+    try:
+        strict_account, strict_workspace, _ = await command_owner_scope(
+            request, identity=identity, session=session, owner_id=uid,
+            workspace_id=workspace_id, device_id=wire["device_id"],
+            stage="txt_read.owner_scope",
+        )
+    except CommandScopeRecoveryError as exc:
+        return _error(*recovery_error(str(exc)))
+    if strict_account != account_ref or strict_workspace != connector_workspace_ref:
+        return _error(*recovery_error("forbidden"))
+    link_denial = await final_link_denial(
+        request, owner_id=uid,
+        target={"device_id": wire["device_id"], "node_ref": wire["device_id"]},
+        required=True, account_ref=account_ref,
+    )
+    if link_denial is not None:
+        return _error(*link_denial)
 
     try:
         receipt = await broker_source.enqueue_txt_read_command(

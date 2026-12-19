@@ -1,7 +1,9 @@
 """#9615: harness tool-use rules, turn-end status, continuation ceiling.
 
 The rules themselves are prose for the model; the machine contracts pinned
-here are (1) the rules travel only on turns that carry tools, (2) the
+here are (1) the completion rules travel once on every turn via the shared
+dispatch pre-instruction while the remaining tool rules travel only on turns
+that carry tools, (2) the
 turn-end footer parses into a closed status, and (3) system continuations
 are marked and capped.
 """
@@ -28,10 +30,8 @@ from app.harness_tool_rules import (
 
 def test_rules_cover_verify_report_recover_shell_plan_handover():
     for needle in (
-        "Verify after the last edit",
         "not verified",
         "the tool reported no error",
-        "final report (done / verified / remaining)",
         "complete / in progress (next step) / needs confirmation",
         "a different approach once",
         "One shell step at a time",
@@ -40,7 +40,6 @@ def test_rules_cover_verify_report_recover_shell_plan_handover():
         "pc_edit",
         "pc_search",
         "list the steps first",
-        "handover note",
         "[turn-status: complete]",
         "[turn-status: in-progress]",
         "[turn-status: needs-confirmation]",
@@ -57,9 +56,21 @@ def test_rules_are_one_language_and_wire_status_is_english_only():
     assert "[turn-status: complete]" in HARNESS_TOOL_RULES
 
 
-def test_rules_travel_only_on_tool_bearing_turns():
+def test_completion_rules_once_on_every_turn_harness_rules_only_with_tools():
+    # #9615 dedup: the three completion rules live in the shared dispatch
+    # pre-instruction, so they appear exactly once on plain and tool turns
+    # alike; the English duplicates are gone, and the remaining tool rules
+    # still travel only on turns that carry tools.
+    # #9672 (stage 2): Core composes that pre-instruction once where the
+    # system message is built, and the Chat client no longer adds its own
+    # copy to additional_system_context. The counts below therefore read
+    # the final composed system instruction the model receives, not the
+    # client-side request field.
+    from datetime import datetime, timezone
+
     from app.b14_client import _execution_request
     from app.task_modes import get_task_mode, TaskMode
+    from padiem_ai_core.execution_runtime import _compose_system_instruction
 
     skill = get_task_mode()
 
@@ -74,11 +85,35 @@ def test_rules_travel_only_on_tool_bearing_turns():
 
     from padiem_ai_core.tool_channel import ToolDefinition
 
+    completion_markers = (
+        "마지막으로 고친 뒤에는 다시 읽거나",
+        "최종 보고로 끝내고",
+        "한도에 가까워지면 새 일을 시작하지 말고",
+    )
+    duplicate_markers = (
+        "Verify after the last edit",
+        "final report (done / verified / remaining)",
+        "handover note",
+    )
+    tool_only_markers = (
+        "the tool reported no error",
+        "One shell step at a time",
+        "[turn-status: complete]",
+    )
+    sample = datetime(2026, 12, 11, tzinfo=timezone.utc)
     plain = build(())
+    plain_context = _compose_system_instruction(plain, lambda: sample) or ""
     with_tools = build((ToolDefinition(name="pc_read", description="파일 읽기"),))
-    assert "Verify after the last edit" not in (plain.additional_system_context or "")
-    assert "Verify after the last edit" in (with_tools.additional_system_context or "")
-    assert "제품 맥락" in (with_tools.additional_system_context or "")
+    tool_context = _compose_system_instruction(with_tools, lambda: sample) or ""
+    for context in (plain_context, tool_context):
+        for marker in completion_markers:
+            assert context.count(marker) == 1, marker
+        for marker in duplicate_markers:
+            assert context.count(marker) == 0, marker
+    for marker in tool_only_markers:
+        assert plain_context.count(marker) == 0, marker
+        assert tool_context.count(marker) == 1, marker
+    assert "제품 맥락" in tool_context
 
 
 def test_turn_status_footer_parses_closed_values():

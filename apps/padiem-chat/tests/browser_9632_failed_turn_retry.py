@@ -123,8 +123,11 @@ class FailedTurnRetry(unittest.TestCase):
                 page.locator("#messageInput").fill(USER_TEXT)
                 page.locator("#sendButton").click()
                 page.wait_for_selector(".error-box .retry-button", timeout=15000)
-                assert STALL_COPY in page.locator("#messageList").inner_text(), \
-                    "live failure shows the stall copy"
+                live_text = page.locator("#messageList").inner_text()
+                assert live_text.count("모델 응답이 멈췄습니다.") == 1, \
+                    "live failure shows the stall heading once"
+                assert "다시 시도하면 이어서 받습니다." in live_text, \
+                    "live failure shows the short retry guide"
                 assert state["stream_calls"] == 1
 
                 # 2) 새로고침 → 저장된 대화를 열면 실패 턴과 버튼이 그대로 보인다

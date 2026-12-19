@@ -7,6 +7,12 @@
 /* ---- shared token defaults (fallback = light tokens, overridden per theme) ---- */
 :root {
   /* populated per theme; keep declarations here minimal so data-theme wins */
+  /* #9672: rich 시트는 기존 표 토큰만 읽고, 실제 값은 padiem-tokens.css의
+     각 테마 팔레트(--panel·--bg·--text·경계 토큰)가 제공한다. */
+  --rich-table-bg: var(--panel);
+  --rich-table-text: var(--text);
+  --rich-table-edge: var(--rich-response-inner-edge);
+  --rich-table-head-text: var(--text);
 }
 
 /* #7187 R3 2차: --line, --input-border-strong and --focus-ring now live in
@@ -25,8 +31,7 @@ html[data-theme="light"] body::after {
 html[data-theme="light"] .app-shell::before { display: none; }
 
 html[data-theme="light"] .brand { color: var(--text); letter-spacing: -.02em; font-weight: 750; }
-/* #9566: 로고 마크는 공통 브랜드 토큰(padiem-foundation.css)을 쓰므로
-   테마 덮개에서 로고를 빼고 아바타만 남긴다. */
+/* #9572 직전 복원: 로고 마크도 테마 덮개를 쓴다(아바타와 같은 채움). */
 html[data-theme="light"] .brand-mark,
 html[data-theme="light"] .assistant-avatar {
   background: var(--themes-light-avatar-fill);
@@ -234,8 +239,7 @@ html[data-theme="padiem-home"] .sidebar {
   --ws-control-muted-text: var(--text);
 }
 html[data-theme="padiem-home"] .brand { color: var(--text-deep-ink); letter-spacing: .02em; font-weight: 600; }
-/* #9566: 로고 마크는 공통 브랜드 토큰을 쓰므로 테마 덮개에서 로고를 빼고
-   아바타만 남긴다. */
+/* #9572 직전 복원: 로고 마크도 테마 덮개를 쓴다(아바타와 같은 채움·잉크). */
 html[data-theme="padiem-home"] .brand-mark,
 html[data-theme="padiem-home"] .assistant-avatar {
   background: var(--themes-home-glass-fill);
@@ -284,7 +288,7 @@ html[data-theme="padiem-home"] .composer { background: var(--themes-home-compose
 html[data-theme="padiem-home"] .composer-wrap { background: linear-gradient(to bottom, transparent, rgba(230,233,238,.84) 32%, var(--bg) 78%); }
 /* PADIEM_HOME chat-state — override dark cinematic chat selectors */
 html[data-theme="padiem-home"] .app-shell[data-state="chat"] .composer { background: var(--themes-home-composer-fill); }
-html[data-theme="padiem-home"] .composer textarea::placeholder { color: #7a869a; }
+html[data-theme="padiem-home"] .composer textarea::placeholder { color: var(--muted); }
 
 @media (max-width: 640px) {
   .topbar { flex-wrap: wrap; gap: 8px; min-height: auto; padding-block: 8px; }

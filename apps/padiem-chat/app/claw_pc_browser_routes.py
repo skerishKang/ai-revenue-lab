@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 
 from starlette.requests import Request
@@ -15,12 +16,15 @@ from . import oracle_mesh_read_return_routes as mesh
 from .pc_dispatch_ttl import chat_pc_dispatch_ttl
 from .connector_account_shadow import mode_connector_read
 from .claw_pc_browser_command import (
-    PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
+    BROWSER_CALL_REF, PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
 )
 from .claw_pc_browser_failure import failed_browser_dispatch
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 BROWSER_CAPTURE_PATH = "/api/claw/connector/browser-captures/{dispatch_id}"
-_CALL_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+_CALL_REF = BROWSER_CALL_REF
 _CAPTURE_DISPATCH = re.compile(r"^dsp_[0-9a-f]{32}$")
 _PREFIX = "pc_browser:"
 
@@ -207,7 +211,9 @@ async def _browser_call(request: Request, *, product: str):
             return mesh._error(403, "pc_scope_required")
     except mesh.HistoryForbidden:
         return mesh._error(403, "pc_scope_frozen")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_pc_browser_routes", stage="browser_call_run_scope", exc=exc)
         return mesh._error(503, "oracle_mesh_run_unavailable")
     if mode in ("command_status", "result"):
         try:

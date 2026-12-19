@@ -4,54 +4,38 @@ AI Revenue Lab is a public development and engineering repository for testing a 
 
 > Abundant AI production can do more than reduce cost; it can make new personalized digital products and revenue models economically viable.
 
-This repository publishes development and engineering source and policy only. PADIEM's internal business and operating governance is **not** published here; read the root [`AGENTS.md`](AGENTS.md) for the non-public governance location and the decision order.
+This repository publishes development and engineering source and policy only. Internal business and operating governance is **not** published here; read the root [`AGENTS.md`](AGENTS.md) for the non-public governance location and the decision order.
+
+한국어로 읽으려면 [`docs/README.md`](docs/README.md)의 문서 안내부터 보시면 됩니다.
+
+## What runs today
+
+- **Chat** is the general-user AI front door: conversations and Projects, plus utilities, calendar, automation, and a library, all inside the Chat product.
+- **Claw** runs in the browser, and the PC connector/helper pair lets it run commands on the owner's own Windows PC and bring the results back (#9124).
+- **One account** signs in across products; each product still owns its own roles, records, and authorization.
+- **Operations** are covered by the portfolio console for the owner/operator, separate from the user-facing products.
+- Shared platform packages provide the reusable AI core, control plane, auth verification, and conversation UI; model execution goes through B14.
+- Dated documents are evidence, not current authority; the canonical registries and product READMEs below say what is current.
 
 ## Documentation entrypoints
 
-Repository documentation is intentionally split between **current canonical authority** and historical/evidence documents. Start here:
+Repository documentation is split between **current canonical authority** and historical/evidence documents. Start here:
 
 - [`docs/README.md`](docs/README.md) — documentation map and authority rules
-- [`docs/architecture/PADIEM_AI_VERTICAL_STACK.md`](docs/architecture/PADIEM_AI_VERTICAL_STACK.md) — Padiem AI vertical platform architecture
+- [`docs/architecture/PADIEM_AI_VERTICAL_STACK.md`](docs/architecture/PADIEM_AI_VERTICAL_STACK.md) — platform architecture
 - [`docs/internal-platform/INTERNAL_PLATFORM_REGISTRY.md`](docs/internal-platform/INTERNAL_PLATFORM_REGISTRY.md) — IP-CORE / IP-ENGINE / IP-CONTROL / IP-SIDECAR
 - [`docs/product/AI_PRODUCT_CONSUMER_MATRIX.md`](docs/product/AI_PRODUCT_CONSUMER_MATRIX.md) — Chat, Claw, StoryMemory, Sidecar and other AI consumers
 - [`docs/portfolio/BUSINESS_REGISTRY.md`](docs/portfolio/BUSINESS_REGISTRY.md) — sole Business-number authority
 
-Dated, issue-numbered and phase-specific documents are valuable evidence but are not automatically current architecture or runtime authority.
-
 ## Core thesis
 
-The Lab focuses on:
-
-1. **Volume** — produce information/content at a scale human teams cannot economically sustain.
-2. **Speed** — react to events and user feedback quickly.
-3. **Concurrency** — coordinate implementation, research, validation, and operations in parallel.
-4. **Real-time reaction** — let current events and product state change the next output.
-5. **Personalization** — turn common source material into different products for different users.
-6. **Revenue evidence** — measure user behavior, operating cost, direct/attributable revenue, and willingness to pay.
-
-Canonical operating intent:
-
-- `docs/portfolio/AI_REVENUE_LAB_OPERATING_INTENT.md`
-
-More files, screens, agents, or deployments are not success by themselves. A Business advances when product, operating, user, and commercial evidence improve.
+The Lab focuses on volume, speed, concurrency, real-time reaction, personalization, and revenue evidence: produce at a scale human teams cannot economically sustain, react to events quickly, coordinate work in parallel, and measure user behavior, operating cost, and willingness to pay. Canonical intent is in `docs/portfolio/AI_REVENUE_LAB_OPERATING_INTENT.md`. More files, screens, agents, or deployments are not success by themselves; a Business advances when product, operating, user, and commercial evidence improve.
 
 ## Two registries: Businesses and Internal Platform
 
-AI Revenue Lab contains both independently operated Businesses/products and shared Padiem platform infrastructure. They use different identifiers and must not be mixed.
+Businesses/products and shared platform infrastructure use different identifiers and must not be mixed. Business numbering authority is only `docs/portfolio/BUSINESS_REGISTRY.md`. Businesses own their product UX, product-local authorization, records, persistence, deployment lifecycle, and commercial evidence.
 
-### Business / product portfolio
-
-Business numbering authority is only:
-
-```text
-docs/portfolio/BUSINESS_REGISTRY.md
-```
-
-Businesses own their product/domain UX, product-local authorization, records, persistence, deployment lifecycle and commercial evidence.
-
-### Padiem Internal Platform
-
-Shared AI infrastructure uses Internal Platform IDs rather than fake Business numbers:
+Shared infrastructure uses Internal Platform IDs:
 
 ```text
 IP-CORE     = Padiem AI Core
@@ -60,216 +44,51 @@ IP-CONTROL  = Padiem Control Plane
 IP-SIDECAR  = Padiem Embedded AI Runtime  [S2 source-present / non-production]
 ```
 
-B14 Korean AI Platform remains **Business 14** and is the Provider/model execution authority. Its Router is an internal B14 capability, not a separate Business or platform ID.
+B14 Korean AI Platform remains **Business 14** and is the Provider/model execution authority; its Router is an internal B14 capability, not a separate Business or platform ID. Canonical composition is: product domain + UX → IP-ENGINE (cross-runtime service boundary) → IP-CORE (reusable AI semantics/contracts/runtime) → B14 (provider/model catalog, routing, credentials, execution) → Provider / Model, with IP-CONTROL owning cross-cutting identity, tenant, entitlement, usage, and audit contracts. Product code must not create a second generic AI policy engine or Provider/model router. IP-SIDECAR's S2 package provides no real Engine transport, Provider calls, or Production activation.
 
-Canonical AI composition:
+## Portfolio and identity
 
-```text
-Product / Business domain + UX
-        │
-        ├─ optional IP-SIDECAR embedded shell/context/event layer
-        │
-        ▼
-IP-ENGINE  cross-runtime trusted service boundary
-        │
-        ▼
-IP-CORE    reusable AI semantics/contracts/runtime
-        │
-        ▼
-B14        provider/model catalog, routing, credentials, execution
-        │
-        ▼
-Provider / Model
+AI Revenue Lab is a portfolio of independently operated Businesses behind a shared portal identity (account, catalog, launcher), not one monolithic application. Shared authentication proves who signed in; each Business remains responsible for admission, internal identities, roles, records, databases, secrets, deletion, deployment, and evidence unless a separately accepted shared contract explicitly owns that concern. One account across products does not imply universal product access.
 
-IP-CONTROL = cross-cutting identity / tenant / entitlement / usage / audit
-             and neutral cross-product declarations
-```
-
-Same-runtime/library consumers may use IP-CORE directly only where architecture explicitly permits it. Product code must not create a second generic AI policy engine or Provider/model router. IP-SIDECAR's current S2 package does not provide real Engine transport, Provider calls or Production activation.
-
-## Portfolio architecture
-
-AI Revenue Lab is a portfolio of independently operated Businesses, not one monolithic application.
-
-```text
-shared portfolio identity
-          │
-          ▼
- AI Revenue Lab Portal
- account · catalog · launcher
-          │
-   ┌──────┼──────┐
-   ▼      ▼      ▼
-Business 1  Business 2  Business N
-own app     own app     own app
-own roles   own roles   own roles
-own DB      own DB      own DB
-```
-
-Shared authentication proves who authenticated; each Business remains responsible for admission, internal identities, roles, records, databases, secrets, deletion, deployment, and evidence unless a separately accepted shared authority explicitly owns that concern.
-
-Canonical portfolio references:
-
-- `docs/decisions/ADR-0003-shared-portal-isolated-products.md`
-- `docs/product/AI_REVENUE_LAB_PORTAL_CONTRACT.md`
-- `docs/portfolio/BUSINESS_REGISTRY.md`
-- `docs/portfolio/BUSINESS_EXPANSION_LINEAGE.md`
-- `docs/portfolio/EXTERNAL_PORTFOLIO_PROJECTS.md`
-- `docs/architecture/PORTAL_PRODUCT_INTEGRATION_CONTRACT.md`
-
-## Repository model
-
-Product/runtime workspaces live under `apps/` when a runtime is authorized. Shared Padiem packages live under `packages/`. Bounded visual/product-evidence work may remain under `reference/`.
-
-```text
-apps/                         # products and runtime services
-packages/
-├─ padiem-ai-core/            # IP-CORE
-├─ padiem-control-plane/      # IP-CONTROL
-└─ padiem-embedded-runtime/   # IP-SIDECAR S2 source; non-production
-
-docs/                         # canonical docs + evidence/history
-reference/                    # bounded review/reference workspaces
-```
-
-`apps/padiem-ai-engine/` is IP-ENGINE even though its runtime packaging lives under `apps/`; that filesystem location does not make it a numbered Business.
-
-Some source-of-truth projects remain in external repositories. They are tracked in `docs/portfolio/EXTERNAL_PORTFOLIO_PROJECTS.md` or the relevant successor lineage rather than recreated as fake internal placeholders.
-
-Workspace existence does not itself create canonical numbering, owner approval, backend authorization, or Production readiness.
-
-## Selected product relationships to the AI stack
+## Products today
 
 ### B62 · Padiem Chat
 
-Padiem Chat owns the general chat product surface: conversations, Projects, attachments, Saved Outputs, modes and product context presentation. Reusable execution/grounding/evidence semantics belong to Core; cross-runtime paths use Engine; Provider/model execution belongs to B14.
+Chat owns the general chat surface: conversations, Projects, attachments, Saved Outputs, modes, utilities, calendar, automation, and library. Reusable execution/grounding/evidence semantics belong to Core; cross-runtime paths use Engine; Provider/model execution belongs to B14. See [`apps/padiem-chat/README.md`](apps/padiem-chat/README.md).
 
-### B54 · Padiem Claw / Korean AI Code Agent
+### B54 · Padiem Claw and the PC connector
 
-Canonical source remains `apps/korean-ai-code-agent/**`. Claw owns repository/task/run/workspace/GitHub product semantics. Generic Agent/Tool/Skill/approval/recovery/orchestration semantics belong to Core, with Engine as the cross-runtime service boundary and B14 as model execution authority.
+Claw (`apps/korean-ai-code-agent/`) owns repository, task, run, and workspace product semantics in the browser. The PC connector program and its supervised local helper (`apps/claw-connect/`, see [`apps/claw-connect/README.md`](apps/claw-connect/README.md)) connect a user's Windows PC so commands can run there under the owner's account and results return through the same result path; the design umbrella is #9124. Generic Agent/Tool/Skill/approval/recovery semantics belong to Core, with Engine as the cross-runtime boundary and B14 as model execution authority.
 
-### B61 · StoryMemory
+### Other named products
 
-StoryMemory owns reader/domain semantics including canonical locators, reading progress, knowledge ceiling, annotations and spoiler/no-future behavior. Bible/classic-work locator meaning remains product-owned. Generic retrieval permission/context/evidence semantics belong to Core; Engine projects them across runtimes; B14 executes models.
+B61 StoryMemory owns reader/domain semantics (canonical locators, reading progress, knowledge ceiling, annotations, spoiler behavior). B53 Padiem Sidecar is the commercial product; IP-SIDECAR is the separate reusable embedded runtime under `packages/padiem-embedded-runtime/` (S2 source, non-production). B14 owns the Provider/model registry, credentials, route validation, and upstream execution; see [`apps/korean-ai-platform/README.md`](apps/korean-ai-platform/README.md). The portfolio console (`apps/portfolio-console/`) is the private owner/operator control tower, not the user-facing portal; see [`apps/portfolio-console/README.md`](apps/portfolio-console/README.md).
 
-### B53 · Padiem Sidecar vs IP-SIDECAR
+## Repository model
 
-These are distinct identities:
+Product/runtime workspaces live under `apps/`; shared packages live under `packages/` (`padiem-ai-core/`, `padiem-control-plane/`, `padiem-embedded-runtime/`, `padiem-auth-verify/`, `padiem-conversation-ui/`); canonical docs and evidence/history live under `docs/`; bounded review work may remain under `reference/`. `apps/padiem-ai-engine/` is IP-ENGINE despite living under `apps/`. Workspace existence alone creates no numbering, approval, authorization, or Production readiness. Some source-of-truth projects remain in external repositories and are tracked in `docs/portfolio/EXTERNAL_PORTFOLIO_PROJECTS.md` rather than recreated as placeholders.
 
-```text
-B53 Padiem Sidecar
-= commercial product / onboarding / packaging / customer journey
+## Deployment
 
-IP-SIDECAR
-= reusable embedded AI runtime primitives
-= packages/padiem-embedded-runtime/
-= S2 minimal runtime contract source-present
-= no real Engine transport / no Provider execution / no Production activation
-```
+Production deploys pin an exact main SHA and ship only what changed. The host procedure is `deploy/host-com2/deploy_from_main.sh` (see [`deploy/host-com2/README.md`](deploy/host-com2/README.md)): it refuses any SHA that is not current `origin/main`, plans by default, prints the changed paths, and deploys or skips each service from that diff. The Chat release command is `deploy/chat-release/release_chat.ps1` (see [`deploy/chat-release/README.md`](deploy/chat-release/README.md)): it fixes the SHA, runs the host deploy, publishes the front assets, verifies the result, and rolls back to the recorded version on failure. Direct/manual deployment, DNS changes, credential mutation, and rollback require the applicable release policy and explicit authority; see `docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md`.
 
-See `docs/internal-platform/sidecar/README.md`.
+## CI and tests
 
-### B14 · Korean AI Platform
+On Chat app changes, the full B62 Chat pytest suite runs as four shards split by measured time that together cover every test file exactly once (`.github/workflows/b62-padiem-chat-ci.yml`, `.github/scripts/b62_chat_pytest_shards.py`). Browser tests run nightly over the whole browser-test set in four shards and in observation mode after each relevant main push (`.github/workflows/b62-chat-browser-nightly.yml`), and a nightly workflow runs each app suite against latest main (`.github/workflows/nightly-main-full-suite.yml`). Structural guards — the structure ratchet, test/source file-size caps, and the tier-limit guard (`.github/workflows/tier-limit-guard.yml`) — fail closed when numbers grow instead of shrinking.
 
-B14 is Padiem's general AI Router Platform and owns Provider/model registry, inference credentials, executable route validation, provider adapters and actual upstream model execution. Current Padiem product-tier declarations are neutral shared declarations in Control Plane; B14 remains final executability authority.
+## Working rules
 
-See `apps/korean-ai-platform/README.md`.
-
-## Portfolio Console
-
-`apps/portfolio-console/` is the private owner/operator control tower, not the user-facing Portal.
-
-Its static Business identity must agree with the canonical registries and successor lineage. Volatile facts such as Issue/PR/SHA/CI/deployment/health are synchronized separately. Owner/product decisions remain human-governed evidence, not derived from green automation alone.
-
-## Development operating model
-
-Canonical entry point:
-
-- `AGENTS.md`
-
-Supporting policy:
-
-- `docs/operations/AI_DEVELOPMENT_OPERATING_POLICY.md`
-- `docs/operations/TEST_SCOPE_AND_DELIVERY_POLICY.md` — repository-wide test budgeting, CI relevance, compact reporting and delivery stop rules
-- `docs/operations/WORKFLOW_STATUS_MODEL.md`
-- `docs/operations/EVIDENCE_REQUIREMENTS.md`
-- `docs/operations/UI_UX_BACKEND_PHASE_GATES.md`
-- `docs/operations/NEW_BUSINESS_UI_FIRST_PLAYBOOK.md`
-- `docs/operations/BACKEND_MVP_OPERATING_POLICY.md`
-- `docs/operations/DIRECT_PRODUCTION_DEPLOYMENT_AND_ROLLBACK_POLICY.md`
-
-Current product-development mode remains evidence-driven rather than ceremony-driven. Repository-wide testing is also claim-driven: bounded fixes use focused regression plus affected CI, while unrelated CI fan-out, repeated unchanged smoke, and automatic whole-product retesting are not default completion gates. The Web CTO chooses the smallest slice that answers the current uncertainty; UI, UX, backend/runtime, security, deployment and commercial verdicts remain distinguishable evidence classes.
-
-## Evidence standard
-
-Before implementation/review/merge, record and re-read the relevant subset of:
-
-- repository and current `main`;
-- exact base/head SHA;
-- target branch;
-- allowed/forbidden paths;
-- changed files/diff;
-- acceptance criteria/non-goals;
-- CI/check status;
-- exact-head local/browser/runtime evidence when required;
-- owner-only decisions still pending.
-
-CI proves only what it actually executes. Wrong-project Preview deployments, accessible URLs, or HTTP 200 responses do not prove the intended reviewed revision.
+- CSS ships through component and theme sheets with tokens only: no override stacking and no `!important` outside the single documented accessibility exception; see [`docs/operations/CHAT_CSS_STRUCTURE.md`](docs/operations/CHAT_CSS_STRUCTURE.md).
+- Ratchet, file-cap, and tier-limit numbers are alarms, not budgets to raise: new work goes in new modules/files, and expectations are not lowered to pass. See [`docs/operations/AI_DEVELOPMENT_OPERATING_POLICY.md`](docs/operations/AI_DEVELOPMENT_OPERATING_POLICY.md) and [`docs/operations/TEST_SCOPE_AND_DELIVERY_POLICY.md`](docs/operations/TEST_SCOPE_AND_DELIVERY_POLICY.md).
+- Record the evidence subset that applies (base/head SHA, changed files, acceptance criteria, CI status) before implementation, review, and merge. CI proves only what it actually executes; an accessible URL or HTTP 200 does not prove the intended reviewed revision.
 
 ## Source readiness is not Production activation
 
-This distinction applies across Core, Engine, Control Plane, Sidecar, products and B14:
-
 ```text
-SOURCE_PRESENT
-!= CONTRACT_AVAILABLE
-!= BINDING_CONFIGURED
-!= PROVIDER_READY
-!= DEPLOYED
-!= PRODUCTION_ACCEPTED
+SOURCE_PRESENT != CONTRACT_AVAILABLE != BINDING_CONFIGURED
+!= PROVIDER_READY != DEPLOYED != PRODUCTION_ACCEPTED
 ```
 
-A class, route, manifest entry, UI control or passing unit test does not by itself prove a live Provider, secret, database, connector or Production binding.
-
-## Deployment model
-
-For Git-connected Production targets, after the required source/evidence/authority gates:
-
-```text
-validated exact head
-→ authorized expected-head merge
-→ configured Production deployment path
-→ Production acceptance against resulting revision
-→ reviewed fix/revert recovery when required
-```
-
-Direct/manual deployment, DNS changes, credential mutation and rollback require the repository's applicable release policy and explicit authority.
-
-## Identity and product access
-
-Shared portfolio identity does not imply universal product access:
-
-```text
-verified shared identity
-→ stable portal identity
-→ product-local identity mapping
-→ product-local role and record authorization
-```
-
-Control Plane may own accepted canonical subject/tenant/entitlement contracts, but each product remains responsible for its product-specific admission and record authorization unless a shared contract explicitly replaces that responsibility.
-
-## Governance / business evidence
-
-Every experiment should record the relevant subset of:
-
-- cash infrastructure cost;
-- paid AI/model/provider cost;
-- free-model usage;
-- human/operator time;
-- generated outputs;
-- user engagement/retention;
-- direct or attributable revenue;
-- willingness to pay;
-- service-led workload and margin.
+A class, route, manifest entry, UI control, or passing unit test does not by itself prove a live Provider, secret, database, connector, or Production binding.
 
 The goal is not to prove that one model is best. The goal is to determine whether AI-native production can create products and economics that would not be viable with conventional human production alone.

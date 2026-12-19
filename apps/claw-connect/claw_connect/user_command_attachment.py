@@ -9,8 +9,13 @@ import secrets
 import struct
 import tempfile
 import threading
+import time
 
 from .user_session_helper import STAGE2_SHELLS, USER_HELPER_REFUSED, UserHelperError
+
+#: A finished job whose acknowledgement never arrived must not hold up an update drain forever.
+#: The client's own reply backstop is at least 180 seconds; this leaves a margin past it.
+DELIVERY_GRACE_SECONDS = 300  # tier-limit-keep: 4 마지막 결과 전달 확인을 기다리는 상한(초)
 
 
 def _refused(detail="the command attachment did not verify"):
@@ -44,6 +49,7 @@ class _CommandAttachment:
         self.output = tempfile.TemporaryFile()
         self.end = 0
         self.final = None
+        self.finished_at = None
         self.receipt = secrets.token_hex(16)
         self.readers = 0
         self.started = False
@@ -62,6 +68,7 @@ class _CommandAttachment:
                 self.end += len(data)
             elif self.final is None:
                 self.final = {**frame, "job_receipt": self.receipt}
+                self.finished_at = time.monotonic()
                 if status == "ok" and self.stop.is_set():
                     self.final["status"] = "cancelled"
             self.changed.notify_all()
@@ -85,6 +92,17 @@ class _CommandAttachment:
                 raise _refused()
             self.acknowledged = True
             self._release_output()
+
+    def awaiting_delivery(self):
+        with self.changed:
+            if self.acknowledged:
+                return False
+            if self.final is None:
+                return True
+            finished_at = self.finished_at
+        if finished_at is None:
+            return True
+        return time.monotonic() - finished_at < DELIVERY_GRACE_SECONDS
 
     def _release_output(self):
         if self.acknowledged and not self.readers and self.output is not None:
@@ -222,7 +240,8 @@ class CommandAttachments:
 
     def awaiting_delivery(self):
         with self.lock:
-            return any(not job.acknowledged for job in self.jobs.values())
+            jobs = list(self.jobs.values())
+        return any(job.awaiting_delivery() for job in jobs)
 
     def close(self):
         with self.lock:

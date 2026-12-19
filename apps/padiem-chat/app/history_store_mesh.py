@@ -15,18 +15,21 @@ from typing import Any
 
 from .history_constants import (
     ORACLE_MESH_CLAIMABLE_SQL, ORACLE_MESH_CLAIM_LEASE_SECONDS,
-    ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
+    ORACLE_MESH_COMMAND_FIFO_SQL, ORACLE_MESH_COMMAND_SLOT_SQL, ORACLE_MESH_FAIR_ORDER_SQL, ORACLE_MESH_UNREDELIVERABLE_SQL,
 )
 from .history_errors import HistoryError, HistoryForbidden
 from .history_mesh_original import MAX_MESH_PATH_CHARS, MAX_MESH_REFERENCE_CHARS, MAX_MESH_ROW_BYTES, ORACLE_MESH_ORIGINAL_MAX_BYTES, _MESH_PATH_FIELDS
 from .history_rows import _changed_rows, _tagged
 from .history_text import _iso, _lane_count_age, _lane_node, _now_iso
 from .history_store_core import StoreCore
+from .history_store_mesh_streams import read_mesh_stream, store_mesh_stream
 from .history_store_mesh_attempts import (
-    finish_attempt, inspect_attempt, receive_attempt, store_attempt_original,
+    finish_attempt, inspect_attempt, legacy_pin_matches, prepare_image_receipt,
+    receive_attempt, store_attempt_original,
 )
 from .history_store_mesh_file_receipts import validate_file_receipt, retained_file_dispatch
 from .history_store_mesh_job_meta import JobMetaStore
+from .history_store_mesh_owner import oracle_mesh_dispatch_for_owner
 
 
 class MeshDispatchStore(StoreCore):
@@ -339,6 +342,7 @@ class MeshDispatchStore(StoreCore):
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
             "OR active.device_id=candidate.device_id)) "
+            f"AND {ORACLE_MESH_COMMAND_FIFO_SQL} "
             f"ORDER BY {ORACLE_MESH_FAIR_ORDER_SQL} LIMIT 1",
             "pending", now, int(short_only is True), now, now,
         )
@@ -401,7 +405,8 @@ class MeshDispatchStore(StoreCore):
             "WHERE active.dispatch_id<>candidate.dispatch_id AND active.state='pending' "
             "AND active.nonce_sha256 IS NOT NULL AND active.claimed_until>? "
             "AND (active.node_ref=candidate.node_ref "
-            "OR active.device_id=candidate.device_id))",
+            "OR active.device_id=candidate.device_id)) "
+            f"AND {ORACLE_MESH_COMMAND_FIFO_SQL}",
             nonce_sha256,
             _iso(moment + timedelta(seconds=ORACLE_MESH_CLAIM_LEASE_SECONDS)),
             now, dispatch_id, "pending", now, now, now,
@@ -482,7 +487,7 @@ class MeshDispatchStore(StoreCore):
         )
         return _changed_rows(stopped) + _changed_rows(running)
 
-    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id: str) -> bool:
+    async def oracle_mesh_dispatch_cancellation(self, *, dispatch_id: str, active_only: bool = False) -> bool | None:
         """Whether the owner stopped one already-claimed dispatch, for the executor.
 
         One bounded read on a single column, addressed only by the dispatch id the
@@ -490,9 +495,27 @@ class MeshDispatchStore(StoreCore):
         for anything it cannot read: an unreachable store must not look like an
         owner's stop, because ``False`` leaves the running command alone while
         ``True`` ends it.
+
+        With ``active_only``, return the stop flag from the same pending and
+        unexpired row, or None when the token-only read is no longer valid.
         """
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise HistoryError("dispatch_id is required")
+        if active_only:
+            row = await self._first(
+                "SELECT termination, expires_at FROM oracle_mesh_dispatch WHERE dispatch_id=? AND state=?",
+                dispatch_id, "pending",
+            )
+            if not isinstance(row, dict):
+                return None
+            try:
+                expires = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
+                now = datetime.fromisoformat(_now_iso().replace("Z", "+00:00"))
+                if expires.tzinfo is None or expires <= now:
+                    return None
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                return None
+            return row.get("termination") == "cancelled"
         row = await self._first(
             "SELECT termination FROM oracle_mesh_dispatch "
             "WHERE dispatch_id=? AND state=?",
@@ -607,7 +630,8 @@ class MeshDispatchStore(StoreCore):
     async def consume_oracle_mesh_dispatch(
         self, *, dispatch_id: str, nonce: str, node_ref: str | None = None,
         inspect_result: bool = False, result_receipt: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
+        image_receipt_mode: str | None = None,
+    ) -> dict[str, Any] | bool | None:
         """#4139 — accept one result submission for one dispatch, atomically.
 
         Two clearly separated paths:
@@ -631,6 +655,11 @@ class MeshDispatchStore(StoreCore):
         row's own target. A result produced on another PC is never attached to
         this dispatch, even with a valid nonce.
         """
+        if image_receipt_mode is not None and await prepare_image_receipt(
+            self, image_receipt_mode, result_receipt, inspect_result,
+        ):
+            return True
+
         import hashlib as _hashlib
         import hmac as _hmac
 
@@ -732,16 +761,7 @@ class MeshDispatchStore(StoreCore):
             content_sha256, content_bytes, dispatch_id,
         )
         if _changed_rows(written) != 1:
-            pinned = await self._first(
-                "SELECT result_sha256, result_bytes FROM oracle_mesh_dispatch "
-                "WHERE dispatch_id=?",
-                dispatch_id,
-            )
-            return (
-                pinned is not None
-                and pinned.get("result_sha256") == content_sha256
-                and pinned.get("result_bytes") == content_bytes
-            )
+            return await legacy_pin_matches(self, dispatch_id, content_sha256, content_bytes)
         if termination is not None:
             # #5015: the executor-observed termination/exit_code travels with
             # the pinned result so the model lane re-feeds the exact evidence
@@ -874,17 +894,15 @@ class MeshDispatchStore(StoreCore):
         bucket = self.full_context_bucket
         if bucket is None or not callable(getattr(bucket, "put", None)):
             raise HistoryError("private full model-context storage is unavailable")
-        import inspect as _inspect
         key = self._context_key(conversation_id, message_id)
         result = bucket.put(key, data, httpMetadata={"contentType": "text/plain; charset=utf-8"})
-        if _inspect.isawaitable(result):
+        if inspect.isawaitable(result):
             await result
         return key
 
     async def store_oracle_mesh_original_bytes(
-        self, *, user_id: str, dispatch_id: str, conversation_id: str,
-        message_id: str, raw: bytes, media_type: str,
-        expected_sha256: str, expected_bytes: int, verified: Any = None,
+        self, *, user_id: str, dispatch_id: str, conversation_id: str, message_id: str,
+        raw: bytes, media_type: str, expected_sha256: str, expected_bytes: int, verified: Any = None,
     ) -> str:
         """#4139 — keep one desktop screenshot in the private R2 original store.
 
@@ -967,29 +985,9 @@ class MeshDispatchStore(StoreCore):
             raise HistoryError("mesh original does not match the pinned result")
         return payload, pinned_sha
 
-    async def get_oracle_mesh_dispatch_for_owner(
-        self, *, user_id: str, dispatch_id: str
-    ) -> dict[str, Any] | None:
-        """#4139 — one dispatch row for its owning account, or None.
-
-        The retrieval route re-derives the conversation and the result id
-        from this row; an unknown id or a foreign account both return None
-        so the route answers 404 without disclosing which part failed.
-        """
-        if not isinstance(user_id, str) or not user_id:
-            return None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            return None
-        # #5015: the 049 termination/exit_code columns are required. A database
-        # without them raises here and every caller fails closed (503), so a
-        # missing migration can never read as a successful deploy.
-        row = await self._first(
-            "SELECT dispatch_id, user_id, run_id, kind, command_id, revision_ref, tool_request_ref, "
-            "result_sha256, result_bytes, termination, exit_code, state "
-            "FROM oracle_mesh_dispatch WHERE dispatch_id=? AND user_id=?",
-            dispatch_id, user_id,
-        )
-        if row is None:
-            return None
-        return _tagged(row)
-
+    async def store_oracle_mesh_stream_bytes(self, **fields):
+        return await store_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
+    async def read_oracle_mesh_stream_bytes(self, **fields):
+        return await read_mesh_stream(self._dispatch, self.full_context_bucket, self._context_key, **fields)
+    async def get_oracle_mesh_dispatch_for_owner(self, **fields):
+        return await oracle_mesh_dispatch_for_owner(self._first, **fields)

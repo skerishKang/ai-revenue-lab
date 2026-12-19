@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import re
 from datetime import date, timedelta, timezone, datetime
 from typing import Any
@@ -123,7 +125,10 @@ def parse_native_calendar_intent(text: str, *, timezone_name: str | None = None)
 
     try:
         validate_timezone(timezone_name)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="native_calendar_intent",
+            stage="parse_native_calendar_intent", exc=exc)
         return {"version": "native-calendar-tool.v1", "op": "clarify",
                 "args": {}, "question": "유효한 시간대를 알려주세요."}
 
@@ -204,7 +209,10 @@ def _local_iso(d: date, time_str: str, tz_name: str) -> str | None:
         from zoneinfo import ZoneInfo
         dt = datetime.combine(d, datetime.strptime(time_str, "%H:%M:%S").time(), tzinfo=ZoneInfo(tz_name))
         return dt.isoformat()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="native_calendar_intent",
+            stage="_local_iso", exc=exc)
         return None
 
 
@@ -216,6 +224,9 @@ def latest_user_text(messages):
 
 
 from .native_calendar_adapter import NativeCalendarAdapterError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 async def try_native_calendar_chat(request, store, uid, messages, timezone_name=None, turn_key=None):
     """Best-effort native Calendar execution for a clearly local calendar request."""

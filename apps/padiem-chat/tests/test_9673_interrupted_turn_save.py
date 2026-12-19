@@ -76,7 +76,8 @@ def _store():
         "project_id TEXT, title TEXT, product_scope TEXT NOT NULL DEFAULT 'b62-chat', created_at TEXT, updated_at TEXT, "
         "deleted_at TEXT);"
         "CREATE TABLE messages (id TEXT PRIMARY KEY, conversation_id TEXT, "
-        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT);"
+        "sequence_number INTEGER, role TEXT, content TEXT, created_at TEXT, "
+        "status TEXT NOT NULL DEFAULT 'complete');"
     )
     return D1HistoryStore(SqliteD1(db)), db
 
@@ -139,7 +140,7 @@ async def _disconnect_after_first_delta(app) -> list[bytes]:
     return bodies
 
 
-def test_disconnect_while_stalled_saves_question_with_interrupted_mark():
+def test_disconnect_while_stalled_saves_partial_answer():
     store, db = _store()
     client = _StallAfterFirstDelta()
     app = _app(client, store)
@@ -151,10 +152,11 @@ def test_disconnect_while_stalled_saves_question_with_interrupted_mark():
     bodies, rows = asyncio.run(scenario())
     assert any(b"event: delta" in chunk for chunk in bodies)
     assert client.closed is True
-    assert rows == [("user", USER_TEXT), ("assistant", INTERRUPTED)]
+    assert rows == [("user", USER_TEXT), ("assistant", "부분 답변")]
+    assert db.execute("SELECT status FROM messages WHERE role='assistant'").fetchone()[0] == "partial"
 
 
-def test_closed_stream_generator_saves_question(monkeypatch):
+def test_closed_stream_generator_saves_partial_answer(monkeypatch):
     store, db = _store()
     app = _app(_StallAfterFirstDelta(), store)
     captured = []
@@ -188,7 +190,8 @@ def test_closed_stream_generator_saves_question(monkeypatch):
         return _rows(db)
 
     rows = asyncio.run(scenario())
-    assert rows == [("user", USER_TEXT), ("assistant", INTERRUPTED)]
+    assert rows == [("user", USER_TEXT), ("assistant", "부분 답변")]
+    assert db.execute("SELECT status FROM messages WHERE role='assistant'").fetchone()[0] == "partial"
 
 
 def test_reopened_interrupted_turn_is_failed_and_kept_out_of_context():

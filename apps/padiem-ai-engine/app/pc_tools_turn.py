@@ -21,6 +21,9 @@ from padiem_ai_core.contracts import RunStatus
 from padiem_ai_core.tool_channel import ToolDefinition
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 from app.service import ServiceContractError
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SCOPES = ("query_drives", "files_list", "files", "files_write", "browser")
 BROWSER_NAMES = ("browser_open", "browser_read", "browser_screenshot", "browser_act")
@@ -279,7 +282,9 @@ class CatalogToolCapabilities:
             if not isinstance(rows, list):
                 return None
             return next((row for row in rows if isinstance(row, dict) and row.get("id") == model_id), None)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_tools_turn", stage="model_row", exc=exc)
             return None
 
     async def __call__(self, model_id):

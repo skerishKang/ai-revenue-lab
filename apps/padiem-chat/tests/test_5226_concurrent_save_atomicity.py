@@ -46,6 +46,9 @@ MIGRATION_NAMES = (
     # test is the one the release actually runs — migration 078 included.
     "078_project_files_doc_kind.sql",
     "105_conversation_soft_delete.sql",
+    "171_project_files_trash.sql",
+    "172_project_files_purging_at.sql",
+    "173_project_trash.sql",
 )
 
 OWNER = "usr_" + "a" * 32
