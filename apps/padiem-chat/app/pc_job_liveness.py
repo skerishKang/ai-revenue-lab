@@ -97,7 +97,7 @@ async def _beat(request: Any, device_id: str) -> Any:
     if not callable(loader):
         return None
     try:
-        return await loader(device_id)
+        return await loader(device_id=device_id)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_job_liveness", stage="beat", exc=exc)

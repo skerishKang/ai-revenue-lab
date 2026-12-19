@@ -100,6 +100,7 @@
     "test_261209_b14_client_app_headers.py": "B14_MANAGED",
     "test_chat_b14_default_turn_wire_contract.py": "B14_MANAGED",
     "test_tier_image_order_scan_reader.py": "B14_MANAGED",
-    "test_pc_helper_evidence_presence_load_261219.py": "NO_MODEL"
+    "test_pc_helper_evidence_presence_load_261219.py": "NO_MODEL",
+    "test_oracle_mesh_lane_status_presence_load_261219.py": "NO_MODEL"
   }
 }
