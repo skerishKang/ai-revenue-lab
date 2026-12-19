@@ -469,6 +469,8 @@ async def b66_quote_models(request: Request) -> JSONResponse:
     # The raw model catalog stays unchanged for existing/admin consumers.
     grade_order = ("free", "plus", "pro", "max")
     member_grade = await verified_member_grade(request, uid, access)
+    if isinstance(member_grade, JSONResponse):
+        return member_grade
     permitted = grade_order[:grade_order.index(member_grade)+1]
     grade_choices = []
     for grade in permitted:
@@ -539,6 +541,8 @@ async def b66_quote_interpret(request: Request) -> JSONResponse:
             expected_model = ADMIN_B14_MODEL_ID
         else:
             member_grade = await verified_member_grade(request, uid, access)
+            if isinstance(member_grade, JSONResponse):
+                return member_grade
             if grade_order.index(selected_grade) > grade_order.index(member_grade):
                 return _error(403, "tier_not_available", "이용 등급 이하의 AI 등급을 선택해 주세요.")
             expected_model = await b66_grade_model_id_for_request(request, selected_grade)

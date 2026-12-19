@@ -112,6 +112,8 @@ async def _resolve_effective_grade(request, uid: str | None, requested) -> str |
         chosen = str(requested or "").strip().lower()
         return chosen if chosen in CONVERSATION_GRADES else "admin"
     allowed = await verified_member_grade(request, uid)
+    if isinstance(allowed, JSONResponse):
+        return allowed
     chosen = str(requested or "").strip().lower()
     if chosen == "admin" or (chosen in member_grade_access.GRADES
                              and member_grade_access.GRADES.index(chosen) > member_grade_access.GRADES.index(allowed)):

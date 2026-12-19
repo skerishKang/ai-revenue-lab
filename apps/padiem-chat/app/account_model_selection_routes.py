@@ -51,9 +51,11 @@ def _unavailable() -> JSONResponse:
     return _error(503, "model_selection_unavailable", "AI 등급 저장을 현재 사용할 수 없습니다.")
 
 
-async def allowed_tiers(request: Request, user_id: str) -> list[str]:
+async def allowed_tiers(request: Request, user_id: str):
     """The tiers this account may use right now, from the server-side grade."""
     grade = await verified_member_grade(request, user_id)
+    if isinstance(grade, JSONResponse):
+        return grade
     index = GRADES.index(grade) if grade in GRADES else 0
     return list(GRADES[: index + 1])
 
@@ -136,6 +138,8 @@ async def account_model_selection_get(request: Request) -> JSONResponse:
         return _unavailable()
     try:
         tiers = await allowed_tiers(request, user_id)
+        if isinstance(tiers, JSONResponse):
+            return tiers
         admin = await admin_state(request, user_id)
     except Exception:
         return _unavailable()
@@ -179,6 +183,8 @@ async def account_model_selection_put(request: Request) -> JSONResponse:
         return _unavailable()
     try:
         tiers = await allowed_tiers(request, user_id)
+        if isinstance(tiers, JSONResponse):
+            return tiers
         admin = await admin_state(request, user_id)
     except Exception:
         tiers = [tier]

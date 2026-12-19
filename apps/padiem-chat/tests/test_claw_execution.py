@@ -180,6 +180,13 @@ def _app_with_identity(**overrides) -> MagicMock:
     # The route ledger is read through the same bare double. An unread route ledger closes
     # the grade (#10034), so this app states that too: no route ledger.
     app.state.central_model_route_store = None
+    # The member record is read through the same bare double. An unread record
+    # refuses the grade (#10034), so this app states the grade it models: the
+    # approved max row a mock runtime used to grant when the read failed.
+    async def _modeled_member_row(user_id):
+        return {"status": "approved", "tier": "MAX"}
+
+    app.state.b66_member_admin_store.runtime_access = _modeled_member_row
     return app
 
 

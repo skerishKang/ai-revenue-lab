@@ -7,7 +7,12 @@ import inspect
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .config import ConfigError, Settings
+from .config import (
+    MOCK_REASON_LIVE_DEADMAN,
+    MOCK_REASON_RUNTIME_BINDING_MISSING,
+    ConfigError,
+    Settings,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -284,7 +289,7 @@ def settings_from_worker_bindings(
         and str(live_enabled).strip().lower() == "true"
         else "off"
     )
-    return Settings.from_values(
+    settings = Settings.from_values(
         runtime_mode=runtime_mode,
         file_lane_origin=binding_value(env, "PADIEM_CHAT_FILE_LANE_ORIGIN"),
         b14_base_url=binding_value(env, "PADIEM_CHAT_B14_BASE_URL"),
@@ -346,6 +351,10 @@ def settings_from_worker_bindings(
         connector_account_key_enabled=binding_value(env, "PADIEM_CHAT_CONNECTOR_ACCOUNT_KEY_ENABLED"),
         pc_scope_tenant_only_enabled=binding_value(env, "PADIEM_CHAT_PC_SCOPE_TENANT_ONLY_ENABLED"),
     )
+    if not binding_value(env, "PADIEM_CHAT_RUNTIME_MODE"):
+        # No runtime-mode binding: the mock above is a default, not a choice.
+        return replace(settings, mock_reason=MOCK_REASON_RUNTIME_BINDING_MISSING)
+    return settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,7 +443,8 @@ def apply_live_deadman_switch(settings: Settings) -> Settings:
     and browser input cannot influence it.
     """
     if settings.runtime_mode == "b14" and not settings.live_enabled:
-        return replace(settings, runtime_mode="mock")
+        return replace(
+            settings, runtime_mode="mock", mock_reason=MOCK_REASON_LIVE_DEADMAN)
     return settings
 
 

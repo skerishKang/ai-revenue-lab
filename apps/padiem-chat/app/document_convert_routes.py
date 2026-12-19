@@ -290,12 +290,15 @@ def _markdown_name(name: str) -> str:
 _CONVERSION_GRADES = ("free", "plus", "pro", "max", "admin")
 
 
-async def _conversion_grade(request: Request, user_id: str) -> str:
-    """Verified grade for the conversion caps; any failure falls back to free."""
+async def _conversion_grade(request: Request, user_id: str) -> str | JSONResponse:
+    """Verified grade for the conversion caps; a store outage stays unavailable."""
     try:
         if await is_model_admin(request, user_id):
             return "admin"
-        return await verified_member_grade(request, user_id)
+        grade = await verified_member_grade(request, user_id)
+        if isinstance(grade, JSONResponse):
+            return grade
+        return grade
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="document_convert_routes", stage="conversion_grade", exc=exc)
@@ -489,8 +492,10 @@ async def convert_job_files(request: Request):
     settings = getattr(request.app.state, "settings", None)
     size_limit = None
     if settings is not None:
-        size_limit = _conversion_policy_value(settings, "conversion_max_bytes",
-                                             await _conversion_grade(request, uid))
+        grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
+        size_limit = _conversion_policy_value(settings, "conversion_max_bytes", grade)
     created = []
     rejected: list[dict[str, str]] = []
     try:
@@ -867,6 +872,8 @@ async def convert_item_run(request: Request):
     grade: str | None = None
     if settings is not None or usage_gate_enforced:
         grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
     page_limit = None
     if settings is not None and grade is not None:
         page_limit = _conversion_policy_value(

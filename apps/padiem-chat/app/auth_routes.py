@@ -386,7 +386,10 @@ async def auth_status(request: Request) -> JSONResponse:
         payload["persona_key_session"] = key_id is not None
         if key_id is not None:
             payload["persona_key_id"] = key_id      # #9377: 키 세션일 때만, 키 원본·해시 아님
-        payload["member_grade"] = await verified_member_grade(request, uid)
+        member_grade = await verified_member_grade(request, uid)
+        if isinstance(member_grade, JSONResponse):
+            return member_grade
+        payload["member_grade"] = member_grade
         payload["account_method"] = await _account_method(store, uid)
         # #9679 3단계: 로그인 사용자의 첫 인증 확인을 그날 접속으로 센다.
         # 지난 날 해시는 지우고, 기록 실패는 이 응답(로그인 상태 확인)을 막지 않는다.
