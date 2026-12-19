@@ -154,35 +154,61 @@ def browser():
         instance.close()
 
 
-SETTLE_JS = """() => {
-  if (document.fonts.status !== "loaded") return false;
-  const boxes = [];
-  for (const selector of [".app-shell", ".main-panel", ".conversation", ".composer-wrap"]) {
-    const el = document.querySelector(selector);
-    if (!el) return false;
-    const r = el.getBoundingClientRect();
-    boxes.push([r.x, r.y, r.width, r.height]);
+SETTLE_JS = """async (timeoutMs) => {
+  const deadline = performance.now() + timeoutMs;
+  const selectors = [".app-shell", ".main-panel", ".conversation", ".composer-wrap"];
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  const elements = () => selectors.map((selector) => document.querySelector(selector));
+  const boxes = () => {
+    const values = [];
+    for (const el of elements()) {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      values.push([r.x, r.y, r.width, r.height]);
+    }
+    return JSON.stringify(values);
+  };
+  const moving = () => {
+    const targets = elements();
+    return document.getAnimations().filter((animation) => {
+      const effect = animation.effect;
+      if (!effect || !targets.includes(effect.target)) return false;
+      if (animation.playState === "finished" || animation.playState === "idle") return false;
+      return effect.getComputedTiming().iterations !== Infinity;
+    });
+  };
+  const fail = (what) => {
+    throw new Error(`chat_wide_view_layout_not_settled within ${timeoutMs}ms (${what}): ${boxes()}`);
+  };
+  if (!window.__padiemFontsSettled) {
+    await Promise.race([document.fonts.ready, sleep(timeoutMs)]);
+    if (document.fonts.status !== "loaded") fail("fonts");
+    window.__padiemFontsSettled = true;
   }
-  const current = JSON.stringify(boxes);
-  const moving = document.getAnimations().some((animation) => {
-    const effect = animation.effect;
-    if (!effect) return false;
-    const timing = effect.getComputedTiming();
-    return timing.iterations !== Infinity
-      && animation.playState !== "finished" && animation.playState !== "idle";
-  });
-  const quiet = moving || current !== window.__padiemSettleBoxes
-    ? 0 : (window.__padiemSettleQuiet || 0) + 1;
-  window.__padiemSettleBoxes = current;
-  window.__padiemSettleQuiet = quiet;
-  return quiet >= 2;
+  while (performance.now() < deadline) {
+    const pending = moving();
+    if (pending.length > 0) {
+      await Promise.race([
+        Promise.all(pending.map((animation) => animation.finished.catch(() => {}))),
+        sleep(deadline - performance.now()),
+      ]);
+      continue;
+    }
+    const before = boxes();
+    if (before === null) fail("missing measured element");
+    await nextFrame();
+    await nextFrame();
+    if (moving().length > 0 || boxes() !== before) continue;
+    return true;
+  }
+  fail("timeout");
 }"""
 
 
-def _settle(page, timeout=15000):
-    """Wait for finite CSS transitions/animations and a still layout, not a fixed sleep."""
-    page.evaluate("() => { window.__padiemSettleBoxes = null; window.__padiemSettleQuiet = 0; }")
-    page.wait_for_function(SETTLE_JS, timeout=timeout)
+def _settle(page, timeout_ms=5000):
+    """Wait for running transitions on the measured boxes and two still frames."""
+    page.evaluate(SETTLE_JS, timeout_ms)
 
 
 def _open(browser, site, theme, width, collapsed=False):
