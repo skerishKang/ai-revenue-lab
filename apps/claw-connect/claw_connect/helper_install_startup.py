@@ -11,6 +11,8 @@ from .enrollment_http import DEFAULT_TIMEOUT_SECONDS
 from .helper_direct_settings import _security, start_direct_path
 
 TICKET_NAME = "helper-install.ticket"
+#: #9124: the updater's one-use direct-migration ticket for an already-linked PC.
+DIRECT_TICKET_NAME = "helper-direct.ticket"
 _ACTIVATION_WIDTH = 89  # 64 hex digits, a dot and a UTC timestamp with milliseconds.
 
 
@@ -32,13 +34,14 @@ def _trusted(security: Any, path: Path, user: str, *, folder: bool) -> bool:
             and descriptor_facts(actual) == descriptor_facts(expected))
 
 
-def read_activation(secret_file: str | None, *, device_id: str, security: Any = None) -> bytes | None:
+def read_activation(secret_file: str | None, *, device_id: str, security: Any = None,
+                    name: str = TICKET_NAME) -> bytes | None:
     """Read no bytes until both names and both descriptors have passed verification."""
     if not secret_file:
         return None
     try:
         secret = Path(secret_file)
-        path = secret.parent / TICKET_NAME
+        path = secret.parent / name
         if not os.path.lexists(path):
             return None
         from .user_helper_provisioning import SECRET_NAME, _require_sid
@@ -66,6 +69,47 @@ def read_activation(secret_file: str | None, *, device_id: str, security: Any = 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def read_direct_ticket(secret_file: str | None, *, device_id: str,
+                       security: Any = None) -> bytes | None:
+    """#9124: the updater's direct-migration ticket, under the same trust rules as the installer's."""
+    return read_activation(secret_file, device_id=device_id, security=security,
+                           name=DIRECT_TICKET_NAME)
+
+
+class _DirectMigration:
+    """Open the one-use ticket off the pipe thread, then start the direct loop only if it worked."""
+
+    def __init__(self, record: bytes, *, device_id: str, secret_file: str | None, secret: bytes):
+        self._stop = threading.Event()
+        self._handle = None
+        self._thread = threading.Thread(
+            target=self._run, args=(record, device_id, secret_file, secret), daemon=True,
+            name="helper-direct-migration")
+        self._thread.start()
+
+    def _run(self, record: bytes, device_id: str, secret_file: str | None, secret: bytes) -> None:
+        from .helper_direct_migration import activate_direct_migration
+        from .device_key_storage import store_device_key
+        from .helper_door_client import https_post
+        from .helper_direct_settings import start_direct_path
+
+        try:
+            outcome = activate_direct_migration(
+                record, device_id=device_id, now=_utc_now, post_factory=https_post,
+                store=store_device_key)
+        except Exception:
+            return
+        if outcome != "issued" or self._stop.is_set():
+            return
+        self._handle = start_direct_path(secret_file=secret_file, secret=secret)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(DEFAULT_TIMEOUT_SECONDS)
+        if self._handle is not None:
+            self._handle.stop()
 
 
 class _Activation:
@@ -104,4 +148,37 @@ def start_helper_path(*, device_id: str, secret_file: str | None, secret: bytes)
             pass
         except Exception:
             return None
+    ticket = read_direct_ticket(secret_file, device_id=device_id)
+    if ticket is not None and _migration_needed(secret_file):
+        try:
+            from .helper_install_ticket import _parse_activation
+
+            _, _, expiry = _parse_activation(ticket, device_id)
+            if _utc_now() < expiry:
+                return _DirectMigration(ticket, device_id=device_id, secret_file=secret_file,
+                                        secret=secret)
+        except ValueError:
+            # A malformed ticket is not an opt-in and cannot disable regular settings.
+            pass
+        except Exception:
+            return None
     return start_direct_path(secret_file=secret_file, secret=secret)
+
+
+def _migration_needed(secret_file: str | None) -> bool:
+    """Only a helper with direct settings and no key yet opens the ticket.
+
+    Without the settings file the ticket is not an opt-in, and a helper that already holds its
+    key has nothing to migrate: both go straight to the ordinary path.
+    """
+    from .device_key_storage import load_device_key
+    from .helper_device_key import DeviceKeyRefused
+    from .helper_direct_settings import SETTINGS_NAME
+
+    if not secret_file or not os.path.lexists(Path(secret_file).parent / SETTINGS_NAME):
+        return False
+    try:
+        load_device_key(None)
+    except DeviceKeyRefused:
+        return True
+    return False
