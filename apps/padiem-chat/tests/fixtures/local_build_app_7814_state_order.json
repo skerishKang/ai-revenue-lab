@@ -2814,6 +2814,12 @@
     ]
    ],
    [
+    "/api/pc/devices/{link_id}/direct-migration",
+    [
+     "POST"
+    ]
+   ],
+   [
     "/api/pc/devices/{link_id}/managed",
     [
      "GET",
@@ -5764,6 +5770,12 @@
    ],
    [
     "/api/pc/devices/{link_id}/managed",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/pc/devices/{link_id}/direct-migration",
     [
      "POST"
     ]

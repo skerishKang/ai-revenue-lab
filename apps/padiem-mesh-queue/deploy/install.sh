@@ -82,6 +82,10 @@ PC_HELPER_COMMANDS=${PC_HELPER_COMMANDS:-off}
 # #105: browser steps on the helper's own path. Same rule: a prior value is kept, a fresh install is off.
 PC_HELPER_BROWSER=$(grep -s '^MESH_QUEUE_PC_HELPER_BROWSER=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 PC_HELPER_BROWSER=${PC_HELPER_BROWSER:-off}
+# #9124: an already-linked PC moves onto the direct path with a one-use ticket. Same rule: a prior
+# value is kept, and a fresh install leaves it off.
+PC_HELPER_DIRECT_MIGRATION=$(grep -s '^MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
+PC_HELPER_DIRECT_MIGRATION=${PC_HELPER_DIRECT_MIGRATION:-off}
 CANCEL_POLL=$(grep -s '^MESH_QUEUE_CANCEL_POLL=' "$ROOT/queue.env" 2>/dev/null | cut -d= -f2)
 CANCEL_POLL=${CANCEL_POLL:-off}
 PUBLIC_BASE_LINE=$(grep -s '^MESH_QUEUE_PUBLIC_BASE_URL=' "$ROOT/queue.env" 2>/dev/null)
@@ -115,6 +119,7 @@ MESH_QUEUE_PC_HELPER_DOOR=$PC_HELPER_DOOR
 MESH_QUEUE_PC_HELPER_JOBS=$PC_HELPER_JOBS
 MESH_QUEUE_PC_HELPER_COMMANDS=$PC_HELPER_COMMANDS
 MESH_QUEUE_PC_HELPER_BROWSER=$PC_HELPER_BROWSER
+MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION=$PC_HELPER_DIRECT_MIGRATION
 MESH_QUEUE_CANCEL_POLL=$CANCEL_POLL
 $PUBLIC_BASE_LINE
 $REPORT_GUARD_LINE
