@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 from .history import _rows_from_result
+from .swallowed_failure_log import log_swallowed_failure
 
 LOG = logging.getLogger("padiem_chat.account_cleanup")
 
@@ -402,9 +403,12 @@ async def drain(
                 outcome = await asyncio.wait_for(_handle(kind, target, ports), call_timeout)
             else:
                 outcome = await _handle(kind, target, ports)
-        except Exception:
+        except Exception as exc:
             # A call the budget cut is a failed attempt like any other: the
             # row stays, ``attempts`` goes up, the retry is idempotent.
+            log_swallowed_failure(
+                LOG, event="account_cleanup_pending",
+                stage="drain_item", exc=exc)
             outcome = False
         if outcome is True:
             await db.prepare(f"DELETE FROM {TABLE} WHERE item_id = ?").bind(ident).run()
