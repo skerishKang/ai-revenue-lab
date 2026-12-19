@@ -218,7 +218,7 @@ def _wait_until(page, predicate, attempts=60):
 def test_table_card_has_csv_download_and_copy_feedback(browser, base):
     page, _state = _open_chat(browser, base, fenced(table_card()))
     page.wait_for_selector(".a2ui-surface .a2ui-table")
-    csv_button = page.locator(".a2ui-surface .a2ui-table-download")
+    csv_button = page.locator(".a2ui-surface .rich-table-download")
     copy_button = page.locator(".a2ui-surface .a2ui-button")
     assert csv_button.count() == 1 and csv_button.inner_text() == "CSV 다운로드"
     assert copy_button.count() == 1 and copy_button.inner_text() == "복사"

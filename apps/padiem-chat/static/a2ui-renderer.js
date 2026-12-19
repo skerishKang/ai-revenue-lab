@@ -403,10 +403,10 @@
       wrap.appendChild(table);
 
       const block = element(ctx, "div", "a2ui-table-block");
-      const actions = element(ctx, "div", "a2ui-table-actions");
+      const actions = element(ctx, "div", "rich-table-actions");
       const label = element(ctx, "span", "a2ui-table-label");
       label.textContent = "표";
-      const download = element(ctx, "button", "a2ui-table-download");
+      const download = element(ctx, "button", "rich-table-download");
       download.type = "button";
       download.textContent = "CSV 다운로드";
       const tableIndex = ctx.tableIndex;

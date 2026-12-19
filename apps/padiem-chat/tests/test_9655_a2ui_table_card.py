@@ -153,7 +153,8 @@ def test_table_draws_header_and_rows(browser, base):
     assert page.locator("#host th").count() == 3
     assert page.locator("#host tbody tr").count() == 3
     assert result["buttons"] == ["CSV 다운로드", "복사"]
-    assert page.locator("#host .a2ui-table-download").inner_text() == "CSV 다운로드"
+    assert page.locator("#host .rich-table-download").inner_text() == "CSV 다운로드"
+    assert page.locator("#host .rich-table-actions").count() == 1
     assert page.locator("#host .a2ui-button").inner_text() == "복사"
     assert page.errors == []
 
@@ -177,7 +178,7 @@ def test_table_csv_button_hands_the_same_rows_to_the_downloader(browser, base):
     page = _open(browser, base)
     result = _draw(page, sample_table())
     assert result["ok"] is True and result["errors"] == []
-    page.locator("#host .a2ui-table-download").click()
+    page.locator("#host .rich-table-download").click()
     downloaded = page.evaluate("window.__downloaded")
     assert downloaded == [{
         "rows": [

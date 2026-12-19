@@ -146,7 +146,7 @@ def test_schedule_draws_check_date_time_and_title(browser, base):
         assert value in result["scheduleText"]
     assert page.locator("#host th").count() == 4
     assert page.locator("#host tbody tr").count() == 2
-    assert page.locator("#host .a2ui-table-download").inner_text() == "CSV 다운로드"
+    assert page.locator("#host .rich-table-download").inner_text() == "CSV 다운로드"
     assert page.locator("#host .a2ui-button").inner_text() == "복사"
     assert page.errors == []
 
