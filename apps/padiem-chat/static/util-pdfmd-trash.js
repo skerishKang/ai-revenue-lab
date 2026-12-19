@@ -25,7 +25,7 @@
         title: copy("pdfmd-trash-confirm-title", "휴지통으로 옮길까요?"),
         message: message,
         cancelLabel: copy("cancel", "취소"),
-        confirmLabel: copy("delete", "삭제"),
+        confirmLabel: copy("pdfmd-trash-confirm-action", "지우기"),
       });
     }
 
@@ -63,7 +63,7 @@
           async () => { await loadJob(); await loadHistory(); },
         );
       } catch (e) {
-        uploadStatus.textContent = "파일을 삭제하지 못했습니다. " + describeError(e);
+        uploadStatus.textContent = copy("pdfmd-item-trash-failed", "파일을 지우지 못했어요.") + " " + describeError(e);
       }
     }
 
@@ -88,7 +88,7 @@
           async () => { await loadHistory(); },
         );
       } catch (e) {
-        uploadStatus.textContent = "지난 기록을 삭제하지 못했습니다. " + describeError(e);
+        uploadStatus.textContent = copy("pdfmd-job-trash-failed", "지난 기록을 지우지 못했어요.") + " " + describeError(e);
       }
     }
 

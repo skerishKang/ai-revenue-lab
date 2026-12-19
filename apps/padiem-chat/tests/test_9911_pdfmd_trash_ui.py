@@ -25,14 +25,22 @@ PDFMD_TRASH_JS = ROOT / "static/util-pdfmd-trash.js"
 
 LOCALE_KEYS = (
     "pdfmd-trash-confirm-title",
+    "pdfmd-trash-confirm-action",
     "pdfmd-item-trash-confirm",
     "pdfmd-job-trash-confirm",
     "pdfmd-trash-done",
     "pdfmd-trash-undo",
     "pdfmd-trash-restored",
     "pdfmd-trash-restore-failed",
+    "pdfmd-item-trash-failed",
+    "pdfmd-job-trash-failed",
     "pdfmd-history-delete",
     "pdfmd-history-delete-aria",
+)
+OLD_DELETE_KEYS = (
+    "pdfmd-job-delete-confirm",
+    "pdfmd-job-delete-aria",
+    "pdfmd-job-delete-failed",
 )
 
 
@@ -47,10 +55,23 @@ def test_pdfmd_trash_reuses_confirm_dialog_and_has_rows_and_undo() -> None:
     assert "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요." in trash
     assert 'el("button", "pdfmd-history-delete"' in trash
     assert "/restore" in trash
+    assert 'copy("pdfmd-trash-confirm-action", "지우기")' in trash
+    assert 'copy("delete"' not in trash
+    assert 'copy("pdfmd-item-trash-failed", "파일을 지우지 못했어요.")' in trash
+    assert 'copy("pdfmd-job-trash-failed", "지난 기록을 지우지 못했어요.")' in trash
+    assert "삭제하지 못했습니다" not in trash
     ko = locale_bundle.keys("ko")
     en = locale_bundle.keys("en")
     for key in LOCALE_KEYS:
         assert key in ko and key in en, key
+    for key in OLD_DELETE_KEYS:
+        assert key not in ko and key not in en, key
+    assert ko["pdfmd-trash-confirm-action"] == "지우기"
+    assert en["pdfmd-trash-confirm-action"] == "Move to trash"
+    assert ko["pdfmd-item-trash-failed"] == "파일을 지우지 못했어요."
+    assert en["pdfmd-item-trash-failed"] == "We couldn't move the file to trash."
+    assert ko["pdfmd-job-trash-failed"] == "지난 기록을 지우지 못했어요."
+    assert en["pdfmd-job-trash-failed"] == "We couldn't move the record to trash."
     assert ko["pdfmd-item-trash-confirm"] == "‘{name}’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요."
     assert ko["pdfmd-job-trash-confirm"] == "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요."
     assert en["pdfmd-item-trash-confirm"] == "Move ‘{name}’ file to trash? You can restore it for 30 days."
@@ -95,6 +116,8 @@ class N {
   }
   set className(v) { this._cls = String(v || ""); }
   get className() { return this._cls || ""; }
+  set textContent(v) { this._text = String(v == null ? "" : v); this.children = []; }
+  get textContent() { return this._text || ""; }
   setAttribute(k, v) {
     this.attrs[k] = String(v);
     if (k === "class") this._cls = String(v);
@@ -105,7 +128,7 @@ class N {
   removeAttribute(k) { delete this.attrs[k]; }
   appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
   append(...children) { children.forEach((child) => this.appendChild(child)); }
-  replaceChildren(...children) { this.children = []; this.append(...children); }
+  replaceChildren(...children) { this.children = []; this._text = ""; this.append(...children); }
   insertBefore(node, ref) {
     const at = ref ? this.children.indexOf(ref) : -1;
     if (at === -1) return this.appendChild(node);
@@ -190,6 +213,7 @@ let trashedItems = new Set();
 const trashedJobs = new Set();
 const calls = [];
 let listReads = 0;
+let failDelete = null;
 
 function json(data, status) {
   const code = status || 200;
@@ -219,6 +243,7 @@ async function fetch(url, init) {
   }
   match = /^\/api\/document-conversions\/items\/([^/]+)$/.exec(target);
   if (match && method === "DELETE") {
+    if (failDelete === match[1]) { failDelete = null; return json({ error: { code: "conversion_failed" } }, 500); }
     trashedItems.add(match[1]);
     return json({ job: jobA });
   }
@@ -231,6 +256,7 @@ async function fetch(url, init) {
   }
   match = /^\/api\/document-conversions\/(dcj_[a-z]+)$/.exec(target);
   if (match && method === "DELETE") {
+    if (failDelete === match[1]) { failDelete = null; return json({ error: { code: "conversion_failed" } }, 500); }
     trashedJobs.add(match[1]);
     jobs = jobs.filter((j) => j.id !== match[1]);
     return json({ job_id: match[1], deleted_items: 0 });
@@ -275,6 +301,21 @@ const dialog = {
 };
 ctx.PadiemConfirmDialog = dialog;
 ctx.confirm = () => { throw new Error("browser confirm must not be used"); };
+const KO = {
+  "pdfmd-trash-confirm-title": "휴지통으로 옮길까요?",
+  "pdfmd-trash-confirm-action": "지우기",
+  "pdfmd-item-trash-confirm": "‘{name}’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요.",
+  "pdfmd-job-trash-confirm": "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요.",
+  "pdfmd-trash-done": "휴지통으로 옮겼어요",
+  "pdfmd-trash-undo": "되돌리기",
+  "pdfmd-trash-restored": "되돌렸어요",
+  "pdfmd-trash-restore-failed": "되돌리지 못했습니다.",
+  "pdfmd-item-trash-failed": "파일을 지우지 못했어요.",
+  "pdfmd-job-trash-failed": "지난 기록을 지우지 못했어요.",
+  "pdfmd-history-delete": "지우기",
+  "pdfmd-history-delete-aria": "‘{name}’ 지난 기록 지우기",
+};
+ctx.__padiemLocale = { text: (key) => (Object.prototype.hasOwnProperty.call(KO, key) ? KO[key] : key) };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function fail(label, extra) {
@@ -309,8 +350,19 @@ function rowFor(jobId) {
   if (itemAsk.message !== "‘damaged.pdf’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요.") {
     fail("ITEM_CONFIRM_MESSAGE", itemAsk.message);
   }
-  if (itemAsk.cancelLabel !== "취소" || itemAsk.confirmLabel !== "삭제") fail("ITEM_CONFIRM_LABELS", itemAsk);
+  if (itemAsk.cancelLabel !== "취소" || itemAsk.confirmLabel !== "지우기") fail("ITEM_CONFIRM_LABELS", itemAsk);
   if (deleteCount() !== 0) fail("CANCELLED_ITEM_WAS_DELETED");
+
+  // 1b) A failed item delete takes its sentence from the locale key.
+  failDelete = "dci_b";
+  dialog.answer = true;
+  await itemDelete.dispatch("click");
+  await flush();
+  await flush();
+  if (text(status()) !== "파일을 지우지 못했어요. 일시적인 오류입니다. 잠시 후(5분 뒤) 다시 시도해 주세요.") {
+    fail("ITEM_FAILED_LOCALE_COPY", text(status()));
+  }
+  if (trashedItems.has("dci_b")) fail("FAILED_ITEM_DELETE_TRASHED");
 
   // 2) Confirmed item delete moves to trash, shows undo, and undo restores + reloads.
   dialog.answer = true;
@@ -359,6 +411,17 @@ function rowFor(jobId) {
   if (calls.some(([url, method]) => url === "/api/document-conversions/dcj_bbb" && method === "DELETE")) {
     fail("CANCELLED_JOB_WAS_DELETED");
   }
+
+  // 3b) A failed job delete takes its sentence from the locale key.
+  failDelete = "dcj_bbb";
+  dialog.answer = true;
+  await jobBDelete.dispatch("click");
+  await flush();
+  await flush();
+  if (text(status()) !== "지난 기록을 지우지 못했어요. 일시적인 오류입니다. 잠시 후(5분 뒤) 다시 시도해 주세요.") {
+    fail("JOB_FAILED_LOCALE_COPY", text(status()));
+  }
+  if (root.findAll(".pdfmd-history-item").length !== 2) fail("FAILED_JOB_DELETE_REMOVED_ROW");
 
   // 4) Confirmed job delete removes the whole past record and undo restores it.
   dialog.answer = true;
