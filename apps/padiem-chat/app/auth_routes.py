@@ -1009,7 +1009,9 @@ async def password_register(request: Request) -> JSONResponse:
             "account_exists",
             "이미 사용 중인 이메일입니다.",
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_register_save", exc=exc)
         return _auth_error(
             503,
             "auth_storage_error",
@@ -1151,7 +1153,9 @@ async def password_login(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         credential = await store.find_password_credential(identifier) if identifier else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_login_find_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "로그인 정보를 확인하지 못했습니다.")
 
     # Always execute the verifier, including for a missing identifier.
@@ -1482,7 +1486,9 @@ async def password_change(request: Request) -> JSONResponse:
         )
     try:
         await store.update_password_credential(user_id, encoded)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_change_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
 
     response = JSONResponse({"ok": True})

@@ -8,6 +8,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any, Protocol
 import json
+import logging
 import re
 import time
 
@@ -54,7 +55,10 @@ from .model_policy import (
     resolve_request_model_policy,
     tier_image_model_ids,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .task_modes import TaskMode, get_task_mode, task_mode_public_metadata
+
+_LOG = logging.getLogger(__name__)
 
 # #4379: the provider context carries no PADIEM byte total. The provider and
 # the platform apply their own limits. These symbols are retained for import
@@ -882,8 +886,9 @@ class B14Client:
         try:
             await recorder(self._ai_tier(tier_value), self._ai_work_type(work_value),
                            input_tokens, output_tokens)
-        except Exception:  # noqa: BLE001 - 기록 실패가 호출 결과를 바꾸지 않는다
-            pass
+        except Exception as exc:  # noqa: BLE001 - 기록 실패가 호출 결과를 바꾸지 않는다
+            log_swallowed_failure(
+                _LOG, event="b14_client", stage="record_ai_usage", exc=exc)
 
     async def _record_ai_error(self, exc: ExecutionRuntimeError) -> None:
         recorder = getattr(self, "ai_error_recorder", None)

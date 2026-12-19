@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 import time
 from typing import Any
@@ -49,6 +50,9 @@ from .b66_grade_models import (
 from .model_policy import ADMIN_B14_MODEL_ID
 from .claw_memory_routes import _resolve_memory_workspace
 from .dispatch_quota import _clear_reservation, _refund_active_reservation
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_LIST_LIMIT = 20
@@ -306,7 +310,9 @@ async def _member_access(request: Request, user_id: str) -> tuple[dict | None, J
         if store is None:
             raise RuntimeError("membership store unavailable")
         access = await store.runtime_access(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_routes", stage="member_access_runtime_access", exc=exc)
         return None, _error(503, "membership_unavailable", "회원 이용 권한을 확인하지 못했습니다.")
     if access is None or access["status"] != "approved":
         return None, _error(403, "membership_approval_required", "관리자 승인 후 AI 모델을 사용할 수 있습니다.")
