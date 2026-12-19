@@ -24,17 +24,22 @@ answers with the created document projection, which is the same shape
 
 from __future__ import annotations
 
+import logging
+
 from starlette.requests import Request
 from starlette.responses import Response
 
 from .auth_routes import auth_ready, current_user_id
 from .claw_memory_routes import _resolve_memory_workspace
+from .swallowed_failure_log import log_swallowed_failure
 from .tus_core import TusLane, error, tus_creation, tus_resource
 from .workspace_storage import (
     MAX_WEB_XLSX_BYTES,
     WEB_XLSX_INLINE_MAX_BYTES,
     XLSX_MEDIA_TYPE,
 )
+
+_LOG = logging.getLogger(__name__)
 
 LANE_NAME = "web_xlsx"
 WEB_XLSX_TUS_COLLECTION_PATH = "/api/claw/office/web-sources/tus"
@@ -104,7 +109,10 @@ async def _finalize_web_xlsx(request: Request, data_path: str, meta: dict) -> di
         except ValueError:
             return {"status": 422, "body": {"ok": False,
                                             "error": {"code": "invalid_web_xlsx_file"}}}
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="tus_web_xlsx_upload",
+                stage="finalize_put_from_path", exc=exc)
             return _unavailable()
         return _stored(file)
     try:
@@ -121,7 +129,10 @@ async def _finalize_web_xlsx(request: Request, data_path: str, meta: dict) -> di
     except ValueError:
         return {"status": 422, "body": {"ok": False,
                                         "error": {"code": "invalid_web_xlsx_file"}}}
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="tus_web_xlsx_upload",
+            stage="finalize_put", exc=exc)
         return _unavailable()
     return _stored(file)
 

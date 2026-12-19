@@ -1052,9 +1052,11 @@ async def password_register(request: Request) -> JSONResponse:
             await establish_b54_canonical_session_after_login(
                 request, registered_credential,
             )
-    except Exception:
+    except Exception as exc:
         # B54 fails closed independently; do not roll back B62 signup.
-        pass
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_register_b54_session", exc=exc)
     await deliver_after_signup(request, profile.id)
     return _session_response(
         settings, profile, canonical_session_id=canonical_session_id
@@ -1669,7 +1671,10 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
     # so the member retries with the same mail instead of being locked out.
     try:
         await store.update_password_credential(user_id, encoded)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_reset_confirm_update_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "비밀번호를 저장하지 못했습니다.")
     try:
         redeemed = await service.redeem(raw_token=raw_token)
