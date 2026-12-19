@@ -70,7 +70,7 @@ async def _connected(state: Any, device_id: str) -> bool:
     if not callable(loader):
         return True
     try:
-        row = await _call(loader(device_id))
+        row = await _call(loader(device_id=device_id))
     except Exception as exc:
         log_swallowed_failure(_LOG, event="pc_helper_evidence", stage="connected", exc=exc)
         return False

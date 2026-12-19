@@ -242,7 +242,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
                helper_report_job_bytes: int | None = None,
                pc_device_keys: bool = False, pc_helper_door: bool = False,
                pc_helper_jobs: bool = False, pc_helper_commands: bool = False,
-               pc_helper_browser: bool = False) -> Starlette:
+               pc_helper_browser: bool = False, direct_migration: bool = False) -> Starlette:
     """Assemble the queue app on the real route functions, with the store on SQLite."""
 
     if not isinstance(channel_secret, str) or not 16 <= len(channel_secret) <= 256:
@@ -257,6 +257,8 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
             "commands switches must be true or false")
     if type(pc_helper_browser) is not bool:
         raise ValueError("the helper browser switch must be true or false")
+    if type(direct_migration) is not bool:
+        raise ValueError("the direct migration switch must be true or false")
     door_base = public_base_url.rstrip("/") if isinstance(public_base_url, str) else ""
     if (helper_report or cancel_poll) and public_report_url(door_base) is None:
         # A PC would be handed an address: refuse to start on one that is not ours to name.
@@ -404,6 +406,7 @@ def create_app(*, db_path: str | None = None, channel_secret: str,
         pc_output_store=app.state.pc_output_store,
         helper_report_store=app.state.pc_helper_report_store, device_keys=device_keys,
     )
+    app.state.pc_device_pairing_store.direct_migration = direct_migration
     # #6460 step 2: typed text lives only here, until the executor takes it
     # once; it is never written to the queue database.
     app.state.desktop_text_store = DesktopTextStore()
@@ -572,6 +575,7 @@ def app_from_environment() -> Starlette:
         pc_helper_jobs=switch("MESH_QUEUE_PC_HELPER_JOBS"),
         pc_helper_commands=switch("MESH_QUEUE_PC_HELPER_COMMANDS"),
         pc_helper_browser=switch("MESH_QUEUE_PC_HELPER_BROWSER"),
+        direct_migration=switch("MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"),
         helper_report_job_bytes=int(job_guard) if job_guard else None,
     )
     start_liveness_watchdog(app.state.queue_database)

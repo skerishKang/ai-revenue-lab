@@ -332,7 +332,10 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
         return _trash_unavailable()
     try:
         record = await get_trashed(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_permanent_delete_get_trashed", exc=exc)
         return _history_unavailable()
     if record is None:
         return _conversation_not_found()

@@ -75,7 +75,9 @@ async def persona_key_login(request):
         if row is not None and await account_is_admin(
                 getattr(request.app.state, "central_model_admin_authorizer", None), row["user_id"]):
             row = None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="persona_key_login", exc=exc)
         return _json({"error": {"code": "auth_storage_error"}}, 503)
     if row is None:
         return await _failure(request)

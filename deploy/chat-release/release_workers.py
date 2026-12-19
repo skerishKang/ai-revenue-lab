@@ -14,13 +14,22 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".github/scripts"))
 from cloudflare_served_version import ServedVersionResolutionError, resolve_served_version_id
+from hosted_post_deploy_check import CHAT_ORIGIN, local_stamps
 
 
 REPO = "skerishKang/ai-revenue-lab"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+# The live screen stamps every local asset reference with ?v=<sha8> of the
+# release commit (release_chat.ps1). It is the served-asset SHA an active
+# version without a Git annotation can be checked against.
+SERVED_ASSET_STAMP_URL = CHAT_ORIGIN + "/"
+ASSET_STAMP_RE = re.compile(r"[0-9a-f]{8}")
+VARIABLE_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 WORKFLOW_WAIT = 65 * 60  # Includes the production jobs and time in the runner queue.
 COMMAND_TIMEOUT = 60
 # GitHub reads that fail for a moment (5xx, dropped connection, secondary rate limit)
@@ -298,13 +307,57 @@ def annotated_sha(worker: Worker, annotations: dict) -> tuple[str, str] | None:
     return None
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def served_asset_stamp() -> str:
+    """Read the ?v=<sha8> stamp of the currently served screen assets."""
+    request = Request(SERVED_ASSET_STAMP_URL, headers={
+        "User-Agent": "PADIEM-chat-worker-release/1.0", "Accept": "text/html",
+    })
+    try:
+        with build_opener(_NoRedirect()).open(request, timeout=COMMAND_TIMEOUT) as response:
+            if response.status != 200:
+                raise ReleaseError(f"served screen asset stamp: http_{response.status}")
+            html = response.read(2_000_000).decode("utf-8", "replace")
+    except ReleaseError:
+        raise
+    except (HTTPError, URLError, OSError, ValueError):
+        raise ReleaseError("served screen asset stamp unavailable") from None
+    stamps = local_stamps(html)
+    if len(stamps) != 1:
+        raise ReleaseError("served screen asset stamp missing or ambiguous")
+    stamp = next(iter(stamps))
+    if not ASSET_STAMP_RE.fullmatch(stamp):
+        raise ReleaseError("served screen asset stamp malformed")
+    return stamp
+
+
+def parse_set_vars(items: list[str]) -> dict[str, str]:
+    """Parse --set-var NAME=VALUE pairs. Values are never printed."""
+    values: dict[str, str] = {}
+    for item in items:
+        name, separator, value = item.partition("=")
+        if not separator or not VARIABLE_NAME_RE.fullmatch(name):
+            raise ReleaseError("--set-var must be NAME=VALUE with an uppercase variable name")
+        if name in values:
+            raise ReleaseError(f"--set-var names a variable twice: {name}")
+        values[name] = value
+    return values
+
+
 class Release:
-    def __init__(self, repo: Path, npx: str, cloudflare_cwd: Path, target: str):
+    def __init__(self, repo: Path, npx: str, cloudflare_cwd: Path, target: str, *,
+                 active_sha: str | None = None, set_vars: dict[str, str] | None = None):
         self.repo = repo
         installed_wrangler = shutil.which("wrangler.cmd" if os.name == "nt" else "wrangler")
         self.wrangler = [installed_wrangler] if installed_wrangler else [npx, "--yes", "wrangler@4"]
         self.cloudflare_cwd = cloudflare_cwd
         self.target = target
+        self.active_sha = active_sha
+        self.set_vars = set_vars
         self._pin_branch: str | None = None
 
     def cloudflare(self, worker: Worker, *args: str) -> dict:
@@ -396,12 +449,37 @@ class Release:
             raise ReleaseError(f"{worker.name}: version metadata ID does not match active deployment")
         return data
 
+    def _operator_active_sha(self, worker: Worker,
+                            baseline: tuple[str, str] | None) -> tuple[str, str] | None:
+        """Explicit operator SHA for an untagged Chat edge version.
+
+        Fail-closed stays the default: without --active-sha an unannotated
+        active version still stops. With it, the supplied commit is recorded
+        and accepted only when its 8-character prefix equals the served screen
+        asset stamp.
+        """
+        if not self.active_sha or worker != EDGE:
+            return baseline
+        if baseline is not None:
+            if baseline[0] != self.active_sha:
+                raise ReleaseError(
+                    f"{worker.name}: operator-supplied active SHA disagrees with the verified commit")
+            return baseline
+        stamp = served_asset_stamp()
+        if self.active_sha[:8] != stamp:
+            raise ReleaseError(
+                f"{worker.name}: operator-supplied active SHA does not match the served screen asset stamp")
+        print(f"WORKER_ACTIVE_SHA_OVERRIDE={worker.name} sha={self.active_sha}"
+              f" served_asset_stamp={stamp} evidence=operator-supplied", flush=True)
+        return self.active_sha, "operator-supplied"
+
     def plan(self, worker: Worker) -> Plan:
         version = self.active_version(worker)
         data = self.read_version(worker, version)
         baseline = annotated_sha(worker, data.get("annotations") or {})
         if not baseline and worker == EDGE:
             baseline = self.legacy_edge_sha(version, data.get("metadata") or {})
+        baseline = self._operator_active_sha(worker, baseline)
         if not baseline:
             raise ReleaseError(f"{worker.name}: active version {version} has no verified Git commit")
         sha, evidence = baseline
@@ -513,10 +591,13 @@ class Release:
             raise last_not_visible
         return None
 
-    def dispatch(self, stage: Stage) -> int:
+    def dispatch(self, stage: Stage, extra_inputs: dict[str, str] | None = None) -> int:
         pin = self._ensure_pin_branch()
-        payload = {"ref": pin, "inputs": {"mode": stage.mode, "target_sha": self.target,
-                                             "confirmation": stage.confirmation}}
+        inputs = {"mode": stage.mode, "target_sha": self.target,
+                  "confirmation": stage.confirmation}
+        if extra_inputs:
+            inputs.update(extra_inputs)
+        payload = {"ref": pin, "inputs": inputs}
         path = f"workflows/{stage.workflow}/dispatches"
         since = datetime.now(timezone.utc).timestamp() - STARTED_WINDOW
         for attempt in range(len(RETRY_DELAYS) + 1):
@@ -605,7 +686,50 @@ class Release:
                 time.sleep(5)
         raise ReleaseError(f"{worker.name}: active version did not advance after the workflow")
 
+    def _execute_config_only(self, *, apply: bool) -> None:
+        """Official switch-only path: keep the served code commit, change plain vars.
+
+        The same B62 deploy workflow uploads the version with --tag git-<sha>
+        and the standard message, so the next release's commit check passes.
+        Values are sent in the private dispatch payload and never printed.
+        """
+        plan = self.plan(EDGE)
+        print(f"WORKER_PLAN_TARGET={self.target}", flush=True)
+        print(f"WORKER_PLAN={EDGE.name} CONFIG_ONLY sha={plan.sha} version={plan.version}"
+              f" via={plan.evidence}", flush=True)
+        if plan.sha != self.target:
+            raise ReleaseError(
+                f"{EDGE.name}: config-only cannot change the code commit; the served code is {plan.sha}")
+        print(f"WORKER_CONFIG_ONLY={EDGE.name} vars={','.join(sorted(self.set_vars or {}))}", flush=True)
+        if not apply:
+            print(f"WORKER_WORKFLOW={EDGE_STAGE.workflow} WOULD_DISPATCH mode={EDGE_STAGE.mode}"
+                  f" target_sha={self.target}", flush=True)
+            return
+        failure: BaseException | None = None
+        try:
+            if self.active_version(EDGE) != plan.version:
+                raise ReleaseError(f"{EDGE.name}: active version changed while planning; rerun preflight")
+            print(f"WORKER_PREVIOUS_VERSION={EDGE.name} {plan.version}", flush=True)
+            print(f"WORKER_DISPATCH={EDGE_STAGE.workflow} mode={EDGE_STAGE.mode}"
+                  f" target_sha={self.target}", flush=True)
+            set_var = json.dumps(self.set_vars or {}, separators=(",", ":"))
+            run_id = self.dispatch(EDGE_STAGE, extra_inputs={"set_var": set_var})
+            print(f"WORKER_RUN=https://github.com/{REPO}/actions/runs/{run_id}", flush=True)
+            self.wait(EDGE_STAGE, run_id)
+            self.verify(EDGE, plan.version)
+        except BaseException as exc:
+            failure = exc
+        delete_error = self._delete_pin_branch()
+        if delete_error and failure is None:
+            failure = ReleaseError(delete_error)
+        if failure is not None:
+            raise failure
+        print("WORKER_SMOKE_REQUIRED=YES", flush=True)
+
     def execute(self, *, apply: bool) -> None:
+        if self.set_vars is not None:
+            self._execute_config_only(apply=apply)
+            return
         plan = {worker: self.plan(worker) for stage in STAGES for worker in stage.workers}
         print(f"WORKER_PLAN_TARGET={self.target}", flush=True)
         for stage in STAGES:
@@ -664,16 +788,31 @@ def main() -> int:
     parser.add_argument("--target-sha", required=True)
     parser.add_argument("--npx", required=True)
     parser.add_argument("--apply", action="store_true", help="Run official production workflows")
+    parser.add_argument("--config-only", action="store_true",
+                        help="Change only plain Worker variables; keep the served code commit and its git-<sha> tag")
+    parser.add_argument("--set-var", action="append", default=[], metavar="NAME=VALUE",
+                        help="With --config-only: variable override (name is logged, value never is)")
+    parser.add_argument("--active-sha", default="",
+                        help="Explicit Git commit for an untagged active Chat edge version; must match the served screen asset stamp")
     args = parser.parse_args()
     if not SHA_RE.fullmatch(args.target_sha):
         parser.error("target SHA must be the full Git commit")
+    if args.active_sha and not SHA_RE.fullmatch(args.active_sha):
+        parser.error("--active-sha must be the full Git commit")
+    if args.config_only != bool(args.set_var):
+        parser.error("--config-only and --set-var must be used together")
+    try:
+        set_vars = parse_set_vars(args.set_var) if args.config_only else None
+    except ReleaseError as error:
+        parser.error(str(error))
     try:
         if not os.environ.get("CLOUDFLARE_ACCOUNT_ID") or not has_cloudflare_credentials():
             raise ReleaseError("Cloudflare account configuration or read credentials unavailable")
         os.environ.update({"GH_PROMPT_DISABLED": "1", "WRANGLER_SEND_METRICS": "false", "NO_COLOR": "1"})
         # An empty cwd keeps Wrangler from loading a checkout's .env or config.
         with tempfile.TemporaryDirectory(prefix="chat-worker-read-") as directory:
-            Release(args.repo.resolve(), args.npx, Path(directory), args.target_sha).execute(apply=args.apply)
+            Release(args.repo.resolve(), args.npx, Path(directory), args.target_sha,
+                    active_sha=args.active_sha or None, set_vars=set_vars).execute(apply=args.apply)
     except ReleaseError as error:
         print(f"WORKER_RELEASE={'FAILED' if args.apply else 'UNRESOLVED'} {error}", flush=True)
         if args.apply:
