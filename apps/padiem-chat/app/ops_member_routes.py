@@ -5,6 +5,8 @@ guests have neither the screen nor the API (the guest `/api/*` contract).
 """
 from __future__ import annotations
 
+import logging
+
 
 from starlette.responses import JSONResponse
 
@@ -12,6 +14,9 @@ from .auth_routes import auth_ready, current_user_id
 from .central_model_control_routes import _central_admin
 from .ops_member_store import MemberMissing, OpsMemberUnavailable
 from .view_only_privacy import view_only_masked
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -90,7 +95,10 @@ async def admin_ops_audit(request):
         return _error('ops_audit_unavailable', 503)
     try:
         rows = await audit.list_recent(limit=20)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="ops_member_routes",
+            stage="admin_ops_audit", exc=exc)
         return _error('ops_audit_unavailable', 503)
     members = _store(request)
     for row in rows:

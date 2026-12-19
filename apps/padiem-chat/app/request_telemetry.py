@@ -52,6 +52,9 @@ from typing import Any
 from starlette.datastructures import MutableHeaders
 from starlette.routing import Match, Route
 from .request_timing import start_timing, reset_timing, record_duration
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SERVICE_NAME = "padiem-chat"
 REQUEST_ID_HEADER = "X-Request-Id"
@@ -172,7 +175,10 @@ def resolve_route_template(app: Any, scope: MutableMapping[str, Any]) -> str:
             continue
         try:
             match, _ = route.matches(scope)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="request_telemetry",
+                stage="resolve_route_template", exc=exc)
             continue
         if match is Match.FULL:
             path = getattr(route, "path", None)
@@ -383,7 +389,10 @@ def emit_stage_event(*, stage: str, outcome: str, duration_ms: float,
         # evidence on the existing log channel to minimize Cloudflare events.
         if outcome == "error":
             default_emitter(event)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="request_telemetry",
+            stage="emit_stage_event", exc=exc)
         pass
 
 
@@ -438,7 +447,10 @@ def emit_turn_summary(*, duration_ms: float, metrics: dict[str, object],
             or name == "web_search"
         }
         default_emitter(event)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="request_telemetry",
+            stage="emit_turn_summary", exc=exc)
         pass
 
 
@@ -601,7 +613,10 @@ def _header_value(raw_headers: Any, name: bytes) -> str | None:
         for key, value in raw_headers:
             if key.lower() == name:
                 return value.decode("latin-1")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="request_telemetry",
+            stage="_header_value", exc=exc)
         return None
     return None
 

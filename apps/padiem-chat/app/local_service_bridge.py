@@ -41,6 +41,9 @@ from .config import ConfigError
 from .identity_cache_metrics import record_rpc
 from .journal_host import ensure_journal_visible
 from .orchestration_timing import LOG as _IDENTITY_KEEPWARM_LOG
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "HttpRpcBinding",
@@ -178,7 +181,10 @@ def _colo_of(response: Any) -> str:
     """
     try:
         ray = response.headers.get("cf-ray", "")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_service_bridge",
+            stage="_colo_of", exc=exc)
         return "none"
     if not isinstance(ray, str) or "-" not in ray:
         return "none"
@@ -197,7 +203,10 @@ def _connection_reused(response: Any, previous: int | None) -> tuple[str, int | 
     try:
         stream = (response.extensions or {}).get("network_stream")
         ssl_object = stream.get_extra_info("ssl_object") if stream is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_service_bridge",
+            stage="_connection_reused", exc=exc)
         return "unknown", previous
     if ssl_object is None:
         return "unknown", previous

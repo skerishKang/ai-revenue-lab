@@ -1,6 +1,8 @@
 """Public site feedback: anonymous submit, CORS for the configured site, admin-only list."""
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import hmac
 import json
@@ -20,6 +22,9 @@ from .site_feedback_store import (ACCOUNT_NAME_CHARS, BODY_CHARS, EXTERNAL_CATEG
 from .lovetree_ops_outbox import (CHAT_STATUS_TO_EXTERNAL, outbox_state,
                                   reply_config, schedule_dispatch)
 from .view_only_privacy import view_only_masked
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SITE_ORIGINS = {
     'miraen-home': ('https://councillor-prototype-v2.pages.dev',),
@@ -116,7 +121,10 @@ def _site_daily_limit(request):
     value = getattr(request.app.state.settings, 'site_feedback_daily_limit', _SITE_DAILY_LIMIT)
     try:
         return max(1, int(value))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="_site_daily_limit", exc=exc)
         return _SITE_DAILY_LIMIT
 
 
@@ -128,7 +136,10 @@ async def _body(request):
         value = json.loads(raw.decode('utf-8'))
     except RequestBodyTooLarge:
         return None, _error('feedback_too_large', 413)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="_body", exc=exc)
         return None, _error('feedback_invalid_request', 400)
     if not isinstance(value, dict):
         return None, _error('feedback_invalid_request', 400)

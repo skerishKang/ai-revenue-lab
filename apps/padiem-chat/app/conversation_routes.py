@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import json
 
 from starlette.requests import Request
@@ -19,6 +21,9 @@ from .history_conversation_page import (
     CONVERSATION_KINDS, CONVERSATION_PAGE_DEFAULT, CONVERSATION_PAGE_MAX, ConversationCursorError,
     TOOL_PEEK_ROWS,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # #7175: a rename/pin body is two short fields, never an attachment.
 MAX_CONVERSATION_UPDATE_BODY_BYTES = 4096
@@ -60,7 +65,10 @@ async def api_conversations(request: Request) -> JSONResponse:
             )
         except TrashCursorError:
             return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="conversation_routes",
+                stage="conversations_trashed_list", exc=exc)
             return _history_unavailable()
         return JSONResponse({"conversations": trashed, "next_cursor": next_cursor})
     page_fn = getattr(store, "list_conversations_page", None)
@@ -68,7 +76,10 @@ async def api_conversations(request: Request) -> JSONResponse:
         return await _conversation_page(store, page_fn, uid, params)
     try:
         conversations = await store.list_conversations(uid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversations_list", exc=exc)
         return _history_unavailable()
     return JSONResponse({"conversations": conversations})
 
@@ -107,7 +118,10 @@ async def _conversation_page(store, page_fn, uid: str, params) -> JSONResponse:
     except ConversationCursorError:
         # 이 상점이 발급하지 않은 위치는 내용을 되풀이하지 않고 400으로만 답한다.
         return _invalid("invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_page", exc=exc)
         return _history_unavailable()
     return JSONResponse(body)
 
@@ -246,7 +260,10 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
         return JSONResponse({"deleted": True, "conversation_id": cid, "trashed": True})
     try:
         conversation = await store.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_detail", exc=exc)
         return _history_unavailable()
     if conversation is None:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)

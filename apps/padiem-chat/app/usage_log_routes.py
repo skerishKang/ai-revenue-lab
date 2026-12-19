@@ -8,9 +8,14 @@ so an older deployment keeps its answer.
 """
 from __future__ import annotations
 
+import logging
+
 from starlette.responses import JSONResponse
 
 from .central_model_control_routes import _central_admin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -37,7 +42,10 @@ async def admin_usage_log(request):
         return _error('feedback_unavailable', 503)
     try:
         counts = await store.usage_log_counts()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="usage_log_routes",
+            stage="admin_usage_log", exc=exc)
         return _error('feedback_unavailable', 503)
     scores = getattr(request.app.state, 'ops_round_score_store', None)
     journal = None

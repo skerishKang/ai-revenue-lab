@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import json
 
 from starlette.requests import Request
@@ -20,6 +22,9 @@ from .saved_outputs import (
     validate_output_id,
     validate_output_title,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # 행 한도(saved_outputs.MAX_OUTPUT_ROW_BYTES = 2MB, D1 2MiB 정합)와 정렬 — 2026-11-02 한도 감사 "바로 바꿔도 되는 것" 1번.
 MAX_OUTPUT_BODY_BYTES = 2_000_000
@@ -136,7 +141,10 @@ async def outputs_collection(request: Request) -> JSONResponse:
                 {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="saved_output_routes",
+                stage="outputs_trashed_list", exc=exc)
             return _unavailable()
         return JSONResponse({
             "outputs": [item.summary_dict() for item in trashed], "next_cursor": next_cursor,
@@ -188,7 +196,10 @@ async def outputs_collection(request: Request) -> JSONResponse:
                 },
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="saved_output_routes",
+                stage="outputs_list", exc=exc)
             return _unavailable()
         return JSONResponse({
             "outputs": [item.summary_dict() for item in outputs],
@@ -236,7 +247,10 @@ async def output_detail(request: Request) -> JSONResponse:
     if request.method == "GET":
         try:
             saved = await output_store.get_output(uid, output_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="saved_output_routes",
+                stage="output_detail_get", exc=exc)
             return _unavailable()
         if saved is None:
             return _not_found()
