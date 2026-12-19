@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 
 from starlette.responses import JSONResponse
@@ -24,6 +25,9 @@ from .auth_abuse import IDENTIFIER_DAILY_FAILURE_LIMIT
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .com2_hmac import signature_matches, signature_time_error
 from .persona_key_store import KEY_ID_RE, KEY_RE, account_is_admin
+from .swallowed_failure_log import log_swallowed_failure
+
+log = logging.getLogger(__name__)
 
 LOGIN_PATH = "/api/bookai/persona-key/login"
 CHECK_PATH = "/api/bookai/persona-key/check"
@@ -114,10 +118,15 @@ class BookAIPersonaKeyService:
             try:
                 window = await gate.record_failure_window(
                     identifier="bookai-persona-key:" + ip, raw_ip=ip)
-                if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
-                    return _error("persona_key_rate_limited", 429)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    log, event="bookai_persona_key",
+                    stage="failure_rate_limit", exc=exc)
+                return _error("auth_storage_error", 503)
+            if getattr(window, "reason", None) == "authority_unavailable":
+                return _error("auth_storage_error", 503)
+            if window.identifier_failures > IDENTIFIER_DAILY_FAILURE_LIMIT:
+                return _error("persona_key_rate_limited", 429)
         return _error("persona_key_invalid", 401)
 
     async def _live_key_row(self, request, key):
@@ -144,14 +153,19 @@ class BookAIPersonaKeyService:
             return await self._failure(request, ip)
         try:
             row = await self._live_key_row(request, key)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="bookai_persona_key", stage="persona_key_login", exc=exc)
             return _error("auth_storage_error", 503)
         if row is None:
             return await self._failure(request, ip)
         audit = getattr(request.app.state, "ops_audit_store", None)
         try:
             subject = await resolve_persona_subject(request, row["user_id"])
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="bookai_persona_key",
+                stage="persona_key_login_subject", exc=exc)
             return _error("auth_storage_error", 503)
         if subject is None:
             # 살아 있는 키인데 이 계정에 북AI 계정이 연결돼 있지 않다. 공격이 아니므로 반복 실패에
@@ -163,8 +177,10 @@ class BookAIPersonaKeyService:
             return _error("persona_key_invalid", 401)
         try:
             await request.app.state.persona_key_store.touch(row["id"])
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="bookai_persona_key",
+                stage="persona_key_login_touch", exc=exc)
         if audit is not None:
             await audit.append(actor_user_id=row["user_id"], action="persona_key_login",
                                target_type="persona_key", target_id=row["id"],
@@ -187,7 +203,9 @@ class BookAIPersonaKeyService:
             row = await store.get(key_id)
             live = row is not None and not await store.is_revoked(key_id) and not await account_is_admin(
                 getattr(request.app.state, "central_model_admin_authorizer", None), row["user_id"])
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                log, event="bookai_persona_key", stage="persona_key_check", exc=exc)
             return _error("auth_storage_error", 503)
         return _reply({"live": bool(live)})
 
