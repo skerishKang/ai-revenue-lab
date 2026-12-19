@@ -42,6 +42,9 @@ from urllib.parse import urlsplit
 SITES = {
     "chat": {"login_path": "/api/auth/persona-key", "status_path": "/api/auth/status",
              "key_id_field": "persona_key_id"},
+    # #9374: BookAI answers the same login and names the key of a key session on its session check.
+    "bookai": {"login_path": "/api/auth/persona-key", "status_path": "/auth/session",
+               "key_id_field": "persona_key_id"},
 }
 
 LOGGED_IN = "로그인됨"
