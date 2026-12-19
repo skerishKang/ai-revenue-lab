@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 from typing import Any
@@ -18,6 +20,9 @@ from .history import (
 )
 from .history import PRODUCT_SCOPE_CHAT
 from .project_files import original_object_missing, project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_PROJECT_BODY_BYTES = 8192
 
@@ -120,7 +125,10 @@ async def projects_collection(request: Request) -> JSONResponse:
                 },
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes",
+                stage="projects_list", exc=exc)
             return _unavailable()
         return JSONResponse({
             "projects": [item.public_dict() for item in projects],
@@ -180,7 +188,10 @@ async def project_detail(request: Request) -> JSONResponse:
             if project is None:
                 return _not_found()
             conversations = await store.list_project_conversations(uid, project_id, product_scope=PRODUCT_SCOPE_CHAT)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes",
+                stage="project_detail_get", exc=exc)
             return _unavailable()
         return JSONResponse({
             "project": project.public_dict(),
