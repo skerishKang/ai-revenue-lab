@@ -799,19 +799,15 @@ async def pc_direct_handoff_start(request: Request) -> JSONResponse:
     Nothing a PC claims about itself reaches this route. Off switch, unmanaged link, a key
     already present or an attempt in progress all answer the same 404.
     """
+    from .central_model_control_routes import _central_admin
+
+    denied = await _central_admin(request)
+    if denied is not None:
+        return denied
     user_id = current_user_id(request)
-    if not user_id:
-        return _error(401, "unauthorized")
     store = _store(request)
     if store is None:
         return _error(503, "pc_pairing_unavailable")
-    from .platform_admin_authority import platform_authority_for
-    try:
-        admin = await platform_authority_for(request).is_global_model_admin(user_id=user_id)
-    except Exception:
-        admin = False
-    if admin is not True:
-        return _error(403, "pc_pairing_managed_not_admin")
     link_id = request.path_params.get("link_id")
     started, refused = await _await_store(
         store.start_direct_handoff, user_id=user_id, link_id=link_id, now=_now(),
