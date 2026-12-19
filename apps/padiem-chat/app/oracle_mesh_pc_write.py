@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 from padiem_ai_core.powershell_literal import ps_literal, ps_utf8_literal
+from .oracle_mesh_pc_backup_prune import (
+    _pc_backup_prune_account_statement,
+    _pc_backup_prune_fragment,
+    _pc_backup_prune_variables,
+)
 from .oracle_mesh_pc_paths import _pc_files_powershell_literal
 
 
@@ -42,7 +47,8 @@ def _pc_write_backup_fragments(*, relative: str, recurse: bool = False) -> tuple
         + _pc_ps_literal(relative) + " -replace '[^\\w.-]','_'));"
         " try { Copy-Item -LiteralPath $source_to_keep -Destination $backup -Force"
         + (" -Recurse" if recurse else "") + " }"
-        " catch { $backup = $null; $reason = 'backup_failed'; throw 'padiem backup failed' }"
+        " catch { $backup = $null; $reason = 'backup_failed'; throw 'padiem backup failed' }; "
+        + _pc_backup_prune_fragment()
     )
     target_missing = (
         "if (-not (Test-Path -LiteralPath $source_to_keep -PathType Leaf)) {"
@@ -68,6 +74,7 @@ def _pc_write_input_statements(
         "$backup = $null",
         "$stamp = (Get-Date -Format 'yyyyMMddHHmmss') + '-' + "
         "([Guid]::NewGuid().ToString('N')).Substring(0,8)",
+        *_pc_backup_prune_variables(),
     ]
     if allow_create_parents:
         # #9124-13: the folders this step creates, top-down and root-relative.
@@ -381,6 +388,7 @@ def _pc_write_record_statements(
         "$account = [ordered]@{ok=$ok; op=$op; reason=$reason; target=$target; "
         "backup=$backup; bytes=$bytes; verification=$verification}"
     )
+    statements.append(_pc_backup_prune_account_statement())
     if allow_create_parents:
         # #9124-13: the account reports what this step created, top-down,
         # root-relative. No path leaves this lane beyond that list.

@@ -11,6 +11,8 @@
 
 골든은 같은 방식으로 리팩터링 전 `main`에서 먼저 떴다
 (`fixtures/engine_pc_files_call_7814_verify.json`). 값은 전부 합성값이다.
+
+#110 backup_prune 응답 칸 추가: normal_write·normal_move 명령 골든을 갱신했다.
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 [
   {
     "case": "정상_쓰기",
-    "sha256": "f365998462d2761162ff715c7e22f7f7fd6be49853ac7056a41fb849d0272128",
+    "sha256": "0050494591ef98bbd4a4f4363df236074365c72f6b00c8e78db9e7b61e94679a",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -24,7 +24,7 @@
   },
   {
     "case": "범위_밖_쓰기",
-    "sha256": "6eb0d750410a76d0ee68506efcb9d9acbcedda5da8f6f23ee52592a770a36a5e",
+    "sha256": "01f6885df0166f7e336111deaacfce32a6bb75cff14b6ff763be74c7d100f351",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -47,7 +47,7 @@
   },
   {
     "case": "편집_한_곳",
-    "sha256": "f5c4a88fd25cc0bead06864bb1b6e7a05882e0fc064383f6e9dd536466861774",
+    "sha256": "34eebe6502c07239bf8ca4e5ca37557fa654dac2de1ed617061a8427138e1d4b",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -77,7 +77,7 @@
   },
   {
     "case": "편집_전체",
-    "sha256": "1ad45d59bcb8e5ba2ea48159e02f1418b7c5890b1eb77d1e850855f1e6f67191",
+    "sha256": "bd6436113388381b8431415330014e36f699cb92db6a921e79ffcb67e7a4baa0",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -107,7 +107,7 @@
   },
   {
     "case": "덧붙이기_쓰기",
-    "sha256": "72dc6a59eae721e7f94ce173bf5bfad1e03cb630a2467aa96d9f68696477deda",
+    "sha256": "e109580b2f8bc769103a4606ee3831cfb527abb75f9b510253f33332a87df429",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -132,7 +132,7 @@
   },
   {
     "case": "이동",
-    "sha256": "41eeee660aecdf330dbebf60f55c1697727c7297b99750a40563f699bc4f9c0b",
+    "sha256": "1c98f05a3ebfcc402575125b6f3ff1cd3b67c9d0fde3f047620051c954be62c2",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -154,7 +154,7 @@
   },
   {
     "case": "삭제",
-    "sha256": "d625ee98c6e532eefa19cb92329710176d87333c890cff10e739718b669a6133",
+    "sha256": "f925c8785e753147dbb979eba57185b36a38487b9bfbe96b671f4ab9c46170cb",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
@@ -176,7 +176,7 @@
   },
   {
     "case": "폴더_만들기",
-    "sha256": "25f694e79ecec40f71c337a3a554273cb81c130fbcabecc49675712be67ab4b6",
+    "sha256": "d114aee900806c186830656cbcb86be1eb9529362cf3055af3acfdf787001072",
     "reasons": [
       "failed",
       "이 위치는 바로가기 폴더를 거쳐서 바꿀 수 없습니다.",
