@@ -2,10 +2,15 @@
 sidebar unseen counter, which must not mark anything."""
 from __future__ import annotations
 
+import logging
+
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
 from .news_store import NEWS_PAGE
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -47,7 +52,10 @@ async def news(request):
         await store.mark_seen(user_id)
         return _response({'ok': True, 'news': [row.public() for row in rows],
                           'unread_count': unread})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="news_routes",
+            stage="news", exc=exc)
         return _error('news_unavailable', 503)
 
 
@@ -62,5 +70,8 @@ async def news_unread(request):
         return _error('news_invalid_request', 400)
     try:
         return _response({'ok': True, 'unread_count': await store.unread_count(user_id)})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="news_routes",
+            stage="news_unread", exc=exc)
         return _error('news_unavailable', 503)

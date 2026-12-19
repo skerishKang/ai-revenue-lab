@@ -49,7 +49,10 @@ def release_sha_of(module_file) -> str:
         project = app_dir.parent
         apps = project.parent
         candidate = apps.parent.name
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="app_factory_health_static",
+            stage="release_sha_of", exc=exc)
         return "unknown"
     if (app_dir.name, project.name, apps.name) != ("app", "padiem-chat", "apps"):
         return "unknown"
