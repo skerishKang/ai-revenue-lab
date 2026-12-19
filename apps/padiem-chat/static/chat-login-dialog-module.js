@@ -120,14 +120,22 @@
           if (attempt > 0) {
             await new Promise((resolve) => setTimeout(resolve, AUTH_UNREACHABLE_RETRY_DELAY_MS));
           }
-          response = await fetch(path, {
-            method: "POST",
-            headers: {
-              "Accept": "application/json",
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-          });
+          try {
+            response = await fetch(path, {
+              method: "POST",
+              headers: {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(payload),
+            });
+          } catch (_) {
+            response = null;
+          }
+          if (!response) {
+            if (attempt + 1 < attempts) continue;
+            throw authServerUnreachableError();
+          }
           data = null;
           try {
             data = await response.json();
