@@ -656,7 +656,9 @@ def test_com2_pdfmd_local_roundtrip_and_owner_fence(staging_host_env, monkeypatc
             time.sleep(0.05)
             downloaded = owner.get(f"/api/document-conversions/items/{item}/markdown")
         assert downloaded.status_code == 200 and downloaded.text == "# synthetic conversion"
-        with TestClient(app, base_url=origin, headers={"Origin": origin}) as other:
+        # 같은 앱에 TestClient 둘을 겹쳐 열면 lifespan 훅의 종료가 다른 이벤트 루프의 작업을
+        # 기다린다. 두 번째 사용자는 자기 앱 인스턴스(같은 데이터 폴더)로 접속한다.
+        with TestClient(build_app(), base_url=origin, headers={"Origin": origin}) as other:
             assert other.post("/api/auth/password/register", json={
                 "email": "other@example.com", "password": "test-password-5678"
             }).status_code == 200
