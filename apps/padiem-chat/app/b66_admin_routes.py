@@ -165,7 +165,9 @@ async def b66_admin_member_access(request: Request) -> JSONResponse:
         return _error(404, "member_not_found")
     except MemberConflict:
         return _error(409, "membership_version_conflict")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="member_access_set", exc=exc)
         return _error(503, "membership_store_unavailable")
     return JSONResponse({"ok": True, "access": result}, headers=_NO_STORE)
 

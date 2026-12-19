@@ -803,8 +803,10 @@ async def complete_first_turn_grant(
             run_ref=run_ref,
             saved_conversation_id=saved_conversation_id,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_first_turn_authority",
+            stage="complete_first_turn_grant_completed", exc=exc)
 
 
 async def fail_first_turn_grant(
