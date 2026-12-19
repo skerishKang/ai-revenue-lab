@@ -760,6 +760,7 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
         return _error(404, "appointment_not_found", "Appointment not found")
     if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
             record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            purging_at=record.purging_at,
             event="calendar_routes", stage="appointment_restore_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
@@ -807,6 +808,7 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
         return _error(404, "appointment_not_found", "Appointment not found")
     if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
             record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            purging_at=record.purging_at,
             event="calendar_routes", stage="appointment_permanent_delete_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     body = await _read_json_body(request)
@@ -815,21 +817,25 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
     if not isinstance(body.get("name"), str) or body["name"] != record.title:
         return _error(400, "appointment_name_confirmation_failed", "Appointment title does not match")
     marked = False
+    marked_at = None
     try:
         claimed = await mark_fn(workspace_id, uid, appointment_id)
         if claimed is not True:
             return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
         marked = True
+        refreshed = await get_trashed(workspace_id, appointment_id, owner_id=uid)
+        if refreshed is not None:
+            marked_at = getattr(refreshed, "purging_at", None)
         purged = await purge_fn(workspace_id, uid, appointment_id)
     except Exception:
         if marked:
             await unmark_after_failure(
-                unmark_fn, workspace_id, uid, appointment_id,
+                unmark_fn, workspace_id, uid, appointment_id, purging_at=marked_at,
                 event="calendar_routes", stage="appointment_permanent_delete_unmark_after_error")
         return _error(503, "appointment_mutation_failed", "Unable to delete appointment")
     if purged is not True:
         await unmark_after_failure(
-            unmark_fn, workspace_id, uid, appointment_id,
+            unmark_fn, workspace_id, uid, appointment_id, purging_at=marked_at,
             event="calendar_routes", stage="appointment_permanent_delete_unmark_not_purged")
         return _error(404, "appointment_not_found", "Appointment not found")
     return JSONResponse(
@@ -863,6 +869,7 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
         return _error(404, "work_log_not_found", "Work log not found")
     if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
             record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            purging_at=record.purging_at,
             event="calendar_routes", stage="work_log_restore_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
@@ -907,6 +914,7 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
         return _error(404, "work_log_not_found", "Work log not found")
     if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
             record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            purging_at=record.purging_at,
             event="calendar_routes", stage="work_log_permanent_delete_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     body = await _read_json_body(request)
@@ -915,21 +923,25 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
     if not isinstance(body.get("name"), str) or body["name"] != record.title:
         return _error(400, "work_log_name_confirmation_failed", "Work log title does not match")
     marked = False
+    marked_at = None
     try:
         claimed = await mark_fn(workspace_id, uid, log_id)
         if claimed is not True:
             return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
         marked = True
+        refreshed = await get_trashed(workspace_id, log_id, owner_id=uid)
+        if refreshed is not None:
+            marked_at = getattr(refreshed, "purging_at", None)
         purged = await purge_fn(workspace_id, uid, log_id)
     except Exception:
         if marked:
             await unmark_after_failure(
-                unmark_fn, workspace_id, uid, log_id,
+                unmark_fn, workspace_id, uid, log_id, purging_at=marked_at,
                 event="calendar_routes", stage="work_log_permanent_delete_unmark_after_error")
         return _error(503, "work_log_mutation_failed", "Unable to delete work log")
     if purged is not True:
         await unmark_after_failure(
-            unmark_fn, workspace_id, uid, log_id,
+            unmark_fn, workspace_id, uid, log_id, purging_at=marked_at,
             event="calendar_routes", stage="work_log_permanent_delete_unmark_not_purged")
         return _error(404, "work_log_not_found", "Work log not found")
     return JSONResponse(

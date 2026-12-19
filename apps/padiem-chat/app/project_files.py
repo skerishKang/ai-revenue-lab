@@ -139,7 +139,7 @@ class ProjectFileStore(Protocol):
     async def restore_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def purge_file(self, user_id: str, project_id: str, file_id: str) -> bool: ...
     async def mark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
-    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool: ...
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str, *, purging_at: str | None = None) -> bool: ...
     async def list_trashed_files(self, user_id: str, project_id: str) -> list[ProjectFileRecord]: ...
     async def list_trashed_files_page(self, user_id: str, project_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
     async def list_trashed_owner_files_page(self, user_id: str, *, limit: int = ..., cursor: str | None = None) -> tuple[list[ProjectFileRecord], str | None]: ...
@@ -563,13 +563,20 @@ class D1ProjectFileStore:
         record = await self._record_including_trashed(user_id, project_id, file_id)
         return record is not None and record.purging_at == marked_at
 
-    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str) -> bool:
+    async def unmark_file_purging(self, user_id: str, project_id: str, file_id: str, *, purging_at: str | None = None) -> bool:
         """Release a permanent-delete claim after its original delete failed."""
-        await self._run(
-            "UPDATE project_files SET purging_at=NULL WHERE id=? AND user_id=? AND project_id=? "
-            "AND purging_at IS NOT NULL",
-            file_id, user_id, project_id,
-        )
+        if purging_at is None:
+            await self._run(
+                "UPDATE project_files SET purging_at=NULL WHERE id=? AND user_id=? AND project_id=? "
+                "AND purging_at IS NOT NULL",
+                file_id, user_id, project_id,
+            )
+        else:
+            await self._run(
+                "UPDATE project_files SET purging_at=NULL WHERE id=? AND user_id=? AND project_id=? "
+                "AND purging_at=?",
+                file_id, user_id, project_id, purging_at,
+            )
         record = await self._record_including_trashed(user_id, project_id, file_id)
         return record is not None and record.purging_at is None
 
