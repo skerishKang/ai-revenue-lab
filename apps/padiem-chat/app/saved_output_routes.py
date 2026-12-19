@@ -12,6 +12,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .history import HistoryStore, validate_conversation_id, validate_project_id
 from .history import PRODUCT_SCOPE_CHAT
 from .member_grade_access import verified_pc_tool_limits
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .project_files import project_file_trash_expired
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .saved_outputs import (
@@ -315,7 +316,9 @@ async def output_restore(request: Request) -> JSONResponse:
     output_store, record = await _trashed_output(request, uid, output_id)
     if isinstance(record, JSONResponse):
         return record
-    if record.purging_at:
+    if record.purging_at and not await release_stale_marker(
+            record.purging_at, getattr(output_store, "unmark_output_purging", None), uid, output_id,
+            event="saved_output_routes", stage="output_restore_release_stale_marker"):
         return _conflict("saved_output_purge_in_progress", "삭제 중인 저장한 답변은 되살릴 수 없습니다.")
     if project_file_trash_expired(record.deleted_at):
         return _conflict("saved_output_trash_expired", "휴지통 보관 기간이 지났습니다.")
@@ -351,7 +354,9 @@ async def output_permanent_delete(request: Request) -> JSONResponse:
     output_store, record = await _trashed_output(request, uid, output_id)
     if isinstance(record, JSONResponse):
         return record
-    if record.purging_at:
+    if record.purging_at and not await release_stale_marker(
+            record.purging_at, getattr(output_store, "unmark_output_purging", None), uid, output_id,
+            event="saved_output_routes", stage="output_permanent_delete_release_stale_marker"):
         return _conflict("saved_output_purge_in_progress", "이미 삭제 중인 저장한 답변입니다.")
     try:
         raw = await _json_body(request)
@@ -375,17 +380,14 @@ async def output_permanent_delete(request: Request) -> JSONResponse:
         marked = True
         purged = await purge(uid, output_id)
     except Exception:
-        if marked and callable(unmark):
-            try:
-                await unmark(uid, output_id)
-            except Exception:
-                pass
+        if marked:
+            await unmark_after_failure(
+                unmark, uid, output_id,
+                event="saved_output_routes", stage="output_permanent_delete_unmark_after_error")
         return _unavailable()
     if not purged:
-        if callable(unmark):
-            try:
-                await unmark(uid, output_id)
-            except Exception:
-                pass
+        await unmark_after_failure(
+            unmark, uid, output_id,
+            event="saved_output_routes", stage="output_permanent_delete_unmark_not_purged")
         return _not_found()
     return JSONResponse({"purged": True, "id": output_id})

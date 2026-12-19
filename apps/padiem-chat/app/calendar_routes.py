@@ -49,6 +49,7 @@ from .calendar_projection import (
 from .calendar_store import CalendarStore
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .project_files import project_file_trash_expired
 from .swallowed_failure_log import log_swallowed_failure
 from .trash_cursor import TrashCursorError
@@ -746,6 +747,7 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
     appointment_id = request.path_params.get("appointment_id", "")
     get_trashed = getattr(store, "get_trashed_appointment", None)
     restore_fn = getattr(store, "restore_appointment", None)
+    unmark_fn = getattr(store, "unmark_appointment_purging", None)
     if not callable(get_trashed) or not callable(restore_fn):
         return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
     try:
@@ -756,7 +758,9 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
         return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            event="calendar_routes", stage="appointment_restore_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
         return _error(409, "appointment_trash_expired", "Trash retention has ended")
@@ -801,7 +805,9 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
         return _error(500, "appointment_mutation_failed", "Unable to delete appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            event="calendar_routes", stage="appointment_permanent_delete_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     body = await _read_json_body(request)
     if isinstance(body, JSONResponse):
@@ -816,18 +822,15 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
         marked = True
         purged = await purge_fn(workspace_id, uid, appointment_id)
     except Exception:
-        if marked and callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, appointment_id)
-            except Exception:
-                pass
+        if marked:
+            await unmark_after_failure(
+                unmark_fn, workspace_id, uid, appointment_id,
+                event="calendar_routes", stage="appointment_permanent_delete_unmark_after_error")
         return _error(503, "appointment_mutation_failed", "Unable to delete appointment")
     if purged is not True:
-        if callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, appointment_id)
-            except Exception:
-                pass
+        await unmark_after_failure(
+            unmark_fn, workspace_id, uid, appointment_id,
+            event="calendar_routes", stage="appointment_permanent_delete_unmark_not_purged")
         return _error(404, "appointment_not_found", "Appointment not found")
     return JSONResponse(
         {"ok": True, "purged": True, "appointment_id": appointment_id},
@@ -847,6 +850,7 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
     log_id = request.path_params.get("log_id", "")
     get_trashed = getattr(store, "get_trashed_work_log", None)
     restore_fn = getattr(store, "restore_work_log", None)
+    unmark_fn = getattr(store, "unmark_work_log_purging", None)
     if not callable(get_trashed) or not callable(restore_fn):
         return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
     try:
@@ -857,7 +861,9 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
         return _error(500, "work_log_mutation_failed", "Unable to restore work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            event="calendar_routes", stage="work_log_restore_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
         return _error(409, "work_log_trash_expired", "Trash retention has ended")
@@ -899,7 +905,9 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
         return _error(500, "work_log_mutation_failed", "Unable to delete work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            event="calendar_routes", stage="work_log_permanent_delete_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     body = await _read_json_body(request)
     if isinstance(body, JSONResponse):
@@ -914,18 +922,15 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
         marked = True
         purged = await purge_fn(workspace_id, uid, log_id)
     except Exception:
-        if marked and callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, log_id)
-            except Exception:
-                pass
+        if marked:
+            await unmark_after_failure(
+                unmark_fn, workspace_id, uid, log_id,
+                event="calendar_routes", stage="work_log_permanent_delete_unmark_after_error")
         return _error(503, "work_log_mutation_failed", "Unable to delete work log")
     if purged is not True:
-        if callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, log_id)
-            except Exception:
-                pass
+        await unmark_after_failure(
+            unmark_fn, workspace_id, uid, log_id,
+            event="calendar_routes", stage="work_log_permanent_delete_unmark_not_purged")
         return _error(404, "work_log_not_found", "Work log not found")
     return JSONResponse(
         {"ok": True, "purged": True, "log_id": log_id},

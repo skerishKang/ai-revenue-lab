@@ -20,6 +20,7 @@ from padiem_ai_core.document_parser_boundary import (
     production_worker_runtime,
 )
 from .documents import DocumentValidationError, validate_document_fields
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryStore, validate_project_id
 from .request_contract import COUNTRIES
 from .project_files import (
@@ -611,7 +612,9 @@ async def project_file_restore(request: Request) -> JSONResponse:
         record = await _trashed_record(store, uid, pid, fid)
         if record is None:
             return _not_found()
-        if getattr(record, "purging_at", None):
+        if getattr(record, "purging_at", None) and not await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                event="project_file_routes", stage="project_file_restore_release_stale_marker"):
             return _trash_conflict(
                 "project_file_purge_in_progress", "삭제 중인 파일은 되살릴 수 없습니다.")
         if project_file_trash_expired(record.deleted_at):
@@ -657,6 +660,13 @@ async def project_file_permanent_delete(request: Request) -> Response:
         record = await _trashed_record(store, uid, pid, fid)
         if record is None:
             return _not_found()
+        if getattr(record, "purging_at", None):
+            # A claim older than the retention purge's reclaim window is a leftover:
+            # release it so the claim below can be taken. A fresh one stays and the
+            # claim below refuses as before.
+            await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                event="project_file_routes", stage="project_file_permanent_delete_release_stale_marker")
         # Claim the row first, then the original goes: a restore racing the
         # delete is refused while the claim stands, and a failed original
         # delete releases the claim so the row stays restorable. Only a
@@ -679,10 +689,10 @@ async def project_file_permanent_delete(request: Request) -> Response:
                     except Exception as exc:
                         if not original_object_missing(exc):
                             if marked:
-                                try:
-                                    await store.unmark_file_purging(uid, pid, fid)
-                                except Exception:
-                                    pass
+                                await unmark_after_failure(
+                                    getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                                    event="project_file_routes",
+                                    stage="project_file_permanent_delete_unmark_after_original_failed")
                             return _original_delete_failed()
         purge = getattr(store, "purge_file", None)
         deleted = await purge(uid, pid, fid) if callable(purge) else await store.delete_file(uid, pid, fid)
