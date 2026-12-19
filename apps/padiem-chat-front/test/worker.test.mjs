@@ -321,6 +321,9 @@ test("front vars match the verified non-secret production contract", () => {
     // plus the host→Chat-Worker RPC; a healthy mint measured 5.7-7.6s and the
     // generic 8s window cut a 200 answer (#7293). Same rule as the login write.
     VOICE_STT_WRITE_TIMEOUT_MS: "30000",
+    // Owner-approved ON 2026-12-19: the three Android enrollment paths route
+    // to the Chat Worker (#10112).
+    PADIEM_FRONT_ENROLLMENT_TO_WORKER: "enabled",
   };
   const config = readFileSync(join(HERE, "..", "wrangler.toml"), "utf8");
   const sections = config.split(/^\[vars\]\s*$/m);

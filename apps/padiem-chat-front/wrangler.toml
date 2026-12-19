@@ -43,6 +43,9 @@ AUTH_WRITE_TIMEOUT_MS = "30000"
 # on the host: 5.7-7.6s for a healthy mint — the generic 8s window cut a 200
 # answer at 7.6s (#7293). Same rule as the login write: 30s, configurable.
 VOICE_STT_WRITE_TIMEOUT_MS = "30000"
+# #10112/#9758: the three Android enrollment paths go to the Chat Worker.
+# Owner-approved ON 2026-12-19; only the exact value "enabled" routes them.
+PADIEM_FRONT_ENROLLMENT_TO_WORKER = "enabled"
 
 # Read-path fallback target. Declared here so the binding exists in both modes;
 # static mode simply never calls it.
