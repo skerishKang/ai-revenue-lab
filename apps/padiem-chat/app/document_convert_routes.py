@@ -340,22 +340,40 @@ def _conversion_quota_denied(decision: UsageDecision) -> JSONResponse:
     return JSONResponse(body, status_code=decision.status_code or 429)
 
 
+class _ConversionRefundNotApplied(RuntimeError):
+    """The charged conversion allowance could not be returned."""
+
+
 def _conversion_refund(usage_gate, decision: UsageDecision):
     done = False
 
-    async def refund() -> None:
+    async def refund() -> bool:
         nonlocal done
         if done:
-            return
+            return False
         done = True
         refund_conversion = getattr(usage_gate, "refund_conversion", None)
         if not callable(refund_conversion):
-            return
+            try:
+                raise _ConversionRefundNotApplied("conversion refund unavailable")
+            except _ConversionRefundNotApplied as exc:
+                log_swallowed_failure(
+                    _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
         try:
-            await refund_conversion(decision)
+            applied = await refund_conversion(decision)
         except Exception as exc:
             log_swallowed_failure(
                 _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
+        if applied is False:
+            try:
+                raise _ConversionRefundNotApplied("conversion refund not applied")
+            except _ConversionRefundNotApplied as exc:
+                log_swallowed_failure(
+                    _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
+        return True
 
     return refund
 
@@ -934,26 +952,38 @@ async def convert_item_run(request: Request):
             if not started:
                 await _release_run_claim(ledger, uid, working, item)
     try:
-        scan_limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
-    except Exception:
-        scan_limits = MEMBER_LIMITS
-    scan_model_id: str | None = None
-    if scan_ocr_enabled() and grade is not None:
         try:
-            scan_model_id = await b66_grade_model_id_for_request(request, grade)
+            scan_limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
         except Exception:
-            # A grade with no resolvable model keeps the existing conversion;
-            # it never gets a model this code chose on its own.
-            scan_model_id = None
-    await record_for_request(request, util_feature("pdfmd"))
-    _RUNNING_ITEMS.add(item.id)
-    task = asyncio.create_task(
-        _run_conversion(
-            ledger, bucket, uid, working, job, page_limit, scan_model_id,
-            scan_limits, grade if scan_model_id else None,
-            refund_quota=refund_quota,
-        )
-    )
+            scan_limits = MEMBER_LIMITS
+        scan_model_id: str | None = None
+        if scan_ocr_enabled() and grade is not None:
+            try:
+                scan_model_id = await b66_grade_model_id_for_request(request, grade)
+            except Exception:
+                # A grade with no resolvable model keeps the existing conversion;
+                # it never gets a model this code chose on its own.
+                scan_model_id = None
+        await record_for_request(request, util_feature("pdfmd"))
+        _RUNNING_ITEMS.add(item.id)
+        try:
+            task = asyncio.create_task(
+                _run_conversion(
+                    ledger, bucket, uid, working, job, page_limit, scan_model_id,
+                    scan_limits, grade if scan_model_id else None,
+                    refund_quota=refund_quota,
+                )
+            )
+        except BaseException:
+            _RUNNING_ITEMS.discard(item.id)
+            raise
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="start_conversion", exc=exc)
+        failed = await _fail(ledger, uid, working, job, "convert_failed", 503)
+        if refund_quota is not None:
+            await refund_quota()
+        return failed
 
     def _release_run(done: asyncio.Task) -> None:
         _RUNNING_ITEMS.discard(item.id)
