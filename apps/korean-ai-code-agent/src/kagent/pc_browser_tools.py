@@ -115,15 +115,38 @@ class PcBrowserError(RuntimeError):
         self.code = code if code in self.CODES else "browser_internal_error"
 
 
+def _inside_system_root(path: Path) -> bool:
+    """Whether the resolved path lies inside the Windows directory."""
+    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    candidate = os.path.normcase(os.path.abspath(str(path)))
+    root = os.path.normcase(os.path.abspath(system_root))
+    try:
+        return os.path.commonpath([candidate, root]) == root
+    except ValueError:
+        return False
+
+
+def _browser_data_root() -> Path:
+    """Per-account browser data outside the Windows directory.
+
+    The signed console lane runs as the service account, whose LOCALAPPDATA is
+    under the Windows directory. The pinned browser server refuses an
+    ``--output-dir`` inside that directory, so such an account uses ProgramData.
+    """
+    root = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    base = Path(root)
+    if _inside_system_root(base):
+        base = Path(os.environ.get("ProgramData") or r"C:\ProgramData")
+    return base / "PadiemClaw"
+
+
 def work_profile_dir() -> Path:
     """The dedicated work profile. Never the representative's own Chrome."""
-    root = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    return Path(root) / "PadiemClaw" / _PROFILE_DIR_NAME
+    return _browser_data_root() / _PROFILE_DIR_NAME
 
 
 def output_dir() -> Path:
-    root = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    return Path(root) / "PadiemClaw" / "browser-output"
+    return _browser_data_root() / "browser-output"
 
 
 def _backend_browser_found(backend: str) -> bool:

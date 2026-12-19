@@ -255,3 +255,35 @@ def test_child_refusal_keeps_the_guidance_message(monkeypatch):
     assert answer["ok"] == "false"
     assert answer["code"] == "browser_unavailable"
     assert "Chrome" in answer["message"]
+
+
+def test_user_browser_dirs_stay_under_local_appdata(tmp_path, monkeypatch):
+    system_root = tmp_path / "Windows"
+    local = tmp_path / "Users" / "member" / "AppData" / "Local"
+    monkeypatch.setenv("SystemRoot", str(system_root))
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    assert pc_browser_tools.work_profile_dir() == local / "PadiemClaw" / "browser-work-profile"
+    assert pc_browser_tools.output_dir() == local / "PadiemClaw" / "browser-output"
+
+
+def test_service_account_browser_dirs_stay_outside_windows(tmp_path, monkeypatch):
+    """A service account's LOCALAPPDATA is under Windows, so its browser paths use ProgramData."""
+    system_root = tmp_path / "Windows"
+    local = system_root / "System32" / "config" / "systemprofile" / "AppData" / "Local"
+    program_data = tmp_path / "ProgramData"
+    monkeypatch.setenv("SystemRoot", str(system_root))
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("ProgramData", str(program_data))
+    profile = pc_browser_tools.work_profile_dir()
+    output = pc_browser_tools.output_dir()
+    assert profile == program_data / "PadiemClaw" / "browser-work-profile"
+    assert output == program_data / "PadiemClaw" / "browser-output"
+    assert not pc_browser_tools._inside_system_root(profile)
+    assert not pc_browser_tools._inside_system_root(output)
+    monkeypatch.setattr(
+        pc_browser_tools.shutil, "which",
+        lambda name: "npx.cmd" if name.startswith("npx") else None)
+    monkeypatch.setattr(pc_browser_tools, "_backend_browser_found", lambda backend: True)
+    command = _mcp_command()
+    assert command[command.index("--user-data-dir") + 1] == str(profile)
+    assert command[command.index("--output-dir") + 1] == str(output)
