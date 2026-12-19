@@ -616,6 +616,16 @@ body.council-body {
   flex: 0 0 auto;
 }
 .council-record-move:hover { border-color: var(--council-accent); background: var(--council-accent-soft); }
+/* 261220: 활동집 순서 화살표는 44px 칸의 가로·세로 가운데에 둔다.
+   `.council-archive-item button`(0,1,1)의 왼쪽 정렬·위아래 패딩을 덮는다. */
+.council-archive-item .council-record-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  text-align: center;
+  line-height: 1;
+}
 /* 날짜·선택 줄: 입력과 단추 모두 44px 이고 한 줄에서 감싼다. */
 .council-book-period {
   display: flex;
@@ -727,6 +737,32 @@ body.council-body {
 }
 .council-photo-pos { display: flex; align-items: center; gap: 4px; font-size: 13px; }
 .council-photo-note { color: var(--council-muted); font-size: 12px; margin: 0; }
+/* 261220: 사진 줄 아래 확인 줄과 사진 묶음 아래 휴지통 안내 · 되돌리기. */
+.council-photo-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--council-border);
+  border-radius: 10px;
+  background: var(--council-bg);
+}
+.council-photo-confirm-text { flex: 1 1 160px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.council-photo-confirm button,
+.council-photo-trash-undo {
+  font: inherit;
+  font-size: 14px;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--council-border);
+  border-radius: 999px;
+  background: var(--council-surface);
+  color: var(--council-text);
+  cursor: pointer;
+}
+.council-photo-confirm .council-photo-confirm-yes { border-color: var(--council-danger); font-weight: 700; }
+.council-photo-trash-notice { margin: 8px 0 0; }
 
 .council-sns-preview {
   border: 1px solid var(--council-border);

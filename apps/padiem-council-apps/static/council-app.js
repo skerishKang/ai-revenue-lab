@@ -622,6 +622,18 @@
     return res.ok || res.status === 404;
   }
 
+  // #9911: the project-file DELETE only marks the row for the 30-day trash;
+  // the same file comes back through the per-file restore route.
+  async function restoreProjectFile(pid, fileId) {
+    const res = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(fileId) + "/restore", {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data && data.file ? data.file : null;
+  }
+
   async function fetchOriginalDataUrl(pid, fileId) {
     const res = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(fileId) + "/original", {
       credentials: "include",
@@ -1990,8 +2002,17 @@
       photoList.id = "councilSnsPhotoList";
       const photoNote = el("p", "council-photo-note");
       photoNote.id = "councilSnsPhotoNote";
+      // 261220: photo removal asks on a line under the row and the 30-day
+      // trash notice sits under the photo bundle with a one-step 되돌리기.
+      const photoTrashNotice = el("p", "council-tool-notice council-photo-trash-notice");
+      photoTrashNotice.id = "councilSnsPhotoTrashNotice";
+      photoTrashNotice.hidden = true;
+      photoTrashNotice.setAttribute("role", "status");
+      photoTrashNotice.setAttribute("aria-live", "polite");
       photoBox.append(photoHead, photoList, photoNote);
       form.appendChild(photoBox);
+      form.appendChild(photoTrashNotice);
+      let pendingRemove = null;
 
       function photoNoteText() {
         if (platform === "blog") return "블로그는 각 사진을 본문 문단 사이에 삽입합니다. 미리보기에서 위치를 확인하세요.";
@@ -2104,12 +2125,102 @@
           controls.append(up, down, del);
           li.append(img, nameSpan, controls);
           photoList.appendChild(li);
+          if (pendingRemove && String(pendingRemove.id) === String(item.id)) {
+            const confirm = el("li", "council-photo-confirm");
+            confirm.dataset.photoId = String(item.id);
+            confirm.appendChild(el("span", "council-photo-confirm-text", "'" + item.name + "' 사진을 지울까요?"));
+            const yes = el("button", "council-photo-confirm-yes", "지우기");
+            yes.type = "button"; yes.dataset.action = "confirm-remove"; yes.dataset.photoId = String(item.id);
+            const no = el("button", "council-photo-confirm-no", "취소");
+            no.type = "button"; no.dataset.action = "cancel-remove"; no.dataset.photoId = String(item.id);
+            confirm.append(yes, no);
+            photoList.appendChild(confirm);
+          }
         });
+      }
+
+      function showPhotoTrashNotice(removed) {
+        photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
+        if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
+        photoTrashNotice.textContent = "사진을 지웠습니다. 30일 동안 되돌릴 수 있습니다.";
+        const undo = el("button", "council-photo-trash-undo", "되돌리기");
+        undo.type = "button";
+        undo.addEventListener("click", () => { void restoreRemovedPhoto(removed); });
+        photoTrashNotice.appendChild(undo);
+        photoTrashNotice.hidden = false;
+      }
+
+      function hidePhotoTrashNotice() {
+        photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
+        if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
+        photoTrashNotice.textContent = "";
+        photoTrashNotice.hidden = true;
+      }
+
+      function showPhotoRestoreFailure(removed) {
+        // Same failure band shape as the save failure: ! + 다시 시도.
+        photoTrashNotice.className = "council-tool-notice council-notice-error council-photo-trash-notice";
+        photoTrashNotice.dataset.tone = "error";
+        photoTrashNotice.textContent = "사진을 되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        const retry = el("button", "council-notice-retry", "다시 시도");
+        retry.type = "button";
+        retry.addEventListener("click", () => { void restoreRemovedPhoto(removed); });
+        photoTrashNotice.appendChild(retry);
+        photoTrashNotice.hidden = false;
+      }
+
+      async function restoreRemovedPhoto(removed) {
+        const pid = councilProject.get();
+        if (!pid || !removed || !removed.id) return;
+        const restored = await restoreProjectFile(pid, removed.id);
+        if (!restored) { showPhotoRestoreFailure(removed); return; }
+        if (!photos.some((p) => String(p.id) === String(removed.id))) {
+          const at = Math.max(0, Math.min(Number(removed.index) || 0, photos.length));
+          photos.splice(at, 0, {
+            id: removed.id, name: removed.name, dataUrl: removed.dataUrl,
+            position: removed.position || "auto",
+          });
+        }
+        hidePhotoTrashNotice();
+        renderPhotoList();
+        renderPreview();
+        await writePhotoRoster(pid);
       }
 
       photoList.addEventListener("click", async (ev) => {
         const target = ev.target;
         if (!target || !target.dataset) return;
+        const action = target.dataset.action;
+        if (action === "cancel-remove") {
+          pendingRemove = null;
+          renderPhotoList();
+          return;
+        }
+        if (action === "confirm-remove") {
+          const id = String(target.dataset.photoId);
+          const index = photos.findIndex((p) => String(p.id) === id);
+          if (index < 0) { pendingRemove = null; renderPhotoList(); return; }
+          const item = photos[index];
+          const removed = {
+            id: item.id, name: item.name, dataUrl: item.dataUrl,
+            position: item.position, index: index,
+          };
+          const pid = councilProject.get();
+          if (item.id && pid) {
+            const gone = await deleteProjectFile(pid, item.id);
+            if (!gone) { alert("사진 삭제 실패: " + item.name); return; }
+          }
+          photos.splice(index, 1);
+          pendingRemove = null;
+          renderPhotoList();
+          renderPreview();
+          if (item.id && pid) showPhotoTrashNotice(removed);
+          // Every durable composition change (reorder and removal here,
+          // insertion positions on the selects) rewrites the roster file, so
+          // the order and the blog insertion positions outlive the session.
+          await writePhotoRoster(pid);
+          return;
+        }
         // Stored photos carry server ids like "file_<hex>"; local-only rows
         // carry numeric ids. Compare as strings so both resolve.
         const id = String(target.dataset.photoId);
@@ -2120,23 +2231,18 @@
           if (to < 0 || to >= photos.length) return;
           const [moved] = photos.splice(index, 1);
           photos.splice(to, 0, moved);
-        } else if (target.dataset.action === "remove") {
-          const pid = councilProject.get();
-          if (photos[index].id && pid) {
-            const gone = await deleteProjectFile(pid, photos[index].id);
-            if (!gone) { alert("사진 삭제 실패: " + photos[index].name); return; }
-          }
-          photos.splice(index, 1);
+        } else if (action === "remove") {
+          // Ask on a line right under this row; nothing is deleted until 지우기.
+          pendingRemove = { id: id };
+          renderPhotoList();
+          return;
         } else {
           return;
         }
-         renderPhotoList();
-         renderPreview();
-         // Every durable composition change (reorder and removal here,
-         // insertion positions on the selects) rewrites the roster file, so
-         // the order and the blog insertion positions outlive the session.
-         await writePhotoRoster(councilProject.get());
-       });
+        renderPhotoList();
+        renderPreview();
+        await writePhotoRoster(councilProject.get());
+      });
 
       // #5728/#5895: with a linked PC, 사진 추가 reuses the shared 가져오기
       // dialog and the picked PC file is read through /api/pc/file into this

@@ -162,6 +162,8 @@ const requests = [];
 const chatPayloads = [];
 const loginAttempts = [];
 const storedFiles = [];
+const trashedFiles = [];
+let restoreFailureOverride = null;
 let fileIdSeq = 0;
 let chatResponseOverride = null;
 let saveFailureOverride = null;
@@ -335,7 +337,20 @@ async function fetch(url, init) {
     return json({ project: { id: createdProjectId, name: (body && body.name) || "" } });
   }
   const filesMatch = /^\/api\/projects\/([^/]+)\/files\/?([^/]*)$/.exec(String(url));
+  const restoreMatch = /^\/api\/projects\/([^/]+)\/files\/([^/]+)\/restore$/.exec(String(url));
   const originalMatch = /^\/api\/projects\/([^/]+)\/files\/([^/]+)\/original$/.exec(String(url));
+  if (restoreMatch && method === "POST") {
+    if (restoreFailureOverride) {
+      const forced = restoreFailureOverride;
+      return forced;
+    }
+    const idx = trashedFiles.findIndex((f) => f.id === restoreMatch[2]);
+    if (idx < 0) return json({ error: { code: "project_file_not_found" } }, 404);
+    const [restored] = trashedFiles.splice(idx, 1);
+    storedFiles.push(restored);
+    const { text, bytes, ...meta } = restored;
+    return json({ file: meta });
+  }
   if (originalMatch) {
     const found = storedFiles.find((f) => f.id === originalMatch[2]);
     if (!found) return json({ error: { code: "not_found" } }, 404);
@@ -406,7 +421,7 @@ async function fetch(url, init) {
     }
     if (method === "DELETE" && filesMatch[2]) {
       const idx = storedFiles.findIndex((f) => f.id === filesMatch[2]);
-      if (idx >= 0) storedFiles.splice(idx, 1);
+      if (idx >= 0) trashedFiles.push(...storedFiles.splice(idx, 1));
       return json({ ok: true });
     }
     if (method === "GET" && filesMatch[2]) {
@@ -1532,6 +1547,11 @@ const SCENARIOS = {
     const removeTarget = removeButtonsB.find((b) => b.dataset.photoId === middleId);
     if (!removeTarget) throw new Error("remove control for 중간.jpg missing");
     await removeTarget.dispatch("click");
+    await sleep(20);
+    // The photo row now asks on a line under itself before anything is deleted.
+    const removeConfirm = find(B, "councilSnsPhotoList").querySelector(".council-photo-confirm-yes");
+    if (!removeConfirm) throw new Error("remove confirmation button missing");
+    await removeConfirm.dispatch("click");
     await sleep(30);
     const deleteRequested = requests.some((r) => r.method === "DELETE" && r.url === "/api/projects/p1/files/" + middleId);
     const middleStillStored = storedFiles.some((f) => f.id === middleId);
@@ -2912,6 +2932,171 @@ const SCENARIOS = {
     pcReferenceText = "예전 축사 원고입니다. 문체를 참고하세요.";
     pcReferenceName = "예전 축사.txt";
     return out;
+  },
+  async photo_trash() {
+    // 261220: SNS photo delete asks on a line under the row, moves the stored
+    // photo to the 30-day trash, and the notice line under the photo bundle can
+    // restore it in place (roster + preview redrawn). A failed restore keeps the
+    // failure band with 다시 시도.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    trashedFiles.length = 0;
+    requests.length = 0;
+    alerts.length = 0;
+    restoreFailureOverride = null;
+
+    const A = spawnSession();
+    await A.ctx.window.PadiemCouncilApps.init();
+    await sleep(30);
+    const formA = find(A, "councilSnsForm");
+    formA.querySelector("[name=event]").value = "사진 휴지통 검증";
+    formA.querySelector("[name=content]").value = "본문";
+    const inputA = find(A, "councilSnsPhotoInput");
+    inputA.files = [
+      { name: "첫째.png", type: "image/png", __bytes: "one" },
+      { name: "둘째.png", type: "image/png", __bytes: "two" },
+      { name: "셋째.png", type: "image/png", __bytes: "three" },
+    ];
+    await inputA.dispatch("change");
+    await sleep(80);
+    // Make the preview visible through the real generation path.
+    await formA.dispatch("submit");
+    await sleep(40);
+
+    const photoIds = storedFiles.filter((f) => f.media_type.indexOf("image/") === 0).map((f) => f.id);
+    const targetId = photoIds[1];
+    const listA = () => find(A, "councilSnsPhotoList");
+    const namesA = () => listA().querySelectorAll(".council-photo-name").map((n) => text(n));
+    const removeFor = (id) => listA().querySelectorAll(".council-photo-remove")
+      .find((b) => b.dataset.photoId === id);
+    const deletes = () => requests.filter((r) => r.method === "DELETE").length;
+    const restores = () => requests.filter((r) => r.method === "POST" && /\/restore$/.test(r.url)).length;
+    const rosterFile = () => storedFiles.find((f) => f.name === "SNS 사진 구성.json");
+    const rosterNames = () => {
+      const file = rosterFile();
+      if (!file) return null;
+      try { return JSON.parse(file.text).photos.map((p) => p.name); } catch (_) { return null; }
+    };
+    const rosterWrites = () => requests.filter((r) => r.method === "PUT" && r.url.indexOf("/files/") >= 0).length;
+    const previewState = () => {
+      const box = find(A, "councilSnsPreview");
+      return { hidden: box.hidden,
+        names: box.querySelectorAll(".council-preview-photo").map((img) => String(img.alt || "")) };
+    };
+    const previewBefore = previewState();
+
+    // 1) 삭제 → the confirm line stands right under the row; no DELETE yet.
+    await removeFor(targetId).dispatch("click");
+    await sleep(20);
+    const confirmLine = listA().querySelector(".council-photo-confirm");
+    const confirmText = confirmLine ? text(confirmLine.querySelector(".council-photo-confirm-text")) : "";
+    const confirmButtons = confirmLine ? confirmLine.querySelectorAll("button").map((b) => text(b)) : [];
+    const confirmBelowRow = (() => {
+      if (!confirmLine) return false;
+      const items = listA().children;
+      const rowIndex = items.findIndex((n) => n.classList.contains("council-photo-item")
+        && n.querySelector(".council-photo-remove")
+        && n.querySelector(".council-photo-remove").dataset.photoId === targetId);
+      const confirmIndex = items.indexOf(confirmLine);
+      return rowIndex >= 0 && confirmIndex === rowIndex + 1;
+    })();
+    const deletesAfterRemoveClick = deletes();
+    const namesWhileConfirm = namesA();
+
+    // 2) 취소 → no DELETE, the row stays and the confirm line goes.
+    const cancelBtn = confirmLine && confirmLine.querySelector(".council-photo-confirm-no");
+    if (cancelBtn) await cancelBtn.dispatch("click");
+    await sleep(20);
+    const afterCancel = {
+      deletes: deletes(),
+      confirmGone: !listA().querySelector(".council-photo-confirm"),
+      names: namesA(),
+    };
+
+    // 3) 삭제 → 지우기 → DELETE once, photo gone, roster rewritten, notice shown.
+    await removeFor(targetId).dispatch("click");
+    await sleep(20);
+    const yesBtn = listA().querySelector(".council-photo-confirm-yes");
+    if (!yesBtn) throw new Error("confirm delete button missing");
+    const rosterWritesBeforeDelete = rosterWrites();
+    await yesBtn.dispatch("click");
+    await sleep(60);
+    const notice = find(A, "councilSnsPhotoTrashNotice");
+    const afterDelete = {
+      deletes: deletes(),
+      deleteUrl: (requests.find((r) => r.method === "DELETE") || {}).url || "",
+      names: namesA(),
+      count: text(find(A, "councilSnsPhotoCount")),
+      roster: rosterNames(),
+      rosterWritesDelta: rosterWrites() - rosterWritesBeforeDelete,
+      noticeText: text(notice),
+      noticeHidden: notice.hidden,
+      undoPresent: Boolean(notice.querySelector(".council-photo-trash-undo")),
+      confirmGone: !listA().querySelector(".council-photo-confirm"),
+      trashedStored: trashedFiles.some((f) => f.id === targetId),
+      preview: previewState(),
+    };
+
+    // 4) 되돌리기 → one POST restore, photo back in its slot, roster + preview redrawn.
+    const rosterWritesBeforeRestore = rosterWrites();
+    const undoBtn = notice.querySelector(".council-photo-trash-undo");
+    if (undoBtn) await undoBtn.dispatch("click");
+    await sleep(60);
+    const restoreRequest = requests.find((r) => r.method === "POST" && /\/restore$/.test(r.url)) || {};
+    const afterRestore = {
+      restores: restores(),
+      restoreUrl: restoreRequest.url || "",
+      restoreCredentials: restoreRequest.credentials || "",
+      names: namesA(),
+      roster: rosterNames(),
+      rosterWritesDelta: rosterWrites() - rosterWritesBeforeRestore,
+      noticeHidden: notice.hidden,
+      noticeText: text(notice),
+      trashedStored: trashedFiles.some((f) => f.id === targetId),
+      storedAgain: storedFiles.some((f) => f.id === targetId),
+      preview: previewState(),
+    };
+
+    // 5) 되돌리기 실패 → failure band (same classes + tone) with 다시 시도; retry succeeds.
+    await removeFor(targetId).dispatch("click");
+    await sleep(20);
+    const yesAgain = listA().querySelector(".council-photo-confirm-yes");
+    if (!yesAgain) throw new Error("confirm delete button missing (second)");
+    await yesAgain.dispatch("click");
+    await sleep(60);
+    const restoreCallsBeforeFail = restores();
+    const undoAgain = notice.querySelector(".council-photo-trash-undo");
+    restoreFailureOverride = json({ error: { code: "project_file_trash_expired" } }, 409);
+    if (undoAgain) await undoAgain.dispatch("click");
+    await sleep(60);
+    restoreFailureOverride = null;
+    const retryBtn = notice.querySelector(".council-notice-retry");
+    const failure = {
+      restoreCalls: restores() - restoreCallsBeforeFail,
+      text: text(notice),
+      hidden: notice.hidden,
+      tone: notice.dataset.tone || "",
+      errorClass: notice.classList.contains("council-notice-error"),
+      bandClass: notice.classList.contains("council-tool-notice"),
+      retryLabel: retryBtn ? text(retryBtn) : "",
+      namesStillMissing: namesA(),
+      roster: rosterNames(),
+    };
+    if (retryBtn) await retryBtn.dispatch("click");
+    await sleep(60);
+    const afterRetry = {
+      restores: restores() - restoreCallsBeforeFail,
+      names: namesA(),
+      roster: rosterNames(),
+      preview: previewState(),
+      noticeHidden: notice.hidden,
+    };
+
+    return {
+      targetId, confirmText, confirmButtons, confirmBelowRow, deletesAfterRemoveClick,
+      namesWhileConfirm, afterCancel, afterDelete, afterRestore, failure, afterRetry,
+      previewBefore, alerts, pageErrors,
+    };
   },
 };
 
