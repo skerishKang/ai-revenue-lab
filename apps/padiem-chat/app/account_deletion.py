@@ -845,7 +845,8 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
     try:
         link_subjects = await _account_link_subjects(db, user_id) if user_id else []
         shadow_subject = await _shadow_canonical_subject(db, user_id) if user_id else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_subject_lookup", exc=exc)
         return _auth_error(503, "account_delete_unavailable", "지금 계정 탈퇴를 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.")
     subjects = bookai_subjects(
         (row or {}).get("provider_subject"),
@@ -1156,7 +1157,8 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
     try:
         if not await _consume_service_id(store, verified["service_id"], verified["at"]):
             return JSONResponse({"error": {"code": "rpc_replay_detected"}}, status_code=409)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_consume_service_id", exc=exc)
         return JSONResponse({"error": {"code": "account_delete_unavailable"}}, status_code=503)
     payload = verified["payload"]
     if (

@@ -225,7 +225,9 @@ def _schedule_jwks_refresh(verifier: Any, *, now: float | None = None) -> bool:
             keys = getattr(verifier, "_keys", None)
             if callable(keys):
                 keys(True)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_shadow_verify", stage="jwks_refresh_thread", exc=exc)
             return
 
     thread = threading.Thread(target=_run, daemon=True, name="shadow-jwks-refresh")
