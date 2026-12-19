@@ -23,7 +23,7 @@ from app.pc_helper_registration import SOURCE_SHA256, command_identity, registra
 #: #9496: recomputed on purpose when the fixed command gained the check that the existing updater task belongs
 #: to SYSTEM, and again when the pinned updater (UPDATER_SHA256) began to read its install record as UTF-8; it is the
 #: same value on Python 3.11 and 3.13.
-PINNED_IDENTITY = "e17a8fe7d3b978749291127bada830cae0e30820980a516f78fcf96e806dacff"
+PINNED_IDENTITY = "f490417b900b4fe974b0173321ab92226368d8c9d178336e1b06df1462edcd98"
 DEVICE = "8772" + "x" * 60
 OTHER_DEVICE = "8772" + "y" * 60
 _TABLE = (

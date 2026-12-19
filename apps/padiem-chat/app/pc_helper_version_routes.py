@@ -1,7 +1,6 @@
 """#8192: public release manifest and administrator-only observed PC versions."""
 from __future__ import annotations
 
-import logging
 import os
 import re
 from urllib.parse import urlsplit
@@ -25,7 +24,6 @@ ADMIN_PC_ROLLOUT_PATH = ADMIN_PC_VERSIONS_PATH + "/rollout"
 MIN_SUPPORTED_VERSION = "0.3.0-rc1"
 _RELEASE_VERSION = re.compile(r"[0-9][0-9A-Za-z._-]{0,63}")
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-_LOG = logging.getLogger(__name__)
 
 
 def helper_manifest(state):
@@ -62,65 +60,6 @@ def _updater_self_refresh_on() -> bool:
     return (os.getenv("PC_HELPER_UPDATER_SELF_REFRESH") or "").strip().lower() in {"1", "true", "on"}
 
 
-#: #9124: where the direct door answers, and the switch that opens the migration handoff.
-DIRECT_DOOR_ORIGIN_ENV = "PADIEM_PC_HELPER_DIRECT_DOOR_ORIGIN"
-DIRECT_MIGRATION_SWITCH = "MESH_QUEUE_PC_HELPER_DIRECT_MIGRATION"
-DIRECT_DEVICE_ID = re.compile(r"pd-[0-9a-f]{8}")
-
-
-def _switched_on(name: str) -> bool:
-    return (os.getenv(name) or "").strip().lower() in {"1", "true", "on"}
-
-
-def _bare_https_origin(value: object) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        parsed = urlsplit(value.strip())
-    except ValueError:
-        return None
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or parsed.port not in (None, 443)
-            or parsed.path not in ("", "/")):
-        return None
-    return "https://" + parsed.hostname
-
-
-async def _direct_path_block(request) -> dict | None:
-    """#9124: one-use migration ticket for the PC that asked; off unless the switch says on.
-
-    Only the old update path answers this, to the device id in the request header, and only for
-    a link that is active, managed and has no key yet. Every refusal is no block at all.
-    """
-    from padiem_ai_core.pc_device_identity import is_pc_device_id
-
-    if not _switched_on(DIRECT_MIGRATION_SWITCH):
-        return None
-    door = _bare_https_origin(os.getenv(DIRECT_DOOR_ORIGIN_ENV))
-    settings = getattr(request.app.state, "settings", None)
-    report = _bare_https_origin(getattr(settings, "public_base_url", None))
-    device_id = request.headers.get(DEVICE_HEADER)
-    if (door is None or report is None or not is_pc_device_id(device_id)
-            or DIRECT_DEVICE_ID.fullmatch(device_id) is None):
-        return None
-    store = getattr(request.app.state, "pc_device_pairing_store", None)
-    seal = getattr(store, "seal_direct_migration_ticket_for_device", None)
-    if seal is None:
-        return None
-    try:
-        sealed = await seal(device_id=device_id, now=_now())
-    except Exception as failed:
-        _LOG.info("pc_helper_direct_migration stage=seal result=unavailable type=%s",
-                  type(failed).__name__)
-        return None
-    if (not isinstance(sealed, dict) or not isinstance(sealed.get("handle"), str)
-            or not isinstance(sealed.get("expires_at"), str)):
-        return None
-    return {"door_origin": door, "report_origin": report,
-            "ticket": sealed["handle"] + "." + sealed["expires_at"],
-            "expires_at": sealed["expires_at"]}
-
-
 async def pc_helper_version(request):
     manifest = helper_manifest(request.app.state)
     if manifest is None:
@@ -131,10 +70,6 @@ async def pc_helper_version(request):
                                       device_id=request.headers.get(DEVICE_HEADER), install_id=True)
     except Exception:
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
-    direct = await _direct_path_block(request)
-    if direct is not None:
-        # #9124: this PC's own one-use migration ticket, on the old update path only.
-        manifest = {**manifest, "direct_path": direct}
     if _updater_self_refresh_on():
         # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
         manifest = {**manifest, "updater_sha256": UPDATER_SHA256, "updater_url": updater_download_url()}

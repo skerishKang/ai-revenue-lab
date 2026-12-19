@@ -78,14 +78,6 @@ class QueuePcAccountDataStore(D1PcPairingStore):
         return await seal(self, user_id=user_id, link_id=link_id, device_id=device_id,
                           now=now, enabled=self.direct_migration)
 
-    async def seal_direct_migration_ticket_for_device(self, *, device_id, now):
-        from pc_direct_migration import seal_for_device
-
-        if self.device_keys is None:
-            return None
-        return await seal_for_device(self, device_id=device_id, now=now,
-                                     enabled=self.direct_migration)
-
     async def claim_direct_migration(self, *, handle, device_id, registration, now):
         from pc_direct_migration import claim
 

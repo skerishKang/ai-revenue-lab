@@ -54,17 +54,6 @@ def _context(link_id, tag_sha256):
     return f"pc-helper-direct-migration:v1:{link_id}:{tag_sha256}".encode("ascii")
 
 
-#: The link that device id already belongs to: its own claimed code and its own active link.
-_DEVICE_LINK = """
-    SELECT l.link_id, l.user_id FROM pc_pairing_codes AS c
-    JOIN pc_device_links AS l ON l.user_id=c.user_id AND l.mesh_node_id=c.mesh_node_id
-    WHERE c.tag_sha256=? AND c.state='claimed' AND l.state='active' AND l.paused_at IS NULL
-      AND l.device_keys_disabled=0 AND l.managed_at IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM pc_device_keys AS k WHERE k.link_id=l.link_id)
-    ORDER BY c.claimed_at DESC LIMIT 1
-"""
-
-
 async def seal(store, *, user_id, link_id, device_id, now, enabled):
     """Seal one single-use ticket for an existing link, or None for every refusal."""
     if enabled is not True or not isinstance(device_id, str):
@@ -78,32 +67,10 @@ async def seal(store, *, user_id, link_id, device_id, now, enabled):
     tag_sha = _hash(device_id)
     if await store._first(_TAG, tag_sha, owner, link["mesh_node_id"]) is None:
         return None
-    return await _seal_link(store, owner, link_id, link["mesh_node_id"], tag_sha, device_id, now)
-
-
-async def seal_for_device(store, *, device_id, now, enabled):
-    """The old update path hands this PC only its own ticket; the device id picks the link."""
-    if enabled is not True or not isinstance(device_id, str):
-        return None
-    if DEVICE_ID.fullmatch(device_id) is None:
-        return None
-    tag_sha = _hash(device_id)
-    row = await store._first(_DEVICE_LINK, tag_sha)
-    if row is None:
-        return None
-    return await _seal_link(store, row["user_id"], row["link_id"], None, tag_sha, device_id, now)
-
-
-async def _seal_link(store, owner, link_id, node, tag_sha, device_id, now):
-    if node is None:
-        link = await store._first(_LINK, link_id)
-        if link is None or link.get("user_id") != owner:
-            return None
-        node = link["mesh_node_id"]
     ticket_id = "pcdir_" + secrets.token_hex(16)
     handle = secrets.token_bytes(32)
     expires_at = _stamp(now + timedelta(seconds=PAIRING_CODE_TTL_SECONDS))
-    body = {"ticket_id": ticket_id, "link_id": link_id, "node": node,
+    body = {"ticket_id": ticket_id, "link_id": link_id, "node": link["mesh_node_id"],
             "device_id": device_id, "expires_at": expires_at}
     nonce = secrets.token_bytes(12)
     sealed = nonce + AESGCM(handle).encrypt(
