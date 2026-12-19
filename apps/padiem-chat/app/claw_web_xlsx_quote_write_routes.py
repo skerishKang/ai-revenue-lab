@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -23,7 +24,10 @@ from .claw_web_xlsx_selection_routes import _scope
 from .claw_web_xlsx_source_routes import _error, _NO_STORE
 from .claw_web_xlsx_quote_editor import revise_single_sheet_quote, WebQuoteEditUnsupported
 from .claw_web_xlsx_quote_write_store import D1WebQuoteWriteReceiptStore
+from .swallowed_failure_log import log_swallowed_failure
 from .workspace_storage import XLSX_MEDIA_TYPE
+
+_LOG = logging.getLogger(__name__)
 
 WRITE_PATH = "/api/claw/office/web-selections/{selection_ref}/quote-edit/commit"
 WRITE_STATUS_PATH = "/api/claw/office/web-selections/{selection_ref}/quote-edit/status"
@@ -172,7 +176,10 @@ async def web_xlsx_quote_edit_commit(request: Request) -> Response:
     # Preserve one-shot on any unknown network or storage outcome.
     try:
         await ledger.reserve(row)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_web_xlsx_quote_write_routes",
+            stage="quote_write_ledger_reserve", exc=exc)
         return _error(409, "web_xlsx_edit_already_reserved_or_ledger_unavailable")
     try:
         proof = await _wait(client.confirm_exact_write(row))
@@ -205,7 +212,10 @@ async def web_xlsx_quote_edit_commit(request: Request) -> Response:
                 or revision.get("edit_sha256") != row["edit_sha256"]
                 or await ledger.commit(row, revision) is not True):
             return _error(503, "web_xlsx_write_completion_unknown")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_web_xlsx_quote_write_routes",
+            stage="quote_write_complete", exc=exc)
         return _error(503, "web_xlsx_write_completion_unknown")
     return JSONResponse({
         "ok": True, "contract_version": "claw-web-xlsx-quote-write.v1",
