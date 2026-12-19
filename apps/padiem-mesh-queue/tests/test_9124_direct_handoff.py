@@ -182,3 +182,45 @@ def test_a_failed_handoff_ends_the_attempt_and_leaves_no_ticket(make_gate):
         assert late["outcome"] == "unknown"
         assert gate.db.execute("SELECT COUNT(*) FROM queue_helper_direct_tickets").fetchone()[0] == 0
     _run(run())
+
+
+def test_after_a_failed_or_expired_handoff_the_old_path_command_still_claims(make_gate):
+    async def run():
+        from datetime import datetime, timedelta, timezone
+
+        gate = make_gate(direct_migration=True)
+        first_link, first_device = await _linked(gate)
+        second_link, second_device = await _linked(gate, node=SECOND_NODE)
+        a = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=first_link, now=gate.now)
+        b = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=second_link, now=gate.now)
+        _received(gate, a["first_dispatch_id"], state="failed")
+        await gate.pairing.direct_handoff_finish(
+            dispatch_id=a["first_dispatch_id"], outcome="failed", now=gate.now)
+        _received(gate, b["first_dispatch_id"])
+        late = gate.now + timedelta(minutes=11)
+        expired = await gate.pairing.direct_handoff_output(
+            dispatch_id=b["first_dispatch_id"],
+            output=_pc_output(second_device, X25519PrivateKey.generate().public_key().public_bytes_raw().hex()),
+            node=SECOND_NODE, now=late)
+        assert expired["outcome"] == "expired"
+        gate.db.execute("UPDATE oracle_mesh_dispatch SET state='failed' WHERE dispatch_id=?",
+                        (b["first_dispatch_id"],))
+        stamp = (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        gate.db.execute(
+            "INSERT INTO oracle_mesh_dispatch (dispatch_id, user_id, run_id, command_id, "
+            "tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint, "
+            "account_ref, workspace_ref, device_id, binding_ref, node_ref, root_ref, path_relative, "
+            "file_path, kind, command_text, tool_call_ref, read_only, nonce_sha256, state, "
+            "expires_at, created_at, user_mode) VALUES ('dsp_old_path', ?, 'run_old', 'cmd_old', "
+            "'req_old', 'req_old', 'rev_old', 'ev_old', 'fp_old', 'acct', 'work', ?, NULL, ?, "
+            "'root', 'rel', 'file', 'command', 'echo old-path', NULL, 0, NULL, 'pending', ?, ?, 1)",
+            (OWNER, NODE, NODE, stamp, stamp))
+        gate.db.commit()
+        history = gate.queue.state.history_store
+        claimed = await history.claim_oracle_mesh_dispatch(
+            dispatch_id="dsp_old_path", nonce_sha256="e" * 64)
+        assert claimed is True
+        row = gate.db.execute("SELECT state, nonce_sha256, command_text FROM oracle_mesh_dispatch "
+                              "WHERE dispatch_id='dsp_old_path'").fetchone()
+        assert row[0] == "pending" and row[1] == "e" * 64 and row[2] == "echo old-path"
+    _run(run())

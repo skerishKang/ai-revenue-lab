@@ -81,6 +81,8 @@ PC_PAIRING_ADOPT_PATH = "/api/pc/pairings/adopt"
 PC_PAIRING_MANAGED_PATH = "/api/pc/devices/{link_id}/managed"
 #: #9124: one-use handoff that gives an already-linked PC its own key, no reinstall.
 PC_DIRECT_MIGRATION_PATH = "/api/pc/devices/{link_id}/direct-migration"
+#: #9124 A2: administrator-only start of the two-round direct handoff on the Mesh lane.
+PC_DIRECT_HANDOFF_PATH = "/api/admin/pc-devices/{link_id}/direct-handoff"
 PC_PAIRING_LINK_PATH = "/api/pc/pairings/{link_id}"
 PC_PAIRING_ROOTS_PATH = "/api/pc/pairings/{link_id}/roots"
 PC_PAIRING_ROOT_PATH = "/api/pc/pairings/{link_id}/roots/{root_ref}"
@@ -145,6 +147,7 @@ _MESSAGES = {
     "pc_pairing_claim_throttled": "연결 코드 입력이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "pc_device_key_pending": "PC 연결 확인이 진행 중입니다.",
     "pc_device_key_unavailable": "PC 도우미 키를 발급할 수 없습니다.",
+    "pc_direct_handoff_unavailable": "PC 도우미 직접 이전을 시작할 수 없습니다.",
     "pc_device_key_throttled": "PC 도우미 등록 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_claim_unavailable": "연결 코드 확인이 지금 불가합니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_node_invalid": "PC 식별 형식이 올바르지 않습니다.",
@@ -788,6 +791,38 @@ async def pc_direct_migration(request: Request) -> JSONResponse:
         return _error(404, "pc_device_key_unavailable")
     return _json({"ok": True, "activation": sealed["handle"] + "." + sealed["expires_at"],
                   "expires_at": sealed["expires_at"]}, 200)
+
+
+async def pc_direct_handoff_start(request: Request) -> JSONResponse:
+    """Administrator-only: start one Mesh-bound direct handoff for one managed link.
+
+    Nothing a PC claims about itself reaches this route. Off switch, unmanaged link, a key
+    already present or an attempt in progress all answer the same 404.
+    """
+    user_id = current_user_id(request)
+    if not user_id:
+        return _error(401, "unauthorized")
+    store = _store(request)
+    if store is None:
+        return _error(503, "pc_pairing_unavailable")
+    from .platform_admin_authority import platform_authority_for
+    try:
+        admin = await platform_authority_for(request).is_global_model_admin(user_id=user_id)
+    except Exception:
+        admin = False
+    if admin is not True:
+        return _error(403, "pc_pairing_managed_not_admin")
+    link_id = request.path_params.get("link_id")
+    started, refused = await _await_store(
+        store.start_direct_handoff, user_id=user_id, link_id=link_id, now=_now(),
+    )
+    if refused is not None:
+        return refused
+    if not isinstance(started, dict):
+        return _error(404, "pc_direct_handoff_unavailable")
+    return _json({"ok": True, "handoff_id": started["handoff_id"],
+                  "first_dispatch_id": started["first_dispatch_id"],
+                  "expires_at": started["expires_at"]}, 200)
 
 
 async def pc_pairing_managed_state(request: Request) -> JSONResponse:

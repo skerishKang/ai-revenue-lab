@@ -86,7 +86,6 @@ class QueuePcAccountDataStore(D1PcPairingStore):
         return await claim(self, self.device_keys, handle=handle, device_id=device_id,
                            registration=registration, now=now, enabled=self.direct_migration)
 
-<<<<<<< HEAD
     #: #9124 A2: origins written into the helper's direct settings; both required to start.
     direct_door_origin = None
     direct_report_origin = None
@@ -111,8 +110,6 @@ class QueuePcAccountDataStore(D1PcPairingStore):
 
         return await finish(self, dispatch_id=dispatch_id, outcome=outcome, now=now)
 
-=======
->>>>>>> origin/main
     async def list_codes(self, *, user_id, now, include_helper_direct=False):
         codes = await super().list_codes(user_id=user_id, now=now)
         if include_helper_direct is not True:

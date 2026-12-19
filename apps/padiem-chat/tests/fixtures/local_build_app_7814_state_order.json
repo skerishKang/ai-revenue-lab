@@ -2820,6 +2820,12 @@
     ]
    ],
    [
+    "/api/admin/pc-devices/{link_id}/direct-handoff",
+    [
+     "POST"
+    ]
+   ],
+   [
     "/api/pc/devices/{link_id}/managed",
     [
      "GET",
@@ -5776,6 +5782,12 @@
    ],
    [
     "/api/pc/devices/{link_id}/direct-migration",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-devices/{link_id}/direct-handoff",
     [
      "POST"
     ]
