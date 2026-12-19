@@ -118,6 +118,8 @@ QUEUE_PAIRING_METHODS = frozenset({
     "peek_pairing_code",
     "seal_install_ticket",
     "open_install_ticket",
+    "seal_direct_migration_ticket",
+    "claim_direct_migration",
     "record_claim_failure",
     "redeem_code",
     "reissue_install_token",

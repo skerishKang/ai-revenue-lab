@@ -3226,6 +3226,14 @@
  },
  {
   "type": "Route",
+  "path": "/api/pc/devices/{link_id}/direct-migration",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "pc_direct_migration"
+ },
+ {
+  "type": "Route",
   "path": "/api/pc/devices/{link_id}/managed",
   "methods": [
    "GET",
