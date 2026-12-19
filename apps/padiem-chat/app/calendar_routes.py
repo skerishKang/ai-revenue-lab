@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from dataclasses import replace
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -49,7 +50,10 @@ from .calendar_store import CalendarStore
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace
 from .project_files import project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
 from .trash_cursor import TrashCursorError
+
+_LOG = logging.getLogger(__name__)
 
 MAX_CALENDAR_BODY_BYTES = 64 * 1024  # 64 KiB
 _MAX_HTTP_LIMIT = 100
@@ -790,7 +794,10 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
         record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes",
+            stage="appointment_permanent_delete_get_trashed", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to delete appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")

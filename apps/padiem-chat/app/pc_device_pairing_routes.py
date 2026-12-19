@@ -1614,7 +1614,10 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
         locked = await _claim_locked(
             store, source_key=source_key, window_start=window_start,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_device_pairing_routes",
+            stage="pc_pairing_claim_locked", exc=exc)
         # #7626: an unreadable meter is not an unlocked one. The code check
         # never proceeds uncounted - the request is refused until the meter
         # answers again.
