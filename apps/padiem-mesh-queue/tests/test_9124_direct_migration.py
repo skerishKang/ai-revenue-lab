@@ -206,3 +206,38 @@ def test_a_link_paused_after_sealing_takes_no_key(make_gate):
         assert refused == {"outcome": "unknown"}
         assert wrap is not None
     _run(run())
+
+
+def test_the_old_update_path_hands_the_pc_only_its_own_ticket(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id, device_id = await _linked(gate)
+        _unlinked_link, other_device_id = await _linked(gate, node=SECOND_NODE)
+        assert await gate.pairing.seal_direct_migration_ticket_for_device(
+            device_id=other_device_id + "0", now=gate.now) is None
+        sealed = await gate.pairing.seal_direct_migration_ticket_for_device(
+            device_id=device_id, now=gate.now)
+        assert set(sealed) == {"handle", "expires_at", "link_id"}
+        assert sealed["link_id"] == link_id
+        wrap, registration = _registration()
+        issued = await gate.pairing.claim_direct_migration(
+            handle=sealed["handle"], device_id=device_id, registration=registration,
+            now=gate.now)
+        assert issued["outcome"] == "issued" and issued["node"] == NODE
+        assert await gate.pairing.seal_direct_migration_ticket_for_device(
+            device_id=device_id, now=gate.now) is None
+        assert wrap is not None
+    _run(run())
+
+
+def test_the_old_update_path_issues_nothing_while_the_switch_is_off_or_the_link_unmanaged(make_gate):
+    async def run():
+        off = make_gate(direct_migration=False)
+        _link, device_id = await _linked(off)
+        assert await off.pairing.seal_direct_migration_ticket_for_device(
+            device_id=device_id, now=off.now) is None
+        gate = make_gate(direct_migration=True)
+        _plain, plain_device = await _linked(gate, node=SECOND_NODE, managed=False)
+        assert await gate.pairing.seal_direct_migration_ticket_for_device(
+            device_id=plain_device, now=gate.now) is None
+    _run(run())

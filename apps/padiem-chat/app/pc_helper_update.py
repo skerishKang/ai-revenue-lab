@@ -223,6 +223,70 @@ function Write-AtomicJson($path,$value) {
         throw
     }
 }
+function Read-DirectTicket($path,$deviceId) {
+    # #9124: an unexpired ticket this PC can still use; anything else is no ticket.
+    try {
+        if (-not (Test-Path -LiteralPath $path)) { return $null }
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
+        $text = [IO.File]::ReadAllText($path,[Text.Encoding]::ASCII)
+        if ($text -notmatch '^(pd-[0-9a-f]{8})\r?\n([0-9a-f]{64})\.([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z)$') { return $null }
+        $tag = $Matches[1]; $handle = $Matches[2]; $stampText = $Matches[3]
+        if ($tag -ne $deviceId) { return $null }
+        $stamp = [DateTime]::Parse($stampText,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+        if ($stamp -le (Get-UpdateNow).AddSeconds(90)) { return $null }
+        return ($tag + "`n" + $handle + '.' + $stampText)
+    } catch { return $null }
+}
+function Write-LockedFile($path,$text,$sddl) {
+    $tmp = "$path.new"
+    Clear-StagingLeftover $tmp
+    [IO.File]::WriteAllText($tmp,$text,[Text.UTF8Encoding]::new($false))
+    Set-UpdateAcl $tmp $sddl
+    if (Test-Path -LiteralPath $path) { Replace-WithoutBackup $tmp $path } else { [IO.File]::Move($tmp,$path) }
+}
+function Restart-HelperForDirect {
+    # #9124: one restart through the helper's own scheduled task after new direct settings.
+    if (-not (Get-CimInstance Win32_ComputerSystem).UserName) { return $false }
+    $state = ''
+    try { $state = [string](Get-HelperTask).State } catch { return $false }
+    if ($state -ne 'Running') { return $false }
+    if (-not (Stop-HelperTree)) { return $false }
+    Start-ScheduledTask -TaskName $script:HelperTask -TaskPath $script:TaskFolder
+    return $true
+}
+function Set-DirectHandoff($m,$deviceId,$sid) {
+    # #9124: the old update path hands this PC its own one-use direct ticket. Writes the helper's
+    # direct settings once (never over an existing file) and the ticket, then restarts the helper
+    # through its own task so it reads them. Any refusal leaves everything exactly as it was.
+    try {
+        if (-not $m -or -not $m.PSObject.Properties['direct_path'] -or $deviceId -notmatch '^pd-[0-9a-f]{8}$') { return }
+        $direct = $m.direct_path
+        if (-not $direct) { return }
+        $door = [string]$direct.door_origin; $report = [string]$direct.report_origin; $ticket = [string]$direct.ticket
+        if (-not (Test-AllowedUri $door 'mcp.padiem.net') -or -not (Test-AllowedUri $report 'chat.padiem.net')) { return }
+        if ($ticket -notmatch '^[0-9a-f]{64}\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$') { return }
+        $stampText = $ticket.Substring(65)
+        $stamp = [DateTime]::Parse($stampText,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+        if ($stamp -le (Get-UpdateNow)) { return }
+        $folder = Split-Path -Parent $script:Exe
+        if (-not (Test-Path -LiteralPath (Join-Path $folder 'helper.secret'))) { return }
+        $sddl = 'O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x120089;;;' + $sid + ')'
+        $changed = $false
+        $settings = Join-Path $folder 'helper-direct.json'
+        if (-not (Test-Path -LiteralPath $settings)) {
+            Write-LockedFile $settings ('{"version":1,"door_origin":"' + $door + '","report_origin":"' + $report + '"}') $sddl
+            $changed = $true
+        }
+        $file = Join-Path $folder 'helper-direct.ticket'
+        if (-not (Read-DirectTicket $file $deviceId)) {
+            Write-LockedFile $file ($deviceId + "`n" + $ticket) $sddl
+            $changed = $true
+        }
+        if (-not $changed) { return }
+        if (Restart-HelperForDirect) { Write-UpdateLog 'direct' 'handoff' 'written' }
+    } catch { Write-UpdateLog 'direct' 'failed' ([string]$_.Exception.GetType().Name) }
+}
 function Get-LogToken($value,$fallback) {
     $text = [string]$value
     if ($text -cmatch '^[a-z_]{1,60}$') { return $text }
@@ -838,6 +902,7 @@ function Invoke-HelperUpdate {
         try { $m = Get-Manifest $status.device_id } catch { Set-Result $status 'manifest_rejected'; return }
         $offered = $m
         $script:Offered = $m
+        Set-DirectHandoff $m $status.device_id $sid
         if($status.parser_sha256 -and -not $m.parser_sha256){
             Set-Result $status 'manifest_rejected'; return
         }
@@ -1084,7 +1149,7 @@ def helper_update_script() -> str:
 # its SHA-256 is exactly UPDATER_SHA256 below. A different file, an unreachable host or a bad answer changes
 # nothing on the PC. Release order is fixed: upload the file, verify the served bytes, then deploy the server
 # that carries the new UPDATER_SHA256 (python pc_helper_update.py --emit <path> prints the bytes to upload).
-UPDATER_SHA256 = "e62124f57b4c33b86178638caa13e9866155333685648fca1e480d8dd278f9a1"
+UPDATER_SHA256 = "e83a104f30c38e9f2c2554e627ec7aa5d382771f4439b116ec63f663cad03873"
 UPDATER_DOWNLOAD_BASE = "https://downloads.padiem.net/pc-helper-updater/"
 _BOOTSTRAP_LIMIT_BYTES = 262144  # tier-limit-keep: 4 start part download size protection
 _BOOTSTRAP_TIMEOUT_MS = 30000  # tier-limit-keep: 4 start part download time protection

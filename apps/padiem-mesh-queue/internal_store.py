@@ -107,6 +107,7 @@ PAIRING_METHODS = frozenset({
     "seal_install_ticket",
     "open_install_ticket",
     "seal_direct_migration_ticket",
+    "seal_direct_migration_ticket_for_device",
     "claim_direct_migration",
     "redeem_code",
     "reissue_install_token",
