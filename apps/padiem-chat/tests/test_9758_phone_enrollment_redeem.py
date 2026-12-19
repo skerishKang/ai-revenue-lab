@@ -254,10 +254,27 @@ def test_an_expired_challenge_is_refused(monkeypatch: Any) -> None:
 
     assert status == 409
     assert body["error"]["code"] == "pairing_challenge_expired"
+    assert body["reason"] == "enrollment_challenge_expired"
+    assert body["retryable"] is False
     assert "device_credential_b64" not in body
     assert harness.active_binding_refs(
         account=OWNER_A["account"], workspace=OWNER_A["workspace"],
     ) == []
+
+
+def test_an_unknown_challenge_reports_code_not_found_not_dependency_refused() -> None:
+    harness = PhoneHarness()
+    status, body, _ = _redeem(harness, {
+        "challenge_id": "pairing." + "b" * 32,
+        "device_id": DEVICE,
+        "proof_ref": "pairing-proof:" + "a" * 64,
+    })
+
+    assert status == 409
+    assert body["error"]["code"] == "pairing_challenge_not_found"
+    assert body["reason"] == "enrollment_challenge_not_found"
+    assert body["retryable"] is False
+    assert "device_credential_b64" not in body
 
 
 def test_a_wrong_pairing_proof_is_refused_before_any_binding(monkeypatch: Any) -> None:
@@ -292,6 +309,8 @@ def test_an_out_of_contract_redeem_body_is_refused(body: dict[str, Any]) -> None
 
     assert status == 400
     assert refusal["error"]["code"] == "connector_enrollment_invalid_request"
+    assert refusal["reason"] == "enrollment_invalid_request"
+    assert refusal["retryable"] is False
     assert "device_credential_b64" not in refusal
 
 

@@ -52,7 +52,17 @@ Current explicit canonical-to-LOCAL2 reason mappings:
 - enrollment_handoff_revoke_unconfirmed → enrollment_dependency_unavailable
 - enrollment_consent_race_revoke_unconfirmed → enrollment_dependency_unavailable
 - pairing_challenge_already_redeemed → enrollment_duplicate_redeem_denied
+- pairing_challenge_not_found → enrollment_challenge_not_found
+- pairing_challenge_expired → enrollment_challenge_expired
+- enrollment_bootstrap_scope_mismatch → enrollment_binding_scope_mismatch
 - invalid_pairing_proof → enrollment_proof_invalid
+- invalid_pairing_code → enrollment_proof_invalid
+- canonical_broker_unavailable → enrollment_dependency_unavailable
+- durable_pairing_store_unavailable → enrollment_dependency_unavailable
+- enrollment_redeem_unconfirmed → enrollment_dependency_unavailable
+- enrollment_redeem_recovered → enrollment_dependency_unavailable
+- connector_enrollment_invalid_request → enrollment_invalid_request
+- invalid_enrollment_request → enrollment_invalid_request
 
 Known bounded S1 reasons pass through unchanged. Unknown/untrusted codes map to enrollment_dependency_refused; upstream messages, credentials and internal tracebacks are not echoed. All success/error responses have **Cache-Control: no-store**. The existing LOCAL2 EnrollmentRedemptionResponse remains a typed client representation built **only after** pinned TLS, exact HTTP envelope and device-field validation.
 

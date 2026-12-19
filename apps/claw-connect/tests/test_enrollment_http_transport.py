@@ -239,6 +239,7 @@ _CENTRAL_EMITTABLE_REASONS = frozenset(
         "enrollment_binding_revoked_denied",
         "enrollment_dependency_unavailable",
         "enrollment_dependency_refused",
+        "enrollment_invalid_request",
         "enrollment_proof_invalid",
     }
 )
@@ -268,8 +269,17 @@ def test_exact_refusal_reason_passes_through_and_stays_non_retryable(monkeypatch
         ("enrollment_handoff_revoke_unconfirmed", "enrollment_dependency_unavailable"),
         ("enrollment_server_dependency_unavailable", "enrollment_dependency_unavailable"),
         ("connector_enrollment_device_gateway_denied", "enrollment_dependency_refused"),
-        ("connector_enrollment_invalid_request", "enrollment_dependency_refused"),
+        ("connector_enrollment_invalid_request", "enrollment_invalid_request"),
+        ("invalid_enrollment_request", "enrollment_invalid_request"),
+        ("canonical_broker_unavailable", "enrollment_dependency_unavailable"),
+        ("durable_pairing_store_unavailable", "enrollment_dependency_unavailable"),
+        ("enrollment_redeem_unconfirmed", "enrollment_dependency_unavailable"),
+        ("enrollment_redeem_recovered", "enrollment_dependency_unavailable"),
+        ("pairing_challenge_not_found", "enrollment_challenge_not_found"),
+        ("pairing_challenge_expired", "enrollment_challenge_expired"),
+        ("enrollment_bootstrap_scope_mismatch", "enrollment_binding_scope_mismatch"),
         ("invalid_pairing_proof", "enrollment_proof_invalid"),
+        ("invalid_pairing_code", "enrollment_proof_invalid"),
         ("pairing_challenge_already_redeemed", "enrollment_duplicate_redeem_denied"),
     ],
 )
