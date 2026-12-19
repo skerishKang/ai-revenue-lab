@@ -882,8 +882,9 @@ class SessionRevocationGuardMiddleware:
             from .auth_shadow_verify import run_shadow_compare as _run_shadow
 
             _run_shadow(scope, verdict)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="session_revocation_guard", stage="shadow_compare", exc=exc)
         verdict = await _end_revoked_persona_key_session(scope, state, settings, verdict)
         if verdict is None:
             await self.app(scope, receive, send)

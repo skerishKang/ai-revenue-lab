@@ -831,7 +831,10 @@ class SharedLoginFlow(ComparisonFlow):
             if sids:
                 try:
                     await record_auth_revocation(request, session_ids=sids)
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        logger, event="shared_login_flow",
+                        stage="logout_record_auth_revocation", exc=exc)
                     return clear_all_local_cookies(
                         JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
                     )
