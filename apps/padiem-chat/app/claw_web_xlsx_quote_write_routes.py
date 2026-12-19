@@ -67,7 +67,10 @@ async def _owner_context(request: Request):
         state = await original_grants.load_status(
             owner_id=owner, workspace_id=workspace, selection_ref=ref,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_web_xlsx_quote_write_routes",
+            stage="quote_write_original_read_receipt", exc=exc)
         return _error(503, "web_xlsx_read_receipt_unavailable")
     if (type(state) is not dict or state.get("status") != "confirmed"
             or not isinstance(state.get("run_id"), str)
@@ -160,7 +163,10 @@ async def web_xlsx_quote_edit_commit(request: Request) -> Response:
             run_id=state["run_id"], source_document_id=state["document_id"],
             expected_source_sha256=state["source_sha256"],
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_web_xlsx_quote_write_routes",
+            stage="quote_write_find_workcopy", exc=exc)
         return _error(503, "web_xlsx_write_workcopy_unavailable")
     if not isinstance(copy, dict) or copy.get("workcopy_created") is not True:
         return _error(404, "web_xlsx_write_workcopy_not_found")
