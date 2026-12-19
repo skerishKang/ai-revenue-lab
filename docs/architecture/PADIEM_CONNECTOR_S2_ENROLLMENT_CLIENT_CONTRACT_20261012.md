@@ -110,7 +110,7 @@
 `enrollment_duplicate_redeem_denied`, `enrollment_proof_invalid`,
 `enrollment_consent_liveness_dependency_unmet`, `enrollment_scoped_redemption_required`,
 `enrollment_duplicate_device_denied`, `enrollment_binding_revoked_denied`,
-`enrollment_credential_expired_denied`, 그 외 → `enrollment_dependency_refused`.
+`enrollment_credential_expired_denied`, `enrollment_invalid_request`, 그 외 → `enrollment_dependency_refused`.
 상위 텍스트를 echo하지 않는다. CENTRAL은 redeem 거부에서 항상 `retryable=false`를 보내고, 어댑터는 그 값이 아닌
 주장을 계약 위반으로 거부한다. 재시도는 항상 새 챌린지 + 새로운 OWNER 동의이며 동일 챌린지 재사용이 아니다.
 

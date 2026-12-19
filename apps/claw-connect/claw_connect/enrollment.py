@@ -173,6 +173,7 @@ ENROLLMENT_REFUSAL_REASONS = frozenset(
         "enrollment_binding_revoked_denied",
         "enrollment_credential_expired_denied",
         "enrollment_dependency_refused",
+        "enrollment_invalid_request",
     }
 )
 ENROLLMENT_REFUSAL_FALLBACK = "enrollment_dependency_refused"

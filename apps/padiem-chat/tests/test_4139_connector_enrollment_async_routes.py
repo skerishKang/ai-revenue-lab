@@ -114,6 +114,14 @@ def test_redeem_route_never_projects_raw_device_credential(monkeypatch):
     (503, "enrollment_credential_handoff_failed", 503, "enrollment_dependency_refused"),
     (503, "enrollment_handoff_revoke_unconfirmed", 503, "enrollment_dependency_unavailable"),
     (409, "pairing_challenge_already_redeemed", 409, "enrollment_duplicate_redeem_denied"),
+    (409, "pairing_challenge_not_found", 409, "enrollment_challenge_not_found"),
+    (409, "pairing_challenge_expired", 409, "enrollment_challenge_expired"),
+    (409, "enrollment_bootstrap_scope_mismatch", 409, "enrollment_binding_scope_mismatch"),
+    (409, "durable_pairing_store_unavailable", 409, "enrollment_dependency_unavailable"),
+    (503, "canonical_broker_unavailable", 503, "enrollment_dependency_unavailable"),
+    (503, "enrollment_redeem_unconfirmed", 503, "enrollment_dependency_unavailable"),
+    (503, "broker_rpc_invalid", 503, "enrollment_dependency_refused"),
+    (400, "invalid_enrollment_request", 400, "enrollment_invalid_request"),
     (503, "unexpected_internal_failure", 503, "enrollment_dependency_refused"),
 ])
 def test_device_redeem_preserves_canonical_error_and_exposes_only_bounded_s2_reason(
@@ -136,6 +144,17 @@ def test_device_redeem_preserves_canonical_error_and_exposes_only_bounded_s2_rea
     }
     assert "sensitive" not in response.body.decode()
     assert response.headers["cache-control"].startswith("no-store")
+
+
+def test_redeem_invalid_body_reports_invalid_request_not_dependency_refused():
+    result = asyncio.run(routes.connector_enrollment_redeem(Request({
+        "challenge_id": "pairing.challenge.1", "device_id": "device.1",
+    }, make_state(AsyncHost()))))
+    assert result.status_code == 400
+    assert json.loads(result.body) == {
+        "ok": False, "error": {"code": "connector_enrollment_invalid_request"},
+        "reason": "enrollment_invalid_request", "retryable": False,
+    }
 
 
 def test_device_redeem_refuses_missing_authenticated_handoff_without_positive_receipt():
