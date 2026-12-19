@@ -636,7 +636,9 @@ async def project_file_restore(request: Request) -> JSONResponse:
         if restored is None:
             return _not_found()
         return JSONResponse({"file": restored.public_dict()})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_restore", exc=exc)
         return _unavailable()
 
 

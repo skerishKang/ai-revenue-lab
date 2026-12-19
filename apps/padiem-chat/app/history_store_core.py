@@ -90,7 +90,9 @@ class StoreCore:
             return MEMBER_LIMITS
         try:
             verified = await self._verified_pc_limits_for_owner(user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_store_core", stage="history_tier_limits", exc=exc)
             # A failed or unreadable grade is the member row, never the admin row.
             return MEMBER_LIMITS
         return for_pc_limits(verified)
