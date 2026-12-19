@@ -13,7 +13,10 @@ from padiem_ai_core.pc_detached_page import (
 
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
-from .history import HistoryError, HistoryForbidden, is_multi_command_action, validate_conversation_id
+from .history import (
+    HistoryError, HistoryForbidden, HistoryRunTerminal, is_multi_command_action,
+    validate_conversation_id,
+)
 from .history_append_reason import (
     APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
     last_append_reason, note_append_reason,
@@ -344,6 +347,27 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         except Exception:
             pass
         return _error(403, "oracle_mesh_conversation_forbidden")
+    except HistoryRunTerminal:
+        # The run already carries a different terminal result — for example the
+        # PC turn's own window-expiry notice written before this dispatch was
+        # created. No resend of these verified bytes can ever land, so the
+        # dispatch is closed and acknowledged as not appended instead of being
+        # parked for a 503 retry loop the PC would repeat forever.
+        log_pc_result_store_stage(
+            result_log, stage="not_appended", run_hash=result_run_hash,
+            dispatch_id=result_dispatch_id, reason="run_terminal",
+            run_action=_pc_result_word(
+                (run_row or {}).get("action"), _PC_RESULT_ACTION_WORDS,
+            ),
+            run_status_before=_pc_result_word(
+                (run_row or {}).get("status"), _PC_RESULT_STATUS_WORDS,
+            ),
+            scoped=command_scope is not None,
+        )
+        return await _acknowledge_result(
+            history_store, dispatch, outcome=outcome, message_id=base_message_id,
+            status=status, appended=False, claim=claim, audit=audit,
+        )
     except Exception:
         # Transient conversation-store failure. The verified result is parked
         # (claim and expiry intact) so the executor can resend the SAME result
