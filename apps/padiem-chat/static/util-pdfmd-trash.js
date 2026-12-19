@@ -93,7 +93,7 @@
     }
 
     function rowButton(job) {
-      const delBtn = el("button", "pdfmd-history-delete", copy("pdfmd-history-delete", "지우기"));
+      const delBtn = el("button", "pdfmd-btn pdfmd-history-delete", copy("pdfmd-history-delete", "지우기"));
       delBtn.type = "button";
       delBtn.setAttribute("aria-label", copyVars(copy, "pdfmd-history-delete-aria",
         "‘{name}’ 지난 기록 지우기", { name: jobName(job) }));

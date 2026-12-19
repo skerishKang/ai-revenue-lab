@@ -53,7 +53,7 @@ def test_pdfmd_trash_reuses_confirm_dialog_and_has_rows_and_undo() -> None:
     assert "window.confirm(" not in trash
     assert "‘{name}’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요." in trash
     assert "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요." in trash
-    assert 'el("button", "pdfmd-history-delete"' in trash
+    assert 'el("button", "pdfmd-btn pdfmd-history-delete"' in trash
     assert "/restore" in trash
     assert 'copy("pdfmd-trash-confirm-action", "지우기")' in trash
     assert 'copy("delete"' not in trash
@@ -72,6 +72,12 @@ def test_pdfmd_trash_reuses_confirm_dialog_and_has_rows_and_undo() -> None:
     assert en["pdfmd-item-trash-failed"] == "We couldn't move the file to trash."
     assert ko["pdfmd-job-trash-failed"] == "지난 기록을 지우지 못했어요."
     assert en["pdfmd-job-trash-failed"] == "We couldn't move the record to trash."
+    note_ko = ko["pdfmd-retention-note"]
+    note_en = en["pdfmd-retention-note"]
+    assert "30일" in note_ko
+    assert note_ko == "올린 원본과 바꾼 결과는 지울 때까지 보관됩니다. 지운 항목은 휴지통에서 30일 동안 되살릴 수 있고, 그 뒤 원본과 바꾼 결과가 함께 지워집니다."
+    assert note_en == "Uploaded originals and results are kept until you delete them. Deleted items stay in the trash for 30 days, then the original and result are removed together."
+    assert "지운 항목은 휴지통에서 30일 동안 되살릴 수 있고" in js
     assert ko["pdfmd-item-trash-confirm"] == "‘{name}’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요."
     assert ko["pdfmd-job-trash-confirm"] == "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요."
     assert en["pdfmd-item-trash-confirm"] == "Move ‘{name}’ file to trash? You can restore it for 30 days."
@@ -395,6 +401,7 @@ function rowFor(jobId) {
     }
     const del = holder.findAll(".pdfmd-history-delete")[0];
     if (!del || text(del) !== "지우기") fail("HISTORY_DELETE_MISSING");
+    if (!String(del.className).split(/\s+/).includes("pdfmd-btn")) fail("HISTORY_DELETE_NOT_PDFMD_BTN", del.className);
     if (del.getAttribute("aria-label") !== "‘" + (row.dataset.jobId === "dcj_aaa" ? "report.pdf, damaged.pdf" : "scan.pdf") + "’ 지난 기록 지우기") {
       fail("HISTORY_DELETE_ARIA", del.getAttribute("aria-label"));
     }

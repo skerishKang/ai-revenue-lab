@@ -438,15 +438,15 @@
     pcNote.appendChild(pcConnect);
     formWrap.appendChild(pcNote);
 
-    // What happens to the bytes, said once, where the files go in. There is no
-    // automatic expiry, so the sentence promises none: the owner's delete is
-    // the only thing that removes an original or a result.
+    // What happens to the bytes, said once, where the files go in. Deleted
+    // items stay in the trash for 30 days, then the original and result
+    // are removed together.
     const retentionNote = el(
       "p",
       "pdfmd-retention-note",
       copy(
         "pdfmd-retention-note",
-        "올린 원본과 바꾼 결과는 사용자가 지울 때까지 보관됩니다. 항목을 지우면 그 항목의 원본과 바꾼 결과가 함께 지워집니다."
+        "올린 원본과 바꾼 결과는 지울 때까지 보관됩니다. 지운 항목은 휴지통에서 30일 동안 되살릴 수 있고, 그 뒤 원본과 바꾼 결과가 함께 지워집니다."
       )
     );
     retentionNote.dataset.localeKey = "pdfmd-retention-note";
