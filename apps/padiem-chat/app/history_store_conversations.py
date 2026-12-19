@@ -469,9 +469,11 @@ class ConversationStore(StoreCore):
 
     async def unmark_conversation_purging(
         self, user_id: str, conversation_id: str, *, product_scope: str,
+        purging_at: str | None = None,
     ) -> bool:
         return await _unmark_conversation_purging_impl(
             self, user_id, conversation_id, product_scope=product_scope,
+            purging_at=purging_at,
         )
 
     async def purge_conversation(

@@ -306,6 +306,7 @@ async def api_conversation_restore(request: Request) -> JSONResponse:
             return _conversation_not_found()
         if record.get("purging_at") and not await release_stale_marker(
                 record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+                purging_at=record["purging_at"],
                 event="conversation_routes", stage="conversation_restore_release_stale_marker"):
             return _conversation_conflict(
                 "conversation_purge_in_progress", "삭제 중인 대화는 되살릴 수 없습니다.")
@@ -345,6 +346,7 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
         return _conversation_not_found()
     if record.get("purging_at") and not await release_stale_marker(
             record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            purging_at=record["purging_at"],
             event="conversation_routes", stage="conversation_permanent_delete_release_stale_marker"):
         return _conversation_conflict(
             "conversation_purge_in_progress", "이미 삭제 중인 대화입니다.")
@@ -380,7 +382,7 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
         purged = False
     if not purged:
         await unmark_after_failure(
-            unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT, purging_at=marked_at,
             event="conversation_routes", stage="conversation_permanent_delete_unmark_not_purged")
         return _trash_unavailable()
     return JSONResponse({"purged": True, "conversation_id": cid})

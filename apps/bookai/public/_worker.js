@@ -425,7 +425,7 @@ async function serveAsset(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/auth/') || url.pathname === '/api/bookai/records') {
+    if (url.pathname.startsWith('/auth/') || url.pathname === '/api/bookai/records' || url.pathname === '/api/auth/persona-key') {
       bookaiAuth ||= (await import('./bookai-auth.mjs')).createBookAIAuth();
       const authResponse = await bookaiAuth(request, env);
       if (authResponse) return authResponse;

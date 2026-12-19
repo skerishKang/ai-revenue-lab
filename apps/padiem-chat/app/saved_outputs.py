@@ -80,7 +80,7 @@ class SavedOutputStore(Protocol):
     async def list_trashed_outputs_page(self, user_id: str, limit: int = MAX_OUTPUT_LIST, cursor: str | None = None) -> tuple[list[SavedOutputRecord], str | None]: ...
     async def restore_output(self, user_id: str, output_id: str) -> bool: ...
     async def mark_output_purging(self, user_id: str, output_id: str) -> bool: ...
-    async def unmark_output_purging(self, user_id: str, output_id: str) -> bool: ...
+    async def unmark_output_purging(self, user_id: str, output_id: str, *, purging_at: str | None = None) -> bool: ...
     async def purge_output(self, user_id: str, output_id: str) -> bool: ...
 
 
@@ -401,14 +401,21 @@ class D1SavedOutputStore:
         record = await self.get_trashed_output(user_id, output_id)
         return record is not None and record.purging_at == marked_at
 
-    async def unmark_output_purging(self, user_id: str, output_id: str) -> bool:
+    async def unmark_output_purging(self, user_id: str, output_id: str, *, purging_at: str | None = None) -> bool:
         if not await self._has_trash_columns():
             return False
-        await self._run(
-            "UPDATE saved_outputs SET purging_at=NULL WHERE id=? AND user_id=? "
-            "AND purging_at IS NOT NULL",
-            output_id, user_id,
-        )
+        if purging_at is None:
+            await self._run(
+                "UPDATE saved_outputs SET purging_at=NULL WHERE id=? AND user_id=? "
+                "AND purging_at IS NOT NULL",
+                output_id, user_id,
+            )
+        else:
+            await self._run(
+                "UPDATE saved_outputs SET purging_at=NULL WHERE id=? AND user_id=? "
+                "AND purging_at=?",
+                output_id, user_id, purging_at,
+            )
         record = await self.get_trashed_output(user_id, output_id)
         return record is not None and not record.purging_at
 

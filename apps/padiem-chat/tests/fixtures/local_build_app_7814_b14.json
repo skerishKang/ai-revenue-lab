@@ -708,7 +708,7 @@
   },
   "host_gates_off": {
     "outcome": "ok",
-    "state_count": 154,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -751,6 +751,7 @@
       "b66_signup_notifier",
       "b66_template_source_store",
       "b66_turn_attempt_store",
+      "bookai_persona_key_service",
       "bookai_records_service",
       "calendar_read_activation_client",
       "calendar_read_state_engine_client",
@@ -900,7 +901,7 @@
   },
   "edge_on": {
     "outcome": "ok",
-    "state_count": 154,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -943,6 +944,7 @@
       "b66_signup_notifier",
       "b66_template_source_store",
       "b66_turn_attempt_store",
+      "bookai_persona_key_service",
       "bookai_records_service",
       "calendar_read_activation_client",
       "calendar_read_state_engine_client",
@@ -1089,7 +1091,7 @@
   },
   "connector_on": {
     "outcome": "ok",
-    "state_count": 154,
+    "state_count": 155,
     "state": [
       "_workspace_metadata_store",
       "account_data_db",
@@ -1132,6 +1134,7 @@
       "b66_signup_notifier",
       "b66_template_source_store",
       "b66_turn_attempt_store",
+      "bookai_persona_key_service",
       "bookai_records_service",
       "calendar_read_activation_client",
       "calendar_read_state_engine_client",
