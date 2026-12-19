@@ -1041,8 +1041,18 @@ async def password_register(request: Request) -> JSONResponse:
             "auth_storage_error",
             "회원가입 정보를 저장하지 못했습니다.",
         )
-    except Exception:
-        canonical_session_id = None
+    except Exception as exc:
+        # Same refusal as the branch above (internal audit H2): an unexpected
+        # failure while the canonical session is established must not mint a
+        # cookie without a canonical session id either. The account row stays.
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_register_canonical_session", exc=exc)
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "회원가입 정보를 저장하지 못했습니다.",
+        )
     # Preserve B62's recently merged canonical-session registration fix.
     try:
         registered_credential = await store.find_password_credential(login_identifier)
@@ -1250,8 +1260,18 @@ async def password_login(request: Request) -> JSONResponse:
             "auth_storage_error",
             "로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.",
         )
-    except Exception:
-        canonical_session_id = None
+    except Exception as exc:
+        # Same refusal as the branch above (internal audit H2): an unexpected
+        # failure while the canonical session is established must not mint a
+        # cookie without a canonical session id either.
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="password_login_canonical_session", exc=exc)
+        return _auth_error(
+            503,
+            "auth_storage_error",
+            "로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.",
+        )
     # Establishing the session is the product outcome: it lands in the single
     # canonical Control Plane session store for the B54 product scope, where a
     # B54-scoped consumer resolves it. #2963 Step 3 is that consumer and remains a
