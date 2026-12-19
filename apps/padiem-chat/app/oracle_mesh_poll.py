@@ -547,7 +547,7 @@ async def oracle_mesh_read_lane_status(request: Request) -> JSONResponse:
     if callable(loader):
         for device_id in device_ids:
             try:
-                row = await loader(device_id)
+                row = await loader(device_id=device_id)
             except Exception:
                 row = None
             beats.append({
