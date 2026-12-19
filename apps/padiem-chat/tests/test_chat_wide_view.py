@@ -154,6 +154,37 @@ def browser():
         instance.close()
 
 
+SETTLE_JS = """() => {
+  if (document.fonts.status !== "loaded") return false;
+  const boxes = [];
+  for (const selector of [".app-shell", ".main-panel", ".conversation", ".composer-wrap"]) {
+    const el = document.querySelector(selector);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    boxes.push([r.x, r.y, r.width, r.height]);
+  }
+  const current = JSON.stringify(boxes);
+  const moving = document.getAnimations().some((animation) => {
+    const effect = animation.effect;
+    if (!effect) return false;
+    const timing = effect.getComputedTiming();
+    return timing.iterations !== Infinity
+      && animation.playState !== "finished" && animation.playState !== "idle";
+  });
+  const quiet = moving || current !== window.__padiemSettleBoxes
+    ? 0 : (window.__padiemSettleQuiet || 0) + 1;
+  window.__padiemSettleBoxes = current;
+  window.__padiemSettleQuiet = quiet;
+  return quiet >= 2;
+}"""
+
+
+def _settle(page, timeout=15000):
+    """Wait for finite CSS transitions/animations and a still layout, not a fixed sleep."""
+    page.evaluate("() => { window.__padiemSettleBoxes = null; window.__padiemSettleQuiet = 0; }")
+    page.wait_for_function(SETTLE_JS, timeout=timeout)
+
+
 def _open(browser, site, theme, width, collapsed=False):
     context = browser.new_context(viewport={"width": width, "height": 900})
     page = context.new_page()
@@ -163,7 +194,7 @@ def _open(browser, site, theme, width, collapsed=False):
     assert page.evaluate(FILL_JS) == {"ready": True}
     if collapsed:
         page.evaluate("document.querySelector('.app-shell').classList.add('sidebar-collapsed')")
-    page.wait_for_timeout(400)
+    _settle(page)
     return context, page
 
 
@@ -259,7 +290,7 @@ def test_wide_view_widens_card_and_composer_together(browser, site, theme, width
         "document.querySelector('.app-shell').classList.contains('chat-wide-view')",
         timeout=10000,
     )
-    page.wait_for_timeout(600)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     context.close()
     rail = 0 if collapsed else RAIL
@@ -293,7 +324,7 @@ def test_wide_view_widens_card_and_composer_together(browser, site, theme, width
 def test_wide_state_stays_in_memory_and_toggles_by_keyboard(browser, site):
     context, page = _open(browser, site, "light", 1440)
     page.click("#chatWideToggle")
-    page.wait_for_timeout(300)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     assert data["wide"] is True and data["togglePressed"] == "true"
     assert data["toggleLabel"] == "원래 크기로", data["toggleLabel"]
@@ -301,19 +332,19 @@ def test_wide_state_stays_in_memory_and_toggles_by_keyboard(browser, site):
     page.reload(wait_until="load", timeout=30000)
     page.wait_for_selector(".app-shell", timeout=15000)
     assert page.evaluate(FILL_JS) == {"ready": True}
-    page.wait_for_timeout(400)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     assert data["wide"] is False, data
     _assert_main_place(data, "light", 1440, False)
 
     page.focus("#chatWideToggle")
     page.keyboard.press("Enter")
-    page.wait_for_timeout(300)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     assert data["wide"] is True, data
 
     page.keyboard.press("Enter")
-    page.wait_for_timeout(300)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     context.close()
     assert data["wide"] is False
@@ -330,7 +361,7 @@ def test_390_hides_the_toggle_and_never_applies_wide(browser, site, theme):
         timeout=10000,
     )
     page.set_viewport_size({"width": 390, "height": 844})
-    page.wait_for_timeout(400)
+    _settle(page)
     data = page.evaluate(MEASURE_JS)
     context.close()
     assert data["toggleDisplay"] == "none", data["toggleDisplay"]
@@ -341,7 +372,7 @@ def test_toggle_only_shows_in_the_chat_state(browser, site):
     context, page = _open(browser, site, "light", 1440)
     shown = page.evaluate(MEASURE_JS)["toggleDisplay"]
     page.evaluate("document.querySelector('.app-shell').dataset.state = 'home'")
-    page.wait_for_timeout(200)
+    _settle(page)
     hidden = page.evaluate(MEASURE_JS)["toggleDisplay"]
     context.close()
     assert shown != "none"
