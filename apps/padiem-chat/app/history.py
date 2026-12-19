@@ -23,7 +23,6 @@ from .history_errors import (
     HistoryError,
     HistoryForbidden,
     HistoryPinUnavailable,
-    HistoryRunTerminal,
 )
 from .history_text import HISTORY_PREVIEW_SUFFIX, _bounded_text, _confirmation_card_cutoff, _expire_stale_confirmation_cards_rule, _is_bounded_preview, _iso, _lane_count_age, _lane_node, _lane_seconds, _now_iso, _title_from_user_text, expire_stale_confirmation_cards_for_all_owners
 from .history_types import (

@@ -14,9 +14,10 @@ from padiem_ai_core.pc_detached_page import (
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import (
-    HistoryError, HistoryForbidden, HistoryRunTerminal, is_multi_command_action,
+    HistoryError, HistoryForbidden, is_multi_command_action,
     validate_conversation_id,
 )
+from .history_errors import HistoryRunTerminal
 from .history_append_reason import (
     APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
     last_append_reason, note_append_reason,

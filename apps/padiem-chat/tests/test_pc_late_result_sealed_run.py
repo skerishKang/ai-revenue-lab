@@ -19,7 +19,7 @@ from _support.oracle_mesh_read_return_state import (
     intent_body, setup_auth, state,
 )
 from app import oracle_mesh_read_return_routes as routes
-from app.history import HistoryRunTerminal
+from app.history_errors import HistoryRunTerminal
 
 
 class SealedRunHistory(History):
