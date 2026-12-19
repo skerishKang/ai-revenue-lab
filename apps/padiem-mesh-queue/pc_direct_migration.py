@@ -114,7 +114,7 @@ async def claim(store, device_keys, *, handle, device_id, registration, now, ena
         return {"outcome": "unknown"}
     try:
         ticket = json.loads(AESGCM(bytes.fromhex(handle)).decrypt(
-            row["sealed"][:12], row["sealed"][12:],
+            row["sealed"][:12], row["sealed"][12:],  # tier-limit-keep: 1 AES-GCM nonce prefix
             _context(row["link_id"], tag_sha)))
     except (InvalidTag, ValueError, TypeError):
         return {"outcome": "unknown"}
