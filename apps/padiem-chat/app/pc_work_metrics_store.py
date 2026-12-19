@@ -81,13 +81,15 @@ def _turn_owner(subject, signed_at):
     # still counts. If the sole link vanished before the first turn, only the
     # new profile's creation time fences a proof from the previous generation.
     return (
-        "SELECT id AS product_user_id FROM users WHERE id=(SELECT MIN(id) FROM ("
+        "SELECT id AS product_user_id FROM users WHERE id=(SELECT "
+        # COUNT/MIN make one aggregate row without GROUP BY, so every SQLite accepts it.
+        "CASE WHEN COUNT(*)=1 THEN MIN(id) END FROM ("
         "SELECT id FROM users WHERE provider_subject=? "
         "UNION SELECT u.id FROM control_plane_identity_shadow s JOIN users u "
         "ON u.id=s.product_user_id WHERE s.canonical_subject_id=? "
         "UNION SELECT u.id FROM auth_account_link_cache l JOIN users u "
         "ON u.id=l.product_user_id WHERE l.owner_id=? AND l.valid_until>unixepoch('now')"
-        ") HAVING COUNT(*)=1) "
+        ")) "
         "AND date(substr(created_at,1,10),'+0 days')=substr(created_at,1,10) "
         "AND ? > CAST(strftime('%s',created_at) AS INTEGER) + ?",
         ("shared:" + subject, subject, subject, signed_at, PROOF_SKEW_SECONDS),
