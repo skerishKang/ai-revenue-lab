@@ -318,6 +318,7 @@ async def output_restore(request: Request) -> JSONResponse:
         return record
     if record.purging_at and not await release_stale_marker(
             record.purging_at, getattr(output_store, "unmark_output_purging", None), uid, output_id,
+            purging_at=record.purging_at,
             event="saved_output_routes", stage="output_restore_release_stale_marker"):
         return _conflict("saved_output_purge_in_progress", "삭제 중인 저장한 답변은 되살릴 수 없습니다.")
     if project_file_trash_expired(record.deleted_at):
@@ -356,6 +357,7 @@ async def output_permanent_delete(request: Request) -> JSONResponse:
         return record
     if record.purging_at and not await release_stale_marker(
             record.purging_at, getattr(output_store, "unmark_output_purging", None), uid, output_id,
+            purging_at=record.purging_at,
             event="saved_output_routes", stage="output_permanent_delete_release_stale_marker"):
         return _conflict("saved_output_purge_in_progress", "이미 삭제 중인 저장한 답변입니다.")
     try:
@@ -374,20 +376,24 @@ async def output_permanent_delete(request: Request) -> JSONResponse:
     if not callable(mark) or not callable(unmark) or not callable(purge):
         return _trash_unavailable()
     marked = False
+    marked_at = None
     try:
         if not await mark(uid, output_id):
             return _conflict("saved_output_purge_in_progress", "이미 삭제 중인 저장한 답변입니다.")
         marked = True
+        _, refreshed = await _trashed_output(request, uid, output_id)
+        if not isinstance(refreshed, JSONResponse):
+            marked_at = refreshed.purging_at
         purged = await purge(uid, output_id)
     except Exception:
         if marked:
             await unmark_after_failure(
-                unmark, uid, output_id,
+                unmark, uid, output_id, purging_at=marked_at,
                 event="saved_output_routes", stage="output_permanent_delete_unmark_after_error")
         return _unavailable()
     if not purged:
         await unmark_after_failure(
-            unmark, uid, output_id,
+            unmark, uid, output_id, purging_at=marked_at,
             event="saved_output_routes", stage="output_permanent_delete_unmark_not_purged")
         return _not_found()
     return JSONResponse({"purged": True, "id": output_id})

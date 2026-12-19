@@ -159,13 +159,21 @@ async def mark_conversation_purging(
 
 async def unmark_conversation_purging(
     store: Any, user_id: str, conversation_id: str, *, product_scope: str,
+    purging_at: str | None = None,
 ) -> bool:
     scope = _require_product_scope(product_scope)
-    await store._run(
-        "UPDATE conversations SET purging_at=NULL WHERE id=? AND user_id=? AND product_scope=? "
-        "AND purging_at IS NOT NULL",
-        conversation_id, user_id, scope,
-    )
+    if purging_at is None:
+        await store._run(
+            "UPDATE conversations SET purging_at=NULL WHERE id=? AND user_id=? AND product_scope=? "
+            "AND purging_at IS NOT NULL",
+            conversation_id, user_id, scope,
+        )
+    else:
+        await store._run(
+            "UPDATE conversations SET purging_at=NULL WHERE id=? AND user_id=? AND product_scope=? "
+            "AND purging_at=?",
+            conversation_id, user_id, scope, purging_at,
+        )
     record = await _trashed_row(store, user_id, conversation_id, scope=scope)
     return record is not None and not record.get("purging_at")
 

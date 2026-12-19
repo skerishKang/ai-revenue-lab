@@ -614,6 +614,7 @@ async def project_file_restore(request: Request) -> JSONResponse:
             return _not_found()
         if getattr(record, "purging_at", None) and not await release_stale_marker(
                 record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                purging_at=record.purging_at,
                 event="project_file_routes", stage="project_file_restore_release_stale_marker"):
             return _trash_conflict(
                 "project_file_purge_in_progress", "삭제 중인 파일은 되살릴 수 없습니다.")
@@ -666,6 +667,7 @@ async def project_file_permanent_delete(request: Request) -> Response:
             # claim below refuses as before.
             await release_stale_marker(
                 record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                purging_at=record.purging_at,
                 event="project_file_routes", stage="project_file_permanent_delete_release_stale_marker")
         # Claim the row first, then the original goes: a restore racing the
         # delete is refused while the claim stands, and a failed original
@@ -677,11 +679,15 @@ async def project_file_permanent_delete(request: Request) -> Response:
             if bucket is not None:
                 mark = getattr(store, "mark_file_purging", None)
                 marked = False
+                marked_at = None
                 if callable(mark):
                     if not await mark(uid, pid, fid):
                         return _trash_conflict(
                             "project_file_purge_in_progress", "이미 삭제 중인 파일입니다.")
                     marked = True
+                    refreshed = await _trashed_record(store, uid, pid, fid)
+                    if refreshed is not None:
+                        marked_at = getattr(refreshed, "purging_at", None)
                 exists = await _original_exists(bucket, uid, pid, fid)
                 if exists is not False:
                     try:
@@ -691,6 +697,7 @@ async def project_file_permanent_delete(request: Request) -> Response:
                             if marked:
                                 await unmark_after_failure(
                                     getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                                    purging_at=marked_at,
                                     event="project_file_routes",
                                     stage="project_file_permanent_delete_unmark_after_original_failed")
                             return _original_delete_failed()
