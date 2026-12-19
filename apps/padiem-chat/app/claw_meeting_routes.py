@@ -22,6 +22,7 @@ from .claw_meeting_store import (
     D1ClawMeetingStore, MeetingRecordError,
 )
 from .claw_memory_routes import _resolve_memory_workspace
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .member_grade_access import verified_pc_tool_limits
 from .same_origin_guard import expected_browser_origin
 from .swallowed_failure_log import log_swallowed_failure
@@ -406,7 +407,16 @@ async def claw_meeting_restore(request: Request) -> Response:
     restore = _method(store, "restore")
     if restore is None:
         return _trash_unavailable()
+    get_trashed = _method(store, "get_trashed")
+    unmark = _method(store, "unmark_meeting_purging")
     try:
+        trashed = (await get_trashed(owner_id=owner, workspace_id=workspace,
+                                     meeting_ref=meeting_ref)) if get_trashed else None
+        if trashed and trashed.get("purging_at"):
+            await release_stale_marker(
+                trashed["purging_at"], unmark, owner_id=owner, workspace_id=workspace,
+                meeting_ref=meeting_ref, purging_at=trashed["purging_at"],
+                event="claw_meeting_routes", stage="meeting_restore_release_stale_marker")
         restored = await restore(owner_id=owner, workspace_id=workspace,
                                  meeting_ref=meeting_ref)
         projection = (await store.load(owner_id=owner, workspace_id=workspace,
@@ -448,7 +458,10 @@ async def claw_meeting_permanent_delete(request: Request) -> Response:
         return _error(503, "meeting_records_unavailable")
     if record is None:
         return _error(404, "meeting_not_found")
-    if record.get("purging_at"):
+    if record.get("purging_at") and not await release_stale_marker(
+            record["purging_at"], unmark, owner_id=owner, workspace_id=workspace,
+            meeting_ref=meeting_ref, purging_at=record["purging_at"],
+            event="claw_meeting_routes", stage="meeting_permanent_delete_release_stale_marker"):
         return _error(409, "meeting_purge_in_progress")
     data = await _body(request, {"title"})
     if isinstance(data, Response):
@@ -468,18 +481,16 @@ async def claw_meeting_permanent_delete(request: Request) -> Response:
         purged = await purge(owner_id=owner, workspace_id=workspace,
                              meeting_ref=meeting_ref, purging_at=marked_at)
     except Exception:
-        try:
-            await unmark(owner_id=owner, workspace_id=workspace,
-                         meeting_ref=meeting_ref, purging_at=marked_at)
-        except Exception:
-            pass
+        await unmark_after_failure(
+            unmark, owner_id=owner, workspace_id=workspace,
+            meeting_ref=meeting_ref, purging_at=marked_at,
+            event="claw_meeting_routes", stage="meeting_permanent_delete_unmark_after_error")
         return _error(503, "meeting_records_unavailable")
     if not purged:
-        try:
-            await unmark(owner_id=owner, workspace_id=workspace,
-                         meeting_ref=meeting_ref, purging_at=marked_at)
-        except Exception:
-            pass
+        await unmark_after_failure(
+            unmark, owner_id=owner, workspace_id=workspace,
+            meeting_ref=meeting_ref, purging_at=marked_at,
+            event="claw_meeting_routes", stage="meeting_permanent_delete_unmark_not_purged")
         return _error(503, "meeting_records_unavailable")
     return JSONResponse({
         "ok": True, "contract_version": _CONTRACT, "meeting_ref": meeting_ref,

@@ -12,6 +12,7 @@ from padiem_ai_core.tier_limits import for_pc_limits
 from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .member_grade_access import verified_pc_tool_limits
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryPinUnavailable, HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
 from .history import MAX_HISTORY_TITLE_CHARS
@@ -296,13 +297,16 @@ async def api_conversation_restore(request: Request) -> JSONResponse:
         return failure
     get_trashed = getattr(store, "get_trashed_conversation", None)
     restore = getattr(store, "restore_conversation", None)
+    unmark = getattr(store, "unmark_conversation_purging", None)
     if not callable(get_trashed) or not callable(restore):
         return _trash_unavailable()
     try:
         record = await get_trashed(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
         if record is None:
             return _conversation_not_found()
-        if record.get("purging_at"):
+        if record.get("purging_at") and not await release_stale_marker(
+                record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+                event="conversation_routes", stage="conversation_restore_release_stale_marker"):
             return _conversation_conflict(
                 "conversation_purge_in_progress", "삭제 중인 대화는 되살릴 수 없습니다.")
         deleted_at = str(record.get("deleted_at") or "")
@@ -339,7 +343,9 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
         return _history_unavailable()
     if record is None:
         return _conversation_not_found()
-    if record.get("purging_at"):
+    if record.get("purging_at") and not await release_stale_marker(
+            record["purging_at"], unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            event="conversation_routes", stage="conversation_permanent_delete_release_stale_marker"):
         return _conversation_conflict(
             "conversation_purge_in_progress", "이미 삭제 중인 대화입니다.")
     try:
@@ -373,9 +379,8 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
     except Exception:
         purged = False
     if not purged:
-        try:
-            await unmark(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-        except Exception:
-            pass
+        await unmark_after_failure(
+            unmark, uid, cid, product_scope=PRODUCT_SCOPE_CHAT,
+            event="conversation_routes", stage="conversation_permanent_delete_unmark_not_purged")
         return _trash_unavailable()
     return JSONResponse({"purged": True, "conversation_id": cid})
