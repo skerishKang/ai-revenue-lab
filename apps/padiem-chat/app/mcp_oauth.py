@@ -830,7 +830,9 @@ async def token(request):
         try:
             consumed = await store.consume_oauth_code(
                 code=code, client_id=client["client_id"], redirect_uri=redirect_uri)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="mcp_oauth", stage="token_consume_oauth_code", exc=exc)
             return _oauth_error(503, "temporarily_unavailable")
         if consumed is None:
             return _oauth_error(400, "invalid_grant")

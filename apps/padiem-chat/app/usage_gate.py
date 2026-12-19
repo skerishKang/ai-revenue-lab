@@ -645,7 +645,9 @@ class UsageGate:
                 updated_at=updated_at,
                 unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_conversion", exc=exc)
             return self._conversion_unavailable()
         if decision.allowed and decision.count is not None:
             return replace(decision, receipt=(

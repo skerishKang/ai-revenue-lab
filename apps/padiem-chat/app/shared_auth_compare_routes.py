@@ -7,8 +7,14 @@ accept a token from the request body or return credentials to the browser.
 from __future__ import annotations
 
 import inspect
+import logging
+
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def _await(value):
@@ -34,7 +40,9 @@ def comparison_routes(*, enabled=False, operator_guard=None, complete_flow=None,
             if result not in {'MATCH', 'MISMATCH', 'UNKNOWN'}:
                 result = 'UNKNOWN'
             return JSONResponse({'result': result}, headers=headers)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="shared_auth_compare_routes", stage="compare", exc=exc)
             return JSONResponse({'result': 'UNKNOWN'}, headers=headers)
 
     return [Route('/_test/auth/account-comparison', compare, methods=['POST'])]

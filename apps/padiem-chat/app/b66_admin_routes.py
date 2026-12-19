@@ -34,7 +34,9 @@ async def _admin(request: Request) -> tuple[object | None, str | None, JSONRespo
     try:
         if not await store.is_google_admin(uid):
             return None, None, _error(403, "admin_forbidden")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_admin_routes", stage="admin_is_google_admin", exc=exc)
         return None, None, _error(503, "admin_unavailable")
     return store, uid, None
 
