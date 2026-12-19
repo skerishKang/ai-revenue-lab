@@ -248,6 +248,10 @@
       "type": "plain_text"
     },
     {
+      "name": "PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED",
+      "type": "plain_text"
+    },
+    {
       "name": "PADIEM_CONNECTOR_PRODUCTION_ENABLED",
       "type": "plain_text"
     },

@@ -269,7 +269,9 @@ async def android_handoff_create(request: Request) -> Response:
         )
     except AuthError as exc:
         return _json_error(exc.status_code, exc.code, exc.user_message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="android_handoff_create", exc=exc)
         return _json_error(
             503, "android_handoff_unavailable", "앱 로그인을 현재 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
         )

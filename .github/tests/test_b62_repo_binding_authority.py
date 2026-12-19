@@ -58,6 +58,10 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
     #     signed /internal/rpc/voice_stt calls the COM2 host makes. It is
     #     already stored and served live (2026-11-09); the 2026-10-26 served
     #     fixture predates it, so it shows here as a pending addition.
+    #   - #9758/#10112 declares the owner-approved phone (Android) enrollment
+    #     switch ON in [vars] so every reviewed deploy keeps the served state
+    #     (live since 2026-12-19 on the edge Worker). The 2026-10-26 fixture
+    #     predates it, so it shows here as a pending addition.
     # Each one is named here as a pending addition - never unexplained drift, and
     # never a silent removal of something serving traffic. Each returns to an empty
     # diff as its own deploy lands.
@@ -79,6 +83,7 @@ def test_actual_declared_inventory_adds_only_the_reviewed_unserved_variable(caps
                   {'name': 'PADIEM_CHAT_SHARED_AUTH_COMPARE_STATE_KEY', 'type': 'secrets_store_secret'},
                   {'name': 'PADIEM_CHAT_SHARED_LOGIN_ENABLED', 'type': 'plain_text'},
                   {'name': 'PADIEM_CHAT_VOICE_RPC_SECRET', 'type': 'secret_text'},
+                  {'name': 'PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED', 'type': 'plain_text'},
                   {'name': 'PC_AGENT_INSTALL_URL', 'type': 'plain_text'},
                   {'name': 'PC_QUEUE_BACKEND', 'type': 'plain_text'},
                   {'name': 'PC_QUEUE_ORIGIN', 'type': 'plain_text'},

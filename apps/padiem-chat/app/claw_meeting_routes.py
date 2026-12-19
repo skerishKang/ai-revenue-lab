@@ -9,6 +9,7 @@ nor claims to have deleted.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -23,8 +24,11 @@ from .claw_meeting_store import (
 from .claw_memory_routes import _resolve_memory_workspace
 from .member_grade_access import verified_pc_tool_limits
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
 from .trash_cursor import TrashCursorError
 from padiem_ai_core.tier_limits import for_pc_limits
+
+_LOG = logging.getLogger(__name__)
 
 MEETINGS_PATH = "/api/claw/meetings"
 MEETING_PATH = "/api/claw/meetings/{meeting_ref}"
@@ -437,7 +441,10 @@ async def claw_meeting_permanent_delete(request: Request) -> Response:
                                    meeting_ref=meeting_ref)
     except MeetingRecordError:
         return _error(503, "meeting_records_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes",
+            stage="meeting_permanent_delete_get_trashed", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if record is None:
         return _error(404, "meeting_not_found")

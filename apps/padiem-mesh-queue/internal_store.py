@@ -108,9 +108,12 @@ PAIRING_METHODS = frozenset({
     "open_install_ticket",
     "seal_direct_migration_ticket",
     "claim_direct_migration",
+<<<<<<< HEAD
     "start_direct_handoff",
     "direct_handoff_output",
     "direct_handoff_finish",
+=======
+>>>>>>> origin/main
     "redeem_code",
     "reissue_install_token",
     "resolve_account_ref",

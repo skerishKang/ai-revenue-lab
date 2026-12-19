@@ -326,7 +326,9 @@ async def output_restore(request: Request) -> JSONResponse:
         if not await restore(uid, output_id):
             return _not_found()
         restored = await output_store.get_output(uid, output_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="saved_output_routes", stage="output_restore", exc=exc)
         return _unavailable()
     if restored is None:
         return _not_found()

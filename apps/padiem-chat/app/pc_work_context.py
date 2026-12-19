@@ -287,7 +287,10 @@ async def _resolve_execution_target(
         target = command_target(
             account_ref=account_ref, device_id=selected_device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context",
+            stage="resolve_execution_target_command_target", exc=exc)
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
     if not isinstance(target, Mapping):
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
