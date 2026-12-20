@@ -32,7 +32,7 @@ from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOL
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
-from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failure_copy_for
+from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -1191,14 +1191,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 answer_parts: list[str] = []
 
                 async def _fail(code: str, *, started: bool, message=None):
-                    # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
-                    # #9591: 이미 받은 답이 있으면 실패 문구 대신 부분 답을 남긴다.
-                    frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
-                    payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
-                    if saved: payload["conversation_id"] = saved
-                    payload.update(getattr(guard, "save_notice_fields", {}) or {})
-                    return payload
+                    return await failed_stream_turn_payload(
+                        guard, code, started=started,
+                        answer_parts=answer_parts, message=message)
                 try:
                     round_messages = list(messages)
                     continuations_done = 0

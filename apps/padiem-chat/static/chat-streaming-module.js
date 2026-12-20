@@ -295,7 +295,6 @@
     ) ?? payload.pc_run_id ?? null;
     deps.activeClawRunId = clawGeneralRequest && typeof pcProgressRunId === "string"
       ? pcProgressRunId : null;
-
     let answer = "";
     let paragraph = null;
     let answerTextNode = null;
@@ -543,8 +542,9 @@
           // An explicit refusal is terminal even before the first token.
           // Handle it here so the outer catch never starts pending-result GETs.
           terminalError = true;
+          if (data && typeof data.save_notice === "string" && data.save_notice) contextSnapshot.saveNotice = data.save_notice;
           const terminalFailure = deps.chatTransport.errorFor(data, message);
-          deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code, false, data.save_notice);
+          deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code);
           if (clawGeneralRequest && contextSnapshot.accountSkillChoice?.mode === "select") {
             void window.PadiemAccountSkills?.offerRevision?.(
               article, pcProgressRunId, contextSnapshot.accountSkillChoice.skill_id,

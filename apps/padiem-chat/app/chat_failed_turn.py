@@ -67,6 +67,24 @@ def save_failed_notice_fields(*, language: str | None = None, request=None) -> d
     return {"save_notice": SAVE_FAILED_NOTICE_TEXTS[language]}
 
 
+async def failed_stream_turn_payload(
+    guard, code: str, *, started: bool, answer_parts: list[str], message=None,
+) -> dict:
+    """Build one failed-turn SSE error payload after saving the failed turn."""
+    frame_code, copy, use_copy = failure_copy_for(code, started=started)
+    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
+    payload = {
+        "error": {
+            "code": frame_code,
+            "message": copy if use_copy or message is None else message,
+        },
+    }
+    if saved:
+        payload["conversation_id"] = saved
+    payload.update(getattr(guard, "save_notice_fields", {}) or {})
+    return payload
+
+
 def category_for_copy(content: object) -> str | None:
     """저장 문구가 실패 안내 문구면 그 원인 구분을 돌려준다."""
     if not isinstance(content, str):
