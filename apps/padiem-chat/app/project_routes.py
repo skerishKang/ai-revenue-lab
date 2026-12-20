@@ -145,7 +145,9 @@ async def projects_collection(request: Request) -> JSONResponse:
         project = await store.create_project(uid, name, instructions)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_project", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_create", exc=exc)
         return _unavailable()
     return JSONResponse({"project": project.public_dict()}, status_code=201)
 
