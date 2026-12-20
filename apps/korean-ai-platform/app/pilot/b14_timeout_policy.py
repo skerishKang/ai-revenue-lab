@@ -36,7 +36,7 @@ DEFAULT_SCAN_READ_FIRST_BYTE_SECONDS = MEMBER_LIMITS.scan_first_byte_seconds
 
 DEFAULT_FIRST_BYTE_SECONDS = MEMBER_LIMITS.provider_first_byte_seconds
 DEFAULT_ATTEMPT_SECONDS = MEMBER_LIMITS.provider_attempt_seconds
-DEFAULT_STREAM_FIRST_TOKEN_SECONDS = MEMBER_LIMITS.provider_stream_first_token_seconds  # tier-limit-keep: 3 받는 쪽 한계(CTO 승인)
+DEFAULT_STREAM_FIRST_TOKEN_SECONDS = MEMBER_LIMITS.provider_stream_first_token_seconds  # tier-limit-keep: 3 받는 쪽 한계 — 관측 최대 50.2초의 약 2.4배
 DEFAULT_STREAM_IDLE_SECONDS = MEMBER_LIMITS.provider_idle_seconds
 DEFAULT_CHAIN_BUDGET_SECONDS = MEMBER_LIMITS.provider_chain_seconds
 WRITE_SECONDS = MEMBER_LIMITS.provider_write_seconds
