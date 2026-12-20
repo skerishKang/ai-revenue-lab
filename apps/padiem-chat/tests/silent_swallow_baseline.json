@@ -283,7 +283,7 @@
   "apps/padiem-chat/app/pc_work_metrics_routes.py": 2,
   "apps/padiem-chat/app/persona_key_routes.py": 3,
   "apps/padiem-chat/app/platform_model_authority.py": 0,
-  "apps/padiem-chat/app/project_file_routes.py": 5,
+  "apps/padiem-chat/app/project_file_routes.py": 0,
   "apps/padiem-chat/app/project_routes.py": 5,
   "apps/padiem-chat/app/push_http_transport.py": 0,
   "apps/padiem-chat/app/queue_store_proxy.py": 2,
