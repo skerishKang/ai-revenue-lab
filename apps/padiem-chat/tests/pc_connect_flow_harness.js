@@ -598,14 +598,14 @@ async function main() {
     "GET *": { status: 500, body: { ok: false, error: { code: "internal_error" } } },
   });
   await settle();
-  check("a 500 on the pairing list reads as 확인 중…, never as 연결 안 됨",
-    cardLine(serverDown).includes("확인 중") && !cardLine(serverDown).includes("연결 안 됨"),
+  check("a 500 on the pairing list reads as 확인 실패, never as 연결 안 됨",
+    cardLine(serverDown).includes("확인 실패") && !cardLine(serverDown).includes("연결 안 됨"),
     cardLine(serverDown));
 
   const networkDown = makeDom({ "GET *": { status: 0, networkError: true } });
   await settle();
-  check("a network failure reads as 확인 중…, never as 연결 안 됨",
-    cardLine(networkDown).includes("확인 중") && !cardLine(networkDown).includes("연결 안 됨"),
+  check("a network failure reads as 확인 실패, never as 연결 안 됨",
+    cardLine(networkDown).includes("확인 실패") && !cardLine(networkDown).includes("연결 안 됨"),
     cardLine(networkDown));
 
   const preparing = makeDom({
@@ -637,11 +637,11 @@ async function main() {
     const action = dom.chip.querySelector(".pc-connect-chip-action") || { hidden: null, text: "" };
     return { hidden: action.hidden, text: action.allText(), display: dom.chip.dataset.pcConnectDisplay };
   };
-  check("a 500 does not offer 연결하기 on the chip",
-    chipState(serverDown).hidden === true && chipState(serverDown).display === "checking",
+  check("a 500 does not offer 연결하기 on the chip and shows the failure line",
+    chipState(serverDown).hidden === true && chipState(serverDown).display === "failed",
     JSON.stringify(chipState(serverDown)));
-  check("a network failure does not offer 연결하기 on the chip",
-    chipState(networkDown).hidden === true && chipState(networkDown).display === "checking",
+  check("a network failure does not offer 연결하기 on the chip and shows the failure line",
+    chipState(networkDown).hidden === true && chipState(networkDown).display === "failed",
     JSON.stringify(chipState(networkDown)));
   check("a not-ready pairing surface does not offer 연결하기 on the chip",
     chipState(preparing).hidden === true, JSON.stringify(chipState(preparing)));

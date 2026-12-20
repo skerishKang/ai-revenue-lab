@@ -38,6 +38,58 @@ const cardTruth=(id,value)=>{
   if(el.style)el.style.color=value==="on"?"var(--success)":"var(--muted)";
  }
 };
+const pairingPresent=()=>{
+ const flow=window.PadiemPcConnectFlow;
+ if(!flow||typeof flow.current!=="function")return false;
+ try{
+  const snapshot=flow.current();
+  return Boolean(snapshot)&&snapshot.endpointMissing!==true;
+ }catch(_error){return false;}
+};
+const pairingSnapshot=()=>{
+ if(!pairingPresent())return null;
+ try{
+  const snapshot=window.PadiemPcConnectFlow.current();
+  if(!snapshot||typeof snapshot.read!=="string"||snapshot.read==="idle")return null;
+  return snapshot;
+ }catch(_error){return null;}
+};
+const failedCopy=()=>({ko:vocabStatus("failed","확인 실패 · 다시 시도"),en:vocabStatus("failed","Check failed · Try again")});
+const applyPcPairing=snapshot=>{
+ if(!snapshot||!pcCard||!pcStatus)return false;
+ const state=typeof snapshot.state==="string"?snapshot.state:"";
+ if(snapshot.read==="ok"&&state==="connected"){
+  set("pc","on");
+  pcTruth("online",vocabStatus("connected","● 연결됨"),vocabStatus("connected","● Connected"));
+  return true;
+ }
+ if(snapshot.read==="ok"&&state==="offline"){
+  set("pc","off");
+  pcTruth("offline",vocabStatus("offline","○ 현재 연결 끊김"),vocabStatus("offline","○ PC offline"));
+  return true;
+ }
+ if(snapshot.read==="ok"&&state==="disconnected"){
+  set("pc","off");
+  pcTruth("unregistered",vocabStatus("disconnected","○ 연결 안 됨"),vocabStatus("disconnected","○ Not connected"));
+  return true;
+ }
+ if(snapshot.read==="unavailable"||snapshot.read==="not_ready"||state==="unavailable"||state==="preparing"){
+  set("pc","unknown");
+  const copy=failedCopy();
+  pcTruth("failed",copy.ko,copy.en);
+  return true;
+ }
+ if(state==="connecting"){
+  pcTruth("checking",vocabStatus("checking","확인 중…"),vocabStatus("checking","Checking…"));
+  return true;
+ }
+ return false;
+};
+window.addEventListener("padiem:pc-pairing-state",event=>{
+ const detail=event&&event.detail?event.detail:null;
+ if(detail&&detail.endpointMissing===true)return;
+ applyPcPairing(detail||pairingSnapshot());
+});
 
 function set(id,value){
  if(!["on","off","unknown"].includes(value))value="unknown";
@@ -91,11 +143,17 @@ async function refresh({force=false}={}){
  if(refreshInFlight&&!force)return refreshInFlight;
  const current=generation, sequence=++refreshSequence;
  ids.forEach(checking);
+ if(pairingPresent()){const pairing=pairingSnapshot();if(pairing)applyPcPairing(pairing);}
  const paint=(index,value)=>{
  if(current!==generation||sequence!==refreshSequence||!home()||!signedIn())return;
  const result=[{status:"pending"},{status:"pending"},{status:"pending"}];
  result[index]={status:"fulfilled",value};
  if(result[0].status==="fulfilled"){
+  if(pairingPresent()){
+   const pairing=pairingSnapshot();
+   if(pairing)applyPcPairing(pairing);
+   return;
+  }
   const d=result[0].value;
   if(d?.ok===true&&d.available===true&&d.ownerScoped===true&&Array.isArray(d.devices)&&d.devices.length<=25){
    if(d.usagePaused===true&&d.devices.length){
@@ -189,6 +247,12 @@ async function refresh({force=false}={}){
   if(current!==generation||sequence!==refreshSequence)return;
   const id=ids[index];
   if(error.sessionDenied)set(id,"unknown");
+  else if(id==="pc"&&pairingPresent())return;
+  else if(id==="pc"&&!confirmed.has(id)){
+   set("pc","unknown");
+   const copy=failedCopy();
+   pcTruth("failed",copy.ko,copy.en);
+  }
   else if(confirmed.has(id)){
    const copy=window.__padiemLocale?.text?.("connection-previous-stale");
    if(cardStatus[id])cardStatus[id].textContent=copy&&copy!=="connection-previous-stale"?copy:message("이전 상태 · 새로고침 필요","Previous status · refresh needed");
@@ -360,5 +424,6 @@ observer.observe(owner,{attributes:true,attributeFilter:["data-account-state"]})
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&home())void refresh();});
 window.addEventListener("focus",()=>{if(home())void refresh();});
 for(const name of ["padiem:auth-state","padiem:auth-changed","padiem:account-changed"])window.addEventListener(name,invalidate);
+if(pairingPresent()){const pairing=pairingSnapshot();if(pairing)applyPcPairing(pairing);}
 if(home())void refresh();
 })();
