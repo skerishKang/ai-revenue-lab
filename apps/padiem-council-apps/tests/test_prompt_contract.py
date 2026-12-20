@@ -85,7 +85,7 @@ def test_sns_prompt_matches_the_shipped_template_for_each_platform() -> None:
     assert "문체: 전문적이고 신뢰감 있는\n" in blog
     assert blog.endswith(
         "제목, 본문, 해시태그를 구분하여 작성해 주세요.\n"
-        "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
+        "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
     facebook = council.sns.buildPrompt(form(base), "facebook")
@@ -114,7 +114,7 @@ def test_meeting_prompt_matches_the_shipped_template() -> None:
         "3. 결정사항 (bullet)\n"
         "4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n"
         "5. 미해결 사항\n"
-        "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
+        "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
 

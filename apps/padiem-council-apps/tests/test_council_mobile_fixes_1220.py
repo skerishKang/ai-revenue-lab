@@ -26,6 +26,7 @@ PORT = 9471
 BODY_ONLY_LINE = (
     "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
 )
+PLAIN_LINE = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
 LONG_EVENT = "지역주민과함께하는아주긴행사이름을가진행사및축제개최기념식"
 
 
@@ -58,10 +59,13 @@ def test_B_prompts_carry_body_only_line_and_results_drop_markers_and_notes():
         "남은 일은 본문 가운데 문단입니다."
     )
     for tool in ("speech", "sns", "meeting"):
-        assert BODY_ONLY_LINE in obs[tool]["prompt"], tool
+        line = BODY_ONLY_LINE if tool == "speech" else PLAIN_LINE
+        assert line in obs[tool]["prompt"], tool
         assert obs[tool]["output"] == expected, (tool, obs[tool]["output"])
     # 짝이 맞는 **만 빼고, 홀로 남은 **는 건드리지 않는다.
     assert obs["loneMarker"] == "본문 굵게 그리고 **한쪽만", obs
+    # SNS(제목·본문·해시태그)와 회의 정리(번호 항목)는 '본문만·제목 표시 금지'를 받지 않는다.
+    assert BODY_ONLY_LINE not in obs["sns"]["prompt"] and BODY_ONLY_LINE not in obs["meeting"]["prompt"]
     # 활동집 요청 글에는 본문 전용 줄을 넣지 않고 기존 사실 확인 규칙을 지킨다.
     assert BODY_ONLY_LINE not in obs["bookPrompt"], obs["bookPrompt"]
     assert "원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요" in obs["bookPrompt"]

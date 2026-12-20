@@ -93,6 +93,8 @@
   const GEN_TIMEOUT_MS = 300000;
   // 261220 B: 축사·SNS·회의 요청 글은 본문만 받는다. 활동집 사실 확인 규칙은 그대로 둔다.
   const DRAFT_ONLY_INSTRUCTION = "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
+  // SNS(제목·본문·해시태그)와 회의 정리(번호 항목)는 구분 형식을 지키므로 기호·설명만 막는다.
+  const DRAFT_PLAIN_INSTRUCTION = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -1961,7 +1963,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
-    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
+    prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
 
@@ -2743,7 +2745,7 @@
     if (attendees) prompt += `참석자: ${attendees}\n`;
     prompt += `회의 내용:\n${content}\n\n`;
     prompt += "다음 항목으로 정리해 주세요:\n1. 회의 요약 (3-5문장)\n2. 주요 논의사항 (bullet)\n3. 결정사항 (bullet)\n4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n5. 미해결 사항";
-    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
+    prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
 
