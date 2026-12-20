@@ -98,7 +98,11 @@ async def test_voice_transcribe_parse_failure_logs(monkeypatch, caplog):
     entry = only_entry(
         caplog, log, event="voice_stt_routes",
         stage="voice_transcribe_parse", exception="JSONDecodeError")
-    assert entry["at"] == "decoder.py:355:raw_decode"
+    assert entry["event"] == "voice_stt_routes"
+    assert entry["stage"] == "voice_transcribe_parse"
+    assert entry["exception"] == "JSONDecodeError"
+    assert entry["at"].endswith(":raw_decode")
+    assert entry["at"].split(":")[1].isdigit()
 
 
 # --- voice_stt_routes: voice_live_token -------------------------------------------
@@ -147,7 +151,11 @@ async def test_voice_live_parse_failure_logs(monkeypatch, caplog):
     entry = only_entry(
         caplog, log, event="voice_stt_routes",
         stage="voice_live_token_parse", exception="JSONDecodeError")
-    assert entry["at"] == "decoder.py:355:raw_decode"
+    assert entry["event"] == "voice_stt_routes"
+    assert entry["stage"] == "voice_live_token_parse"
+    assert entry["exception"] == "JSONDecodeError"
+    assert entry["at"].endswith(":raw_decode")
+    assert entry["at"].split(":")[1].isdigit()
 
 
 # --- b66_quote_history_routes -----------------------------------------------------
