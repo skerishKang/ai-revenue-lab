@@ -12,9 +12,11 @@ from app.pilot.b14_timeout_policy import (
     DEFAULT_ATTEMPT_SECONDS,
     DEFAULT_CHAIN_BUDGET_SECONDS,
     DEFAULT_FIRST_BYTE_SECONDS,
+    DEFAULT_STREAM_FIRST_TOKEN_SECONDS,
     DEFAULT_STREAM_IDLE_SECONDS,
     FIRST_BYTE_TIMEOUT_ENV,
     ProviderAttemptTimeout,
+    STREAM_FIRST_TOKEN_TIMEOUT_ENV,
     STREAM_IDLE_TIMEOUT_ENV,
     get_timeout_policy,
     iter_provider_response_bytes,
@@ -38,6 +40,7 @@ def _clear_deadline_overrides(monkeypatch):
     for name in (
         FIRST_BYTE_TIMEOUT_ENV,
         ATTEMPT_TIMEOUT_ENV,
+        STREAM_FIRST_TOKEN_TIMEOUT_ENV,
         STREAM_IDLE_TIMEOUT_ENV,
         CHAIN_BUDGET_ENV,
     ):
@@ -56,6 +59,7 @@ def test_default_policy_and_environment_overrides(monkeypatch):
     defaults = get_timeout_policy()
     assert defaults.first_byte_seconds == DEFAULT_FIRST_BYTE_SECONDS == 15.0
     assert defaults.attempt_seconds == DEFAULT_ATTEMPT_SECONDS == 40.0
+    assert defaults.stream_first_token_seconds == DEFAULT_STREAM_FIRST_TOKEN_SECONDS == 120.0
     assert defaults.stream_idle_seconds == DEFAULT_STREAM_IDLE_SECONDS == 30.0
     assert defaults.chain_budget_seconds == DEFAULT_CHAIN_BUDGET_SECONDS == 55.0
 
@@ -75,8 +79,6 @@ def test_default_policy_and_environment_overrides(monkeypatch):
         # #9632: a post-first-byte stall is named for the bound that fired.
         ([(0.0, b"first"), (0.05, b"late")],
          (0.10, 0.20, 0.02, 0.30), "stream_idle"),
-        ([(0.0, b"first"), (0.05, b"late")],
-         (0.10, 0.02, 0.10, 0.30), "attempt_total"),
     ],
 )
 async def test_provider_body_wait_is_classified_and_bounded(
@@ -96,6 +98,28 @@ async def test_provider_body_wait_is_classified_and_bounded(
             async for _ in iter_provider_response_bytes(response, started_at=started_at):
                 pass
         assert raised.value.reason == expected_reason
+        await response.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_stream_that_keeps_arriving_past_the_attempt_wall_is_not_cut(monkeypatch):
+    """#10202: after the first byte, only the between-chunk idle gap bounds a reply."""
+    _set_policy(monkeypatch, first=0.10, attempt=0.02, idle=0.10, chain=0.30)
+    pieces = [(0.0, b"first"), (0.05, b"second"), (0.05, b"third")]
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, stream=_DelayedByteStream(pieces))
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        response, started_at = await send_provider_request(
+            client, "POST", "https://synthetic-provider.example/chat",
+            json={"input": "offline fixture"},
+        )
+        body = b"".join([
+            chunk async for chunk in iter_provider_response_bytes(
+                response, started_at=started_at,
+            )
+        ])
+        assert body == b"firstsecondthird"
         await response.aclose()
 
 

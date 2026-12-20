@@ -24,6 +24,7 @@ from .provider_timeout_diagnostics import timeout_phase_of
 
 FIRST_BYTE_TIMEOUT_ENV = "BUSINESS14_FIRST_BYTE_TIMEOUT_SECONDS"
 ATTEMPT_TIMEOUT_ENV = "BUSINESS14_ATTEMPT_TIMEOUT_SECONDS"
+STREAM_FIRST_TOKEN_TIMEOUT_ENV = "BUSINESS14_STREAM_FIRST_TOKEN_TIMEOUT_SECONDS"
 STREAM_IDLE_TIMEOUT_ENV = "BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS"
 CHAIN_BUDGET_ENV = "BUSINESS14_CHAIN_BUDGET_SECONDS"
 #: The scan-page read lane (``/v1/scan-pages/read``) uses its own total bound.
@@ -35,6 +36,7 @@ DEFAULT_SCAN_READ_FIRST_BYTE_SECONDS = MEMBER_LIMITS.scan_first_byte_seconds
 
 DEFAULT_FIRST_BYTE_SECONDS = MEMBER_LIMITS.provider_first_byte_seconds
 DEFAULT_ATTEMPT_SECONDS = MEMBER_LIMITS.provider_attempt_seconds
+DEFAULT_STREAM_FIRST_TOKEN_SECONDS = MEMBER_LIMITS.provider_stream_first_token_seconds  # tier-limit-keep: 3 받는 쪽 한계(CTO 승인)
 DEFAULT_STREAM_IDLE_SECONDS = MEMBER_LIMITS.provider_idle_seconds
 DEFAULT_CHAIN_BUDGET_SECONDS = MEMBER_LIMITS.provider_chain_seconds
 WRITE_SECONDS = MEMBER_LIMITS.provider_write_seconds
@@ -53,6 +55,7 @@ GATEWAY_WALL_SECONDS = DEFAULT_CHAIN_BUDGET_SECONDS
 class B14TimeoutPolicy:
     first_byte_seconds: float = DEFAULT_FIRST_BYTE_SECONDS
     attempt_seconds: float = DEFAULT_ATTEMPT_SECONDS
+    stream_first_token_seconds: float = DEFAULT_STREAM_FIRST_TOKEN_SECONDS
     stream_idle_seconds: float = DEFAULT_STREAM_IDLE_SECONDS
     chain_budget_seconds: float = DEFAULT_CHAIN_BUDGET_SECONDS
 
@@ -109,6 +112,8 @@ def get_timeout_policy() -> B14TimeoutPolicy:
     return B14TimeoutPolicy(
         first_byte_seconds=_positive_seconds(FIRST_BYTE_TIMEOUT_ENV, DEFAULT_FIRST_BYTE_SECONDS),
         attempt_seconds=_positive_seconds(ATTEMPT_TIMEOUT_ENV, DEFAULT_ATTEMPT_SECONDS),
+        stream_first_token_seconds=_positive_seconds(
+            STREAM_FIRST_TOKEN_TIMEOUT_ENV, DEFAULT_STREAM_FIRST_TOKEN_SECONDS),
         stream_idle_seconds=_positive_seconds(STREAM_IDLE_TIMEOUT_ENV, DEFAULT_STREAM_IDLE_SECONDS),
         chain_budget_seconds=_positive_seconds(CHAIN_BUDGET_ENV, DEFAULT_CHAIN_BUDGET_SECONDS),
     )
@@ -125,6 +130,13 @@ def get_timeout_policy() -> B14TimeoutPolicy:
 _FINAL_COMPLETED_ATTEMPT: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "b14_final_completed_attempt", default=False,
 )
+#: The last streaming candidate has no fallback left: its first visible token
+#: may wait the generous streaming first-token budget instead of the 40 s
+#: attempt wall (#10202). This is separate from the completed lane's
+#: attempt-total rule above.
+_FINAL_STREAM_FIRST_TOKEN: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "b14_final_stream_first_token_seconds", default=None,
+)
 
 
 @contextlib.contextmanager
@@ -137,13 +149,38 @@ def final_completed_attempt(active: bool):
         _FINAL_COMPLETED_ATTEMPT.reset(token)
 
 
+@contextlib.contextmanager
+def final_stream_attempt(first_token_seconds: float):
+    """Mark the enclosed provider call as the chain's last streaming attempt."""
+    if (
+        isinstance(first_token_seconds, bool)
+        or not isinstance(first_token_seconds, (int, float))
+        or not math.isfinite(float(first_token_seconds))
+        or float(first_token_seconds) <= 0
+    ):
+        raise ValueError("first_token_seconds must be positive")
+    token = _FINAL_STREAM_FIRST_TOKEN.set(float(first_token_seconds))
+    try:
+        yield
+    finally:
+        _FINAL_STREAM_FIRST_TOKEN.reset(token)
+
+
+def final_stream_first_token_seconds() -> float | None:
+    """Return the final-stream first-token budget while inside that attempt."""
+    return _FINAL_STREAM_FIRST_TOKEN.get()
+
+
 def first_byte_bound_is_attempt_total() -> bool:
     """True when the enclosing call waits for its first byte up to the attempt budget."""
     return _FINAL_COMPLETED_ATTEMPT.get()
 
 
 def effective_first_byte_seconds(policy: B14TimeoutPolicy | None = None) -> float:
-    """The first-byte limit for the current call (see ``final_completed_attempt``)."""
+    """The first-byte limit for the current call (see the final-attempt scopes)."""
+    stream_budget = final_stream_first_token_seconds()
+    if stream_budget is not None:
+        return stream_budget
     policy = policy or get_timeout_policy()
     if first_byte_bound_is_attempt_total():
         return policy.attempt_seconds
@@ -185,11 +222,17 @@ async def send_provider_request(
     started_at = time.monotonic()
     request = client.build_request(method, url, **kwargs)
     first_byte_seconds = effective_first_byte_seconds(policy)
-    first_deadline = min(first_byte_seconds, policy.attempt_seconds)
-    first_byte_is_limiting = (
-        not first_byte_bound_is_attempt_total()
-        and first_byte_seconds <= policy.attempt_seconds
-    )
+    if final_stream_first_token_seconds() is not None:
+        # #10202: the last streaming candidate waits the generous streaming
+        # first-token budget, not the 40 s attempt wall.
+        first_deadline = first_byte_seconds
+        first_byte_is_limiting = True
+    else:
+        first_deadline = min(first_byte_seconds, policy.attempt_seconds)
+        first_byte_is_limiting = (
+            not first_byte_bound_is_attempt_total()
+            and first_byte_seconds <= policy.attempt_seconds
+        )
     try:
         async with asyncio.timeout(first_deadline):
             response = await client.send(
@@ -212,34 +255,41 @@ async def iter_provider_response_bytes(
     policy = get_timeout_policy()
     first_byte_seconds = effective_first_byte_seconds(policy)
     final_completed = first_byte_bound_is_attempt_total()
+    final_stream = final_stream_first_token_seconds() is not None
     iterator = response.aiter_bytes().__aiter__()
     first_byte_seen = False
     while True:
         elapsed = time.monotonic() - started_at
-        attempt_remaining = policy.attempt_seconds - elapsed
-        if attempt_remaining <= 0:
-            raise ProviderAttemptTimeout("attempt_total")
         if first_byte_seen:
-            timeout_seconds = min(policy.stream_idle_seconds, attempt_remaining)
-            # #9632: name the bound that actually fired. A stall shorter than
-            # the remaining attempt budget is the idle limit, not the wall.
-            timeout_reason = (
-                "stream_idle"
-                if policy.stream_idle_seconds <= attempt_remaining
-                else "attempt_total"
-            )
-        elif final_completed:
-            # The whole answer is the first byte; only the attempt budget bounds it.
-            timeout_seconds = attempt_remaining
-            timeout_reason = "attempt_total"
-        else:
+            # #10202: after the first byte, only the gap between chunks bounds
+            # the stream. A reply that keeps arriving is never cut by the
+            # attempt or chain wall.
+            timeout_seconds = policy.stream_idle_seconds
+            timeout_reason = "stream_idle"
+        elif final_stream:
+            # The last streaming candidate waits its own first-token budget;
+            # the 40 s attempt wall does not cut it.
             first_remaining = first_byte_seconds - elapsed
             if first_remaining <= 0:
                 raise ProviderAttemptTimeout("first_byte")
-            timeout_seconds = min(first_remaining, attempt_remaining)
-            timeout_reason = (
-                "first_byte" if first_remaining <= attempt_remaining else "attempt_total"
-            )
+            timeout_seconds = first_remaining
+            timeout_reason = "first_byte"
+        else:
+            attempt_remaining = policy.attempt_seconds - elapsed
+            if attempt_remaining <= 0:
+                raise ProviderAttemptTimeout("attempt_total")
+            if final_completed:
+                # The whole answer is the first byte; only the attempt budget bounds it.
+                timeout_seconds = attempt_remaining
+                timeout_reason = "attempt_total"
+            else:
+                first_remaining = first_byte_seconds - elapsed
+                if first_remaining <= 0:
+                    raise ProviderAttemptTimeout("first_byte")
+                timeout_seconds = min(first_remaining, attempt_remaining)
+                timeout_reason = (
+                    "first_byte" if first_remaining <= attempt_remaining else "attempt_total"
+                )
         try:
             async with asyncio.timeout(timeout_seconds):
                 chunk = await iterator.__anext__()
