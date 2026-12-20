@@ -893,7 +893,9 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
         record = await get_trashed(workspace_id, log_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_restore_get_trashed", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to restore work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")
@@ -907,7 +909,9 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
     try:
         restored = await restore_fn(workspace_id, uid, log_id)
         saved = await store.get_work_log(workspace_id, log_id, owner_id=uid) if restored else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_restore", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to restore work log")
     if restored is not True or saved is None:
         return _error(404, "work_log_not_found", "Work log not found")
@@ -938,7 +942,9 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
         record = await get_trashed(workspace_id, log_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_permanent_delete_get_trashed", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to delete work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")

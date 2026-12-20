@@ -137,7 +137,9 @@ async def claw_meetings(request: Request) -> Response:
             return _error(400, "invalid_cursor")
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_meeting_routes", stage="meetings_list", exc=exc)
             return _error(503, "meeting_records_unavailable")
         return JSONResponse({"ok": True, "contract_version": _CONTRACT,
                              "meetings": rows}, headers=_NO_STORE)
@@ -151,7 +153,9 @@ async def claw_meetings(request: Request) -> Response:
                                      title=data.get("title"), mode=data["mode"])
     except MeetingRecordError:
         return _error(400, "meeting_title_invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_create", exc=exc)
         return _error(503, "meeting_records_unavailable")
     return JSONResponse({"ok": True, "contract_version": _CONTRACT, "meeting": created},
                         status_code=201, headers=_NO_STORE)
@@ -177,7 +181,9 @@ async def claw_meeting_detail(request: Request) -> Response:
                                                meeting_ref=meeting_ref)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_meeting_routes", stage="meeting_detail", exc=exc)
             return _error(503, "meeting_records_unavailable")
         return JSONResponse({"ok": True, "contract_version": _CONTRACT, "meeting": meeting,
                              "artifacts": artifacts, "actions": actions}, headers=_NO_STORE)
@@ -190,7 +196,9 @@ async def claw_meeting_detail(request: Request) -> Response:
                                    meeting_ref=meeting_ref)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_meeting_routes", stage="meeting_detail_get_trashed", exc=exc)
             return _error(503, "meeting_records_unavailable")
         if not trashed:
             return _error(404, "meeting_not_found")
@@ -214,7 +222,9 @@ async def claw_meeting_detail(request: Request) -> Response:
                                        meeting_ref=meeting_ref)) if renamed else None
     except MeetingRecordError:
         return _error(400, "meeting_title_invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_detail_rename", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if projection is None:
         return _error(404, "meeting_not_found")

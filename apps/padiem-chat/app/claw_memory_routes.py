@@ -522,8 +522,10 @@ async def claw_memory_permanent_delete(request: Request) -> JSONResponse:
                 released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
                 if inspect.isawaitable(released):
                     await released
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_memory_routes",
+                    stage="memory_permanent_delete_unmark_failed", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 삭제에 실패했습니다.")
     if purged is not True:
         if unmark_fn is not None:
@@ -531,8 +533,10 @@ async def claw_memory_permanent_delete(request: Request) -> JSONResponse:
                 released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
                 if inspect.isawaitable(released):
                     await released
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_memory_routes",
+                    stage="memory_permanent_delete_unmark_not_purged", exc=exc)
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
     return JSONResponse(
         {"ok": True, "purged": True, "memory_id": memory_id},
