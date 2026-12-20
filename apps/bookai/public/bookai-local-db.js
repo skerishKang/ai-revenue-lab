@@ -231,6 +231,70 @@
       tx.objectStore(META).put(value,'since:'+account);await done;
     });
   }
+  async function listRecords(){
+    await flush();
+    return [...(await readMap(RECORDS)).values()];
+  }
+  async function getRecord(recordId){
+    await flush();
+    return (await readMap(RECORDS)).get(recordId)||null;
+  }
+  async function purgeTrashRecords(recordIds, now=Date.now()){
+    const unique=[...new Set((Array.isArray(recordIds)?recordIds:[]).filter(x=>typeof x==='string'&&x))];
+    if(!unique.length) return {purged:0,ids:[]};
+    return enqueue(async()=>{
+      const records=await readMap(RECORDS);
+      const next=new Map(persisted);
+      const markers=[];
+      const stampBase=Number.isFinite(Number(now))?Number(now):Date.now();
+      for(const id of unique){
+        const old=records.get(id);
+        if(!old||old.deleted!==true||root.BookAIRecords.isPurgedRecord(old))continue;
+        const meta=old.payload&&old.payload._bookai;
+        if(!meta||typeof meta.key!=='string'||typeof meta.mode!=='string'||typeof meta.slot!=='string')continue;
+        const marker={record_id:old.record_id,book_id:old.book_id,locator:old.locator,kind:old.kind,
+          payload:{_bookai:{key:meta.key,mode:meta.mode,slot:meta.slot},purged:true},
+          updated_at:Math.max(stampBase,Number(old.updated_at||0)+1),deleted:true};
+        if(!root.BookAIRecords.valid(marker))continue;
+        root.BookAIRecords.apply(marker,next);
+        markers.push(marker);
+      }
+      if(!markers.length)return {purged:0,ids:[]};
+      const tx=connection.transaction([STORE,RECORDS,OUTBOX,META],'readwrite'),done=complete(tx);
+      guardRetired(tx,owner);
+      for(const [k,value] of next)if(persisted.get(k)!==value)tx.objectStore(STORE).put(value,k);
+      for(const k of persisted.keys())if(!next.has(k))tx.objectStore(STORE).delete(k);
+      for(const marker of markers){
+        tx.objectStore(RECORDS).put(marker,marker.record_id);
+        tx.objectStore(OUTBOX).put(marker,marker.record_id);
+      }
+      await done;
+      persisted=next;rebuildCache();
+      for(const marker of markers)recordMap.set(marker.record_id,marker);
+      status(null);
+      root.dispatchEvent(new CustomEvent('bookai-storage-change'));
+      root.dispatchEvent(new CustomEvent('bookai-trash-change'));
+      return {purged:markers.length,ids:markers.map(m=>m.record_id)};
+    });
+  }
+  async function purgeExpiredTombstones(now=Date.now(), retentionDays=30){
+    return enqueue(async()=>{
+      const current=Number.isFinite(Number(now))?Number(now):Date.now();
+      const cutoff=current-Math.max(0,Number(retentionDays)||30)*86400000;
+      const records=await readMap(RECORDS);
+      const expired=[];
+      for(const [id,record] of records){
+        if(record&&record.deleted===true&&Number(record.updated_at||0)<cutoff)expired.push(id);
+      }
+      if(!expired.length)return {purged:0};
+      const tx=connection.transaction([RECORDS,OUTBOX],'readwrite'),done=complete(tx);
+      for(const id of expired){tx.objectStore(RECORDS).delete(id);tx.objectStore(OUTBOX).delete(id);}
+      await done;
+      for(const id of expired)recordMap.delete(id);
+      root.dispatchEvent(new CustomEvent('bookai-trash-change'));
+      return {purged:expired.length};
+    });
+  }
   async function clearDeletedAccount(account){
     return enqueue(async()=>{
       if(!account||owner!==account)return false;
@@ -248,5 +312,5 @@
       return true;
     });
   }
-  root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,clearDeletedAccount});
+  root.BookAILocalDB=Object.freeze({migrate,get,set,init,flush,bindAccount,pending,acknowledge,merge,cursor,setCursor,clearDeletedAccount,listRecords,getRecord,purgeTrashRecords,purgeExpiredTombstones});
 })(window);

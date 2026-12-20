@@ -14,6 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="./styles/storymemory-b61-typography-authority-v1.css">
+<link rel="stylesheet" href="./styles/bookai-trash-30d.css">
 </head>
 <body><a class="skip-reader-link" href="#paper">본문으로 바로가기</a>
 <div class="transition-curtain" id="curtain"></div>
@@ -3625,6 +3626,7 @@ function deleteUserMemory(id){
   saveUserMemories();
   renderUserMemoryList();
   if(__smNoteDraft?.id===id)closeMemoryNoteComposer();
+  if(existing&&existing.subtype!=='bookmark')window.BookAITrash?.memoTrashed(existing);
 }
 function renderUserMemoryList(){
   const host=document.getElementById('userMemoryList');
@@ -3968,6 +3970,7 @@ function deleteAnnotation(id){
  renderAnnotationMemoryList();
  if(readerViewMode==='flow')renderFlowReader({restoreRatio:beforeFlowRatio});
  else renderReaderPage(0);
+ if(existing)window.BookAITrash?.legacyAnnotationTrashed(existing);
 }
 
 function wrap(cls){
@@ -8774,9 +8777,15 @@ window.__smV1823EvidenceUXV1={
     const selected = file.files && file.files[0];
     if (!selected) return;
     if (selected.size > 5 * 1024 * 1024) { alert('백업 파일이 너무 큽니다.'); return; }
+    let text;
+    try { text = await selected.text(); }
+    catch (_) { alert('백업을 복원하지 못했습니다. 올바른 StoryMemory 백업 파일인지 확인해 주세요.'); return; }
+    if (window.BookAITrash && typeof window.BookAITrash.openBackupRestore === 'function') {
+      window.BookAITrash.openBackupRestore(text);
+      return;
+    }
     if (!confirm('백업에 있는 항목으로 이 기기의 같은 항목을 덮어씁니다. 계속하시겠어요?')) return;
     try {
-      const text = await selected.text();
       window.StoryMemoryBackup.restore(BookAIStorage, text);
       await BookAILocalDB.flush();
       location.reload();
@@ -8813,6 +8822,7 @@ window.addEventListener('bookai-storage-remote',event=>{
 });
 </script>
 <script type="application/x-bookai" data-bookai-script src="./bookai-sync.js"></script>
+<script type="application/x-bookai" data-bookai-script src="./bookai-trash-30d.js"></script>
 <script src="./bookai-records.js"></script>
 <script src="./bookai-local-db.js"></script>
 <script src="./bookai-bootstrap.js"></script>

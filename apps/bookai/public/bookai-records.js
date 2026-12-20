@@ -47,31 +47,39 @@
         deleted: false};
     }));
   }
+  function isPurgedRecord(record) {
+    return !!(record && record.payload && record.payload.purged === true);
+  }
   function valid(record) {
     const p = record && record.payload, meta = p && p._bookai;
-    return !!(record && typeof record.record_id === 'string' && record.record_id &&
+    const base = !!(record && typeof record.record_id === 'string' && record.record_id &&
       typeof record.book_id === 'string' && record.book_id && typeof record.locator === 'string' && record.locator &&
       ['progress','note','highlight','ai_chat'].includes(record.kind) &&
       Number.isSafeInteger(record.updated_at) && record.updated_at >= 0 && typeof record.deleted === 'boolean' &&
-      meta && typeof meta.key === 'string' && shape(meta.key) && shape(meta.key) === meta.mode && typeof meta.slot === 'string' &&
-      p.value && typeof p.value === 'object' && !Array.isArray(p.value));
+      meta && typeof meta.key === 'string' && shape(meta.key) && shape(meta.key) === meta.mode && typeof meta.slot === 'string');
+    if (!base) return false;
+    if (isPurgedRecord(record)) return record.deleted === true;
+    return !!(p.value && typeof p.value === 'object' && !Array.isArray(p.value));
   }
   function apply(record, entries) {
     if (!valid(record)) throw new Error('invalid_bookai_record');
-    const {key, mode, slot} = record.payload._bookai, item = record.payload.value;
+    const {key, mode, slot} = record.payload._bookai;
+    const purged = isPurgedRecord(record);
+    const item = purged ? undefined : record.payload.value;
+    const remove = purged || record.deleted;
     const data = parse(entries.get(key), mode === 'array' ? [] : mode === 'items' ? {version:1,items:[]} : {version:1,works:{}});
     if (mode === 'value') {
-      if (record.deleted) entries.delete(key);
+      if (remove) entries.delete(key);
       else entries.set(key, JSON.stringify(item));
     } else if (mode === 'works') {
       if (!data.works || typeof data.works !== 'object') data.works = {};
-      if (record.deleted) delete data.works[slot]; else data.works[slot] = item;
+      if (remove) delete data.works[slot]; else data.works[slot] = item;
       entries.set(key, JSON.stringify(data));
     } else {
       const list = mode === 'array' ? data : data.items;
       if (!Array.isArray(list)) throw new Error('invalid_local_record_shape');
       const idx = list.findIndex((x, i) => x && identity(x, i) === slot);
-      if (record.deleted) { if (idx >= 0) list.splice(idx, 1); }
+      if (remove) { if (idx >= 0) list.splice(idx, 1); }
       else if (idx >= 0) list[idx] = item; else list.push(item);
       entries.set(key, JSON.stringify(data));
     }
@@ -85,7 +93,7 @@
         unified.progress = unified.progress || {};
         let context = key.slice('storymemory.readerProgress.'.length);
         try { context = decodeURIComponent(context); } catch (_) {}
-        if (record.deleted) delete unified.progress[context];
+        if (remove) delete unified.progress[context];
         else unified.progress[context] = item;
       }
       entries.set('storymemory.store.v1', JSON.stringify(unified));
@@ -114,5 +122,5 @@
       apply({record_id:'local',book_id:'local',locator:'local',kind:'note',updated_at:0,deleted:true,
         payload:{_bookai:{key,mode,slot},value}},entries);
   }
-  root.BookAIRecords = Object.freeze({records, apply, valid, shape, patch});
+  root.BookAIRecords = Object.freeze({records, apply, valid, shape, patch, recordId: id, isPurgedRecord});
 })(window);

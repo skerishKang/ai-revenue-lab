@@ -2,9 +2,11 @@
 
 The targets are only the rows whose whole meaning dies with their deadline:
 sign-in handoffs, reset tokens, pairing codes, approval handoffs, dispatch
-receipts, OAuth states. Attachment/bookAI records, PC work records, audit and
-consent ledgers keep their own retention — the owner has not decided those
-retention periods yet, so this module never touches them.
+receipts, OAuth states. Attachment and PC work records, audit and consent
+ledgers keep their own retention — the owner has not decided those retention
+periods yet, so this module never touches them. BookAI records have a decided
+30-day trash window and are shed by ``app.bookai_records`` inside this daily
+pass (the same way conversations have their own purge pass below).
 
 Conversations are a separate, decided retention (#7388): the owner deletes a
 conversation, the row is marked and disappears from every product surface, and
@@ -396,6 +398,21 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             batch_size=CONVERSATION_BATCH,
             dry_run=dry_run,
         )
+        # 북AI 30일 휴지통: deleted=1 이고 updated_at이 30일 지난 북AI 기록을
+        # 실제로 지운다. 실패해도 다른 정기 비우기 작업을 막지 않는다.
+        try:
+            from .bookai_records import purge_expired_bookai_records
+
+            bookai_trash_purged = await purge_expired_bookai_records(
+                binding,
+                retention_days=conversation_retention_days,
+                batch_size=CONVERSATION_BATCH,
+                dry_run=dry_run,
+            )
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="expired_purge", stage="purge_expired_bookai_records", exc=exc)
+            bookai_trash_purged = {"records": 0}
         # #9911: expired trashed calendar items go in the same pass.
         from .calendar_trash_purge import purge_expired_calendar_items
 
@@ -505,6 +522,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["failed_project_purge_keys"] = project_trash_purged.get("failed_keys", 0)
     counts["deleted_trashed_memories"] = memory_trash_purged["memories"]
     counts["failed_memory_purge_keys"] = memory_trash_purged.get("failed_keys", 0)
+    counts["deleted_bookai_records"] = bookai_trash_purged.get("records", 0)
     counts["deleted_trashed_calendar_items"] = calendar_trash_purged["calendar_items"]
     counts["failed_calendar_purge_keys"] = calendar_trash_purged.get("failed_keys", 0)
     counts["deleted_trashed_meetings"] = meeting_trash_purged["meetings"]
