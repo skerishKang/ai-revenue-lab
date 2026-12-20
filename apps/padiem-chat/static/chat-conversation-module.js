@@ -317,6 +317,13 @@
     const buttonOnly = !message && contentHasBodyText(content);
     const box = deps.buildRetryBox(message, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, undefined, clawFailure, buttonOnly);
     content.appendChild(box);
+    const saveNotice = retryContext && typeof retryContext.saveNotice === "string" ? retryContext.saveNotice : "";
+    if (retryContext && typeof retryContext === "object") delete retryContext.saveNotice;
+    if (saveNotice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: saveNotice });
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
     PadiemChatLifecycle.set(article, lifecycle);
     deps.revealErrorState(article);
   }

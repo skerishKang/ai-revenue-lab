@@ -203,7 +203,9 @@
             return { event: "delta", data: JSON.stringify({ delta: data.text }) };
           }
           if (data.type === "error") {
-            return { event: "error", data: JSON.stringify({ error: { code: data.code } }) };
+            const payload = { error: { code: data.code } };
+            if (typeof data.save_notice === "string" && data.save_notice) payload.save_notice = data.save_notice;
+            return { event: "error", data: JSON.stringify(payload) };
           }
           if (data.type === "event") {
             return { event: "orchestration_event", data: JSON.stringify(data.event || {}) };
@@ -419,7 +421,7 @@
     const { body, contentType } = attachmentRequestBody(wire);
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": contentType, "Accept": "application/json" },
+      headers: { "Content-Type": contentType, "Accept": "application/json", "Accept-Language": requestLanguage() },
       body,
       signal,
     });
@@ -666,7 +668,7 @@
   async function requestContinuation(payload, signal) {
     const response = await fetch("/api/chat/continue", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -698,7 +700,7 @@
 
     const response = await fetch("/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
       body: JSON.stringify(wire),
       signal,
     });

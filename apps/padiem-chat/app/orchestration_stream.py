@@ -297,14 +297,16 @@ async def ndjson_answer(
     parts: list[str] = []
     progress = ProgressFrameBuilder()
 
-    async def _incomplete(code: str, started: bool) -> None:
+    async def _incomplete(code: str, started: bool) -> dict[str, Any]:
         # #9673: 끝까지 못 받은 턴을 호출부가 저장한다(부분 답 또는 실패 턴).
+        # #10034: 그 저장까지 실패하면 안내 필드를 오류 프레임에 실어 돌려준다.
         if on_incomplete is None:
-            return
+            return {}
         try:
-            await on_incomplete("".join(parts), code, started)
+            extra = await on_incomplete("".join(parts), code, started)
         except Exception:
-            pass
+            return {}
+        return dict(extra) if isinstance(extra, dict) else {}
     try:
         yield line({"type": "meta", "stream": True})
         stream = bridge.start_stream(**stream_kwargs)
@@ -344,17 +346,17 @@ async def ndjson_answer(
                     result = record["result"]
                     break
         except asyncio.TimeoutError:
-            await _incomplete("upstream_timeout", text_seen)
-            yield line({"type": "error", "code": "upstream_timeout"})
+            extra = await _incomplete("upstream_timeout", text_seen)
+            yield line({"type": "error", "code": "upstream_timeout", **extra})
             return
         except B62OrchestrationError as exc:
             if exc.code in {"upstream_timeout", "timeout"}:
-                await _incomplete("upstream_timeout", text_seen)
-                yield line({"type": "error", "code": "upstream_timeout"})
+                extra = await _incomplete("upstream_timeout", text_seen)
+                yield line({"type": "error", "code": "upstream_timeout", **extra})
                 return
             if text_seen:
-                await _incomplete(exc.code, True)
-                yield line({"type": "error", "code": exc.code})
+                extra = await _incomplete(exc.code, True)
+                yield line({"type": "error", "code": exc.code, **extra})
                 return
             # A non-timeout Engine refusal before the first token keeps the
             # existing one-shot buffered fallback.
@@ -363,8 +365,8 @@ async def ndjson_answer(
             _LOG.info("orchestration_stream_fallback stage=start")
         except Exception:
             if text_seen:
-                await _incomplete("invalid_engine_stream", True)
-                yield line({"type": "error", "code": "invalid_engine_stream"})
+                extra = await _incomplete("invalid_engine_stream", True)
+                yield line({"type": "error", "code": "invalid_engine_stream", **extra})
                 return
             # 스트림을 못 받았다: 아래 완성 응답 경로로 대체한다.
             _LOG.info("orchestration_stream_fallback stage=start")
@@ -401,8 +403,8 @@ async def ndjson_answer(
             return
         answer = getattr(result, "answer", None)
         if not isinstance(answer, str) or not answer:
-            await _incomplete("engine_execution_failed", text_seen)
-            yield line({"type": "error", "code": "engine_execution_failed"})
+            extra = await _incomplete("engine_execution_failed", text_seen)
+            yield line({"type": "error", "code": "engine_execution_failed", **extra})
             return
         if not text_seen:
             if not first_byte_seen:
@@ -422,15 +424,15 @@ async def ndjson_answer(
         await _incomplete("cancelled", text_seen)
         raise
     except asyncio.TimeoutError:
-        await _incomplete("upstream_timeout", text_seen)
-        yield line({"type": "error", "code": "upstream_timeout"})
+        extra = await _incomplete("upstream_timeout", text_seen)
+        yield line({"type": "error", "code": "upstream_timeout", **extra})
     except B62OrchestrationError as exc:
-        await _incomplete(exc.code, text_seen)
-        yield line({"type": "error", "code": exc.code})
+        extra = await _incomplete(exc.code, text_seen)
+        yield line({"type": "error", "code": exc.code, **extra})
     except Exception:
         # 원인 문자열·본문은 내보내지 않는다. 코드만 닫힌 어휘로 보낸다.
-        await _incomplete("engine_execution_failed", text_seen)
-        yield line({"type": "error", "code": "engine_execution_failed"})
+        extra = await _incomplete("engine_execution_failed", text_seen)
+        yield line({"type": "error", "code": "engine_execution_failed", **extra})
     finally:
         timing.emit()
 
