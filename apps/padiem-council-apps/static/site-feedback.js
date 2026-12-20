@@ -86,7 +86,7 @@
   // #9554: the sent notice used to live only inside the panel that closes on
   // 201, so the confirmation and receipt vanished with it. Keep a dismissible
   // live-region toast on screen for a few seconds above the reopen button.
-  const TOAST_MS = 6000;
+  const TOAST_MS = 6000; // tier-limit-keep: 3 받는 쪽 한계 — 의견 보낸 뒤 확인 문구를 보여 주는 표시 시간
   const isEnglish = () => /^en\b/i.test((document.documentElement && document.documentElement.lang) || "");
   const localeText = (key, variables) => {
     try {
