@@ -562,7 +562,7 @@ class RunStore(StoreCore):
             artifact_media_type, artifact_media_type,
             run_id, user_id, status, status,
         )
-        return _changed_rows(result) > 0
+        return await self._settle_run_end_result(result, status, user_id, run_id)
 
     async def consume_pc_command_confirmation(
         self, user_id: str, run_id: str, action: str = "pc_command", *,

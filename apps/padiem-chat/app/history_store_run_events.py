@@ -197,6 +197,8 @@ class RunEventStore(StoreCore):
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
+        if status == "failed":
+            await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
         return _stored()
 
     async def seal_run_terminal(
@@ -294,6 +296,7 @@ class RunEventStore(StoreCore):
         # #9672: 메시지가 실제로 들어갔을 때만 출처를 따로 찍는다. 처음 종결이 이긴다.
         if message_id is not None and content is not None and _batch_returned_row(results, 1) is not None:
             await self._stamp_assistant_sources(sources, message_id, conversation_id)
+        await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
         return True
 
     async def seal_connector_run(
@@ -337,7 +340,10 @@ class RunEventStore(StoreCore):
                 "WHERE run_id=? AND user_id=? AND status IN ('pending', 'running')",
                 status, _now_iso(), run_id, user_id,
             )
-            return _changed_rows(written) > 0
+            changed = _changed_rows(written) > 0
+            if changed:
+                await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
+            return changed
         return await self.seal_run_terminal(
             user_id=user_id, run_id=run_id, summary=summary, status=status,
         )
@@ -485,6 +491,8 @@ class RunEventStore(StoreCore):
                         "assistant sources save skipped error_type=%s conversation=%s",
                         type(exc).__name__, conversation_log_ref(conversation_id),
                     )
+        if command_scope is None and status in ("completed", "failed"):
+            await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
         return _stored()
 
     async def append_step_result_message(

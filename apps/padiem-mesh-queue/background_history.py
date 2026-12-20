@@ -23,6 +23,7 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
+from run_end import RUN_NOT_ENDED_SQL, closed_dispatch_row, record_run_ended, run_has_ended, settle_ended_runs
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -199,10 +200,16 @@ class QueueHistoryStore(D1HistoryStore):
                 await self._discard_shell_input(row)
         return stopped
 
+    async def _settle_oracle_mesh_dispatches_for_ended_run(self, *, user_id, run_id):
+        return await record_run_ended(self, user_id=user_id, run_id=run_id)
+
+    async def settle_oracle_mesh_dispatches_for_ended_run(self, *, user_id, run_id):
+        return await record_run_ended(self, user_id=user_id, run_id=run_id)
+
     async def create_oracle_mesh_dispatch(self, *, background=False, job_operation=None,
-                                          turn_bound=False, **arguments):
-        if type(background) is not bool or type(turn_bound) is not bool:
-            raise HistoryError("background and turn_bound must be booleans")
+                                          turn_bound=False, run_must_be_open=False, **arguments):
+        if type(background) is not bool or type(turn_bound) is not bool or type(run_must_be_open) is not bool:
+            raise HistoryError("background, turn_bound and run_must_be_open must be booleans")
         if background and arguments.get("kind", "read") not in {"read", "command"}:
             raise HistoryError("background requires a read or command dispatch")
         operation_json = _operation_json(job_operation)
@@ -229,12 +236,21 @@ class QueueHistoryStore(D1HistoryStore):
         # its statements, and run ownership is checked before staging.
         connection.execute("SAVEPOINT queue_background_dispatch_create")
         try:
+            if run_must_be_open and await run_has_ended(
+                    self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+                connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
+                return closed_dispatch_row(arguments, background=background)
             existing = {
                 row["dispatch_id"] for row in await self.db.prepare(
                     "SELECT dispatch_id FROM oracle_mesh_dispatch WHERE user_id=? AND run_id=?"
                 ).bind(arguments.get("user_id"), arguments.get("run_id")).all()
             }
             row = await super().create_oracle_mesh_dispatch(**arguments)
+            if run_must_be_open and await run_has_ended(
+                    self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+                connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
+                connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
+                return closed_dispatch_row(arguments, background=background)
             metadata = await self.db.prepare(
                 "SELECT background, job_operation_json FROM queue_background_dispatch WHERE dispatch_id=?"
             ).bind(row["dispatch_id"]).first()
@@ -256,9 +272,11 @@ class QueueHistoryStore(D1HistoryStore):
                     raise HistoryError("oracle mesh dispatch operation changed")
             await self.db.prepare(
                 "INSERT OR IGNORE INTO queue_background_dispatch"
-                "(dispatch_id, background, job_operation_json, turn_ends_at) VALUES (?,?,?,?)"
+                "(dispatch_id, background, job_operation_json, turn_ends_at, conversation_run) "
+                "VALUES (?,?,?,?,?)"
             ).bind(row["dispatch_id"], int(background), operation_json,
-                   row.get("expires_at") if turn_bound else None).run()
+                   row.get("expires_at") if turn_bound else None,
+                   int(run_must_be_open)).run()
             if self.helper_commands is not None and row["dispatch_id"] not in existing:
                 # #9124 step six: in the same savepoint, so no poll claims it in between. A
                 # failure here leaves the command with the executor, never unstaged.
@@ -306,6 +324,7 @@ class QueueHistoryStore(D1HistoryStore):
         # the owner stopped, is settled rather than handed out again.
         settled = await self.settle_unredeliverable_oracle_mesh_claims()
         await settle_turn_ended(self)
+        await settle_ended_runs(self)
         await settle_expired_pages(self)
         if self.shell_inputs is not None:
             try:
@@ -338,6 +357,7 @@ class QueueHistoryStore(D1HistoryStore):
             "WHERE state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             "AND (?=0 OR COALESCE(candidate.read_only, CASE WHEN candidate.kind='read' THEN 1 ELSE 0 END)=1) "
             f"AND {TURN_NOT_ENDED_SQL} "
+            f"AND {RUN_NOT_ENDED_SQL} "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
             f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
@@ -370,6 +390,7 @@ class QueueHistoryStore(D1HistoryStore):
             raise HistoryError("dispatch_id is required")
         if not isinstance(nonce_sha256, str) or not nonce_sha256:
             raise HistoryError("nonce_sha256 is required")
+        await settle_ended_runs(self, dispatch_id=dispatch_id)
         await settle_expired_pages(self, dispatch_id=dispatch_id)
         moment = datetime.now(timezone.utc)
         now = _iso(moment)
@@ -384,6 +405,7 @@ class QueueHistoryStore(D1HistoryStore):
             "ELSE expires_at END "
             "WHERE dispatch_id=? AND state='pending' AND (nonce_sha256 IS NULL OR expires_at>?) "
             f"AND {TURN_NOT_ENDED_SQL} "
+            f"AND {RUN_NOT_ENDED_SQL} "
             f"AND {ORACLE_MESH_CLAIMABLE_SQL} "
             f"AND (SELECT COUNT(*) < ? AND {_COMMAND_SLOT_SQL} "
             "FROM oracle_mesh_dispatch AS active "
@@ -532,6 +554,7 @@ class QueueHistoryStore(D1HistoryStore):
 
     async def get_oracle_mesh_dispatch_for_owner(self, *, user_id, dispatch_id):
         await settle_turn_ended(self, dispatch_id=dispatch_id)
+        await settle_ended_runs(self, dispatch_id=dispatch_id)
         await settle_expired_pages(self, dispatch_id=dispatch_id)
         row = await self._background_projection(
             await super().get_oracle_mesh_dispatch_for_owner(

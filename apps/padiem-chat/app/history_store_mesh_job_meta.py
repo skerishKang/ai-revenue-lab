@@ -21,6 +21,9 @@ from typing import Any
 from .history_errors import HistoryError
 from .history_mesh_in_flight import owner_in_flight
 from .history_rows import _tagged
+from .pc_run_dispatch_guard import (
+    closed_dispatch_row, discard_closed_dispatch, run_ended,
+)
 
 
 #: The server-built job operations a dispatch may carry. Only a known shape is
@@ -59,11 +62,31 @@ class JobMetaStore:
         if type(background) is not bool:
             raise HistoryError("background must be a boolean")
         operation_json = _job_operation_json(job_operation)
+        guarded = getattr(self, "run_ownership", None) is None
+        if guarded and await self._run_is_ended(arguments.get("user_id"), arguments.get("run_id")):
+            return closed_dispatch_row(arguments, background=background)
         row = await super().create_oracle_mesh_dispatch(**arguments)
+        if guarded and await self._run_is_ended(arguments.get("user_id"), arguments.get("run_id")):
+            await discard_closed_dispatch(
+                self, row, user_id=arguments.get("user_id"), run_id=arguments.get("run_id"))
+            return closed_dispatch_row(
+                arguments, dispatch_id=row["dispatch_id"], background=background)
         await self._stage_job_meta(row["dispatch_id"], background, operation_json)
         if background:
             return {**row, "background": True}
         return row
+
+    async def _run_is_ended(self, user_id: Any, run_id: Any) -> bool:
+        if not isinstance(user_id, str) or not user_id or not isinstance(run_id, str) or not run_id:
+            return False
+        try:
+            row = await self._first(
+                "SELECT status FROM claw_run_history WHERE run_id=? AND user_id=?",
+                run_id, user_id,
+            )
+        except Exception:
+            return False
+        return run_ended(row)
 
     async def _stage_job_meta(
         self, dispatch_id: str, background: bool, operation_json: str | None

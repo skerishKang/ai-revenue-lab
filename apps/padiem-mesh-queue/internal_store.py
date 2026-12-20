@@ -57,6 +57,7 @@ DISPATCH_METHODS = frozenset({
     "supports_oracle_mesh_image_receipts",
     "consume_oracle_mesh_image_receipt",
     "create_oracle_mesh_dispatch",
+    "settle_oracle_mesh_dispatches_for_ended_run",
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",

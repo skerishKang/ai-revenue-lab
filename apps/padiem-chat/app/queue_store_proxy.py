@@ -34,6 +34,10 @@ from .journal_host import ensure_journal_visible
 from . import httpx_compat as httpx
 from .request_timing import timed_async
 from .pc_original_parts import iter_pc_original_parts
+from .pc_run_dispatch_guard import (
+    RUN_ENDED_STATUSES, closed_dispatch_row, notify_queue_run_ended,
+    run_ended_in, run_update_identity,
+)
 from .pc_correlation import RUN_HASH_HEADER, DISPATCH_ID_HEADER, run_hash, dispatch_id
 
 logger = logging.getLogger(__name__)
@@ -82,6 +86,7 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "supports_oracle_mesh_image_receipts",
     "consume_oracle_mesh_image_receipt",
     "create_oracle_mesh_dispatch",
+    "settle_oracle_mesh_dispatches_for_ended_run",
     "finish_oracle_mesh_dispatch",
     "fail_unconfirmed_pending_dispatch",
     "get_oracle_mesh_dispatch_for_owner",
@@ -762,6 +767,59 @@ class QueueForwardingHistoryStore:
 
     async def read_helper_shell_page(self, **arguments):
         return await self._client.call("read_helper_shell_page", **arguments)
+
+    async def create_oracle_mesh_dispatch(self, **arguments):
+        if await run_ended_in(
+                self._inner, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+            return closed_dispatch_row(
+                arguments, background=arguments.get("background") is True)
+        return await self._client.call(
+            "create_oracle_mesh_dispatch", **arguments, run_must_be_open=True)
+
+    async def settle_oracle_mesh_dispatches_for_ended_run(self, *, user_id, run_id):
+        inner_settle = getattr(self._inner, "_settle_oracle_mesh_dispatches_for_ended_run", None)
+        if callable(inner_settle):
+            await inner_settle(user_id=user_id, run_id=run_id)
+        return await self._client.call(
+            "settle_oracle_mesh_dispatches_for_ended_run",
+            user_id=user_id, run_id=run_id,
+        )
+
+    async def update_claw_run_status(self, *args, **kwargs):
+        result = await self._inner.update_claw_run_status(*args, **kwargs)
+        user_id, run_id, status = run_update_identity(args, kwargs)
+        if result and status in RUN_ENDED_STATUSES:
+            await notify_queue_run_ended(self._client, user_id=user_id, run_id=run_id)
+        return result
+
+    async def seal_run_terminal(self, **kwargs):
+        result = await self._inner.seal_run_terminal(**kwargs)
+        if result and kwargs.get("status") in ("completed", "failed"):
+            await notify_queue_run_ended(
+                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        return result
+
+    async def seal_connector_run(self, **kwargs):
+        result = await self._inner.seal_connector_run(**kwargs)
+        if result and kwargs.get("status") in ("completed", "failed", "cancelled"):
+            await notify_queue_run_ended(
+                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        return result
+
+    async def append_local_task_result(self, **kwargs):
+        result = await self._inner.append_local_task_result(**kwargs)
+        if (result and kwargs.get("command_scope") is None
+                and kwargs.get("status") in ("completed", "failed")):
+            await notify_queue_run_ended(
+                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        return result
+
+    async def append_command_result(self, **kwargs):
+        result = await self._inner.append_command_result(**kwargs)
+        if result and kwargs.get("status") == "failed":
+            await notify_queue_run_ended(
+                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        return result
 
     async def create_oracle_mesh_page_dispatch(self, **arguments):
         # #9124 item 11 part 2: one page request for a running detached job (queue decides).

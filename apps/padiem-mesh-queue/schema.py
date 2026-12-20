@@ -368,6 +368,25 @@ def _ensure_background_metadata(connection) -> None:
         # When a detached job handed the console on; the wait estimate counts the console time only.
         connection.execute("ALTER TABLE queue_background_dispatch ADD COLUMN console_released_at TEXT")
         _settle(connection)
+    if "conversation_run" not in columns:
+        # 1 for a Chat conversation run's own dispatch; 0 for server-created work with no run behind it.
+        connection.execute(
+            "ALTER TABLE queue_background_dispatch ADD COLUMN conversation_run "
+            "INTEGER NOT NULL DEFAULT 1 CHECK(conversation_run IN (0,1))"
+        )
+        _settle(connection)
+
+
+def _ensure_ended_runs(connection) -> None:
+    # Queue-only: the conversation runs whose PC work must never be sent now.
+    # Kept out of QUEUE_TABLES for the reason given for the background table.
+    if "queue_ended_runs" not in _table_names(connection):
+        connection.execute(
+            "CREATE TABLE queue_ended_runs ("
+            "user_id TEXT NOT NULL, run_id TEXT NOT NULL, ended_at TEXT NOT NULL, "
+            "PRIMARY KEY(user_id, run_id))"
+        )
+        _settle(connection)
 
 
 def _ensure_helper_report_inbox(connection) -> None:
@@ -576,6 +595,7 @@ def apply(connection, *, migrations: tuple[str, ...] = QUEUE_MIGRATIONS) -> None
     _ensure_helper_direct_tickets(connection)
     _ensure_helper_direct_handoffs(connection)
     _ensure_helper_jobs(connection)
+    _ensure_ended_runs(connection)
     _require_shape(connection)
     _ensure_command_admission_order(connection)
 

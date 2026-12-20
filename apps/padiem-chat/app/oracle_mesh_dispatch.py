@@ -22,6 +22,7 @@ from .control_plane_identity import IdentityBridgeError
 from .history import HistoryError, HistoryForbidden
 from .mcp_pc_session_receipt import SessionInputReceipt
 from .pc_dispatch_ttl import dispatch_ttl_seconds, turn_bound_argument
+from .pc_run_dispatch_guard import SKIPPED_TURN_ENDED, closed_expiry, run_ended
 from .pc_command_scope_recovery import (
     CommandScopeRecoveryError, command_owner_scope, final_link_denial,
     missing_target_denial, owner_scope_failure, recovery_error,
@@ -212,6 +213,8 @@ async def dispatch_oracle_mesh_read_intent(
     )
     if target is None:
         return _error(403, "oracle_mesh_ownership_unverified")
+    if run_ended(run_row):
+        return _closed_dispatch_response(wire, "read", device_id=wire["device_id"])
 
     # Correlation: bind the Broker-admitted one when it exists, otherwise mint
     # clearly server-owned refs. ``evidence_ref`` stays None when Broker has
@@ -288,6 +291,7 @@ async def dispatch_oracle_mesh_read_intent(
             "expires_at": dispatch["expires_at"],
             "execution": "server_owned",
             "broker_acknowledged": False,
+            **({"termination": dispatch["termination"]} if dispatch.get("termination") else {}),
         },
     })
 
@@ -485,6 +489,27 @@ async def _command_dispatch_correlation(
     return cmd_id, tool_request_ref, request_id, revision_ref, evidence_ref, request_fingerprint
 
 
+def _closed_dispatch_response(
+    wire: dict[str, Any], kind: str, *, device_id: str | None = None,
+    user_mode: bool | None = None,
+) -> JSONResponse:
+    dispatch = {
+        "dispatch_id": "dsp_" + uuid.uuid4().hex,
+        "run_id": wire["run_id"],
+        "state": "failed",
+        "termination": SKIPPED_TURN_ENDED,
+        "expires_at": closed_expiry(),
+        "kind": kind,
+        "execution": "server_owned",
+        "broker_acknowledged": False,
+    }
+    if device_id is not None:
+        dispatch["device_id"] = device_id
+    if user_mode is not None:
+        dispatch["user_mode"] = user_mode
+    return _response({"ok": True, "dispatch": dispatch})
+
+
 def _command_dispatch_response(
     dispatch: dict[str, Any], wire: dict[str, Any], target: dict[str, Any], user_mode: bool,
 ) -> JSONResponse:
@@ -502,6 +527,7 @@ def _command_dispatch_response(
             "execution": "server_owned",
             "broker_acknowledged": False,
             "user_mode": user_mode,
+            **({"termination": dispatch["termination"]} if dispatch.get("termination") else {}),
         },
     })
 
@@ -658,6 +684,10 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(*(await missing_target_denial(
             request, owner_id=uid, device_id=selected, recovered=recovered_path,
         )))
+    if run_ended(run_row):
+        return _closed_dispatch_response(
+            wire, "command", device_id=target.get("device_id") or target["node_ref"],
+            user_mode=user_mode)
 
     from .pc_helper_update_routes import command_update_denial
     fixed_install = False
@@ -786,6 +816,10 @@ async def dispatch_oracle_mesh_command_intent(
              "exception": type(exc).__name__},
             separators=(",", ":")))
         return _error(503, "oracle_mesh_dispatch_unavailable")
+    if dispatch.get("state") == "failed" and dispatch.get("termination") == SKIPPED_TURN_ENDED:
+        if staged_input is not None:
+            await discard_shell_input(request, staged_input)
+        return _command_dispatch_response(dispatch, wire, target, user_mode)
     if staged_input is not None and dispatch.get("command_text", command) != command:
         await discard_shell_input(request, staged_input)
     if retry_fingerprint is not None and not shell_retry_receipt_matches(
@@ -888,6 +922,8 @@ async def dispatch_oracle_mesh_file_read_intent(
     device_id = target.get("device_id") or node_ref
     if not isinstance(device_id, str) or not device_id:
         return _error(422, "oracle_mesh_file_call_invalid")
+    if run_ended(run_row):
+        return _closed_dispatch_response(wire, "read", device_id=device_id)
     # The target row supplies the approved root; the relative path is the
     # caller's already-validated file inside that root. The command lane uses
     # the same root + relative shape, so a read cannot target another folder.
@@ -973,6 +1009,7 @@ async def dispatch_oracle_mesh_file_read_intent(
             "device_id": device_id,
             "execution": "server_owned",
             "broker_acknowledged": False,
+            **({"termination": dispatch["termination"]} if dispatch.get("termination") else {}),
         },
     })
 
@@ -1058,6 +1095,8 @@ async def dispatch_oracle_mesh_desktop_intent(
     # dispatched for a run that was stopped, however late the request arrives.
     if run_row.get("status") == "cancelled":
         return _error(409, "oracle_mesh_run_stopped")
+    if run_ended(run_row):
+        return _closed_dispatch_response(wire, "desktop")
 
     target = await _owner_command_target(
         request, mesh_source, account_ref=account_ref,
@@ -1152,6 +1191,7 @@ async def dispatch_oracle_mesh_desktop_intent(
             "kind": "desktop",
             "execution": "server_owned",
             "broker_acknowledged": False,
+            **({"termination": dispatch["termination"]} if dispatch.get("termination") else {}),
         },
     })
 
