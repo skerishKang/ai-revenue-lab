@@ -1196,7 +1196,9 @@ async def convert_job_detail(request: Request):
     uid, ledger, _bucket, job, _error = resolved
     try:
         items = await ledger.list_items(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_detail", exc=exc)
         return _unavailable()
     return JSONResponse({"job": job.public_dict(), "items": [item.public_dict() for item in items]})
 
