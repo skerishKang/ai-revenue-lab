@@ -35,6 +35,7 @@
   let loadInFlight = false;
   let lastAuthenticated = false;
   let outputsGeneration = 0;
+  const MAX_OUTPUT_TITLE_CHARS = 100; // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
 
   function setStatus(text, state = "normal") {
     outputStatus.textContent = text || "";
@@ -42,8 +43,8 @@
   }
 
   function titleFromText(text) {
-    const firstLine = String(text || "").split(/\r?\n/, 1)[0].replace(/\s+/g, " ").trim();
-    return (firstLine || "저장한 답변").slice(0, 100); // tier-limit-keep: 2 저장한 답변 제목 DB CHECK 100자
+    const firstLine = String(humanizeA2uiText(text) || "").split(/\r?\n/, 1)[0].replace(/\s+/g, " ").trim();
+    return (firstLine || "저장한 답변").slice(0, MAX_OUTPUT_TITLE_CHARS);
   }
 
   function safeFilename(title) {
@@ -137,7 +138,7 @@
       button.className = "recent-item output-item";
       button.className += " library-item library-item-openable";
       button.dataset.outputId = item.id;
-      button.textContent = item.title;
+      button.textContent = displayedOutputTitle(item.title, "") || "저장한 답변";
       button.setAttribute("aria-current", activeOutput && activeOutput.id === item.id ? "true" : "false");
       button.addEventListener("click", () => openOutput(item.id));
       outputsList.appendChild(button);
@@ -220,6 +221,48 @@
     }
   }
 
+  function humanizeA2uiText(text) {
+    const raw = String(text == null ? "" : text);
+    if (!raw || raw.indexOf("```") === -1) return raw;
+    const lines = raw.split("\n");
+    const out = [];
+    let cursor = 0;
+    let changed = false;
+    while (cursor < lines.length) {
+      const open = lines[cursor].match(/^\s*```([A-Za-z0-9_+.#-]*)\s*$/);
+      if (!open || String(open[1]).toLowerCase() !== "a2ui") {
+        out.push(lines[cursor]);
+        cursor += 1;
+        continue;
+      }
+      const body = [];
+      let end = cursor + 1;
+      while (end < lines.length && !/^\s*```\s*$/.test(lines[end])) {
+        body.push(lines[end]);
+        end += 1;
+      }
+      if (end < lines.length) end += 1;
+      const api = typeof window !== "undefined" ? window.PadiemA2ui : null;
+      let plain = null;
+      if (api && typeof api.plainText === "function") {
+        try { plain = api.plainText(body.join("\n")); } catch (_) { plain = null; }
+      }
+      if (plain) {
+        out.push(plain);
+        changed = true;
+      } else {
+        for (let index = cursor; index < end; index += 1) out.push(lines[index]);
+      }
+      cursor = end;
+    }
+    return changed ? out.join("\n") : raw;
+  }
+
+  function displayedOutputTitle(title, content) {
+    const raw = typeof title === "string" ? title : "";
+    return /```a2ui/i.test(raw) ? titleFromText(content) : raw;
+  }
+
   function answerText(article) {
     const content = article.querySelector(".assistant-content");
     if (!content || content.querySelector(".typing") || content.querySelector(".error-box")) return "";
@@ -228,10 +271,10 @@
     // same text, so reading the DOM directly would duplicate it.
     const source = content.querySelector("template.rich-response-source");
     if (source && source.content && typeof source.content.textContent === "string" && source.content.textContent.trim()) {
-      return source.content.textContent.trim();
+      return humanizeA2uiText(source.content.textContent.trim());
     }
     const paragraph = Array.from(content.children).find((node) => node.tagName === "P");
-    return paragraph && typeof paragraph.textContent === "string" ? paragraph.textContent.trim() : "";
+    return paragraph && typeof paragraph.textContent === "string" ? humanizeA2uiText(paragraph.textContent.trim()) : "";
   }
 
   function localeText(key, fallback, variables = null) {
@@ -583,6 +626,8 @@
       if (generation !== outputsGeneration) return;
       if (!response.ok || !data || !data.output || typeof data.output.content !== "string") throw new Error("저장한 답변을 불러오지 못했습니다.");
       activeOutput = data.output;
+      if (typeof activeOutput.content === "string") activeOutput.content = humanizeA2uiText(activeOutput.content);
+      activeOutput.title = displayedOutputTitle(activeOutput.title, activeOutput.content);
       outputTitleInput.value = typeof activeOutput.title === "string" ? activeOutput.title : "저장한 답변";
       outputContent.textContent = activeOutput.content;
       outputDeleteButton.disabled = false;
@@ -610,7 +655,7 @@
     if (!activeOutput || !outputsReady) return;
     const generation = outputsGeneration;
     const title = outputTitleInput.value.replace(/\s+/g, " ").trim();
-    if (!title || title.length > 100) {
+    if (!title || title.length > MAX_OUTPUT_TITLE_CHARS) {
       setStatus("제목은 1자 이상 100자 이하로 입력해 주세요.", "error");
       return;
     }

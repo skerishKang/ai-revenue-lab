@@ -214,7 +214,11 @@
       const table = node.querySelector(".a2ui-table");
       return table ? shownText(table) : null;
     }
-    if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card")) return null;
+    if (node.classList.contains("a2ui-table-block")) {
+      const table = node.querySelector(".a2ui-table");
+      return table ? shownText(table) : null;
+    }
+    if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card") && !node.classList.contains("a2ui-surface")) return null;
     const parts = Array.from(node.children).map(shownText).filter((part) => part !== null);
     if (!parts.length) return null;
     const labelled = node.classList.contains("a2ui-row") && parts.length !== 1 && node.children[0].classList.contains("a2ui-text--caption");
@@ -230,8 +234,13 @@
     node.addEventListener("click", () => {
       const shown = ctx.drawn.get(target);
       const text = shown ? shownText(shown) : null;
-      Promise.resolve()
-        .then(() => (text ? ctx.options.copyText(text) : false))
+      let result;
+      try {
+        result = text ? ctx.options.copyText(text) : false;
+      } catch (_) {
+        result = false;
+      }
+      Promise.resolve(result)
         .then((copied) => copied === true, () => false)
         .then((copied) => {
           node.textContent = copied ? ctx.labels.copied : ctx.labels.copyFailed;
@@ -392,7 +401,26 @@
       table.appendChild(thead);
       table.appendChild(tbody);
       wrap.appendChild(table);
-      return wrap;
+
+      const block = element(ctx, "div", "a2ui-table-block");
+      const actions = element(ctx, "div", "rich-table-actions");
+      const label = element(ctx, "span", "a2ui-table-label");
+      label.textContent = "표";
+      const download = element(ctx, "button", "rich-table-download");
+      download.type = "button";
+      download.textContent = "CSV 다운로드";
+      const tableIndex = ctx.tableIndex;
+      ctx.tableIndex += 1;
+      const allRows = [headCells].concat(bodyRows);
+      if (typeof ctx.options.downloadCsv !== "function") download.disabled = true;
+      download.addEventListener("click", () => {
+        if (typeof ctx.options.downloadCsv === "function") {
+          ctx.options.downloadCsv(allRows.map((row) => row.slice()), tableIndex);
+        }
+      });
+      actions.append(label, download);
+      block.append(actions, wrap);
+      return block;
     },
     Text(def, ctx) {
       const text = resolve(def.text, ctx.surface, ctx.errors);
@@ -643,6 +671,7 @@
       inputFields: [],
       progressCards: [],
       buttons: [],
+      tableIndex: 0,
       draw: null,
     };
     const active = new Set();
@@ -721,6 +750,23 @@
     }
   }
 
+  // The readable text of a card block: table rows as table text, a card as
+  // the content it draws (never its buttons or the a2ui JSON source).
+  function plainText(input) {
+    const parsed = parse(input);
+    if (parsed.error) return null;
+    const doc = (typeof document !== "undefined" && document && typeof document.createElement === "function") ? document : null;
+    if (!doc) return null;
+    const holder = doc.createElement("div");
+    const result = render(holder, parsed.messages, { strict: true });
+    if (!result.ok || result.errors.length) return null;
+    const parts = Array.from(holder.children)
+      .map(shownText)
+      .filter((part) => typeof part === "string" && part.trim());
+    const text = parts.join("\n\n").trim();
+    return text || null;
+  }
+
   return Object.freeze({
     VERSION,
     PROTOCOL_VERSION,
@@ -728,5 +774,6 @@
     COMPONENTS: Object.freeze(Object.keys(BUILDERS)),
     parse,
     render,
+    plainText,
   });
 });
