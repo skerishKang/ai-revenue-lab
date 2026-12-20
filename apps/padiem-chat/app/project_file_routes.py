@@ -593,7 +593,9 @@ async def project_file_original(request: Request) -> Response:
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         })
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_original", exc=exc)
         return _unavailable()
 
 
@@ -706,7 +708,9 @@ async def project_file_permanent_delete(request: Request) -> Response:
         if not deleted:
             return _not_found()
         return Response(status_code=204)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_permanent_delete", exc=exc)
         return _unavailable()
 
 
@@ -725,7 +729,9 @@ async def project_file_detail(request: Request):
     if request.method == "GET":
         try:
             record = await store.get_file(uid, pid, fid)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_read", exc=exc)
             return _unavailable()
         if record is None:
             return _not_found()
@@ -773,7 +779,9 @@ async def project_file_detail(request: Request):
             )
         except ProjectFileLimitError as exc:
             return JSONResponse({"error": {"code": "project_file_limit", "message": str(exc)}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_update", exc=exc)
             return _unavailable()
         if replaced is None:
             return _not_found()
@@ -800,7 +808,9 @@ async def project_file_detail(request: Request):
                 if bucket is not None:
                     await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
             deleted = await store.delete_file(uid, pid, fid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_delete", exc=exc)
         return _unavailable()
     if not deleted:
         return _not_found()
