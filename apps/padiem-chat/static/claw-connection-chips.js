@@ -54,11 +54,18 @@ const pairingSnapshot=()=>{
   return snapshot;
  }catch(_error){return null;}
 };
+let pcUsagePaused=false;
 const failedCopy=()=>({ko:vocabStatus("failed","확인 실패 · 다시 시도"),en:vocabStatus("failed","Check failed · Try again")});
 const applyPcPairing=snapshot=>{
  if(!snapshot||!pcCard||!pcStatus)return false;
  const state=typeof snapshot.state==="string"?snapshot.state:"";
  if(snapshot.read==="ok"&&state==="connected"){
+  if(pcUsagePaused){
+   set("pc","off");
+   const chipPc=chip("pc");if(chipPc)chipPc.dataset.pcPaused="true";
+   pcTruth("paused",vocabStatus("paused","일시 중지"),"Paused");
+   return true;
+  }
   set("pc","on");
   pcTruth("online",vocabStatus("connected","● 연결됨"),vocabStatus("connected","● Connected"));
   return true;
@@ -110,7 +117,7 @@ function set(id,value){
  element.setAttribute("aria-label",(id==="pc"?message("컴퓨터","Computer"):id==="drive"?"Google Drive":"GitHub")+" "+display);
  cardTruth(id,value);
 }
-const reset=()=>{ids.forEach(id=>set(id,"unknown"));pcTruth("unknown",vocabStatus("checking","\uC5F0\uACB0 \uD655\uC778 \uD544\uC694"),"Connection needs checking");const gh=chip("github");if(gh)delete gh.dataset.connectionLinked;};
+const reset=()=>{pcUsagePaused=false;ids.forEach(id=>set(id,"unknown"));pcTruth("unknown",vocabStatus("checking","\uC5F0\uACB0 \uD655\uC778 \uD544\uC694"),"Connection needs checking");const gh=chip("github");if(gh)delete gh.dataset.connectionLinked;};
 const guestHint=()=>{
  if(!home()||signedIn())return;
  pcTruth("login_required","\uB85C\uADF8\uC778\uD558\uC138\uC694","Sign in first");
@@ -150,6 +157,10 @@ async function refresh({force=false}={}){
  result[index]={status:"fulfilled",value};
  if(result[0].status==="fulfilled"){
   if(pairingPresent()){
+   const d=result[0].value;
+   const usable=d?.ok===true&&d.available===true&&d.ownerScoped===true&&Array.isArray(d.devices)&&d.devices.length<=25;
+   if(usable&&d.devices.length)pcUsagePaused=d.usagePaused===true;
+   else if(usable&&!d.devices.length)pcUsagePaused=false;
    const pairing=pairingSnapshot();
    if(pairing)applyPcPairing(pairing);
    return;

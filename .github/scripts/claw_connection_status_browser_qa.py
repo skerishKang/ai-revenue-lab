@@ -4,9 +4,29 @@ import os
 URL=os.environ.get("B62_QA_BASE_URL","http://127.0.0.1:8765").rstrip("/")+"/?qa=claw-connection-chips"
 def rows(state):
  return {"workspace_state_authority":True,"connectors":[{"connector_id":"connector:google:drive@1","workspace_state":state}]}
-def setup(context,dr,pc):
+def setup(context,dr,pc,pairing_mode=None):
  writes=[]
  state={"drive":dr,"pc_paused":False}
+ if pairing_mode is None:
+  pairing_mode="connected" if pc.get("devices") else "empty"
+ state["pairing_mode"]=pairing_mode
+ def auth(route):
+  route.fulfill(status=200,content_type="application/json",body=json.dumps({
+   "ok":True,"ready":True,"authenticated":True,"session_state":"signed_in",
+   "history_ready":True,"user":{"id":"usr_"+"a"*32,"name":"QA"}}))
+ def pairings(route):
+  # The Claw PC card's one status source is the pairing list. Keep the mock
+  # answer aligned with each directory fixture instead of the old second read.
+  if state["pairing_mode"]=="failed":
+   route.fulfill(status=503,content_type="application/json",
+    body=json.dumps({"ok":False,"error":{"code":"pc_pairing_unavailable"}}))
+   return
+  links=[]
+  if state["pairing_mode"]=="connected":
+   links=[{"link_id":"link."+"a"*32,"state":"active","online":True,
+    "label":"QA PC","mesh_node_id":"node//qa","device_kind":"desktop"}]
+  route.fulfill(status=200,content_type="application/json",
+   body=json.dumps({"ok":True,"links":links,"codes":[]}))
  def status(route):
   route.fulfill(status=200,content_type="application/json",body=json.dumps(rows(state["drive"])))
  def devices(route):
@@ -27,6 +47,8 @@ def setup(context,dr,pc):
  # A public CDN must not decide when this QA's owner gesture becomes clickable.
  for third_party in ("https://fonts.googleapis.com/**","https://fonts.gstatic.com/**","https://cdn.jsdelivr.net/**"):
   context.route(third_party,lambda r:r.abort())
+ context.route("**/api/auth/status",auth)
+ context.route("**/api/pc/pairings",pairings)
  context.route("**/api/connectors/status",status)
  context.route("**/api/connectors/google/drive/disconnect",disconnect)
  context.route("**/api/claw/local-access/devices",devices)
@@ -118,6 +140,9 @@ with sync_playwright() as p:
  assert not any("/api/connectors/google/drive/disconnect" in req for req in writes),writes
  page.close();ctx.close()
  ctx=b.new_context()
+ writes=setup(ctx,"connected",
+  {"ok":True,"available":True,"ownerScoped":True,"devices":[{"state":"CONNECTED","usable":True,"expired":False,"revoked":False}]},
+  pairing_mode="failed")
  ctx.route("**/api/connectors/status",lambda r:r.fulfill(status=503,content_type="application/json",body='{"error":"offline"}'))
  ctx.route("**/api/claw/local-access/devices",lambda r:r.fulfill(status=401,content_type="application/json",body='{"error":"login"}'))
  page=ctx.new_page(); d=check(page,{"pc":"unknown","drive":"unknown","github":"unknown"})
