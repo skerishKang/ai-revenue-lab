@@ -170,12 +170,9 @@ class BookAIRecordsStore:
 
 
 async def _bookai_records_table_exists(binding: Any) -> bool:
-    try:
-        row = await binding.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookai_records'"
-        ).first()
-    except Exception:
-        return False
+    row = await binding.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookai_records'"
+    ).first()
     return row is not None
 
 
