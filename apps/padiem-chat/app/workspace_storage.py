@@ -915,8 +915,17 @@ class WorkspaceDocumentStore:
                 removed = self.r2_bucket.delete(key)
                 if inspect.isawaitable(removed):
                     await removed
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                log_swallowed_failure(
+                    _LOG, event="workspace_storage",
+                    stage="web_quote_revision_cleanup", exc=cleanup_exc)
+                from .account_object_cleanup import queue_failed_object_keys
+
+                await queue_failed_object_keys(
+                    getattr(self.metadata_store, "db", None), [key],
+                    logger=_LOG, event="workspace_storage",
+                    stage="queue_failed_object_keys",
+                )
             raise WorkspaceStorageError("XLSX revision storage unavailable") from exc
         return {
             "source_document_id": source_id,
