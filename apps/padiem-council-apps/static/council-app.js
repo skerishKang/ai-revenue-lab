@@ -754,8 +754,24 @@
       .replace(/[\\/:*?"<>|]/g, "")
       .trim();
   }
+  // #10201 3: a long generated first line is trimmed to a short title:
+  // drop sentence-like boilerplate tails, stop at sentence punctuation, then
+  // cap at 30 characters on a word boundary.
+  function bookShortTitle(text) {
+    let title = fileNamePart(bookTitleFromDraft(text)).replace(/\.*$/, "").trim();
+    title = title.replace(/\s*(?:을|를)\s*바탕으로.*$/, "").trim();
+    title = title.replace(/\s*에\s*(?:대한|관한).*$/, "").trim();
+    title = title.replace(/\s*(?:내용|기록|활동집)?\s*(?:입니다|이다)\.?$/, "").trim();
+    title = title.replace(/[.!?。？！].*$/, "").trim();
+    if (title.length > 30) {
+      title = title.slice(0, 30).trim();
+      const cut = title.lastIndexOf(" ");
+      if (cut >= 2) title = title.slice(0, cut).trim();
+    }
+    return title;
+  }
   function bookBaseName(text) {
-    const safe = fileNamePart(bookTitleFromDraft(text)).replace(/\.*$/, "").slice(0, 40).trim();
+    const safe = bookShortTitle(text).slice(0, 30).trim();
     if (safe.length < 2) {
       const from = document.getElementById("councilBookStart")?.value || "";
       const to = document.getElementById("councilBookEnd")?.value || "";
@@ -991,6 +1007,11 @@
   // ── 파일 이름과 사진 줄이기 ─────────────────────────────────────────────
   function fileNamePart(value) {
     return String(value || "").replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim();
+  }
+  // #10201 3: a reopened manuscript keeps its stored file name for downloads
+  // with only the extension swapped.
+  function stripFileExtension(name) {
+    return String(name || "").replace(/\.[^./\\]+$/, "");
   }
   function todayStamp() {
     const now = new Date();
@@ -1907,14 +1928,17 @@
         e.preventDefault();
         void runGeneration();
       });
+      function speechDownloadBase() {
+        return reopenedName ? stripFileExtension(reopenedName) : speechBaseName(form);
+      }
       wireCopy(copyBtn, output);
       dlBtn.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        if (text) downloadText(text, speechFileName(form));
+        if (text) downloadText(text, speechDownloadBase() + ".txt");
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxBtn, docxBtn: dlDocxBtn, kind: "speech",
-        baseName: () => speechBaseName(form),
+        baseName: () => speechDownloadBase(),
         title: () => {
           const event = form.querySelector("[name=event]");
           return fileNamePart(event ? event.value : "") || "행사";
@@ -1981,6 +2005,16 @@
   // draft/platform, and re-entry restores the composition ONCE at build
   // time. No LOCAL 1 code is copied — the storage contract is the shipped
   // PADIEM one, re-stated against this app's own DOM.
+
+  // #10201 2: SNS saved names carry the platform ("SNS_인스타그램_…").
+  // Reopening a stored draft restores that tab from the file name.
+  function snsPlatformFromSavedName(name) {
+    const match = /^SNS_(인스타그램|블로그|페이스북)_/.exec(String(name || ""));
+    if (!match) return "";
+    if (match[1] === "인스타그램") return "instagram";
+    if (match[1] === "페이스북") return "facebook";
+    return "blog";
+  }
 
   function buildSnsPrompt(form, platform, photos, references) {
     const d = new FormData(form);
@@ -2568,10 +2602,22 @@
               setNotice(notice, "저장된 SNS 글의 본문을 읽을 수 없습니다.", "error");
               return;
             }
-            reopenedName = storedName(f) || f.name || null;
+            const savedName = storedName(f) || f.name || "";
+            reopenedName = savedName || null;
             setResultValue(output, content);
             result.hidden = false;
             failed = false;
+            const savedPlatform = snsPlatformFromSavedName(savedName);
+            if (savedPlatform) {
+              const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab"))
+                .find((t) => t.dataset.platform === savedPlatform);
+              if (targetTab) targetTab.click();
+              else {
+                platform = savedPlatform;
+                title.textContent = ({ blog: "블로그", facebook: "페이스북", instagram: "인스타그램" })[savedPlatform] + " 게시글";
+              }
+              showSnsView(false);
+            }
             refreshSave();
             setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
           });
@@ -2703,18 +2749,25 @@
         void runGeneration();
       });
       wireCopy(copyB, output);
-      /** SNS_행사명_날짜 (행사명이 비면 플랫폼 게시글 이름) — 저장·내려받기·PC 저장이 같은 줄기를 쓴다. */
+      /** SNS_행사명_날짜 (행사명이 비면 '게시글') — 저장·내려받기 이름이 같은 줄기를 쓴다. */
       function snsStoredName() {
         const event = form.querySelector("[name=event]");
-        return "SNS_" + tabNames[platform] + "_" + (fileNamePart(event ? event.value : "") || title.textContent || "게시글") + "_" + todayStamp();
+        const eventPart = fileNamePart(event ? event.value : "") || "게시글";
+        return "SNS_" + tabNames[platform] + "_" + eventPart + "_" + todayStamp();
+      }
+      function snsSaveName() {
+        return reopenedName || (snsStoredName() + ".txt");
+      }
+      function snsDownloadBase() {
+        return stripFileExtension(snsSaveName());
       }
       dlB.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        if (text) downloadText(text, snsStoredName() + ".txt");
+        if (text) downloadText(text, snsSaveName());
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "sns",
-        baseName: () => "SNS_" + tabNames[platform] + "_" + (title.textContent || "게시글") + "_" + todayStamp(),
+        baseName: () => snsDownloadBase(),
         title: () => title.textContent || "게시글",
         text: () => String(output.value || "").trim(),
       });
@@ -2745,7 +2798,7 @@
         // 새 이름/덮어쓰기. The platform name stays the fallback when no event
         // was typed. Stored drafts are listed by their doc_kind, not by name.
         const outcome = await saveCouncilText({
-          pid, name: reopenedName || (snsStoredName() + ".txt"), text, kind: "sns", anchor: saveBtn,
+          pid, name: snsSaveName(), text, kind: "sns", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -2939,18 +2992,18 @@
         e.preventDefault();
         void runGeneration();
       });
+      function meetingDownloadBase() {
+        const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
+        return titlePart;
+      }
       wireCopy(copyB, output);
       dlB.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
-        if (text) downloadText(text, "회의_" + titlePart + "_" + todayStamp() + ".txt");
+        if (text) downloadText(text, meetingDownloadBase() + ".txt");
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting",
-        baseName: () => {
-          const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
-          return "회의_" + titlePart + "_" + todayStamp();
-        },
+        baseName: () => meetingDownloadBase(),
         title: () => fileNamePart(form.querySelector("[name=title]")?.value) || "회의",
         text: () => String(output.value || "").trim(),
       });
@@ -3387,6 +3440,9 @@
           if (current && currentResult) {
             current.value = text;
             currentResult.hidden = false;
+            // #10201 1: the rebuilt editor starts with an empty draft, so its
+            // save button is disabled until the restored text is accounted for.
+            if (currentSave) currentSave.disabled = !String(current.value || "").trim();
           }
           currentSave.textContent = "저장됨";
           setTimeout(() => { currentSave.textContent = "활동집 저장"; }, 1500);

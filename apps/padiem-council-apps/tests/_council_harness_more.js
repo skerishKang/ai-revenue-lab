@@ -692,4 +692,205 @@ Object.assign(SCENARIOS, {
     const bookPrompt = api.meeting.buildBookPrompt(["[기록: 기록.txt]" + NL + "원문 내용"]);
     return { success, failure, bookPrompt, alerts, pageErrors };
   },
+  async firstuse_book_sns_1221() {
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    chatPayloads.length = 0;
+    alerts.length = 0;
+    pageErrors.length = 0;
+    downloads.length = 0;
+    downloadDetails.length = 0;
+    saveBodies.length = 0;
+    const NL = String.fromCharCode(10);
+    stored("회의.txt", "회의 일시: 2026-12-20T10:00" + NL + NL + "원문", "text/plain", null, null, "meeting");
+    stored("SNS_인스타그램_원래행사_2026-12-21.txt", "인스타 저장 본문", "text/plain", null, null, "sns");
+    stored("SNS_페이스북_기존행사_2026-12-21.txt", "페이스북 저장 본문", "text/plain", null, null, "sns");
+    stored("옛날 글.txt", "옛날 SNS 본문", "text/plain", null, null, "sns");
+    const s = spawnSession();
+    const api = s.ctx.window.PadiemCouncilApps;
+    await api.init();
+    await sleep(60);
+    const meetingBtn = s.root.querySelectorAll(".council-card-select")
+      .find((b) => b.dataset.tool === "meeting");
+    if (meetingBtn) await meetingBtn.dispatch("click");
+    await sleep(80);
+    const cb = find(s, "councilMeetingArchive").querySelector(".council-book-check");
+    cb.checked = true;
+    const draft = "청년 창업 간담회 활동 기록을 바탕으로 구성한 책 및 활동집 내용입니다." + NL + NL + "본문 첫 줄";
+    const checked = draft + NL + NL + "고친 곳: 1";
+    chatResponseOverride = [sseResponse([draft]), sseResponse([checked])];
+    await find(s, "councilBookGenerate").dispatch("click");
+    await sleep(80);
+    find(s, "councilBookOutput").value = draft;
+    const postCount = () => requests.filter((r) => r.method === "POST" && /\/api\/projects\/p1\/files$/.test(r.url)).length;
+    const postsBefore = postCount();
+    await find(s, "councilBookSave").dispatch("click");
+    await sleep(120);
+    const bookAfter = {
+      output: find(s, "councilBookOutput").value,
+      resultHidden: find(s, "councilBookResult").hidden,
+      saveDisabled: find(s, "councilBookSave").disabled,
+      saveLabel: text(find(s, "councilBookSave")),
+      storedNames: storedFiles.filter((f) => f.doc_kind === "book").map((f) => f.name),
+      posts: postCount() - postsBefore,
+    };
+    void find(s, "councilBookSave").dispatch("click");
+    await sleep(80);
+    const choiceBox = s.root.querySelectorAll(".council-save-choice")[0];
+    const bookSecond = {
+      choiceShown: Boolean(choiceBox),
+      choiceText: choiceBox ? deepText(choiceBox) : "",
+    };
+    const cancelBook = s.root.querySelectorAll(".council-save-cancel")[0];
+    if (cancelBook) await cancelBook.dispatch("click");
+    await sleep(30);
+    bookSecond.choiceGone = s.root.querySelectorAll(".council-save-choice").length === 0;
+    bookSecond.posts = postCount() - postsBefore;
+    bookSecond.storedBookCount = storedFiles.filter((f) => f.doc_kind === "book").length;
+
+    await api.select("sns", false);
+    await sleep(80);
+    const snsList = find(s, "councilSnsSaved");
+    const rowTitle = (b) => b.title || b.getAttribute("title") || "";
+    const rowByTitle = (name) => snsList.querySelectorAll(".council-saved-open")
+      .find((b) => rowTitle(b) === name);
+    const activePlatform = () => {
+      const tab = Array.from(s.ctx.document.querySelectorAll(".council-sns-tab"))
+        .find((t) => t.getAttribute("aria-pressed") === "true");
+      return tab ? tab.dataset.platform : "";
+    };
+    const snap = () => ({
+      title: text(find(s, "councilSnsTitle")),
+      platform: activePlatform(),
+      previewHidden: find(s, "councilSnsPreview").hidden,
+      outputHidden: find(s, "councilSnsOutput").hidden,
+      output: find(s, "councilSnsOutput").value,
+      notice: text(find(s, "councilSnsNotice")),
+    });
+    await rowByTitle("SNS_인스타그램_원래행사_2026-12-21.txt").dispatch("click");
+    await sleep(60);
+    const instagram = snap();
+    // reopenedName remains the saved file name when saving again.
+    void find(s, "councilSnsSave").dispatch("click");
+    await sleep(80);
+    const snsChoice = s.root.querySelectorAll(".council-save-choice")[0];
+    const instagramSave = {
+      choiceShown: Boolean(snsChoice),
+      choiceText: snsChoice ? deepText(snsChoice) : "",
+    };
+    const cancelSns = s.root.querySelectorAll(".council-save-cancel")[0];
+    if (cancelSns) await cancelSns.dispatch("click");
+    await sleep(30);
+    await rowByTitle("SNS_페이스북_기존행사_2026-12-21.txt").dispatch("click");
+    await sleep(60);
+    const facebook = snap();
+    await rowByTitle("옛날 글.txt").dispatch("click");
+    await sleep(60);
+    const legacy = snap();
+    chatResponseOverride = null;
+    return { bookAfter, bookSecond, instagram, instagramSave, facebook, legacy, alerts, pageErrors };
+  },
+  async firstuse_downloads_1221() {
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    alerts.length = 0;
+    pageErrors.length = 0;
+    downloads.length = 0;
+    downloadDetails.length = 0;
+    const NL = String.fromCharCode(10);
+    stored("축사_원래행사_2026-12-01.txt", "원래 축사 본문", "text/plain", null, null, "speech");
+    stored("SNS_인스타그램_원래행사_2026-12-21.txt", "인스타 저장 본문", "text/plain", null, null, "sns");
+    stored("원래 회의.txt", "회의 일시: 2026-12-01T10:00" + NL + NL + "원래 회의 본문",
+           "text/plain", null, null, "meeting");
+    const s = spawnSession();
+    const api = s.ctx.window.PadiemCouncilApps;
+    await api.init();
+    await sleep(60);
+    const grab = async (ids) => {
+      const out = {};
+      for (const id of ids) {
+        downloads.length = 0;
+        downloadDetails.length = 0;
+        await find(s, id).dispatch("click");
+        await sleep(30);
+        out[id] = {
+          downloads: downloads.slice(),
+          detailNames: downloadDetails.map((d) => d.download),
+          detailBytes: downloadDetails.map((d) => d.bytes ? d.bytes.length : 0),
+        };
+      }
+      return out;
+    };
+    const speechIds = ["councilSpeechDownloadHwpx", "councilSpeechDownloadDocx", "councilSpeechDownload"];
+    const snsIds = ["councilSnsDownloadHwpx", "councilSnsDownloadDocx", "councilSnsDownload"];
+    const meetingIds = ["councilMeetingDownloadHwpx", "councilMeetingDownloadDocx", "councilMeetingDownload"];
+    const bookIds = ["councilBookDownloadHwpx", "councilBookDownloadDocx", "councilBookDownload"];
+    const out = {};
+
+    // speech new draft
+    await api.select("speech", false);
+    await sleep(50);
+    const sf = find(s, "councilSpeechForm");
+    sf.querySelector("[name=event]").value = "주민 감사의 밤";
+    sf.querySelector("[name=date]").value = "2026-11-01";
+    find(s, "councilSpeechOutput").value = "축사 본문입니다.";
+    out.speechNew = await grab(speechIds);
+    // speech reopened
+    const rowTitle = (b) => b.title || b.getAttribute("title") || "";
+    const speechRow = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open")
+      .find((b) => rowTitle(b) === "축사_원래행사_2026-12-01.txt");
+    await speechRow.dispatch("click");
+    await sleep(40);
+    out.speechReopened = await grab(speechIds);
+
+    // sns new draft
+    await api.select("sns", false);
+    await sleep(50);
+    const snsForm = find(s, "councilSnsForm");
+    snsForm.querySelector("[name=event]").value = "청년 창업 간담회";
+    const instaTab = Array.from(s.ctx.document.querySelectorAll(".council-sns-tab"))
+      .find((t) => t.dataset.platform === "instagram");
+    await instaTab.dispatch("click");
+    await sleep(30);
+    find(s, "councilSnsOutput").value = "인스타 본문입니다.";
+    out.snsNew = await grab(snsIds);
+    // sns new draft without event name (platform must not appear twice)
+    snsForm.querySelector("[name=event]").value = "";
+    const blogTab = Array.from(s.ctx.document.querySelectorAll(".council-sns-tab"))
+      .find((t) => t.dataset.platform === "blog");
+    await blogTab.dispatch("click");
+    await sleep(30);
+    out.snsNoEvent = await grab(snsIds);
+    // sns reopened saved instagram file
+    const snsRow = find(s, "councilSnsSaved").querySelectorAll(".council-saved-open")
+      .find((b) => rowTitle(b) === "SNS_인스타그램_원래행사_2026-12-21.txt");
+    await snsRow.dispatch("click");
+    await sleep(50);
+    out.snsReopened = await grab(snsIds);
+
+    // meeting new live result
+    await api.select("meeting", false);
+    await sleep(50);
+    const mf = find(s, "councilMeetingForm");
+    mf.querySelector("[name=title]").value = "청년 창업 간담회 준비 회의";
+    find(s, "councilMeetingOutput").value = "회의 요약 본문입니다.";
+    out.meetingNew = await grab(meetingIds);
+    // meeting reopened
+    const mRow = find(s, "councilMeetingArchive").querySelectorAll(".council-archive-item button")
+      .find((b) => deepText(b).indexOf("원래 회의") >= 0);
+    await mRow.dispatch("click");
+    await sleep(50);
+    out.meetingReopened = await grab(meetingIds);
+
+    // book long first line
+    find(s, "councilBookOutput").value =
+      "청년 창업 간담회 활동 기록을 바탕으로 구성한 책 및 활동집 내용입니다." + NL + NL + "책 본문입니다.";
+    out.bookLong = await grab(bookIds);
+    // book short title regression
+    find(s, "councilBookOutput").value = "1. 10월 활동집" + NL + NL + "책 본문입니다.";
+    out.bookShort = await grab(bookIds);
+    return { ...out, alerts, pageErrors };
+  },
 });
