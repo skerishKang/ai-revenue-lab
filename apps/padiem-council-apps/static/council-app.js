@@ -91,6 +91,8 @@
   const GEN_OFFLINE_COPY = "인터넷 연결을 확인해 주세요.";
   // 임시 완화(2026-11-02 한도 감사): 120초는 긴 생성을 시간으로 죽인다. 근본 해결은 진행 표시 전환.
   const GEN_TIMEOUT_MS = 300000;
+  // 261220 B: 축사·SNS·회의 요청 글은 본문만 받는다. 활동집 사실 확인 규칙은 그대로 둔다.
+  const DRAFT_ONLY_INSTRUCTION = "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -459,10 +461,23 @@
 
   // #8778 A / E: keep the original filename in title/identity while showing
   // a readable manuscript name, update date, and only a genuinely known count.
+  // 261220 D: the list date is the browser's local date, not a UTC string cut.
+  function localDateStamp(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) {
+      return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+    }
+    const pad = (n) => (n < 10 ? "0" + n : String(n));
+    return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate());
+  }
+
   function savedFileCaption(file) {
     const name = storedName(file);
     let title = name.replace(/\.txt$/i, "");
-    const stamp = String(file.updated_at || file.created_at || "").slice(0, 10)
+    const stamp = localDateStamp(file.updated_at || file.created_at)
       || ((name.match(/\d{4}-\d{2}-\d{2}/) || [])[0]);
     // #8778 #8788: the date is already displayed separately; do not repeat
     // a matching _YYYY-MM-DD suffix in the visible title. The file name used
@@ -828,6 +843,57 @@
     button.disabled = false;
     button.setAttribute("aria-busy", "false");
     button.classList.remove("council-generating");
+  }
+  // 261220 B: keep the draft body intact; strip only paired ** markers and a
+  // trailing 작성 결과/남은 일 explanation paragraph (never middle body text).
+  function cleanCouncilDraft(text) {
+    let value = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+    value = value.replace(/\*\*([\s\S]*?)\*\*/g, "$1");
+    let end = value.replace(/\s+$/, "");
+    let removedRemaining = false;
+    for (;;) {
+      const separator = /\n[ \t]*\n/g;
+      let match = null;
+      let last = null;
+      while ((match = separator.exec(end))) last = match;
+      if (!last) break;
+      const paragraph = end.slice(last.index + last[0].length).replace(/^\s+/, "");
+      const startsResult = paragraph.startsWith("작성 결과");
+      const startsRemaining = paragraph.startsWith("남은 일");
+      if (!startsResult && !startsRemaining) break;
+      if (startsRemaining && removedRemaining) break;
+      const head = end.slice(0, last.index).replace(/\s+$/, "");
+      if (!head.trim()) break;
+      end = head;
+      if (startsResult) break;
+      removedRemaining = true;
+    }
+    return end;
+  }
+  // 261220 C: the submit button and notice line tick together every second as
+  // '생성 중… N초' and stop as soon as generation ends.
+  function setGeneratingLabel(button, label) {
+    const spin = button.querySelector ? button.querySelector(".council-loading-spinner") : null;
+    button.textContent = label;
+    if (spin && spin.parentNode !== button) button.appendChild(spin);
+  }
+  function startGenerationClock(button, line) {
+    const startedAt = Date.now();
+    let stopped = false;
+    const tick = () => {
+      if (stopped) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      const label = "생성 중… " + seconds + "초";
+      setGeneratingLabel(button, label);
+      setNotice(line, label, "busy");
+    };
+    tick();
+    const id = typeof setInterval === "function" ? setInterval(tick, 1000) : null;
+    return function stopGenerationClock() {
+      if (stopped) return;
+      stopped = true;
+      if (id !== null && typeof clearInterval === "function") clearInterval(id);
+    };
   }
   // 복사(주 버튼)·저장·다운로드는 모두 결과 본문 바로 아래 한 줄이다.
   function resultPanel(options) {
@@ -1544,6 +1610,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.";
+    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
 
@@ -1680,6 +1747,9 @@
 
       let busy = false;
       let failed = false;
+      // 261220 E: a manuscript reopened from the list keeps its own stored
+      // file name as the save default until a new draft is generated.
+      let reopenedName = null;
       function refreshSave() {
         saveBtn.disabled = busy || failed || !String(output.value || "").trim();
       }
@@ -1709,6 +1779,7 @@
           btn.addEventListener("click", async () => {
             const content = await fetchProjectFile(pid, f.id);
             if (typeof content === "string") {
+              reopenedName = storedName(f) || f.name || null;
               setResultValue(output, content);
               result.hidden = false;
               failed = false;
@@ -1752,19 +1823,20 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        reopenedName = null;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(
             buildSpeechPrompt(form, pcSection ? pcSection.read() : ""), "speech",
             (partial) => {
-              setResultValue(output, partial);
+              setResultValue(output, cleanCouncilDraft(partial));
               result.hidden = false;
             },
           );
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
@@ -1773,6 +1845,7 @@
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
@@ -1822,7 +1895,7 @@
         saveBtn.disabled = true;
         saveBtn.textContent = "저장 중…";
         const outcome = await saveCouncilText({
-          pid, name: speechFileName(form), text, kind: "speech", anchor: saveBtn,
+          pid, name: reopenedName || speechFileName(form), text, kind: "speech", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -1888,6 +1961,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
+    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
 
@@ -2441,6 +2515,7 @@
               setNotice(notice, "저장된 SNS 글의 본문을 읽을 수 없습니다.", "error");
               return;
             }
+            reopenedName = storedName(f) || f.name || null;
             setResultValue(output, content);
             result.hidden = false;
             failed = false;
@@ -2528,6 +2603,8 @@
 
       let busy = false;
       let failed = false;
+      // 261220 E: an SNS draft reopened from the list saves under its own name.
+      let reopenedName = null;
       function refreshSave() {
         saveBtn.disabled = busy || failed || !String(output.value || "").trim();
       }
@@ -2535,20 +2612,21 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        reopenedName = null;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(
             buildSnsPrompt(form, platform, photos, pcSection ? pcSection.read() : ""), "sns",
             (partial) => {
-              setResultValue(output, partial);
+              setResultValue(output, cleanCouncilDraft(partial));
               result.hidden = false;
               showSnsView(false);
             },
           );
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           showSnsView(false);
           failed = false;
@@ -2561,6 +2639,7 @@
             showSnsView(true);
           }
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
@@ -2613,7 +2692,7 @@
         // 새 이름/덮어쓰기. The platform name stays the fallback when no event
         // was typed. Stored drafts are listed by their doc_kind, not by name.
         const outcome = await saveCouncilText({
-          pid, name: snsStoredName() + ".txt", text, kind: "sns", anchor: saveBtn,
+          pid, name: reopenedName || (snsStoredName() + ".txt"), text, kind: "sns", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -2664,6 +2743,7 @@
     if (attendees) prompt += `참석자: ${attendees}\n`;
     prompt += `회의 내용:\n${content}\n\n`;
     prompt += "다음 항목으로 정리해 주세요:\n1. 회의 요약 (3-5문장)\n2. 주요 논의사항 (bullet)\n3. 결정사항 (bullet)\n4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n5. 미해결 사항";
+    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
 
@@ -2779,15 +2859,15 @@
         if (busy) return;
         busy = true;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(buildMeetingPrompt(form), "meeting", (partial) => {
-            setResultValue(output, partial);
+            setResultValue(output, cleanCouncilDraft(partial));
             result.hidden = false;
           });
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
@@ -2796,6 +2876,7 @@
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();

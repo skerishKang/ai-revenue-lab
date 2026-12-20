@@ -50,7 +50,8 @@ def test_speech_prompt_matches_the_shipped_template() -> None:
         "강조 내용: 상생과 배려\n"
         "분량: 보통(600자 내외)\n"
         "말투: 공식적이고 격식 있는\n"
-        "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요."
+        "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.\n"
+        "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
 
@@ -82,7 +83,10 @@ def test_sns_prompt_matches_the_shipped_template_for_each_platform() -> None:
     assert "주요 내용: 정원 사업 신청 방법과 지원 금액 안내\n" in blog
     assert "대상 독자: 구내 상인\n" in blog
     assert "문체: 전문적이고 신뢰감 있는\n" in blog
-    assert blog.endswith("제목, 본문, 해시태그를 구분하여 작성해 주세요.")
+    assert blog.endswith(
+        "제목, 본문, 해시태그를 구분하여 작성해 주세요.\n"
+        "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
+    )
 
     facebook = council.sns.buildPrompt(form(base), "facebook")
     assert facebook.startswith("다음 행사 정보를 바탕으로 페이스북 게시글: 300-500자, 친근한 톤, 이모지 적절히, 해시태그 3-5개을 작성해 주세요.")
@@ -109,7 +113,8 @@ def test_meeting_prompt_matches_the_shipped_template() -> None:
         "2. 주요 논의사항 (bullet)\n"
         "3. 결정사항 (bullet)\n"
         "4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n"
-        "5. 미해결 사항"
+        "5. 미해결 사항\n"
+        "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다."
     )
 
 

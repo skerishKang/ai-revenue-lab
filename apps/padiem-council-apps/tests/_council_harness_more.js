@@ -330,4 +330,293 @@ Object.assign(SCENARIOS, {
       previewBefore, alerts, pageErrors,
     };
   },
+  async draft_cleanup() {
+    // 261220 B: the three request prompts carry the body-only line; the result
+    // box drops paired ** markers and a trailing 작성 결과/남은 일 paragraph
+    // without touching the middle body. Activity-book prompts stay unchanged.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    chatPayloads.length = 0;
+    pageErrors.length = 0;
+    const dirty = [
+      "**축사(안)**",
+      "",
+      "존경하는 주민 여러분, **반갑습니다**.",
+      "",
+      "남은 일은 본문 가운데 문단입니다.",
+      "",
+      "**작성 결과**: 초안을 작성했습니다.",
+      "",
+      "남은 일은 없습니다.",
+    ].join("\n");
+    const unpaired = "본문 **굵게** 그리고 **한쪽만";
+    chatResponseOverride = sseResponse([dirty]);
+    const s = spawnSession();
+    await s.ctx.window.PadiemCouncilApps.init();
+    await sleep(30);
+    const speechForm = find(s, "councilSpeechForm");
+    speechForm.querySelector("[name=event]").value = "초안 정리 검증";
+    await speechForm.dispatch("submit");
+    await sleep(40);
+    const speech = {
+      prompt: chatPayloads[chatPayloads.length - 1].messages[0].content,
+      output: find(s, "councilSpeechOutput").value,
+    };
+    chatResponseOverride = sseResponse([dirty]);
+    const snsForm = find(s, "councilSnsForm");
+    snsForm.querySelector("[name=event]").value = "초안 정리 SNS";
+    snsForm.querySelector("[name=content]").value = "행사 내용";
+    await snsForm.dispatch("submit");
+    await sleep(40);
+    const sns = {
+      prompt: chatPayloads[chatPayloads.length - 1].messages[0].content,
+      output: find(s, "councilSnsOutput").value,
+    };
+    chatResponseOverride = sseResponse([dirty]);
+    const meetingForm = find(s, "councilMeetingForm");
+    meetingForm.querySelector("[name=title]").value = "초안 정리 회의";
+    meetingForm.querySelector("[name=content]").value = "회의 내용";
+    await meetingForm.dispatch("submit");
+    await sleep(40);
+    const meeting = {
+      prompt: chatPayloads[chatPayloads.length - 1].messages[0].content,
+      output: find(s, "councilMeetingOutput").value,
+    };
+    chatResponseOverride = sseResponse([unpaired]);
+    await speechForm.dispatch("submit");
+    await sleep(40);
+    const loneMarker = find(s, "councilSpeechOutput").value;
+    const bookPrompt = s.ctx.window.PadiemCouncilApps.meeting.buildBookPrompt(["[기록: x.txt]\n본문"]);
+    chatResponseOverride = null;
+    return { speech, sns, meeting, loneMarker, bookPrompt, alerts, pageErrors };
+  },
+  async generation_clock() {
+    // 261220 C: the submit button and notice line tick together as
+    // '생성 중… N초' every second, and the timer stops on completion.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    chatPayloads.length = 0;
+    pageErrors.length = 0;
+    streamDelayMs = 8;
+    const s = spawnSession();
+    await s.ctx.window.PadiemCouncilApps.init();
+    await sleep(30);
+    let now = 1766192400000;
+    const RealDate = s.ctx.Date || Date;
+    class FakeDate extends RealDate {
+      constructor(...args) {
+        if (args.length) super(...args);
+        else super(now);
+      }
+      static now() { return now; }
+    }
+    s.ctx.Date = FakeDate;
+    let active = new Map();
+    const cleared = [];
+    let nextId = 1;
+    s.ctx.setInterval = (fn, ms) => {
+      const id = nextId++;
+      active.set(id, { fn, ms });
+      return id;
+    };
+    s.ctx.clearInterval = (id) => {
+      if (active.has(id)) {
+        active.delete(id);
+        cleared.push(id);
+      }
+    };
+    const tickAll = () => { for (const item of Array.from(active.values())) item.fn(); };
+    const waitDone = async (button, original) => {
+      for (let i = 0; i < 80; i += 1) {
+        if (text(button) === original && active.size === 0) return;
+        await sleep(10);
+      }
+    };
+    const out = {};
+    // speech: full 0 → 1 → 12 → completion → stale tick ignored
+    const speechForm = find(s, "councilSpeechForm");
+    speechForm.querySelector("[name=event]").value = "진행 시간 검증";
+    const speechBtn = find(s, "councilSpeechGenerate");
+    const speechNotice = find(s, "councilSpeechNotice");
+    void speechForm.dispatch("submit");
+    await sleep(0);
+    const firstInterval = Array.from(active.values())[0] || null;
+    const speechStart = { button: text(speechBtn), notice: text(speechNotice),
+                          active: active.size, intervalMs: firstInterval ? firstInterval.ms : null };
+    const speechTick = firstInterval ? firstInterval.fn : null;
+    now += 1000;
+    tickAll();
+    const speechOne = { button: text(speechBtn), notice: text(speechNotice) };
+    now += 11000;
+    tickAll();
+    const speechTwelve = { button: text(speechBtn), notice: text(speechNotice) };
+    await waitDone(speechBtn, "초안 생성");
+    const speechDone = { button: text(speechBtn), notice: text(speechNotice),
+                         tone: speechNotice.dataset.tone || "", active: active.size,
+                         cleared: cleared.slice() };
+    if (speechTick) speechTick();
+    const speechStopped = { button: text(speechBtn), notice: text(speechNotice) };
+    out.speech = { start: speechStart, one: speechOne, twelve: speechTwelve,
+                   done: speechDone, stopped: speechStopped };
+
+    // sns: start + one-second tick + stop
+    active = new Map();
+    cleared.length = 0;
+    now += 5000;
+    const snsForm = find(s, "councilSnsForm");
+    snsForm.querySelector("[name=event]").value = "진행 시간 SNS";
+    snsForm.querySelector("[name=content]").value = "행사 내용";
+    const snsBtn = find(s, "councilSnsGenerate");
+    const snsNotice = find(s, "councilSnsNotice");
+    void snsForm.dispatch("submit");
+    await sleep(0);
+    const snsInterval = Array.from(active.values())[0] || null;
+    const snsStart = { button: text(snsBtn), notice: text(snsNotice), active: active.size };
+    const snsTick = snsInterval ? snsInterval.fn : null;
+    now += 1000;
+    tickAll();
+    const snsOne = { button: text(snsBtn), notice: text(snsNotice) };
+    await waitDone(snsBtn, "생성");
+    const snsDone = { button: text(snsBtn), active: active.size };
+    if (snsTick) snsTick();
+    out.sns = { start: snsStart, one: snsOne, done: snsDone,
+                stopped: { button: text(snsBtn), notice: text(snsNotice) } };
+
+    // meeting: start + one-second tick + stop
+    active = new Map();
+    cleared.length = 0;
+    now += 5000;
+    const meetingForm = find(s, "councilMeetingForm");
+    meetingForm.querySelector("[name=title]").value = "진행 시간 회의";
+    meetingForm.querySelector("[name=content]").value = "회의 내용";
+    const meetingBtn = find(s, "councilMeetingGenerate");
+    const meetingNotice = find(s, "councilMeetingNotice");
+    void meetingForm.dispatch("submit");
+    await sleep(0);
+    const meetingInterval = Array.from(active.values())[0] || null;
+    const meetingStart = { button: text(meetingBtn), notice: text(meetingNotice), active: active.size };
+    const meetingTick = meetingInterval ? meetingInterval.fn : null;
+    now += 1000;
+    tickAll();
+    const meetingOne = { button: text(meetingBtn), notice: text(meetingNotice) };
+    await waitDone(meetingBtn, "요약 생성");
+    const meetingDone = { button: text(meetingBtn), active: active.size };
+    if (meetingTick) meetingTick();
+    out.meeting = { start: meetingStart, one: meetingOne, done: meetingDone,
+                    stopped: { button: text(meetingBtn), notice: text(meetingNotice) } };
+    streamDelayMs = 0;
+    return Object.assign(out, { alerts, pageErrors });
+  },
+  async saved_dates() {
+    // 261220 D: saved-list dates use the browser timezone, not UTC slices.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    stored("축사_날짜 검증_2026-12-20.txt", "본문", "text/plain", null, null, "speech");
+    storedFiles[storedFiles.length - 1].updated_at = "2026-12-19T15:30:00Z";
+    stored("축사_날짜 경계_2026-12-19.txt", "본문", "text/plain", null, null, "speech");
+    storedFiles[storedFiles.length - 1].updated_at = "2026-12-19T14:30:00Z";
+    stored("축사_작성시각_2026-12-20.txt", "본문", "text/plain", null, null, "speech");
+    storedFiles[storedFiles.length - 1].created_at = "2026-12-19T16:00:00Z";
+    stored("SNS_블로그_날짜 검증_2026-12-20.txt", "본문", "text/plain", null, null, "sns");
+    storedFiles[storedFiles.length - 1].updated_at = "2026-12-19T15:00:00Z";
+    const s = spawnSession();
+    await s.ctx.window.PadiemCouncilApps.init();
+    await sleep(40);
+    const speechLabels = find(s, "councilSpeechSaved")
+      .querySelectorAll(".council-saved-open").map((b) => text(b));
+    const snsLabels = find(s, "councilSnsSaved")
+      .querySelectorAll(".council-saved-open").map((b) => text(b));
+    return {
+      speechLabels, snsLabels,
+      seoulHour: new Date("2026-12-19T15:30:00Z").getHours(),
+      timezoneOffset: new Date("2026-12-19T15:30:00Z").getTimezoneOffset(),
+      alerts, pageErrors,
+    };
+  },
+  async reopen_save_name() {
+    // 261220 E: a manuscript reopened from a saved list keeps its own file
+    // name as the save default, so the same-name choice appears on collision.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    pageErrors.length = 0;
+    stored("축사_원래행사_2026-12-01.txt", "원래 축사 본문", "text/plain", null, null, "speech");
+    stored("SNS_블로그_원래행사_2026-12-01.txt", "원래 SNS 본문", "text/plain", null, null, "sns");
+    stored("원래 회의.txt", "회의 일시: 2026-12-01T10:00" + String.fromCharCode(10) + String.fromCharCode(10) + "원래 회의 본문",
+           "text/plain", null, null, "meeting");
+    const s = spawnSession();
+    await s.ctx.window.PadiemCouncilApps.init();
+    await sleep(50);
+    const choiceInfo = () => {
+      const box = s.root.querySelectorAll(".council-save-choice")[0];
+      if (!box) return { shown: false };
+      const filename = box.querySelector(".council-save-file-name");
+      const asNew = box.querySelector(".council-save-as-new");
+      return {
+        shown: true,
+        filename: filename ? text(filename) : "",
+        filenameTitle: filename ? filename.getAttribute("title") : null,
+        asNewLabel: asNew ? text(asNew) : "",
+        heading: text(box.querySelector(".council-save-choice-text")),
+      };
+    };
+    const cancelChoice = async () => {
+      const cancel = s.root.querySelectorAll(".council-save-cancel")[0];
+      if (cancel) await cancel.dispatch("click");
+      await sleep(30);
+      return s.root.querySelectorAll(".council-save-choice").length === 0;
+    };
+    // speech
+    await find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open")[0].dispatch("click");
+    await sleep(30);
+    const speechOpen = { body: find(s, "councilSpeechOutput").value,
+                         notice: text(find(s, "councilSpeechNotice")) };
+    void find(s, "councilSpeechSave").dispatch("click");
+    await sleep(60);
+    const speechChoice = choiceInfo();
+    const speechCancel = await cancelChoice();
+    const speechAfterCancel = storedFiles.map((f) => f.name);
+    // new generation clears the reopened name back to the form-derived name
+    const speechForm = find(s, "councilSpeechForm");
+    speechForm.querySelector("[name=event]").value = "새 행사";
+    speechForm.querySelector("[name=date]").value = "2026-12-02";
+    await speechForm.dispatch("submit");
+    await sleep(40);
+    const speechSave = find(s, "councilSpeechSave");
+    await speechSave.dispatch("click");
+    await sleep(50);
+    const speechAfterNewGeneration = storedFiles.map((f) => f.name);
+    // sns
+    await find(s, "councilSnsSaved").querySelectorAll(".council-saved-open")[0].dispatch("click");
+    await sleep(30);
+    const snsOpen = { body: find(s, "councilSnsOutput").value,
+                      notice: text(find(s, "councilSnsNotice")) };
+    void find(s, "councilSnsSave").dispatch("click");
+    await sleep(60);
+    const snsChoice = choiceInfo();
+    const snsCancel = await cancelChoice();
+    const snsAfterCancel = storedFiles.map((f) => f.name);
+    // meeting
+    const archive = find(s, "councilMeetingArchive");
+    const meetingRow = archive.querySelectorAll(".council-archive-item")[0];
+    const meetingOpenBtn = meetingRow ? meetingRow.querySelectorAll("button")[0] : null;
+    if (meetingOpenBtn) await meetingOpenBtn.dispatch("click");
+    await sleep(30);
+    const meetingOpen = { body: find(s, "councilMeetingOutput").value,
+                          title: find(s, "councilMeetingForm").querySelector("[name=title]").value };
+    void find(s, "councilMeetingSave").dispatch("click");
+    await sleep(60);
+    const meetingChoice = choiceInfo();
+    const meetingCancel = await cancelChoice();
+    const meetingAfterCancel = storedFiles.map((f) => f.name);
+    return {
+      speechOpen, speechChoice, speechCancel, speechAfterCancel, speechAfterNewGeneration,
+      snsOpen, snsChoice, snsCancel, snsAfterCancel,
+      meetingOpen, meetingChoice, meetingCancel, meetingAfterCancel,
+      alerts, pageErrors,
+    };
+  },
 });
