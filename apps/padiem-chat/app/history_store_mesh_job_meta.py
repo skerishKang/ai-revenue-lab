@@ -16,14 +16,18 @@ file-size cap and a fixed own-method count by 7813 guards.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from .history_errors import HistoryError
 from .history_mesh_in_flight import owner_in_flight
 from .history_rows import _tagged
 from .pc_run_dispatch_guard import (
-    closed_dispatch_row, discard_closed_dispatch, run_ended,
+    closed_dispatch_row, discard_closed_dispatch, retained_receipt_exists, run_ended,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 #: The server-built job operations a dispatch may carry. Only a known shape is
@@ -63,14 +67,23 @@ class JobMetaStore:
             raise HistoryError("background must be a boolean")
         operation_json = _job_operation_json(job_operation)
         guarded = getattr(self, "run_ownership", None) is None
-        if guarded and await self._run_is_ended(arguments.get("user_id"), arguments.get("run_id")):
+        ended = guarded and await self._run_is_ended(
+            arguments.get("user_id"), arguments.get("run_id"))
+        if ended and not await retained_receipt_exists(self, arguments):
             return closed_dispatch_row(arguments, background=background)
         row = await super().create_oracle_mesh_dispatch(**arguments)
         if guarded and await self._run_is_ended(arguments.get("user_id"), arguments.get("run_id")):
-            await discard_closed_dispatch(
-                self, row, user_id=arguments.get("user_id"), run_id=arguments.get("run_id"))
-            return closed_dispatch_row(
-                arguments, dispatch_id=row["dispatch_id"], background=background)
+            if await discard_closed_dispatch(
+                    self, row, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+                return closed_dispatch_row(
+                    arguments, dispatch_id=row["dispatch_id"], background=background)
+            if arguments.get("retain_shell_receipt") is True or arguments.get("retain_file_receipt") is True:
+                if background:
+                    return {**row, "background": True}
+                return row
+            if row.get("state") == "pending" and row.get("nonce_sha256") is None:
+                return closed_dispatch_row(
+                    arguments, dispatch_id=row.get("dispatch_id"), background=background)
         await self._stage_job_meta(row["dispatch_id"], background, operation_json)
         if background:
             return {**row, "background": True}
@@ -84,7 +97,10 @@ class JobMetaStore:
                 "SELECT status FROM claw_run_history WHERE run_id=? AND user_id=?",
                 run_id, user_id,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_store_mesh_job_meta",
+                stage="run_is_ended", exc=exc)
             return False
         return run_ended(row)
 

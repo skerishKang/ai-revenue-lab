@@ -12,11 +12,13 @@ not a refusal error and it carries no command result, because nothing ran.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 import uuid
 
-from .oracle_mesh_contract import _DISPATCH_TTL
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled", "timed_out"})
 SKIPPED_TURN_ENDED = "skipped_turn_ended"
@@ -32,6 +34,8 @@ def run_ended(run_row: Any) -> bool:
 
 
 def closed_expiry() -> str:
+    from .oracle_mesh_contract import _DISPATCH_TTL
+
     return (datetime.now(timezone.utc) + _DISPATCH_TTL).isoformat(
         timespec="milliseconds").replace("+00:00", "Z")
 
@@ -85,9 +89,37 @@ async def run_ended_in(store: Any, *, user_id: Any, run_id: Any) -> bool:
         return False
     try:
         row = await reader(user_id, run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_run_dispatch_guard", stage="run_ended_in", exc=exc)
         return False
     return run_ended(row)
+
+
+async def retained_receipt_exists(store: Any, arguments: dict[str, Any]) -> bool:
+    """True when a keyed retry already has its retained dispatch row to return."""
+    if (arguments.get("retain_shell_receipt") is not True
+            and arguments.get("retain_file_receipt") is not True):
+        return False
+    user_id = arguments.get("user_id")
+    run_id = arguments.get("run_id")
+    if not isinstance(user_id, str) or not user_id or not isinstance(run_id, str) or not run_id:
+        return False
+    first = getattr(store, "_first", None)
+    if not callable(first):
+        return False
+    try:
+        row = await first(
+            "SELECT dispatch_id FROM oracle_mesh_dispatch "
+            "WHERE user_id=? AND run_id=? AND tool_call_ref IS NULL",
+            user_id, run_id,
+        )
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_run_dispatch_guard",
+            stage="retained_receipt_exists", exc=exc)
+        return False
+    return row is not None
 
 
 async def settle_d1_ended_run(store: Any, *, user_id: Any, run_id: Any) -> int:
@@ -126,7 +158,10 @@ async def discard_closed_dispatch(store: Any, row: dict[str, Any], *, user_id: s
             "AND state='pending' AND nonce_sha256 IS NULL",
             SKIPPED_TURN_ENDED, row["dispatch_id"], user_id, run_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_run_dispatch_guard",
+            stage="discard_closed_dispatch", exc=exc)
         return False
     from .history_rows import _changed_rows
     return _changed_rows(result) == 1
@@ -153,8 +188,15 @@ async def notify_queue_if_run_ended(store: Any, client: Any, *, user_id: Any, ru
     await notify_queue_run_ended(client, user_id=user_id, run_id=run_id)
 
 
+def _positional_argument(args: tuple[Any, ...], index: int) -> Any:
+    try:
+        return args[index]
+    except IndexError:
+        return None
+
+
 def run_update_identity(args: tuple[Any, ...], kwargs: dict[str, Any]):
-    user_id = kwargs.get("user_id", args[0] if len(args) > 0 else None)
-    run_id = kwargs.get("run_id", args[1] if len(args) > 1 else None)
-    status = kwargs.get("status", args[2] if len(args) > 2 else None)
+    user_id = kwargs["user_id"] if "user_id" in kwargs else _positional_argument(args, 0)
+    run_id = kwargs["run_id"] if "run_id" in kwargs else _positional_argument(args, 1)
+    status = kwargs["status"] if "status" in kwargs else _positional_argument(args, 2)
     return user_id, run_id, status

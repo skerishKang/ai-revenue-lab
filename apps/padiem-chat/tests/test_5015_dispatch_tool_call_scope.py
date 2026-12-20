@@ -103,7 +103,7 @@ def _database(*, with_forward: bool) -> sqlite3.Connection:
     connection.execute(
         "INSERT INTO claw_run_history (id,user_id,run_id,channel,action,title,status,"
         "created_at,updated_at,conversation_id,workspace_id) "
-        "VALUES ('rh',?,?,'telegram','run','title','completed',"
+        "VALUES ('rh',?,?,'telegram','run','title','running',"
         "'2026-01-01','2026-01-01',?,?)",
         (USER, RUN, CONVERSATION, WORKSPACE),
     )

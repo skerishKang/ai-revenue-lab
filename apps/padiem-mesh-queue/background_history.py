@@ -20,6 +20,7 @@ from app.history_constants import (
     oracle_mesh_command_fifo_sql, oracle_mesh_command_slot_sql,
 )
 from app.history_store_mesh_failover import fail_unconfirmed_pending
+from app.pc_run_dispatch_guard import retained_receipt_exists
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
@@ -239,8 +240,9 @@ class QueueHistoryStore(D1HistoryStore):
         # its statements, and run ownership is checked before staging.
         connection.execute("SAVEPOINT queue_background_dispatch_create")
         try:
-            if run_must_be_open and await run_has_ended(
-                    self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+            if (run_must_be_open and await run_has_ended(
+                    self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id"))
+                    and not await retained_receipt_exists(self, arguments)):
                 connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
                 return closed_dispatch_row(arguments, background=background)
             existing = {
@@ -249,8 +251,9 @@ class QueueHistoryStore(D1HistoryStore):
                 ).bind(arguments.get("user_id"), arguments.get("run_id")).all()
             }
             row = await super().create_oracle_mesh_dispatch(**arguments)
-            if run_must_be_open and await run_has_ended(
-                    self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
+            if (run_must_be_open and row["dispatch_id"] not in existing
+                    and await run_has_ended(
+                        self, user_id=arguments.get("user_id"), run_id=arguments.get("run_id"))):
                 connection.execute("ROLLBACK TO SAVEPOINT queue_background_dispatch_create")
                 connection.execute("RELEASE SAVEPOINT queue_background_dispatch_create")
                 return closed_dispatch_row(arguments, background=background)

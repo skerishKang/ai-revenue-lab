@@ -25,9 +25,11 @@ from app.history_errors import HistoryRunTerminal
 class SealedRunHistory(History):
     """The run is sealed with the turn's window-expiry notice before the result."""
 
+    sealed = False
+
     async def get_claw_run(self, user_id, run_id):
         row = await super().get_claw_run(user_id, run_id)
-        if row is not None:
+        if row is not None and self.sealed:
             row = {**row, "status": "failed",
                    "result_summary": "pc_result_window_expired"}
         return row
@@ -66,6 +68,7 @@ def test_late_result_for_a_sealed_run_closes_the_dispatch_instead_of_parking(
     setup_auth(monkeypatch)
     history = SealedRunHistory()
     dispatch_id, nonce = _create_and_claim(history)
+    history.sealed = True
     caplog.set_level(logging.INFO, logger=routes.__name__)
 
     status, receipt, _ = call(

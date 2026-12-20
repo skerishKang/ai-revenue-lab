@@ -769,7 +769,9 @@ class QueueForwardingHistoryStore:
         return await self._client.call("read_helper_shell_page", **arguments)
 
     async def create_oracle_mesh_dispatch(self, **arguments):
-        if await run_ended_in(
+        retained_receipt = (arguments.get("retain_shell_receipt") is True
+                            or arguments.get("retain_file_receipt") is True)
+        if not retained_receipt and await run_ended_in(
                 self._inner, user_id=arguments.get("user_id"), run_id=arguments.get("run_id")):
             return closed_dispatch_row(
                 arguments, background=arguments.get("background") is True)

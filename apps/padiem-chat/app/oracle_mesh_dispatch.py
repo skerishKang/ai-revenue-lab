@@ -684,7 +684,7 @@ async def dispatch_oracle_mesh_command_intent(
         return _error(*(await missing_target_denial(
             request, owner_id=uid, device_id=selected, recovered=recovered_path,
         )))
-    if run_ended(run_row):
+    if run_ended(run_row) and retry_fingerprint is None:
         return _closed_dispatch_response(
             wire, "command", device_id=target.get("device_id") or target["node_ref"],
             user_mode=user_mode)
@@ -922,7 +922,7 @@ async def dispatch_oracle_mesh_file_read_intent(
     device_id = target.get("device_id") or node_ref
     if not isinstance(device_id, str) or not device_id:
         return _error(422, "oracle_mesh_file_call_invalid")
-    if run_ended(run_row):
+    if run_ended(run_row) and keyed_ref is None:
         return _closed_dispatch_response(wire, "read", device_id=device_id)
     # The target row supplies the approved root; the relative path is the
     # caller's already-validated file inside that root. The command lane uses
