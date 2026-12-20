@@ -22,6 +22,11 @@
     ".pf-cfb-panel button{min-height:44px}",
     ".pf-cfb-panel .pf-cfb-status{font-size:13px;color:#444}",
     ".pf-cfb-honeypot{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}",
+    ".pf-cfb-toast{box-sizing:border-box;left:16px;right:16px;width:auto;max-width:360px;",
+    "margin-left:auto;bottom:96px;z-index:10000}",
+    ".pf-cfb-toast .pf-cfb-toast-message{margin:0 0 4px;font-size:14px;line-height:1.5}",
+    ".pf-cfb-toast .pf-cfb-toast-receipt{margin:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}",
+    ".pf-cfb-toast .pf-cfb-row{justify-content:flex-end}",
   ].join("");
   document.body.appendChild(style);
 
@@ -77,15 +82,82 @@
   panel.appendChild(label);
   panel.appendChild(trapWrap);
   panel.appendChild(row);
+
+  // #9554: the sent notice used to live only inside the panel that closes on
+  // 201, so the confirmation and receipt vanished with it. Keep a dismissible
+  // live-region toast on screen for a few seconds above the reopen button.
+  const TOAST_MS = 6000;
+  const isEnglish = () => /^en\b/i.test((document.documentElement && document.documentElement.lang) || "");
+  const localeText = (key, variables) => {
+    try {
+      let value = "";
+      if (key === "site-feedback-sent") value = globalThis.__padiemLocale?.text?.("site-feedback-sent");
+      else if (key === "site-feedback-receipt") value = globalThis.__padiemLocale?.text?.("site-feedback-receipt", variables);
+      else if (key === "site-feedback-dismiss") value = globalThis.__padiemLocale?.text?.("site-feedback-dismiss");
+      return typeof value === "string" && value && value !== key ? value : "";
+    } catch (_) {
+      return "";
+    }
+  };
+  const sentText = () => localeText("site-feedback-sent")
+    || (isEnglish() ? "Your feedback has been sent. Thank you." : "의견을 보냈습니다. 감사합니다.");
+  const receiptText = (id) => {
+    const template = localeText("site-feedback-receipt", { id })
+      || (isEnglish() ? "Reference: {id}" : "접수 번호: {id}");
+    return template.replace("{id}", id);
+  };
+  const dismissText = () => localeText("site-feedback-dismiss")
+    || (isEnglish() ? "Close" : "닫기");
+
+  const toast = document.createElement("div");
+  toast.className = "pf-cfb-panel pf-cfb-toast";
+  toast.hidden = true;
+  const toastLive = document.createElement("div");
+  toastLive.setAttribute("role", "status");
+  toastLive.setAttribute("aria-live", "polite");
+  toastLive.setAttribute("aria-atomic", "true");
+  const toastMessage = document.createElement("p");
+  toastMessage.className = "pf-cfb-toast-message";
+  const toastReceipt = document.createElement("p");
+  toastReceipt.className = "pf-cfb-toast-receipt";
+  toastLive.appendChild(toastMessage);
+  toastLive.appendChild(toastReceipt);
+  const toastRow = document.createElement("div");
+  toastRow.className = "pf-cfb-row";
+  const toastClose = document.createElement("button");
+  toastClose.type = "button";
+  toastClose.className = "pf-cfb-toast-close";
+  toastRow.appendChild(toastClose);
+  toast.appendChild(toastLive);
+  toast.appendChild(toastRow);
   document.body.appendChild(openButton);
   document.body.appendChild(panel);
+  document.body.appendChild(toast);
 
   let renderedAt = 0;
+  let toastTimer = 0;
+  const hideToast = () => {
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; }
+    toast.hidden = true;
+  };
+  const showToast = (receipt) => {
+    hideToast();
+    toastClose.textContent = dismissText();
+    toast.hidden = false;
+    toastMessage.textContent = sentText();
+    toastReceipt.textContent = receipt ? receiptText(receipt) : "";
+    toastReceipt.hidden = !receipt;
+    toastTimer = setTimeout(hideToast, TOAST_MS);
+    if (toastTimer && typeof toastTimer.unref === "function") toastTimer.unref();
+  };
+  toastClose.addEventListener("click", hideToast);
+
   const updateCount = () => {
     count.textContent = Array.from(body.value).length + " / " + MAX;
   };
   const setStatus = (text) => { status.textContent = text || ""; };
   const openPanel = () => {
+    hideToast();
     panel.hidden = false;
     openButton.hidden = true;
     renderedAt = Date.now();
@@ -133,10 +205,12 @@
       });
       const data = await response.json().catch(() => null);
       if (response.status === 201 && data && data.ok === true) {
+        const receipt = data.feedback && typeof data.feedback.id === "string" ? data.feedback.id : "";
         body.value = "";
         updateCount();
-        setStatus("의견을 보냈습니다. 감사합니다.");
+        setStatus("");
         closePanel();
+        showToast(receipt);
       } else if (response.status === 429) {
         setStatus("오늘은 더 이상 보낼 수 없습니다. 내일 다시 시도해 주세요.");
       } else {
