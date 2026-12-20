@@ -860,7 +860,7 @@ def test_5015_mesh_grant_internal_diagnostics_are_fixed_codes_only(caplog):
             # Two competing rows is what the not_unique diagnostic names.
             return [{"node_ref": "node.a"}, {"node_ref": "node.b"}]
 
-    def check(reason, *, sess=session, source=None, identity=None):
+    def check(reason, *, sess=session, source=None, identity=None, swallow_stage=None):
         state = SimpleNamespace(
             oracle_mesh_return_source=source,
             control_plane_identity_authority=identity,
@@ -870,7 +870,16 @@ def test_5015_mesh_grant_internal_diagnostics_are_fixed_codes_only(caplog):
             SimpleNamespace(app=SimpleNamespace(state=state)), sess,
         ))
         assert result is False
-        assert caplog.messages == ["chat_pc_mesh_grant_denied=" + reason]
+        expected = ["chat_pc_mesh_grant_denied=" + reason]
+        if swallow_stage is not None:
+            assert len(caplog.messages) == 2
+            entry = json.loads(caplog.messages[0])
+            assert set(entry) == {"event", "stage", "exception", "at"}
+            assert (entry["event"], entry["stage"], entry["exception"]) == (
+                "chat_pc_drive", swallow_stage, "RuntimeError")
+            assert caplog.messages[1:] == expected
+        else:
+            assert caplog.messages == expected
         assert "PRIVATE_" not in caplog.text
         assert "SENSITIVE_" not in caplog.text
 
@@ -880,9 +889,11 @@ def test_5015_mesh_grant_internal_diagnostics_are_fixed_codes_only(caplog):
     check("mesh_source_unconfigured", source=SimpleNamespace(configured=False))
     check("mesh_mode_unavailable", source=SimpleNamespace(execution_mode="off"))
     check("identity_authority_unavailable", source=Source())
-    check("owner_scope_resolution_failed", source=Source(), identity=BrokenIdentity())
+    check("owner_scope_resolution_failed", source=Source(), identity=BrokenIdentity(),
+          swallow_stage="mesh_grant_owner_scope")
     check("owner_scope_account_unavailable", source=Source(), identity=NoAccount())
-    check("mesh_command_target_lookup_failed", source=Source(fail=True), identity=Identity())
+    check("mesh_command_target_lookup_failed", source=Source(fail=True), identity=Identity(),
+          swallow_stage="mesh_grant_command_target")
     check("mesh_command_target_not_unique", source=Source(), identity=Identity())
 
     caplog.clear()

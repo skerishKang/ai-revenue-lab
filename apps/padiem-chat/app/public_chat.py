@@ -114,3 +114,21 @@ def public_chat_result(result: dict[str, Any]) -> dict[str, Any]:
     ):
         public["metadata"] = {"web_grounding_error": code}
     return public
+
+
+def public_evidence(items) -> list[dict[str, Any]]:
+    raw = [
+        {
+            "id": item.id,
+            "title": item.title,
+            "url": item.url,
+            "snippet": item.snippet,
+            "retrieved_at": item.retrieved_at,
+            "provider": item.provider,
+            "source_type": item.source_type,
+        }
+        for item in items
+    ]
+    projected = public_chat_result({"evidence": raw})
+    evidence = projected.get("evidence", [])
+    return evidence if isinstance(evidence, list) else []
