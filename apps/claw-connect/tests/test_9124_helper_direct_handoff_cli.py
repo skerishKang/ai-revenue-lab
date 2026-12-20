@@ -165,3 +165,163 @@ def test_the_cli_modes_print_markers_only(vault, capsys, monkeypatch):
     second = capsys.readouterr()
     assert second.out.strip() == handoff.DONE_MARKER
     assert "a" * 64 not in first.out + second.out + first.err + second.err
+
+
+# ---- result file mode: the windowless EXE answers in a file, not on a console (#9124 A2) ----
+
+RESULT = "helper-direct-result-" + "0123456789abcdef" * 2 + ".txt"
+SYSTEM_BA = ("S-1-5-18", "S-1-5-32-544")
+
+
+def _cli(vault, monkeypatch):
+    from claw_connect import user_helper_provisioning, user_helper_service
+
+    folder, security = vault
+    monkeypatch.setattr(handoff, "_security", lambda _: security)
+    monkeypatch.setattr(handoff, "_console_user_sid", lambda: USER_SID)
+    monkeypatch.setattr(user_helper_provisioning, "SECRET_DIR", folder)
+    return folder, security, user_helper_service.main
+
+
+def _only_expected_files(folder: Path, *expected: str) -> None:
+    assert sorted(p.name for p in folder.iterdir()) == sorted(("helper-status.json", *expected))
+
+
+def test_a_named_result_file_gets_the_markers_and_the_console_stays_silent(vault, capsys, monkeypatch):
+    folder, security, main = _cli(vault, monkeypatch)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 0
+    shown = capsys.readouterr()
+    assert shown.out == "" and shown.err == ""
+    lines = (folder / RESULT).read_text(encoding="ascii").splitlines()
+    assert lines[0] == handoff.DEVICE_MARKER + DEVICE and len(lines) == 2
+    public = lines[1][len(handoff.KEY_MARKER):]
+    assert lines[1].startswith(handoff.KEY_MARKER) and len(public) == 64
+    stored = json.loads((folder / handoff.KEY_NAME).read_text(encoding="utf-8"))
+    assert stored["public"] == public and stored["private"] not in (folder / RESULT).read_text()
+    # Only SYSTEM and the Administrators may read the answer: no console user, no Users, no Everyone.
+    acl = security.acls[str(folder / RESULT)]
+    assert all(sid in acl for sid in SYSTEM_BA)
+    assert USER_SID not in acl and "S-1-5-32-545" not in acl and "WD" not in acl
+    # Written whole under a temporary name and renamed: no temporary file is left behind.
+    _only_expected_files(folder, RESULT, handoff.KEY_NAME)
+
+
+def test_round_two_answers_in_its_own_file_and_the_ticket_keeps_its_own_locks(vault, capsys, monkeypatch):
+    folder, security, main = _cli(vault, monkeypatch)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 0
+    public = (folder / RESULT).read_text(encoding="ascii").splitlines()[1][len(handoff.KEY_MARKER):]
+    second = "helper-direct-result-" + "fedcba9876543210" * 2 + ".txt"
+    envelope = _envelope(public, _payload(public, expires=datetime.now(timezone.utc) + timedelta(minutes=5)))
+    assert main(["--direct-handoff-apply", envelope, "--result-name", second]) == 0
+    shown = capsys.readouterr()
+    assert shown.out == "" and shown.err == ""
+    assert (folder / second).read_text(encoding="ascii") == handoff.DONE_MARKER + "\n"
+    assert "a" * 64 not in (folder / second).read_text() and envelope not in (folder / second).read_text()
+    # The result is locked like the key file; the ticket keeps its console-user read, the settings theirs.
+    assert USER_SID not in security.acls[str(folder / second)]
+    assert USER_SID in security.acls[str(folder / handoff.TICKET_NAME)]
+    assert "S-1-5-32-545" in security.acls[str(folder / handoff.SETTINGS_NAME)]
+    assert not (folder / handoff.KEY_NAME).exists()
+    _only_expected_files(folder, RESULT, second, handoff.TICKET_NAME, handoff.SETTINGS_NAME)
+
+
+def test_a_refusal_is_one_word_in_the_file_with_a_failing_exit_code(vault, capsys, monkeypatch):
+    folder, security, main = _cli(vault, monkeypatch)
+    assert main(["--direct-handoff-apply", "AAAA", "--result-name", RESULT]) == 2
+    shown = capsys.readouterr()
+    assert shown.out == "" and shown.err == ""
+    assert (folder / RESULT).read_text(encoding="ascii") == handoff.REFUSED_MARKER + "no_key\n"
+    assert USER_SID not in security.acls[str(folder / RESULT)]
+    # A key whose envelope does not open ends the same way: only a word, and the key is deleted.
+    other = "helper-direct-result-" + "1" * 32 + ".txt"
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", other]) == 0
+    third = "helper-direct-result-" + "2" * 32 + ".txt"
+    assert main(["--direct-handoff-apply", "AAAA", "--result-name", third]) == 2
+    assert (folder / third).read_text(encoding="ascii") == handoff.REFUSED_MARKER + "envelope_refused\n"
+    assert not (folder / handoff.KEY_NAME).exists()
+
+
+@pytest.mark.parametrize("name", [
+    "../helper-direct-result-" + "0" * 32 + ".txt",
+    "C:\\ProgramData\\Padiem\\helper-direct-result-" + "0" * 32 + ".txt",
+    "helper-direct-result-" + "0" * 32 + ".txt.bak",
+    "helper-direct-result-" + "0" * 31 + ".txt",
+    "helper-direct-result-" + "A" * 32 + ".txt",
+    "helper-direct-result-" + "0" * 32 + ".txt\n",
+    "helper-status.json",
+    "helper-direct.key",
+    "",
+])
+def test_only_a_result_name_of_the_queue_shape_is_accepted_and_nothing_runs_for_another(
+        vault, capsys, monkeypatch, name):
+    folder, _security, main = _cli(vault, monkeypatch)
+    before = sorted(p.name for p in folder.iterdir())
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", name]) == 2
+    assert capsys.readouterr().err.strip() == "result_name_invalid"
+    assert sorted(p.name for p in folder.iterdir()) == before  # no key made, no file written
+
+
+def test_a_failed_rename_leaves_no_temporary_file_and_reports_a_word(vault, capsys, monkeypatch):
+    folder, _security, main = _cli(vault, monkeypatch)
+
+    def refused(source, target):
+        raise OSError("rename refused")
+
+    monkeypatch.setattr(handoff.os, "replace", refused)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 2
+    assert capsys.readouterr().err.strip() == "result_unwritable"
+    assert not (folder / RESULT).exists() and not (folder / handoff.KEY_NAME).exists()
+    assert not [p for p in folder.iterdir() if p.name.endswith(".new")]
+    _only_expected_files(folder)
+
+
+def test_a_loose_folder_gets_no_result_file(vault, capsys, monkeypatch):
+    folder, security, main = _cli(vault, monkeypatch)
+    security.acls[str(folder)] = security.acls[str(folder)] + "(A;;FA;;;WD)"
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 2
+    assert capsys.readouterr().err.strip() == "result_unwritable"
+    assert not (folder / RESULT).exists() and not (folder / handoff.KEY_NAME).exists()
+
+
+def test_a_result_that_cannot_be_written_is_never_reported_as_success(vault, capsys, monkeypatch):
+    _folder, _security, main = _cli(vault, monkeypatch)
+
+    def refused(*_args, **_kwargs):
+        raise OSError("result refused")
+
+    # The key itself was made (exit 0 on the console path); only the answer could not be handed over.
+    monkeypatch.setattr(handoff, "write_result", refused)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 2
+    shown = capsys.readouterr()
+    assert shown.out == "" and shown.err.strip() == "result_unwritable"
+
+
+def test_an_unexpected_crash_is_reported_as_a_word_without_its_text(vault, capsys, monkeypatch):
+    folder, _security, main = _cli(vault, monkeypatch)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("secret-looking text " + "9" * 64)
+
+    monkeypatch.setattr(handoff, "create_key", broken)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 2
+    answer = (folder / RESULT).read_text(encoding="ascii")
+    assert answer == handoff.REFUSED_MARKER + "internal_error\n"
+    assert "secret-looking" not in answer and "9" * 64 not in answer
+
+
+def test_a_helper_without_a_console_never_touches_its_standard_streams(vault, monkeypatch):
+    import sys
+
+    folder, _security, main = _cli(vault, monkeypatch)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    assert main(["--direct-handoff-key", "--ttl", "600", "--result-name", RESULT]) == 0
+    assert (folder / RESULT).read_text(encoding="ascii").startswith(handoff.DEVICE_MARKER)
+
+
+def test_without_a_result_name_the_console_modes_behave_as_before(vault, capsys, monkeypatch):
+    folder, _security, main = _cli(vault, monkeypatch)
+    assert main(["--direct-handoff-apply", "AAAA"]) == 2
+    shown = capsys.readouterr()
+    assert shown.out == "" and shown.err.strip() == "no_key"
+    assert not [p for p in folder.iterdir() if p.name.startswith("helper-direct-result-")]

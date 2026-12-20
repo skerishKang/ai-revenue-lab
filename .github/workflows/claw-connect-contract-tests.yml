@@ -41,6 +41,9 @@ on:
       # The updater run-log test runs the updater template from the Chat source with
       # Windows PowerShell, so a change to that template is a connector surface.
       - "apps/padiem-chat/app/pc_helper_update.py"
+      # #9124 A2: the queue's direct-handoff command text is run as sent against the
+      # windowless helper EXE below, so a change to it is a connector surface.
+      - "apps/padiem-mesh-queue/pc_direct_handoff_command.py"
       # #6265 retroactive guard: the contract tests install the shared Core
       # with pip install -e, so a Core source change is a claw-connect
       # surface change even when no claw-connect file moves.
@@ -155,6 +158,12 @@ jobs:
 
       - name: Run the real pipe round trip
         run: python -m pytest -q tests/test_helper_single_file_7108.py -s
+
+      # #9124 A2: the windowless EXE has no console, so the queue's direct-handoff commands
+      # start it, wait, and read the result file it wrote. This runs those exact commands
+      # against the EXE built above, as SYSTEM, in this disposable runner's own helper folder.
+      - name: Run the direct-handoff commands against the windowless EXE
+        run: python -m pytest -q tests/test_helper_direct_handoff_windowed_exe_261220.py -s
 
       - name: Build the protected-directory SYSTEM helper
         shell: powershell

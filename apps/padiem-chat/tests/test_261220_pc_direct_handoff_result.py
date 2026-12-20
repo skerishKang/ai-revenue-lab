@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from _support.oracle_mesh_read_return_state import Request
 from app import oracle_mesh_read_return_routes as routes
+from app import oracle_mesh_result_routes as result_routes
 from app.oracle_mesh_source import build_oracle_mesh_return_source
 from app.queue_store_proxy import (
     QueueBackedPairingStore, QueueForwardingHistoryStore, QueueStoreClient,
@@ -44,9 +45,12 @@ CONVERSATION = "chat_" + "b" * 32
 DEVICE_MARKER = "PADIEM-DIRECT-DEVICE="
 KEY_MARKER = "PADIEM-DIRECT-KEY="
 DONE_MARKER = "PADIEM-DIRECT-DONE=1"
-HANDOFF_PREFIX = (
-    '& "C:\\ProgramData\\Padiem\\padiem-user-helper.exe" --direct-handoff-'
-)
+OLD_SHAPE = '& "C:\\ProgramData\\Padiem\\padiem-user-helper.exe" --direct-handoff-key --ttl 600'
+
+
+def _head(dispatch_id: str) -> str:
+    """The first words of the queue's handoff command, written out here as the spec."""
+    return ("$d='C:\\ProgramData\\Padiem';$n='helper-direct-result-" + dispatch_id[4:] + ".txt';")
 
 
 def _run(coro):
@@ -225,7 +229,7 @@ def test_first_round_key_output_is_sealed_through_the_chat_door(desk, caplog):
         assert desk.dispatch(first)["state"] == "done"
         second = desk.dispatch(row["second_dispatch_id"])
         assert second["state"] == "pending"
-        assert second["command_text"].startswith(HANDOFF_PREFIX)
+        assert second["command_text"].startswith(_head(row["second_dispatch_id"]))
         assert "reason=handoff" in caplog.text
         # The PC resends the same bytes after a lost reply: acknowledged, no second ticket.
         status, again = await desk.post_result(first, nonce, NODE, output)
@@ -362,4 +366,108 @@ def test_a_normal_conversation_result_is_unchanged(desk):
         assert len(desk.conversation.appended) == 1
         assert desk.connection.execute(
             "SELECT COUNT(*) AS n FROM queue_helper_direct_handoffs").fetchone()["n"] == 0
+    _run(run())
+
+
+def _dispatch_row(dispatch_id, *, command, root_ref="padiem-helper", kind="command", node=NODE):
+    return {"dispatch_id": dispatch_id, "command_text": command, "root_ref": root_ref,
+            "kind": kind, "node_ref": node}
+
+
+def test_only_the_new_command_shape_with_its_own_dispatch_id_is_a_handoff():
+    own = "dsp_" + "ab" * 16
+    other = "dsp_" + "cd" * 16
+    new_shape = _head(own) + "$r=Join-Path $d $n;$p=Start-Process -FilePath (Join-Path $d 'x') -Wait"
+    is_handoff = result_routes._is_direct_handoff_dispatch
+    assert is_handoff(_dispatch_row(own, command=new_shape)) is True
+    # The old shape, another dispatch's command and anything that merely mentions the words are not.
+    assert not is_handoff(_dispatch_row(own, command=OLD_SHAPE))
+    assert not is_handoff(_dispatch_row(own, command=_head(other) + "$r=Join-Path $d $n;"))
+    assert not is_handoff(_dispatch_row(own, command="whoami; " + new_shape))
+    assert not is_handoff(_dispatch_row(own, command=new_shape.replace("Padiem", "Elsewhere")))
+    assert not is_handoff(_dispatch_row(own, command="whoami"))
+    # The queue's own markers still decide: the helper root, a command, a node.
+    assert not is_handoff(_dispatch_row(own, command=new_shape, root_ref="C:"))
+    assert not is_handoff(_dispatch_row(own, command=new_shape, kind="file_read"))
+    assert not is_handoff(_dispatch_row(own, command=new_shape, node=None))
+    assert not is_handoff({**_dispatch_row(own, command=new_shape), "command_text": None})
+    # A dispatch id the queue could not have made names nothing.
+    for bad in ("", "dsp_", "dsp_" + "AB" * 16, "dsp_" + "ab" * 15, None, 7):
+        assert not is_handoff(_dispatch_row(bad, command=new_shape))
+
+
+def test_the_queue_builds_the_same_head_the_chat_door_recognises():
+    queue = _queue_module("pc_direct_handoff")
+    for dispatch_id in ("dsp_" + "01" * 16, "dsp_" + "fe" * 16, "dsp_" + "0123456789abcdef" * 2):
+        assert queue.command_head(dispatch_id) == _head(dispatch_id)
+        assert queue.step_one_command(dispatch_id).startswith(
+            result_routes._direct_handoff_command_head(dispatch_id))
+        row = _dispatch_row(dispatch_id, command=queue.step_two_command("QUJD", dispatch_id))
+        assert result_routes._is_direct_handoff_dispatch(row) is True
+
+
+def test_a_stored_command_of_the_old_shape_does_not_seal_the_handoff(desk):
+    async def run():
+        started, device_id = await desk.started()
+        first = started["first_dispatch_id"]
+        desk.connection.execute(
+            "UPDATE oracle_mesh_dispatch SET command_text=? WHERE dispatch_id=?", (OLD_SHAPE, first))
+        nonce = "6" * 32
+        desk.claim(first, nonce)
+        status, receipt = await desk.post_result(
+            first, nonce, NODE,
+            DEVICE_MARKER + device_id + "\n" + KEY_MARKER + "7" * 64 + "\n")
+        assert status == 200, receipt
+        # Not recognised as a handoff round, so nothing is sealed or sent; the queue closes the
+        # attempt that was waiting on this dispatch instead of leaving it open.
+        row = desk.handoff(started["handoff_id"])
+        assert row["stage"] == "failed" and row["second_dispatch_id"] is None
+        assert desk.connection.execute(
+            "SELECT COUNT(*) AS n FROM queue_helper_direct_tickets").fetchone()["n"] == 0
+    _run(run())
+
+
+def test_another_dispatchs_command_text_does_not_seal_the_handoff(desk):
+    async def run():
+        own, own_device = await desk.started()
+        other, _other_device = await desk.started(owner=OTHER, node=OTHER_NODE)
+        first = own["first_dispatch_id"]
+        borrowed = desk.dispatch(other["first_dispatch_id"])["command_text"]
+        desk.connection.execute(
+            "UPDATE oracle_mesh_dispatch SET command_text=? WHERE dispatch_id=?", (borrowed, first))
+        nonce = "8" * 32
+        desk.claim(first, nonce)
+        status, receipt = await desk.post_result(
+            first, nonce, NODE,
+            DEVICE_MARKER + own_device + "\n" + KEY_MARKER + "9" * 64 + "\n")
+        assert status == 200, receipt
+        row = desk.handoff(own["handoff_id"])
+        assert row["stage"] == "failed" and row["second_dispatch_id"] is None
+        assert desk.handoff(other["handoff_id"])["stage"] == "key"  # the other attempt is untouched
+        assert desk.connection.execute(
+            "SELECT COUNT(*) AS n FROM queue_helper_direct_tickets").fetchone()["n"] == 0
+    _run(run())
+
+
+def test_the_result_the_new_command_prints_seals_the_ticket_and_its_exit_code_is_kept(desk):
+    async def run():
+        started, device_id = await desk.started()
+        first = started["first_dispatch_id"]
+        stored = desk.dispatch(first)["command_text"]
+        assert stored.startswith(_head(first)) and "-Wait" in stored and "-WindowStyle Hidden" in stored
+        nonce = "1" * 32
+        desk.claim(first, nonce)
+        pc_key = X25519PrivateKey.generate()
+        status, receipt = await desk.post_result(
+            first, nonce, NODE,
+            DEVICE_MARKER + device_id + "\r\n" + KEY_MARKER
+            + pc_key.public_key().public_bytes_raw().hex() + "\r\n", exit_code=0)
+        assert status == 200, receipt
+        row = desk.handoff(started["handoff_id"])
+        assert row["stage"] == "sealed"
+        second = desk.dispatch(row["second_dispatch_id"])
+        assert second["command_text"].startswith(_head(row["second_dispatch_id"]))
+        assert desk.connection.execute(
+            "SELECT exit_code, termination FROM oracle_mesh_result_attempts WHERE dispatch_id=?",
+            (first,)).fetchone()["exit_code"] == 0
     _run(run())

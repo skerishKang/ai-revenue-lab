@@ -471,6 +471,7 @@ HANDOFF_ONLY_FLAGS = {
     "--direct-handoff-key": "writes one key pair marker; returns before serve_pipe",
     "--direct-handoff-apply": "opens one sealed envelope; returns before serve_pipe",
     "--ttl": "key pair lifetime for round one only; peer admission never reads it",
+    "--result-name": "names the file one round answers in; the same branch returns before serve_pipe",
 }
 
 

@@ -1049,6 +1049,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--direct-handoff-key", action="store_true")
     parser.add_argument("--direct-handoff-apply", default=None)
     parser.add_argument("--ttl", type=int, default=None)
+    parser.add_argument("--result-name", default=None)
     args = parser.parse_args(argv)
     if args.direct_handoff_key or args.direct_handoff_apply is not None:
         from .helper_direct_handoff import run_cli
