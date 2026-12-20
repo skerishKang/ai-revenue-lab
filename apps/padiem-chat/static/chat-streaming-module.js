@@ -544,7 +544,7 @@
           // Handle it here so the outer catch never starts pending-result GETs.
           terminalError = true;
           const terminalFailure = deps.chatTransport.errorFor(data, message);
-          deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code);
+          deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code, false, data.save_notice);
           if (clawGeneralRequest && contextSnapshot.accountSkillChoice?.mode === "select") {
             void window.PadiemAccountSkills?.offerRevision?.(
               article, pcProgressRunId, contextSnapshot.accountSkillChoice.skill_id,

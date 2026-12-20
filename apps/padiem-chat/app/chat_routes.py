@@ -55,6 +55,7 @@ from .public_chat import public_chat_result
 from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_a2ui_cards, declared_product_surface, declared_util_scope
 from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .request_telemetry import emit_stage_event
+from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
@@ -1174,7 +1175,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards=declared_a2ui_cards(raw))
 
-        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id)  # #9673
+        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, notice_language=request_language(request))  # #9673
 
         async def body_iterator():
             nonlocal stream, client
@@ -1196,6 +1197,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                     saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
                     payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
                     if saved: payload["conversation_id"] = saved
+                    payload.update(getattr(guard, "save_notice_fields", {}) or {})
                     return payload
                 try:
                     round_messages = list(messages)

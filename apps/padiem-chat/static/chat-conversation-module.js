@@ -297,7 +297,7 @@
     }
     PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
   }
-  function renderStreamError(article, message, retryMessages, retrySkill, retryContext, clawGeneralRequest = false, lifecycle = deps.MESSAGE_LIFECYCLE.FAILED, clawFailure = null, errorCode = "", connectionFailure = false) {
+  function renderStreamError(article, message, retryMessages, retrySkill, retryContext, clawGeneralRequest = false, lifecycle = deps.MESSAGE_LIFECYCLE.FAILED, clawFailure = null, errorCode = "", connectionFailure = false, saveNotice = "") {
     const content = article.querySelector(".assistant-content");
     const typing = content.querySelector(".typing");
     if (typing) typing.remove();
@@ -317,6 +317,11 @@
     const buttonOnly = !message && contentHasBodyText(content);
     const box = deps.buildRetryBox(message, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, undefined, clawFailure, buttonOnly);
     content.appendChild(box);
+    if (typeof saveNotice === "string" && saveNotice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: saveNotice });
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
     PadiemChatLifecycle.set(article, lifecycle);
     deps.revealErrorState(article);
   }
