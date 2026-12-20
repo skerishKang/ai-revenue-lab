@@ -18,6 +18,11 @@ These contracts pin the two-part fix:
   stamp still answers. A same-version byte difference, a missing stamp or a
   fetch error fails at once and is never retried away; exhausting the retries
   is still PAGES_VERIFY_FAIL with the front untouched.
+- the deployment-host snapshot is compared with the same exact pinned hash,
+  but a mismatch is re-checked at a fixed interval (10 s apart, at most 3 min)
+  before PAGES_VERIFY_FAIL is recorded, because propagation can trail briefly
+  right after the upload. Each snapshot fetch uses a throwaway query so a
+  cached response cannot hide the new bytes.
 """
 
 from pathlib import Path
@@ -230,6 +235,103 @@ class AliasRetryDecision(unittest.TestCase):
         self.assertEqual(text.count("Invoke-FrontRollbackIfNeeded"), 3)
 
 
+class SnapshotRetryDecision(unittest.TestCase):
+    """The deployment-host snapshot is re-checked strictly after a mismatch."""
+
+    def _run_cases(self):
+        exe = _powershell_exe()
+        if exe is None:
+            self.skipTest("no PowerShell runtime on this runner")
+        functions = _extract_functions("Invoke-PagesSnapshotVerify")
+
+        def case(name, setup, probe_body):
+            return (
+                f"{setup}\n"
+                "$probe = { param($root) " + probe_body + " }\n"
+                f"$r = Invoke-PagesSnapshotVerify -Pinned '{PINNED}' "
+                "-BaseUrl 'https://abc12345.padiem-chat.pages.dev' -Probe $probe\n"
+                "Write-Output (\"CASE=" + name +
+                ";Matched={0};Attempts={1};Failure={2};Calls={3}\" -f "
+                "$r.Matched, $r.Attempts, $r.Failure, $script:calls)\n"
+            )
+
+        sequence = (
+            "$script:seq = @('old', '" + PINNED + "'); "
+            "$script:idx = 0; $script:calls = 0\n"
+        )
+        body = "\n".join([
+            functions,
+            "$Script:PagesSnapshotAttempts = 3\n",
+            "$Script:PagesSnapshotRetrySeconds = 0\n",
+            case("different_then_same", sequence,
+                 "$script:calls++; $h = $script:seq[$script:idx]; "
+                 "$script:idx++; return $h"),
+            case("always_different", "$script:calls = 0\n",
+                 "$script:calls++; return 'old'"),
+            case("same_from_start", "$script:calls = 0\n",
+                 "$script:calls++; return '" + PINNED + "'"),
+        ])
+        lines = _run_ps(exe, body)
+        cases = {}
+        for line in lines:
+            if not line.startswith("CASE="):
+                continue
+            fields = dict(part.split("=", 1) for part in line.split(";"))
+            cases[fields["CASE"]] = fields
+        return cases
+
+    def test_a_different_snapshot_is_rechecked_until_the_exact_hash_matches(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["different_then_same"]["Matched"], "True")
+        self.assertEqual(cases["different_then_same"]["Attempts"], "2")
+        self.assertEqual(cases["different_then_same"]["Failure"], "")
+        self.assertEqual(cases["different_then_same"]["Calls"], "2")
+
+    def test_a_permanent_snapshot_mismatch_still_fails_after_the_window(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["always_different"]["Matched"], "False")
+        self.assertEqual(cases["always_different"]["Attempts"], "3")
+        self.assertEqual(cases["always_different"]["Failure"], "mismatch")
+        self.assertEqual(cases["always_different"]["Calls"], "3")
+
+    def test_a_matching_snapshot_passes_on_the_first_check(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["same_from_start"]["Matched"], "True")
+        self.assertEqual(cases["same_from_start"]["Attempts"], "1")
+        self.assertEqual(cases["same_from_start"]["Failure"], "")
+        self.assertEqual(cases["same_from_start"]["Calls"], "1")
+
+    def test_snapshot_retry_budget_is_bounded_and_explicit(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("$Script:PagesSnapshotAttempts = 19", text)
+        self.assertIn("$Script:PagesSnapshotRetrySeconds = 10", text)
+        self.assertIn("tier-limit-keep: 3", text)
+
+
+class SnapshotCacheBust(unittest.TestCase):
+    """Every snapshot check gets its own cache key."""
+
+    def test_each_snapshot_check_uses_a_throwaway_query(self):
+        exe = _powershell_exe()
+        if exe is None:
+            self.skipTest("no PowerShell runtime on this runner")
+        functions = _extract_functions("Get-PagesSnapshotHash")
+        body = "\n".join([
+            functions,
+            "function Get-LiveAssetSha256 { param([string]$Url, [string]$Asset) "
+            "Write-Output ('URL=' + $Url + ';ASSET=' + $Asset) }",
+            "Write-Output (Get-PagesSnapshotHash 'https://abc12345.padiem-chat.pages.dev/')",
+            "Write-Output (Get-PagesSnapshotHash 'https://abc12345.padiem-chat.pages.dev')",
+        ])
+        lines = [line for line in _run_ps(exe, body) if line.startswith("URL=")]
+        self.assertEqual(len(lines), 2, lines)
+        urls = [line.split(";ASSET=", 1)[0].removeprefix("URL=") for line in lines]
+        self.assertTrue(all(line.endswith(";ASSET=index.html") for line in lines))
+        self.assertTrue(all("/?pc_check=" in url for url in urls), urls)
+        self.assertTrue(all(url.startswith("https://abc12345.padiem-chat.pages.dev/?pc_check=") for url in urls), urls)
+        self.assertNotEqual(urls[0], urls[1], "each fetch must use a fresh query")
+
+
 class DeploymentSnapshotIsCheckedFirst(unittest.TestCase):
     """STEP 4 captures the immutable deployment host; STEP 5 compares it
     before the alias, and degrades to the alias alone when absent."""
@@ -264,6 +366,7 @@ class DeploymentSnapshotIsCheckedFirst(unittest.TestCase):
         self.assertGreater(alias_at, snapshot_at, "the snapshot check runs before the alias")
         self.assertIn('Join-Path $stampStaticDir "index.html"', pages)
         self.assertIn("deployment snapshot index.html sha256 mismatch", pages)
+        self.assertIn("Invoke-PagesSnapshotVerify", pages)
 
     def test_the_deployment_url_parser_reads_only_the_hash_snapshot(self):
         exe = _powershell_exe()
