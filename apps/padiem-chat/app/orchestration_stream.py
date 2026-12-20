@@ -108,10 +108,11 @@ def _progress_label(kind: str, *, stage: str | None = None, tool_name: Any = Non
 
 
 # PR1.1 (나): the one label a caller may pin instead of the catalog default.
-# A PC window that ended before any dispatch existed must read as work that
-# never started, matching the notice copy the same lane sends as the delta.
+# A PC window that ended with no dispatch visible at the check reads as an
+# unconfirmed result, matching the notice copy the same lane sends as the
+# delta; a late dispatch may still exist.
 _PROGRESS_LABEL_OVERRIDES = {
-    "tool_failed": frozenset({"PC 작업을 시작하지 못했어요"}),
+    "tool_failed": frozenset({"PC 작업 결과를 확인하지 못했어요"}),
 }
 
 

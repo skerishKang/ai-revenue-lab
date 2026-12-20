@@ -127,8 +127,9 @@ async def test_no_dispatch_window_expiry_fails_tool_with_slow_copy(monkeypatch):
     started_frame = next(f for f in frames if f.get("kind") == "tool_started")
     assert started_frame["label"] == "PC 작업을 준비하는 중이에요"
     failed_frame = next(f for f in frames if f.get("kind") == "tool_failed")
-    # PR1.1 (나): never registered reads as never started, matching the body.
-    assert failed_frame["label"] == "PC 작업을 시작하지 못했어요"
+    # PR1.1 (나): no dispatch visible at the check reads as result
+    # unconfirmed, matching the body; a late dispatch may still exist.
+    assert failed_frame["label"] == "PC 작업 결과를 확인하지 못했어요"
     assert _delta_text(frames) == window.PC_PRE_DISPATCH_WAIT_TEXT
     assert "PC가 응답하지 않습니다" not in _delta_text(frames)
     assert "PC가 켜져 있고" not in _delta_text(frames)

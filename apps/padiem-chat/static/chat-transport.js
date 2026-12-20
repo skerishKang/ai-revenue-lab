@@ -14,6 +14,10 @@
   function orchestrationStreamingEnabled() {
     return window.PADIEM_CHAT_ORCHESTRATION_STREAM !== false;
   }
+  function requestLanguage() {
+    const lang = globalThis.__padiemLocale?.getCurrent?.();
+    return lang === "en" ? "en" : "ko";
+  }
   function invalidateOrchestrationReady() { orchestrationReadyAt = 0; }
   function orchestrationReadyCached() {
     return orchestrationReadyAt > 0 && Date.now() - orchestrationReadyAt < ORCHESTRATION_STATUS_TTL_MS;
@@ -457,7 +461,7 @@
   async function postOrchestration(path, payload, signal, requestPayload) {
     const response = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -764,7 +768,7 @@
     }
     const response = await fetch("/api/orchestration", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson" },
+      headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload || {}),
       signal,
     });

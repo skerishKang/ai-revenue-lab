@@ -1,8 +1,8 @@
 """AI 작업 상태 카드 PR1.1 (실제 브라우저, #9669 후속 2026-12-09).
 
 - (가) 진행 줄이 완료·실패 줄 하나로 교체된다(행 수 불변, 소요 시간 표시).
-- (나) PC 준비 줄이 pc_progress에서 실행 줄로 바뀌고, 등록 전 실패는
-  시작하지 못했어요로 본문 문구와 어긋나지 않는다.
+- (나) PC 준비 줄이 pc_progress에서 실행 줄로 바뀌고, 확인 시점에
+  디스패치가 없던 실패는 결과 미확인으로 본문 문구와 어긋나지 않는다.
 - (다) 실패 턴은 본문 문장 하나만 남고, 빨간 상자는 본문이 있을 때 다시
   시도 단추만 보인다. 카드 빨간 요약 줄과 참고 코드는 화면에 없다.
 캡처는 tempfile/cto-survey/pc-stage-captures 아래 s11-* 로 남긴다.
@@ -28,7 +28,7 @@ CONVERSATION_ID = "conv_pc_stage11"
 USER_TEXT = "연결된 PC로 드라이브 확인"
 SLOW_COPY = (
     "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
-    "PC 작업은 시작되지 않았습니다. 잠시 후 다시 시도해 주세요."
+    "PC 작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
 )
 ERROR_CODE = "pc_dispatch_no_result_in_window"
 FORBIDDEN = ("files_list", "claw.pc", "web_search", "tool_started", "tool_completed")
@@ -75,7 +75,7 @@ def _frames_for(case: str) -> bytes:
         return _sse(
             meta,
             _progress("tool_started", 1, "PC 작업을 준비하는 중이에요"),
-            _progress("tool_failed", 2, "PC 작업을 시작하지 못했어요", 3000),
+            _progress("tool_failed", 2, "PC 작업 결과를 확인하지 못했어요", 3000),
             ("delta", {"delta": SLOW_COPY}),
             ("done", {"done": True, "turn_status": "failed",
                       "error_code": ERROR_CODE,
@@ -309,7 +309,7 @@ class StageCard11(unittest.TestCase):
                     assert card["lifecycle"] == "failed", card
                     assert card["rows"] == [
                         "요청을 전달했어요.", "요청을 접수했어요.",
-                        "PC 작업을 시작하지 못했어요3초"], card
+                        "PC 작업 결과를 확인하지 못했어요3초"], card
                     assert card["heading"] == "AI 작업 상태", card
                     assert card["chipState"] == "failed", card
                     assert SLOW_COPY in card["text"], card

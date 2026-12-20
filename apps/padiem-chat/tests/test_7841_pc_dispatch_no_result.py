@@ -17,12 +17,12 @@ from app.orchestration_bridge import B62EngineOrchestrationBridge
 from app.orchestration_timing import OrchestrationTiming
 
 DEVICE_ID = "wYx8HR9Ou4C96Ys63dY8lYktUiTPf7PwRM8lclcOvW3V4KTM1Auk@Dd2cdXxSOwp"
-# No dispatch was ever registered, so the slow side is answer preparation:
-# the copy must not blame the PC (that wording is reserved for a registered
-# dispatch that failed to answer).
+# No dispatch was visible at the check, so the slow side was answer
+# preparation; a late dispatch may still exist, so the copy claims only that
+# the PC result was not confirmed and never that PC work did not start.
 GUIDANCE = (
     "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
-    "PC 작업은 시작되지 않았습니다. 잠시 후 다시 시도해 주세요."
+    "PC 작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
 )
 PC_NO_RESPONSE_TEXT = (
     "PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요."
@@ -127,11 +127,33 @@ async def test_no_result_inside_the_window_answers_the_fixed_notice():
     )
 
     assert result == (GUIDANCE, "chat_conv")
+    assert "PC 작업 결과를 확인하지 못했습니다" in result[0]
+    assert "시작되지 않았" not in result[0]
     assert PC_NO_RESPONSE_TEXT not in result[0]
     assert window.last_wait_reason() == window.PC_DISPATCH_NO_RESULT_CODE
     assert len(store.records) == 1
     assert store.records[0]["content"] == GUIDANCE
     assert store.records[0]["status"] == "failed"
+    assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
+
+
+async def test_no_result_notice_follows_the_request_locale():
+    store = _Store()
+    request = _request(_NoResultBridge())
+    request.headers = {"accept-language": "en-US,en;q=0.9"}
+    result = await _execute_chat_pc_files_lane(
+        request, store=store,
+        uid="usr_" + "1" * 32, subject_id="sub_1", workspace_id="ws_1",
+        user_text="Show me my PC D drive",
+        skill=SimpleNamespace(id="auto"), model_id="test/model",
+        conversation_id=None, device_id=DEVICE_ID, agent_plan=PLAN,
+        result_wait_seconds=0.02,
+    )
+
+    english = window.PC_PRE_DISPATCH_WAIT_TEXTS["en"]
+    assert result == (english, "chat_conv")
+    assert "We couldn't confirm the PC task result." in result[0]
+    assert store.records[0]["content"] == english
     assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
 
 

@@ -1720,11 +1720,12 @@ async def _model_first_ndjson(
             if reason == PC_DISPATCH_NO_RESULT_CODE and not pending:
                 # The lane ended the window without a result: the tool did
                 # not complete, whatever the notice text says. PR1.1 (나):
-                # no dispatch ever registered means the work never started,
-                # so the card row says so instead of blaming the PC.
+                # no dispatch visible at the check may still register late,
+                # so the card row says the result was not confirmed instead
+                # of claiming the PC work never started.
                 failed = progress.frame(
                     "tool_failed", tool_name=tool_call.name,
-                    label=("PC 작업을 시작하지 못했어요"
+                    label=("PC 작업 결과를 확인하지 못했어요"
                            if last_dispatch_state() == "none" else None),
                 )
                 if failed is not None:
