@@ -768,8 +768,10 @@ async def _account_delete(request, *, delete_all_services: bool, bookai_subject_
         if preparation.get("operation_id"):
             try:
                 await _abort_auth_account_deletion(request, preparation["subject_id"], preparation["operation_id"])
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion",
+                    stage="account_delete_abort_auth_lock", exc=exc)
 
 
 async def _account_delete_identity(request, *, bookai_subject_id: str | None):
@@ -1045,9 +1047,11 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                     preparation.clear()
                     try:
                         await _abort_auth_account_deletion(request, subject_id, auth_operation_id)
-                    except Exception:
+                    except Exception as exc:
                         # Auth's five-minute lease expires even if this compensating RPC is unavailable.
-                        pass
+                        log_swallowed_failure(
+                            _LOG, event="account_deletion",
+                            stage="shared_unlink_failed_abort_auth_lock", exc=exc)
                 return _auth_error(
                     503,
                     "shared_account_unlink_failed",
@@ -1060,8 +1064,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
             preparation.clear()
             try:
                 await _abort_auth_account_deletion(request, subject_id, auth_operation_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion",
+                    stage="account_delete_release_auth_lock", exc=exc)
         if shared_complete_pending:
             # The shared-login finish is the withdrawal's own external work:
             # one pending row naming the deleted subject, retried by the same

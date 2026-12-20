@@ -40,7 +40,7 @@
   "apps/padiem-ai-engine/app/streaming_service.py": 2,
   "apps/padiem-ai-engine/app/tool_execution_service.py": 1,
   "apps/padiem-ai-engine/app/web_research_service.py": 2,
-  "apps/padiem-chat/app/account_deletion.py": 14,
+  "apps/padiem-chat/app/account_deletion.py": 11,
   "apps/padiem-chat/app/account_model_selection_routes.py": 3,
   "apps/padiem-chat/app/account_object_cleanup.py": 0,
   "apps/padiem-chat/app/account_skill_revision.py": 1,
