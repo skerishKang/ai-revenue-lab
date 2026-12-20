@@ -123,7 +123,7 @@ def _open(browser, url, *, width, files=None):
     height = 844 if width <= 620 else 900
     ctx = browser.new_context(
         viewport={"width": width, "height": height},
-        locale="ko-KR", reduced_motion="reduce",
+        locale="ko-KR", timezone_id="Asia/Seoul", reduced_motion="reduce",
     )
     ctx.add_init_script("localStorage.removeItem('padiem-council-tool')")
     records = list(files or [])
