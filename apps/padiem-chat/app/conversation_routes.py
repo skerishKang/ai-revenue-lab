@@ -152,7 +152,10 @@ async def api_conversation_search(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         conversations = await store.search_conversations(uid, query, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_search", exc=exc)
         return _history_unavailable()
     response_query = query.strip()
     if query_limit is not None:
@@ -228,7 +231,10 @@ async def api_conversation_update(request: Request) -> JSONResponse:
             {"error": {"code": "conversation_pin_unavailable", "message": "대화 고정을 아직 사용할 수 없습니다."}},
             status_code=503,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_update", exc=exc)
         return _history_unavailable()
     if updated is None:
         return JSONResponse({"error": {"code": "not_found", "message": "대화를 찾을 수 없습니다."}}, status_code=404)
@@ -254,7 +260,10 @@ async def api_conversation_detail(request: Request) -> JSONResponse:
             return _trash_unavailable()
         try:
             deleted = await trash(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="conversation_routes",
+                stage="conversation_trash", exc=exc)
             return _history_unavailable()
         if not deleted:
             return _conversation_not_found()
@@ -317,7 +326,10 @@ async def api_conversation_restore(request: Request) -> JSONResponse:
         if not await restore(uid, cid, product_scope=PRODUCT_SCOPE_CHAT):
             return _conversation_not_found()
         restored = await store.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_restore", exc=exc)
         return _history_unavailable()
     if restored is None:
         return _conversation_not_found()
@@ -370,7 +382,10 @@ async def api_conversation_permanent_delete(request: Request) -> JSONResponse:
         return _invalid("conversation_title_confirmation_failed", "대화 제목을 확인해 주세요.")
     try:
         marked_at = await mark(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_routes",
+            stage="conversation_permanent_delete_mark", exc=exc)
         return _history_unavailable()
     if not marked_at:
         return _conversation_conflict(
