@@ -213,7 +213,7 @@ async def purge_expired_bookai_records(
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
-    cutoff_ms = int(current.astimezone(timezone.utc).timestamp() * 1000) - retention_days * 86_400_000
+    cutoff_ms = int(current.astimezone(timezone.utc).timestamp() * 1000) - retention_days * 86_400_000  # tier-limit-keep: 1 휴지통 30일 보관 기준 시각(밀리초), 등급 한도 아님
     if dry_run:
         row = await binding.prepare(
             "SELECT COUNT(*) AS n FROM bookai_records WHERE deleted = 1 AND updated_at < ?"

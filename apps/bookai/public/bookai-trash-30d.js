@@ -3,20 +3,20 @@
    남겨 컴2·다른 기기에도 즉시 전파한다. 30일 지난 묘비는 앱 시작 때 지운다. */
 (function (root) {
   'use strict';
-  const RETENTION_DAYS = 30;
+  const RETENTION_DAYS = 30; // tier-limit-keep: 1 휴지통 보관 30일(제품 결정), 사용량 한도 아님
   const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
-  const DAY_MS = 24 * 60 * 60 * 1000;
+  const DAY_MS = 24 * 60 * 60 * 1000; // tier-limit-keep: 1 하루를 밀리초로 환산, 사용량 한도 아님
   const KEY_MEMORY = 'storymemory.userMemories.v1';
   const KEY_ANN = 'storymemory.annotations.v2';
   const KEY_LAYER = 'storymemory.annotations.v1';
   const TRASH_KEYS = new Set([KEY_MEMORY, KEY_ANN, KEY_LAYER]);
   const AUTO_BACKUP_KEY = 'storymemory.autoBackup.preRestore.v1';
-  const TOAST_MS = 6000;
+  const TOAST_MS = 6000; // tier-limit-keep: 3 안내 줄 노출 6초(사용자 읽기 여유)
   const state = { groups: [], trashOpen: false, confirm: null, confirmBusy: false, toast: null, toastTimer: null, refreshTimer: null };
 
   function parse(value, fallback) { try { return JSON.parse(value) || fallback; } catch (_) { return fallback; } }
   function remap(value, fallback) { try { const x = JSON.parse(value); return x === null || x === undefined ? fallback : x; } catch (_) { return fallback; } }
-  function clip(text, limit = 40) {
+  function clip(text, limit = 40) { // tier-limit-keep: 3 휴지통 제목 표시 상한(글자)
     const s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
     return s.length > limit ? s.slice(0, limit - 1).trimEnd() + '…' : s;
   }
