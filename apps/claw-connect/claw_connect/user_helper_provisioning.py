@@ -64,6 +64,9 @@ ADMINISTRATORS_SID = "S-1-5-32-544"
 _SID = re.compile(r"^S-1-[0-9]+(-[0-9]+)+$")
 _FULL = 0x1F01FF
 _READ = 0x120089
+#: Read plus execute: what the installer names the signed-in user with on the helper's folder (the helper
+#: must run from it) and what a Users entry on the direct settings file carries. No bit that changes anything.
+_READ_EXECUTE = 0x1200A9
 _SDDL_ACCOUNTS = {"SY": SYSTEM_SID, "BA": ADMINISTRATORS_SID}
 _SDDL_RIGHTS = {"FA": _FULL, "FR": _READ}
 

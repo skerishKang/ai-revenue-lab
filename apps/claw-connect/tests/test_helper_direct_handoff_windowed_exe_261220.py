@@ -9,7 +9,7 @@ test cannot show that; only the shipped artifact can.
 The first half of this file runs anywhere: the queue's command text must name flags and a result
 name the helper's own parser and name check accept. The second half needs the Actions job that
 builds the EXE (PADIEM_HELPER_EXE): it stages that EXE in an otherwise empty helper folder of a
-disposable runner, runs the command text the queue builds - wrapped the way the PC executor wraps a
+disposable runner - made by the installer's own folder function, so it carries the descriptor a real PC has - runs the command text the queue builds - wrapped the way the PC executor wraps a
 command, and as SYSTEM like the executor - and reads what comes back. It never runs on a PC that
 already has a helper folder.
 """
@@ -28,16 +28,23 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from claw_connect import helper_direct_handoff as handoff  # noqa: E402
+from claw_connect import helper_direct_settings as direct_settings  # noqa: E402
+from claw_connect import helper_install_startup as startup  # noqa: E402
 from claw_connect import user_helper_service as service  # noqa: E402
 from claw_connect.user_helper_provisioning import (  # noqa: E402
     ADMINISTRATORS_SID, SECRET_DIR, SYSTEM_SID, WindowsSecurity, descriptor_facts,
@@ -167,21 +174,61 @@ def _clear(folder: Path, *, remove_folder: bool) -> None:
                 pass
 
 
+INSTALLER = ROOT.parents[1] / "scripts" / "pc_pairing" / "install-padiem-pc.ps1"
+_BLOCK_START = "# ---- the user-session helper the one-click install also provisions ----\n"
+_BLOCK_END = "\nfunction Format-PadiemCode {"
+_MAKE_FOLDER = (
+    "param([string] $Block, [string] $ProgramData, [string] $UserSid)\n"
+    "$ErrorActionPreference = 'Stop'\n"
+    "$env:ProgramData = $ProgramData\n"
+    ". $Block\n"
+    "$reason = Protect-PadiemHelperStateDir -Path $PadiemUserHelperStateDir -UserSid $UserSid\n"
+    "[Console]::Out.WriteLine('REASON=[' + $reason + ']')\n"
+)
+
+
+def _make_installer_folder(folder: Path, user_sid: str, workdir: Path) -> None:
+    """Make the helper folder with the installer's own function, so it carries the descriptor a real PC has.
+
+    That function is cut out of the install script the way the install tests cut it. It names SYSTEM
+    and the Administrators in full and the signed-in user read and execute, and the Administrators
+    own the folder. Windows PowerShell is started without the module path a newer PowerShell leaves.
+    """
+    wrapper = INSTALLER.read_text(encoding="utf-8-sig")
+    block = workdir / "helper-block.ps1"
+    block.write_text(wrapper[wrapper.index(_BLOCK_START):wrapper.index(_BLOCK_END)], encoding="utf-8-sig")
+    script = workdir / "make-helper-folder.ps1"
+    script.write_text(_MAKE_FOLDER, encoding="utf-8-sig")
+    environment = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    done = subprocess.run(
+        [_system_tool("WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive",
+         "-ExecutionPolicy", "Bypass", "-File", str(script), str(block), str(folder.parent), user_sid],
+        capture_output=True, text=True, errors="replace", timeout=120, check=False, env=environment)
+    assert done.returncode == 0 and "REASON=[]" in done.stdout, done.stdout + done.stderr
+    block.unlink(missing_ok=True)
+    script.unlink(missing_ok=True)
+
+
+def _is_the_installers_folder(folder: Path, user_sid: str) -> bool:
+    """SYSTEM and the Administrators in full, this user read and execute, the Administrators the owner."""
+    security = WindowsSecurity()
+    _owner, _cut, entries = descriptor_facts(security.describe(str(folder)))
+    return (security.owner_sid(str(folder)) == ADMINISTRATORS_SID
+            and {(account, mask) for account, mask, _inherited in entries}
+            == {(SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), (user_sid, 0x1200A9)})
+
+
 @contextlib.contextmanager
 def staged_folder(folder: Path, exe: Path, workdir: Path):
-    """An empty helper folder locked to SYSTEM and Administrators, holding the EXE and a device id."""
+    """An empty helper folder made by the installer's own function, holding the EXE and a device id."""
     if folder.exists() and any(folder.iterdir()):
         pytest.skip("the helper folder is not empty, so it is not a disposable runner's")
+    assert folder.name == "Padiem", "the installer names the helper folder Padiem under ProgramData"
     created = not folder.exists()
-    folder.mkdir(parents=True, exist_ok=True)
+    user_sid = WindowsSecurity().current_user_sid()
     try:
-        # The helper trusts a folder only when SYSTEM or the Administrators own it and nobody else
-        # may write to it; an elevated token may name the Administrators group as the owner.
-        for arguments in (["/setowner", "*S-1-5-32-544"],
-                          ["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]):
-            done = subprocess.run([_system_tool("icacls.exe"), str(folder), *arguments],
-                                  capture_output=True, text=True, errors="replace", timeout=60, check=False)
-            assert done.returncode == 0, done.stdout + done.stderr
+        _make_installer_folder(folder, user_sid, workdir)
+        assert _is_the_installers_folder(folder, user_sid), "the folder is not the one the installer makes"
         (folder / handoff.STATUS_NAME).write_text(json.dumps({"device_id": DEVICE}), encoding="ascii")
         shutil.copy2(exe, folder / EXE_NAME)
         yield Stage(folder, workdir)
@@ -331,9 +378,66 @@ def check_unwritable_folder(stage: Stage, commands, *, folder_text: str | None =
     assert _leftovers(stage.folder) == []
 
 
+def _seal(public_hex: str, payload: dict) -> str:
+    """A sealed envelope for the key the PC made, the way the queue seals it."""
+    ephemeral = X25519PrivateKey.generate()
+    shared = ephemeral.exchange(X25519PublicKey.from_public_bytes(bytes.fromhex(public_hex)))
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=handoff.WRAP_INFO).derive(shared)
+    nonce = os.urandom(12)
+    epk = ephemeral.public_key().public_bytes_raw()
+    sealed = AESGCM(key).encrypt(nonce, json.dumps(payload, separators=(",", ":")).encode("ascii"),
+                                 handoff.WRAP_INFO + epk)
+    raw = {"v": 1, "epk": epk.hex(), "nonce": nonce.hex(), "ct": sealed.hex()}
+    return base64.b64encode(json.dumps(raw, separators=(",", ":")).encode("ascii")).decode("ascii")
+
+
+def check_full_handoff(stage: Stage, commands, *, folder_text: str | None = None) -> None:
+    """Both rounds end to end, then the files they leave are read by the helper's own readers.
+
+    Round two needs a signed-in console user for the ticket; a machine without one skips here.
+    """
+    key_file = stage.folder / handoff.KEY_NAME
+    printed, code = run_as_system(
+        stage, _as_sent(commands, commands.step_one_command(_dispatch_id(), 600), folder_text))
+    assert code == 0, (printed, code)
+    public = printed.split()[1][len(handoff.KEY_MARKER):]
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    payload = {"v": 1, "handle": "a" * 64, "device_id": DEVICE,
+               "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (expires.microsecond // 1000),
+               "door_origin": "https://mcp.padiem.net", "report_origin": "https://chat.padiem.net"}
+    printed, code = run_as_system(stage, _as_sent(
+        commands, commands.step_two_command(_seal(public, payload), _dispatch_id()), folder_text))
+    if printed.split() == [handoff.REFUSED_MARKER + "no_user_sid"]:
+        pytest.skip("this machine has no signed-in console user to name on the ticket")
+    assert code == 0 and printed.split() == [handoff.DONE_MARKER], (printed, code)
+    assert not key_file.exists() and _leftovers(stage.folder) == []
+
+    security = WindowsSecurity()
+    found = direct_settings.read_direct_settings(stage.folder)
+    assert (found.door_host, found.report_host) == ("mcp.padiem.net", "chat.padiem.net")
+    settings_entries = descriptor_facts(security.describe(str(stage.folder / handoff.SETTINGS_NAME)))[2]
+    # Windows spells the Users group with its two-letter alias.
+    assert {({"BU": "S-1-5-32-545"}.get(account, account), mask)
+            for account, mask, _flags in settings_entries} == {
+        (SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), ("S-1-5-32-545", 0x1200A9)}
+    ticket = stage.folder / handoff.TICKET_NAME
+    ticket_entries = descriptor_facts(security.describe(str(ticket)))[2]
+    (console_user,) = {account for account, _mask, _flags in ticket_entries} - {SYSTEM_SID, ADMINISTRATORS_SID}
+    assert {(account, mask) for account, mask, _flags in ticket_entries}.issuperset(
+        {(SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), (console_user, 0x120089)})
+    assert security.owner_sid(str(ticket)) == SYSTEM_SID
+    if console_user == security.current_user_sid():  # the helper's reader judges the ticket as the user it names
+        assert startup.read_activation(str(stage.folder / "helper.secret"), device_id=DEVICE,
+                                       name=startup.DIRECT_TICKET_NAME) is not None
+
+
 def test_both_commands_get_their_markers_and_exit_codes_from_the_windowless_exe(staged):
     check_both_rounds(staged, _queue_commands())
 
 
 def test_a_helper_that_leaves_no_result_file_still_gets_an_answer_and_its_exit_code(staged):
     check_unwritable_folder(staged, _queue_commands())
+
+
+def test_a_full_handoff_leaves_files_the_helpers_own_readers_accept(staged):
+    check_full_handoff(staged, _queue_commands())
