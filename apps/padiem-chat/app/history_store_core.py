@@ -175,14 +175,26 @@ class StoreCore:
         bucket = self.full_context_bucket
         if bucket is None:
             return
+        failed: list[str] = []
         for key in keys:
             try:
                 result = bucket.delete(key)
                 if inspect.isawaitable(result):
                     await result
-            except Exception:
-                # DB owner/row authority remains independent of R2 cleanup.
-                pass
+            except Exception as exc:
+                # DB owner/row authority remains independent of R2 cleanup;
+                # the key waits in the existing daily cleanup pending table.
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="delete_full_keys", exc=exc)
+                failed.append(key)
+        if failed:
+            from .account_object_cleanup import queue_failed_object_keys
+
+            await queue_failed_object_keys(
+                getattr(self, "db", None), failed, logger=_LOG,
+                event="history_store_core", stage="queue_failed_object_keys",
+            )
 
     async def _delete_orphan_full_keys(self, keys: list[tuple[str, str]]) -> None:
         """Remove only the originals whose own message row never landed.

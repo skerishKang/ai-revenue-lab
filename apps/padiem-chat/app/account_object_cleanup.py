@@ -98,15 +98,21 @@ async def delete_account_objects(
             failed.append(key)
             continue
     if failed and db is not None:
-        await _queue_failed_object_keys(db, failed, now=now)
+        await queue_failed_object_keys(db, failed, now=now)
     return deleted
 
 
-async def _queue_failed_object_keys(
+async def queue_failed_object_keys(
     db: Any, failed: list[str], *, now: str | None = None,
+    logger: logging.Logger | None = None,
+    event: str = "account_object_cleanup",
+    stage: str = "queue_failed_object_keys",
 ) -> None:
+    """Queue failed object keys in the existing daily cleanup pending table."""
     from .account_cleanup_pending import KIND_R2_KEY, pending_insert_statements
 
+    if db is None or not failed:
+        return
     stamp = now or datetime.now(timezone.utc).isoformat()
     try:
         statements = pending_insert_statements(
@@ -115,5 +121,10 @@ async def _queue_failed_object_keys(
             await statement.run()
     except Exception as exc:
         log_swallowed_failure(
-            _LOG, event="account_object_cleanup",
-            stage="queue_failed_object_keys", exc=exc)
+            logger or _LOG, event=event, stage=stage, exc=exc)
+
+
+async def _queue_failed_object_keys(
+    db: Any, failed: list[str], *, now: str | None = None,
+) -> None:
+    await queue_failed_object_keys(db, failed, now=now)

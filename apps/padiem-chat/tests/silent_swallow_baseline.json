@@ -202,7 +202,7 @@
   "apps/padiem-chat/app/grounding.py": 1,
   "apps/padiem-chat/app/history_reference.py": 1,
   "apps/padiem-chat/app/history_store_conversations.py": 1,
-  "apps/padiem-chat/app/history_store_core.py": 2,
+  "apps/padiem-chat/app/history_store_core.py": 1,
   "apps/padiem-chat/app/history_store_runs.py": 1,
   "apps/padiem-chat/app/home_product_access_routes.py": 0,
   "apps/padiem-chat/app/httpx_compat.py": 4,
@@ -317,5 +317,5 @@
   "apps/padiem-chat/app/web_xlsx_quote_write_engine_client.py": 1,
   "apps/padiem-chat/app/worker_config.py": 1,
   "apps/padiem-chat/app/worker_orchestration.py": 2,
-  "apps/padiem-chat/app/workspace_storage.py": 3
+  "apps/padiem-chat/app/workspace_storage.py": 2
 }
