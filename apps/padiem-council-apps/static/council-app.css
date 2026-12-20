@@ -3420,3 +3420,117 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
 @media (max-width: 767px) {
   #councilMain { padding-bottom: 76px; }
 }
+
+/* #10192 1: logged-in desktop header keeps brand and account on one line;
+   the search field gives up width first when the row is tight. */
+.council-brand-name { white-space: nowrap; flex-shrink: 0; }
+.council-badge-action { white-space: nowrap; flex-shrink: 0; }
+@media (min-width: 901px) {
+  .council-topbar { flex-wrap: nowrap; }
+  .council-brand { flex: 0 0 auto; min-width: 0; }
+  .council-nav { flex: 0 0 auto; min-width: 0; }
+  .council-nav-item { flex: 0 0 auto; }
+  .council-topbar-actions { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; }
+  .council-tool-search-wrap {
+    flex: 0 1 auto;
+    width: clamp(44px, calc(14vw + 62px), 270px);
+    min-width: 0;
+  }
+  .council-tool-search { width: 100%; min-width: 0; }
+  .council-tool-search-input { flex: 1 1 auto; width: auto; min-width: 0; }
+  .council-tool-search-go { flex: 0 0 36px; }
+  .council-tier { flex: 0 0 auto; }
+  .council-theme { flex: 0 0 auto; }
+}
+
+/* #10192 3: saved-list captions keep words and the date whole; on a phone
+   only the title clamps to two lines with an ellipsis and the full name title. */
+.council-saved-item .council-saved-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 2px;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+}
+.council-saved-title { flex: 1 1 auto; min-width: 0; word-break: keep-all; overflow-wrap: break-word; }
+.council-saved-meta { flex: 0 0 auto; }
+.council-saved-meta,
+.council-saved-date,
+.council-saved-count,
+.council-saved-meta-sep { white-space: nowrap; }
+@media (max-width: 620px) {
+  .council-saved-item .council-saved-open {
+    display: block;
+    line-height: 1.45;
+  }
+  .council-saved-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    line-height: 1.45;
+  }
+  .council-saved-meta { display: inline-block; white-space: nowrap; font-size: 14px; }
+  .council-saved-meta-sep { font-size: 14px; }
+}
+
+/* #10192 4: the reference box folds into one line on a phone; opening it
+   restores the existing fieldset/box, while desktop keeps it open. */
+.council-pc-ref-toggle { display: none; }
+@media (max-width: 767px) {
+  .council-card-body .council-form { gap: 8px; }
+  .council-pc-ref-fieldset {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    display: block;
+  }
+  .council-pc-ref-fieldset > legend { display: none; }
+  .council-pc-ref-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 14px;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    text-align: left;
+    border: 1px solid var(--council-border);
+    border-radius: 999px;
+    background: var(--council-surface);
+    color: var(--council-text);
+    cursor: pointer;
+  }
+  .council-pc-ref-toggle::after { content: "▾"; flex: 0 0 auto; }
+  .council-pc-ref-wrap.is-open .council-pc-ref-toggle::after { content: "▴"; }
+  .council-pc-ref-wrap:not(.is-open) .council-pc-ref { display: none; }
+  .council-pc-ref-wrap.is-open .council-pc-ref { display: grid; margin-top: 8px; }
+  .council-pc-ref-fieldset:has(.council-pc-ref-wrap.is-open) {
+    border: 1px solid var(--council-border);
+    border-radius: 14px;
+    padding: 14px;
+    display: grid;
+    gap: 8px;
+  }
+  .council-pc-ref-fieldset:has(.council-pc-ref-wrap.is-open) > legend { display: block; }
+}
+
+/* #10192 1: 1024px is tight once the grade picker joins the row; the less
+   important spacing and search field yield before the brand/account labels. */
+@media (min-width: 901px) and (max-width: 1120px) {
+  .council-topbar { padding-inline: 20px; gap: 8px; }
+  .council-nav { gap: 8px; }
+  html.council-in-workspace .council-nav .council-nav-item { padding-inline: 8px; }
+}
+
+/* #10192 3: keep the list's grid/flex items min-width 0 so the clamped title
+   can actually shrink inside the 390 card. */
+.council-saved-list ul { grid-template-columns: minmax(0, 1fr); }
+.council-saved-item { min-width: 0; }
