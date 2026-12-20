@@ -526,9 +526,9 @@ Object.assign(SCENARIOS, {
     await s.ctx.window.PadiemCouncilApps.init();
     await sleep(40);
     const speechLabels = find(s, "councilSpeechSaved")
-      .querySelectorAll(".council-saved-open").map((b) => text(b));
+      .querySelectorAll(".council-saved-open").map((b) => deepText(b));
     const snsLabels = find(s, "councilSnsSaved")
-      .querySelectorAll(".council-saved-open").map((b) => text(b));
+      .querySelectorAll(".council-saved-open").map((b) => deepText(b));
     return {
       speechLabels, snsLabels,
       seoulHour: new Date("2026-12-19T15:30:00Z").getHours(),
@@ -618,5 +618,78 @@ Object.assign(SCENARIOS, {
       meetingOpen, meetingChoice, meetingCancel, meetingAfterCancel,
       alerts, pageErrors,
     };
+  },
+  async book_cleanup_1220b() {
+    // #10192 2: activity-book display markers are cleaned before and after the
+    // fact-check pass; the fact-check note sits below the result body.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    chatPayloads.length = 0;
+    alerts.length = 0;
+    pageErrors.length = 0;
+    const NL = String.fromCharCode(10);
+    stored("기록.txt", "회의 일시: 2026-12-01T10:00" + NL + NL + "원문 내용",
+           "text/plain", null, null, "meeting");
+    const dirtyDraft = [
+      "### 1. 책 제목 후보",
+      "**다솜동 활동집**",
+      "---",
+      "* 첫째 항목",
+      "- 둘째 항목",
+      "본문은 그대로 **강조**입니다.",
+    ].join(NL);
+    const dirtyChecked = [
+      "### 1. 책 제목 후보",
+      "**고친 활동집**",
+      "---",
+      "* 고친 항목",
+      "- 고친 둘째",
+      "고친 본문",
+      "",
+      "고친 곳: 2",
+    ].join(NL);
+    chatResponseOverride = [sseResponse([dirtyDraft]), sseResponse([dirtyChecked])];
+    const s = spawnSession();
+    await s.ctx.window.PadiemCouncilApps.init();
+    await sleep(30);
+    const meetingBtn = s.root.querySelectorAll(".council-card-select")
+      .find((b) => b.dataset.tool === "meeting");
+    if (meetingBtn) await meetingBtn.dispatch("click");
+    await sleep(60);
+    const cb = find(s, "councilMeetingArchive").querySelector(".council-book-check");
+    cb.checked = true;
+    await find(s, "councilBookGenerate").dispatch("click");
+    await sleep(60);
+    const result = find(s, "councilBookResult");
+    const order = result.children.map((n) => n.id || n.className || n.tagName);
+    const prompts = chatPayloads.map((p) => p && p.messages && p.messages[0] ? p.messages[0].content : "");
+    const success = {
+      output: find(s, "councilBookOutput").value,
+      fact: text(find(s, "councilBookFactResult")),
+      prompt1: prompts[0] || "",
+      prompt2: prompts[1] || "",
+      order,
+      factCheckIndex: order.indexOf("councilBookFactCheck"),
+      factResultIndex: order.indexOf("councilBookFactResult"),
+      outputIndex: order.indexOf("councilBookOutput"),
+    };
+    // Failure path: the fact-check request answers 503; the draft stays clean
+    // and the same guidance still sits below the body.
+    chatResponseOverride = [sseResponse([dirtyDraft]), json({ error: { code: "unavailable" } }, 503)];
+    await find(s, "councilBookGenerate").dispatch("click");
+    await sleep(60);
+    const failOrder = result.children.map((n) => n.id || n.className || n.tagName);
+    const failure = {
+      output: find(s, "councilBookOutput").value,
+      fact: text(find(s, "councilBookFactResult")),
+      order: failOrder,
+      factCheckIndex: failOrder.indexOf("councilBookFactCheck"),
+      outputIndex: failOrder.indexOf("councilBookOutput"),
+    };
+    chatResponseOverride = null;
+    const api = s.ctx.window.PadiemCouncilApps;
+    const bookPrompt = api.meeting.buildBookPrompt(["[기록: 기록.txt]" + NL + "원문 내용"]);
+    return { success, failure, bookPrompt, alerts, pageErrors };
   },
 });

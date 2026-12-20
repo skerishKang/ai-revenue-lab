@@ -1008,7 +1008,7 @@ const SCENARIOS = {
       await sleep(40);
     };
     const speechList = () => s.root.querySelectorAll(".council-saved-open")
-      .map((n) => String(n.textContent).trim().replace(/ \(.*/, ""));
+      .map((n) => deepText(n).trim().replace(/ \(.*/, ""));
     const archiveList = () => {
       const arc = find(s, "councilMeetingArchive");
       return arc ? arc.querySelectorAll(".council-archive-item").map((li) => {
@@ -1268,7 +1268,7 @@ const SCENARIOS = {
     const recordLabels = archiveB.querySelectorAll("li button")
       .map((b) => text(b)).filter((value) => value.indexOf("활동집 - ") !== 0);
     const speechLabelsB = find(B, "councilSpeechSaved").querySelectorAll(".council-saved-open")
-      .map((b) => text(b));
+      .map((b) => deepText(b));
 
     let reopened = null;
     let resultHiddenAfterOpen = null;
@@ -1343,7 +1343,7 @@ const SCENARIOS = {
     await refButton.dispatch("click");
     await sleep(20);
     const styleAfterRef = speechForm.querySelector("[name=style]").value;
-    const savedListLabels = speechSaved.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const savedListLabels = speechSaved.querySelectorAll(".council-saved-open").map((b) => deepText(b));
 
     // The generation that follows the 참고로 선택 must fence the picked
     // manuscript as the style sample, like a pasted one (#5731).
@@ -1526,7 +1526,7 @@ const SCENARIOS = {
     await sleep(60);
 
     const speechSavedB = find(B, "councilSpeechSaved");
-    const speechLabelsB = speechSavedB.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const speechLabelsB = speechSavedB.querySelectorAll(".council-saved-open").map((b) => deepText(b));
     const speechRefCountB = speechSavedB.querySelectorAll(".council-speech-use-ref").length;
 
     const photoCountB = text(find(B, "councilSnsPhotoCount"));
@@ -2152,11 +2152,11 @@ const SCENARIOS = {
     const speechNotice = text(find(s, "councilSpeechNotice"));
     const speechBody = find(s, "councilSpeechOutput").value;
 
-    const speechLabels = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open").map((b) => text(b));
+    const speechLabels = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open").map((b) => deepText(b));
 
     // a stored SNS draft is listed and reopens
     const snsList = find(s, "councilSnsSaved");
-    const snsLabels = snsList.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const snsLabels = snsList.querySelectorAll(".council-saved-open").map((b) => deepText(b));
     await snsList.querySelectorAll(".council-saved-open")[0].dispatch("click");
     await sleep(30);
     const snsBody = find(s, "councilSnsOutput").value;

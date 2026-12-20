@@ -476,7 +476,7 @@
     return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate());
   }
 
-  function savedFileCaption(file) {
+  function savedFileCaptionParts(file) {
     const name = storedName(file);
     let title = name.replace(/\.txt$/i, "");
     const stamp = localDateStamp(file.updated_at || file.created_at)
@@ -489,7 +489,30 @@
     }
     const count = Number(file.content_chars);
     const chars = Number.isFinite(count) && count > 0 ? count + "자" : "";
-    return [title, stamp, chars].filter(Boolean).join(" · ");
+    return { title, stamp, chars, fullName: name };
+  }
+
+  function savedFileCaption(file) {
+    const parts = savedFileCaptionParts(file);
+    return [parts.title, parts.stamp, parts.chars].filter(Boolean).join(" · ");
+  }
+
+  // #10192 3: keep the title, date and count as separate pieces so the 390
+  // list can clamp only the title and never split the date.
+  function applySavedFileCaption(button, file) {
+    const parts = savedFileCaptionParts(file);
+    const title = el("span", "council-saved-title", parts.title);
+    title.setAttribute("title", parts.fullName || parts.title);
+    button.appendChild(title);
+    if (parts.stamp || parts.chars) {
+      const meta = el("span", "council-saved-meta");
+      meta.appendChild(el("span", "council-saved-meta-sep", " · "));
+      if (parts.stamp) meta.appendChild(el("span", "council-saved-date", parts.stamp));
+      if (parts.stamp && parts.chars) meta.appendChild(el("span", "council-saved-meta-sep", " · "));
+      if (parts.chars) meta.appendChild(el("span", "council-saved-count", parts.chars));
+      button.appendChild(meta);
+    }
+    return button;
   }
 
   function addPagedSavedRows(container, list, files, render) {
@@ -871,6 +894,20 @@
       removedRemaining = true;
     }
     return end;
+  }
+  // #10192 2: activity-book display cleanup. Only display markers are removed;
+  // the prose itself is untouched. Applied before and after the fact-check pass.
+  function cleanBookDraft(text) {
+    let value = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+    value = value.replace(/\*\*([\s\S]*?)\*\*/g, "$1");
+    const lines = value.split("\n")
+      .filter((line) => !/^[ \t]*---[ \t]*$/.test(line))
+      .map((line) => {
+        let next = line.replace(/^[ \t]*#{1,6}[ \t]*/, "");
+        next = next.replace(/^([ \t]*)[*-][ \t]+/, "$1· ");
+        return next;
+      });
+    return lines.join("\n");
   }
   // 261220 C: the submit button and notice line tick together every second as
   // '생성 중… N초' and stop as soon as generation ends.
@@ -1300,6 +1337,19 @@
     const list = el("ul", "council-pc-ref-list");
     list.hidden = true;
     box.append(pick, note, list, status);
+    // #10192 4: on a phone the whole reference section folds into one line;
+    // desktop CSS hides this toggle and keeps the original open box.
+    const wrap = el("div", "council-pc-ref-wrap");
+    const toggle = el("button", "council-pc-ref-toggle", "PC 글 참고 열기");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+      const open = !wrap.classList.contains("is-open");
+      if (open) wrap.classList.add("is-open");
+      else wrap.classList.remove("is-open");
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    wrap.append(toggle, box);
     const files = [];
 
     function say(text) {
@@ -1380,7 +1430,7 @@
     }
 
     return {
-      box,
+      box: wrap,
       check,
       read() {
         const lineBreak = String.fromCharCode(10);
@@ -1645,7 +1695,7 @@
       const form = el("form", "council-form");
       form.id = "councilSpeechForm";
 
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "참고 글"));
       pcSection = createPcReferenceSection();
       refFieldset.appendChild(pcSection.box);
@@ -1776,7 +1826,7 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "council-saved-open";
-          btn.textContent = savedFileCaption(f);
+          applySavedFileCaption(btn, f);
           btn.title = f.name;
           btn.addEventListener("click", async () => {
             const content = await fetchProjectFile(pid, f.id);
@@ -1975,7 +2025,7 @@
     function buildForm(host) {
       const form = el("form", "council-form");
       form.id = "councilSnsForm";
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "참고 글"));
       pcSection = createPcReferenceSection();
       refFieldset.appendChild(pcSection.box);
@@ -2508,7 +2558,8 @@
         savedList.appendChild(ul);
         addPagedSavedRows(savedList, ul, drafts, (f) => {
           const li = el("li", "council-saved-item");
-          const btn = el("button", "council-saved-open", savedFileCaption(f));
+          const btn = el("button", "council-saved-open");
+          applySavedFileCaption(btn, f);
           btn.title = f.name;
           btn.type = "button";
           btn.addEventListener("click", async () => {
@@ -2786,7 +2837,7 @@
       // file brought here is the meeting text itself, not a style reference,
       // so it goes into 회의 내용 where the writer can trim it before the
       // summary. Same PC window, same reads (#5895/#6584) — no new path.
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "회의 원문 가져오기"));
       pcSection = createPcReferenceSection({
         pickLabel: "내 PC에서 회의 원문 가져오기",
@@ -2980,7 +3031,6 @@
         factResult.id = "councilBookFactResult";
         factResult.setAttribute("role", "status");
         factResult.hidden = true;
-        bookResult.append(factCheck, factResult);
         bookResult.appendChild(el("h3", null, "활동집 초안"));
         const bookOutput = document.createElement("textarea");
         bookOutput.id = "councilBookOutput";
@@ -3012,6 +3062,9 @@
         bookActions.append(bookCopy, bookSave, bookHwpx, bookDocx, bookDl, bookPcSave);
         bookActions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
         bookResult.appendChild(bookActions);
+        // #10192 2: the fact-check guidance comes after the result body/actions,
+        // so it never reads before the draft itself.
+        bookResult.append(factCheck, factResult);
 
         const bookBtn = el("button", "council-generate", "선택 기록으로 활동집 초안 생성");
         bookBtn.type = "button";
@@ -3236,24 +3289,26 @@
             factResult.hidden = true;
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
-              setResultValue(bookOutput, partial);
+              setResultValue(bookOutput, cleanBookDraft(partial));
               bookResult.hidden = false;
             });
+            const draft = cleanBookDraft(answer);
+            setResultValue(bookOutput, draft);
             // Same stream route and util scope as the generation call: a second
             // pass brings overstated sentences back to the source level.
-            let final = answer;
+            let final = draft;
             let factMessage = "";
             try {
-              const checked = await apiChat(buildBookFactCheckPrompt(contents, answer), "meeting");
+              const checked = await apiChat(buildBookFactCheckPrompt(contents, draft), "meeting");
               const countMatch = /(?:^|\n)\s*고친\s*곳\s*:\s*(\d+)\s*$/.exec(checked);
               const count = countMatch ? Number(countMatch[1]) : 0;
-              final = (countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
+              final = cleanBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
               factMessage = count > 0 ? "원문과 대조해 " + count + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
-            setResultValue(bookOutput, final);
+            setResultValue(bookOutput, cleanBookDraft(final));
             factResult.textContent = factMessage;
             factResult.hidden = !factMessage;
             bookResult.hidden = false;
