@@ -35,7 +35,7 @@ _PC_RESULT_STATUS_WORDS = frozenset({"pending", "running", "completed", "failed"
 _PC_RESULT_REASON_WORDS = frozenset(
     {
         "stored", "already_completed", "same_message", "summary_same",
-        "summary_guard", "other",
+        "summary_guard", "run_terminal", "other",
     }
 )
 
