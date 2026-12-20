@@ -459,7 +459,9 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
                 workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
         except TrashCursorError:
             return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="calendar_routes", stage="calendar_work_logs_list_trashed", exc=exc)
             return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
@@ -479,7 +481,9 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
             end_date=end_d,
             limit=limit_val,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_logs_list", exc=exc)
         return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
 
     return JSONResponse(
@@ -521,7 +525,9 @@ async def calendar_appointments_create(request: Request) -> JSONResponse:
         saved = await store.add_appointment(apt)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointments_create", exc=exc)
         return _error(500, "appointment_creation_failed", "일정 생성에 실패했습니다.")
 
     return JSONResponse(
@@ -569,7 +575,9 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
                 workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
         except TrashCursorError:
             return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="calendar_routes", stage="calendar_appointments_list_trashed", exc=exc)
             return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
@@ -587,7 +595,9 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
             end_date=end_d,
             limit=limit_val,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointments_list", exc=exc)
         return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
 
     return JSONResponse(
@@ -644,7 +654,9 @@ async def calendar_appointment_manage(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "appointment": project_appointment(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointment_manage", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to change appointment")
 
 
@@ -688,7 +700,9 @@ async def calendar_work_log_manage(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "work_log": project_work_log(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_log_manage", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to change work log")
 
 
@@ -734,7 +748,9 @@ async def _calendar_completion(request: Request, *, kind: str) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_completion", exc=exc)
         return _error(500, "completion_mutation_failed", "완료 상태를 저장하지 못했습니다.")
     if saved is None:
         return _error(404, not_found_code, "캘린더 항목을 찾을 수 없습니다.")
@@ -764,7 +780,9 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
         record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="appointment_restore_get_trashed", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")
@@ -778,7 +796,9 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
     try:
         restored = await restore_fn(workspace_id, uid, appointment_id)
         saved = await store.get_appointment(workspace_id, appointment_id, owner_id=uid) if restored else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="appointment_restore", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
     if restored is not True or saved is None:
         return _error(404, "appointment_not_found", "Appointment not found")
