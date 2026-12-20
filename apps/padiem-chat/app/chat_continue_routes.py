@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -45,6 +46,10 @@ from .model_policy import request_tier_context, resolve_request_model_policy
 from .request_contract import MAX_BROWSER_BODY_BYTES
 from .usage_gate import UsageGate
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _continuation_unavailable() -> JSONResponse:
@@ -91,7 +96,9 @@ async def _api_chat_continue_body(request: Request):
         return _continuation_unavailable()
     try:
         conversation = await store.get_conversation(uid, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_continue_routes", stage="load_conversation", exc=exc)
         return _history_unavailable()
     if conversation is None:
         return _conversation_not_found()
@@ -154,7 +161,9 @@ async def _api_chat_continue_body(request: Request):
                 request.app.state.central_model_policy_store,
                 request.app.state.b14_catalog_source,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="chat_continue_routes", stage="create_dispatch_guard", exc=exc)
             return _history_unavailable()
         if isinstance(dispatch_guard, BaseException):
             return _history_unavailable()
