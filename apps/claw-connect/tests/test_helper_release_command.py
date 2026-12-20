@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "helper_release.ps1"
-VERSION = "0.3.0-rc14"
+VERSION = "0.3.0-rc15"
 HELPER = "padiem-user-helper.exe"
 PARSER = "padiem-document-parser.exe"
 MANIFEST = "pc-helper-manifest.json"
