@@ -65,6 +65,30 @@ def _is_direct_handoff_dispatch(dispatch: dict[str, Any]) -> bool:
     )
 
 
+async def _finish_unavailable_run_result(
+    history_store: Any, dispatch: dict[str, Any], wire: dict[str, Any], *,
+    durable: bool, outcome: str, status: str, claim: str, audit: tuple[Any, str, str],
+) -> JSONResponse:
+    """#10169/#9124: a result no conversation run can take is closed once, not retried."""
+    result_log, result_run_hash, result_dispatch_id = audit
+    if durable:
+        log_pc_result_store_stage(
+            result_log, stage="not_appended", run_hash=result_run_hash,
+            dispatch_id=result_dispatch_id, reason="run_missing",
+        )
+        return await _acknowledge_result(
+            history_store, dispatch, outcome=outcome, message_id=None,
+            status=status, appended=False, claim=claim, audit=audit,
+        )
+    try:
+        await history_store.finish_oracle_mesh_dispatch(
+            dispatch_id=wire["dispatch_id"], outcome="failed",
+        )
+    except Exception:
+        pass
+    return _error(404, "oracle_mesh_run_unavailable")
+
+
 async def _direct_handoff_result(
     request: Request, history_store: Any, dispatch: dict[str, Any], raw: bytes, *,
     outcome: str, status: str, claim: str, audit: tuple[Any, str, str],
@@ -245,22 +269,10 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if isinstance(run_row, dict) else None
     )
     if not conversation_id:
-        if durable:
-            log_pc_result_store_stage(
-                result_log, stage="not_appended", run_hash=result_run_hash,
-                dispatch_id=result_dispatch_id, reason="run_missing",
-            )
-            return await _acknowledge_result(
-                history_store, dispatch, outcome=outcome, message_id=None,
-                status=status, appended=False, claim=claim, audit=audit,
-            )
-        try:
-            await history_store.finish_oracle_mesh_dispatch(
-                dispatch_id=wire["dispatch_id"], outcome="failed",
-            )
-        except Exception:
-            pass
-        return _error(404, "oracle_mesh_run_unavailable")
+        return await _finish_unavailable_run_result(
+            history_store, dispatch, wire, durable=durable, outcome=outcome,
+            status=status, claim=claim, audit=audit,
+        )
 
     base_message_id = result_message_id(
         conversation_id=conversation_id,
