@@ -38,6 +38,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.pc_device_pairing_store import PAIRING_CODE_TTL_SECONDS, _hash, _stamp
+import pc_direct_handoff_command as _command_text
+from pc_direct_handoff_command import command_head, result_name, step_two_command  # noqa: F401
 from pc_direct_migration import _LINK, _TAG, DEVICE_ID
 
 #: One-use key pair lifetime on the PC and of the whole handoff: the pairing code's own TTL.
@@ -47,20 +49,14 @@ DEVICE_MARKER = "PADIEM-DIRECT-DEVICE="
 KEY_MARKER = "PADIEM-DIRECT-KEY="
 DONE_MARKER = "PADIEM-DIRECT-DONE=1"
 _HEX_32 = re.compile(r"[0-9a-f]{64}")
-_HELPER_EXE = r"C:\ProgramData\Padiem\padiem-user-helper.exe"
 
 #: Stage words: one in progress per link is the database's own partial unique index.
 KEY, SEALED, DONE, FAILED = "key", "sealed", "done", "failed"
 
 
-def step_one_command() -> str:
+def step_one_command(dispatch_id: str) -> str:
     """Fixed command text: the PC makes its own one-use pair; no secret travels to it."""
-    return (f'& "{_HELPER_EXE}" --direct-handoff-key --ttl {HANDOFF_TTL_SECONDS}')
-
-
-def step_two_command(envelope: str) -> str:
-    """Fixed command text carrying only the sealed envelope, never the ticket."""
-    return f'& "{_HELPER_EXE}" --direct-handoff-apply "{envelope}"'
+    return _command_text.step_one_command(dispatch_id, HANDOFF_TTL_SECONDS)
 
 
 def pc_public_key(pc_public_hex: str) -> X25519PublicKey:
@@ -156,7 +152,7 @@ async def start(store, *, user_id, link_id, now, enabled, door_origin, report_or
         return None
     try:
         await _create_dispatch(store, node_ref=link["mesh_node_id"], user_id=user_id,
-                               command_text=step_one_command(), now=now, dispatch_id=first)
+                               command_text=step_one_command(first), now=now, dispatch_id=first)
     except Exception as failed:
         await _fail(store, handoff_id, now)
         raise failed
@@ -199,8 +195,10 @@ async def on_command_output(store, *, dispatch_id, output, node, now, enabled, d
                    "expires_at": ticket["expires_at"], "door_origin": door_origin,
                    "report_origin": report_origin}
         envelope = seal_for_pc(public, payload)
-        second = await _create_dispatch(store, node_ref=row["mesh_node_id"], user_id=row["user_id"],
-                                        command_text=step_two_command(envelope), now=now)
+        second = "dsp_" + secrets.token_hex(16)  # the round's result file is named after it
+        await _create_dispatch(store, node_ref=row["mesh_node_id"], user_id=row["user_id"],
+                               command_text=step_two_command(envelope, second), now=now,
+                               dispatch_id=second)
         await store.db.prepare(
             "UPDATE queue_helper_direct_handoffs SET stage='sealed', pc_public=?, "
             "second_dispatch_id=?, updated_at=? WHERE handoff_id=? AND stage='key'"

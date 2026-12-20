@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -46,7 +47,7 @@ def _open_envelope(envelope_b64: str, private: X25519PrivateKey) -> dict:
 
 
 def _envelope_of(command_text: str) -> str:
-    return command_text.split('"')[3]
+    return re.search(r"'--direct-handoff-apply','([A-Za-z0-9+/=]+)'", command_text).group(1)
 
 
 def _received(gate, dispatch_id, *, state="received"):
@@ -64,7 +65,7 @@ def test_two_rounds_seal_the_ticket_and_the_link_gets_its_key(make_gate, caplog)
         first = started["first_dispatch_id"]
         text = gate.db.execute("SELECT command_text, node_ref, kind FROM oracle_mesh_dispatch "
                                "WHERE dispatch_id=?", (first,)).fetchone()
-        assert text[0] == handoff.step_one_command() and text[1] == NODE and text[2] == "command"
+        assert text[0] == handoff.step_one_command(first) and text[1] == NODE and text[2] == "command"
         pc_key = X25519PrivateKey.generate()
         _received(gate, first)
         sealed = await gate.pairing.direct_handoff_output(
@@ -74,7 +75,9 @@ def test_two_rounds_seal_the_ticket_and_the_link_gets_its_key(make_gate, caplog)
         second, command = gate.db.execute(
             "SELECT second_dispatch_id, (SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=second_dispatch_id) "
             "FROM queue_helper_direct_handoffs WHERE handoff_id=?", (started["handoff_id"],)).fetchone()
-        assert command.startswith('& "C:\\ProgramData\\Padiem\\padiem-user-helper.exe" --direct-handoff-apply "')
+        assert command == handoff.step_two_command(_envelope_of(command), second)
+        assert command.startswith(handoff.command_head(second))
+        assert handoff.result_name(first) != handoff.result_name(second)
         ticket_row = gate.db.execute("SELECT sealed FROM queue_helper_direct_tickets").fetchone()
         assert ticket_row is not None and ticket_row[0] is not None
         payload = _open_envelope(_envelope_of(command), pc_key)
@@ -224,3 +227,53 @@ def test_after_a_failed_or_expired_handoff_the_old_path_command_still_claims(mak
                               "WHERE dispatch_id='dsp_old_path'").fetchone()
         assert row[0] == "pending" and row[1] == "e" * 64 and row[2] == "echo old-path"
     _run(run())
+
+
+def test_the_first_command_starts_the_windowless_helper_waits_and_reads_its_result_file():
+    first = "dsp_" + "ab" * 16
+    command = handoff.step_one_command(first)
+    name = "helper-direct-result-" + "ab" * 16 + ".txt"
+    assert command == (
+        "$d='C:\\ProgramData\\Padiem';$n='" + name + "';$r=Join-Path $d $n;"
+        "$p=Start-Process -FilePath (Join-Path $d 'padiem-user-helper.exe') "
+        "-ArgumentList '--direct-handoff-key','--ttl','600','--result-name',$n "
+        "-Wait -PassThru -WindowStyle Hidden;"
+        "if(Test-Path -LiteralPath $r){Get-Content -LiteralPath $r;Remove-Item -LiteralPath $r -Force}"
+        "else{'PADIEM-DIRECT-REFUSED=no_result'};"
+        "$global:LASTEXITCODE=$p.ExitCode")
+    assert command.startswith(handoff.command_head(first)) and name == handoff.result_name(first)
+    # One line (a multi-line console script needs extra care), no call operator, and no "exit":
+    # an exit would end the console session before the executor reads the exit code.
+    assert "\n" not in command and "&" not in command and "exit " not in command.lower()
+
+
+def test_the_second_command_carries_only_the_sealed_envelope_in_the_same_shape():
+    second = "dsp_" + "cd" * 16
+    envelope = "QUJD+/9=="  # the sealed envelope is base64 text
+    command = handoff.step_two_command(envelope, second)
+    name = "helper-direct-result-" + "cd" * 16 + ".txt"
+    assert command == (
+        "$d='C:\\ProgramData\\Padiem';$n='" + name + "';$r=Join-Path $d $n;"
+        "$p=Start-Process -FilePath (Join-Path $d 'padiem-user-helper.exe') "
+        "-ArgumentList '--direct-handoff-apply','QUJD+/9==','--result-name',$n "
+        "-Wait -PassThru -WindowStyle Hidden;"
+        "if(Test-Path -LiteralPath $r){Get-Content -LiteralPath $r;Remove-Item -LiteralPath $r -Force}"
+        "else{'PADIEM-DIRECT-REFUSED=no_result'};"
+        "$global:LASTEXITCODE=$p.ExitCode")
+
+
+@pytest.mark.parametrize("dispatch_id", [
+    "", "dsp_", "dsp_" + "AB" * 16, "dsp_" + "ab" * 15, "dsp_" + "ab" * 17, "dsx_" + "ab" * 16,
+    "dsp_" + "ab" * 16 + "\n", "../" + "ab" * 16, None, 7,
+])
+def test_a_command_is_named_only_after_a_real_dispatch_id(dispatch_id):
+    with pytest.raises(ValueError):
+        handoff.step_one_command(dispatch_id)
+    with pytest.raises(ValueError):
+        handoff.step_two_command("QUJD", dispatch_id)
+
+
+@pytest.mark.parametrize("envelope", ["", "QUJD'; calc;'", "QUJD QUJD", 'QUJD"', "QU\nJD", None])
+def test_an_envelope_that_is_not_plain_base64_never_reaches_a_command(envelope):
+    with pytest.raises(ValueError):
+        handoff.step_two_command(envelope, "dsp_" + "ab" * 16)

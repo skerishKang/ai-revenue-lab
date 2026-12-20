@@ -49,18 +49,32 @@ from .swallowed_failure_log import log_swallowed_failure
 #: #9124 A2: the queue's own markers for a direct-migration handoff dispatch.  A PC-sent
 #: field never decides this; only the dispatch row the queue stored names the handoff.
 _DIRECT_HANDOFF_ROOT_REF = "padiem-helper"
-_DIRECT_HANDOFF_COMMAND_PREFIX = (
-    r'& "C:\ProgramData\Padiem\padiem-user-helper.exe" --direct-handoff-'
-)
+_DIRECT_HANDOFF_FOLDER = r"C:\ProgramData\Padiem"
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _direct_handoff_command_head(dispatch_id: Any) -> str | None:
+    """The first words of the queue's handoff command; they carry this dispatch's own id.
+
+    The command starts the windowless helper and reads one result file named after the dispatch
+    (``pc_direct_handoff.command_head`` builds the same text). Another dispatch's command, a command
+    of the old shape or anything else the queue stored never starts with this dispatch's own head.
+    """
+    if (not isinstance(dispatch_id, str) or len(dispatch_id) != 36
+            or not dispatch_id.startswith("dsp_") or not _HEX_DIGITS.issuperset(dispatch_id[4:])):
+        return None
+    return f"$d='{_DIRECT_HANDOFF_FOLDER}';$n='helper-direct-result-{dispatch_id[4:]}.txt';"
 
 
 def _is_direct_handoff_dispatch(dispatch: dict[str, Any]) -> bool:
     command = dispatch.get("command_text")
+    head = _direct_handoff_command_head(dispatch.get("dispatch_id"))
     return (
         dispatch.get("kind") == "command"
         and dispatch.get("root_ref") == _DIRECT_HANDOFF_ROOT_REF
+        and head is not None
         and isinstance(command, str)
-        and command.startswith(_DIRECT_HANDOFF_COMMAND_PREFIX)
+        and command.startswith(head)
         and bool(dispatch.get("node_ref"))
     )
 

@@ -8,6 +8,13 @@ Round two (``--direct-handoff-apply <envelope>``): open the sealed envelope with
 half, write ``helper-direct.ticket`` and ``helper-direct.json`` (the settings file only when it
 is absent) with their locked descriptors, delete the private half and print one fixed word.
 
+With ``--result-name helper-direct-result-<32 hex>.txt`` a round answers in that file, next to the
+key file, instead of on the console: the EXE has no window, so nothing printed would ever reach the
+Mesh command that started it. The file is written whole under a temporary name and then renamed, is
+readable by SYSTEM and the Administrators only, and holds only the marker lines (the PC's device id and
+public half, the fixed done word, or one refusal word). The Mesh command waits for the process, reads
+the file, deletes it and reports the exit code.
+
 Rules kept on every path:
 
 * An existing, unexpired key file is never overwritten and an untrusted (loose or foreign)
@@ -38,6 +45,9 @@ STATUS_NAME = "helper-status.json"
 DEVICE_MARKER = "PADIEM-DIRECT-DEVICE="
 KEY_MARKER = "PADIEM-DIRECT-KEY="
 DONE_MARKER = "PADIEM-DIRECT-DONE=1"
+REFUSED_MARKER = "PADIEM-DIRECT-REFUSED="
+#: One result file per dispatch: the queue names it after the dispatch, the helper accepts no other name.
+RESULT_NAME = re.compile(r"helper-direct-result-[0-9a-f]{32}\.txt")
 WRAP_INFO = b"padiem-direct-handoff:v1"
 _DEVICE = re.compile(r"pd-[0-9a-f]{8}")
 _HEX_32 = re.compile(r"[0-9a-f]{64}")
@@ -272,22 +282,56 @@ def apply_envelope(envelope: str, folder: str | os.PathLike[str], *, now: dateti
     return "done"
 
 
-def run_cli(args: Any) -> int:
-    """The two CLI modes; print markers or one refusal word, never a value."""
-    from .user_helper_provisioning import SECRET_DIR
-
+def _answer(args: Any, folder: str | os.PathLike[str]) -> tuple[int, list[str]]:
+    """Run the chosen round: (exit code, the marker lines it answers with). Never a secret."""
     try:
         if args.direct_handoff_key:
-            device, public = create_key(SECRET_DIR, ttl_seconds=args.ttl)
-            print(DEVICE_MARKER + device)
-            print(KEY_MARKER + public)
-            return 0
-        outcome = apply_envelope(args.direct_handoff_apply, SECRET_DIR)
-        if outcome != "done":
-            print(outcome, file=sys.stderr)
-            return 2
-        print(DONE_MARKER)
-        return 0
+            device, public = create_key(folder, ttl_seconds=args.ttl)
+            return 0, [DEVICE_MARKER + device, KEY_MARKER + public]
+        outcome = apply_envelope(args.direct_handoff_apply, folder)
     except HandoffRefused as refused:
-        print(refused.code, file=sys.stderr)
+        return 2, [REFUSED_MARKER + refused.code]
+    except Exception:
+        # No window, no console: a crash would otherwise be silent. The class name is enough.
+        return 2, [REFUSED_MARKER + "internal_error"]
+    if outcome != "done":
+        return 2, [REFUSED_MARKER + outcome]
+    return 0, [DONE_MARKER]
+
+
+def write_result(folder: str | os.PathLike[str], name: str, lines: list[str], *,
+                 security: Any = None) -> None:
+    """Hand the marker lines to the Mesh command as one locked file, written whole then renamed."""
+    from .user_helper_provisioning import SYSTEM_SID
+
+    if RESULT_NAME.fullmatch(name) is None:
+        raise HandoffRefused("result_name_invalid")
+    security = _security(security)
+    where = Path(folder)
+    _trusted_folder(security, where)
+    _write_locked(security, where / name, _sddls(SYSTEM_SID)["key"],  # owner SYSTEM, SY+BA only
+                  "".join(line + "\n" for line in lines).encode("ascii"))
+
+
+def run_cli(args: Any) -> int:
+    """The two CLI modes: the marker lines go to the result file when one is named, else to the console."""
+    from .user_helper_provisioning import SECRET_DIR
+
+    name = getattr(args, "result_name", None)
+    if name is not None and RESULT_NAME.fullmatch(name) is None:
+        print("result_name_invalid", file=sys.stderr)
         return 2
+    code, lines = _answer(args, SECRET_DIR)
+    if name is None:
+        for line in lines:
+            if line.startswith(REFUSED_MARKER):
+                print(line[len(REFUSED_MARKER):], file=sys.stderr)
+            else:
+                print(line)
+        return code
+    try:
+        write_result(SECRET_DIR, name, lines)
+    except (HandoffRefused, OSError):
+        print("result_unwritable", file=sys.stderr)
+        return 2
+    return code
