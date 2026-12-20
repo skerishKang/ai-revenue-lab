@@ -398,7 +398,9 @@ async def convert_jobs_collection(request: Request):
             limit = int(raw_limit)
         try:
             jobs = await ledger.list_jobs(uid, limit=limit)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="convert_jobs_list", exc=exc)
             return _unavailable()
         return JSONResponse({"jobs": [job.public_dict() for job in jobs], "limit": limit,
                              "new_work_enabled": not _new_work_disabled(request)})
@@ -421,7 +423,9 @@ async def convert_jobs_collection(request: Request):
         return _error("invalid_request", '요청은 {"mode": "fast"|"verify"} 형식이어야 합니다.', 422)
     try:
         job = await ledger.create_job(uid, mode=mode)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_create", exc=exc)
         return _unavailable()
     return JSONResponse({"job": job.public_dict()}, status_code=201)
 
@@ -448,7 +452,9 @@ async def _resolve_job(request: Request):
         return None, None, None, None, _not_found()
     try:
         job = await ledger.get_job(uid, job_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_job", exc=exc)
         return None, None, None, None, _unavailable()
     if job is None:
         return None, None, None, None, _not_found()
@@ -554,7 +560,9 @@ async def convert_job_files(request: Request):
                     )
                 except LookupError:
                     return _not_found()
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="document_convert_routes", stage="convert_job_files_add_item", exc=exc)
                     return _unavailable()
                 created.append(item)
     except RequestBodyTooLarge:
@@ -564,7 +572,9 @@ async def convert_job_files(request: Request):
                       413 if exc.code == "document_size_limit" else 422)
     except zipfile.BadZipFile:
         return _error("invalid_archive", "압축 파일을 열 수 없습니다.", 422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_files", exc=exc)
         return _unavailable()
     if not created and not rejected:
         return _error("empty_archive", "변환할 PDF가 없습니다.", 422)
@@ -598,13 +608,17 @@ async def _resolve_item(request: Request):
         return None, None, None, None, None, _not_found()
     try:
         item = await ledger.get_item(uid, item_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_item_get_item", exc=exc)
         return None, None, None, None, None, _unavailable()
     if item is None:
         return None, None, None, None, None, _not_found()
     try:
         job = await ledger.get_job(uid, item.job_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_item_get_job", exc=exc)
         return None, None, None, None, None, _unavailable()
     if job is None:
         return None, None, None, None, None, _not_found()
@@ -904,7 +918,9 @@ async def convert_item_run(request: Request):
         return await _fail(ledger, uid, item, job, "document_page_limit", 422)
     try:
         working = await ledger.claim_item_run(uid, item)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_item_run_claim", exc=exc)
         return _unavailable()
     if working is None:
         # Another request changed the row first: it owns this run.
@@ -1005,7 +1021,9 @@ async def _run_already_claimed(ledger, uid: str, item, job) -> JSONResponse:
 
     try:
         current = await ledger.get_item(uid, item.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="run_already_claimed_get_item", exc=exc)
         return _unavailable()
     if current is None:
         # The item was removed while this request was on its way to the write;
@@ -1052,7 +1070,9 @@ async def _fail(
             error_code=code,
         )
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="fail_refresh_job", exc=exc)
         return _unavailable()
     return JSONResponse(
         {
