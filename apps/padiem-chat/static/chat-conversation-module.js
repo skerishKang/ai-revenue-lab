@@ -477,7 +477,7 @@
           type: "document",
           name: file && file.name ? file.name : "file",
           byteSize: file && typeof file.size === "number" ? file.size : 0,
-          error: error instanceof Error ? error.message : deps.uiT("file-read-failed"),
+          error: globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("file-read-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("file-read-failed")),
         });
       }
     }
@@ -663,10 +663,13 @@
         button.removeAttribute("aria-disabled");
         button.removeAttribute("aria-busy");
         button.textContent = deps.uiT("partial-answer-continue");
-        const message = result && result.error && result.error.message
-          ? result.error.message
-          : result instanceof Error ? result.message : "";
-        if (message) showPartialContinuationError(article, message);
+        const cause = result && result.error ? result.error
+          : result instanceof Error ? result : null;
+        const message = cause && cause.message ? cause.message : "";
+        if (message) {
+          showPartialContinuationError(article,
+            globalThis.__padiemLocale?.errorMessage?.(cause, deps.uiT("stream-continue-failed")) || cause.message);
+        }
       }
     });
     parent.appendChild(button);
@@ -801,7 +804,7 @@
     const strong = document.createElement("strong");
     strong.textContent = deps.uiT("answer-load-failed");
     const p = document.createElement("p");
-    p.textContent = message || deps.uiT("try-again");
+    p.textContent = globalThis.__padiemLocale?.errorMessage?.(message, deps.uiT("try-again")) || (typeof message === "string" && message ? message : deps.uiT("try-again"));
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "retry-button";

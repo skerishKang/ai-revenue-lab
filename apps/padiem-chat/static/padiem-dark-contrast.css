@@ -113,7 +113,7 @@ html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced
   color: var(--dark-contrast-control-ink);
 }
 html[data-theme="dark"] body .app-shell :is(.settings-dialog, .settings-advanced-view) .settings-action-danger {
-  border-color: var(--dark-contrast-settings-danger-base-edge);
+  border-color: var(--danger);
   color: var(--dark-contrast-settings-danger-base-ink);
 }
 html[data-theme="dark"] body .app-shell .settings-dialog .settings-close {

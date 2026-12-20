@@ -183,6 +183,10 @@
     if (code === "admin_metrics_unavailable") {
       return "지표 저장소가 이 배포에 연결되지 않았습니다.";
     }
+    if (/^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_)/i.test(String(code || ""))
+        || !/^[a-z][a-z0-9_]{0,63}$/.test(code)) {
+      return "지표를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    }
     return "지표를 가져오지 못했습니다. (code: " + code + ")";
   }
 

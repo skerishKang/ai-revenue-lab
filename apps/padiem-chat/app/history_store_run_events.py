@@ -12,7 +12,7 @@ from typing import Any
 
 from .history_append_reason import APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME, refused as _refused, stored as _stored
 from .history_constants import CONNECTOR_RUN_TITLE_PREFIX
-from .history_errors import HistoryError, HistoryForbidden
+from .history_errors import HistoryError, HistoryForbidden, HistoryRunTerminal
 from .history_ids import _message_id
 from .history_rows import _batch_returned_row, _changed_rows
 from .history_store_core import _original_key_message_id
@@ -424,7 +424,8 @@ class RunEventStore(StoreCore):
         stored_summary = owned.get("result_summary")
         bounded_summary = summary[:MAX_RUN_RESULT_SUMMARY_CHARS]
         if stored_summary is not None and stored_summary != bounded_summary:
-            raise HistoryError("claw run already carries a different terminal result")
+            # Permanent refusal: the run is sealed and a resend can never land.
+            raise HistoryRunTerminal("claw run already carries a different terminal result")
         if stored_summary == bounded_summary:
             # The identical terminal result is already durable. Returning here
             # is what makes an exact retry genuinely inert: no run-row update,

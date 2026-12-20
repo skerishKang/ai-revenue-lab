@@ -53,6 +53,13 @@
     return api && typeof api.copyText === "function" ? api.copyText(text) : false;
   }
 
+  function downloadTableCsv(rows, index) {
+    const api = window.PadiemRichResponse;
+    if (!api || typeof api.downloadTableCsv !== "function") return false;
+    api.downloadTableCsv(rows, index);
+    return true;
+  }
+
   function lifecycleApi() {
     return window.PadiemChatLifecycle || { states: { COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled", TIMED_OUT: "timed_out" } };
   }
@@ -470,7 +477,8 @@
         void sendAnswer(answer, conversationId);
       };
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
-        labels: { progress: PROGRESS_COPY[locale()] }, progressOutcome: outcome || "completed" });
+        downloadCsv: downloadTableCsv, labels: { progress: PROGRESS_COPY[locale()] },
+        progressOutcome: outcome || "completed" });
       if (!result.ok) return;
       const hasInputs = Boolean(inputFields(host).length);
       if (hasInputs) addInputNotice(host);

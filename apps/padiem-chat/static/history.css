@@ -34,8 +34,9 @@
   gap: 6px;
 }
 
-.history-row .history-item {
-  flex: 1 1 auto;
+.history-row .history-item,
+html body .app-shell .sidebar .history-row.history-trash-row > .history-item {
+  flex: 1 1 100%;
   min-width: 0;
   width: auto;
 }
@@ -447,6 +448,7 @@ html[data-theme="padiem-glass"] .auth-panel {
   min-height: 44px;
   box-sizing: border-box;
   border: var(--history-neutral-field-edge);
+  border-color: var(--input-border-strong);
   border-radius: var(--radius-sm);
   padding: 0 12px;
   background: var(--control-wash-faint);

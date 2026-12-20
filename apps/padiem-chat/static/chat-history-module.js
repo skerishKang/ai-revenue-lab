@@ -106,8 +106,8 @@
       else await loadRecentConversations();
       showHistoryActionStatus(deps.uiT("conversation-restored"));
     } catch (error) {
-      showHistoryActionStatus(error instanceof Error && error.message
-        ? error.message : deps.uiT("conversation-trash-restore-failed"));
+      showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
+        deps.uiT("conversation-trash-restore-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-trash-restore-failed")));
     }
   }
   async function permanentlyDeleteConversation(conversationId, title) {
@@ -136,8 +136,8 @@
       if (listState.trashMode) await loadTrashedConversations();
       showHistoryActionStatus(deps.uiT("conversation-permanent-done"));
     } catch (error) {
-      showHistoryActionStatus(error instanceof Error && error.message
-        ? error.message : deps.uiT("conversation-permanent-failed"));
+      showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
+        deps.uiT("conversation-permanent-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-permanent-failed")));
     }
   }
   async function loadTrashedConversations() {
@@ -341,7 +341,8 @@
         focusHistoryConversation(conversation.id);
       } catch (error) {
         pin.disabled = false;
-        showHistoryActionStatus(error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed"));
+        showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
+          deps.uiT("conversation-update-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed")));
         more.focus();
       }
     });
@@ -814,7 +815,8 @@
         input.disabled = false;
         input.setAttribute("aria-invalid", "true");
         showHistoryActionStatus(
-          error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed"),
+          globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-update-failed"))
+            || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed")),
         );
         input.focus();
       }
@@ -869,7 +871,8 @@
       }
       showHistoryTrashUndo(id);
     } catch (error) {
-      deps.setNote(error instanceof Error ? error.message : deps.uiT("conversation-delete-failed"), "error");
+      deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-delete-failed"))
+        || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-delete-failed")), "error");
     }
   }
       // #7812 R5 B3 (rule (b), R-11): document click/keydown for the recent
