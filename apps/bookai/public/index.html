@@ -8803,6 +8803,12 @@ window.addEventListener('bookai-storage-remote',event=>{
     }
   }
   if(keys.includes('storymemory.annotations.v1'))window.__smAnnotationLayerV1?.reload();
+  const resumeChanged=keys.some(key=>key==='storymemory.readingProgress.v1'
+    ||key.startsWith('storymemory.readerProgress.')||key.startsWith('storymemory.readerResume.'));
+  if(resumeChanged){
+    if(typeof storyMemorySyncLibraryContinueCard==='function')storyMemorySyncLibraryContinueCard();
+    if(typeof storyMemoryRenderShelfReadingStates==='function')storyMemoryRenderShelfReadingStates();
+  }
   if(typeof refreshTodayDashboard==='function')refreshTodayDashboard();
 });
 </script>
