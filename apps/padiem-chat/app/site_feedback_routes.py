@@ -330,7 +330,10 @@ async def site_feedback_ingest(request):
         raw = await read_bounded_request_body(request, max_bytes=_INGEST_MAX_BYTES)
     except RequestBodyTooLarge:
         return _error('feedback_too_large', 413)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="site_feedback_ingest_body", exc=exc)
         return _error('feedback_invalid_request', 400)
     if not _SIGNATURE.fullmatch(signature):
         _journal_rejected(site, 'feedback_invalid_signature')
@@ -401,7 +404,10 @@ async def _site_access(request):
         return None, None, denied
     try:
         found = await sites_for(user_id=owner)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="site_access_sites_for", exc=exc)
         return None, None, _error('feedback_unavailable', 503)
     allowed = frozenset(value for value in (found or ())
                         if isinstance(value, str) and value in SITE_KEYS)
@@ -520,7 +526,10 @@ async def admin_site_feedback_status(request):
         return _response({'ok': True, 'feedback': (record or row).public(admin=True)})
     except ValueError:
         return _error('feedback_invalid_request', 400)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="site_feedback_routes",
+            stage="admin_site_feedback_status", exc=exc)
         return _error('feedback_unavailable', 503)
 
 

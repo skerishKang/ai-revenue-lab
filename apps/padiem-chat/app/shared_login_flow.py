@@ -855,7 +855,10 @@ class SharedLoginFlow(ComparisonFlow):
                 cache = cache_for_request(request)
                 if cache is not None:
                     await cache.invalidate_all()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                logger, event="shared_login_flow",
+                stage="logout_invalidate_session", exc=exc)
             return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
         if legacy_failed:
             return clear_all_local_cookies(logout_revocation_failed_response(headers=headers))

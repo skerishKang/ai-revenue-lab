@@ -65,7 +65,10 @@ async def convert_trash_list(request: Request):
         if not await ledger.trash.ready():
             return JSONResponse({"jobs": [], "items": []})
         return JSONResponse(await ledger.trash.list(uid, MAX_DOCUMENT_JOBS_PAGE))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="convert_trash_list", exc=exc)
         return _unavailable()
 
 
@@ -96,6 +99,9 @@ async def _change_trash(request: Request, *, restore: bool):
             await ledger.refresh_job(uid, row["job_id"] if target is Target.ITEM else id_)
         elif not await ledger.trash.purge(target, uid, id_, bucket):
             return _not_found()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="change_trash", exc=exc)
         return _unavailable()
     return Response(status_code=204)
