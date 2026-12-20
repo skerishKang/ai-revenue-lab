@@ -1,0 +1,110 @@
+/* 북AI 30일 휴지통 UI (기본/밝게/세피아/어둡게/글래스 공통, important 없음) */
+.memory-trash-entry-row{display:flex;justify-content:flex-end;margin:-2px 0 10px}
+.memory-trash-open{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 10px;border-radius:999px;border:1px solid #716556;background:#fffdf8;color:#28221c;font:600 12px/1.3 var(--sans,Inter,system-ui,sans-serif);cursor:pointer}
+.memory-trash-open:hover{background:#f4ede3}
+.memory-trash-open b{min-width:18px;height:18px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:#2a2520;color:#fffdf8;font:700 10px/1 var(--sans,Inter,system-ui,sans-serif)}
+.memory-trash-open b[hidden]{display:none}
+
+.memory-rail-body{display:contents}
+.memory-rail-body>*{flex:0 0 auto}
+.memory-rail.trash-open > .memory-rail-body{display:none}
+.memory-rail.trash-open > *:not(.memory-trash-panel):not(.panel-rail-tab):not(.memory-rail-body){display:none}
+.memory-trash-panel{display:none;flex-direction:column;gap:9px;color:#24201b}
+.memory-rail.trash-open .memory-trash-panel{display:flex}
+.memory-trash-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.memory-trash-head small{display:block;font:600 10px/1.3 var(--sans,Inter,system-ui,sans-serif);letter-spacing:.08em;color:#655446}
+.memory-trash-head strong{display:block;margin-top:2px;font:700 17px/1.3 var(--font-bible,"Noto Sans KR",sans-serif);color:#211d18}
+.memory-trash-close{width:34px;height:34px;border-radius:999px;border:1px solid #8b7c6a;background:#fffdf8;color:#2b251f;font:600 18px/1 var(--sans,Inter,system-ui,sans-serif);cursor:pointer}
+.memory-trash-help{margin:0;color:#564d43;font:400 12px/1.55 var(--font-bible,"Noto Sans KR",sans-serif)}
+.memory-trash-summary{color:#654a37;font:600 12px/1.4 var(--sans,Inter,system-ui,sans-serif)}
+.memory-trash-list{display:flex;flex-direction:column;gap:8px}
+.memory-trash-empty-state{padding:14px 12px;border:1px dashed #75695b;border-radius:10px;color:#564d43;font:400 13px/1.5 var(--font-bible,"Noto Sans KR",sans-serif);text-align:center}
+.memory-trash-item{padding:10px 11px;border:1px solid #857766;border-radius:10px;background:#fffdf9;display:flex;flex-direction:column;gap:5px}
+.memory-trash-item-head{display:flex;align-items:flex-start;gap:6px}
+.memory-trash-kind{flex:0 0 auto;padding:2px 6px;border-radius:999px;background:#efe4d6;color:#5e4633;font:600 10px/1.35 var(--sans,Inter,system-ui,sans-serif);white-space:nowrap}
+.memory-trash-name{min-width:0;color:#211d18;font:600 13px/1.45 var(--font-bible,"Noto Sans KR",sans-serif);overflow-wrap:anywhere}
+.memory-trash-meta{margin:0;color:#594f44;font:400 11px/1.45 var(--sans,Inter,system-ui,sans-serif)}
+.memory-trash-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.memory-trash-actions button{min-height:32px;padding:4px 10px;border-radius:999px;font:600 12px/1.3 var(--sans,Inter,system-ui,sans-serif);cursor:pointer}
+.memory-trash-restore{border:1px solid #2a2520;background:#2a2520;color:#fffdf8}
+.memory-trash-restore:hover{background:#403932}
+.memory-trash-purge{border:1px solid #8a4a32;background:#fffdf8;color:#6b2416}
+.memory-trash-purge:hover{background:#fbeee8}
+.memory-trash-empty{min-height:36px;padding:6px 12px;border-radius:9px;border:1px solid #7a2c1b;background:#7a2c1b;color:#fffdf8;font:600 12px/1.3 var(--sans,Inter,system-ui,sans-serif);cursor:pointer}
+.memory-trash-empty:hover{background:#632213}
+.memory-trash-empty[disabled]{border-color:#8b8175;background:#e7dfd3;color:#51483e;cursor:default}
+
+body.smr-theme-dark .memory-trash-open{border-color:#b8a88c;background:#30291f;color:#f2eadc}
+body.smr-theme-dark .memory-trash-open:hover{background:#40362a}
+body.smr-theme-dark .memory-trash-open b{background:#f2eadc;color:#211c16}
+body.smr-theme-dark .memory-trash-panel{color:#f2eadc}
+body.smr-theme-dark .memory-trash-head small{color:#c1b49f}
+body.smr-theme-dark .memory-trash-head strong{color:#f2eadc}
+body.smr-theme-dark .memory-trash-close{border-color:#9c8d78;background:#30291f;color:#f2eadc}
+body.smr-theme-dark .memory-trash-help,
+body.smr-theme-dark .memory-trash-meta{color:#c1b49f}
+body.smr-theme-dark .memory-trash-summary{color:#e0a06c}
+body.smr-theme-dark .memory-trash-empty-state{border-color:#9c8d78;color:#d8cbb6}
+body.smr-theme-dark .memory-trash-item{border-color:#766957;background:#30291f}
+body.smr-theme-dark .memory-trash-kind{background:#47392a;color:#f2d5b5}
+body.smr-theme-dark .memory-trash-name{color:#f2eadc}
+body.smr-theme-dark .memory-trash-restore{border-color:#f2eadc;background:#f2eadc;color:#211c16}
+body.smr-theme-dark .memory-trash-restore:hover{background:#fffdf8}
+body.smr-theme-dark .memory-trash-purge{border-color:#d99a83;background:#30291f;color:#ffd9c9}
+body.smr-theme-dark .memory-trash-purge:hover{background:#47392a}
+body.smr-theme-dark .memory-trash-empty[disabled]{border-color:#6f6456;background:#3a3127;color:#c1b49f}
+
+.bookai-trash-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);z-index:10050;display:flex;align-items:center;justify-content:center;gap:2px;width:max-content;max-width:calc(100vw - 24px);padding:10px 14px;border-radius:999px;border:1px solid #6b5d4c;background:#211d18;color:#fffaf0;box-shadow:0 8px 24px rgba(0,0,0,.35);font:600 13px/1.45 var(--sans,Inter,system-ui,sans-serif);opacity:0;transition:opacity .16s ease,transform .16s ease;box-sizing:border-box}
+.bookai-trash-toast[hidden]{display:none}
+.bookai-trash-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.bookai-trash-toast span{min-width:0;overflow-wrap:anywhere;text-align:center}
+.bookai-trash-toast-sep{color:#d8cbb6}
+#bookaiTrashToastAction{flex:0 0 auto;border:0;padding:2px 4px;background:transparent;color:#ffdca8;font:700 13px/1.45 var(--sans,Inter,system-ui,sans-serif);text-decoration:underline;cursor:pointer}
+#bookaiTrashToastAction:hover{color:#fffdf8}
+
+.bookai-trash-confirm{position:fixed;inset:0;z-index:10060;display:grid;place-items:center;padding:16px}
+.bookai-trash-confirm[hidden]{display:none}
+.bookai-trash-confirm-scrim{position:absolute;inset:0;background:rgba(14,12,10,.58)}
+.bookai-trash-confirm-card{position:relative;width:min(430px,calc(100vw - 28px));max-height:calc(100vh - 32px);overflow:auto;padding:22px 20px 18px;border-radius:16px;border:1px solid #7c6b57;background:#fffdf8;color:#211d18;box-shadow:0 18px 48px rgba(0,0,0,.32);box-sizing:border-box}
+.bookai-trash-confirm-kicker{display:block;color:#6b4d39;font:600 10px/1.3 var(--sans,Inter,system-ui,sans-serif);letter-spacing:.08em}
+.bookai-trash-confirm-card h2{margin:6px 0 0;color:#1f1a15;font:700 20px/1.35 var(--font-bible,"Noto Sans KR",sans-serif)}
+#bookaiTrashConfirmBody{margin:10px 0 0;color:#2b251f;font:600 14px/1.6 var(--font-bible,"Noto Sans KR",sans-serif);overflow-wrap:anywhere}
+.bookai-trash-confirm-detail{margin:8px 0 0;color:#4f463b;font:400 13px/1.6 var(--font-bible,"Noto Sans KR",sans-serif)}
+.bookai-trash-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.bookai-trash-confirm-actions button{min-height:40px;padding:8px 14px;border-radius:9px;font:600 13px/1.3 var(--sans,Inter,system-ui,sans-serif);cursor:pointer}
+#bookaiTrashConfirmCancel{border:1px solid #7a6a57;background:#fffdf8;color:#2b251f}
+#bookaiTrashConfirmCancel:hover{background:#f4ede3}
+#bookaiTrashConfirmOk{border:1px solid #7a2c1b;background:#7a2c1b;color:#fffdf8}
+#bookaiTrashConfirmOk:hover{background:#632213}
+#bookaiTrashConfirmOk[disabled]{border-color:#786e62;background:#b9aea0;color:#2e2924;cursor:default}
+
+body.smr-theme-dark .bookai-trash-confirm-card{border-color:#8b7c68;background:#26211a;color:#f2eadc}
+body.smr-theme-dark .bookai-trash-confirm-kicker{color:#e0a06c}
+body.smr-theme-dark .bookai-trash-confirm-card h2{color:#f2eadc}
+body.smr-theme-dark #bookaiTrashConfirmBody{color:#f2eadc}
+body.smr-theme-dark .bookai-trash-confirm-detail{color:#d8cbb6}
+body.smr-theme-dark #bookaiTrashConfirmCancel{border-color:#b8a88c;background:#30291f;color:#f2eadc}
+body.smr-theme-dark #bookaiTrashConfirmCancel:hover{background:#40362a}
+body.smr-theme-dark #bookaiTrashConfirmOk{border-color:#f2c4b4;background:#7a2c1b;color:#fffdf8}
+body.smr-theme-dark #bookaiTrashConfirmOk[disabled]{border-color:#6f6456;background:#5b4a3d;color:#e6d6c7}
+
+.auth-gate-auto-note{display:block;color:#5b4d3f;font-size:12px;line-height:1.5;margin-top:2px}
+body.smr-theme-dark .auth-gate-auto-note{color:#c1b49f}
+
+@media(max-width:768px){
+  .bookai-trash-toast{bottom:84px;border-radius:14px;padding:10px 12px;font-size:12px;flex-wrap:wrap;max-width:calc(100vw - 20px)}
+  .memory-trash-actions button{min-height:40px}
+  .memory-trash-empty{min-height:42px}
+  .memory-trash-close{width:40px;height:40px}
+  .bookai-trash-confirm-card{padding:20px 16px 16px}
+  .bookai-trash-confirm-actions button{min-height:44px;flex:1 1 0}
+}
+
+/* #6471 후속: 뒤에 읽히는 review 시트의 #reader .memory-rail p/small 색을
+   더 높은 선택자로 이긴다(important 없음). */
+#reader .memory-rail .memory-trash-panel .memory-trash-head small{color:#655446}
+#reader .memory-rail .memory-trash-panel .memory-trash-help,
+#reader .memory-rail .memory-trash-panel .memory-trash-meta{color:#4f463c}
+body.smr-theme-dark #reader .memory-rail .memory-trash-panel .memory-trash-head small{color:#c1b49f}
+body.smr-theme-dark #reader .memory-rail .memory-trash-panel .memory-trash-help,
+body.smr-theme-dark #reader .memory-rail .memory-trash-panel .memory-trash-meta{color:#d8cbb6}

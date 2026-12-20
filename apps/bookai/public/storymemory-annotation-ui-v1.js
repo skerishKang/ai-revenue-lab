@@ -197,10 +197,18 @@ function doUndo(){
       syncBookmarkMemory(op.item.locator,false);
     }else{
       items.push(op.item);
-      syncBookmarkMemory(op.item.locator,true,{
-        unitKey:op.item.unit,
-        context:op.item.label||''
-      });
+      if(op.memory){
+        loadUserMemories();
+        if(!__smUserMemories.some(function(m){return m.id===op.memory.id;})){
+          __smUserMemories.push(Object.assign({},op.memory,{clientUpdatedAt:Date.now()}));
+          saveUserMemories();
+        }
+      }else{
+        syncBookmarkMemory(op.item.locator,true,{
+          unitKey:op.item.unit,
+          context:op.item.label||''
+        });
+      }
     }
     save();syncHeader();
   }
@@ -212,6 +220,7 @@ function removeItem(id){
   if(i<0)return;
   var it=items.splice(i,1)[0];
   unwrapId(id);save();pushUndo({kind:'remove',item:it});
+  if(it.kind!=='bookmark'&&window.BookAITrash)window.BookAITrash.annotationTrashed(it);
   scheduleRender();
 }
 function addItem(kind,c,extra){
@@ -232,9 +241,12 @@ function toggleBookmark(){
   if(!locator)return;
   var ex=null;items.forEach(function(x){if(x.kind==='bookmark'&&x.locator===locator)ex=x;});
   if(ex){
+    var existingMemory=storyMemoryGetExactBookmarkMemory(ex.locator);
+    var memorySnapshot=existingMemory?Object.assign({},existingMemory):null;
     items=items.filter(function(x){return x!==ex;});
-    save();pushUndo({kind:'bookmark',id:ex.id,item:ex});
+    save();pushUndo({kind:'bookmark',id:ex.id,item:ex,memory:memorySnapshot});
     syncBookmarkMemory(ex.locator,false);
+    if(window.BookAITrash)window.BookAITrash.bookmarkTrashed(ex,memorySnapshot);
     if(window.showVoiceToast)showVoiceToast('책갈피 해제');
   }else{
     var bk={id:'bk'+Date.now().toString(36),kind:'bookmark',locator:locator,unit:unitOf(locator),label:(document.getElementById('readerChapterTitle')||{}).textContent||unitOf(locator),createdAt:Date.now()};

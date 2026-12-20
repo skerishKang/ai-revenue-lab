@@ -54,7 +54,7 @@
       throw error;
     }
   }
-  const api = {snapshot, restore};
+  const api = {snapshot, parse, restore};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.StoryMemoryBackup = api;
 })(typeof window === 'undefined' ? null : window);
