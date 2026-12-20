@@ -272,7 +272,9 @@ async def _identity(request: Request):
     history: HistoryStore = request.app.state.history_store
     try:
         project = await history.get_project(uid, pid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_identity", exc=exc)
         return None, None, _unavailable()
     if project is None:
         return None, None, _not_found()
@@ -353,7 +355,9 @@ async def owner_files_collection(request: Request) -> JSONResponse:
             return _bad_request("cursor")
     try:
         rows = await list_owner_files(uid, after=after, limit=limit + 1)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="owner_files_list", exc=exc)
         return _unavailable()
     has_more = len(rows) > limit
     page = rows[:limit]
@@ -429,7 +433,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
                 {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_files_list", exc=exc)
             return _unavailable()
         if wants_trash:
             return JSONResponse({"files": [item.public_dict() for item in files], "next_cursor": next_cursor})
@@ -475,7 +481,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
             else:
                 message = str(exc)
             return JSONResponse({"error": {"code": "invalid_document", "message": message}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_binary_upload", exc=exc)
             return _unavailable()
     try:
         body = await read_bounded_request_body(
@@ -523,7 +531,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "invalid_document", "message": str(exc) or "문서 형식이 올바르지 않습니다."}}, status_code=422)
     except ProjectFileLimitError as exc:
         return JSONResponse({"error": {"code": "project_file_limit", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_create", exc=exc)
         return _unavailable()
     return JSONResponse({"file": created.public_dict()}, status_code=201)
 
@@ -593,7 +603,9 @@ async def project_file_original(request: Request) -> Response:
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         })
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_original", exc=exc)
         return _unavailable()
 
 
@@ -706,7 +718,9 @@ async def project_file_permanent_delete(request: Request) -> Response:
         if not deleted:
             return _not_found()
         return Response(status_code=204)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_permanent_delete", exc=exc)
         return _unavailable()
 
 
@@ -725,7 +739,9 @@ async def project_file_detail(request: Request):
     if request.method == "GET":
         try:
             record = await store.get_file(uid, pid, fid)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_read", exc=exc)
             return _unavailable()
         if record is None:
             return _not_found()
@@ -773,7 +789,9 @@ async def project_file_detail(request: Request):
             )
         except ProjectFileLimitError as exc:
             return JSONResponse({"error": {"code": "project_file_limit", "message": str(exc)}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_update", exc=exc)
             return _unavailable()
         if replaced is None:
             return _not_found()
@@ -800,7 +818,9 @@ async def project_file_detail(request: Request):
                 if bucket is not None:
                     await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
             deleted = await store.delete_file(uid, pid, fid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_delete", exc=exc)
         return _unavailable()
     if not deleted:
         return _not_found()

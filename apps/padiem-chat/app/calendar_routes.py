@@ -199,7 +199,9 @@ async def calendar_today(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_today", exc=exc)
         return _error(500, "projection_failed", "오늘 캘린더를 생성하지 못했습니다.")
 
     return JSONResponse(
@@ -247,7 +249,9 @@ async def calendar_upcoming(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_upcoming", exc=exc)
         return _error(500, "projection_failed", "다가오는 일정을 조회하지 못했습니다.")
 
     return JSONResponse(
@@ -314,7 +318,9 @@ async def calendar_items(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_items", exc=exc)
         return _error(500, "projection_failed", "캘린더 항목 범위를 조회하지 못했습니다.")
 
     return JSONResponse(
@@ -364,7 +370,9 @@ async def calendar_item_detail(request: Request) -> JSONResponse:
         if exc.code == "calendar_item_not_found":
             return _error(404, "calendar_item_not_found", "캘린더 항목을 찾을 수 없습니다.")
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_item_detail", exc=exc)
         return _error(500, "detail_read_failed", "캘린더 항목 상세를 불러오지 못했습니다.")
 
     return JSONResponse(
@@ -401,7 +409,9 @@ async def calendar_work_logs_create(request: Request) -> JSONResponse:
         saved = await store.add_work_log(log)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_logs_create", exc=exc)
         return _error(500, "work_log_creation_failed", "업무 기록 생성에 실패했습니다.")
 
     return JSONResponse(
