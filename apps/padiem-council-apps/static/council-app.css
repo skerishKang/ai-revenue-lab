@@ -3384,3 +3384,39 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   background: color-mix(in srgb, var(--text) 14%, var(--council-surface) 86%);
   color: var(--text);
 }
+
+/* #10167 A: 같은 이름 저장 선택지가 결과 카드 안에서 줄어들도록 한다.
+   선택지 상자는 .council-actions 의 flex 자식이므로 폭 100%·min-width 0,
+   단추도 같은 폭으로 줄고 '새 이름으로 저장 (긴 파일 이름)'만 말줄임한다. */
+.council-save-choice {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.council-result { grid-template-columns: minmax(0, 1fr); }
+.council-actions { width: 100%; max-width: 100%; min-width: 0; }
+.council-save-choice button {
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.council-save-choice .council-save-as-new {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.council-save-choice-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* #10167 F: 휴대폰 폭에서 떠 있는 '의견 보내기' 단추(44px + 아래 16px) 높이만큼
+   화면 맨 아래에 여백을 둔다. 공용 위젯 파일은 건드리지 않는다. */
+@media (max-width: 767px) {
+  #councilMain { padding-bottom: 76px; }
+}
