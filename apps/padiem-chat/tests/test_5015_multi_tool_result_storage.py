@@ -509,11 +509,12 @@ def test_a_late_command_result_never_reopens_a_completed_run():
             summary="no_exit_code", content="listing body", status="completed",
         ))
         _finish_command(connection, "list")
+        _stage_command(store, "late")
+        _finish_command(connection, "late")
         asyncio.run(store.seal_run_terminal(
             user_id=OWNER, run_id=RUN, message_id=RUN + "_final",
             summary="no_exit_code", content="the composed answer", status="completed",
         ))
-        _stage_command(store, "late")
         asyncio.run(store.append_local_task_result(
             user_id=OWNER, run_id=RUN,
             message_id=_command_message_id("oracle_mesh_cmd_late", "oracle_mesh_rev_late"),
@@ -937,6 +938,7 @@ def test_failed_run_cannot_be_reopened_by_a_later_pc_step(monkeypatch):
             store, READ_CALL, suffix="read",
             command="Get-Content -LiteralPath missing.txt", nonce=nonce,
         )
+        _stage_command(store, "late")
         status, body, _ = _call(
             routes.oracle_mesh_read_result,
             _Request(_result_body(dispatch_id, nonce, "", termination="no_reply"),
@@ -945,7 +947,6 @@ def test_failed_run_cannot_be_reopened_by_a_later_pc_step(monkeypatch):
         assert status == 200 and body["status"] == "failed"
         asyncio.run(store.update_claw_run_status(OWNER, RUN, "running"))
         assert _run_row(connection)["status"] == "failed"
-        _stage_command(store, "late")
         asyncio.run(store.append_local_task_result(
             user_id=OWNER, run_id=RUN, command_scope="oracle_mesh_cmd_late",
             message_id=_command_message_id("oracle_mesh_cmd_late", "oracle_mesh_rev_late"),

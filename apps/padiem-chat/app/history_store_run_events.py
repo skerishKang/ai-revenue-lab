@@ -197,8 +197,7 @@ class RunEventStore(StoreCore):
             "UPDATE conversations SET updated_at=? WHERE id=? AND user_id=?",
             now, conversation_id, user_id,
         )
-        if status == "failed":
-            await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
+        await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
         return _stored()
 
     async def seal_run_terminal(
@@ -491,7 +490,7 @@ class RunEventStore(StoreCore):
                         "assistant sources save skipped error_type=%s conversation=%s",
                         type(exc).__name__, conversation_log_ref(conversation_id),
                     )
-        if command_scope is None and status in ("completed", "failed"):
+        if command_scope is None:
             await self._settle_ended_run_dispatches(user_id=user_id, run_id=run_id)
         return _stored()
 

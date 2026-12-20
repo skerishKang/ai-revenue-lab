@@ -23,7 +23,10 @@ from app.history_store_mesh_failover import fail_unconfirmed_pending
 
 from command_line import device_line, run_line
 from page_expiry import finish_open_page, settle_expired_pages
-from run_end import RUN_NOT_ENDED_SQL, closed_dispatch_row, record_run_ended, run_has_ended, settle_ended_runs
+from run_end import (
+    RUN_NOT_ENDED_SQL, closed_dispatch_row, prune_ended_runs, record_run_ended,
+    run_has_ended, settle_ended_runs,
+)
 from turn_end import TURN_NOT_ENDED_SQL, settle_turn_ended
 
 
@@ -325,6 +328,11 @@ class QueueHistoryStore(D1HistoryStore):
         settled = await self.settle_unredeliverable_oracle_mesh_claims()
         await settle_turn_ended(self)
         await settle_ended_runs(self)
+        try:
+            await prune_ended_runs(self)
+        except Exception:
+            # Tried again on a later poll; cleanup must never cost a claim.
+            logging.getLogger(__name__).warning("queue_ended_runs_cleanup=deferred")
         await settle_expired_pages(self)
         if self.shell_inputs is not None:
             try:

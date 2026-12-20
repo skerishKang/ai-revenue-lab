@@ -35,8 +35,8 @@ from . import httpx_compat as httpx
 from .request_timing import timed_async
 from .pc_original_parts import iter_pc_original_parts
 from .pc_run_dispatch_guard import (
-    RUN_ENDED_STATUSES, closed_dispatch_row, notify_queue_run_ended,
-    run_ended_in, run_update_identity,
+    closed_dispatch_row, notify_queue_if_run_ended, run_ended_in,
+    run_update_identity,
 )
 from .pc_correlation import RUN_HASH_HEADER, DISPATCH_ID_HEADER, run_hash, dispatch_id
 
@@ -785,40 +785,39 @@ class QueueForwardingHistoryStore:
             user_id=user_id, run_id=run_id,
         )
 
+    async def _notify_run_ended_if_any(self, user_id, run_id):
+        await notify_queue_if_run_ended(
+            self._inner, self._client, user_id=user_id, run_id=run_id)
+
     async def update_claw_run_status(self, *args, **kwargs):
         result = await self._inner.update_claw_run_status(*args, **kwargs)
-        user_id, run_id, status = run_update_identity(args, kwargs)
-        if result and status in RUN_ENDED_STATUSES:
-            await notify_queue_run_ended(self._client, user_id=user_id, run_id=run_id)
+        if result:
+            user_id, run_id, _status = run_update_identity(args, kwargs)
+            await self._notify_run_ended_if_any(user_id, run_id)
         return result
 
     async def seal_run_terminal(self, **kwargs):
         result = await self._inner.seal_run_terminal(**kwargs)
-        if result and kwargs.get("status") in ("completed", "failed"):
-            await notify_queue_run_ended(
-                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        if result:
+            await self._notify_run_ended_if_any(kwargs.get("user_id"), kwargs.get("run_id"))
         return result
 
     async def seal_connector_run(self, **kwargs):
         result = await self._inner.seal_connector_run(**kwargs)
-        if result and kwargs.get("status") in ("completed", "failed", "cancelled"):
-            await notify_queue_run_ended(
-                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        if result:
+            await self._notify_run_ended_if_any(kwargs.get("user_id"), kwargs.get("run_id"))
         return result
 
     async def append_local_task_result(self, **kwargs):
         result = await self._inner.append_local_task_result(**kwargs)
-        if (result and kwargs.get("command_scope") is None
-                and kwargs.get("status") in ("completed", "failed")):
-            await notify_queue_run_ended(
-                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        if result:
+            await self._notify_run_ended_if_any(kwargs.get("user_id"), kwargs.get("run_id"))
         return result
 
     async def append_command_result(self, **kwargs):
         result = await self._inner.append_command_result(**kwargs)
-        if result and kwargs.get("status") == "failed":
-            await notify_queue_run_ended(
-                self._client, user_id=kwargs.get("user_id"), run_id=kwargs.get("run_id"))
+        if result:
+            await self._notify_run_ended_if_any(kwargs.get("user_id"), kwargs.get("run_id"))
         return result
 
     async def create_oracle_mesh_page_dispatch(self, **arguments):

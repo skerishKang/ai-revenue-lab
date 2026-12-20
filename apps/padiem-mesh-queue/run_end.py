@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from app.history import HistoryError, _changed_rows, _now_iso
+from app.history import HistoryError, _changed_rows, _iso, _now_iso
 
 SKIPPED_TURN_ENDED = "skipped_turn_ended"
 
@@ -36,6 +36,22 @@ _SETTLE_SQL = (
     "WHERE ended.user_id=oracle_mesh_dispatch.user_id "
     "AND ended.run_id=oracle_mesh_dispatch.run_id)"
 )
+
+
+#: One day: 24 times the longest allowed dispatch lifetime (3600 s), so every
+#: pending row an ended-run marker could still settle is long expired; older
+#: markers only occupy space.
+_ENDED_RUN_RETENTION = timedelta(days=1)
+
+
+async def prune_ended_runs(store, *, now=None) -> int:
+    """Delete ended-run markers whose dispatch lifetime has long passed."""
+    moment = now or datetime.now(timezone.utc)
+    cutoff = _iso(moment - _ENDED_RUN_RETENTION)
+    result = await store.db.prepare(
+        "DELETE FROM queue_ended_runs WHERE ended_at<?"
+    ).bind(cutoff).run()
+    return _changed_rows(result)
 
 
 async def run_has_ended(store, *, user_id, run_id) -> bool:

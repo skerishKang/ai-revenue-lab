@@ -107,6 +107,13 @@ async def settle_d1_ended_run(store: Any, *, user_id: Any, run_id: Any) -> int:
     return _changed_rows(result)
 
 
+async def settle_if_run_ended(store: Any, *, user_id: Any, run_id: Any) -> int:
+    """Read the run row after a store change and close waiting work only if it ended."""
+    if not await run_ended_in(store, user_id=user_id, run_id=run_id):
+        return 0
+    return await settle_d1_ended_run(store, user_id=user_id, run_id=run_id)
+
+
 async def discard_closed_dispatch(store: Any, row: dict[str, Any], *, user_id: str,
                                   run_id: str) -> bool:
     """Close a row only if it is still unclaimed; a claimed row is left untouched."""
@@ -137,6 +144,13 @@ async def notify_queue_run_ended(client: Any, *, user_id: Any, run_id: Any) -> N
         )
     except Exception:
         logging.getLogger(__name__).warning("pc_run_end_queue_settle_deferred")
+
+
+async def notify_queue_if_run_ended(store: Any, client: Any, *, user_id: Any, run_id: Any) -> None:
+    """Read the run row after a store change; tell the queue only if it ended."""
+    if not await run_ended_in(store, user_id=user_id, run_id=run_id):
+        return
+    await notify_queue_run_ended(client, user_id=user_id, run_id=run_id)
 
 
 def run_update_identity(args: tuple[Any, ...], kwargs: dict[str, Any]):
