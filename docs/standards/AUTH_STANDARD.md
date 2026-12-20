@@ -86,3 +86,7 @@ Google sub 원문은 padiem-auth 저장소에 저장하지 않는다. padiem-aut
 | Chat PDF-MD 게스트 요청 | API의 HTTP 401은 유지하고 화면에서 로그인 안내를 표시 |
 
 이 상태 코드는 2026-11-06 main 구현(#6996, #7000) 기준이다. PDF-MD의 401 처리는 공통 인증 응답 코드를 바꾸지 않는다.
+
+### 가입 방식 판정 기준 (2026-12-20)
+
+Chat `users.auth_provider` 는 001 마이그레이션의 CHECK(`auth_provider = 'google'`) 때문에 항상 `'google'` 인 저장 호환용 칸이다. 이메일 가입 계정도 호환용 `'google'` 행과 별도 `password_credentials` 행으로 저장된다(`012_password_auth.sql`). 따라서 가입·로그인 방식 판정은 `users.auth_provider` 가 아니라 `password_credentials` 행 존재 여부(또는 공통 로그인 provider)로 한다. 운영 DB 를 직접 읽어 가입 방식을 말할 때도 같은 기준을 쓴다. 계정 설정 화면의 판정은 `apps/padiem-chat/app/auth_routes.py` 의 `_account_method` 가 이 기준을 따른다.
