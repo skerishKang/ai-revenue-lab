@@ -106,7 +106,7 @@
       else await loadRecentConversations();
       showHistoryActionStatus(deps.uiT("conversation-restored"));
     } catch (error) {
-      showHistoryActionStatus(window.__padiemLocale?.errorMessage?.(error,
+      showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
         deps.uiT("conversation-trash-restore-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-trash-restore-failed")));
     }
   }
@@ -136,7 +136,7 @@
       if (listState.trashMode) await loadTrashedConversations();
       showHistoryActionStatus(deps.uiT("conversation-permanent-done"));
     } catch (error) {
-      showHistoryActionStatus(window.__padiemLocale?.errorMessage?.(error,
+      showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
         deps.uiT("conversation-permanent-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-permanent-failed")));
     }
   }
@@ -341,7 +341,7 @@
         focusHistoryConversation(conversation.id);
       } catch (error) {
         pin.disabled = false;
-        showHistoryActionStatus(window.__padiemLocale?.errorMessage?.(error,
+        showHistoryActionStatus(globalThis.__padiemLocale?.errorMessage?.(error,
           deps.uiT("conversation-update-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed")));
         more.focus();
       }
@@ -815,7 +815,7 @@
         input.disabled = false;
         input.setAttribute("aria-invalid", "true");
         showHistoryActionStatus(
-          window.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-update-failed"))
+          globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-update-failed"))
             || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-update-failed")),
         );
         input.focus();
@@ -871,7 +871,7 @@
       }
       showHistoryTrashUndo(id);
     } catch (error) {
-      deps.setNote(window.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-delete-failed"))
+      deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-delete-failed"))
         || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-delete-failed")), "error");
     }
   }

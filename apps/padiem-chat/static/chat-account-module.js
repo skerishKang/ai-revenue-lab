@@ -42,7 +42,7 @@
   const PERSONA_KEY_FORBIDDEN = "persona_key_session_forbidden";
   function accountActionError(error) {
     if (error && error.code === PERSONA_KEY_FORBIDDEN) return deps.uiT("account-persona-key-notice");
-    return window.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
+    return globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
       || (error instanceof Error && error.message ? error.message : deps.uiT("auth-error-generic"));
   }
 
@@ -130,7 +130,7 @@
     } catch (error) {
       deps.setAuthFormError(
         deps.passwordResetRequestError,
-        window.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
+        globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
           || (error instanceof Error && error.message ? error.message : deps.uiT("auth-error-generic")),
       );
     } finally {
@@ -172,7 +172,7 @@
     } catch (error) {
       deps.setAuthFormError(
         deps.passwordResetConfirmError,
-        window.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
+        globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-error-generic"))
           || (error instanceof Error && error.message ? error.message : deps.uiT("auth-error-generic")),
       );
     } finally {

@@ -841,7 +841,7 @@
         deps.setNote(deps.uiT("model-requires-login"), "error");
         deps.openAuthDialog();
       } else if (error && error.code === "chat_pc_b54_session_expired") {
-        deps.setNote(window.__padiemLocale?.errorMessage?.(error, deps.uiT("claw-b54-session-expired")) || (error instanceof Error && error.message ? error.message : deps.uiT("claw-b54-session-expired")), "error");
+        deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("claw-b54-session-expired")) || (error instanceof Error && error.message ? error.message : deps.uiT("claw-b54-session-expired")), "error");
         deps.openAuthDialog();
       }
       // #9632: the model this turn resolved to is no longer served (the saved

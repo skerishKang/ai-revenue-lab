@@ -225,7 +225,7 @@
           } catch (error) {
             deps.setAuthFormError(
               deps.androidHandoffError,
-              window.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-android-error"))
+              globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("auth-android-error"))
                 || (error instanceof Error && error.message ? error.message : deps.uiT("auth-android-error"))
             );
           } finally {

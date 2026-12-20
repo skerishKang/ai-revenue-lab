@@ -74,7 +74,7 @@
       deps.input.focus();
       return true;
     } catch (error) {
-      deps.setNote(window.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-load-failed"))
+      deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("conversation-load-failed"))
         || (error instanceof Error && error.message ? error.message : deps.uiT("conversation-load-failed")), "error");
       return false;
     }
