@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import datetime, timezone
 from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -43,6 +44,63 @@ from .oracle_mesh_result_projection import (
     _oracle_mesh_read_result_outcome, _oracle_mesh_read_result_verify,
 )
 from .swallowed_failure_log import log_swallowed_failure
+
+
+#: #9124 A2: the queue's own markers for a direct-migration handoff dispatch.  A PC-sent
+#: field never decides this; only the dispatch row the queue stored names the handoff.
+_DIRECT_HANDOFF_ROOT_REF = "padiem-helper"
+_DIRECT_HANDOFF_COMMAND_PREFIX = (
+    r'& "C:\ProgramData\Padiem\padiem-user-helper.exe" --direct-handoff-'
+)
+
+
+def _is_direct_handoff_dispatch(dispatch: dict[str, Any]) -> bool:
+    command = dispatch.get("command_text")
+    return (
+        dispatch.get("kind") == "command"
+        and dispatch.get("root_ref") == _DIRECT_HANDOFF_ROOT_REF
+        and isinstance(command, str)
+        and command.startswith(_DIRECT_HANDOFF_COMMAND_PREFIX)
+        and bool(dispatch.get("node_ref"))
+    )
+
+
+async def _direct_handoff_result(
+    request: Request, history_store: Any, dispatch: dict[str, Any], raw: bytes, *,
+    outcome: str, status: str, claim: str, audit: tuple[Any, str, str],
+) -> JSONResponse:
+    """#9124 A2: a handoff round has no conversation run; the queue's handoff owns it."""
+    result_log, result_run_hash, result_dispatch_id = audit
+    pairing_store = getattr(request.app.state, "pc_device_pairing_store", None)
+    advance = getattr(pairing_store, "direct_handoff_output", None)
+    if callable(advance):
+        try:
+            output = (
+                raw.decode("utf-8", "replace")
+                if isinstance(raw, (bytes, bytearray)) else raw
+            )
+            await advance(
+                dispatch_id=dispatch["dispatch_id"], output=output,
+                node=dispatch.get("node_ref"), now=datetime.now(timezone.utc),
+            )
+        except Exception:
+            log_pc_result_store_stage(
+                result_log, stage="not_appended", run_hash=result_run_hash,
+                dispatch_id=result_dispatch_id, reason="handoff_error",
+            )
+            await park_result(history_store, dispatch["dispatch_id"])
+            return _error(503, "oracle_mesh_dispatch_unavailable")
+        reason = "handoff"
+    else:
+        reason = "handoff_unwired"
+    log_pc_result_store_stage(
+        result_log, stage="not_appended", run_hash=result_run_hash,
+        dispatch_id=result_dispatch_id, reason=reason,
+    )
+    return await _acknowledge_result(
+        history_store, dispatch, outcome=outcome, message_id=None,
+        status=status, appended=False, claim=claim, audit=audit,
+    )
 
 
 async def _store_oracle_mesh_read_original(
@@ -169,6 +227,12 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if resp is not None:
             return resp
 
+    if _is_direct_handoff_dispatch(dispatch):
+        return await _direct_handoff_result(
+            request, history_store, dispatch, raw,
+            outcome=outcome, status=status, claim=claim, audit=audit,
+        )
+
     run_row = None
     try:
         run_row = await history_store.get_claw_run(
@@ -182,7 +246,14 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
     )
     if not conversation_id:
         if durable:
-            return _error(503, "oracle_mesh_run_unavailable")
+            log_pc_result_store_stage(
+                result_log, stage="not_appended", run_hash=result_run_hash,
+                dispatch_id=result_dispatch_id, reason="run_missing",
+            )
+            return await _acknowledge_result(
+                history_store, dispatch, outcome=outcome, message_id=None,
+                status=status, appended=False, claim=claim, audit=audit,
+            )
         try:
             await history_store.finish_oracle_mesh_dispatch(
                 dispatch_id=wire["dispatch_id"], outcome="failed",
