@@ -45,6 +45,9 @@ STATUS_NAME = "helper-status.json"
 DEVICE_MARKER = "PADIEM-DIRECT-DEVICE="
 KEY_MARKER = "PADIEM-DIRECT-KEY="
 DONE_MARKER = "PADIEM-DIRECT-DONE=1"
+#: WTS_INFO_CLASS values for the console session's account: the user name and the domain name.
+_WTS_USER_NAME = 5
+_WTS_DOMAIN_NAME = 7
 REFUSED_MARKER = "PADIEM-DIRECT-REFUSED="
 #: One result file per dispatch: the queue names it after the dispatch, the helper accepts no other name.
 RESULT_NAME = re.compile(r"helper-direct-result-[0-9a-f]{32}\.txt")
@@ -88,11 +91,16 @@ def _sddls(user_sid: str) -> dict[str, str]:
 
 
 def _trusted_folder(security: Any, folder: Path) -> None:
-    if security.is_link(str(folder)) or not settings_mod._administrators_only(security, folder):
+    """The installer's own folder: SYSTEM and the Administrators in full, the signed-in user read and execute."""
+    from .user_helper_provisioning import _READ_EXECUTE
+
+    if (security.is_link(str(folder))
+            or not settings_mod._administrators_only(security, folder, allowed=_READ_EXECUTE)):
         raise HandoffRefused("folder_untrusted")
 
 
 def _trusted_key_file(security: Any, path: Path) -> None:
+    # The private half: held to plain read as before; it is made with SYSTEM and the Administrators only.
     if security.is_link(str(path)) or not settings_mod._administrators_only(security, path):
         raise HandoffRefused("key_untrusted")
 
@@ -178,29 +186,52 @@ def _console_user_sid() -> str | None:
         import ctypes
         from ctypes import wintypes
 
-        kernel32, wtsapi32, advapi32 = (ctypes.WinDLL("kernel32"), ctypes.WinDLL("wtsapi32"),
-                                        ctypes.WinDLL("advapi32"))
+        kernel32 = ctypes.WinDLL("kernel32")
+        wtsapi32 = ctypes.WinDLL("wtsapi32")
+        advapi32 = ctypes.WinDLL("advapi32")
+        kernel32.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        wtsapi32.WTSQuerySessionInformationW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wintypes.DWORD)]
+        wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+        wtsapi32.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        advapi32.LookupAccountNameW.argtypes = [
+            wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
+        advapi32.LookupAccountNameW.restype = wintypes.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
         session = kernel32.WTSGetActiveConsoleSessionId()
-        buffer = ctypes.c_void_p()
-        count = wintypes.DWORD()
-        if not wtsapi32.WTSQuerySessionInformationW(
-                wintypes.HANDLE(session), ctypes.c_uint(4), ctypes.byref(buffer),
-                ctypes.byref(count)):
+        if session == 0xFFFFFFFF:  # no session is attached to the console
             return None
-        try:
-            name = ctypes.wstring_at(buffer.value)
-        finally:
-            wtsapi32.WTSFreeMemory(buffer)
-        sid_size = wintypes.DWORD()
-        advapi32.LookupAccountNameW(None, name, None, ctypes.byref(sid_size), None, None, None)
+
+        def query(info_class: int) -> str:
+            buffer = ctypes.c_void_p()
+            count = wintypes.DWORD()
+            # (server: this machine, session, information class, text out, length out)
+            if not wtsapi32.WTSQuerySessionInformationW(
+                    None, session, info_class, ctypes.byref(buffer), ctypes.byref(count)):
+                return ""
+            try:
+                return ctypes.wstring_at(buffer.value) if buffer.value else ""
+            finally:
+                wtsapi32.WTSFreeMemory(buffer)
+
+        user, domain = query(_WTS_USER_NAME), query(_WTS_DOMAIN_NAME)
+        if not user:
+            return None
+        name = domain + "\\" + user if domain else user
+        sid_size, domain_size, use = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
+        advapi32.LookupAccountNameW(None, name, None, ctypes.byref(sid_size), None,
+                                    ctypes.byref(domain_size), ctypes.byref(use))
         if not sid_size.value:
             return None
         sid = ctypes.create_string_buffer(sid_size.value)
-        domain = ctypes.create_unicode_buffer(256)
-        domain_size = wintypes.DWORD(256)
-        use = wintypes.DWORD()
+        referenced = ctypes.create_unicode_buffer(max(domain_size.value, 1))
         if not advapi32.LookupAccountNameW(
-                None, name, sid, ctypes.byref(sid_size), domain, ctypes.byref(domain_size),
+                None, name, sid, ctypes.byref(sid_size), referenced, ctypes.byref(domain_size),
                 ctypes.byref(use)):
             return None
         text = wintypes.LPWSTR()

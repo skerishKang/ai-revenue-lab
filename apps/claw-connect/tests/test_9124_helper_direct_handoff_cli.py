@@ -19,7 +19,10 @@ NOW = datetime(2026, 12, 20, 2, tzinfo=timezone.utc)
 DEVICE = "pd-4717abcd"
 USER_SID = "S-1-5-21-101-202-303-1001"
 SYSTEM = "S-1-5-18"
-FOLDER_ACL = ("O:S-1-5-18D:PAI(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-5-32-544)")
+# The descriptor the installer's own folder function writes: SYSTEM and the Administrators in full, the
+# signed-in user read and execute (it has to run the helper from there); the Administrators own it.
+FOLDER_ACL = ("O:S-1-5-32-544D:PAI(A;OICI;FA;;;S-1-5-18)(A;OICI;FA;;;S-1-5-32-544)"
+              f"(A;OICI;0x1200a9;;;{USER_SID})")
 
 
 class Security:
@@ -123,6 +126,34 @@ def test_round_two_writes_the_locked_files_deletes_the_key_and_never_prints_the_
                         "report_origin": "https://chat.padiem.net"}
     written = capsys.readouterr()
     assert "a" * 64 not in written.out + written.err + caplog.text
+
+
+def test_the_settings_file_round_two_writes_is_one_the_helpers_own_reader_accepts(vault):
+    from claw_connect import helper_direct_settings
+
+    folder, security = vault
+    _device, public = handoff.create_key(folder, ttl_seconds=600, now=NOW, security=security)
+    handoff.apply_envelope(_envelope(public, _payload(public)), folder, now=NOW,
+                           security=security, user_sid=USER_SID)
+    found = helper_direct_settings.read_direct_settings(folder, security=security)
+    assert (found.door_host, found.report_host) == ("mcp.padiem.net", "chat.padiem.net")
+
+
+def test_the_console_user_lookup_names_the_signed_in_user():
+    import ctypes
+    import sys
+
+    if sys.platform != "win32":
+        assert handoff._console_user_sid() is None
+        return
+    from claw_connect.user_helper_provisioning import WindowsSecurity
+
+    # Only a process in the console session can be compared with the console user.
+    own = ctypes.c_ulong()
+    ctypes.windll.kernel32.ProcessIdToSessionId(ctypes.windll.kernel32.GetCurrentProcessId(), ctypes.byref(own))
+    if own.value != ctypes.windll.kernel32.WTSGetActiveConsoleSessionId():
+        pytest.skip("this process is not in the console session")
+    assert handoff._console_user_sid() == WindowsSecurity().current_user_sid()
 
 
 def test_an_existing_settings_file_is_not_overwritten(vault):
