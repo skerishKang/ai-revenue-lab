@@ -28,8 +28,8 @@
   });
 
   const PROGRESS_COPY = Object.freeze({
-    ko: Object.freeze({ pending: "대기", active: "진행 중", done: "끝", failed: "실패" }),
-    en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed" }),
+    ko: Object.freeze({ pending: "대기", active: "진행 중", done: "완료", failed: "실패", stopped: "멈춤" }),
+    en: Object.freeze({ pending: "Pending", active: "In progress", done: "Done", failed: "Failed", stopped: "Stopped" }),
   });
 
   function locale() {
@@ -61,9 +61,13 @@
   }
 
   function lifecycleApi() {
-    return window.PadiemChatLifecycle || { states: { COMPLETED: "completed" } };
+    return window.PadiemChatLifecycle || { states: { COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled", TIMED_OUT: "timed_out" } };
   }
-
+  function progressOutcome(article, state) {
+    const s = lifecycleApi().states || {};
+    if (article && article.querySelector && article.querySelector(".partial-answer-notice, .partial-answer-error")) return "stopped";
+    return state === s.COMPLETED ? "completed" : [s.FAILED, s.CANCELLED, s.TIMED_OUT].includes(state) ? "stopped" : "";
+  }
   function conversationState() {
     return window.PadiemChatConversationState || null;
   }
@@ -440,7 +444,7 @@
     });
   }
 
-  function mount(article) {
+  function mount(article, outcome) {
     const renderer = window.PadiemA2ui;
     if (!renderer || !enabled() || !(article instanceof Element)) return;
     const blocks = article.querySelectorAll('.assistant-content .rich-response code[data-language="a2ui"]');
@@ -473,7 +477,8 @@
         void sendAnswer(answer, conversationId);
       };
       const result = renderer.render(host, parsed.messages, { strict: true, copyText, onAction,
-        downloadCsv: downloadTableCsv, labels: { progress: PROGRESS_COPY[locale()] } });
+        downloadCsv: downloadTableCsv, labels: { progress: PROGRESS_COPY[locale()] },
+        progressOutcome: outcome || "completed" });
       if (!result.ok) return;
       const hasInputs = Boolean(inputFields(host).length);
       if (hasInputs) addInputNotice(host);
@@ -485,8 +490,9 @@
   }
 
   messageList.addEventListener("padiem:message-lifecycle", (event) => {
-    if (!event.detail || event.detail.state !== lifecycleApi().states.COMPLETED) return;
-    mount(event.target instanceof Element ? event.target.closest(".assistant-message") : null);
+    if (!progressOutcome(null, event.detail && event.detail.state)) return;
+    const article = event.target instanceof Element ? event.target.closest(".assistant-message") : null;
+    mount(article, progressOutcome(article, event.detail.state));
   });
 
   if (typeof MutationObserver === "function") {
@@ -498,5 +504,5 @@
     }).observe(messageList, { childList: true });
   }
 
-  messageList.querySelectorAll(".assistant-message").forEach(mount);
+  messageList.querySelectorAll(".assistant-message").forEach((article) => mount(article, progressOutcome(article, article.dataset.lifecycle) || "completed"));
 })();
