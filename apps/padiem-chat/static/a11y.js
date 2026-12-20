@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  function confirmKickerText() {
+    return globalThis.__padiemLocale?.text?.("confirm-dialog-kicker") || "확인";
+  }
+
   function installConfirmDialog() {
     if (window.PadiemConfirmDialog) return;
 
@@ -15,7 +19,7 @@
 
     const kicker = document.createElement("p");
     kicker.className = "confirm-dialog-kicker";
-    kicker.textContent = "확인";
+    kicker.textContent = confirmKickerText();
 
     const title = document.createElement("h2");
     title.id = "confirmDialogTitle";
@@ -113,6 +117,7 @@
       confirm(options = {}) {
         if (active || dialog.open) return Promise.resolve(false);
         const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        kicker.textContent = confirmKickerText();
         title.textContent = typeof options.title === "string" && options.title.trim() ? options.title.trim() : "삭제할까요?";
         message.textContent = typeof options.message === "string" ? options.message.trim() : "이 작업은 되돌릴 수 없습니다.";
         cancelButton.textContent = typeof options.cancelLabel === "string" && options.cancelLabel.trim() ? options.cancelLabel.trim() : "취소";
