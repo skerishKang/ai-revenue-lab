@@ -113,6 +113,13 @@ $Script:Com2PollCallTimeoutSeconds = 60
 # PAGES_VERIFY_FAIL instead of an infinite wait.
 $Script:PagesAliasAttempts = 6
 $Script:PagesAliasRetrySeconds = 5
+# Deployment-host snapshot re-checks: the per-deployment host can still serve
+# the outgoing copy for a short propagation window right after the upload
+# (release 652: first snapshot check mismatched, a later check matched). The
+# exact pinned hash is re-checked every 10 s for at most 3 minutes (19 checks
+# = 18 intervals); a hash that still differs stays a PAGES_VERIFY_FAIL.
+$Script:PagesSnapshotAttempts = 19  # tier-limit-keep: 3 받는 쪽 한계(CTO 승인) — 10 s x 18 = 3 min 최대 대기
+$Script:PagesSnapshotRetrySeconds = 10  # tier-limit-keep: 3 받는 쪽 한계(CTO 승인) — 전파 재확인 간격
 # The rollback runs non-interactively and under a bounded wait: a stalled
 # rollback API call must not hold STEP 6 open forever. On timeout the release
 # records FRONT_ROLLBACK_TIMEOUT and continues; the front then still serves the
@@ -512,6 +519,47 @@ function Get-LiveAssetSha256([string]$Url, [string]$Asset) {
     $bytes = Get-HttpBytes $Url
     if ($Asset -like "*.html") { $bytes = Remove-InjectedBeacon $bytes }
     return Get-BytesSha256Hex $bytes
+}
+
+function Get-PagesSnapshotHash([string]$BaseUrl) {
+    # A throwaway query gives every check its own cache key, so an edge copy
+    # cached during the deployment switch is not read again (#10171 shape).
+    $bust = [Guid]::NewGuid().ToString("N")
+    $url = $BaseUrl.TrimEnd("/") + "/?pc_check=" + $bust
+    return Get-LiveAssetSha256 $url "index.html"
+}
+
+function Invoke-PagesSnapshotVerify {
+    # Deployment-host snapshot: the uploaded bytes can trail behind for a short
+    # propagation window after `wrangler pages deploy` returns. Re-check the
+    # same exact pinned hash at a fixed interval; if every attempt differs the
+    # caller still records PAGES_VERIFY_FAIL (the comparison is never relaxed).
+    param(
+        [string]$Pinned,
+        [string]$BaseUrl,
+        [scriptblock]$Probe = { param($Root) Get-PagesSnapshotHash $Root }
+    )
+    $max = [int]$Script:PagesSnapshotAttempts
+    if ($max -lt 1) { $max = 1 }
+    $attempts = 0
+    $lastHash = ""
+    $failure = "mismatch"
+    while ($attempts -lt $max) {
+        $attempts += 1
+        try {
+            $lastHash = & $Probe $BaseUrl
+            $failure = "mismatch"
+        }
+        catch {
+            $lastHash = "fetch_error:" + $_.Exception.GetType().Name
+            $failure = $lastHash
+        }
+        if ($lastHash -eq $Pinned) {
+            return [pscustomobject]@{ Matched = $true; Attempts = $attempts; Hash = $lastHash; Failure = "" }
+        }
+        if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesSnapshotRetrySeconds }
+    }
+    return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = $lastHash; Failure = $failure }
 }
 
 function Get-PagesDeploymentUrl([string]$Output, [string]$Project) {
@@ -1550,6 +1598,7 @@ try {
             }
         }
         Write-Info "  check: pages deployment snapshot /index.html when wrangler printed the deployment host"
+        Write-Info "  snapshot re-check: exact hash, up to $Script:PagesSnapshotAttempts attempts, $Script:PagesSnapshotRetrySeconds s apart"
         Write-Info "  alias re-check: only while an older ?v= answers (up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)"
     }
     else {
@@ -1593,15 +1642,16 @@ try {
         # the front back — it is recorded as PAGES_VERIFY_FAIL and fails the
         # release with exit 1 after the summary.
         if ($Script:PagesDeploymentUrl) {
-            # The immutable deployment host answers with exactly the tree that
-            # was uploaded, so this comparison confirms the upload immediately
-            # and is never affected by the alias switch window.
-            try { $snapshotHash = Get-LiveAssetSha256 ($Script:PagesDeploymentUrl + "/index.html") "index.html" }
-            catch { $snapshotHash = "fetch_error:" + $_.Exception.GetType().Name }
+            # The immutable deployment host answers with the tree that was
+            # uploaded, but right after `wrangler pages deploy` returns its
+            # propagation can trail briefly (release 652: first check
+            # mismatched, a later check matched). Re-check the exact pinned
+            # hash at a fixed interval; the same mismatch after the window
+            # stays a PAGES_VERIFY_FAIL.
             $snapshotPinned = Get-FileSha256Hex (Join-Path $stampStaticDir "index.html")
-            $snapshotOk = $snapshotHash -eq $snapshotPinned
-            $verify.Add("pages deployment snapshot/index.html sha256=$(if ($snapshotOk) { 'match' } else { 'MISMATCH' })") | Out-Null
-            if (-not $snapshotOk) {
+            $snapshot = Invoke-PagesSnapshotVerify -Pinned $snapshotPinned -BaseUrl $Script:PagesDeploymentUrl
+            $verify.Add("pages deployment snapshot/index.html sha256=$(if ($snapshot.Matched) { 'match' } else { 'MISMATCH' }) attempts=$($snapshot.Attempts)") | Out-Null
+            if (-not $snapshot.Matched) {
                 $Script:PagesVerifyFailed.Add("deployment snapshot index.html sha256 mismatch") | Out-Null
             }
         }
