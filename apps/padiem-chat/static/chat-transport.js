@@ -15,8 +15,7 @@
     return window.PADIEM_CHAT_ORCHESTRATION_STREAM !== false;
   }
   function requestLanguage() {
-    const lang = typeof document !== "undefined" && document.documentElement
-      ? document.documentElement.lang : "";
+    const lang = globalThis.__padiemLocale?.getCurrent?.();
     return lang === "en" ? "en" : "ko";
   }
   function invalidateOrchestrationReady() { orchestrationReadyAt = 0; }
