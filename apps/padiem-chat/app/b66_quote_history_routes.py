@@ -121,7 +121,10 @@ async def b66_quote_history_list(request: Request) -> Response:
         quotes = await _call(list_fn, user_id=uid, workspace_id=workspace_id, limit=limit)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_list", exc=exc)
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
 
     return JSONResponse({"ok": True, "quotes": list(quotes or []), "limit": limit},
@@ -136,7 +139,10 @@ async def b66_quote_history_save(request: Request) -> Response:
 
     try:
         body = await request.json()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_save_body", exc=exc)
         return _error(400, "invalid_snapshot", "견적 스냅샷 형식이 올바르지 않습니다.")
 
     if _reject_client_owner(body):
@@ -187,7 +193,10 @@ async def b66_quote_history_detail(request: Request) -> Response:
                              quote_history_id=row_id)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_detail", exc=exc)
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
 
     if not record:

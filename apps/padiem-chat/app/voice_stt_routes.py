@@ -43,6 +43,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -59,6 +60,9 @@ from .service_binding_response import (
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .voice_stt_binary_proof import read_bounded_binary_upload
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "IDENTITY_PATH",
@@ -285,7 +289,9 @@ async def voice_transcribe(request: Request) -> JSONResponse:
         )
     except (ServiceBindingResponseError, ServiceBindingResponseTooLarge):
         return _error("voice_stt_unavailable", 503)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_transcribe_transport", exc=exc)
         return _error("voice_stt_failed", 502)
 
     if status != 200:
@@ -304,7 +310,9 @@ async def voice_transcribe(request: Request) -> JSONResponse:
     try:
         parsed = json.loads(raw.decode("utf-8"))
         text = parsed.get("text")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_transcribe_parse", exc=exc)
         return _error("voice_stt_failed", 502)
     if not isinstance(text, str) or not text.strip():
         return _error("voice_stt_empty", 200)
@@ -373,7 +381,9 @@ async def voice_live_token(request: Request) -> JSONResponse:
         )
     except (ServiceBindingResponseError, ServiceBindingResponseTooLarge):
         return _error("voice_stt_unavailable", 503)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_live_token_transport", exc=exc)
         return _error("voice_stt_failed", 502)
 
     if status != 200:
@@ -391,7 +401,9 @@ async def voice_live_token(request: Request) -> JSONResponse:
 
     try:
         parsed = json.loads(raw.decode("utf-8"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_live_token_parse", exc=exc)
         return _error("voice_stt_failed", 502)
     token = parsed.get("token")
     if not isinstance(token, str) or not token.strip():
