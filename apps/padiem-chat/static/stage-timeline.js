@@ -32,12 +32,15 @@
     plan_created: ["답변 방향을 정리하는 중이에요"],
     tool_started: ["웹 검색을 하는 중이에요", "PC 작업을 준비하는 중이에요", "PC 작업을 하는 중이에요", "도구를 사용하는 중이에요"],
     tool_completed: ["웹 검색을 마쳤어요", "PC 작업을 마쳤어요", "도구 사용을 마쳤어요"],
-    tool_failed: ["웹 검색을 하지 못했어요", "PC 작업을 시작하지 못했어요", "PC 작업을 하지 못했어요", "도구 작업을 하지 못했어요"],
+    tool_failed: ["웹 검색을 하지 못했어요", "PC 작업 결과를 확인하지 못했어요", "PC 작업을 하지 못했어요", "도구 작업을 하지 못했어요"],
     retry_started: ["다시 시도하는 중이에요"],
     retry_completed: ["다시 시도했어요"],
     answer_started: ["답변을 만드는 중이에요"],
     pc_progress: ["PC 요청을 받았어요", "PC가 작업을 시작했어요", "PC 작업을 하는 중이에요", "PC 결과를 확인했어요"],
     heartbeat: ["작업 중"],
+  });
+  const progressLabelEnglish = Object.freeze({
+    "PC 작업 결과를 확인하지 못했어요": "We couldn't confirm the PC task result",
   });
   const progressKindSet = new Set(Object.keys(progressLabelCatalog));
   const progressStageSet = new Set(["accepted", "picked_up", "executing", "result"]);
@@ -180,7 +183,7 @@
     const startedAtByKind = new Map();
     return ordered.map((entry, index) => {
       const label = entry.type === "progress"
-        ? entry.label
+        ? textFn(entry.label, progressLabelEnglish[entry.label] || entry.label)
         : textFn(taskEventCatalog[entry.key].ko, taskEventCatalog[entry.key].en);
       let durationMs = null;
       if (entry.type === "progress") {

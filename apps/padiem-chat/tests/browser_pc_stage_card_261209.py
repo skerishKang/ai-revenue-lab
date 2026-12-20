@@ -29,7 +29,7 @@ CONVERSATION_ID = "conv_pc_stage"
 USER_TEXT = "연결된 PC로 드라이브 확인"
 SLOW_COPY = (
     "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
-    "PC 작업은 시작되지 않았습니다. 잠시 후 다시 시도해 주세요."
+    "PC 작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
 )
 ERROR_CODE = "pc_dispatch_no_result_in_window"
 DELAY_COPY = "응답이 평소보다 오래 걸리고 있어요"
@@ -74,11 +74,12 @@ def _frames_for(case: str) -> bytes:
             ("delta", {"delta": "D 드라이브 사용 가능"}), done_ok,
         )
     if case == "failed":
-        # PR1.1 (나): a window that ended before registration never started.
+        # PR1.1 (나): a window that ended with no dispatch visible at the
+        # check reads as an unconfirmed result; late work may still exist.
         return _sse(
             meta,
             _progress("tool_started", 1, "PC 작업을 준비하는 중이에요"),
-            _progress("tool_failed", 2, "PC 작업을 시작하지 못했어요"),
+            _progress("tool_failed", 2, "PC 작업 결과를 확인하지 못했어요"),
             ("delta", {"delta": SLOW_COPY}),
             ("done", {"done": True, "turn_status": "failed",
                       "error_code": ERROR_CODE,
@@ -240,10 +241,10 @@ class PcStageCard(unittest.TestCase):
                     card = self._card(page)
                     assert card["lifecycle"] == "failed", card
                     # PR1.1 (가)(나): the failed frame replaces the preparing
-                    # row with the never-started wording; one PC row remains.
+                    # row with the unconfirmed-result wording; one PC row remains.
                     assert card["rows"] == [
                         "요청을 전달했어요.", "요청을 접수했어요.",
-                        "PC 작업을 시작하지 못했어요",
+                        "PC 작업 결과를 확인하지 못했어요",
                     ], card
                     assert card["heading"] == "AI 작업 상태", card
                     assert card["chipState"] == "failed", card
