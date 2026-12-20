@@ -164,7 +164,11 @@ def test_closed_stream_generator_saves_partial_answer(monkeypatch):
 
     def capture(body_iterator, *args, **kwargs):
         captured.append(body_iterator)
-        return original(body_iterator, *args, **kwargs)
+        async def empty_body():
+            if False:
+                yield b""
+        # The request finishes its setup while the real stream generator stays pending.
+        return original(empty_body(), None)
 
     monkeypatch.setattr(chat_routes_module, "_api_chat_stream_response", capture)
 
@@ -180,13 +184,18 @@ def test_closed_stream_generator_saves_partial_answer(monkeypatch):
             await asyncio.Event().wait()
 
         async def send(message):
-            if message["type"] == "http.response.body" and b"event: delta" in message.get("body", b""):
-                raise OSError("client went away")
+            pass
 
-        with pytest.raises(Exception):
-            await asyncio.wait_for(app(_scope(body, "2.4"), receive, send), timeout=10)
-        # 서버의 비동기 생성기 정리 훅이 하는 일을 결정적으로 재현한다.
-        await captured[0].aclose()
+        await asyncio.wait_for(app(_scope(body, "2.4"), receive, send), timeout=10)
+        # 서버의 비동기 생성기 정리 훅이 하는 일을 같은 Context 안에서 재현한다.
+        # (Starlette 0.41 은 spec 2.4 도 별도 task 의 Context 에서 생성기를 돌려
+        # 바깥 task 에서 aclose 하면 제품 코드가 아니라 시험 쪽 Context 가 어긋난다.)
+        iterator = captured[0]
+        seen_delta = False
+        while not seen_delta:
+            chunk = await iterator.__anext__()
+            seen_delta = b"event: delta" in (chunk if isinstance(chunk, bytes) else chunk.encode())
+        await iterator.aclose()
         return _rows(db)
 
     rows = asyncio.run(scenario())
