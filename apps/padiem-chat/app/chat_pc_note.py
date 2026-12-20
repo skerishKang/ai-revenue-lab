@@ -36,6 +36,25 @@ PC_TOOLS_ABSENT_NOTE = (
     "없습니다. '원격 AI라 컴퓨터에 접속할 수 없다'고 단정하지 말고, 사용자가 PC "
     "작업을 요청하면 내 컴퓨터(Claw)에서 PC를 연결하는 방법을 안내하세요."
 )
+#: Server-authored immediate answer when this account has no connected PC.
+#: Same sentence every time, Korean or English from Accept-Language.
+PC_NO_CONNECTION_TEXTS = {
+    "ko": "이 계정에 연결된 PC가 없어요. 내 컴퓨터에서 PC를 연결하면 할 수 있어요.",
+    "en": (
+        "No PC is connected to this account. Connect a PC from My Computer "
+        "to do this."
+    ),
+}
+
+
+def pc_no_connection_text(request: Any = None, *, language: str | None = None) -> str:
+    """The fixed no-PC sentence for the request's Chat locale."""
+
+    if language not in ("ko", "en"):
+        from .pc_dispatch_wait_window import request_language
+
+        language = request_language(request)
+    return PC_NO_CONNECTION_TEXTS.get(language, PC_NO_CONNECTION_TEXTS["ko"])
 
 
 PC_TOOL_OMISSION_MESSAGES = {
@@ -110,9 +129,66 @@ _PC_MENTION = re.compile(
 )
 
 
+#: Shell execution asks that need a PC even without an explicit "PC" word.
+#: "Get-Date 실행해 줘" is the report's example.
+_SHELL_EXEC_VERB = re.compile(r"(실행|돌려|구동|\brun\b|\bexecute\b)", re.IGNORECASE)
+_SHELL_EXECUTABLE = re.compile(
+    r"(`[^`\n]+`|\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd(?:\.exe)?"
+    r"|bash|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+"
+    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b)",
+    re.IGNORECASE,
+)
+_COMMAND_WORD = re.compile(
+    r"(명령어?|셸|\bshell\b|스크립트|\bscript\b|파워셸|\bterminal\b|터미널)", re.IGNORECASE,
+)
+_LOCAL_PC_WORD = re.compile(
+    r"(내\s*PC|로컬\s*PC|내\s*컴퓨터|로컬\s*컴퓨터|\bmy\s+(?:pc|computer)\b"
+    r"|\bpc\b|컴퓨터|바탕화면|[A-Za-z]:\\)",
+    re.IGNORECASE,
+)
+
+
+def pc_request_requires_pc(
+    user_text: Any, *, named_device: bool = False, requested_device: bool = False,
+) -> bool:
+    """Whether this turn asks for work that needs a connected PC.
+
+    Reuses the existing PC-work matcher (which already excludes cloud
+    services) and adds explicit shell execution asks such as "Get-Date 실행해".
+    No new authority: the caller still checks the server's PC state.
+    """
+
+    if not isinstance(user_text, str) or not user_text.strip():
+        return False
+    from .chat_connector_tools import google_connector_intent
+
+    if google_connector_intent(user_text):
+        return False
+    from .chat_pc_drive import pc_task_intent
+
+    if pc_task_intent(
+        user_text, named_device=named_device, requested_device=requested_device,
+    ):
+        return True
+    if _SHELL_EXECUTABLE.search(user_text) and _SHELL_EXEC_VERB.search(user_text):
+        return True
+    if _LOCAL_PC_WORD.search(user_text) and _COMMAND_WORD.search(user_text):
+        return True
+    if _LOCAL_PC_WORD.search(user_text) and "`" in user_text:
+        return True
+    from .chat_pc_command import chat_pc_command_for_turn
+
+    return chat_pc_command_for_turn(user_text) is not None
+
+
 def pc_note_applies(user_text: Any, pc_tools: Any) -> bool:
     """Whether this turn should carry the PC sentence at all."""
 
     if pc_tools:
         return True
+    if isinstance(user_text, str) and user_text:
+        from .chat_connector_tools import google_connector_intent
+
+        if google_connector_intent(user_text):
+            return False
     return isinstance(user_text, str) and bool(_PC_MENTION.search(user_text))
