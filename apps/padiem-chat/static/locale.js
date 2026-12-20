@@ -394,9 +394,27 @@
     window.addEventListener("popstate", () => apply(getUrlLocale() || "ko", false));
   }
 
+  // Browser-level network failures keep their English diagnostic text in
+  // error.message ("Failed to fetch", "NetworkError...", "Load failed"). The
+  // screen never shows that raw text; it uses the screen's Korean fallback.
+  const NETWORK_ERROR_PATTERN = /^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_|the network connection was lost|the internet connection appears to be offline|a server with the specified hostname could not be found|could not connect to the server|the request timed out)/i;
+
+  function isNetworkErrorMessage(value) {
+    const message = String(value || "").trim();
+    return Boolean(message) && NETWORK_ERROR_PATTERN.test(message);
+  }
+
+  function errorMessage(error, fallback = "") {
+    const message = error instanceof Error ? error.message
+      : typeof error === "string" ? error : (error && typeof error.message === "string" ? error.message : "");
+    if (!message || isNetworkErrorMessage(message)) return fallback || text("try-again");
+    return message;
+  }
+
   window.__padiemLocale = {
     VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale,
     text: (key, variables = null) => text(key, getCurrent(), variables),
+    errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
   };
 

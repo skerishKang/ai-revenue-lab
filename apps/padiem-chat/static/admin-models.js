@@ -66,6 +66,14 @@
     return svg;
   }
 
+  function safeErrorText(error, fallback) {
+    const message = error instanceof Error ? error.message : String(error || "");
+    if (!message || /^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_|the network connection was lost|the internet connection appears to be offline|a server with the specified hostname could not be found|could not connect to the server|the request timed out)/i.test(message)) {
+      return fallback;
+    }
+    return message;
+  }
+
   function appendErrorReference(target, code) {
     if (typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code)) {
       target.appendChild(node("small", "참고 코드: " + code, "error-code"));
@@ -509,7 +517,7 @@
       if (seq !== state.routeRequest) return;
       $("routeStatus").textContent = "사용 불가";
       const warning = node("p", "실행 경로를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "placeholder");
-      appendErrorReference(warning, err?.message);
+      appendErrorReference(warning, safeErrorText(err, ""));
       $("routeTable").replaceChildren(warning);
       $("routeEvents").replaceChildren(node("small", "이력 조회 불가"));
       updateModeBadge();
@@ -555,7 +563,7 @@
       $("routePreviewResult").hidden = false;
       $("routePreviewResult").className = "preview error";
       $("routePreviewResult").replaceChildren(node("strong", "경로 미리보기 실패"),
-        node("small", String(err.message)));
+        node("small", safeErrorText(err, "잠시 후 다시 시도해 주세요.")));
     } finally {
       if (seq === state.routeRequest) {
         $("routePreviewBtn").disabled = !state.routeWriteEnabled;
@@ -582,7 +590,7 @@
       alertMessage("실행 경로 리비전 " + data.revision + " 저장 완료 · 다음 요청부터 적용됩니다", "success");
     } catch (err) {
       clearRoutePreview();
-      alertMessage("실행 경로를 저장하지 못했습니다. 다시 시도해 주세요.", "error", err?.message);
+      alertMessage("실행 경로를 저장하지 못했습니다. 다시 시도해 주세요.", "error", safeErrorText(err, ""));
     } finally {
       $("routeApplyBtn").disabled = false;
     }
@@ -646,7 +654,8 @@
       if (seq !== state.pendingRequest) return;
       $("previewResult").hidden = false;
       $("previewResult").className = "preview error";
-      $("previewResult").replaceChildren(node("strong", "미리보기 실패"), node("small", String(err.message)));
+      $("previewResult").replaceChildren(node("strong", "미리보기 실패"),
+        node("small", safeErrorText(err, "잠시 후 다시 시도해 주세요.")));
     } finally {
       if (seq === state.pendingRequest) {
         $("previewBtn").disabled = !canPreview() || !chosenTargets().length;
@@ -723,7 +732,7 @@
       if (state.writeEnabled) await loadAudit();
     } catch (err) {
       if (seq !== state.pendingRequest) return;
-      const code = String(err.message);
+      const code = safeErrorText(err, "");
       $("modeBadge").textContent = "접근 제한";
       $("catalogStatus").textContent = "조회 불가";
       $("flowB14").textContent = "조회 불가";
@@ -761,7 +770,7 @@
       }
     } catch (err) {
       const warning = node("p", "이력을 불러오지 못했습니다. 다시 시도해 주세요.");
-      appendErrorReference(warning, err?.message);
+      appendErrorReference(warning, safeErrorText(err, ""));
       root.replaceChildren(warning);
     }
   }
@@ -783,7 +792,7 @@
       alertMessage("정책 리비전 " + data.revision + " 저장 완료 · 실제 제품 실행은 미적용", "success");
     } catch (err) {
       clearPreview();
-      alertMessage("정책을 저장하지 못했습니다. 다시 시도해 주세요.", "error", err?.message);
+      alertMessage("정책을 저장하지 못했습니다. 다시 시도해 주세요.", "error", safeErrorText(err, ""));
     } finally {
       $("applyBtn").disabled = false;
     }
@@ -804,7 +813,7 @@
       renderPreview(result);
       alertMessage("");
     } catch (err) {
-      alertMessage("되돌릴 내용을 미리 볼 수 없습니다. 다시 시도해 주세요.", "error", err?.message);
+      alertMessage("되돌릴 내용을 미리 볼 수 없습니다. 다시 시도해 주세요.", "error", safeErrorText(err, ""));
     }
   }
 

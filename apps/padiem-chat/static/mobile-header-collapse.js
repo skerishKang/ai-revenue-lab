@@ -22,6 +22,7 @@
     scheduled = false;
     const shell = document.querySelector(".app-shell");
     if (!shell) return;
+    const feedbackNotice = document.querySelector("#feedbackNotice");
     let away = false;
     const docScroller = document.scrollingElement;
     if (docScroller && docScroller.scrollTop > COLLAPSE_THRESHOLD) away = true;
@@ -32,6 +33,7 @@
         break;
       }
     }
+    if (feedbackNotice && !feedbackNotice.hidden) away = false;
     shell.toggleAttribute("data-header-collapsed", away);
   };
 

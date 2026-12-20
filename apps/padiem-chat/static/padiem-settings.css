@@ -555,7 +555,7 @@ html[data-theme="padiem-glass"] .settings-close {
   #settingsDialog .settings-action-danger {
     min-height: 44px;
     padding: 8px 14px;
-    border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent);
+    border: 1px solid var(--danger);
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--danger);
@@ -615,9 +615,12 @@ html[data-theme="padiem-glass"] .settings-close {
   }
 
 /* from padiem-chat-ui-polish.css */
-  .settings-action-danger {
-    border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  .settings-action-danger,
+  .settings-action-danger:disabled {
+    border-color: var(--danger);
+    background: transparent;
     color: var(--danger);
+    opacity: 1;
   }
 
 /* from padiem-chat-ui-polish.css */
@@ -650,7 +653,7 @@ html[data-theme="padiem-glass"] .settings-close {
   }
 
 /* from padiem-chat-ui-polish.css */
-  .settings-action:hover {
+  .settings-action:not(.settings-action-danger):hover {
     background: var(--settings-action-hover-bg);
     border-color: var(--settings-action-hover-edge);
   }

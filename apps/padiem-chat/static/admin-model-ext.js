@@ -124,7 +124,12 @@
   }
 
   function messageFor(code) {
-    return PROVIDER_MESSAGES[code] || "작업을 완료하지 못했습니다. (code: " + code + ")";
+    if (PROVIDER_MESSAGES[code]) return PROVIDER_MESSAGES[code];
+    if (/^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_)/i.test(String(code || ""))
+        || !/^[a-z][a-z0-9_]{0,63}$/.test(String(code || ""))) {
+      return "작업을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    }
+    return "작업을 완료하지 못했습니다. (code: " + code + ")";
   }
 
   async function api(path, body) {
@@ -614,10 +619,12 @@
       if (state.pendingSlotWrite) await sendSlotWrite($("slotResult"));
       else if (state.pendingRegister) await sendProviderRegister();
     } catch (error) {
-      const code = String(error?.message || "unknown");
+      const raw = String(error?.message || "unknown");
+      const code = /^[a-z][a-z0-9_]{0,63}$/.test(raw) ? raw : "";
       show(box, code === "invalid_credentials"
         ? "이메일/아이디 또는 비밀번호가 맞지 않습니다."
-        : "로그인하지 못했습니다. (code: " + code + ")", "error");
+        : code ? "로그인하지 못했습니다. (code: " + code + ")"
+          : "로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
     } finally {
       button.disabled = false;
     }
