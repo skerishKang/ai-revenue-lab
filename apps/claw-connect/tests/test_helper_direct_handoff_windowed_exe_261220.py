@@ -131,6 +131,43 @@ def test_the_second_round_command_is_parsed_by_the_helpers_own_parser(monkeypatc
     assert args.result_name == name
 
 
+class _SpelledSecurity:
+    """What Windows reports for a folder, with one SID spelled the way Windows spells it."""
+
+    def __init__(self, descriptor: str, aliases: dict[str, str]):
+        self.descriptor = descriptor
+        self.aliases = aliases
+
+    def describe(self, _path):
+        return self.descriptor
+
+    def owner_sid(self, _path):
+        return ADMINISTRATORS_SID
+
+    def canonical(self, sddl):
+        for sid, alias in self.aliases.items():
+            sddl = sddl.replace(sid, alias)
+        return sddl
+
+
+_RUNNER_USER = "S-1-5-21-1326781838-1725453237-3268527573-500"
+_INSTALLER_FOLDER = ("O:S-1-5-32-544D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+                     "(A;OICI;0x1200a9;;;{user})")
+
+
+@pytest.mark.parametrize("alias", ["LA", _RUNNER_USER])
+def test_the_installers_folder_is_recognised_whichever_way_windows_spells_the_user(alias, tmp_path):
+    security = _SpelledSecurity(_INSTALLER_FOLDER.format(user=alias), {_RUNNER_USER: alias})
+    assert _installers_folder_problem(security, tmp_path, _RUNNER_USER) is None
+
+
+def test_a_folder_that_is_not_the_installers_is_reported_with_what_the_disk_holds(tmp_path):
+    descriptor = ("O:S-1-5-32-544D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;LA)")
+    security = _SpelledSecurity(descriptor, {_RUNNER_USER: "LA"})
+    problem = _installers_folder_problem(security, tmp_path, _RUNNER_USER)
+    assert problem is not None and descriptor in problem and "0x1200a9" in problem.lower()
+
+
 # --- the part that needs the built EXE, a disposable runner and SYSTEM --------------------------
 
 
@@ -209,13 +246,31 @@ def _make_installer_folder(folder: Path, user_sid: str, workdir: Path) -> None:
     script.unlink(missing_ok=True)
 
 
-def _is_the_installers_folder(folder: Path, user_sid: str) -> bool:
-    """SYSTEM and the Administrators in full, this user read and execute, the Administrators the owner."""
-    security = WindowsSecurity()
-    _owner, _cut, entries = descriptor_facts(security.describe(str(folder)))
-    return (security.owner_sid(str(folder)) == ADMINISTRATORS_SID
-            and {(account, mask) for account, mask, _inherited in entries}
-            == {(SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), (user_sid, 0x1200A9)})
+def _spelled(security, sid: str) -> str:
+    """How Windows spells this account in a descriptor string.
+
+    Some accounts come back as a two-letter alias of Windows' own choosing: the built-in administrator
+    account (RID 500, which is what a hosted runner's user is) as LA, Users as BU. The helper's own
+    installer-matching check respells its expected descriptor through Windows for the same reason.
+    """
+    entries = descriptor_facts(security.canonical(f"O:{ADMINISTRATORS_SID}D:(A;;FA;;;{sid})"))[2]
+    ((account, _mask, _flags),) = entries
+    return account
+
+
+def _installers_folder_problem(security, folder: Path, user_sid: str) -> str | None:
+    """None when the folder is what the installer makes, else what the disk holds and what was expected.
+
+    SYSTEM and the Administrators in full, this user read and execute, the Administrators the owner.
+    """
+    actual = security.describe(str(folder))
+    owner = security.owner_sid(str(folder))
+    found = {(account, mask) for account, mask, _inherited in descriptor_facts(actual)[2]}
+    wanted = {(SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), (_spelled(security, user_sid), 0x1200A9)}
+    if owner == ADMINISTRATORS_SID and found == wanted:
+        return None
+    return (f"the folder is not the one the installer makes: owner {owner}, descriptor {actual}, "
+            f"expected entries {sorted((account, hex(mask)) for account, mask in wanted)} for user {user_sid}")
 
 
 @contextlib.contextmanager
@@ -228,7 +283,8 @@ def staged_folder(folder: Path, exe: Path, workdir: Path):
     user_sid = WindowsSecurity().current_user_sid()
     try:
         _make_installer_folder(folder, user_sid, workdir)
-        assert _is_the_installers_folder(folder, user_sid), "the folder is not the one the installer makes"
+        problem = _installers_folder_problem(WindowsSecurity(), folder, user_sid)
+        assert problem is None, problem
         (folder / handoff.STATUS_NAME).write_text(json.dumps({"device_id": DEVICE}), encoding="ascii")
         shutil.copy2(exe, folder / EXE_NAME)
         yield Stage(folder, workdir)
@@ -394,7 +450,8 @@ def _seal(public_hex: str, payload: dict) -> str:
 def check_full_handoff(stage: Stage, commands, *, folder_text: str | None = None) -> None:
     """Both rounds end to end, then the files they leave are read by the helper's own readers.
 
-    Round two needs a signed-in console user for the ticket; a machine without one skips here.
+    Round two names the signed-in console user on the ticket. A machine with none (a hosted runner) cannot
+    finish it: there round two must still open the envelope in this folder and then stop with nothing written.
     """
     key_file = stage.folder / handoff.KEY_NAME
     printed, code = run_as_system(
@@ -408,7 +465,11 @@ def check_full_handoff(stage: Stage, commands, *, folder_text: str | None = None
     printed, code = run_as_system(stage, _as_sent(
         commands, commands.step_two_command(_seal(public, payload), _dispatch_id()), folder_text))
     if printed.split() == [handoff.REFUSED_MARKER + "no_user_sid"]:
-        pytest.skip("this machine has no signed-in console user to name on the ticket")
+        print("no signed-in console user on this machine: round two stopped before the ticket, as it must")
+        assert code == 2 and key_file.exists() and _trusted_only(key_file)
+        assert not (stage.folder / handoff.TICKET_NAME).exists()
+        assert not (stage.folder / handoff.SETTINGS_NAME).exists()
+        return
     assert code == 0 and printed.split() == [handoff.DONE_MARKER], (printed, code)
     assert not key_file.exists() and _leftovers(stage.folder) == []
 
@@ -426,7 +487,7 @@ def check_full_handoff(stage: Stage, commands, *, folder_text: str | None = None
     assert {(account, mask) for account, mask, _flags in ticket_entries}.issuperset(
         {(SYSTEM_SID, 0x1F01FF), (ADMINISTRATORS_SID, 0x1F01FF), (console_user, 0x120089)})
     assert security.owner_sid(str(ticket)) == SYSTEM_SID
-    if console_user == security.current_user_sid():  # the helper's reader judges the ticket as the user it names
+    if console_user == _spelled(security, security.current_user_sid()):  # the helper's reader judges the ticket as the user it names
         assert startup.read_activation(str(stage.folder / "helper.secret"), device_id=DEVICE,
                                        name=startup.DIRECT_TICKET_NAME) is not None
 
