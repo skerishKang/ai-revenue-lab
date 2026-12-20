@@ -50,7 +50,7 @@ def _command(dispatch_id: str, helper_arguments: str) -> str:
 
 def step_one_command(dispatch_id: str, ttl_seconds: int) -> str:
     """Round one: the PC makes its own one-use pair; no secret travels to it."""
-    if type(ttl_seconds) is not int or not 0 < ttl_seconds <= 86400:
+    if type(ttl_seconds) is not int or not 0 < ttl_seconds <= 86400:  # tier-limit-keep: 1 보안(열쇠 수명 상한)
         raise ValueError("the key lifetime is a positive number of seconds")
     return _command(dispatch_id, f"'--direct-handoff-key','--ttl','{ttl_seconds}'")
 
