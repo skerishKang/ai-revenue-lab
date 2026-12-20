@@ -18,6 +18,12 @@ one-use handoff issues a key to the link that already exists, without a fresh te
   is AES-GCM under the handle, so the database alone never yields a code or a token.
 * The key goes through the same sealing and rotation the registration path uses: the link's
   previous key keeps the existing grace window.
+* A link an administrator adopted has no pairing code, so no code names its device id. For
+  that link alone the tag is learned from the one thing the server already proves: the answer
+  of the first command, which only that link's Mesh node can give. It binds only when the node
+  is seen by Mesh now and is used by no other active link, when no other account's pairing
+  already claims that device id, and when it equals the device id of any exchange the link
+  already completed. A link with a pairing code keeps exactly the rule above.
 """
 
 from __future__ import annotations
@@ -37,6 +43,9 @@ from pc_device_key_store import ROTATION_GRACE_SECONDS, _seal_device_key
 DEVICE_ID = re.compile(r"pd-[0-9a-f]{8}")
 _REGISTRATION = ({"wrap_public", "source_sha256"},)
 
+#: The tag a handoff of a link without a pairing code carries until the node's first answer binds it.
+UNBOUND_TAG = "0" * 64
+
 #: Only a link an administrator marked managed, still active and allowed a key, qualifies.
 _LINK = """
     SELECT l.link_id, l.mesh_node_id, l.user_id FROM pc_device_links AS l
@@ -48,6 +57,56 @@ _TAG = """
     SELECT 1 FROM pc_pairing_codes AS c
     WHERE c.tag_sha256=? AND c.state='claimed' AND c.user_id=? AND c.mesh_node_id=?
 """
+
+
+#: A link that has a claimed pairing code of its own is the coded path, whatever tag the code carries.
+_OWN_CODE = """
+    SELECT 1 FROM pc_pairing_codes AS c
+    WHERE c.state='claimed' AND c.user_id=? AND c.mesh_node_id=? LIMIT 1
+"""
+_SEEN = "SELECT 1 FROM mesh_device_presence WHERE device_id=? AND connected=1"
+_SHARED = """
+    SELECT 1 FROM pc_device_links
+    WHERE mesh_node_id=? AND link_id<>? AND state='active' AND paused_at IS NULL LIMIT 1
+"""
+#: Another account's or another node's pairing already claims this device id.
+_CLAIMED_ELSEWHERE = """
+    SELECT 1 FROM pc_pairing_codes AS c
+    WHERE c.tag_sha256=? AND c.state='claimed' AND NOT (c.user_id=? AND c.mesh_node_id=?) LIMIT 1
+"""
+#: The device id of every exchange this link already completed.
+_RECORDED = """
+    SELECT device_tag_sha256 FROM queue_helper_direct_tickets
+    WHERE link_id=? AND registered_at IS NOT NULL
+    UNION ALL
+    SELECT device_tag_sha256 FROM queue_helper_direct_handoffs
+    WHERE link_id=? AND stage='done' AND device_tag_sha256<>?
+"""
+#: The one open handoff that bound this device id to this link by the node's own first answer.
+_BOUND = """
+    SELECT 1 FROM queue_helper_direct_handoffs AS h
+    WHERE h.link_id=? AND h.user_id=? AND h.mesh_node_id=? AND h.stage='key'
+      AND h.device_tag_sha256=? AND h.expires_at>?
+"""
+
+
+async def has_own_pairing_code(store, link) -> bool:
+    return await store._first(_OWN_CODE, link["user_id"], link["mesh_node_id"]) is not None
+
+
+async def node_is_known(store, link) -> bool:
+    """A link without a pairing code starts only on a node Mesh sees now that no other active link uses."""
+    if await store._first(_SEEN, link["mesh_node_id"]) is None:
+        return False
+    return await store._first(_SHARED, link["mesh_node_id"], link["link_id"]) is None
+
+
+async def tag_may_bind(store, link, tag_sha) -> bool:
+    """Whether the device id the node answered with may become this link's: nobody else's, and not a new one."""
+    if await store._first(_CLAIMED_ELSEWHERE, tag_sha, link["user_id"], link["mesh_node_id"]) is not None:
+        return False
+    recorded = await store._all(_RECORDED, link["link_id"], link["link_id"], UNBOUND_TAG)
+    return all(row["device_tag_sha256"] == tag_sha for row in recorded)
 
 
 def _context(link_id, tag_sha256):
@@ -66,7 +125,12 @@ async def seal(store, *, user_id, link_id, device_id, now, enabled):
         return None
     tag_sha = _hash(device_id)
     if await store._first(_TAG, tag_sha, owner, link["mesh_node_id"]) is None:
-        return None
+        # No pairing code names this device id. Only a link with no code at all may go on, and only
+        # for the device id its own open handoff bound from the node's first answer.
+        if (not await node_is_known(store, link) or not await tag_may_bind(store, link, tag_sha)
+                or await store._first(_BOUND, link_id, owner, link["mesh_node_id"], tag_sha,
+                                      _stamp(now)) is None):
+            return None
     ticket_id = "pcdir_" + secrets.token_hex(16)
     handle = secrets.token_bytes(32)
     expires_at = _stamp(now + timedelta(seconds=PAIRING_CODE_TTL_SECONDS))

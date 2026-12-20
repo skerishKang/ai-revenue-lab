@@ -40,7 +40,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from app.pc_device_pairing_store import PAIRING_CODE_TTL_SECONDS, _hash, _stamp
 import pc_direct_handoff_command as _command_text
 from pc_direct_handoff_command import command_head, result_name, step_two_command  # noqa: F401
-from pc_direct_migration import _LINK, _TAG, DEVICE_ID
+from pc_direct_migration import (  # noqa: F401
+    _LINK, _TAG, DEVICE_ID, UNBOUND_TAG, has_own_pairing_code, node_is_known, tag_may_bind,
+)
 
 #: One-use key pair lifetime on the PC and of the whole handoff: the pairing code's own TTL.
 HANDOFF_TTL_SECONDS = PAIRING_CODE_TTL_SECONDS
@@ -117,7 +119,12 @@ async def _create_dispatch(store, *, node_ref, user_id, command_text, now, dispa
 
 
 async def start(store, *, user_id, link_id, now, enabled, door_origin, report_origin):
-    """Open one attempt for a managed, keyless link; the caller must be the server's own."""
+    """Open one attempt for a managed, keyless link; the caller must be the server's own.
+
+    The device id tag comes from the link's own claimed pairing code. A link an administrator adopted
+    has none: it starts only on a node Mesh sees now that no other active link uses, and carries the
+    unbound tag until that node's first answer names the device (see ``_bind``).
+    """
     if enabled is not True or not door_origin or not report_origin:
         return None
     if not isinstance(link_id, str) or not link_id:
@@ -131,8 +138,12 @@ async def start(store, *, user_id, link_id, now, enabled, door_origin, report_or
     tag = await store.db.prepare(
         "SELECT tag_sha256 FROM pc_pairing_codes AS c WHERE c.state='claimed' AND c.user_id=? "
         "AND c.mesh_node_id=? ORDER BY c.claimed_at DESC LIMIT 1").bind(user_id, link["mesh_node_id"]).first()
-    if tag is None:
-        return None
+    if tag is not None:
+        tag_sha = tag["tag_sha256"]
+    elif not await node_is_known(store, link):
+        return None  # no pairing code names the device, so the node itself must be one Mesh knows
+    else:
+        tag_sha = UNBOUND_TAG  # bound by the node's own first answer, never by the request
     handoff_id = "pcdh_" + secrets.token_hex(16)
     first = "dsp_" + secrets.token_hex(16)
     expires = _stamp(now + timedelta(seconds=HANDOFF_TTL_SECONDS))
@@ -142,7 +153,7 @@ async def start(store, *, user_id, link_id, now, enabled, door_origin, report_or
             "(handoff_id, link_id, user_id, device_tag_sha256, mesh_node_id, stage, "
             "first_dispatch_id, created_at, expires_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, 'key', ?, ?, ?, ?) RETURNING handoff_id",
-            handoff_id, link_id, user_id, tag["tag_sha256"], link["mesh_node_id"],
+            handoff_id, link_id, user_id, tag_sha, link["mesh_node_id"],
             first, _stamp(now), expires, _stamp(now))
     except Exception as exc:
         if "unique" in str(exc).lower() or "constraint" in str(exc).lower():
@@ -182,8 +193,14 @@ async def on_command_output(store, *, dispatch_id, output, node, now, enabled, d
         found = _output_lines(output)
         device_id = found.get(DEVICE_MARKER, "")
         public = found.get(KEY_MARKER, "")
-        if (DEVICE_ID.fullmatch(device_id) is None or _HEX_32.fullmatch(public) is None
-                or _hash(device_id) != row["device_tag_sha256"]):
+        if DEVICE_ID.fullmatch(device_id) is None or _HEX_32.fullmatch(public) is None:
+            await _fail(store, row["handoff_id"], now)
+            return {"outcome": "refused"}
+        if row["device_tag_sha256"] == UNBOUND_TAG:
+            if not await _bind(store, row, _hash(device_id), now):
+                await _fail(store, row["handoff_id"], now)
+                return {"outcome": "refused"}
+        elif _hash(device_id) != row["device_tag_sha256"]:
             await _fail(store, row["handoff_id"], now)
             return {"outcome": "refused"}
         ticket = await store.seal_direct_migration_ticket(
@@ -212,6 +229,20 @@ async def on_command_output(store, *, dispatch_id, output, node, now, enabled, d
         ).bind(word, _stamp(now), row["handoff_id"]).run()
         return {"outcome": word, "handoff_id": row["handoff_id"]}
     return {"outcome": "unknown"}
+
+
+async def _bind(store, row, tag_sha, now) -> bool:
+    """Bind the device id the node answered with to a code-less link's handoff, once, if it may be."""
+    link = await store._first(_LINK, row["link_id"])
+    if (link is None or link["user_id"] != row["user_id"] or link["mesh_node_id"] != row["mesh_node_id"]
+            or await has_own_pairing_code(store, link) or not await node_is_known(store, link)
+            or not await tag_may_bind(store, link, tag_sha)):
+        return False
+    bound = await store._first(
+        "UPDATE queue_helper_direct_handoffs SET device_tag_sha256=?, updated_at=? "
+        "WHERE handoff_id=? AND stage='key' AND device_tag_sha256=? RETURNING handoff_id",
+        tag_sha, _stamp(now), row["handoff_id"], UNBOUND_TAG)
+    return bound is not None
 
 
 async def finish(store, *, dispatch_id, outcome, now):

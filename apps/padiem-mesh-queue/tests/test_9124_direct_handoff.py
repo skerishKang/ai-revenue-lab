@@ -277,3 +277,210 @@ def test_a_command_is_named_only_after_a_real_dispatch_id(dispatch_id):
 def test_an_envelope_that_is_not_plain_base64_never_reaches_a_command(envelope):
     with pytest.raises(ValueError):
         handoff.step_two_command(envelope, "dsp_" + "ab" * 16)
+
+
+# --- a link an administrator adopted has no pairing code: the node's own first answer names its device --
+
+PC_DEVICE = "pd-0a1b2c3d"
+PC_OTHER_DEVICE = "pd-4e5f6a7b"
+
+
+async def _adopted(gate, *, owner=OWNER, node=NODE, managed=True, seen=True):
+    """A link made by an administrator's adoption: active, no pairing code, Mesh sees its node."""
+    stored = await gate.pairing.adopt_link(
+        user_id=owner, mesh_node_id=node, root_paths=[], now=gate.now, drives=["C:\\"])
+    link_id = stored["link_id"]
+    assert stored.get("pairing_code_id") in (None, "")
+    if managed:
+        await gate.pairing.set_managed(link_id=link_id, by_user_id=owner, managed=True, now=gate.now)
+    if seen is not None:
+        gate.db.execute(
+            "INSERT OR REPLACE INTO mesh_device_presence (device_id, connected, received_at, source) "
+            "VALUES (?, ?, ?, 'mesh')", (node, 1 if seen else 0, gate.now.isoformat()))
+        gate.db.commit()
+    return link_id
+
+
+def _handoff_row(gate, handoff_id):
+    return tuple(gate.db.execute("SELECT stage, device_tag_sha256 FROM queue_helper_direct_handoffs "
+                                 "WHERE handoff_id=?", (handoff_id,)).fetchone())
+
+
+async def _first_answer(gate, started, device_id, *, node=NODE):
+    pc_key = X25519PrivateKey.generate()
+    _received(gate, started["first_dispatch_id"])
+    answered = await gate.pairing.direct_handoff_output(
+        dispatch_id=started["first_dispatch_id"],
+        output=_pc_output(device_id, pc_key.public_key().public_bytes_raw().hex()),
+        node=node, now=gate.now)
+    return answered, pc_key
+
+
+def test_a_link_without_a_pairing_code_gets_its_key_from_the_nodes_own_first_answer(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        assert started is not None
+        # Nothing of the request names the device: the handoff waits, unbound, for the node.
+        assert _handoff_row(gate, started["handoff_id"]) == ("key", handoff.UNBOUND_TAG)
+        assert not gate.db.execute("SELECT 1 FROM queue_helper_direct_tickets").fetchall()
+        answered, pc_key = await _first_answer(gate, started, PC_DEVICE)
+        assert answered == {"outcome": "sealed", "handoff_id": started["handoff_id"]}
+        assert _handoff_row(gate, started["handoff_id"]) == ("sealed", handoff._hash(PC_DEVICE))
+        (tag,) = gate.db.execute("SELECT device_tag_sha256 FROM queue_helper_direct_tickets").fetchone()
+        assert tag == handoff._hash(PC_DEVICE)
+        second = gate.db.execute("SELECT second_dispatch_id FROM queue_helper_direct_handoffs "
+                                 "WHERE handoff_id=?", (started["handoff_id"],)).fetchone()[0]
+        command = gate.db.execute("SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=?",
+                                  (second,)).fetchone()[0]
+        payload = _open_envelope(_envelope_of(command), pc_key)
+        assert payload["device_id"] == PC_DEVICE
+        _received(gate, second)
+        done = await gate.pairing.direct_handoff_output(
+            dispatch_id=second, output=handoff.DONE_MARKER + "\n", node=NODE, now=gate.now)
+        assert done["outcome"] == "done"
+        wrap, registration = _registration()
+        issued = await gate.pairing.claim_direct_migration(
+            handle=payload["handle"], device_id=PC_DEVICE, registration=registration, now=gate.now)
+        assert issued["outcome"] == "issued" and issued["node"] == NODE and wrap is not None
+        assert gate.db.execute("SELECT count(*) FROM pc_device_keys WHERE link_id=?",
+                               (link_id,)).fetchone()[0] == 1
+        # Another device id never opens this ticket.
+        other = await gate.pairing.claim_direct_migration(
+            handle=payload["handle"], device_id=PC_OTHER_DEVICE, registration=registration, now=gate.now)
+        assert other["outcome"] == "unknown"
+    _run(run())
+
+
+def test_a_pairing_code_claimed_after_the_start_is_not_overridden_by_the_nodes_answer(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        _same_link, code_device = await _linked(gate)  # the account pairs this PC with a code meanwhile
+        assert code_device != PC_DEVICE
+        answered, _key = await _first_answer(gate, started, PC_DEVICE)
+        assert answered["outcome"] == "refused"
+        assert _handoff_row(gate, started["handoff_id"]) == ("failed", handoff.UNBOUND_TAG)
+        assert not gate.db.execute("SELECT 1 FROM queue_helper_direct_tickets").fetchall()
+    _run(run())
+
+
+def test_a_link_with_a_pairing_code_still_takes_its_tag_from_the_code(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id, device_id = await _linked(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        assert _handoff_row(gate, started["handoff_id"]) == ("key", handoff._hash(device_id))
+        wrong, _key = await _first_answer(gate, started, PC_DEVICE)  # a device id the code does not name
+        assert wrong["outcome"] == "refused"
+        assert _handoff_row(gate, started["handoff_id"])[0] == "failed"
+    _run(run())
+
+
+def test_a_link_without_a_code_does_not_start_unless_its_node_is_known_and_its_own(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        unseen = await _adopted(gate, node=NODE, seen=None)  # Mesh never saw the node
+        assert await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=unseen, now=gate.now) is None
+        offline = await _adopted(gate, node=SECOND_NODE, seen=False)
+        assert await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=offline, now=gate.now) is None
+        unmanaged = await _adopted(gate, owner=OTHER, node=NODE, managed=False)
+        assert await gate.pairing.start_direct_handoff(user_id=OTHER, link_id=unmanaged, now=gate.now) is None
+        assert gate.db.execute("SELECT count(*) FROM queue_helper_direct_handoffs").fetchone()[0] == 0
+        # The node is used by another active link as well: one helper, one account.
+        gate.db.execute("INSERT OR REPLACE INTO mesh_device_presence (device_id, connected, received_at, source) "
+                        "VALUES (?, 1, ?, 'mesh')", (NODE, gate.now.isoformat()))
+        gate.db.commit()
+        await gate.pairing.set_managed(link_id=unmanaged, by_user_id=OTHER, managed=True, now=gate.now)
+        assert await gate.pairing.start_direct_handoff(user_id=OTHER, link_id=unmanaged, now=gate.now) is None
+        assert await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=unseen, now=gate.now) is None
+        assert gate.db.execute("SELECT count(*) FROM queue_helper_direct_handoffs").fetchone()[0] == 0
+        alone = await _adopted(gate, owner=OWNER, node="node//alone1234567890", seen=True)
+        assert await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=alone, now=gate.now) is not None
+    _run(run())
+
+
+def test_the_first_answer_of_another_node_does_not_bind_a_link_without_a_code(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        answered, _key = await _first_answer(gate, started, PC_DEVICE, node=SECOND_NODE)
+        assert answered["outcome"] == "refused"
+        assert _handoff_row(gate, started["handoff_id"]) == ("failed", handoff.UNBOUND_TAG)
+        assert not gate.db.execute("SELECT 1 FROM queue_helper_direct_tickets").fetchall()
+    _run(run())
+
+
+@pytest.mark.parametrize("answer", ["pd-XYZ", "pd-0a1b2c3", "PD-0A1B2C3D", "", "pd-0a1b2c3d0"])
+def test_a_device_id_that_is_not_the_helpers_shape_binds_nothing(make_gate, answer):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        answered, _key = await _first_answer(gate, started, answer)
+        assert answered["outcome"] == "refused"
+        assert _handoff_row(gate, started["handoff_id"]) == ("failed", handoff.UNBOUND_TAG)
+    _run(run())
+
+
+def test_a_device_id_another_pairing_already_claims_is_never_bound_to_this_link(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        _other_link, claimed_device = await _linked(gate, owner=OTHER, node=SECOND_NODE)
+        link_id = await _adopted(gate)
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        answered, _key = await _first_answer(gate, started, claimed_device)
+        assert answered["outcome"] == "refused"
+        assert _handoff_row(gate, started["handoff_id"]) == ("failed", handoff.UNBOUND_TAG)
+        assert not gate.db.execute("SELECT 1 FROM queue_helper_direct_tickets").fetchall()
+    _run(run())
+
+
+def test_a_different_device_id_than_the_links_completed_exchange_is_refused(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        first = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        answered, pc_key = await _first_answer(gate, first, PC_DEVICE)
+        second = gate.db.execute("SELECT second_dispatch_id FROM queue_helper_direct_handoffs "
+                                 "WHERE handoff_id=?", (first["handoff_id"],)).fetchone()[0]
+        handle = _open_envelope(_envelope_of(gate.db.execute(
+            "SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=?", (second,)).fetchone()[0]),
+            pc_key)["handle"]
+        _received(gate, second)
+        await gate.pairing.direct_handoff_output(
+            dispatch_id=second, output=handoff.DONE_MARKER + "\n", node=NODE, now=gate.now)
+        _wrap, registration = _registration()
+        assert (await gate.pairing.claim_direct_migration(
+            handle=handle, device_id=PC_DEVICE, registration=registration, now=gate.now))["outcome"] == "issued"
+        gate.db.execute("DELETE FROM pc_device_keys WHERE link_id=?", (link_id,))  # an operator reset
+        gate.db.commit()
+        again = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        assert again is not None
+        swapped, _key = await _first_answer(gate, again, PC_OTHER_DEVICE)
+        assert swapped["outcome"] == "refused"
+        assert _handoff_row(gate, again["handoff_id"])[0] == "failed"
+        third = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        same, _key = await _first_answer(gate, third, PC_DEVICE)
+        assert same["outcome"] == "sealed"
+    _run(run())
+
+
+def test_a_ticket_for_a_link_without_a_code_is_sealed_only_for_the_device_its_handoff_bound(make_gate):
+    async def run():
+        gate = make_gate(direct_migration=True)
+        link_id = await _adopted(gate)
+        # No handoff at all: sealing by hand finds no pairing code and no bound handoff.
+        assert await gate.pairing.seal_direct_migration_ticket(
+            user_id=OWNER, link_id=link_id, device_id=PC_DEVICE, now=gate.now) is None
+        started = await gate.pairing.start_direct_handoff(user_id=OWNER, link_id=link_id, now=gate.now)
+        assert started is not None  # an open handoff that has bound nothing yet
+        assert await gate.pairing.seal_direct_migration_ticket(
+            user_id=OWNER, link_id=link_id, device_id=PC_DEVICE, now=gate.now) is None
+        assert not gate.db.execute("SELECT 1 FROM queue_helper_direct_tickets").fetchall()
+        await _first_answer(gate, started, PC_DEVICE)
+        assert gate.db.execute("SELECT count(*) FROM queue_helper_direct_tickets").fetchone()[0] == 1
+    _run(run())
