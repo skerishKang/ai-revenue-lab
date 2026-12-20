@@ -5,6 +5,22 @@
     return globalThis.__padiemLocale?.text?.("confirm-dialog-kicker") || "확인";
   }
 
+  function confirmDefaultTitleText() {
+    return globalThis.__padiemLocale?.text?.("confirm-dialog-default-title") || "삭제할까요?";
+  }
+
+  function confirmDefaultMessageText() {
+    return globalThis.__padiemLocale?.text?.("confirm-dialog-default-message") || "이 작업은 되돌릴 수 없습니다.";
+  }
+
+  function confirmDefaultCancelText() {
+    return globalThis.__padiemLocale?.text?.("confirm-dialog-default-cancel") || "취소";
+  }
+
+  function confirmDefaultConfirmText() {
+    return globalThis.__padiemLocale?.text?.("confirm-dialog-default-confirm") || "삭제";
+  }
+
   function installConfirmDialog() {
     if (window.PadiemConfirmDialog) return;
 
@@ -35,13 +51,13 @@
     cancelButton.id = "confirmDialogCancel";
     cancelButton.type = "button";
     cancelButton.className = "confirm-dialog-cancel";
-    cancelButton.textContent = "취소";
+    cancelButton.textContent = confirmDefaultCancelText();
 
     const confirmButton = document.createElement("button");
     confirmButton.id = "confirmDialogConfirm";
     confirmButton.type = "button";
     confirmButton.className = "confirm-dialog-confirm";
-    confirmButton.textContent = "삭제";
+    confirmButton.textContent = confirmDefaultConfirmText();
 
     actions.append(cancelButton, confirmButton);
     panel.append(kicker, title, message, actions);
@@ -118,10 +134,10 @@
         if (active || dialog.open) return Promise.resolve(false);
         const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         kicker.textContent = confirmKickerText();
-        title.textContent = typeof options.title === "string" && options.title.trim() ? options.title.trim() : "삭제할까요?";
-        message.textContent = typeof options.message === "string" ? options.message.trim() : "이 작업은 되돌릴 수 없습니다.";
-        cancelButton.textContent = typeof options.cancelLabel === "string" && options.cancelLabel.trim() ? options.cancelLabel.trim() : "취소";
-        confirmButton.textContent = typeof options.confirmLabel === "string" && options.confirmLabel.trim() ? options.confirmLabel.trim() : "삭제";
+        title.textContent = typeof options.title === "string" && options.title.trim() ? options.title.trim() : confirmDefaultTitleText();
+        message.textContent = typeof options.message === "string" ? options.message.trim() : confirmDefaultMessageText();
+        cancelButton.textContent = typeof options.cancelLabel === "string" && options.cancelLabel.trim() ? options.cancelLabel.trim() : confirmDefaultCancelText();
+        confirmButton.textContent = typeof options.confirmLabel === "string" && options.confirmLabel.trim() ? options.confirmLabel.trim() : confirmDefaultConfirmText();
         return new Promise((resolve) => {
           active = { resolve, returnFocus };
           dialog.showModal();
