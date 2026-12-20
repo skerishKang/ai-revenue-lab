@@ -190,7 +190,7 @@
   "apps/padiem-chat/app/desktop_typed_text.py": 1,
   "apps/padiem-chat/app/dispatch_quota.py": 0,
   "apps/padiem-chat/app/document_convert_page_image.py": 1,
-  "apps/padiem-chat/app/document_convert_routes.py": 19,
+  "apps/padiem-chat/app/document_convert_routes.py": 9,
   "apps/padiem-chat/app/document_convert_scan.py": 3,
   "apps/padiem-chat/app/document_convert_trash_routes.py": 0,
   "apps/padiem-chat/app/drive_case_folder_routes.py": 7,
