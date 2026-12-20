@@ -14,6 +14,9 @@ TICKET_NAME = "helper-install.ticket"
 #: #9124: the updater's one-use direct-migration ticket for an already-linked PC.
 DIRECT_TICKET_NAME = "helper-direct.ticket"
 _ACTIVATION_WIDTH = 89  # 64 hex digits, a dot and a UTC timestamp with milliseconds.
+#: How often a running helper looks again for direct-path files written after it started. A direct-migration
+#: ticket lives ten minutes, so a look every half minute picks it up while it is still good.
+DIRECT_WATCH_SECONDS = 30  # tier-limit-keep: 3 받는 쪽 한계(표 유효시간 600초보다 충분히 짧은 확인 간격)
 
 
 def _trusted(security: Any, path: Path, user: str, *, folder: bool) -> bool:
@@ -105,6 +108,10 @@ class _DirectMigration:
             return
         self._handle = start_direct_path(secret_file=secret_file, secret=secret)
 
+    def running(self) -> bool:
+        """True while the one-use exchange is under way or the direct loop it started is alive."""
+        return self._thread.is_alive() or (self._handle is not None and _is_running(self._handle))
+
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(DEFAULT_TIMEOUT_SECONDS)
@@ -163,6 +170,98 @@ def start_helper_path(*, device_id: str, secret_file: str | None, secret: bytes)
         except Exception:
             return None
     return start_direct_path(secret_file=secret_file, secret=secret)
+
+
+def _is_running(handle: Any) -> bool:
+    """Whether a started path is still alive. A handle that cannot say counts as alive, so it is never started twice."""
+    if handle is None:
+        return False
+    probe = getattr(handle, "running", None)
+    if callable(probe):
+        return bool(probe())
+    thread = getattr(handle, "thread", None) or getattr(handle, "_thread", None)
+    return True if thread is None else bool(thread.is_alive())
+
+
+_UNSEEN = object()
+
+
+class DirectPathWatcher:
+    """The start-up look at the direct-path files, repeated while the helper runs.
+
+    The files a handoff writes - the direct settings and the one-use ticket - can appear after the
+    helper started. Every few seconds the watcher compares those two files' stamps with what the last
+    look judged; only when one was written, replaced or removed does the very same start-up routine
+    run again, with every read check unchanged. A path that is still running is never started twice,
+    a ticket the routine already judged is never judged twice, and a failure leaves the ordinary path
+    exactly as it was.
+    """
+
+    def __init__(self, *, device_id: str, secret_file: str | None, secret: bytes,
+                 interval: float = DIRECT_WATCH_SECONDS, starter: Any = None) -> None:
+        self._arguments = {"device_id": device_id, "secret_file": secret_file, "secret": secret}
+        self._secret_file = secret_file
+        self._interval = interval
+        self._starter = starter or start_helper_path
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._current: Any = None
+        self._seen: Any = _UNSEEN
+        self.look()  # the start-up look, on the caller's thread, exactly as before
+        self._thread = threading.Thread(target=self._run, daemon=True, name="helper-direct-watch")
+        self._thread.start()
+
+    def _marks(self) -> Any:
+        if not self._secret_file:
+            return None
+        from .helper_direct_settings import SETTINGS_NAME
+
+        folder = Path(self._secret_file).parent
+        marks = []
+        for name in (DIRECT_TICKET_NAME, SETTINGS_NAME):
+            try:
+                found = os.stat(folder / name)
+                marks.append((name, found.st_mtime_ns, found.st_size))
+            except OSError:
+                marks.append((name, None, None))
+        return tuple(marks)
+
+    def look(self) -> None:
+        """One look: start the path when the files changed since the last attempt and no path runs."""
+        with self._lock:
+            if self._stop.is_set() or _is_running(self._current):
+                return
+            try:
+                marks = self._marks()
+            except Exception:
+                return
+            if marks == self._seen:
+                return
+            self._seen = marks
+            stale, self._current = self._current, None
+            try:
+                if stale is not None:
+                    stale.stop()
+                self._current = self._starter(**self._arguments)
+            except Exception:
+                self._current = None  # the ordinary path goes on as it is
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            self.look()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(DEFAULT_TIMEOUT_SECONDS)
+        with self._lock:
+            current, self._current = self._current, None
+        if current is not None:
+            current.stop()
+
+
+def watch_helper_path(*, device_id: str, secret_file: str | None, secret: bytes) -> DirectPathWatcher:
+    """Start the helper's direct path now, and again whenever its files change while the helper runs."""
+    return DirectPathWatcher(device_id=device_id, secret_file=secret_file, secret=secret)
 
 
 def _migration_needed(secret_file: str | None) -> bool:

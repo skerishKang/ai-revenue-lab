@@ -1061,9 +1061,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         secret = load_secret(args.secret_file)
         # The protected install handoff and normal direct settings share one startup slot.
-        from .helper_install_startup import start_helper_path
+        from .helper_install_startup import watch_helper_path
 
-        direct = start_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
+        direct = watch_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh

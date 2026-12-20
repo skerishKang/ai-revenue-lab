@@ -247,3 +247,171 @@ def test_a_helper_that_already_holds_its_key_does_not_open_the_ticket(helper):
     assert isinstance(handle, FakeHandle)
     assert not wire.posted and len(wire.kept) == 1
     assert len(started) == 1
+
+
+# --- #9124 A2: a running helper picks up the direct files a handoff writes after it started ----------
+
+def _wait(predicate, seconds=10.0):
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def _replace_stamp(path, seconds):
+    import os
+
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + seconds * 1_000_000_000))
+
+
+def _watcher(secret, **kwargs):
+    return startup.DirectPathWatcher(device_id=TAG, secret_file=secret, secret=b"fixture",
+                                     interval=kwargs.pop("interval", 0.03), **kwargs)
+
+
+def test_the_look_interval_is_far_shorter_than_the_tickets_ten_minute_life():
+    assert startup.DIRECT_WATCH_SECONDS == 30 and startup.DIRECT_WATCH_SECONDS * 10 <= 600
+
+
+def test_files_written_after_the_helper_started_start_the_new_path_within_the_interval(helper):
+    wire, security, started, secret, tmp_path = helper
+    watcher = _watcher(secret)
+    try:
+        assert not started and not wire.posted  # nothing there at start: the ordinary path alone
+        _ticket(tmp_path, wire, security)
+        _settings_folder(tmp_path)
+        assert _wait(lambda: len(started) == 1)
+        assert len(wire.kept) == 1 and len(wire.posted) == 1
+        assert started == [{"secret_file": secret, "secret": b"fixture"}]
+    finally:
+        watcher.stop()
+
+
+def test_a_path_that_is_already_attached_is_not_started_again(helper):
+    wire, security, started, secret, tmp_path = helper
+    _settings_folder(tmp_path)
+    _ticket(tmp_path, wire, security)
+    watcher = _watcher(secret)
+    try:
+        assert _wait(lambda: len(started) == 1)
+        before = (len(started), len(wire.posted), len(wire.kept))
+        _replace_stamp(tmp_path / "helper-direct.ticket", 5)  # a newer ticket arrives
+        _replace_stamp(tmp_path / "helper-direct.json", 5)
+        for _ in range(5):
+            watcher.look()
+        import time
+
+        time.sleep(0.2)
+        assert (len(started), len(wire.posted), len(wire.kept)) == before
+    finally:
+        watcher.stop()
+
+
+def test_a_ticket_already_judged_is_not_judged_again_until_a_new_one_is_written(helper):
+    wire, security, started, secret, tmp_path = helper
+    wire.status = 404  # the door refuses it
+    _settings_folder(tmp_path)
+    ticket = _ticket(tmp_path, wire, security)
+    watcher = _watcher(secret)
+    try:
+        assert _wait(lambda: len(wire.posted) == 1)
+        for _ in range(5):
+            watcher.look()
+        import time
+
+        time.sleep(0.2)
+        assert len(wire.posted) == 1 and not wire.kept and not started
+        _replace_stamp(ticket, 7)  # a new ticket
+        assert _wait(lambda: len(wire.posted) == 2)
+    finally:
+        watcher.stop()
+
+
+def test_files_with_the_wrong_permissions_start_nothing(helper):
+    wire, security, started, secret, tmp_path = helper
+    watcher = _watcher(secret)
+    try:
+        ticket = _ticket(tmp_path, wire, security)
+        security.owners[ticket] = security.user  # the signed-in user wrote it: not the installer's
+        for _ in range(3):
+            watcher.look()
+        import time
+
+        time.sleep(0.2)
+        assert not wire.posted and not wire.kept and not started
+    finally:
+        watcher.stop()
+
+
+def test_a_failing_start_leaves_the_helper_running_and_the_next_change_is_tried(tmp_path):
+    calls = []
+
+    def starter(**arguments):
+        calls.append(arguments)
+        if len(calls) == 1:
+            raise RuntimeError("start failed")
+        return None
+
+    secret = str(tmp_path / "helper.secret")
+    watcher = _watcher(secret, starter=starter)
+    try:
+        assert len(calls) == 1  # the start-up look raised and was swallowed
+        (tmp_path / "helper-direct.json").write_bytes(b"{}")
+        assert _wait(lambda: len(calls) == 2)
+    finally:
+        watcher.stop()
+
+
+def test_a_look_that_finds_nothing_new_does_not_run_the_start_up_routine(tmp_path):
+    calls = []
+    secret = str(tmp_path / "helper.secret")
+    watcher = _watcher(secret, starter=lambda **arguments: calls.append(arguments) or None, interval=3600)
+    try:
+        for _ in range(4):
+            watcher.look()
+        assert len(calls) == 1
+        (tmp_path / "helper-direct.ticket").write_bytes(b"x")
+        watcher.look()
+        watcher.look()
+        assert len(calls) == 2
+        (tmp_path / "helper-direct.ticket").unlink()  # a removed file is a change too
+        watcher.look()
+        assert len(calls) == 3
+    finally:
+        watcher.stop()
+
+
+def test_stopping_the_watcher_stops_the_loop_and_the_path_it_started(helper):
+    wire, security, started, secret, tmp_path = helper
+    _settings_folder(tmp_path)
+    watcher = _watcher(secret)
+    assert _wait(lambda: len(started) == 1)
+    handle = watcher._current
+    assert handle is not None
+    watcher.stop()
+    assert not watcher._thread.is_alive() and handle.stopped
+
+
+def test_the_helper_starts_its_direct_path_through_the_watcher(monkeypatch):
+    from types import SimpleNamespace
+
+    from claw_connect import user_helper_service
+
+    events = []
+
+    class Watcher:
+        def stop(self):
+            events.append("stopped")
+
+    monkeypatch.setattr(user_helper_service, "load_secret", lambda path: b"fixture")
+    monkeypatch.setattr(startup, "watch_helper_path",
+                        lambda **arguments: events.append(("watch", arguments["device_id"])) or Watcher())
+    monkeypatch.setattr(user_helper_service, "serve_pipe",
+                        lambda **arguments: SimpleNamespace(last_error=None, served=0, refused=0))
+    assert user_helper_service.main(["--device-id", TAG, "--secret-file", "C:/none/helper.secret"]) == 0
+    assert events == [("watch", TAG), "stopped"]
