@@ -439,8 +439,9 @@
       renderComputerState(pairing.state);
       return;
     }
-    if (pairing?.read === "unavailable" || pairing?.read === "not_ready") {
-      renderComputerState(pairing.read === "not_ready" ? "preparing" : "unavailable");
+    if ((pairing?.read === "unavailable" || pairing?.read === "not_ready")
+        && pairing.endpointMissing !== true) {
+      renderComputerState("unavailable");
       return;
     }
     if (pcReadExpired) { renderComputerState("unavailable"); return; }
@@ -498,8 +499,9 @@
     const pairing = window.PadiemPcConnectFlow?.current?.();
     if (pairing?.read === "ok" && typeof pairing.state === "string") {
       renderComputerState(pairing.state);
-    } else if (pairing?.read === "unavailable" || pairing?.read === "not_ready") {
-      renderComputerState(pairing.read === "not_ready" ? "preparing" : "unavailable");
+    } else if ((pairing?.read === "unavailable" || pairing?.read === "not_ready")
+               && pairing.endpointMissing !== true) {
+      renderComputerState("unavailable");
     } else if (pcReadExpired) {
       renderComputerState("unavailable");
     } else {
