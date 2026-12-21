@@ -8,6 +8,7 @@ with the owner's stored key; they never generate a paid completion.
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -27,6 +28,9 @@ from .byok_credentials import (
 from .byok_endpoint import CustomEndpointError, normalize_custom_endpoint
 from .byok_probe_limit import ProbeRateLimited, ProbeRateLimiter
 from .platform_admin_authority import platform_authority_for
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_CUSTOM_CREDENTIAL_BODY_BYTES = 4096
 HEADERS = {
@@ -65,7 +69,9 @@ async def _owner(request: Request) -> str | None:
         return None
     try:
         return uid if await store.get_user(uid) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="owner", exc=exc)
         return None
 
 
@@ -102,7 +108,9 @@ async def is_key_scope_admin(request: Request, uid: str | None) -> bool:
         return False
     try:
         return await platform_authority_for(request).is_global_model_admin(user_id=uid) is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="key_scope_admin", exc=exc)
         return False
 
 
@@ -204,7 +212,9 @@ async def custom_credential_status(request: Request):
     try:
         credentials = await store.status(uid)
         trashed = await store.trashed_status(uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="custom_credential_status", exc=exc)
         return _error(
             "custom_credential_unavailable",
             "PADIEM Custom 자격증명을 확인할 수 없습니다.",
@@ -448,7 +458,9 @@ async def custom_provider_models(request: Request):
         )
     try:
         credential = await store.credential(uid, provider)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="custom_provider_models_credential", exc=exc)
         return _error(
             "custom_credential_unavailable",
             "PADIEM Custom 자격증명을 확인할 수 없습니다.",
@@ -467,7 +479,9 @@ async def custom_provider_models(request: Request):
         )
     except CustomProviderError as exc:
         return _provider_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="custom_provider_models", exc=exc)
         return _error(
             "custom_model_list_failed",
             "공급사 모델 목록을 확인하지 못했습니다.",
@@ -517,7 +531,9 @@ async def custom_credential_test(request: Request):
         )
     try:
         credential = await store.credential(uid, provider)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="custom_credential_test_credential", exc=exc)
         return _error(
             "custom_credential_unavailable",
             "PADIEM Custom 자격증명을 확인할 수 없습니다.",
@@ -536,7 +552,9 @@ async def custom_credential_test(request: Request):
         )
     except CustomProviderError as exc:
         return _provider_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_routes", stage="custom_credential_test", exc=exc)
         return _error(
             "custom_connection_test_failed",
             "PADIEM Custom 연결을 확인하지 못했습니다.",

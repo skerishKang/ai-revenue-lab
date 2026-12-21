@@ -9,6 +9,7 @@ allow/block rule ledger keeps its separate, stored-only contract.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import re
 import secrets
 
@@ -30,6 +31,9 @@ from .central_model_control_routes import (
 from .central_model_policy_write_routes import (
     WORKSPACE, _body, _catalog_models, _contract_error, _grant, _same_origin,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _SET_KEYS = {"product", "tier", "action", "primary_model_id", "fallback_model_id", "enabled"}
 _RESET_KEYS = {"product", "tier", "action"}
@@ -136,7 +140,9 @@ async def central_model_routes_get(request: Request) -> JSONResponse:
             "write_enabled": True, "runtime_enforced": True,
             "events": events,
         }, headers=_NO_STORE)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_route_routes", stage="central_model_routes_get", exc=exc)
         return _error(503, "central_model_route_store_unavailable")
 
 
@@ -183,7 +189,10 @@ async def central_model_route_preview(request: Request) -> JSONResponse:
         return _route_contract_error(exc)
     except (ValueError, TypeError, KeyError):
         return _error(400, "invalid_model_route_change")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_route_routes",
+            stage="central_model_route_preview", exc=exc)
         return _error(503, "central_model_route_store_unavailable")
 
 
@@ -223,7 +232,10 @@ async def central_model_route_rollback_preview(request: Request) -> JSONResponse
         }, headers=_NO_STORE)
     except ControlPlaneContractError as exc:
         return _route_contract_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_route_routes",
+            stage="central_model_route_rollback_preview", exc=exc)
         return _error(503, "central_model_route_store_unavailable")
 
 
@@ -328,7 +340,10 @@ async def central_model_route_apply(request: Request) -> JSONResponse:
         return _route_contract_error(exc)
     except (ValueError, TypeError, KeyError):
         return _error(422, "model_route_invalid_receipt")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_route_routes",
+            stage="central_model_route_apply", exc=exc)
         return _error(503, "central_model_route_store_unavailable")
 
 

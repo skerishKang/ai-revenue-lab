@@ -44,6 +44,9 @@ class _Store:
     async def get_conversation(self, uid, conversation_id, **kwargs):
         return None
 
+    async def _first(self, *args, **kwargs):
+        return None
+
 
 class _Bridge:
     def __init__(self, answer=ANSWER, conversation_id=None):
