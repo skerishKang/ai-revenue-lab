@@ -92,8 +92,30 @@ def test_browser_context_and_dispatch_use_owner_link_when_map_is_empty(monkeypat
     }
     status, body = _browser_call(state, dispatch)
     assert status == 200, body
+    assert body["dispatch"]["user_mode"] is False
     row = next(iter(state.history_store.rows.values()))
     assert row["device_id"] == DEVICE and row["node_ref"] == DEVICE
+    # Browser needs the console helper Job; USER mode is refused by the PC
+    # executor for browser_job_required dispatches, so the owner link stays
+    # on the SYSTEM console lane.
+    assert row["user_mode"] == 0
+
+
+def test_browser_map_pc_keeps_the_system_console_mode(monkeypatch):
+    # Legacy deployment-map account: existing map target and SYSTEM mode.
+    state = fixtures._state(monkeypatch, fixtures._History())
+    dispatch = {
+        "subject_id": SUBJECT, "run_id": RUN, "device_id": DEVICE, "mode": "dispatch",
+        "op": "browser_open", "arguments": {"url": "https://example.com"},
+        "page_url": None, "tool_call_ref": "pc_browser_" + "a" * 64,
+    }
+    status, body = _browser_call(state, dispatch)
+    assert status == 200, body
+    assert body["dispatch"]["device_id"] == DEVICE
+    assert body["dispatch"]["user_mode"] is False
+    row = next(iter(state.history_store.rows.values()))
+    assert row["device_id"] == DEVICE and row["node_ref"] == "node-1"
+    assert row["user_mode"] == 0
 
 
 def test_browser_other_owners_link_is_not_used(monkeypatch):
