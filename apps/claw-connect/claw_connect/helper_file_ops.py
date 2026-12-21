@@ -23,6 +23,7 @@ result, the Engine's reading) is the path every other job already takes.
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import os
@@ -51,6 +52,8 @@ _CHECK_EVERY = 256  # tier-limit-keep: 3 받는 쪽 한계 - 목록 중 중지·
 _UTF8_BOM = b"\xef\xbb\xbf"
 _UTF16_LE_BOM = b"\xff\xfe"
 _UTF16_BE_BOM = b"\xfe\xff"
+_NORM_IGNORECASE = 1  # Windows string-compare flag: ignore case
+_CSTR_EQUAL = 2  # Windows string-compare answer: the two are equal (1 less, 3 greater)
 _UTF8_TAIL = 3  # tier-limit-keep: 4 UTF-8 한 글자에서 첫 바이트 뒤에 이어지는 바이트의 최대 수(부호 폭, 옛 명령과 같은 값)
 
 _KEYS = {
@@ -177,9 +180,39 @@ def _ticks(status: os.stat_result) -> str:
 
 
 # -- list ----------------------------------------------------------------------------------
-def _name_key(entry: Mapping[str, Any]) -> tuple[bool, str, str]:
-    # Folders first, then the name without regard to case, like the server's own command.
-    return (not entry["PSIsContainer"], entry["Name"].casefold(), entry["Name"])
+def _culture_compare() -> Callable[[str, str], int] | None:
+    """The user's own string order (case ignored), as Windows PowerShell's Sort-Object has it.
+
+    The server's command sorts with the current culture, which puts symbols before digits and
+    ignores a hyphen when it ranks a name; plain code-point order does not, and a page boundary
+    must fall in the same place whichever of the two answers a page.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    compare = ctypes.windll.kernel32.CompareStringEx
+    compare.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_int,
+                        ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    compare.restype = ctypes.c_int
+
+    def order(first: str, second: str) -> int:
+        answer = compare(None, _NORM_IGNORECASE, first, -1, second, -1, None, None, 0)
+        if answer == 0:
+            raise OSError("the system could not compare two names")
+        return answer - _CSTR_EQUAL
+
+    return order
+
+
+_CULTURE_ORDER = _culture_compare()
+_CULTURE_KEY = functools.cmp_to_key(_CULTURE_ORDER) if _CULTURE_ORDER is not None else None
+
+
+def _name_key(entry: Mapping[str, Any]) -> tuple[bool, Any, str]:
+    # Folders first, then the name in the user's own order, like the server's own command.
+    name = entry["Name"]
+    return (not entry["PSIsContainer"], _CULTURE_KEY(name) if _CULTURE_KEY else name.casefold(), name)
 
 
 def _entry(path: Path | os.DirEntry) -> dict[str, Any]:
