@@ -30,6 +30,7 @@ const ANSWER_PATHS = [
   "/api/claw/manual-intake/preview",
   "/api/b66/ai/chat",
   "/api/bookai/ask",
+  "/api/chat/continue",
 ];
 
 function delayedHeader(request, ms, body = '{"ok":true}') {
@@ -93,7 +94,7 @@ for (const path of ANSWER_PATHS) {
 }
 
 test("the dedicated window itself still bites: ORCHESTRATION_TIMEOUT_MS wins", async () => {
-  for (const path of ["/api/chat/stream", "/api/claw/general", "/api/bookai/ask"]) {
+  for (const path of ["/api/chat/stream", "/api/chat/continue", "/api/claw/general", "/api/bookai/ask"]) {
     const handle = createFront({ fetchImpl: (request) => delayedHeader(request, 140) });
     const response = await handle(post(path), {
       ...GENERIC_WINDOW, UPSTREAM_TIMEOUT_MS: "60000", ORCHESTRATION_TIMEOUT_MS: "60",
@@ -117,16 +118,18 @@ test("ordinary writes keep the short write window", async () => {
 });
 
 test("an answer that starts streaming is never cut, whatever the window says", async () => {
-  const handle = createFront({
-    fetchImpl: async () => new Response(trickle(["a", "b", "c", "d", "e", "f"], 40), {
-      status: 200, headers: { "content-type": "text/event-stream" },
-    }),
-  });
-  const response = await handle(post("/api/chat/stream"), {
-    ...GENERIC_WINDOW, ORCHESTRATION_TIMEOUT_MS: "30",
-  });
-  assert.equal(response.status, 200);
-  assert.equal(await drain(response), "abcdef");
+  for (const path of ["/api/chat/stream", "/api/chat/continue"]) {
+    const handle = createFront({
+      fetchImpl: async () => new Response(trickle(["a", "b", "c", "d", "e", "f"], 40), {
+        status: 200, headers: { "content-type": "text/event-stream" },
+      }),
+    });
+    const response = await handle(post(path), {
+      ...GENERIC_WINDOW, ORCHESTRATION_TIMEOUT_MS: "30",
+    });
+    assert.equal(response.status, 200, path);
+    assert.equal(await drain(response), "abcdef", path);
+  }
 });
 
 test("a refused connection never re-dispatches an answer", async () => {
@@ -190,6 +193,34 @@ test("a refused bookai ask connection never re-dispatches to a second upstream",
   assert.equal(upstreamCalls, 1, "bookai ask must not be retried after refusal");
 });
 
+test("a refused chat continue connection never re-dispatches to a second upstream", async () => {
+  let fallbackCalls = 0;
+  let upstreamCalls = 0;
+  const chatWorker = {
+    async fetch() { fallbackCalls += 1; return new Response("python-answer", { status: 200 }); },
+  };
+  const refused = async () => {
+    upstreamCalls += 1;
+    const e = new Error("connect ECONNREFUSED");
+    e.code = "ECONNREFUSED";
+    throw e;
+  };
+  let clockNow = 0;
+  const handle = createFront({
+    fetchImpl: refused,
+    now: () => clockNow,
+    sleep: async (ms) => { clockNow += ms; },
+  });
+  const response = await handle(post("/api/chat/continue"), {
+    FRONT_ORIGIN: "https://host.example", FALLBACK_MODE: "service", COM2_CANONICAL: "off",
+    CHAT_WORKER: chatWorker,
+  });
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /upstream_refused/);
+  assert.equal(fallbackCalls, 0, "chat continue must not be sent to a second upstream");
+  assert.equal(upstreamCalls, 1, "chat continue must not be retried after refusal");
+});
+
 test("the timing line names the answer path, not a hard-coded one", async () => {
   const logs = [];
   const original = console.log;
@@ -245,6 +276,33 @@ test("bookai ask carries the same answer timing line and ttfb header", async () 
   const lines = logs.filter((entry) => entry.includes("orchestration_timing"));
   assert.equal(lines.length, 1, "one timing line per answer: " + logs.join(" | "));
   assert.match(lines[0], /path=\/api\/bookai\/ask/);
+  assert.match(lines[0], /status=200/);
+  assert.match(lines[0], /ttfb_ms=\d+/);
+  assert.match(lines[0], /total_ms=\d+/);
+});
+
+test("chat continue carries the same answer timing line and ttfb header", async () => {
+  const logs = [];
+  const original = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  let response;
+  try {
+    const handle = createFront({
+      fetchImpl: async () => new Response(trickle(["x", "y"], 20), {
+        status: 200, headers: { "content-type": "text/event-stream" },
+      }),
+    });
+    response = await handle(post("/api/chat/continue"), GENERIC_WINDOW);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-padiem-orchestration-ttfb-ms") !== null, true);
+    assert.equal(await drain(response), "xy");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  } finally {
+    console.log = original;
+  }
+  const lines = logs.filter((entry) => entry.includes("orchestration_timing"));
+  assert.equal(lines.length, 1, "one timing line per answer: " + logs.join(" | "));
+  assert.match(lines[0], /path=\/api\/chat\/continue/);
   assert.match(lines[0], /status=200/);
   assert.match(lines[0], /ttfb_ms=\d+/);
   assert.match(lines[0], /total_ms=\d+/);
