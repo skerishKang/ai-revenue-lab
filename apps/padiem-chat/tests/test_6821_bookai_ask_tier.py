@@ -258,9 +258,8 @@ def test_free_member_hits_the_daily_limit_and_gets_the_chat_tier_label():
         }
         assert len(world.engine.calls) == 1
         assert world.rows('SELECT count FROM feature_usage_daily WHERE feature=?', 'bookai_ask') == [{'count': 1}]
-        buckets = world.rows("SELECT subject_key, bucket_type, request_count FROM live_usage_buckets")
-        assert len(buckets) == 1 and buckets[0]['bucket_type'] == 'bookai_ask_day'
-        assert buckets[0]['request_count'] == 1 and buckets[0]['subject_key'] == FREE
+        buckets = world.rows("SELECT subject_key, request_count FROM bookai_ask_daily")
+        assert buckets == [{'subject_key': FREE, 'request_count': 1}]
     run(scenario())
 
 
@@ -276,7 +275,7 @@ def test_ai_customer_key_session_is_unlimited_but_revocation_is_checked_each_req
         second = await world.call(payload, subject=_subject('ai'))
         assert first.status_code == 200 and second.status_code == 200
         assert len(world.engine.calls) == 2
-        counts = world.rows("SELECT subject_key, request_count FROM live_usage_buckets WHERE bucket_type='bookai_ask_day'")
+        counts = world.rows("SELECT subject_key, request_count FROM bookai_ask_daily")
         assert counts == [{'subject_key': AI, 'request_count': 2}]
 
         await world.store.revoke(row['id'])
@@ -333,7 +332,7 @@ def test_member_without_a_chat_account_is_free_and_guest_is_counted_by_hashed_ip
         ip = '198.51.100.23'
         g1 = await world.call(world.payload(client_ip=ip), subject=GUEST_SUBJECT)
         assert g1.status_code == 200
-        buckets = world.rows("SELECT subject_key FROM live_usage_buckets WHERE bucket_type='bookai_ask_day'")
+        buckets = world.rows("SELECT subject_key FROM bookai_ask_daily")
         keys = [row['subject_key'] for row in buckets]
         assert all(key.startswith('anon_') for key in keys)
         assert all(ip not in key for key in keys)

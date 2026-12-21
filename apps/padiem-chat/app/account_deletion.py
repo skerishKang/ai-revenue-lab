@@ -605,6 +605,8 @@ _USER_KEYED_TABLES: tuple[tuple[str, str], ...] = (
     # #7557: per-account AI usage counters. The account id is deterministic,
     # so a re-signup of the same identity must not inherit the old usage.
     ("live_usage_buckets", "subject_key = ? AND subject_type = 'user'"),
+    # #6821: BookAI AI-question daily counters, one row per subject/day.
+    ("bookai_ask_daily", "subject_key = ? AND subject_type = 'user'"),
     # #7557: one-time Android sign-in handoffs bound to the account.
     ("padiem_android_auth_handoffs", "pending_user_id = ?"),
 )

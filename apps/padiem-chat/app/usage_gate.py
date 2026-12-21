@@ -185,6 +185,10 @@ class D1UsageCounterStore:
         limit_code: str = "conversion_quota_exhausted",
     ) -> UsageDecision:
         """Atomic single take on one bounded daily bucket; chat buckets untouched."""
+        if bucket_type == BOOKAI_ASK_BUCKET_TYPE:
+            return await self._consume_bookai_ask(
+                subject_type=subject_type, subject_key=subject_key, day_bucket=day_bucket,
+                limit=limit, updated_at=updated_at, unlimited=unlimited, limit_code=limit_code)
         take = self._take_statement(
             subject_type=subject_type,
             subject_key=subject_key,
@@ -218,6 +222,52 @@ class D1UsageCounterStore:
             count=count,
             limit=limit,
         )
+
+    async def _consume_bookai_ask(
+        self, *, subject_type: str, subject_key: str, day_bucket: str,
+        limit: int, updated_at: str, unlimited: bool, limit_code: str,
+    ) -> UsageDecision:
+        """Atomic daily take for #6821 on the dedicated bookai_ask_daily table."""
+        if unlimited:
+            statement = self.db.prepare(
+                "INSERT INTO bookai_ask_daily "
+                "(subject_type, subject_key, day, request_count, updated_at) "
+                "VALUES (?, ?, ?, 1, ?) "
+                "ON CONFLICT(subject_type, subject_key, day) DO UPDATE SET "
+                "request_count=bookai_ask_daily.request_count + 1, updated_at=excluded.updated_at "
+                "RETURNING request_count"
+            ).bind(subject_type, subject_key, day_bucket, updated_at)
+        else:
+            statement = self.db.prepare(
+                "INSERT INTO bookai_ask_daily "
+                "(subject_type, subject_key, day, request_count, updated_at) "
+                "VALUES (?, ?, ?, 1, ?) "
+                "ON CONFLICT(subject_type, subject_key, day) DO UPDATE SET "
+                "request_count=bookai_ask_daily.request_count + 1, updated_at=excluded.updated_at "
+                "WHERE bookai_ask_daily.request_count < ? "
+                "RETURNING request_count"
+            ).bind(subject_type, subject_key, day_bucket, updated_at, limit)
+        try:
+            results = await self.db.batch([statement])
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="usage_gate", stage="consume_bookai_ask", exc=exc)
+            return UsageDecision(
+                allowed=False, code="usage_gate_unavailable", status_code=503,
+                subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE)
+        count = _batch_count(results[0]) if len(results) > 0 else None
+        if count is None:
+            return _limit_decision(
+                limit_code, subject_type=subject_type,
+                bucket_type=BOOKAI_ASK_BUCKET_TYPE, limit=limit, retry_after_seconds=None)
+        try:
+            parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
+            await self.db.prepare("DELETE FROM bookai_ask_daily WHERE updated_at < ?").bind(cutoff).run()
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="usage_gate", stage="bookai_ask_cleanup", exc=exc)
+        return UsageDecision(
+            allowed=True, subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE,
+            count=count, limit=limit)
 
     def _take_statement(
         self,
