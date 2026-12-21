@@ -121,9 +121,13 @@ def kst_day(moment: datetime | None = None) -> str:
 
 
 async def record_feature_usage(
-    db: Any, feature: str, *, now: datetime | None = None
+    db: Any, feature: str, *, now: datetime | None = None, strict: bool = False
 ) -> None:
-    """기능 이름 하나를 오늘 자리에 1 올린다. 실패해도 예외를 올리지 않는다."""
+    """기능 이름 하나를 오늘 자리에 1 올린다. 실패해도 예외를 올리지 않는다.
+
+    ``strict=True`` is the recorder used by the web-provider adapter: it lets
+    the store error reach that caller so it can retry and keep a pending entry.
+    """
 
     if db is None or feature not in FEATURES:
         return
@@ -133,6 +137,8 @@ async def record_feature_usage(
             "ON CONFLICT(day, feature) DO UPDATE SET count = count + 1"
         ).bind(kst_day(now), feature).run()
     except Exception:  # noqa: BLE001 - 기록 실패가 요청을 실패로 만들지 않는다
+        if strict:
+            raise
         _log.warning("feature usage record failed feature=%s", feature)
 
 
@@ -207,13 +213,18 @@ def ai_error_recorder_for_db(db: Any) -> Callable[[str], Awaitable[None]] | None
 
 
 def recorder_for_db(db: Any) -> Callable[[str], Awaitable[None]] | None:
-    """저장소에 묶인 기록 콜백. 저장소가 없으면 None(기록하지 않는다)."""
+    """저장소에 묶인 기록 콜백. 저장소가 없으면 None(기록하지 않는다).
+
+    A store failure is raised to the caller: the grounding adapter retries
+    once and keeps a pending entry, so the provider answer is never blocked
+    and the count is not silently lost.
+    """
 
     if db is None:
         return None
 
     async def record(feature: str) -> None:
-        await record_feature_usage(db, feature)
+        await record_feature_usage(db, feature, strict=True)
 
     return record
 
