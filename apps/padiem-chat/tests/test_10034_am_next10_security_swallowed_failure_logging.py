@@ -178,7 +178,8 @@ async def test_desktop_auth_failure_logs_and_refuses(monkeypatch, caplog):
         account, response = await desktop_conversation_routes._authenticate_request(
             request)
     assert account is None
-    assert response.status_code == 401
+    assert response.status_code == 503
+    assert json.loads(response.body)["error"]["code"] == "desktop_device_session_unavailable"
     entry = _only_entry(caplog, desktop_conversation_routes._LOG.name,
                         event="desktop_conversation_routes",
                         stage="authenticate_request", exception="RuntimeError")
