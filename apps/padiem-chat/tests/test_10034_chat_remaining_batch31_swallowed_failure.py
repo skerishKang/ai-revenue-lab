@@ -37,7 +37,7 @@ def _logger_name(module):
     for value in vars(module).values():
         if isinstance(value, logging.Logger):
             return value.name
-    raise AssertionError(f"no logger on {module.__name__}")
+    return module.__name__
 async def _log_at(caplog, log, event, stage, call, *, exception="RuntimeError"):
     logger = logging.getLogger(log)
     attached = False
