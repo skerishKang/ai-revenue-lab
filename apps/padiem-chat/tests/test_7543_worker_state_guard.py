@@ -41,7 +41,10 @@ HOOKS = {
 TASK_COUNTS = {
     "auth_validation_cache.py": 2,
     "claw_live_events.py": 1,
-    "claw_routes.py": 1,
+    # #261221 판정: 실행 연장 1 + 실행 본 작업 1. 본 작업은 요청 수명 안에서
+    # asyncio.wait로 끝나고, 연장이 먼저 끝나거나 finally 에서 cancel·await 한다.
+    # 두 태스크 모두 워커 전역 상태를 남기지 않는다.
+    "claw_routes.py": 2,
     "com2_pc_offer_relay.py": 2,
     "connector_account_shadow.py": 4,
     "document_convert_routes.py": 1,
