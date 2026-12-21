@@ -1544,7 +1544,7 @@ async def execute_chat_pc_drive_lane(
         session_id=getattr(session, "session_id", None),
         selected_device_id=device_id,
     )
-    context_device_id = pc_context.execution_device_id
+    context_device_id = getattr(pc_context, "execution_device_id", None)
     if device_id is None and is_pc_device_id(context_device_id):
         from .pc_owner_link import resolve_owner_pc_link
 

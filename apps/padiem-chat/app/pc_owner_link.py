@@ -9,10 +9,15 @@ A store read failure is reported as unavailable so callers fail closed.
 from __future__ import annotations
 
 import inspect
+import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 LINK_STATUS_LINKED = "linked"
 LINK_STATUS_ABSENT = "absent"
@@ -66,7 +71,7 @@ def select_owner_pc_link(
         return OwnerPcLink(LINK_STATUS_AMBIGUOUS if chosen else LINK_STATUS_ABSENT)
     if len(candidates) == 1:
         return OwnerPcLink(LINK_STATUS_LINKED, candidates[0])
-    if len(candidates) > 1:
+    if candidates:
         return OwnerPcLink(LINK_STATUS_AMBIGUOUS)
     return OwnerPcLink(LINK_STATUS_ABSENT)
 
@@ -86,7 +91,9 @@ async def resolve_owner_pc_link(
         links = reader(user_id=owner_id)
         if inspect.isawaitable(links):
             links = await links
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_owner_link", stage="owner_links", exc=exc)
         return OwnerPcLink(LINK_STATUS_UNAVAILABLE)
     if not isinstance(links, list):
         return OwnerPcLink(LINK_STATUS_UNAVAILABLE)
@@ -116,7 +123,9 @@ def command_map_has_owner_row(source: Any, owner_id: str) -> bool:
     if callable(target_fn):
         try:
             target = target_fn(account_ref=owner_id, device_id=None)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_owner_link", stage="command_target", exc=exc)
             return False
         if isinstance(target, Mapping):
             return True
@@ -128,9 +137,13 @@ def command_map_has_owner_row(source: Any, owner_id: str) -> bool:
         except TypeError:
             try:
                 matches = matches_fn(account_ref=owner_id, device_id=None)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="pc_owner_link", stage="matches_fallback", exc=exc)
                 return False
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_owner_link", stage="matches", exc=exc)
             return False
         if isinstance(matches, list) and matches:
             return True

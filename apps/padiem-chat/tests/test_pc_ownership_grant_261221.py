@@ -21,6 +21,7 @@ from app import pc_helper_update_routes as helper_routes
 from app import pc_owner_link as owner_links
 from app import pc_work_context as pc_context
 from app.orchestration_bridge import B62EngineOrchestrationBridge
+from _support import claw_general_modules as cg
 
 TIMEOUT_SECONDS = 30  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
 
@@ -440,10 +441,11 @@ def _claw_run(monkeypatch, *, rows):
     async def workspace(request, uid): return WORKSPACE
 
     monkeypatch.setattr(mesh_routes, "dispatch_oracle_mesh_command_intent", fake_intent)
-    monkeypatch.setattr(claw_cmd, "_resolve_intake_session_reference", reference)
-    monkeypatch.setattr(claw_cmd, "auth_ready", lambda request: True)
-    monkeypatch.setattr(claw_cmd, "current_user_id", lambda request: OWNER)
-    monkeypatch.setattr(claw_cmd, "_claw_general_sse", lambda *a, **k: SimpleNamespace(status_code=200))
+    cg.patch_bound(monkeypatch, "_resolve_intake_session_reference", reference)
+    cg.patch_bound(monkeypatch, "auth_ready", lambda request: True)
+    cg.patch_bound(monkeypatch, "current_user_id", lambda request: OWNER)
+    cg.patch_bound(
+        monkeypatch, "_claw_general_sse", lambda *a, **k: SimpleNamespace(status_code=200))
     monkeypatch.setattr(claw_memory, "_resolve_memory_workspace", workspace)
     state = SimpleNamespace(
         oracle_mesh_return_source=_MapSource(rows), pc_device_pairing_store=_Pairing([_link()]),
