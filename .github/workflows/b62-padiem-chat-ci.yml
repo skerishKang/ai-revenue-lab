@@ -44,7 +44,7 @@ jobs:
     # Draft PR: skip. Every PR lane reads this job's outputs, so a draft also
     # skips the lanes that would otherwise run on empty outputs.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
       scope: ${{ steps.classify-b62.outputs.scope }}
@@ -147,7 +147,7 @@ jobs:
     name: B62 static UI fast checks
     needs: registry-ci-plan
     if: ${{ needs.registry-ci-plan.outputs.lane != 'model_registration_only' && (needs.registry-ci-plan.outputs.scope == 'static_only' || needs.registry-ci-plan.outputs.scope == 'ui_mixed' || needs.registry-ci-plan.outputs.scope == 'css_token_only') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -182,7 +182,7 @@ jobs:
     name: B62 B14 registry-only contract
     needs: registry-ci-plan
     if: ${{ needs.registry-ci-plan.outputs.lane == 'model_registration_only' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 5
     defaults:
       run:
@@ -211,10 +211,8 @@ jobs:
     name: B62 static UI contract pytest
     needs: registry-ci-plan
     if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.ui_contract != '' }}
-    # One GitHub-hosted image for every event: the same-repository self-hosted
-    # runner pool is retired, and a rerun must behave exactly like attempt 1.
-    # offline) and every other event stay on the hosted image below.
-    runs-on: ubuntu-24.04
+    # Runner comes from the repository variable; empty keeps ubuntu-24.04.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 20
     defaults:
       run:
@@ -357,8 +355,8 @@ jobs:
     name: B62 tests-only changed pytest
     needs: registry-ci-plan
     if: ${{ github.event_name != 'push' && needs.registry-ci-plan.outputs.lane != 'model_registration_only' && needs.registry-ci-plan.outputs.scope == 'tests_only' }}
-    # GitHub-hosted for every event and attempt: the self-hosted pool is retired.
-    runs-on: ubuntu-24.04
+    # Runner comes from the repository variable; empty keeps the hosted image.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 12
     defaults:
       run:
@@ -621,7 +619,7 @@ jobs:
     # Draft PR: skip, so a draft never reports a failed required aggregator.
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     needs: [registry-ci-plan, b62-static-ui, b62-ui-contract-tests, b62-ui-mixed-tests, b62-tests-only-tests, b62-source-read-tests, b62-chat-pytest, b62-core-parser-focused, b62-b14-attempt-focused, b62-full-suite, b62-worker-suite, b14-multimodal-test, b62-registry-contract, b62-date-golden-contract]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     steps:
       - name: Enforce selected lane and both relevant checks
         env:
@@ -1198,7 +1196,7 @@ jobs:
   grade-live-smoke:
     name: Grade live smoke (${{ matrix.tier }})
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     environment: grade-smoke
     timeout-minutes: 10
     strategy:

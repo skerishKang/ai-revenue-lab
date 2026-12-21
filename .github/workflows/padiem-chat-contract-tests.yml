@@ -34,8 +34,8 @@ concurrency:
 jobs:
   chat-contract-tests:
     name: Chat browser contract, stale client and Node harness (offline)
-    # GitHub-hosted image for every event: the self-hosted runner pool is retired.
-    runs-on: ubuntu-24.04
+    # Runner comes from the repository variable; empty keeps the hosted image.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 8
     defaults:
       run:

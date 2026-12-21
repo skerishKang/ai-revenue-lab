@@ -30,7 +30,8 @@ superseded COM2-primary pilot is kept as a dated record at the bottom of this fi
 ## COM2 runners
 
 - Two self-hosted runners carry the `padiem-com2-ci` label (`COM2-PADIEM-CI`,
-  `COM2-PADIEM-CI-2`). They are retained for **selective** special QA only.
+  `COM2-PADIEM-CI-2`). They are retained for **selective** special QA and optional PR CI chosen by `CI_RUNNER_LABELS`.
+- PR CI 실행기 선택: 저장소 변수 `CI_RUNNER_LABELS`(JSON 배열, 예 `["self-hosted","Linux","X64","padiem-com2-ci","cgi"]`)을 넣으면 변수를 쓰는 PR CI 작업이 그 실행기에서 돌고, 변수를 비우거나 지우면 `["ubuntu-24.04"]` 기본 실행기로 돌아간다.
 - All 17 `com2-b62-*` canaries are `workflow_dispatch`-only and take an exact 40-lowercase-hex
   `sha` (or `pr_number`) input. None has a `pull_request`, `push`, `schedule` or `workflow_run`
   trigger, so a push does not fan out COM2 work.
