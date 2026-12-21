@@ -491,6 +491,37 @@ def test_a_reference_read_refuses_a_file_it_cannot_read(monkeypatch):
     assert status == 422 and body["error"]["code"] == "pc_reference_unreadable"
 
 
+def test_a_reference_read_keeps_malformed_docx_as_unreadable(monkeypatch):
+    dispatch = "dsp_" + "d" * 32
+    state, _captured, _link, _ = _state(monkeypatch)
+    _finished(state, dispatch_id=dispatch, kind="read",
+              text=b"\xff\xfe not a docx archive")
+    state.history_store.dispatches[dispatch]["file_path"] = "C:/Users/qa/깨진.docx"
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_reference(
+        _Request(state, body={"file_id": dispatch})
+    )))
+    assert status == 422 and body["error"]["code"] == "pc_reference_unreadable", body
+
+
+def test_a_reference_read_internal_failure_is_503_not_unreadable(monkeypatch):
+    import padiem_ai_core.document_normalization as normalization
+
+    def broken(_payload):
+        raise RuntimeError("parser dependency failed")
+
+    monkeypatch.setattr(normalization, "extract_docx_text", broken)
+    dispatch = "dsp_" + "e" * 32
+    state, _captured, _link, _ = _state(monkeypatch)
+    _finished(state, dispatch_id=dispatch, kind="read",
+              text=b"\xff\xfe docx bytes that reach the parser")
+    state.history_store.dispatches[dispatch]["file_path"] = "C:/Users/qa/보고서.docx"
+    status, body = _answer(pairing.run(exchange.pc_file_exchange_reference(
+        _Request(state, body={"file_id": dispatch})
+    )))
+    assert status == 503 and body["error"]["code"] == "pc_reference_unavailable", body
+    assert "잠시 후" in body["error"]["message"]
+
+
 def test_a_reference_read_is_owner_scoped_and_needs_a_finished_fetch(monkeypatch):
     done = "dsp_" + "6" * 32
     waiting = "dsp_" + "7" * 32

@@ -149,14 +149,15 @@ async def _call(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
-def _is_mutable(rule: ClawAutomationRule) -> bool:
+def _is_mutable(rule: ClawAutomationRule) -> bool | None:
+    """True/False for the rule class, or None when classification itself failed."""
     try:
         return (
             classify_rule_background_authority(rule)
             is ClawAutomationRuleAuthority.CANONICAL_BACKGROUND_ELIGIBLE
         )
     except Exception:
-        return False
+        return None
 
 
 def _is_execution_ready(rule: ClawAutomationRule) -> bool:
@@ -193,7 +194,14 @@ async def claw_automation_rule_edit(request: Request) -> JSONResponse:
     if not isinstance(existing, ClawAutomationRule):
         return _error(404, "automation_rule_not_found", "해당 자동화 규칙을 사용할 수 없습니다.")
 
-    if not _is_mutable(existing):
+    mutable = _is_mutable(existing)
+    if mutable is None:
+        return _error(
+            503,
+            "automation_rule_classification_unavailable",
+            "규칙 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    if not mutable:
         return _error(409, "automation_rule_not_mutable", "이 규칙은 변경할 수 없습니다.")
     if not _is_execution_ready(existing):
         return _error(

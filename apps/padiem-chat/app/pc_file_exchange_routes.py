@@ -1489,6 +1489,19 @@ async def _project_file_bytes(
     return data, None
 
 
+class _ReferenceExtractionUnavailable(Exception):
+    """The server-side parser failed; the file itself was not judged unreadable."""
+
+
+def _is_unreadable_document_error(exc: BaseException) -> bool:
+    """True only for the document authority's refusal of the file's own content."""
+    try:
+        from padiem_ai_core.document_semantics import DocumentNormalizationError
+    except ImportError:
+        return False
+    return isinstance(exc, DocumentNormalizationError)
+
+
 def _reference_text(name: str, content: bytes) -> str | None:
     """The words inside one owner-verified PC file, or None when they cannot be read.
 
@@ -1496,6 +1509,7 @@ def _reference_text(name: str, content: bytes) -> str | None:
     external parser, no second authority), and they are imported here — inside the
     request — so no document parser joins the Worker's cold init (#6034). A file this
     build cannot read is refused by name; nothing is guessed at or passed through raw.
+    A parser failure is not the file's fault and raises _ReferenceExtractionUnavailable.
     """
 
     if _is_text(content):
@@ -1521,8 +1535,10 @@ def _reference_text(name: str, content: bytes) -> str | None:
 
             return _extract_pdf_text(content)
     except Exception as exc:
+        if _is_unreadable_document_error(exc):
+            return None
         log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="reference_text_extract", exc=exc)
-        return None
+        raise _ReferenceExtractionUnavailable() from exc
     return None
 
 
@@ -1570,7 +1586,14 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
         # .hwp whose bytes are a real HWPX (ZIP) package falls through and is
         # read as HWPX below, exactly like a .hwpx upload.
         return _error(422, "legacy_hwp_unsupported")
-    text = _reference_text(name, content)
+    try:
+        text = _reference_text(name, content)
+    except _ReferenceExtractionUnavailable:
+        return _error(
+            503,
+            "pc_reference_unavailable",
+            "파일 내용을 읽는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        )
     if not isinstance(text, str) or not text.strip():
         return _error(422, "pc_reference_unreadable")
     return _response({"ok": True, "name": name, "text": text, "chars": len(text)})
