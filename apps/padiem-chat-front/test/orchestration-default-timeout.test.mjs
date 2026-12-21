@@ -51,3 +51,19 @@ test("a configured ORCHESTRATION_TIMEOUT_MS still wins over the default", async 
   });
   assert.equal(response.status, 504);
 });
+
+test("bookai ask uses the 60s answer default, not the 8s write window", async () => {
+  let sentBudget = null;
+  const handle = createFront({ fetchImpl: (request) => {
+    sentBudget = request.headers.get("x-padiem-answer-budget-ms");
+    return delayed(request, 140);
+  } });
+  const response = await handle(new Request("https://chat.example.test/api/bookai/ask", {
+    method: "POST", body: "{}", headers: { "content-type": "application/json" },
+  }), {
+    FRONT_ORIGIN: "https://host.example", FALLBACK_MODE: "static",
+    UPSTREAM_TIMEOUT_MS: "60",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(sentBudget, "60000");
+});
