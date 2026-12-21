@@ -9,7 +9,7 @@ const fs=require('fs'), path=require('path'), assert=require('node:assert/strict
     source_passages:[{canonical_locator:'bible:web:ACT:9:3',text:'A light shone around Saul.'}]};
   const req=()=>new Request('https://test.invalid/api/storymemory-ai',{method:'POST',
     headers:{'content-type':'application/json'},body:JSON.stringify({question:'What happened?',packet})});
-  const env={BOOKAI_COM2_AI_SECRET:'x'.repeat(40)};
+  const env={BOOKAI_COM2_SYNC_SECRET:'x'.repeat(40)};
   for(const [input,expected,status,error] of [
     ['<thought>private\nreason</thought>Answer.','Answer.',200,null],
     ['Normal answer.\nUnchanged.','Normal answer.\nUnchanged.',200,null],

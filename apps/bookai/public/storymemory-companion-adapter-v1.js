@@ -50,8 +50,12 @@ function localBlockedResult(packet){
   };
 }
 /* 261106 · 오류 코드별 안내 문구(설계 G). */
-function failureCopy(code){
+function failureCopy(code,tierLabel){
   var c=String(code||'');
+  if(c==='bookai_ask_limit_reached'){
+    var label=String(tierLabel||'').trim();
+    return '오늘 AI 질문을 다 썼어요'+(label?' · '+label:'');
+  }
   if(c==='packet_timeout')return '질문 준비에 시간이 걸렸어요. 다시 시도해 주세요.';
   if(c==='response_timeout')return '응답이 길어져 중단했어요 · 다시 시도';
   if(c==='answer_incomplete')return '답이 끝까지 만들어지지 않았어요 · 다시 시도';
@@ -61,16 +65,17 @@ function failureCopy(code){
   if(c==='http_403'||c==='service_authentication_failed'||c==='service_app_not_authorized')return '서비스 연결을 점검 중이에요. 잠시 후 다시 시도해 주세요.';
   return '지금은 AI 동행 독자 연결을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.';
 }
-function localFailure(code,retryable){
+function localFailure(code,retryable,tierLabel){
   return {
     ok:false,
     local:true,
     blocked:false,
     title:'동행 독자',
-    answer:failureCopy(code),
+    answer:failureCopy(code,tierLabel),
     source:'StoryMemory',
     error:String(code||'companion_unavailable'),
-    retryable:!!retryable
+    retryable:!!retryable,
+    tierLabel:String(tierLabel||'')
   };
 }
 /* 261106 · 조각 스트림: 첫 조각이 오면 대기 말풍선을 답 말풍선으로 바꿔 이어
@@ -171,8 +176,11 @@ async function requestCompanion(question,opts){
   var payload=null;
   try{payload=await response.json();}catch(_){return localFailure('invalid_response');}
   if(!response.ok||!payload||payload.ok!==true||typeof payload.answer!=='string'){
-    var code=payload&&payload.error||('http_'+response.status);
-    return localFailure(code,!!(payload&&payload.error&&payload.error.retryable)||response.status>=500||response.status===429);
+    var rawError=payload&&payload.error;
+    var code=typeof rawError==='string'?rawError:(rawError&&typeof rawError==='object'&&typeof rawError.code==='string'?rawError.code:('http_'+response.status));
+    var retryable=code!=='bookai_ask_limit_reached'&&(!!(rawError&&typeof rawError==='object'&&rawError.retryable)||response.status>=500||response.status===429);
+    var limitLabel=payload&&typeof payload.tier_label==='string'?payload.tier_label:'';
+    return localFailure(code,retryable,limitLabel);
   }
   return {
     ok:true,local:false,blocked:false,title:'동행 독자',answer:payload.answer,source:'StoryMemory · 현재 읽은 범위',

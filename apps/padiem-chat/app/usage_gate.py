@@ -15,6 +15,9 @@ _LOG = logging.getLogger(__name__)
 #: Bucket key for PDF→Markdown conversion takes. Kept apart from the chat
 #: minute/day/global buckets so a conversion never consumes chat capacity.
 CONVERSION_BUCKET_TYPE = "conversion_day"
+#: Bucket key for BookAI AI-question takes (#6821). Separate from conversion
+#: and chat buckets.
+BOOKAI_ASK_BUCKET_TYPE = "bookai_ask_day"
 _CONVERSION_GRADE_KEYS = ("free", "plus", "pro", "max", "admin")
 
 
@@ -56,6 +59,8 @@ class UsageCounterStore(Protocol):
         limit: int,
         updated_at: str,
         unlimited: bool = False,
+        bucket_type: str = CONVERSION_BUCKET_TYPE,
+        limit_code: str = "conversion_quota_exhausted",
     ) -> UsageDecision: ...
 
 
@@ -88,6 +93,7 @@ def _limit_decision(
         "quota_exhausted": "오늘 사용할 수 있는 AI 요청 한도에 도달했습니다.",
         "service_limit_reached": "오늘의 서비스 사용 한도에 도달했습니다. 다음에 다시 이용해 주세요.",
         "conversion_quota_exhausted": "오늘 변환 한도를 다 썼어요. 내일 다시 이용해 주세요.",
+        "bookai_ask_limit_reached": "오늘 AI 질문을 다 썼어요",
     }
     return UsageDecision(
         allowed=False,
@@ -175,12 +181,14 @@ class D1UsageCounterStore:
         limit: int,
         updated_at: str,
         unlimited: bool = False,
+        bucket_type: str = CONVERSION_BUCKET_TYPE,
+        limit_code: str = "conversion_quota_exhausted",
     ) -> UsageDecision:
-        """Atomic single take on the conversion bucket; chat buckets untouched."""
+        """Atomic single take on one bounded daily bucket; chat buckets untouched."""
         take = self._take_statement(
             subject_type=subject_type,
             subject_key=subject_key,
-            bucket_type=CONVERSION_BUCKET_TYPE,
+            bucket_type=bucket_type,
             bucket_start=day_bucket,
             limit=limit,
             updated_at=updated_at,
@@ -190,9 +198,9 @@ class D1UsageCounterStore:
         count = _batch_count(results[0]) if len(results) > 0 else None
         if count is None:
             return _limit_decision(
-                "conversion_quota_exhausted",
+                limit_code,
                 subject_type=subject_type,
-                bucket_type=CONVERSION_BUCKET_TYPE,
+                bucket_type=bucket_type,
                 limit=limit,
                 retry_after_seconds=None,
             )
@@ -206,7 +214,7 @@ class D1UsageCounterStore:
         return UsageDecision(
             allowed=True,
             subject_type=subject_type,
-            bucket_type=CONVERSION_BUCKET_TYPE,
+            bucket_type=bucket_type,
             count=count,
             limit=limit,
         )
@@ -451,15 +459,17 @@ class InMemoryUsageCounterStore:
         limit: int,
         updated_at: str,
         unlimited: bool = False,
+        bucket_type: str = CONVERSION_BUCKET_TYPE,
+        limit_code: str = "conversion_quota_exhausted",
     ) -> UsageDecision:
         self.consume_calls += 1
-        key = (subject_type, subject_key, CONVERSION_BUCKET_TYPE, day_bucket)
+        key = (subject_type, subject_key, bucket_type, day_bucket)
         current = self.counts.get(key, 0)
         if not unlimited and current >= limit:
             return _limit_decision(
-                "conversion_quota_exhausted",
+                limit_code,
                 subject_type=subject_type,
-                bucket_type=CONVERSION_BUCKET_TYPE,
+                bucket_type=bucket_type,
                 limit=limit,
                 retry_after_seconds=None,
             )
@@ -467,7 +477,7 @@ class InMemoryUsageCounterStore:
         return UsageDecision(
             allowed=True,
             subject_type=subject_type,
-            bucket_type=CONVERSION_BUCKET_TYPE,
+            bucket_type=bucket_type,
             count=self.counts[key],
             limit=limit,
         )
@@ -670,3 +680,55 @@ class UsageGate:
             updated_at=updated_at,
         )
         return True
+
+    async def authorize_bookai_ask(
+        self,
+        *,
+        subject_type: str,
+        subject_key: str,
+        limit: int,
+        unlimited: bool = False,
+        day_bucket: str | None = None,
+    ) -> UsageDecision:
+        """Take one daily BookAI ask slot from its own bucket (#6821).
+
+        ``limit`` is the Chat grade table value for this account. ``unlimited``
+        keeps recording the take without a cap (AI customer, beta, admin).
+        """
+        if self.settings.runtime_mode != "b14":
+            return UsageDecision(allowed=True, subject_type=subject_type,
+                                 bucket_type=BOOKAI_ASK_BUCKET_TYPE)
+        if self.store is None:
+            return UsageDecision(
+                allowed=False, code="usage_gate_unavailable", status_code=503,
+                user_message="현재 사용 한도를 확인할 수 없습니다.",
+                subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE,
+            )
+        if not isinstance(subject_key, str) or not subject_key:
+            return UsageDecision(
+                allowed=False, code="usage_gate_unavailable", status_code=503,
+                user_message="현재 사용 한도를 확인할 수 없습니다.",
+                subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE,
+            )
+        now = self._clock().astimezone(timezone.utc).replace(microsecond=0)
+        if day_bucket is None:
+            day_bucket = now.replace(hour=0, minute=0, second=0).isoformat().replace("+00:00", "Z")
+        updated_at = now.isoformat().replace("+00:00", "Z")
+        try:
+            decision = await self.store.consume_conversion(
+                subject_type=subject_type, subject_key=subject_key,
+                day_bucket=day_bucket, limit=limit, updated_at=updated_at,
+                unlimited=unlimited, bucket_type=BOOKAI_ASK_BUCKET_TYPE,
+                limit_code="bookai_ask_limit_reached",
+            )
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_bookai_ask", exc=exc)
+            return UsageDecision(
+                allowed=False, code="usage_gate_unavailable", status_code=503,
+                user_message="현재 사용 한도를 확인할 수 없습니다.",
+                subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE,
+            )
+        if not decision.allowed and decision.code == "bookai_ask_limit_reached":
+            return replace(decision, user_message="오늘 AI 질문을 다 썼어요")
+        return decision
