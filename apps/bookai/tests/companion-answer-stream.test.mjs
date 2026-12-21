@@ -5,7 +5,7 @@ import test from 'node:test';
 import worker from '../public/_worker.js';
 
 const BASE = 'https://reader.invalid';
-const env = {BOOKAI_COM2_AI_SECRET: 'test-worker-secret-' + 'x'.repeat(24)};
+const env = {BOOKAI_COM2_SYNC_SECRET: 'test-worker-secret-' + 'x'.repeat(24)};
 const streamEnv = {...env, BOOKAI_AI_STREAM: 'on'};
 const packet = {
   version: '1', mode: 'storymemory_bounded_companion', source_scope: 'ceiling_filtered',

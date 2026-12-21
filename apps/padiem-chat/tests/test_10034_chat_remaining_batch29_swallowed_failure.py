@@ -577,7 +577,12 @@ async def test_util_excel_grade_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(uer, "verified_member_grade", broken)
     result, _ = await _log(caplog, uer, "grade_for_caps",
                            lambda: uer._grade_for_caps(_req(), USER))
-    assert result == "free"
+    # #10034 B1: an unknown/unreadable grade is unavailable, never free.
+    assert result.status_code == 503
+    assert json.loads(result.body) == {"error": {
+        "code": "member_grade_unavailable",
+        "message": "잠시 후 다시 시도해 주세요",
+    }}
 
 class _Spool:
     async def __aenter__(self):

@@ -169,51 +169,61 @@ def _row_is_unfinished(message: dict) -> bool:
     )
 
 
-async def _refresh_last_partial(store, conversation_id, partial_text: str) -> None:
+async def _refresh_last_partial(store, conversation_id, partial_text: str) -> bool:
     """#9591 2단계: 마지막 부분 답 행의 본문을 늘어난 일부 답으로 바꾼다.
 
     상태 칸이 없는 DB에서는 본문만 바꾸고, 실패 문구 대조가 계속 권위이다(#9849).
+    #10034: 한 번 다시 시도하고, 끝내 실패하면 기록하고 False를 돌려준다.
     """
     if store is None or not conversation_id:
-        return
-    try:
-        row = await store._first(
-            "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
-            "ORDER BY sequence_number DESC LIMIT 1",
-            conversation_id,
-        )
-        if row:
-            await store._run(
-                "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
-                partial_text, str(row.get("id", "")), conversation_id,
+        return False
+    for attempt in range(2):
+        try:
+            row = await store._first(
+                "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
+                "ORDER BY sequence_number DESC LIMIT 1",
+                conversation_id,
             )
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="chat_failed_turn", stage="refresh_last_partial", exc=exc)
+            if row:
+                await store._run(
+                    "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+                    partial_text, str(row.get("id", "")), conversation_id,
+                )
+            return True
+        except Exception as exc:
+            if attempt == 1:
+                log_swallowed_failure(
+                    _LOG, event="chat_failed_turn", stage="refresh_last_partial", exc=exc)
+    return False
 
 
-async def _mark_last_assistant_status(store, conversation_id, status: str) -> None:
+async def _mark_last_assistant_status(store, conversation_id, status: str) -> bool:
     """방금 저장된 마지막 assistant 행에 상태를 찍는다.
 
     상태 칸이 아직 없는 DB(마이그레이션 전)에서는 실패 문구 대조가 계속
-    권위이므로 조용히 지나간다.
+    권위이므로 조용히 지나간다. #10034: 한 번 다시 시도하고, 끝내 실패하면
+    기록하고 False를 돌려준다.
     """
     if store is None or not conversation_id:
-        return
-    try:
-        row = await store._first(
-            "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
-            "ORDER BY sequence_number DESC LIMIT 1",
-            conversation_id,
-        )
-        if row:
-            await store._run(
-                "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
-                status, str(row.get("id", "")), conversation_id,
+        return False
+    for attempt in range(2):
+        try:
+            row = await store._first(
+                "SELECT id FROM messages WHERE conversation_id=? AND role='assistant' "
+                "ORDER BY sequence_number DESC LIMIT 1",
+                conversation_id,
             )
-    except Exception as exc:
-        log_swallowed_failure(
-            _LOG, event="chat_failed_turn", stage="mark_last_assistant_status", exc=exc)
+            if row:
+                await store._run(
+                    "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
+                    status, str(row.get("id", "")), conversation_id,
+                )
+            return True
+        except Exception as exc:
+            if attempt == 1:
+                log_swallowed_failure(
+                    _LOG, event="chat_failed_turn", stage="mark_last_assistant_status", exc=exc)
+    return False
 
 
 def continuation_capable(store) -> bool:
@@ -299,7 +309,7 @@ def _accepts_assistant_partial(append) -> bool:
 
 async def save_partial_exchange(
     store, uid, conversation_id, user_text, partial_text, *, project_id=None,
-    sources=None,
+    sources=None, failure_sink: dict[str, bool] | None = None,
 ) -> str | None:
     """#9591 1단계: 도중 끊긴 답을 받은 내용 그대로 상태 partial로 저장한다."""
     if store is None or not uid or not user_text or not str(partial_text or "").strip():
@@ -323,7 +333,11 @@ async def save_partial_exchange(
         ):
             # #9591 2단계: 이어 받기가 다시 끊기면 늘어난 일부 답으로 갱신한다.
             if str(last.get("content", "")) != str(partial_text):
-                await _refresh_last_partial(store, conversation_id, partial_text)
+                if not await _refresh_last_partial(store, conversation_id, partial_text):
+                    # The older partial stays partial; tell the caller the newer
+                    # text did not land so the screen can carry the save notice.
+                    if failure_sink is not None:
+                        failure_sink["failed"] = True
             return conversation_id
     # #9673: orchestration 경로는 근거를 스트림 전에 아므로 부분 답에도 출처를 싣는다.
     insert_kwargs: dict = {}
@@ -344,7 +358,13 @@ async def save_partial_exchange(
         return None
     if "assistant_partial" not in insert_kwargs:
         # 종전 두 단계 저장: 먼저 넣고 상태를 찍는다.
-        await _mark_last_assistant_status(store, saved_id, "partial")
+        if not await _mark_last_assistant_status(store, saved_id, "partial"):
+            # The row was inserted as complete. Replace the cut-off text with
+            # the failure copy so a reader can never present it as a complete
+            # answer when the status column could not be written.
+            await _refresh_last_partial(store, saved_id, COPY_INTERRUPTED)
+            if failure_sink is not None:
+                failure_sink["failed"] = True
     return saved_id
 
 
@@ -383,10 +403,12 @@ class TurnSaveGuard:
     async def fail(self, copy: str, partial: str = "") -> str | None:
         self.save_notice_fields = {}
         saved = None
+        partial_failure: dict[str, bool] = {}
         if partial and str(partial).strip():
             saved = await save_partial_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, partial,
                 project_id=self.project_id, sources=self.assistant_sources,
+                failure_sink=partial_failure,
             )
         if saved is None:
             failure: dict[str, bool] = {}
@@ -398,6 +420,10 @@ class TurnSaveGuard:
                 self.save_notice_fields = save_failed_notice_fields(
                     language=self.notice_language,
                 )
+        elif partial_failure.get("failed"):
+            self.save_notice_fields = save_failed_notice_fields(
+                language=self.notice_language,
+            )
         self.settled = True
         await link_saved_turn(self.store, saved, self.attachments)
         return saved

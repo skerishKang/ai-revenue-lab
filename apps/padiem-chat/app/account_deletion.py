@@ -175,6 +175,50 @@ def _shared_subject(provider_subject: object) -> str | None:
     return subject if _SUBJECT_RE.fullmatch(subject) else None
 
 
+def _lovetree_delete_confirmed(result: object) -> bool:
+    """LoveTree 삭제 응답이 성공(신규 삭제 또는 이미 삭제됨)인지 판정한다.
+
+    #10034: 계약에 있는 두 모양만 성공으로 본다. ``{"ok": true, "deleted": true}``
+    와 Chat 내부 삭제 RPC와 같은 멱등 3키 모양(``deleted``/``already_deleted``가
+    서로 맞는 참·거짓)이다. 모르는 모양은 확인하지 못한 것으로 남긴다.
+    """
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return False
+    keys = set(result)
+    if keys == {"ok", "deleted"}:
+        return result.get("deleted") is True
+    if keys == {"ok", "deleted", "already_deleted"}:
+        deleted = result.get("deleted")
+        already = result.get("already_deleted")
+        return (
+            (deleted is True and already is False)
+            or (deleted is False and already is True)
+        )
+    return False
+
+
+async def _delete_lovetree_account(request, subject_id: str) -> JSONResponse | None:
+    """LoveTree 원격 삭제를 호출한다. 실패면 사용자 응답을 돌려주고, 성공(또는 이미 삭제)이면 None."""
+    settings = request.app.state.settings
+    endpoint = getattr(settings, "lovetree_account_delete_url", None)
+    if not isinstance(endpoint, str) or not endpoint:
+        return _auth_error(503, "shared_account_service_unavailable", "러브트리 삭제 연결이 준비되지 않았습니다. 데이터는 유지됩니다.")
+    try:
+        result = await _signed_rpc_post(
+            request,
+            url=endpoint,
+            path="/internal/account/delete",
+            payload={"canonical_subject_id": subject_id, "product_id": _LOVETREE_PRODUCT},
+        )
+        if not _lovetree_delete_confirmed(result):
+            raise AccountDeleteRpcError("lovetree_account_delete_unavailable")
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="account_delete_lovetree", exc=exc)
+        return _auth_error(503, "shared_account_service_unavailable", "러브트리 데이터 삭제를 완료하지 못했습니다. 다시 시도해 주세요.")
+    return None
+
+
 async def _shadow_canonical_subject(db, user_id: str) -> str | None:
     """The canonical subject the identity shadow names for this product user.
 
@@ -924,23 +968,9 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                     stage="account_delete_prepare_services", exc=exc)
                 return _auth_error(503, "shared_account_service_unavailable", "연결된 서비스 삭제를 준비할 수 없습니다. 데이터는 유지됩니다.")
         if delete_all_services and any(item["product_id"] == _LOVETREE_PRODUCT for item in links):
-            settings = request.app.state.settings
-            endpoint = getattr(settings, "lovetree_account_delete_url", None)
-            if not isinstance(endpoint, str) or not endpoint:
-                return _auth_error(503, "shared_account_service_unavailable", "러브트리 삭제 연결이 준비되지 않았습니다. 데이터는 유지됩니다.")
-            try:
-                result = await _signed_rpc_post(
-                    request,
-                    url=endpoint,
-                    path="/internal/account/delete",
-                    payload={"canonical_subject_id": subject_id, "product_id": _LOVETREE_PRODUCT},
-                )
-                if set(result) != {"ok", "deleted"} or result.get("deleted") is not True:
-                    raise AccountDeleteRpcError("lovetree_account_delete_unavailable")
-            except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="account_deletion", stage="account_delete_lovetree", exc=exc)
-                return _auth_error(503, "shared_account_service_unavailable", "러브트리 데이터 삭제를 완료하지 못했습니다. 다시 시도해 주세요.")
+            lovetree_error = await _delete_lovetree_account(request, subject_id)
+            if lovetree_error is not None:
+                return lovetree_error
 
     failure = await _revoke_canonical_session(request) if bookai_subject_id is None else None
     if failure is not None:

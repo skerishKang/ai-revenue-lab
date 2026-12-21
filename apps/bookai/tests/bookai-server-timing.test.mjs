@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import worker from '../public/_worker.js';
 
 const base = 'https://reader.invalid';
-const env = {BOOKAI_COM2_AI_SECRET: 'synthetic-fixture-not-a-real-credential'};
+const env = {BOOKAI_COM2_SYNC_SECRET: 'synthetic-fixture-not-a-real-credential'};
 const packet = {
   version: '1', mode: 'storymemory_bounded_companion', source_scope: 'ceiling_filtered',
   diagnostics: {boundary_available: true, spoiler_policy: 'hard_no_future'},

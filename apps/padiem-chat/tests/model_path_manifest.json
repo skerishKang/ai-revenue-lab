@@ -95,6 +95,7 @@
     "test_9632_failed_turn_save.py": "B14_MANAGED",
     "test_10034_guard_read_fail_closed.py": "B14_MANAGED",
     "test_10034_chat_remaining_batch13_swallowed_failure.py": "B14_MANAGED",
+    "test_10034_behavior_four_261221.py": "B14_MANAGED",
     "test_109_chat_attachment_pc_save.py": "NO_MODEL",
     "test_110_backup_prune.py": "NO_MODEL",
     "test_10045_b14_refusal_visibility.py": "B14_MANAGED",

@@ -117,6 +117,12 @@ def _accepts_headers(post_json: Any) -> bool:
     )
 
 
+NATIVE_MODEL_PARAMETER_SUPPORTED = "supported"
+NATIVE_MODEL_PARAMETER_UNSUPPORTED = "unsupported"
+NATIVE_MODEL_PARAMETER_UNKNOWN = "unknown"
+_native_model_parameter_probe_state: str | None = None
+
+
 def _native_model_parameter_contract_present() -> bool:
     """Measure whether the INSTALLED shared Core can carry the #3977 fields.
 
@@ -125,8 +131,11 @@ def _native_model_parameter_contract_present() -> bool:
     build that rejects or ignores ``model_parameters`` reports False, and B66
     then refuses an explicit reasoning level before dispatch instead of quietly
     dropping the customer's choice. This never infers capability from a model
-    name; which served model accepts which value stays B14 authority.
+    name; which served model accepts which value stays B14 authority. A probe
+    exception keeps the same safe False answer but is recorded and marked
+    ``unknown`` instead of pretending the feature is unsupported.
     """
+    global _native_model_parameter_probe_state
     try:
         from padiem_ai_core.b14_execution import B14ChatRequest
 
@@ -136,15 +145,37 @@ def _native_model_parameter_contract_present() -> bool:
             model_parameters={"reasoning_effort": "low"},
         )
         payload = probe.to_payload()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b14_client", stage="parameter_probe", exc=exc)
+        _native_model_parameter_probe_state = NATIVE_MODEL_PARAMETER_UNKNOWN
         return False
-    return payload.get("reasoning_effort") == "low" and "model_parameters" not in payload
+    present = payload.get("reasoning_effort") == "low" and "model_parameters" not in payload
+    _native_model_parameter_probe_state = (
+        NATIVE_MODEL_PARAMETER_SUPPORTED if present
+        else NATIVE_MODEL_PARAMETER_UNSUPPORTED
+    )
+    return present
 
 
 @lru_cache(maxsize=1)
 def _native_model_parameter_transport() -> bool:
     """The installed Core is fixed for the process, so the probe is cached once."""
-    return _native_model_parameter_contract_present()
+    global _native_model_parameter_probe_state
+    _native_model_parameter_probe_state = None
+    present = _native_model_parameter_contract_present()
+    if _native_model_parameter_probe_state is None:
+        _native_model_parameter_probe_state = (
+            NATIVE_MODEL_PARAMETER_SUPPORTED if present
+            else NATIVE_MODEL_PARAMETER_UNSUPPORTED
+        )
+    return present
+
+
+def native_model_parameter_contract_state() -> str:
+    """Return supported / unsupported / unknown for the cached Core probe."""
+    _native_model_parameter_transport()
+    return _native_model_parameter_probe_state or NATIVE_MODEL_PARAMETER_UNKNOWN
 
 
 class _CoreTransportAdapter:
@@ -899,8 +930,9 @@ class B14Client:
             return
         try:
             await recorder(bucket)
-        except Exception:  # noqa: BLE001 - 기록 실패가 오류 전파를 바꾸지 않는다
-            pass
+        except Exception as exc:  # noqa: BLE001 - 기록 실패가 오류 전파를 바꾸지 않는다
+            log_swallowed_failure(
+                _LOG, event="b14_client", stage="usage_record", exc=exc)
 
     def _config(
         self, timeout_seconds: float | None = None, *,
@@ -1041,10 +1073,11 @@ class B14Client:
 
             try:
                 await core_stream.aclose()
-            except Exception:
+            except Exception as exc:
                 # Cleanup is best-effort and must not replace the bounded stream
                 # result/error with raw transport details.
-                pass
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="stream_close", exc=exc)
 
     async def stream_text_preview(
         self,
@@ -1101,8 +1134,9 @@ class B14Client:
         finally:
             try:
                 await inner_stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="preview_stream_close", exc=exc)
 
     async def stream_text_auto(
         self,
@@ -1181,8 +1215,9 @@ class B14Client:
         finally:
             try:
                 await inner_stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="auto_stream_close", exc=exc)
 
     async def _complete_text(
         self,
@@ -1328,9 +1363,16 @@ class B14Client:
 
         Read by the B66 boundary before it commits a customer's explicit
         reasoning level. It reflects the installed Core contract, measured once,
-        and is never inferred from a model name or forced True.
+        and is never inferred from a model name or forced True. A probe failure
+        stays on the safe False side and is distinguished by
+        ``native_model_parameter_contract_state``.
         """
         return _native_model_parameter_transport()
+
+    @property
+    def native_model_parameter_contract_state(self) -> str:
+        """supported / unsupported / unknown for this client's Core probe."""
+        return native_model_parameter_contract_state()
 
     def ensure_registered_quote_runtime_available(self) -> None:
         """Check the B66 live boundary without selecting or contacting a model."""

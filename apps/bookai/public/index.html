@@ -8607,6 +8607,11 @@ if(typeof origAppend==='function'){
 }
 function decorateLive(node,meta,answerText){
   if(!node||!meta||meta.liveCompanion!==true)return;
+  if(meta.error==='bookai_ask_limit_reached'){
+    var limitContract=node.querySelector('.answer-contract');
+    if(limitContract)limitContract.remove();
+    return;
+  }
   var question=String(meta.question||'');
   var packet=meta.answerEvidencePacket||lookupPacket(question);
   var cls=classifyLive(meta,packet);
