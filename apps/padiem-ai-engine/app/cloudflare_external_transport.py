@@ -7,10 +7,15 @@ and cannot forward bearer credentials to another host.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class _WorkerFetchByteStream(httpx.AsyncByteStream):
@@ -40,7 +45,10 @@ class _WorkerFetchByteStream(httpx.AsyncByteStream):
             return False
         try:
             return bool(self._timeout_signal.aborted)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="cloudflare_external_transport",
+                stage="timeout_signal_check", exc=exc)
             return False
 
     @staticmethod
@@ -95,15 +103,19 @@ class _WorkerFetchByteStream(httpx.AsyncByteStream):
                 cancel = getattr(reader, "cancel", None)
                 if callable(cancel):
                     await cancel()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="cloudflare_external_transport",
+                stage="stream_cancel", exc=exc)
         finally:
             release = getattr(reader, "releaseLock", None)
             if callable(release):
                 try:
                     release()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="cloudflare_external_transport",
+                        stage="stream_release_lock", exc=exc)
 
 
 class _EmptyAsyncByteStream(httpx.AsyncByteStream):
@@ -214,8 +226,10 @@ class CloudflareExternalHttpTransport(httpx.AsyncBaseTransport):
                 pair = getattr(entry, "value", None)
                 if pair is not None:
                     result[str(pair[0])] = str(pair[1])
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="cloudflare_external_transport",
+                stage="header_entries_read", exc=exc)
         try:
             return {str(key): str(js_headers.get(key)) for key in js_headers}
         except Exception as exc:

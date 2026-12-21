@@ -28,6 +28,7 @@ from padiem_ai_core.tier_limits import MEMBER_LIMITS
 from .orchestration_bridge import B62OrchestrationError
 from .journal_host import ensure_journal_visible
 from .orchestration_timing import OrchestrationTiming
+from .swallowed_failure_log import log_swallowed_failure
 from .worker_config import binding_value
 
 STREAM_FLAG_ENV = "PADIEM_CHAT_ORCHESTRATION_STREAM"
@@ -378,7 +379,10 @@ async def ndjson_answer(
             return {}
         try:
             extra = await on_incomplete("".join(parts), code, started)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_stream",
+                stage="incomplete_hook", exc=exc)
             return {}
         return dict(extra) if isinstance(extra, dict) else {}
     try:
@@ -451,8 +455,10 @@ async def ndjson_answer(
             if callable(close):
                 try:
                     await close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="orchestration_stream",
+                        stage="stream_close", exc=exc)
         if result is None:
             if first_byte_seen:
                 wait_seconds = idle_seconds
