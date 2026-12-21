@@ -249,6 +249,7 @@ async def test_tus_chat_attachment_cleanup_delete_failure_logs(monkeypatch, capl
         "sha256": "0" * 64,
     }
     deleted = []
+    queued = []
     async def delete(key):
         deleted.append(key)
         if len(deleted) == 1:
@@ -258,6 +259,10 @@ async def test_tus_chat_attachment_cleanup_delete_failure_logs(monkeypatch, capl
         r2_bucket=SimpleNamespace(delete=delete),
     )
     monkeypatch.setattr(tca, "record_attachment", broken)
+    from app import account_object_cleanup as aoc
+    async def queue(db, failed, **kwargs):
+        queued.append(list(failed))
+    monkeypatch.setattr(aoc, "queue_failed_object_keys", queue)
     request = request_stub(state=SimpleNamespace(
         chat_attachment_store=store,
         history_store=SimpleNamespace(db=object()),
@@ -269,6 +274,7 @@ async def test_tus_chat_attachment_cleanup_delete_failure_logs(monkeypatch, capl
     result = await _logged( caplog, tca, "attachment_cleanup_delete", lambda: tca._finalize(request, "/missing", meta))
     assert result["status"] == 503
     assert len(deleted) == 2
+    assert len(queued) == 1 and len(queued[0]) == 1
 class _ClosingFailsStream:
     def __aiter__(self):
         async def gen():
