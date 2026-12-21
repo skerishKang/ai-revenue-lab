@@ -46,7 +46,8 @@
       ko: "확인 중…", en: "Checking…", color: "--accent-strong", tone: "pending",
     }),
     guest: Object.freeze({
-      ko: "로그인하면 쓸 수 있어요", en: "Sign in to use", color: "--muted", tone: "idle",
+      ko: "로그인하면 쓸 수 있어요", en: "Sign in to use",
+      color: "--c3-small-copy-ink", tone: "idle",
     }),
   });
 
