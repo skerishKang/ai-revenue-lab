@@ -365,6 +365,30 @@ def test_a_drive_grant_declares_the_drive_tool_and_returns_the_file(
     assert DRIVE_FILE not in journal
 
 
+def test_connected_drive_file_question_is_answered_by_the_drive_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_grant(monkeypatch, drive=True, calendar=False)
+    gateway = _B14Gateway(
+        tool_name="drive_read",
+        tool_arguments={"query": "견적서"},
+        answer=f"드라이브에서 '{DRIVE_FILE}'를 찾았습니다.",
+        expected_context_title=DRIVE_FILE,
+    )
+    engine = _GoogleToolEngine()
+
+    with _client(gateway, engine) as client:
+        response = _post(client, "드라이브에서 2026년 견적서.pdf 찾아줘")
+
+    assert response.status_code == 200, response.text
+    assert DRIVE_FILE in response.text
+    assert "이 계정에 연결된 PC" not in response.text
+    assert engine.calls and engine.calls[0]["tool_name"] == "drive_read"
+    assert [tool["function"]["name"] for tool in gateway.requests[0]["tools"]] == [
+        "drive_read"
+    ]
+
+
 def test_an_unconnected_owner_gets_no_connector_tools(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
