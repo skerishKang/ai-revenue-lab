@@ -256,7 +256,9 @@ async def claw_meeting_end(request: Request) -> Response:
                                           meeting_ref=meeting_ref)
     except MeetingRecordError:
         return _error(503, "meeting_records_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_end", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if projection is None:
         return _error(409 if ended else 404, "meeting_not_found" if not ended else "meeting_not_active")
@@ -315,7 +317,9 @@ async def claw_meeting_artifact(request: Request) -> Response:
     except MeetingRecordError as exc:
         code = str(exc)
         return _error(404 if code == "meeting not found" else 400, "meeting_artifact_invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_artifact", exc=exc)
         return _error(503, "meeting_records_unavailable")
     return JSONResponse({"ok": True, "contract_version": _CONTRACT,
                          "meeting_ref": meeting_ref, "artifact": row},
@@ -347,7 +351,9 @@ async def claw_meeting_action_create(request: Request) -> Response:
         if str(exc) == "meeting not found":
             return _error(404, "meeting_not_found")
         return _error(400, "meeting_action_invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_action_create", exc=exc)
         return _error(503, "meeting_records_unavailable")
     return JSONResponse({"ok": True, "contract_version": _CONTRACT,
                          "meeting_ref": meeting_ref, "action": row},
@@ -371,7 +377,9 @@ async def claw_meeting_action(request: Request) -> Response:
                                          action_ref=action_ref)
         except MeetingRecordError:
             return _error(503, "meeting_records_unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_meeting_routes", stage="meeting_action_trash", exc=exc)
             return _error(503, "meeting_records_unavailable")
         return (JSONResponse({"ok": True, "contract_version": _CONTRACT,
                               "action_ref": action_ref, "action_trashed": True},
@@ -382,7 +390,9 @@ async def claw_meeting_action(request: Request) -> Response:
         try:
             current = await get_live_action(owner_id=owner, workspace_id=workspace,
                                             action_ref=action_ref)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_meeting_routes", stage="meeting_action_get_live", exc=exc)
             return _error(503, "meeting_records_unavailable")
         if current is None:
             return _error(404, "meeting_action_not_found")
@@ -398,7 +408,9 @@ async def claw_meeting_action(request: Request) -> Response:
                                             action_ref=action_ref, status=status)
     except MeetingRecordError:
         return _error(400, "meeting_action_status_not_settable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_action_status", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if not decided:
         return _error(409, "meeting_action_not_candidate")
@@ -433,7 +445,9 @@ async def claw_meeting_restore(request: Request) -> Response:
                                        meeting_ref=meeting_ref)) if restored else None
     except MeetingRecordError:
         return _error(503, "meeting_records_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_restore", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if not restored or projection is None:
         return _error(404, "meeting_not_found")
@@ -483,7 +497,9 @@ async def claw_meeting_permanent_delete(request: Request) -> Response:
     try:
         marked_at = await mark(owner_id=owner, workspace_id=workspace,
                                meeting_ref=meeting_ref)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_permanent_delete_mark", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if not marked_at:
         return _error(409, "meeting_purge_in_progress")
@@ -525,7 +541,9 @@ async def claw_meeting_action_restore(request: Request) -> Response:
                                         action_ref=action_ref)
     except MeetingRecordError:
         return _error(503, "meeting_records_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_meeting_routes", stage="meeting_action_restore", exc=exc)
         return _error(503, "meeting_records_unavailable")
     if not restored:
         return _error(404, "meeting_action_not_found")

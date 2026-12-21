@@ -79,8 +79,11 @@ from .request_contract import BrowserRequestError, _validate_payload_async, decl
 from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .pc_correlation import run_hash
 from .usage_gate import UsageGate
+from .swallowed_failure_log import log_swallowed_failure
 
 from .journal_host import ensure_journal_visible
+
+_LOG = logging.getLogger(__name__)
 
 _PC_TRACE_LOG = logging.getLogger("padiem_chat.pc_correlation")
 _PC_TRACE_LOG.setLevel(logging.INFO)
@@ -114,8 +117,12 @@ def _answer_budget_seconds(request: Request, timing: OrchestrationTiming) -> flo
     return max(MIN_ANSWER_BUDGET_MS, remaining_ms) / 1000.0
 
 
-def _error(code: str, message: str, status_code: int) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status_code)
+def _error(code: str, message: str, status_code: int, *,
+           extra_fields: Mapping[str, str] | None = None) -> JSONResponse:
+    payload: dict[str, Any] = {"error": {"code": code, "message": message}}
+    if extra_fields:
+        payload.update(extra_fields)
+    return JSONResponse(payload, status_code=status_code)
 
 
 def _bridge(request: Request) -> B62EngineOrchestrationBridge | None:
@@ -211,6 +218,16 @@ def _latest_user(messages: list[dict[str, str]]) -> str:
     raise B62OrchestrationError("invalid_request", "사용자 질문이 필요합니다.", status_code=422)
 
 
+class _TerminalSave:
+    """Result of one completed-answer save, including the #10034 notice."""
+
+    __slots__ = ("conversation_id", "notice_fields")
+
+    def __init__(self, conversation_id: str | None, notice_fields: dict[str, str] | None = None):
+        self.conversation_id = conversation_id
+        self.notice_fields = dict(notice_fields or {})
+
+
 async def _save_terminal_history(
     request: Request,
     *,
@@ -220,25 +237,35 @@ async def _save_terminal_history(
     answer: str | None,
     action: str = "general",
     sources: Any = None,
-) -> str | None:
+) -> _TerminalSave:
     if not answer:
-        return conversation_id
+        return _TerminalSave(conversation_id)
     store: HistoryStore | None = request.app.state.history_store
     if store is None:
-        return conversation_id
+        return _TerminalSave(conversation_id)
     # #9672: 근거가 붙은 답은 화면에 보인 출처를 저장에도 실어, 다시 열어도
     # 같은 출처 목록이 남는다(#9860과 같은 정규화·능력 확인). 출처가 없으면
     # 종전 저장 모양 그대로다.
-    from .chat_failed_turn import append_exchange_with_sources
-    try:
-        saved = await append_exchange_with_sources(
-            store, user_id, conversation_id, user_text, answer,
-            sources=sources, product_scope=PRODUCT_SCOPE_CHAT,
-        )
-    except HistoryForbidden:
-        return None
-    except Exception:
-        return conversation_id
+    from .chat_failed_turn import append_exchange_with_sources, save_failed_notice_fields
+    saved = None
+    for attempt in range(2):
+        try:
+            saved = await append_exchange_with_sources(
+                store, user_id, conversation_id, user_text, answer,
+                sources=sources, product_scope=PRODUCT_SCOPE_CHAT,
+            )
+        except HistoryForbidden:
+            return _TerminalSave(None)
+        except Exception as exc:
+            if attempt == 1:
+                log_swallowed_failure(
+                    _LOG, event="orchestration_routes",
+                    stage="save_terminal_history", exc=exc)
+                return _TerminalSave(
+                    conversation_id, save_failed_notice_fields(request=request),
+                )
+            continue
+        break
     if saved is not None:
         request.state.chat_saved_conversation_id = saved
     # #7297: the record the Claw lane keeps for a completed turn lives in the
@@ -247,7 +274,7 @@ async def _save_terminal_history(
     await project_completed_chat_turn(
         request, user_text=user_text, answer=answer, conversation_id=saved, action=action,
     )
-    return saved
+    return _TerminalSave(saved)
 
 
 def _turn_guard(
@@ -262,23 +289,26 @@ def _turn_guard(
     if _state is None:
         _state = getattr(request, "state", None)
     store = getattr(_state, "history_store", None) if _state is not None else None
+    from .pc_dispatch_wait_window import request_language
+
     return TurnSaveGuard(
         store, user_id, conversation_id, user_text, project_id,
-        assistant_sources=sources,
+        assistant_sources=sources, notice_language=request_language(request),
     )
 
 
 def _incomplete_handler(guard: Any):
     """끝까지 못 받은 턴을 가드로 저장하는 통지 처리기."""
 
-    async def _handler(partial_text: str, code: str, started: bool) -> None:
+    async def _handler(partial_text: str, code: str, started: bool) -> dict[str, str]:
         if code == "cancelled":
             await guard.interrupt(asyncio.CancelledError(), partial_text)
-            return
+            return {}
         from .chat_failed_turn import failure_copy_for
 
         _frame_code, copy, _use_copy = failure_copy_for(code, started=started)
         await guard.fail(copy, partial=partial_text)
+        return dict(getattr(guard, "save_notice_fields", {}) or {})
 
     return _handler
 
@@ -296,6 +326,7 @@ async def _guard_fail_code(guard, code, started, partial=""):
     from .chat_failed_turn import failure_copy_for
 
     await guard.fail(failure_copy_for(code, started=started)[1], partial=partial)
+    return dict(getattr(guard, "save_notice_fields", {}) or {})
 
 
 async def _guard_fail_generic(guard, partial):
@@ -303,6 +334,7 @@ async def _guard_fail_generic(guard, partial):
     from .chat_failed_turn import COPY_GENERIC
 
     await guard.fail(COPY_GENERIC, partial=partial)
+    return dict(getattr(guard, "save_notice_fields", {}) or {})
 
 
 def _pc_interrupt_handler(finish, uid, pc_run_id, sources):
@@ -344,18 +376,20 @@ def _completed_stream_handler(request, uid, grounded_evidence, guard, grounding_
     """#9673: 끝난 스트림의 답을 저장하고 완료 필드를 만든다."""
 
     async def _handler(result):
-        saved = await _save_terminal_history(
+        outcome = await _save_terminal_history(
             request, user_id=uid, conversation_id=result.conversation_id,
             user_text=result.user_text, answer=result.answer,
             action="web_search" if grounded_evidence else "general",
             sources=grounded_evidence,
         )
+        saved = outcome.conversation_id
         guard.settled = True
         fields = {
             "conversation_id": saved or result.conversation_id,
             "message_id": saved or result.conversation_id,
             "usage": None,
         }
+        fields.update(outcome.notice_fields)
         fields.update(grounding_notice)
         if grounded_evidence:
             fields.update(answer_status="answered_with_evidence",
@@ -748,10 +782,16 @@ async def _answer_orchestration_direct(
         )
     except asyncio.TimeoutError:
         await guard.fail(failure_copy_for("upstream_timeout", started=False)[1])
-        return _error("upstream_timeout", ENGINE_TIMEOUT_MESSAGE, 504)
+        return _error(
+            "upstream_timeout", ENGINE_TIMEOUT_MESSAGE, 504,
+            extra_fields=getattr(guard, "save_notice_fields", None),
+        )
     except B62OrchestrationError as exc:
         await guard.fail(failure_copy_for(exc.code, started=False)[1])
-        return _error(exc.code, exc.user_message, exc.status_code)
+        return _error(
+            exc.code, exc.user_message, exc.status_code,
+            extra_fields=getattr(guard, "save_notice_fields", None),
+        )
     except asyncio.CancelledError as exc:
         await guard.interrupt(exc, "")
         raise
@@ -760,7 +800,7 @@ async def _answer_orchestration_direct(
         raise
 
     timing.mark("engine")
-    saved_id = await _save_terminal_history(
+    outcome = await _save_terminal_history(
         request,
         user_id=uid,
         conversation_id=result.conversation_id,
@@ -769,12 +809,14 @@ async def _answer_orchestration_direct(
         action="web_search" if grounded_evidence else "general",
         sources=grounded_evidence,
     )
+    saved_id = outcome.conversation_id
     timing.mark("save")
     payload: dict[str, Any] = {
         "orchestration": dict(result.orchestration),
         "answer": result.answer,
         "decision_status": result.decision_status,
     }
+    payload.update(outcome.notice_fields)
     payload.update(grounding_notice)
     if grounded_evidence:
         # The browser contract for a grounded answer: the same tool marker and
@@ -1156,17 +1198,20 @@ def _model_first_done_fields(
     return fields
 
 
-def _model_first_error_response(exc: BaseException):
+def _model_first_error_response(
+    exc: BaseException, *, extra_fields: Mapping[str, str] | None = None,
+):
     from .chat_pc_drive import ChatPCDriveError
 
     if isinstance(exc, (ChatRuntimeError, ChatPCDriveError, B62OrchestrationError)):
         code = exc.code if isinstance(exc.code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", exc.code) else "model_first_failed"
         status = exc.status_code if isinstance(exc.status_code, int) else 502
-        return _error(code, exc.user_message, status)
+        return _error(code, exc.user_message, status, extra_fields=extra_fields)
     return _error(
         "model_first_failed",
         "답변을 불러오지 못했습니다. 다시 시도해 주세요.",
         502,
+        extra_fields=extra_fields,
     )
 
 
@@ -1419,6 +1464,7 @@ async def _model_first_json(
                 "model_first_empty",
                 "AI가 표시할 답변을 만들지 못했습니다.",
                 502,
+                extra_fields=getattr(guard, "save_notice_fields", None),
             )
     except asyncio.CancelledError as exc:
         await guard.interrupt(exc, "".join(parts))
@@ -1428,7 +1474,9 @@ async def _model_first_json(
             failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
             partial="".join(parts),
         )
-        return _model_first_error_response(exc)
+        return _model_first_error_response(
+            exc, extra_fields=getattr(guard, "save_notice_fields", None),
+        )
 
     if tool_call is not None:
         timing.set_tool_called(1)
@@ -1439,6 +1487,7 @@ async def _model_first_json(
                 "model_first_tool_not_allowed",
                 "요청한 도구를 실행할 수 없습니다.",
                 403,
+                extra_fields=getattr(guard, "save_notice_fields", None),
             )
         timing.set_path(PATH_TOOL)
         from .chat_pc_errors import ChatPCApprovalPause
@@ -1477,13 +1526,16 @@ async def _model_first_json(
                 failure_copy_for(_model_first_error_code(exc), started=bool(parts))[1],
                 partial="".join(parts),
             )
-            return _model_first_error_response(exc)
+            return _model_first_error_response(
+                exc, extra_fields=getattr(guard, "save_notice_fields", None),
+            )
         if outcome is None:
             await guard.fail(COPY_GENERIC, partial="".join(parts))
             return _error(
                 "model_first_tool_unavailable",
                 "PC 작업을 시작하지 못했습니다. 다시 시도해 주세요.",
                 502,
+                extra_fields=getattr(guard, "save_notice_fields", None),
             )
         guard.settled = True
         answer, saved_id = outcome
@@ -1515,11 +1567,12 @@ async def _model_first_json(
     if not answer:
         await guard.fail(failure_copy_for("empty_upstream_answer", started=False)[1])
         return _error(
-            "model_first_empty", "AI가 표시할 답변을 만들지 못했습니다.", 502
+            "model_first_empty", "AI가 표시할 답변을 만들지 못했습니다.", 502,
+            extra_fields=getattr(guard, "save_notice_fields", None),
         )
     guard.settled = True
     timing.mark("engine")
-    saved_id = await _save_terminal_history(
+    outcome = await _save_terminal_history(
         request,
         user_id=uid,
         conversation_id=conversation_id,
@@ -1527,10 +1580,12 @@ async def _model_first_json(
         answer=answer,
         sources=grounded_evidence,
     )
+    saved_id = outcome.conversation_id
     timing.mark("save")
     return JSONResponse(
         _model_first_payload(
             answer, saved_id, grounding_notice, grounded_evidence,
+            save_notice=outcome.notice_fields.get("save_notice"),
             turn_status=turn_status_fields(answer).get("turn_status", "complete"),
         )
     )
@@ -1653,16 +1708,16 @@ async def _model_first_ndjson(
             async for chunk in _iter_ndjson_attempt(policy, tools):
                 yield chunk
         if tool_call is None and not "".join(parts).strip():
-            await _guard_fail_code(guard, "empty_upstream_answer", False)
-            yield line({"type": "error", "code": "model_first_empty"})
+            extra = await _guard_fail_code(guard, "empty_upstream_answer", False)
+            yield line({"type": "error", "code": "model_first_empty", **extra})
             return
 
         if tool_call is not None:
             timing.set_tool_called(1)
             if tool_call.name not in {tool.name for tool in tools}:
-                await _guard_fail_generic(guard, "".join(parts))
+                extra = await _guard_fail_generic(guard, "".join(parts))
                 yield line(
-                    {"type": "error", "code": "model_first_tool_not_allowed"}
+                    {"type": "error", "code": "model_first_tool_not_allowed", **extra}
                 )
                 return
             timing.set_path(PATH_TOOL)
@@ -1700,21 +1755,22 @@ async def _model_first_ndjson(
                 yield line(pause_frame)
                 return
             except Exception as exc:
-                await _guard_fail_code(guard, _model_first_error_code(exc), bool(parts), "".join(parts))
+                extra = await _guard_fail_code(
+                    guard, _model_first_error_code(exc), bool(parts), "".join(parts))
                 failed = progress.frame("tool_failed", tool_name=tool_call.name)
                 if failed is not None:
                     yield line(failed)
                 yield line(
-                    {"type": "error", "code": _model_first_error_code(exc)}
+                    {"type": "error", "code": _model_first_error_code(exc), **extra}
                 )
                 return
             if outcome is None:
-                await _guard_fail_generic(guard, "".join(parts))
+                extra = await _guard_fail_generic(guard, "".join(parts))
                 failed = progress.frame("tool_failed", tool_name=tool_call.name)
                 if failed is not None:
                     yield line(failed)
                 yield line(
-                    {"type": "error", "code": "model_first_tool_unavailable"}
+                    {"type": "error", "code": "model_first_tool_unavailable", **extra}
                 )
                 return
             guard.settled = True
@@ -1777,12 +1833,12 @@ async def _model_first_ndjson(
         timing.set_tool_called(0)
         answer = "".join(parts).strip()
         if not answer:
-            await _guard_fail_code(guard, "empty_upstream_answer", False)
-            yield line({"type": "error", "code": "model_first_empty"})
+            extra = await _guard_fail_code(guard, "empty_upstream_answer", False)
+            yield line({"type": "error", "code": "model_first_empty", **extra})
             return
         guard.settled = True
         timing.mark("engine")
-        saved_id = await _save_terminal_history(
+        outcome = await _save_terminal_history(
             request,
             user_id=uid,
             conversation_id=conversation_id,
@@ -1790,6 +1846,7 @@ async def _model_first_ndjson(
             answer=answer,
             sources=grounded_evidence,
         )
+        saved_id = outcome.conversation_id
         timing.mark("save")
         yield line(
             {
@@ -1797,6 +1854,7 @@ async def _model_first_ndjson(
                 "done": True,
                 **_model_first_done_fields(
                     saved_id, grounding_notice, grounded_evidence,
+                    save_notice=outcome.notice_fields.get("save_notice"),
                     turn_status=turn_status_fields(answer).get(
                         "turn_status", "complete"
                     ),
@@ -1807,8 +1865,9 @@ async def _model_first_ndjson(
         await guard.interrupt(exc, "".join(parts))
         raise
     except Exception as exc:
-        await _guard_fail_code(guard, _model_first_error_code(exc), bool(parts), "".join(parts))
-        yield line({"type": "error", "code": _model_first_error_code(exc)})
+        extra = await _guard_fail_code(
+            guard, _model_first_error_code(exc), bool(parts), "".join(parts))
+        yield line({"type": "error", "code": _model_first_error_code(exc), **extra})
     finally:
         timing.emit()
 
@@ -1931,7 +1990,7 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
                 pass
     else:
         if isinstance(result.answer, str) and result.answer:
-            saved_id = await _save_terminal_history(
+            outcome = await _save_terminal_history(
                 request,
                 user_id=uid,
                 conversation_id=result.conversation_id,
@@ -1940,15 +1999,20 @@ async def api_orchestration_resume(request: Request) -> JSONResponse:
                 action="connector" if is_connector_continuation else "general",
                 sources=grounded_evidence,
             )
+            saved_id = outcome.conversation_id
+            save_notice_fields = outcome.notice_fields
         else:
             # 빈 답 이어가기는 새로 저장하지 않는다: 일시 정지 때 이미 저장된
             # 원래 턴이 그대로 남는다(거부·취소 결정도 새 교환을 만들지 않는다).
             saved_id = result.conversation_id
+            save_notice_fields = {}
     payload: dict[str, Any] = {
         "orchestration": dict(result.orchestration),
         "answer": result.answer,
         "decision_status": result.decision_status,
     }
+    if stream_run_id is None:
+        payload.update(save_notice_fields)
     if grounded_evidence:
         payload["answer_status"] = "answered_with_evidence"
         payload["evidence"] = grounded_evidence

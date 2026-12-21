@@ -174,11 +174,17 @@ async def orchestration_connection_guide(
     from starlette.responses import JSONResponse
 
     saved_id = None
+    notice_fields: dict[str, str] = {}
     if callable(save_terminal_history):
-        saved_id = await save_terminal_history(
+        outcome = await save_terminal_history(
             request, user_id=uid, conversation_id=conversation_id,
             user_text=user_text, answer=answer,
         )
+        if isinstance(outcome, str):
+            saved_id = outcome
+        else:
+            saved_id = getattr(outcome, "conversation_id", None)
+            notice_fields = dict(getattr(outcome, "notice_fields", None) or {})
     payload: dict[str, Any] = {
         "answer": answer,
         "orchestration": {
@@ -186,6 +192,7 @@ async def orchestration_connection_guide(
         },
         "decision_status": "completed",
     }
+    payload.update(notice_fields)
     if saved_id is not None:
         payload["conversation_id"] = saved_id
     return JSONResponse(payload)

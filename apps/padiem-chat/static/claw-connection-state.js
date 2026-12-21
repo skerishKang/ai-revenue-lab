@@ -1,9 +1,9 @@
 /* B62 Padiem Chat / B54 Padiem Claw — the ONE computer connection state.
  *
- * The device directory module is the only reader of the canonical directory
- * endpoint and it publishes the shared directory snapshot. This module turns
- * that snapshot into the single state that BOTH the composer status control
- * and the Connectors computer card render, so the two surfaces can never
+ * The connect flow's pairing list is the one shared PC status value (plus the
+ * older device-directory snapshot only for pages that do not load the flow).
+ * This module turns that one value into the state that the composer status
+ * control and the Connectors computer card render, so the surfaces can never
  * disagree about whether a computer is connected.
  *
  * The state vocabulary is the one the Connectors screen uses:
@@ -22,6 +22,7 @@
   "use strict";
 
   const DIRECTORY_EVENT = "padiem:claw-device-directory";
+  const PAIRING_EVENT = "padiem:pc-pairing-state";
   const STATE_EVENT = "padiem:computer-connection";
 
   const STATE = Object.freeze({
@@ -99,7 +100,50 @@
     return needsAttention ? STATE.UNAVAILABLE : STATE.DISCONNECTED;
   }
 
+  /* The pairing list is the one shared PC status value the first-screen card,
+     Connectors card, Claw home card and composer all read. Older directory
+     snapshots remain a fallback only for pages/harnesses that do not load the
+     connect flow. */
+  function pairingSnapshot() {
+    const flow = window.PadiemPcConnectFlow;
+    if (!flow || typeof flow.current !== "function") return null;
+    try {
+      const snapshot = flow.current();
+      if (!snapshot || typeof snapshot.read !== "string" || snapshot.read === "idle"
+        || snapshot.endpointMissing === true) return null;
+      return snapshot;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function classifyPairing(snapshot) {
+    const state = typeof snapshot.state === "string" ? snapshot.state : "";
+    if (state === "connected" || state === "offline" || state === "disconnected") return state;
+    // A pairing surface that answered unavailable/not-ready is a settled
+    // failure line on every surface, never a permanent "확인 중…".
+    if (state === "unavailable" || state === "preparing") return STATE.UNAVAILABLE;
+    if (snapshot.read === "not_ready" || snapshot.read === "unavailable") return STATE.UNAVAILABLE;
+    return STATE.CONNECTING;
+  }
+
   function publish() {
+    const pairing = pairingSnapshot();
+    if (pairing) {
+      const detail = {
+        state: classifyPairing(pairing),
+        devices: [],
+        readCompleted: true,
+        statusCode: pairing.read === "ok" ? "ok" : String(pairing.read || ""),
+        executableReady: false,
+        source: "pairings",
+      };
+      window.PadiemComputerConnection = detail;
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+        window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: detail }));
+      }
+      return detail;
+    }
     const snapshot = current();
     const state = classify(snapshot);
     const devices = snapshot && Array.isArray(snapshot.devices) ? snapshot.devices : [];
@@ -136,6 +180,7 @@
 
   function install() {
     window.addEventListener(DIRECTORY_EVENT, () => { publish(); });
+    window.addEventListener(PAIRING_EVENT, () => { publish(); });
     for (const evt of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
       window.addEventListener(evt, () => { publish(); });
     }

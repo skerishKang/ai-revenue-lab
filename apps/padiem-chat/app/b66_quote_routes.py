@@ -406,7 +406,9 @@ async def b66_saved_skills(request: Request) -> JSONResponse:
     try:
         value = list_fn(user_id=uid, workspace_id=workspace_id, limit=min(limit, MAX_LIST_LIMIT))
         skills = await value if inspect.isawaitable(value) else value
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_routes", stage="saved_skills_list", exc=exc)
         return _error(503, "saved_quote_skill_read_failed", "내 견적서를 불러오지 못했습니다.")
     if not isinstance(skills, list):
         return _error(503, "saved_quote_skill_read_failed", "내 견적서를 불러오지 못했습니다.")

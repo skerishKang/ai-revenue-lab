@@ -862,7 +862,7 @@ def _link_execution_target(
     return PcExecutionTarget(status=_EXEC_READY, device_id=chosen[0], pinned=False)
 
 
-async def resolve_pc_work_context(
+async def _resolve_pc_work_context_now(
     request: Any,
     *,
     owner_id: str | None,
@@ -1118,6 +1118,49 @@ async def resolve_pc_work_context(
         selection_offline=selection_offline,
         selection_auto_switched=selection_auto_switched,
     )
+
+
+async def resolve_pc_work_context(
+    request: Any,
+    *,
+    owner_id: str | None,
+    workspace_id: str | None,
+    session_id: str | None = None,
+    selected_device_id: str | None = None,
+    execution_device_id: str | None = None,
+) -> PcWorkContext:
+    """Resolve the PC work context once per exact owner/workspace key in a request.
+
+    #10202: one Chat turn asked the same question from several pre-dispatch
+    helpers, and when the canonical connector scope was not established every
+    ask repeated the identity authority reads. The answer is shared only on this
+    request object and only for the same normalized inputs; a new request reads
+    the authority again, so a refusal is never remembered across requests.
+    """
+    owner = owner_id if isinstance(owner_id, str) and owner_id else None
+    workspace = workspace_id if isinstance(workspace_id, str) and workspace_id else None
+    session = session_id if isinstance(session_id, str) and session_id else None
+    cache_key = None
+    if owner is not None and workspace is not None:
+        cache_key = (owner, workspace, session, selected_device_id, execution_device_id)
+        cache = getattr(request, "_padiem_pc_work_context_reads", None)
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+    context = await _resolve_pc_work_context_now(
+        request,
+        owner_id=owner_id,
+        workspace_id=workspace_id,
+        session_id=session_id,
+        selected_device_id=selected_device_id,
+        execution_device_id=execution_device_id,
+    )
+    if cache_key is not None:
+        cache = getattr(request, "_padiem_pc_work_context_reads", None)
+        if cache is None:
+            cache = {}
+            setattr(request, "_padiem_pc_work_context_reads", cache)
+        cache[cache_key] = context
+    return context
 
 
 def _broker_lines(context: PcWorkContext) -> list[str]:

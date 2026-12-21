@@ -81,7 +81,9 @@ class B54ServerAuthenticatedOwner:
     * :meth:`from_password_credential` — the ``users`` / ``password_credentials``
       rows the server read to verify a password login;
     * :meth:`from_verified_google_identity` — the server-side OAuth code exchange
-      result, whose userinfo response already refused any unverified email.
+      result, whose userinfo response already refused any unverified email;
+    * :meth:`from_verified_account_identity` — the server-stored provider
+      identity of an existing account behind a verified persona-key login.
     """
 
     product_user_id: str
@@ -128,6 +130,29 @@ class B54ServerAuthenticatedOwner:
             product_user_id=product_user_id,
             provider_subject=subject,
             provider=B54_SERVER_AUTH_PROVIDER_GOOGLE,
+        )
+
+    @classmethod
+    def from_verified_account_identity(
+        cls,
+        *,
+        product_user_id: str,
+        provider: str,
+        provider_subject: str,
+    ) -> "B54ServerAuthenticatedOwner":
+        """Build a B54 owner for a verified persona-key login (#9377 follow-up).
+
+        A persona key authenticates an existing account. Its provider identity is
+        the account's server-stored login evidence (the same values the B62 key
+        session binds), never request content. Only the closed B54 provider set
+        is accepted.
+        """
+        if provider not in B54_SERVER_AUTH_PROVIDERS:
+            raise ValueError("provider must be a reviewed B54 server auth provider")
+        return cls(
+            product_user_id=product_user_id,
+            provider_subject=provider_subject,
+            provider=provider,
         )
 
     def __post_init__(self) -> None:

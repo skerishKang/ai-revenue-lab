@@ -530,7 +530,8 @@ def _close_pc_lane(request: Any, code: str) -> None:
     if state is not None:
         try:
             state.pc_lane_closed = code
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="close_pc_lane", exc=exc)
             pass
     return None
 
@@ -886,7 +887,8 @@ async def _check_mesh_grant(
         return _mesh_grant_denied("identity_authority_unavailable", denied_reason)
     try:
         scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_owner_scope", exc=exc)
         return _mesh_grant_denied("owner_scope_resolution_failed", denied_reason)
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     if not isinstance(account_ref, str) or not account_ref:
@@ -902,14 +904,16 @@ async def _check_mesh_grant(
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_command_target", exc=exc)
         return _mesh_grant_denied("mesh_command_target_lookup_failed", denied_reason)
     if target is None and owner_ref and owner_ref != map_ref:
         # The connector token's owner is the identity the map rows name in the
         # product vocabulary; the scope read may carry a different ref form.
         try:
             target = mesh_source.command_target(account_ref=owner_ref, device_id=device_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_command_target_owner", exc=exc)
             return _mesh_grant_denied("mesh_command_target_lookup_failed", denied_reason)
     if target is None:
         # None covers two different facts: no grant row for this account at
@@ -1040,7 +1044,8 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
             session_id=getattr(session, "session_id", None),
             selected_device_id=device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="pc_tools_available", exc=exc)
         return False
     if not pc_context.tool_available:
         return False
@@ -1111,7 +1116,8 @@ async def chat_pc_connection_state(
             != SAVED_SELECTION_UNAVAILABLE
         ):
             return PC_CONNECTION_NONE
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="pc_connection_available", exc=exc)
         return PC_CONNECTION_UNKNOWN
     return PC_CONNECTION_UNKNOWN
 
@@ -1225,7 +1231,8 @@ async def resolve_chat_pc_stream_context(
                 scopes.append("files_write")
         return {"pc_tools": {"device_id": device_id, "allowed_scopes": scopes},
                 "subject_id": subject_id, "workspace_id": workspace_id}
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="resolve_stream_context", exc=exc)
         # An unreadable authority withholds tools and preserves the normal turn.
         return _close_pc_lane(request, PC_LANE_AUTHORITY_UNREADABLE)
 
@@ -1267,7 +1274,8 @@ async def chat_pc_route_declares_tools(request: Request, model_id: str) -> bool:
             continue
         try:
             candidate = await lister()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="route_declares_tools", exc=exc)
             continue
         if isinstance(candidate, list) and candidate:
             rows = candidate
@@ -1807,7 +1815,8 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
         if not isinstance(uid, str) or not uid or not callable(reader):
             return None
         notice = await reader(user_id=uid, run_id=run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="scope_notice", exc=exc)
         return None
     return notice if isinstance(notice, str) and notice else None
 
@@ -1895,7 +1904,8 @@ async def _append_lane_notice(
     _ = request
     try:
         run_row = await store.get_claw_run(uid, run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="append_lane_notice_get_run", exc=exc)
         return False
     if not isinstance(run_row, dict):
         return False
@@ -1921,7 +1931,8 @@ async def _append_lane_notice(
             summary=notice_summary, content=content, status=status,
         )
         return bool(appended)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="append_lane_notice_append", exc=exc)
         return False
 
 

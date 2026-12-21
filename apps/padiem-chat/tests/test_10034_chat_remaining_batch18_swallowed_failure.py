@@ -15,7 +15,7 @@ import pytest
 
 from app import conversation_routes
 from app import project_file_routes
-from padiem_ai_core import pc_tool_limits
+from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from _support.swallowed_failure_evidence import (
     assert_silent,
     broken,
@@ -56,7 +56,7 @@ def _search_request(store):
 def _patch_search_limits(monkeypatch):
     monkeypatch.setattr(
         conversation_routes, "verified_pc_tool_limits",
-        returns(pc_tool_limits.MEMBER_LIMITS))
+        returns(MEMBER_LIMITS))
 
 
 async def test_conversation_search_failure_logs(monkeypatch, caplog):

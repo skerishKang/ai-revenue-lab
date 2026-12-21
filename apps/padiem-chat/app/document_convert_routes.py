@@ -791,7 +791,9 @@ async def _run_conversion(
                 report=result.public_dict(),
                 error_code=None,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="run_conversion_complete_item", exc=exc)
             # The UPDATE might have committed. Retain bytes and let the ledger
             # decide whether a later run needs to recover the working claim.
             return
@@ -799,7 +801,9 @@ async def _run_conversion(
         # or that the owner may have just moved to the trash.
         try:
             await ledger.refresh_job(uid, job.id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="run_conversion_refresh_job", exc=exc)
             pass
     except Exception:
         # _fail swallows its own ledger errors; an escape here would leave the
@@ -858,7 +862,9 @@ async def _record_stopped_run(run: _BackgroundRun) -> None:
         )
         if run.refund_quota is not None:
             await run.refund_quota()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="record_stopped_run", exc=exc)
         pass
 
 
@@ -1045,7 +1051,9 @@ async def _release_run_claim(ledger, uid: str, working, item) -> None:
 
     try:
         await ledger.release_item_run(uid, working, item)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="release_run_claim", exc=exc)
         pass
 
 
@@ -1095,7 +1103,9 @@ async def convert_item_review(request: Request):
     try:
         updated = await ledger.set_item_status(uid, item.id, JOB_STATUS_DONE)
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_item_review", exc=exc)
         return _unavailable()
     if updated is None:
         return _unavailable()
@@ -1105,7 +1115,9 @@ async def convert_item_review(request: Request):
 async def _stream_object(bucket, key: str, media_type: str, headers: dict[str, str]):
     try:
         obj = await _r2_call(bucket, "get", key)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="stream_object_get", exc=exc)
         return _unavailable()
     if obj is None:
         return _not_found()
@@ -1196,7 +1208,9 @@ async def convert_job_detail(request: Request):
     uid, ledger, _bucket, job, _error = resolved
     try:
         items = await ledger.list_items(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_detail", exc=exc)
         return _unavailable()
     return JSONResponse({"job": job.public_dict(), "items": [item.public_dict() for item in items]})
 
@@ -1210,7 +1224,9 @@ async def convert_job_archive(request: Request):
     uid, ledger, bucket, job, _error = resolved
     try:
         items = await ledger.list_items(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_archive_list_items", exc=exc)
         return _unavailable()
     raw_selection = request.query_params.getlist("item_id")
     manifest_items = items
@@ -1280,7 +1296,9 @@ async def convert_job_archive(request: Request):
                     indent=2,
                 ).encode("utf-8"),
             )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_archive_bundle", exc=exc)
         return _unavailable()
     return Response(
         content=bundle.getvalue(),

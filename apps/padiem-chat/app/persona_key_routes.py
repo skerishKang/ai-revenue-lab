@@ -14,7 +14,8 @@ from starlette.routing import Route
 from .auth import SESSION_COOKIE, create_session_token, session_cookie_kwargs
 from .auth_abuse import IDENTIFIER_DAILY_FAILURE_LIMIT
 from .auth_routes import (CanonicalSessionEstablishmentFailed, _json_body, auth_ready,
-                          current_user_id, _write_identity_shadow_after_login)
+                          current_user_id, _write_identity_shadow_after_login,
+                          establish_b54_canonical_session_after_persona_key_login)
 from .central_model_control_routes import _central_admin
 from .email_confirmation import PersonaEmailConfirmationError, confirm_persona_key_email
 from .persona_key_store import (KEY_ID_RE, KEY_RE, PersonaKeyError, issue_persona_key,
@@ -103,6 +104,11 @@ async def persona_key_login(request):
             log, event="persona_key_routes",
             stage="persona_key_login_identity_shadow", exc=exc)
         return _json({"error": {"code": "auth_storage_error"}}, 503)
+    # #9377: 키로 연 세션도 비밀번호·구글 로그인과 같은 B54 정식 세션을 받는다.
+    # B54 실패는 이미 끝난 키 로그인을 실패로 바꾸지 않는다(다른 두 로그인과 같다).
+    await establish_b54_canonical_session_after_persona_key_login(
+        request, product_user_id=row["user_id"], provider=provider,
+        provider_subject=provider_subject)
     token = create_session_token(settings, row["user_id"], canonical_session_id=sid,
                                  persona_key_id=row["id"])
     try:

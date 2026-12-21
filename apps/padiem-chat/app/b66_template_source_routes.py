@@ -22,6 +22,7 @@ import base64
 import binascii
 import inspect
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -36,6 +37,9 @@ from .b66_template_source import (
     validate_template_source_id,
 )
 from .claw_memory_routes import _resolve_memory_workspace
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {
     "Cache-Control": "private, no-store, max-age=0",
@@ -198,7 +202,10 @@ async def b66_template_source_upload(request: Request) -> Response:
                           "파일 내용이 선언된 형식과 일치하지 않습니다.")
         return _error(503, "template_source_storage_failed",
                       "원본 양식 저장에 실패했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_template_source_routes",
+            stage="template_source_upload", exc=exc)
         return _error(503, "template_source_storage_failed",
                       "원본 양식 저장에 실패했습니다.")
 
@@ -231,7 +238,10 @@ async def b66_template_source_list(request: Request) -> Response:
     except B66TemplateSourceError:
         return _error(503, "template_source_read_failed",
                       "원본 양식 목록을 읽지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_template_source_routes",
+            stage="template_source_list", exc=exc)
         return _error(503, "template_source_read_failed",
                       "원본 양식 목록을 읽지 못했습니다.")
 

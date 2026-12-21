@@ -663,6 +663,48 @@ async def establish_b54_canonical_session_after_google_login(
         return None
 
 
+async def establish_b54_canonical_session_after_persona_key_login(
+    request: Request,
+    *,
+    product_user_id: str,
+    provider: str,
+    provider_subject: str,
+) -> B54BridgedIdentitySession | None:
+    """Establish the canonical B54 session behind a verified persona-key login.
+
+    #9377 follow-up: the key authenticates an existing account with the same
+    server-stored provider identity the B62 key session binds. Like the password
+    and Google paths, this is additive and best-effort: a B54 failure returns
+    None and never fails the completed key login. No request content names the
+    user, provider subject, tenant, product or session.
+    """
+
+    if getattr(request.app.state, "control_plane_identity_authority", None) is None:
+        return None
+    producer = b54_canonical_session_producer(
+        app_state=request.app.state,
+        session_max_age_seconds=request.app.state.settings.session_max_age_seconds,
+    )
+    try:
+        owner = B54ServerAuthenticatedOwner.from_verified_account_identity(
+            product_user_id=product_user_id,
+            provider=provider,
+            provider_subject=provider_subject,
+        )
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="persona_key_login_b54_owner_build", exc=exc)
+        return None
+    try:
+        return await producer.establish(owner)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes",
+            stage="persona_key_login_b54_session_establish", exc=exc)
+        return None
+
+
 async def google_callback(request: Request) -> Response:
     if not google_auth_ready(request):
         return _auth_failure(request, 503, "auth_unavailable", "로그인을 현재 사용할 수 없습니다.")

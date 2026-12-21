@@ -44,6 +44,7 @@ from .history_ids import validate_conversation_id
 from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .model_policy import request_tier_context, resolve_request_model_policy
 from .request_contract import MAX_BROWSER_BODY_BYTES
+from .pc_dispatch_wait_window import request_language
 from .usage_gate import UsageGate
 from padiem_ai_core.conversation_bounds import conversation_turn_scope
 
@@ -168,7 +169,10 @@ async def _api_chat_continue_body(request: Request):
         if isinstance(dispatch_guard, BaseException):
             return _history_unavailable()
         client = apply_guard_to_client(request.app.state.b14_client, dispatch_guard)
-        save_guard = TurnSaveGuard(store, uid, cid, question, project_id)
+        save_guard = TurnSaveGuard(
+            store, uid, cid, question, project_id,
+            notice_language=request_language(request),
+        )
         stream = client.stream_text_auto(context_messages, continuation=tail)
 
         async def body_iterator():
@@ -215,7 +219,8 @@ async def _api_chat_continue_body(request: Request):
                     )
                     yield _public_sse(
                         "error",
-                        {"error": {"code": exc.code, "message": exc.user_message}},
+                        {"error": {"code": exc.code, "message": exc.user_message},
+                         **(getattr(save_guard, "save_notice_fields", {}) or {})},
                     )
                 except Exception:
                     await save_guard.fail(
@@ -224,7 +229,8 @@ async def _api_chat_continue_body(request: Request):
                     )
                     yield _public_sse(
                         "error",
-                        {"error": {"code": "stream_error", "message": "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."}},
+                        {"error": {"code": "stream_error", "message": "스트리밍 답변을 계속하지 못했습니다. 다시 시도해 주세요."},
+                         **(getattr(save_guard, "save_notice_fields", {}) or {})},
                     )
                 finally:
                     await _close_stream(stream)
