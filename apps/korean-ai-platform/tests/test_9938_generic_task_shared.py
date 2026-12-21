@@ -5,16 +5,10 @@ import ast
 from pathlib import Path
 
 from app.pilot import (
-    community_moderation,
     conversation_policy,
     generic_task,
     generic_task_runtime,
     generic_task_shared,
-    lovetree_assistant,
-    lovetree_assistant_runtime,
-    scout_draft,
-    scout_draft_runtime,
-    translate,
 )
 
 PILOT_DIR = Path(__file__).resolve().parents[1] / "app" / "pilot"
@@ -65,30 +59,14 @@ def test_shared_module_uses_generic_names_without_old_window_words():
     assert not hasattr(generic_task_shared, "SCOUT_ATTEMPT_SECONDS")
 
 
-def test_retiring_windows_reexport_the_same_shared_objects():
-    assert scout_draft.extract_first_json_object is generic_task_shared.extract_first_json_object
-    assert scout_draft_runtime.extract_first_json_object is generic_task_shared.extract_first_json_object
-    assert scout_draft_runtime._error_fields is generic_task_shared._error_fields
-    assert scout_draft_runtime.free_rank_stream_kwargs is generic_task_shared.free_rank_stream_kwargs
-    assert lovetree_assistant._key_part is generic_task_shared._key_part
-    assert lovetree_assistant._PRIVATE_KEY_PARTS is generic_task_shared._PRIVATE_KEY_PARTS
-    assert translate._key_part is generic_task_shared._key_part
-    assert translate._PRIVATE_KEY_PARTS is generic_task_shared._PRIVATE_KEY_PARTS
-    assert community_moderation.extract_first_json_object is generic_task_shared.extract_first_json_object
+def test_conversation_policy_uses_the_shared_wire_depth():
     assert conversation_policy.WireDepth is generic_task_shared.WireDepth
     assert generic_task_runtime.WireDepth is generic_task_shared.WireDepth
-    assert lovetree_assistant_runtime.WireDepth is generic_task_shared.WireDepth
 
 
 def test_shared_values_match_the_generic_window_aliases():
     assert generic_task.GENERIC_FIRST_BYTE_SECONDS == generic_task_shared.FIRST_BYTE_SECONDS == 10.0
     assert generic_task.GENERIC_ATTEMPT_SECONDS == generic_task_shared.ATTEMPT_SECONDS == 25.0
-    assert scout_draft.SCOUT_FIRST_BYTE_SECONDS == generic_task_shared.FIRST_BYTE_SECONDS
-    assert scout_draft.SCOUT_ATTEMPT_SECONDS == generic_task_shared.ATTEMPT_SECONDS
-    assert translate.TRANSLATE_FIRST_BYTE_SECONDS == generic_task_shared.FIRST_BYTE_SECONDS
-    assert translate.TRANSLATE_ATTEMPT_SECONDS == generic_task_shared.ATTEMPT_SECONDS
-    assert community_moderation.MODERATION_FIRST_BYTE_SECONDS == generic_task_shared.FIRST_BYTE_SECONDS
-    assert community_moderation.MODERATION_ATTEMPT_SECONDS == generic_task_shared.ATTEMPT_SECONDS
     assert generic_task_shared.JSON_MODE_PROVIDER_IDS == frozenset({
         "tokenrouter", "openrouter", "kilo",
     })

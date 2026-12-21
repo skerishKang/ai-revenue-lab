@@ -244,23 +244,9 @@ def test_attempt_ids_increase_per_call(monkeypatch):
     assert [row["id"] for row in ledger.rows] == [1, 2]
 
 
-def test_translate_content_through_generic_window_same_shape(monkeypatch):
-    from app.pilot.translate import (
-        InMemoryTranslateLedger, TranslateModel, TranslateService,
-        render_translate_prompt, validate_translate_input,
-    )
-    from app.pilot.translate_runtime import SCOUT_CLIENT_KEY_ENV
-    from app.pilot.scout_draft_runtime import SCOUT_CLIENT_KEY_ENV as _KEY
-
+def test_json_content_through_generic_window_same_shape(monkeypatch):
     good = {"translated_text": "Hello. A small spring performance.", "detected_lang": "ko"}
     reply = json.dumps(good, ensure_ascii=False)
-
-    class ReplyFake:
-        last_rank = 1
-        last_attempts = []
-
-        async def complete(self, *, system, user):
-            return reply
 
     class GenericReplyFake:
         last_rank = 1
@@ -269,26 +255,10 @@ def test_translate_content_through_generic_window_same_shape(monkeypatch):
         async def complete(self, *, system, messages, **_kw):
             return RankedGenericText(reply, rank=1, attempts=[])
 
-    monkeypatch.setenv(SCOUT_CLIENT_KEY_ENV, FAKE_SECRET)
-    monkeypatch.setenv(_KEY, FAKE_SECRET)
-    app = create_app()
-    tfake = ReplyFake()
-    app.state.translate_service = TranslateService(
-        TranslateModel(tfake.complete, rank_source=tfake), InMemoryTranslateLedger())
-    treq = validate_translate_input({
-        "user_hash": USER_HASH, "content_type": "comment",
-        "source_text": "안녕하세요. 봄날의 작은 공연입니다.", "target_lang": "en"})
-    system, user = render_translate_prompt(treq)
-    tres = TestClient(app).post(
-        "/api/pilot/v1/tasks/translate",
-        json={"user_hash": USER_HASH, "content_type": "comment",
-              "source_text": "안녕하세요. 봄날의 작은 공연입니다.", "target_lang": "en"},
-        headers={"x-padiem-app-id": "lovetree", "x-padiem-app-key": FAKE_SECRET})
-    assert tres.json()["translated_text"] == good["translated_text"]
-
     client, _ledger = make_client(monkeypatch, GenericReplyFake())
     gres = post(client, generic_request(
-        system=system, messages=[{"role": "user", "content": user}]))
+        system="Return only a JSON object with translated_text and detected_lang.",
+        messages=[{"role": "user", "content": "안녕하세요. 봄날의 작은 공연입니다."}]))
     assert gres.status_code == 200
     assert json.loads(gres.json()["text"]) == good
 
