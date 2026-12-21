@@ -191,11 +191,6 @@ async def _canonical_session(request: Request) -> Any | None:
     authority = getattr(request.app.state, "control_plane_identity_authority", None)
     if authority is None:
         return None
-    # A minimal route harness without app settings is signed out, not a fault.
-    if getattr(request.app.state, "settings", None) is None or getattr(
-        request.app.state, "history_store", None
-    ) is None:
-        return None
     uid = current_user_id(request) if auth_ready(request) else None
     if not uid:
         return None

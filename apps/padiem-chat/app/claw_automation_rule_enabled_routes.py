@@ -45,7 +45,6 @@ import logging
 
 import inspect
 import json
-import logging
 from typing import Any
 
 from kagent.claw_automation import (
