@@ -39,11 +39,8 @@ Pages 배포는 프로젝트 변수·비밀을 바꾸지 않습니다.
 
 - `BOOKAI_AUTH_CLIENT_PRIVATE_JWK`
 - `BOOKAI_COM2_SYNC_SECRET`
-- `BOOKAI_COM2_AI_SECRET` (컴2 앱 AI 호출)
 
-`STORYMEMORY_MODEL`은 명시 AI 모델 덮어쓰기 설정입니다. 기본값은 PADIEM 등급 기본 경로를 따르며 `max_retries:0`을 유지합니다. 서버의 앱별 허용 모델 설정도 함께 충족해야 합니다.
-
-AI 요청은 `public/_worker.js` → `https://chat.padiem.net/api/apps/ai` → 컴2 P01로 갑니다. 북AI의 호출자 `sub_app_bookai`는 고정되어 있으며 `BOOKAI_COM2_AI_SECRET`을 Pages와 컴2 Chat에 CTO가 같은 값으로 설정합니다. 기록 API와 같은 HMAC 규격을 재사용합니다. 북AI에는 클라우드플레어 엔진 대체 경로가 없으며 요청 제한 시간은 60초입니다. `<thought>` 제거와 읽기 범위의 근거 검증은 계속 적용합니다.
+AI 질문은 `public/_worker.js` → `POST https://chat.padiem.net/api/bookai/ask` → 컴2 Chat 등급 판정·하루 한도 → B14 등급 경로로 갑니다. 서명은 기록 API·키 로그인과 같은 `BOOKAI_COM2_SYNC_SECRET` HMAC 규격이며 서명 글자에 경로(`/api/bookai/ask`)가 들어갑니다. 북AI 코드에는 고정 모델 이름이 없고 모델 순서는 B14 registry가 정합니다. 로그인 사용자는 PADIEM 계정 등급(Free/Plus/Pro/Max/관리자)을 따르고, AI 고객 키 세션은 매 요청 키 폐기 여부를 확인하며 한도가 없습니다. 로그인하지 않은 손님은 Free와 같습니다. 하루 한도에 닿으면 AI 질문 판에 `오늘 AI 질문을 다 썼어요` 안내와 Chat과 같은 등급 이름이 표시됩니다. `<thought>` 제거와 읽기 범위의 근거 검증은 계속 북AI Worker가 합니다.
 
 ## 검증
 
