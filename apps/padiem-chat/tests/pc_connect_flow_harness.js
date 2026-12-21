@@ -17,6 +17,8 @@ const script = fs.readFileSync(SOURCE, "utf8");
 // so a temporary copy of the guide still has the same dependency behind it.
 const dependency = fs.readFileSync(
   path.join(__dirname, "..", "static", "pc-install-deadline.js"), "utf8");
+const displayDependency = fs.readFileSync(
+  path.join(__dirname, "..", "static", "pc-connection-display.js"), "utf8");
 
 class El {
   constructor(tag, className, text) {
@@ -223,6 +225,7 @@ function makeDom(responses, options = {}) {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(dependency, sandbox);
+  vm.runInContext(displayDependency, sandbox);
   vm.runInContext(script, sandbox);
   return { body, chip, starter, managerToggle, calls, downloads, store, events, sandbox,
     window: windowObj, blobs: globalThis.blobs, advance, clock };
@@ -234,6 +237,7 @@ const LINK = {
   label: "집 PC",
   state: "active",
   online: true,
+  connection_state: "ready",
   last_seen_at: "2026-11-02T10:30:00Z",
   roots: [{ root_ref: "pcroot_0123456789abcdef", label: "견적", path: "C:/Users/me/견적",
             state: "active", approved_at: "2026-10-27T01:00:00Z" }],
@@ -244,6 +248,7 @@ const PAUSED_LINK = {
   label: "회사 노트북",
   state: "paused",
   online: false,
+  connection_state: "paused",
   last_seen_at: "2026-11-02T09:45:00Z",
   roots: [],
 };
@@ -254,6 +259,7 @@ const OFFLINE_LINK = {
   label: "사무실 PC",
   state: "active",
   online: false,
+  connection_state: "offline",
   last_seen_at: "2026-11-02T09:00:00Z",
   roots: [],
 };
@@ -290,7 +296,7 @@ async function main() {
   await settle();
   check("boot publishes the PC-list state (disconnected for an empty list)",
     first.events.some((event) => event.type === "padiem:pc-pairing-state"
-      && event.detail && event.detail.state === "disconnected" && event.detail.read === "ok"),
+      && event.detail && event.detail.state === "none" && event.detail.read === "ok"),
     JSON.stringify(first.events.map((event) => event.type)));
   const chipAction = first.chip.querySelector(".pc-connect-chip-action");
   check("the composer chip gains the connect affordance when no PC is connected",
@@ -638,22 +644,22 @@ async function main() {
     return { hidden: action.hidden, text: action.allText(), display: dom.chip.dataset.pcConnectDisplay };
   };
   check("a 500 does not offer 연결하기 on the chip and shows the failure line",
-    chipState(serverDown).hidden === true && chipState(serverDown).display === "failed",
+    chipState(serverDown).hidden === true && chipState(serverDown).display === "check_failed",
     JSON.stringify(chipState(serverDown)));
   check("a network failure does not offer 연결하기 on the chip and shows the failure line",
-    chipState(networkDown).hidden === true && chipState(networkDown).display === "failed",
+    chipState(networkDown).hidden === true && chipState(networkDown).display === "check_failed",
     JSON.stringify(chipState(networkDown)));
   check("a not-ready pairing surface does not offer 연결하기 on the chip",
     chipState(preparing).hidden === true, JSON.stringify(chipState(preparing)));
   check("a chip that lost an earlier good read says failed, not connect",
     chipState(lostAfterGoodRead).hidden === true
-    && chipState(lostAfterGoodRead).display === "failed",
+    && chipState(lostAfterGoodRead).display === "check_failed",
     JSON.stringify(chipState(lostAfterGoodRead)));
   const emptyRead = makeDom({ "GET *": { status: 200, body: { ok: true, links: [], codes: [] } } });
   await settle();
   check("the read-empty chip still offers 연결하기 (unchanged path)",
     chipState(emptyRead).hidden === false && chipState(emptyRead).text.includes("연결하기")
-    && chipState(emptyRead).display === "disconnected",
+    && chipState(emptyRead).display === "none",
     JSON.stringify(chipState(emptyRead)));
   const offlineRead = makeDom({ "GET *": { status: 200, body: {
     ok: true, links: [OFFLINE_LINK], codes: [] } } });
@@ -672,7 +678,7 @@ async function main() {
   check("the popover lists the PCs with their states, offline and last seen",
     popover && popover.hidden === false
     && popover.allText().includes("집 PC") && popover.allText().includes("연결됨")
-    && popover.allText().includes("회사 노트북") && popover.allText().includes("멈춤")
+    && popover.allText().includes("회사 노트북") && popover.allText().includes("일시 중지")
     && popover.allText().includes("사무실 PC")
     && popover.allText().includes("현재 연결 끊김")
     && popover.allText().includes("마지막 접속"),

@@ -558,6 +558,24 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
                 for drive in snapshot["drives"]
             ]
             link["drivesUpdatedAt"] = snapshot["received_at"]
+    # The saved work-PC choice is a preference only; include it so the device
+    # manager can restore the chosen link row without a second read.
+    selected_device_id = None
+    selection_store = getattr(request.app.state, "claw_pc_device_selection_store", None)
+    if selection_store is not None:
+        try:
+            from .claw_memory_routes import _resolve_memory_workspace
+            workspace_id = await _resolve_memory_workspace(request, user_id)
+            if workspace_id:
+                saved = await selection_store.load(
+                    owner_id=user_id, workspace_id=workspace_id,
+                )
+                if is_pc_device_id(saved):
+                    selected_device_id = saved
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_device_pairing_routes",
+                stage="pairing_list_selection", exc=exc)
     # One boolean for the settings screen: the 관리 PC toggle renders only for
     # the platform administrator (the same verdict the mark route enforces).
     from .platform_admin_authority import platform_authority_for
@@ -565,7 +583,10 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         admin = await platform_authority_for(request).is_global_model_admin(user_id=user_id)
     except Exception:
         admin = False
-    return _json({"ok": True, "links": links, "codes": codes, "admin": admin is True}, 200)
+    return _json({
+        "ok": True, "links": links, "codes": codes, "admin": admin is True,
+        "selectedDeviceId": selected_device_id,
+    }, 200)
 
 
 async def pc_pairing_revoke(request: Request) -> JSONResponse:

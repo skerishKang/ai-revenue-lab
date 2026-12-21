@@ -56,6 +56,11 @@
     const v = window.PadiemConnectorVocabulary;
     return v && typeof v.name === "function" ? (v.name(key) || fallback) : fallback;
   }
+  // The server's connection_state is the only PC state word; this module only
+  // reads that field and maps it through the one shared display table.
+  function connectionDisplay() {
+    return window.PadiemPcConnectionDisplay || null;
+  }
   const COPY = Object.freeze({
     ko: {
       title: "이 컴퓨터를 연결할게요",
@@ -245,6 +250,7 @@
   const state = {
     links: [],
     codes: [],
+    selectedDeviceId: null,
     read: "idle", // idle | ok | not_ready | unavailable
     everRead: false, // display only: has any read answered this session
     polling: null,
@@ -254,54 +260,31 @@
     endpointMissing: false,
   };
 
-  function activeLinks() {
-    return state.links.filter((link) => link && link.state === "active");
-  }
-
-  // #6694 (A): a link whose state is "active" is a pairing record, not a
-  // connection. The server enriches each link with the MeshCentral node's own
-  // connectivity (`online`) and the moment it was last actually connected
-  // (`last_seen_at`), read from the same presence receipt the dispatch lane
-  // trusts. Only a proven-online PC counts as connected.
-  function onlineLinks() {
-    return state.links.filter(
-      (link) => link && link.state === "active" && link.online === true);
-  }
-
-  function offlineLinks() {
-    return state.links.filter((link) => link && link.state === "active");
+  // The pairing list already carries the server's per-link connection_state.
+  // This module never re-derives a state from online/helper flags: it takes
+  // the server verdict as-is (aggregating several links only by precedence).
+  function serverState() {
+    if (state.read === "not_ready" || state.read === "unavailable") return "check_failed";
+    if (state.read !== "ok") return "checking";
+    const display = connectionDisplay();
+    return display ? display.aggregate(state.links) : "check_failed";
   }
 
   function classifiedState() {
-    if (state.read === "ok") {
-      if (onlineLinks().length) return "connected";
-      if (offlineLinks().length) return "offline";
-      return "disconnected";
-    }
-    if (state.read === "not_ready") return "preparing";
-    if (state.read === "unavailable") return "unavailable";
-    return "connecting";
+    return serverState();
   }
 
-  // Which of the four shared vocabulary lines a read result deserves. This does
-  // not decide what counts as connected — classifiedState() keeps doing that
-  // alone. It only stops the card from calling a state it never read
-  // "연결 안 됨": a refused or failed lookup says the check failed, and a
-  // session with no answer yet says it is still checking.
   function displayState() {
     if (window.PadiemAuthGate?.authenticated?.() === false) return "guest";
-    const kind = classifiedState();
-    if (kind === "connected" || kind === "disconnected" || kind === "offline") return kind;
-    if (kind === "connecting") return "checking";
-    // A settled failed/not-ready read is a failure line, not a permanent
-    // "확인 중…": the first read attempt has already answered the owner.
-    return state.everRead ? "failed" : "checking";
+    return serverState();
   }
 
   function publish() {
     const detail = {
       state: classifiedState(),
+      connection_state: classifiedState(),
       links: state.links.slice(),
+      selectedDeviceId: state.selectedDeviceId,
       read: state.read,
       endpointMissing: state.endpointMissing === true,
     };
@@ -337,14 +320,17 @@
     return {
       ok: true,
       status: 200,
-      body: { links: state.links.slice(), codes: state.codes.slice() },
+      body: {
+        ok: true, links: state.links.slice(), codes: state.codes.slice(),
+        selectedDeviceId: state.selectedDeviceId,
+      },
     };
   }
 
   async function readPairings(options = {}) {
     if (window.PadiemAuthGate?.authenticated() === false) {
       activeInstall?.unanswered();
-      state.links = []; state.codes = [];
+      state.links = []; state.codes = []; state.selectedDeviceId = null;
       state.read = "unavailable"; state.everRead = false;
       invalidatePairings();
       publish();
@@ -372,14 +358,18 @@
       if (result.ok && result.body?.ok !== false && Array.isArray(result.body?.links)) {
         state.links = result.body.links;
         state.codes = Array.isArray(result.body.codes) ? result.body.codes : [];
+        state.selectedDeviceId = typeof result.body.selectedDeviceId === "string"
+          && result.body.selectedDeviceId ? result.body.selectedDeviceId : null;
         state.read = "ok";
         state.endpointMissing = false;
         pairingsReadAt = Date.now();
         if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
+        state.selectedDeviceId = null;
         state.read = "not_ready";
         state.endpointMissing = false;
       } else {
+        state.selectedDeviceId = null;
         state.read = "unavailable";
         state.endpointMissing = result.status === 404 || result.status === 405 || result.status === 501;
       }
@@ -405,7 +395,8 @@
 
   function paintSurfaces() {
     const t = locale();
-    const connected = classifiedState() === "connected";
+    const currentState = classifiedState();
+    const connected = currentState === "ready";
     const chip = document.getElementById(CHIP_ID);
     if (chip) {
       let action = chip.querySelector(".pc-connect-chip-action");
@@ -414,17 +405,10 @@
         chip.append(action);
       }
       action.textContent = t.connectChip;
-      // The affordance is an instruction to go connect, so it appears only when
-      // the pairing list was actually read and answered "no PC". A read still in
-      // flight or refused must not tell the owner to connect — the status label
-      // next to it (owned by the composer connection status view) already says
-      // 확인 중/확인 실패 honestly, and this attribute carries the same word.
+      // The connect affordance appears only when the server answered "none".
       const shown = displayState();
-      // 두 상태 판독이 서로 다른 시점에 끝나도 연결 확인된 화면에서는
-      // 신규 연결 동작을 함께 보여 주지 않는다.
-      action.hidden = connected || chip.dataset.state === "connected" || shown !== "disconnected";
-      if (connected) chip.dataset.pcConnect = "connected";
-      else chip.dataset.pcConnect = classifiedState();
+      action.hidden = connected || chip.dataset.state === "ready" || shown !== "none";
+      chip.dataset.pcConnect = currentState;
       chip.dataset.pcConnectDisplay = shown;
     }
     const starter = document.getElementById(STARTER_ID);
@@ -432,29 +416,18 @@
       const line = starter.querySelector("[data-pc-connect-state]");
       if (line) {
         const shown = displayState();
+        const api = connectionDisplay();
+        const display = api ? api.of(shown) : null;
         const fallback = {
-          connected: t.starterConnected,
+          ready: t.starterConnected,
           offline: t.starterOffline,
-          disconnected: t.starterDisconnected,
+          none: t.starterDisconnected,
           guest: t.starterGuest,
           checking: t.starterChecking,
-          failed: t.starterFailed,
-        }[shown];
-        const statusText = shown === "guest" ? t.starterGuest : vocabStatus(shown, fallback);
-        if (shown === "connected" && statusText.startsWith("●")) {
-          // The card has no separate status dot. Paint just the vocabulary's
-          // existing bullet with the same success token as the composer dot.
-          const mark = element("span", "", statusText.slice(0, 1));
-          mark.dataset.pcConnectedMark = "true";
-          mark.setAttribute("aria-hidden", "true");
-          mark.style.color = "var(--success)";
-          mark.style.display = "inline";
-          const words = element("span", "", statusText.slice(1));
-          words.style.display = "inline";
-          line.replaceChildren(mark, words);
-        } else {
-          line.textContent = statusText;
-        }
+          check_failed: t.starterFailed,
+        }[shown] || t.starterDisconnected;
+        line.textContent = display ? display.label : fallback;
+        if (display) line.style.color = display.color;
       }
     }
   }
@@ -776,6 +749,16 @@
   }
 
   function rowStateLabel(link) {
+    const api = connectionDisplay();
+    if (api && typeof link.connection_state === "string" && api.STATES.includes(link.connection_state)) {
+      let label = api.label(link.connection_state);
+      if (link.connection_state === "offline") {
+        const lastSeen = formatLastSeen(link.last_seen_at);
+        const english = (document.documentElement.lang || "ko").toLowerCase().startsWith("en");
+        if (lastSeen) label += english ? " · last seen " + lastSeen : " · 마지막 접속 " + lastSeen;
+      }
+      return label;
+    }
     const labels = {
       active: ["연결됨", "Connected"],
       offline: ["현재 연결 끊김", "Offline"],
@@ -816,8 +799,9 @@
       const name = element("span", "pc-pairing-name", link.label || t.unnamed);
       name.title = name.textContent;
       const badge = element("span", "pc-pairing-state", rowStateLabel(link));
-      badge.dataset.state = String(
-        link.state === "active" && link.online !== true ? "offline" : (link.state || ""));
+      badge.dataset.state = typeof link.connection_state === "string"
+        ? link.connection_state
+        : String(link.state === "active" && link.online !== true ? "offline" : (link.state || ""));
       row.append(name, badge);
       v.list.append(row);
     }
@@ -849,7 +833,7 @@
     const t = locale();
     // A person opened this surface: answer from the server, not a window.
     await readPairings({ force: true });
-    if (classifiedState() === "connected") {
+    if (classifiedState() === "ready") {
       toast(t.toast);
       return "connected";
     }
@@ -911,14 +895,23 @@
       togglePopover,
       refresh: () => readPairings({ force: true }),
       read: () => readPairings(),
+      sharedFetch: (url) => url === PAIRINGS
+        ? readPairings().then((result) => ({
+          ok: Boolean(result && result.ok),
+          status: Number(result && result.status) || 0,
+          json: async () => (result ? result.body : null),
+        }))
+        : request(url, { method: "GET", credentials: "same-origin" }),
       invalidate: invalidatePairings,
       current: () => ({
         state: classifiedState(),
+        connection_state: classifiedState(),
         read: state.read,
         everRead: state.everRead,
         endpointMissing: state.endpointMissing === true,
         links: state.links.slice(),
         codes: state.codes.slice(),
+        selectedDeviceId: state.selectedDeviceId,
       }),
     };
     wireStarter();
@@ -937,6 +930,7 @@
       invalidatePairings();
       state.links = [];
       state.codes = [];
+      state.selectedDeviceId = null;
       state.read = "unavailable";
       state.everRead = false;
       state.endpointMissing = false;

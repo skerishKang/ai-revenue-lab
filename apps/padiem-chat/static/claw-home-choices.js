@@ -244,7 +244,8 @@
       if (document.querySelector('[data-claw-connection="pc"]')?.dataset.connectionState === "on") {
         return false;
       }
-      if (document.querySelector('[data-claw-card="computer"]')?.dataset.pcPhase === "unregistered"
+      const pcPhase = document.querySelector('[data-claw-card="computer"]')?.dataset.pcPhase;
+      if ((pcPhase === "none" || pcPhase === "unregistered")
           && document.querySelector('[data-claw-connection="pc"]')?.dataset.connectionState !== "on") {
         window.dispatchEvent(new CustomEvent("padiem:claw-pc-guide", { detail: { service: "pc" } }));
         return true;
@@ -398,33 +399,40 @@
   // reads the existing device directory snapshot, so this card opens no
   // connection of its own and the two surfaces cannot disagree.
   const COMPUTER_STATE_COPY = {
-    connected: ["연결된 PC가 있습니다.", "A PC is connected."],
-    offline: ["등록된 컴퓨터가 현재 연결 끊김 상태입니다.", "The paired PC is offline."],
-    connecting: ["컴퓨터 연결 상태를 확인하는 중입니다.", "Checking the computer connection status."],
-    disconnected: ["연결된 PC가 없습니다.", "No PC is connected."],
-    unavailable: ["컴퓨터 연결 상태를 확인하지 못했습니다. 다시 시도해 주세요.", "The computer connection status could not be confirmed. Please retry."],
-    preparing: ["컴퓨터 연결 기능은 아직 준비 중입니다.", "The computer connection feature is not available yet."],
+    ready: ["연결됨", "Connected"],
+    preparing: ["연결 준비 중", "Preparing"],
+    offline: ["현재 연결 끊김", "PC offline"],
+    paused: ["일시 중지", "Paused"],
+    none: ["연결 안 됨", "Not connected"],
+    check_failed: ["확인 실패 · 다시 시도", "Check failed · Try again"],
+    checking: ["확인 중…", "Checking…"],
+    guest: ["로그인하면 쓸 수 있어요", "Sign in to use"],
   };
-  // The four connector states come from the shared vocabulary, so this card,
-  // the Claw tiles and the composer chip say the same line for the same
-  // state. The one static line in the card is retired as soon as the live
-  // state is written — one card never shows two different truths.
-  const VOCAB_STATE = { connected: "connected", offline: "offline", connecting: "checking", disconnected: "disconnected", unavailable: "failed" };
+  const LEGACY_COMPUTER_STATES = Object.freeze({
+    connected: "ready", offline: "offline", disconnected: "none",
+    unavailable: "check_failed", failed: "check_failed", preparing: "preparing",
+    connecting: "checking",
+  });
+  function normalizeComputerState(state) {
+    return LEGACY_COMPUTER_STATES[state] || state;
+  }
   const COMPUTER_STATUS_TIMEOUT_MS = 13000;
   let pcReadTimer = null;
   let pcReadExpired = false;
   function renderComputerState(state) {
     if (!statusText || typeof state !== "string") return;
-    const copy = COMPUTER_STATE_COPY[state];
+    const key = normalizeComputerState(state);
+    const copy = COMPUTER_STATE_COPY[key];
     if (!copy) return;
     const en = document.documentElement.lang === "en";
-    const vocab = window.PadiemConnectorVocabulary;
-    const key = VOCAB_STATE[state];
-    statusText.textContent = vocab && key ? (vocab.status(key) || (en ? copy[1] : copy[0])) : (en ? copy[1] : copy[0]);
+    const api = window.PadiemPcConnectionDisplay;
+    const display = api ? api.of(key) : null;
+    statusText.textContent = display ? display.label : (en ? copy[1] : copy[0]);
+    if (statusText.style) statusText.style.color = display ? display.color : "";
     statusText.hidden = false;
     const card = document.getElementById("connectorComputerCard");
     if (card) {
-      card.dataset.connectorStatus = state;
+      card.dataset.connectorStatus = key;
       const staticLine = card.querySelector(".capability-read");
       if (staticLine) staticLine.hidden = true;
     }
@@ -441,17 +449,17 @@
     }
     if ((pairing?.read === "unavailable" || pairing?.read === "not_ready")
         && pairing.endpointMissing !== true) {
-      renderComputerState("unavailable");
+      renderComputerState("check_failed");
       return;
     }
-    if (pcReadExpired) { renderComputerState("unavailable"); return; }
+    if (pcReadExpired) { renderComputerState("check_failed"); return; }
     const shared = window.PadiemComputerConnectionState;
     if (shared && typeof shared.current === "function") {
       const detail = shared.current();
       if (detail && typeof detail.state === "string") renderComputerState(detail.state);
       return;
     }
-    renderComputerState("connecting");
+    renderComputerState("checking");
   }
   function readComputerForCard() {
     const flow = window.PadiemPcConnectFlow;
@@ -501,12 +509,12 @@
       renderComputerState(pairing.state);
     } else if ((pairing?.read === "unavailable" || pairing?.read === "not_ready")
                && pairing.endpointMissing !== true) {
-      renderComputerState("unavailable");
+      renderComputerState("check_failed");
     } else if (pcReadExpired) {
-      renderComputerState("unavailable");
+      renderComputerState("check_failed");
     } else {
       const detail = event?.detail;
-      renderComputerState(detail && typeof detail.state === "string" ? detail.state : "connecting");
+      renderComputerState(detail && typeof detail.state === "string" ? detail.state : "checking");
     }
   });
   deviceStatus?.addEventListener("click", () => {

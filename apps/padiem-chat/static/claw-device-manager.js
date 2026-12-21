@@ -14,6 +14,9 @@
   const SAVE_TIMEOUT_MS = 12000;
   const COPY = Object.freeze({
     ko: {
+      pairingsReady: "PC 연결 기록을 확인했습니다.",
+      pairingsLoading: "서버에서 PC 연결 기록을 확인하고 있습니다.",
+      pairingsFailed: "PC 연결 상태를 확인하지 못했습니다. 다시 시도해 주세요.",
       title: "연결된 내 컴퓨터",
       close: "닫기",
       refresh: "새로고침",
@@ -56,6 +59,9 @@
       driveKinds: { fixed: "내장 디스크", removable: "이동식 디스크", network: "네트워크 드라이브", cdrom: "CD/DVD", ramdisk: "메모리 디스크", unknown: "종류 확인 안 됨" },
     },
     en: {
+      pairingsReady: "PC connection records loaded.",
+      pairingsLoading: "Checking your PC connection records with the server.",
+      pairingsFailed: "Could not verify PC connection status. Please retry.",
       title: "My connected computers",
       close: "Close",
       refresh: "Refresh",
@@ -202,6 +208,7 @@
     let selectedId = null;
     let savedTargetId = null;
     let lastDirectory = null;
+    let lastPairingsState = null;
     let opened = false;
     let stateCode = "unavailable";
     let readCompleted = false;
@@ -248,6 +255,7 @@
           deviceName: device.deviceName,
           platform: device.platform,
           state: device.state,
+          connectionState: device.connectionState || null,
           online: device.online === true,
           usable: device.usable === true,
           revoked: device.revoked === true,
@@ -271,6 +279,7 @@
       stateCode = value;
       const t = locale();
       status.textContent = t[value] || t.failed;
+      if (status.style) status.style.color = "";
     }
 
     function isPhoneDevice(device) {
@@ -286,6 +295,11 @@
 
     function deviceLabel(device) {
       const t = locale();
+      if (device.connectionState) {
+        const api = window.PadiemPcConnectionDisplay;
+        if (api) return api.of(device.connectionState).label;
+        return device.connectionState;
+      }
       if (device.revoked) return t.revoked;
       // An expired credential and a PC that is merely offline are different
       // problems with different fixes. The server already distinguishes them,
@@ -320,7 +334,12 @@
       if (device) {
         toggleTitle.textContent = device.deviceName || device.deviceId;
         toggleState.textContent = deviceLabel(device);
-        toggleState.dataset.state = device.state;
+        toggleState.dataset.state = device.connectionState || device.state;
+        const api = window.PadiemPcConnectionDisplay;
+        if (toggleState.style) {
+          toggleState.style.color = device.connectionState && api
+            ? api.of(device.connectionState).color : "";
+        }
         toggleState.hidden = false;
       } else {
         toggleTitle.textContent = t.entryTitle;
@@ -375,7 +394,10 @@
           detail.append(name, meta);
         }
         const chip = element("span", "claw-device-manager-state", deviceLabel(device));
-        chip.dataset.state = device.state;
+        chip.dataset.state = device.connectionState || device.state;
+        if (device.connectionState && window.PadiemPcConnectionDisplay && chip.style) {
+          chip.style.color = window.PadiemPcConnectionDisplay.of(device.connectionState).color;
+        }
         detail.append(chip);
         if (device.compatibility === "update_available" || device.compatibility === "update_required") {
           // Server-judged connector-version compatibility. Presentation only:
@@ -426,8 +448,15 @@
             // The choice is saved server-side as a PREFERENCE; execution
             // re-verifies owner, device and Mesh target.
             if (!lastDirectory || !lastDirectory.available) return;
-            const candidate = projector(lastEnvelope, device.deviceId);
-            if (!candidate.canTarget) return;
+            let candidate;
+            if (device.fromPairings) {
+              if (!device.selectable) return;
+              candidate = { ...lastDirectory, selectedDeviceId: device.deviceId,
+                selectedDevice: device, canTarget: true };
+            } else {
+              candidate = projector(lastEnvelope, device.deviceId);
+              if (!candidate.canTarget) return;
+            }
             pick.disabled = true;
             const saved = await saveSelection(device.deviceId);
             pick.disabled = !device.selectable;
@@ -436,6 +465,7 @@
               return;
             }
             selectedId = device.deviceId;
+            savedTargetId = device.deviceId;
             lastDirectory = candidate;
             setStatus("selected");
             renderDirectory();
@@ -554,6 +584,34 @@
       if (options.backgroundRefresh !== true) clearDirectory();
       panel.setAttribute("aria-busy", "true");
       setStatus("loading");
+      // The shared /api/pc/pairings snapshot is the default PC source. The
+      // broker directory below stays only for pages where that endpoint is
+      // genuinely absent (legacy static harnesses).
+      const shared = await readSharedPairings(options);
+      if (request !== sequence) return;
+      if (shared) {
+        if (shared.login) {
+          selectedId = null;
+          setStatus("login");
+        } else if (shared.failed) {
+          selectedId = null;
+          clearDirectory();
+          setStatus("failed");
+        } else {
+          try {
+            applyPairingDirectory(shared.payload, options);
+          } catch (_) {
+            selectedId = null;
+            clearDirectory();
+            setStatus("failed");
+          }
+        }
+        panel.removeAttribute("aria-busy");
+        readCompleted = true;
+        publishDirectory();
+        scheduleRefresh();
+        return;
+      }
       // Cover both HTTP dispatch and response body reads, not only fetch().
       const timer = window.setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
       try {
@@ -595,59 +653,6 @@
         if (payload && payload.ok === true && payload.available === false) {
           selectedId = null;
           if (payload.reason === "device_directory_unconfigured") {
-            // #8029: the directory source is not composed on this host. An
-            // authenticated owner still gets the stage from the account's own
-            // pairing links - the shared read the home card and the connect
-            // flow already use, never a second fetch. A guest stays here
-            // without any /api/pc call (#8011).
-            const gate = window.PadiemAuthGate;
-            const signedIn = Boolean(
-              gate && typeof gate.authenticated === "function" &&
-              gate.authenticated() === true);
-            const flow = signedIn ? window.PadiemPcConnectFlow : null;
-            if (flow && typeof flow.read === "function") {
-              flow.read().then(() => {
-                if (request !== sequence) return;
-                const snapshot = flow.current();
-                if (snapshot.read !== "ok") { setStatus("unconfigured"); return; }
-                const rows = snapshot.links.filter((link) => (
-                  link && link.state === "active" &&
-                  typeof link.mesh_node_id === "string" && link.mesh_node_id
-                )).map((link) => ({
-                  deviceId: link.mesh_node_id,
-                  deviceName: typeof link.label === "string" && link.label ? link.label : null,
-                  platform: link.device_kind === "phone" ? "휴대폰" : null,
-                  state: link.online === true ? "CONNECTED" : "ACTION_REQUIRED",
-                  usable: link.online === true, revoked: false, expired: false,
-                  executable: true, selectable: true,
-                }));
-                if (!rows.length) {
-                  // #7964: an unregistered account gets the install guidance —
-                  // the guide dialog, whose action opens the connect flow.
-                  // Background refreshes never re-pop a dialog the owner
-                  // closed; user-initiated loads re-offer it.
-                  setStatus("unregistered");
-                  if (options.backgroundRefresh !== true) {
-                    window.dispatchEvent(new Event("padiem:claw-pc-guide"));
-                  }
-                  return;
-                }
-                try {
-                  applyDirectory({
-                    ok: true, available: true, ownerScoped: true,
-                    usagePaused: payload.usagePaused === true,
-                    devices: rows, selectedDeviceId: null,
-                  }, request);
-                } catch (_) {
-                  selectedId = null;
-                  clearDirectory();
-                  setStatus("failed");
-                }
-              }).catch(() => { setStatus("unconfigured"); });
-              return;
-            }
-          }
-          if (payload.reason === "device_directory_unconfigured") {
             setStatus("unconfigured");
           } else if (payload.reason === "device_directory_read_failed" ||
                      payload.reason === "device_directory_unavailable") {
@@ -683,6 +688,85 @@
           readCompleted = true;
           publishDirectory();
           scheduleRefresh();
+        }
+      }
+    }
+
+    async function readSharedPairings(options = {}) {
+      const flow = window.PadiemPcConnectFlow;
+      if (!flow || typeof flow.read !== "function" || typeof flow.current !== "function") {
+        return null;
+      }
+      try {
+        const before = flow.current();
+        if (before && before.endpointMissing === true) return null;
+      } catch (_) { return null; }
+      try {
+        if (options.backgroundRefresh === true || options.restoreOnly === true) {
+          await flow.read();
+        } else if (typeof flow.refresh === "function") {
+          await flow.refresh();
+        } else {
+          await flow.read();
+        }
+      } catch (_) {
+        return { failed: true };
+      }
+      let snapshot = null;
+      try { snapshot = flow.current(); } catch (_) { snapshot = null; }
+      if (!snapshot || typeof snapshot !== "object" || snapshot.endpointMissing === true) {
+        return null;
+      }
+      if (snapshot.read === "ok") {
+        const payload = window.PadiemClawDeviceManagerPairings?.derive(snapshot);
+        return payload ? { payload } : null;
+      }
+      if (snapshot.read === "unavailable" || snapshot.read === "not_ready") {
+        if (window.PadiemAuthGate?.authenticated?.() === false) return { login: true };
+        return { failed: true };
+      }
+      return null;
+    }
+
+    function applyPairingDirectory(payload, options = {}) {
+      const rows = Array.isArray(payload?.devices) ? payload.devices : [];
+      const restored = typeof payload?.selectedDeviceId === "string" && payload.selectedDeviceId
+        ? payload.selectedDeviceId : null;
+      const chosen = restored
+        ? rows.find((d) => d.deviceId === restored && d.selectable) || null : null;
+      savedTargetId = restored;
+      selectedId = chosen ? chosen.deviceId : null;
+      lastPairingsState = payload?.connectionState || "none";
+      lastEnvelope = {
+        available: true, ownerScoped: true, usagePaused: false,
+        devices: rows.map((d) => ({
+          deviceId: d.deviceId, deviceName: d.deviceName, platform: d.platform,
+          state: d.state, connectionState: d.connectionState,
+          usable: d.online, revoked: d.revoked, expired: d.expired,
+          executable: d.executable, selectable: d.selectable,
+          drivesStatus: d.drivesStatus,
+          ...(d.drivesStatus === "ready" ? {
+            drives: d.drives, drivesUpdatedAt: d.drivesUpdatedAt,
+          } : {}),
+        })),
+      };
+      lastDirectory = {
+        available: true, reason: null, devices: rows,
+        selectedDeviceId: chosen ? chosen.deviceId : null,
+        selectedDevice: chosen, canTarget: Boolean(chosen),
+        fromPairings: true,
+      };
+      renderDirectory();
+      if (rows.length) {
+        setStatus("pairingsReady");
+      } else {
+        const api = window.PadiemPcConnectionDisplay;
+        const display = api ? api.of(lastPairingsState) : null;
+        stateCode = "empty";
+        status.textContent = display ? display.label : locale().empty;
+        if (status.style) status.style.color = display ? display.color : "";
+        if (!rows.length && options.backgroundRefresh !== true) {
+          window.dispatchEvent(new Event("padiem:claw-pc-guide"));
         }
       }
     }
@@ -746,8 +830,20 @@
       renderEntry();
       if (opened) {
         if (lastDirectory?.available) {
-          setStatus(lastDirectory.canTarget ? "selected" :
-            lastDirectory.devices.length ? "selection" : "empty");
+          if (lastDirectory.fromPairings) {
+            if (lastDirectory.devices.length) {
+              setStatus("pairingsReady");
+            } else {
+              const api = window.PadiemPcConnectionDisplay;
+              const display = api ? api.of(lastPairingsState || "none") : null;
+              stateCode = "empty";
+              status.textContent = display ? display.label : t.empty;
+              if (status.style) status.style.color = display ? display.color : "";
+            }
+          } else {
+            setStatus(lastDirectory.canTarget ? "selected" :
+              lastDirectory.devices.length ? "selection" : "empty");
+          }
           renderDirectory();
         } else {
           setStatus(stateCode);
@@ -842,9 +938,11 @@
     for (const evt of ["padiem:auth-state", "padiem:auth-changed", "padiem:account-changed"]) {
       window.addEventListener(evt, () => {
         reset();
-        // One restore read per authenticated session generation. A signed-out
-        // read returns 401 and never becomes a selection.
-        void load({ restoreOnly: true });
+        // Let the shared flow's own auth listener reset the snapshot first so
+        // this restore read joins the one new pairing read instead of reading
+        // the previous owner's transient state. A microtask keeps the read in
+        // the same event turn for the Node harness as well.
+        Promise.resolve().then(() => { void load({ restoreOnly: true }); });
       });
     }
     // Selection hint for both product transports. This is a server-restored

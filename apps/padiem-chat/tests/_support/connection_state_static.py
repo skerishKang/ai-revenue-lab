@@ -25,6 +25,10 @@ def home_js() -> str:
     return text("claw-home-choices.js")
 
 
+def display_js() -> str:
+    return text("pc-connection-display.js")
+
+
 def device_manager_js() -> str:
     return text("claw-device-manager.js")
 

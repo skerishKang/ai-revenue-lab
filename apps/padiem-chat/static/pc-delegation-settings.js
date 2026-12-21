@@ -83,6 +83,11 @@
   }
   function paint() { paintDevices(); paintList(); paintControls(); }
 
+  async function readPairings() {
+    const flow = root.PadiemPcConnectFlow;
+    if (flow && typeof flow.read === "function") return flow.read();
+    return request(PAIRINGS);
+  }
   async function load() {
     const epoch = ++state.epoch;
     state.busy = true;
@@ -91,7 +96,7 @@
     state.status = "pc-delegation-loading";
     paintControls();
     try {
-      const [settings, pairings] = await Promise.all([request(API), request(PAIRINGS).catch(() => null)]);
+      const [settings, pairings] = await Promise.all([request(API), readPairings().catch(() => null)]);
       if (epoch !== state.epoch) return;
       state.rules = [];
       state.links = [];

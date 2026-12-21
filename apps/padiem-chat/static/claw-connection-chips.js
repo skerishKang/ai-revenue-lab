@@ -19,10 +19,26 @@ const chip=id=>document.querySelector('[data-claw-connection="'+id+'"]');
 // installation nor user OFF is inferred from a missing GET/heartbeat.
 const pcCard=document.querySelector('[data-claw-card="computer"]');
 const pcStatus=document.getElementById("clawPcCardStatus");
-const pcTruth=(phase,ko,en)=>{
+const pcTruth=(phase,ko,en,color)=>{
  if(!pcCard||!pcStatus)return;
  pcCard.dataset.pcPhase=phase;
  pcStatus.textContent=message(ko,en);
+ if(pcStatus.style)pcStatus.style.color=color||"";
+};
+const pcDisplay=(state)=>{
+ const api=window.PadiemPcConnectionDisplay;
+ return api?api.of(state):{state,label:state,color:""};
+};
+const pcDisplayTruth=(state)=>{
+ const d=pcDisplay(state);
+ pcTruth(state,d.label,d.label,d.color);
+ const el=chip("pc");
+ if(el){
+  el.dataset.pcConnectionState=state;
+  el.setAttribute("aria-label",message("컴퓨터","Computer")+" "+d.label);
+  const label=el.querySelector(".claw-connection-label");
+  if(label)label.textContent=d.label;
+ }
 };
 // Every connector card carries its truthful headline in the card's top-right
 // corner, exactly like the PC card. The bottom-right keeps only the ON/OFF
@@ -56,38 +72,37 @@ const pairingSnapshot=()=>{
 };
 let pcUsagePaused=false;
 const failedCopy=()=>({ko:vocabStatus("failed","확인 실패 · 다시 시도"),en:vocabStatus("failed","Check failed · Try again")});
+const SERVER_STATES=["ready","preparing","offline","paused","none","check_failed"];
 const applyPcPairing=snapshot=>{
  if(!snapshot||!pcCard||!pcStatus)return false;
- const state=typeof snapshot.state==="string"?snapshot.state:"";
- if(snapshot.read==="ok"&&state==="connected"){
-  if(pcUsagePaused){
-   set("pc","off");
-   const chipPc=chip("pc");if(chipPc)chipPc.dataset.pcPaused="true";
-   pcTruth("paused",vocabStatus("paused","일시 중지"),"Paused");
-   return true;
-  }
-  set("pc","on");
-  pcTruth("online",vocabStatus("connected","● 연결됨"),vocabStatus("connected","● Connected"));
-  return true;
- }
- if(snapshot.read==="ok"&&state==="offline"){
-  set("pc","off");
-  pcTruth("offline",vocabStatus("offline","○ 현재 연결 끊김"),vocabStatus("offline","○ PC offline"));
-  return true;
- }
- if(snapshot.read==="ok"&&state==="disconnected"){
-  set("pc","off");
-  pcTruth("unregistered",vocabStatus("disconnected","○ 연결 안 됨"),vocabStatus("disconnected","○ Not connected"));
-  return true;
- }
- if(snapshot.read==="unavailable"||snapshot.read==="not_ready"||state==="unavailable"||state==="preparing"){
+ const failed=snapshot.read==="unavailable"||snapshot.read==="not_ready";
+ const state=failed?"check_failed":(typeof snapshot.connection_state==="string"?snapshot.connection_state:snapshot.state);
+ if(state==="checking"||state==="idle"){
   set("pc","unknown");
-  const copy=failedCopy();
-  pcTruth("failed",copy.ko,copy.en);
+  pcDisplayTruth("checking");
   return true;
  }
- if(state==="connecting"){
-  pcTruth("checking",vocabStatus("checking","확인 중…"),vocabStatus("checking","Checking…"));
+ if(!SERVER_STATES.includes(state))return false;
+ const d=pcDisplay(state);
+ if(state==="ready"||state==="preparing"){
+  set("pc","on");
+  pcDisplayTruth(state);
+  return true;
+ }
+ if(state==="paused"){
+  set("pc","off");
+  const chipPc=chip("pc");if(chipPc)chipPc.dataset.pcPaused="true";
+  pcDisplayTruth(state);
+  return true;
+ }
+ if(state==="offline"||state==="none"){
+  set("pc","off");
+  pcDisplayTruth(state);
+  return true;
+ }
+ if(state==="check_failed"){
+  set("pc","unknown");
+  pcDisplayTruth(state);
   return true;
  }
  return false;
@@ -124,11 +139,11 @@ const guestHint=()=>{
  ["drive","github"].forEach(id=>{const el=cardStatus[id];if(el)el.textContent=message("\uB85C\uADF8\uC778\uD558\uC138\uC694","Sign in first");});
 };
 const feedback=(ko,en)=>{const el=document.getElementById("clawConnectionFeedback");if(!el)return;el.textContent=message(ko,en);el.hidden=false;};
-async function read(url){
+async function read(url,method="GET"){
  const controller=new AbortController();
  const timer=setTimeout(()=>controller.abort(),STATUS_READ_TIMEOUT_MS);
  try{
-  const r=await fetch(url,{method:"GET",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
+  const r=await fetch(url,{method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
   if(!r.ok){const error=Error("no authority");error.sessionDenied=r.status===401||r.status===403;throw error;}
   const s=await r.text();if(controller.signal.aborted)throw Error("read expired");
   if(s.length>32768)throw Error("oversized");return JSON.parse(s);
@@ -150,17 +165,14 @@ async function refresh({force=false}={}){
  if(refreshInFlight&&!force)return refreshInFlight;
  const current=generation, sequence=++refreshSequence;
  ids.forEach(checking);
- if(pairingPresent()){const pairing=pairingSnapshot();if(pairing)applyPcPairing(pairing);}
+ const pairingNow=pairingSnapshot();
+ if(pairingNow)applyPcPairing(pairingNow);
  const paint=(index,value)=>{
  if(current!==generation||sequence!==refreshSequence||!home()||!signedIn())return;
  const result=[{status:"pending"},{status:"pending"},{status:"pending"}];
  result[index]={status:"fulfilled",value};
  if(result[0].status==="fulfilled"){
   if(pairingPresent()){
-   const d=result[0].value;
-   const usable=d?.ok===true&&d.available===true&&d.ownerScoped===true&&Array.isArray(d.devices)&&d.devices.length<=25;
-   if(usable&&d.devices.length)pcUsagePaused=d.usagePaused===true;
-   else if(usable&&!d.devices.length)pcUsagePaused=false;
    const pairing=pairingSnapshot();
    if(pairing)applyPcPairing(pairing);
    return;
@@ -252,8 +264,12 @@ async function refresh({force=false}={}){
  }
  const reads=[DEVICES_URL,"/api/connectors/status","/api/connectors/github/status"];
  // A forced refresh follows a write (pause/resume), so it must ask the server
- // rather than reuse a snapshot taken before the write.
- const readOne=url=>url===DEVICES_URL?readDevices(force):read(url);
+ // rather than reuse a snapshot taken before the write. The pairing snapshot
+ // is the default PC source; the broker directory stays only the legacy
+ // fallback for pages that do not load the connect flow.
+ const readOne=url=>url===DEVICES_URL
+  ?(pairingNow?Promise.resolve(pairingNow):readDevices(force))
+  :read(url);
  const pending=Promise.allSettled(reads.map((url,index)=>readOne(url).then(value=>paint(index,value)).catch(error=>{
   if(current!==generation||sequence!==refreshSequence)return;
   const id=ids[index];
@@ -325,22 +341,39 @@ async function setPcUsage(paused){
    paused?"\uC5F0\uACB0 \uC911\uC9C0 \uC911...":"\uC5F0\uACB0 \uC911...",
    paused?"Stopping PC tasks...":"Resuming PC tasks...");
  try{
-  const response=await fetch(paused?"/api/claw/local-access/devices/pause":
-    "/api/claw/local-access/devices/resume",{
-    method:"POST",mode:"same-origin",credentials:"same-origin",
-    cache:"no-store",headers:{Accept:"application/json"}
-  });
-  if(!response.ok)throw Error("pc_usage_write_denied");
-  const raw=await response.text();
-  if(raw.length>4096)throw Error("pc_usage_oversize");
-  const receipt=JSON.parse(raw);
-  if(receipt?.ok!==true||receipt.usagePaused!==paused)
-    throw Error("pc_usage_unverified");
-  await refresh({force:true}); // Only the canonical Broker readback can illuminate OFF.
+  const flow=window.PadiemPcConnectFlow;
+  const pairing=pairingSnapshot();
+  if(flow&&pairing){
+   const links=Array.isArray(pairing.links)?pairing.links:[];
+   const link=links.find(item=>item&&item.link_id&&item.device_kind!=="phone"&&(
+    paused?(item.state==="active"&&item.connection_state!=="paused")
+      :(item.state==="paused"||item.connection_state==="paused")));
+   if(!link)throw Error("pc_link_missing");
+   const receipt=await read("/api/pc/pairings/"+encodeURIComponent(link.link_id)
+    +(paused?"/pause":"/resume"),"POST");
+   if(receipt?.ok!==true||receipt.link?.state!==(paused?"paused":"active"))
+    throw Error("pc_link_pause_unverified");
+   if(typeof flow.refresh==="function")await flow.refresh();
+   const fresh=pairingSnapshot();
+   if(fresh)applyPcPairing(fresh);else await refresh({force:true});
+  }else{
+   const response=await fetch(paused?"/api/claw/local-access/devices/pause":
+     "/api/claw/local-access/devices/resume",{
+     method:"POST",mode:"same-origin",credentials:"same-origin",
+     cache:"no-store",headers:{Accept:"application/json"}
+   });
+   if(!response.ok)throw Error("pc_usage_write_denied");
+   const raw=await response.text();
+   if(raw.length>4096)throw Error("pc_usage_oversize");
+   const receipt=JSON.parse(raw);
+   if(receipt?.ok!==true||receipt.usagePaused!==paused)
+     throw Error("pc_usage_unverified");
+   await refresh({force:true}); // Only the canonical Broker readback can illuminate OFF.
+  }
   if(chip("pc")?.dataset.pcPaused!==(paused?"true":"false"))
-    throw Error("pc_usage_readback_mismatch");
+   throw Error("pc_usage_readback_mismatch");
   if(!paused&&values.get("pc")!=="on")
-    document.getElementById("clawComputerWorkspace")?.click();
+   document.getElementById("clawComputerWorkspace")?.click();
  }catch(_error){
   await refresh({force:true});
   feedback("\uCEF4\uD4E8\uD130 \uC5F0\uACB0 \uC124\uC815\uC744 \uD655\uC778\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uAE30\uC874 \uC0C1\uD0DC\uB97C \uC720\uC9C0\uD569\uB2C8\uB2E4.",

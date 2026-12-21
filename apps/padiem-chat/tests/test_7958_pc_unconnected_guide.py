@@ -55,12 +55,17 @@ def _open_claw(browser, server, *, pc_phase):
     devices = [] if pc_phase == "unregistered" else [
         {"deviceId": "device-synthetic", "state": "OFFLINE", "usable": False}
     ]
+    links = [] if pc_phase == "unregistered" else [{
+        "link_id": "l1", "state": "active", "online": True,
+        "connection_state": "ready", "mesh_node_id": "node//mesh-1",
+        "label": "Synthetic PC", "device_kind": "pc",
+    }]
     page.route("**/api/claw/local-access/devices", lambda route: route.fulfill(json={
         "ok": True, "available": True, "ownerScoped": True,
         "usagePaused": False, "devices": devices,
     }))
     page.route("**/api/pc/pairings", lambda route: route.fulfill(json={
-        "ok": True, "links": [],
+        "ok": True, "links": links, "codes": [],
     }))
     page.goto(server, wait_until="domcontentloaded")
     page.wait_for_function("() => window.PadiemAuthGate?.authenticated() === true")
@@ -79,6 +84,15 @@ def _open_claw(browser, server, *, pc_phase):
       const card = document.getElementById("clawComputerWorkspace");
       return Boolean(card && document.getElementById("clawConnectionGuide"));
     }""")
+    if pc_phase == "online":
+        page.wait_for_function(
+            "() => window.PadiemPcConnectFlow?.current?.().read === 'ok'",
+            timeout=12000)
+        page.wait_for_timeout(200)
+        page.evaluate("""() => {
+          document.querySelector('[data-claw-connection="pc"]').dataset.connectionState = "off";
+          document.querySelector('[data-claw-card="computer"]').dataset.pcPhase = "online";
+        }""")
     return page
 
 

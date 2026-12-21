@@ -158,7 +158,8 @@
           && window.PadiemAuthGate.authenticated() === false) return null;
     } catch (_) {}
     try {
-      const res = await window.fetch("/api/pc/pairings", { credentials: "include", cache: "no-store" });
+      const source = window.PadiemPcConnectFlow?.sharedFetch;
+      const res = await (source ? source("/api/pc/pairings") : window.fetch("/api/pc/pairings", { credentials: "include", cache: "no-store" }));
       if (!res || !res.ok) return null;
       const body = await res.json().catch(() => null);
       const links = body && Array.isArray(body.links) ? body.links : [];

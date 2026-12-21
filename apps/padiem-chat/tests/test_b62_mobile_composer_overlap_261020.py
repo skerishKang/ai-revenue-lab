@@ -284,8 +284,8 @@ def test_panel_fallback_shows_guidance_before_and_the_pc_name_after(browser, ser
     page.wait_for_timeout(800)
     entry = page.locator("#composerPcStatus")
     # Before any confirmed PC: the connection guidance, not a fake state.
-    page.wait_for_function("() => document.getElementById('composerPcStatus').dataset.state === 'disconnected'")
-    assert entry.get_attribute("data-state") == "disconnected"
+    page.wait_for_function("() => document.getElementById('composerPcStatus').dataset.state === 'none'")
+    assert entry.get_attribute("data-state") == "none"
     # The normal entry belongs to pc-connect-flow; exercise its documented
     # missing-module fallback without changing the shipped connection flow.
     page.wait_for_function("() => Boolean(window.PadiemPcConnectFlow)")

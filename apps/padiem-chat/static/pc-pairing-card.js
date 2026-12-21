@@ -401,17 +401,17 @@
     // #6694 (A): an active link whose MeshCentral agent is not connected is a
     // PC that is offline right now - the pairing record is not the connection.
     // The badge says so, with the moment the node was last actually connected.
-    const stateKey = link.state === "active" && link.online !== true ? "offline" : link.state;
-    let stateText = t.linkState[stateKey] || link.state || "";
+    // The badge word is the server connection_state mapped by the shared table.
+    const api = window.PadiemPcConnectionDisplay;
+    const stateKey = typeof link.connection_state === "string" ? link.connection_state
+      : (link.state === "active" && link.online !== true ? "offline" : link.state);
+    let stateText = api && api.STATES.includes(stateKey) ? api.label(stateKey)
+      : (t.linkState[stateKey] || link.state || "");
     if (stateKey === "offline") {
       const stamp = window.PadiemPcPairingRowDetail?.timestamp(link.last_seen_at);
       if (stamp) stateText += " · " + t.offlineLastSeen + " " + stamp;
     }
     const state = element("span", "pc-pairing-state", stateText);
-    // A paused link arrives with state "paused": it is still connected, and the
-    // server's own word is the only source of what the row says. An active link
-    // with no proven online state is drawn in its own offline colour, never in
-    // the connected green.
     state.dataset.state = String(stateKey);
     const menu = element("div", "pc-pairing-menu");
     const toggle = element("button", "pc-pairing-menu-toggle", "⋯");
@@ -663,7 +663,12 @@
       // A person's look may read the PC; the install poll only watches.
       const headers = { Accept: "application/json" };
       if (!watching) headers["X-Padiem-Look"] = "1";
-      const result = await request(PAIRINGS, { method: "GET", headers });
+      // Read through the one shared PadiemPcConnectFlow snapshot instead of
+      // opening a second pairing read of our own.
+      const flow = window.PadiemPcConnectFlow;
+      const result = flow && typeof flow.refresh === "function"
+        ? await flow.refresh()
+        : await request(PAIRINGS, { method: "GET", headers });
       if (version !== readVersion || (watching && watching !== poll)) return;
       if (!result.ok || result.body?.ok === false) {
         view.list.replaceChildren();

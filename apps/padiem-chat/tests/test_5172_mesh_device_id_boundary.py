@@ -227,6 +227,18 @@ def test_the_bare_node_reference_is_listed_too():
     assert [row["deviceId"] for row in data["devices"]] == [BARE_NODE_REF]
 
 
+class ActiveLinks:
+    def __init__(self, nodes):
+        self.nodes = nodes
+
+    async def links_for_owner(self, *, user_id):
+        return [
+            {"user_id": user_id, "mesh_node_id": node, "state": "active",
+             "device_kind": "pc"}
+            for node in self.nodes
+        ]
+
+
 def test_a_node_reference_carrying_a_dollar_is_listed_selected_and_read_back():
     """MeshCentral's own node alphabet puts ``$`` in real ids.
 
@@ -253,6 +265,7 @@ def test_a_node_reference_carrying_a_dollar_is_listed_selected_and_read_back():
         mesh_row={**MESH_ROW, "device_id": dollar_ref, "node_ref": dollar_ref},
         selection_store=store,
     )
+    app.state.pc_device_pairing_store = ActiveLinks([dollar_ref])
     with _session_pair():
         response = _post_select(app, settings, {"device_id": dollar_ref})
     assert response.status_code == 200, response.text
@@ -265,6 +278,7 @@ def test_a_node_reference_carrying_a_dollar_is_listed_selected_and_read_back():
 def test_the_mesh_node_identity_is_selectable_and_saved():
     store = SelectionStore()
     app, settings = make_app(selection_store=store)
+    app.state.pc_device_pairing_store = ActiveLinks([MESH_NODE_ID])
     with _session_pair():
         response = _post_select(app, settings, {"device_id": MESH_NODE_ID})
     assert response.status_code == 200, response.text
