@@ -152,7 +152,8 @@ async def test_claw_rule_enabled_mutable_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(are, "classify_rule_background_authority", broken_sync)
     result, _ = await _log(caplog, are, "rule_mutable",
                            lambda: are._is_mutable(SimpleNamespace()))
-    assert result is False
+    # #10034: classification failure is unknown (route answers 503), never False.
+    assert result is None
 
 def _are_ready(monkeypatch, store, *, enabled=False):
     context = SimpleNamespace(tenant_id="t")
@@ -393,9 +394,11 @@ async def test_voice_canonical_session_failure_logs(monkeypatch, caplog):
         control_plane_identity_authority=SimpleNamespace(
             resolve_current_auth_session=broken)))
     request.url = SimpleNamespace(path=vsr.IDENTITY_PATH)
-    result, _ = await _log(caplog, vsr, "canonical_session",
-                           lambda: vsr._canonical_session(request))
-    assert result is None
+    with caplog.at_level(logging.WARNING, logger=vsr._LOG.name):
+        with pytest.raises(vsr._SessionLookupUnavailable):
+            await vsr._canonical_session(request)
+    only_entry(caplog, vsr._LOG.name, event="voice_stt_routes",
+               stage="canonical_session", exception="RuntimeError")
 
 def _voice_request(module_call, transport, headers, body=b""):
     async def session(request):
