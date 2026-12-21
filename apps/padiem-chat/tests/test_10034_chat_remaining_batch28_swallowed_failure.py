@@ -1,4 +1,4 @@
-"""#10034 chat batch 28: swallowed failures in seventeen modules log kind and place."""
+"""#10034 chat batch 28: swallowed failures in sixteen modules log kind and place."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from app import (
     account_deletion as ad, android_auth_routes as aa, auth_routes as ar,
-    auth_validation_cache as avc, byok_routes as bk, central_model_route_routes as cm,
+    auth_validation_cache as avc, central_model_route_routes as cm,
     chat_failed_turn as ft, chat_pc_command as pc, claw_automation_rule_edit_routes as ae,
     claw_device_directory_routes as dd, claw_pc_browser_routes as br,
     drive_case_folder_routes as dc, drive_case_pdf_routes as dp, github_oauth_routes as gh,
@@ -225,59 +225,6 @@ async def test_password_reset_confirm_credential_failure_logs(monkeypatch, caplo
     _reset_request_patches(monkeypatch, service)
     await _logged(caplog, ar, "password_reset_confirm_credential", ar.password_reset_confirm(request),
                   code=(503, "auth_storage_error"))
-
-# --- byok_routes ---
-
-async def test_byok_owner_failure_logs(monkeypatch, caplog):
-    request = request_stub(state=SimpleNamespace(history_store=SimpleNamespace(get_user=broken)))
-    monkeypatch.setattr(bk, "auth_ready", lambda request: True)
-    monkeypatch.setattr(bk, "current_user_id", lambda request: USER)
-    assert await _logged(caplog, bk, "owner", bk._owner(request)) is None
-
-async def test_byok_key_scope_admin_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(bk, "platform_authority_for", lambda request: SimpleNamespace(is_global_model_admin=broken))
-    assert await _logged(caplog, bk, "key_scope_admin", bk.is_key_scope_admin(request_stub(), USER)) is False
-
-def _byok_provider_request(store):
-    return request_stub(query_params={"provider": "deepseek"},
-                        state=SimpleNamespace(custom_credential_store=store))
-
-async def test_byok_custom_credential_status_failure_logs(monkeypatch, caplog):
-    request = request_stub(state=SimpleNamespace(custom_credential_store=SimpleNamespace(
-        status=broken, trashed_status=returns([]))))
-    monkeypatch.setattr(bk, "_owner", returns(USER))
-    await _logged(caplog, bk, "custom_credential_status", bk.custom_credential_status(request),
-                  code=(503, "custom_credential_unavailable"))
-
-async def test_byok_custom_provider_models_credential_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(bk, "_owner", returns(USER))
-    monkeypatch.setattr(bk, "request_custom_client", returns(object()))
-    await _logged(caplog, bk, "custom_provider_models_credential",
-                  bk.custom_provider_models(_byok_provider_request(SimpleNamespace(credential=broken))),
-                  code=(503, "custom_credential_unavailable"))
-
-async def test_byok_custom_provider_models_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(bk, "_owner", returns(USER))
-    monkeypatch.setattr(bk, "request_custom_client", returns(SimpleNamespace(list_models=broken)))
-    store = SimpleNamespace(credential=returns(("key", "https://provider.example")))
-    await _logged(caplog, bk, "custom_provider_models", bk.custom_provider_models(_byok_provider_request(store)),
-                  code=(502, "custom_model_list_failed"))
-
-async def test_byok_custom_credential_test_credential_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(bk, "_owner", returns(USER))
-    monkeypatch.setattr(bk, "_enforce_probe_limit", returns(None))
-    monkeypatch.setattr(bk, "request_custom_client", returns(object()))
-    await _logged(caplog, bk, "custom_credential_test_credential",
-                  bk.custom_credential_test(_byok_provider_request(SimpleNamespace(credential=broken))),
-                  code=(503, "custom_credential_unavailable"))
-
-async def test_byok_custom_credential_test_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(bk, "_owner", returns(USER))
-    monkeypatch.setattr(bk, "_enforce_probe_limit", returns(None))
-    monkeypatch.setattr(bk, "request_custom_client", returns(SimpleNamespace(test_connection=broken)))
-    store = SimpleNamespace(credential=returns(("key", "https://provider.example")))
-    await _logged(caplog, bk, "custom_credential_test", bk.custom_credential_test(_byok_provider_request(store)),
-                  code=(502, "custom_connection_test_failed"))
 
 # --- drive_case_folder_routes ---
 

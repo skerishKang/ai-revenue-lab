@@ -48,6 +48,12 @@ from .worker_config import (
 
 _LOG = logging.getLogger(__name__)
 
+
+def _log_directory_failure(stage: str, exc: Exception) -> None:
+    log_swallowed_failure(
+        _LOG, event="claw_device_directory_routes", stage=stage, exc=exc)
+
+
 CLAW_DEVICE_DIRECTORY_PATH = "/api/claw/local-access/devices"
 CLAW_PC_PAUSE_PATH = "/api/claw/local-access/devices/pause"
 CLAW_PC_RESUME_PATH = "/api/claw/local-access/devices/resume"
@@ -340,9 +346,7 @@ async def _read_device_directory(
             if inspect.isawaitable(value):
                 value = await value
         except Exception as exc:
-            log_swallowed_failure(
-                _LOG, event="claw_device_directory_routes",
-                stage="device_directory_broker_read", exc=exc)
+            _log_directory_failure("device_directory_broker_read", exc)
             return [], "device_directory_read_failed"
         if not isinstance(value, list) or len(value) > _DEVICE_LIMIT:
             return [], "device_directory_read_failed"
@@ -360,9 +364,7 @@ async def _read_device_directory(
             if inspect.isawaitable(value):
                 value = await value
         except Exception as exc:
-            log_swallowed_failure(
-                _LOG, event="claw_device_directory_routes",
-                stage="device_directory_link_rows", exc=exc)
+            _log_directory_failure("device_directory_link_rows", exc)
             return None
         return value if isinstance(value, list) else None
 
@@ -477,9 +479,7 @@ async def _read_device_directory(
                 if inspect.isawaitable(receipt):
                     receipt = await receipt
             except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="claw_device_directory_routes",
-                    stage="device_directory_presence_receipt", exc=exc)
+                _log_directory_failure("device_directory_presence_receipt", exc)
         online = mesh_presence_connected(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
         if mesh_row is None and len(safe) < _DEVICE_LIMIT:
             safe.append({

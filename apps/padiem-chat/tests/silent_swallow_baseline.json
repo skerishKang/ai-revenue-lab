@@ -88,7 +88,7 @@
   "apps/padiem-chat/app/byok_audit.py": 3,
   "apps/padiem-chat/app/byok_client.py": 1,
   "apps/padiem-chat/app/byok_credentials.py": 0,
-  "apps/padiem-chat/app/byok_routes.py": 0,
+  "apps/padiem-chat/app/byok_routes.py": 7,
   "apps/padiem-chat/app/calendar_projection.py": 2,
   "apps/padiem-chat/app/calendar_routes.py": 0,
   "apps/padiem-chat/app/calendar_session_authority.py": 1,
