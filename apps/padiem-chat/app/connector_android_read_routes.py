@@ -55,6 +55,10 @@ from .history import HistoryError, HistoryForbidden
 from .pc_command_scope_recovery import (
     CommandScopeRecoveryError, command_owner_scope, final_link_denial, recovery_error,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CONNECTOR_ANDROID_READ_REQUEST_PATH = "/api/claw/connector/android-text-reads/request"
 CONNECTOR_ANDROID_FOLDERS_PATH = "/api/claw/connector/android-text-reads/folders"
@@ -143,7 +147,9 @@ async def _resolve_android_scope(
         return None, _error(401, "android_read_auth_required")
     try:
         workspace_id = await _resolve_memory_workspace(request, uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="workspace_lookup", exc=exc)
         return None, _error(503, "android_read_workspace_unavailable")
     if not workspace_id:
         return None, _error(503, "android_read_workspace_unavailable")
@@ -163,7 +169,9 @@ async def _resolve_android_scope(
         consent = await mode_connector_read(
             identity, "consent", session_id=session.session_id, device_id=device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="consent_lookup", exc=exc)
         return None, _error(403, "android_read_consent_required")
     if (
         not isinstance(consent, dict)
@@ -179,7 +187,9 @@ async def _resolve_android_scope(
         connector_workspace = await mode_connector_read(
             identity, "workspace", session_id=session.session_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="workspace_consent", exc=exc)
         return None, _error(503, "android_read_unconfigured")
     if connector_workspace != consent["workspace_ref"]:
         return None, _error(403, "android_read_consent_required")
@@ -197,7 +207,9 @@ async def _resolve_android_scope(
         if status == 403:
             return None, _error(403, "android_read_device_not_usable")
         return None, _error(503, "android_read_broker_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="broker_device", exc=exc)
         return None, _error(503, "android_read_broker_unavailable")
     if (
         not isinstance(device, dict)
@@ -216,7 +228,9 @@ async def _resolve_android_scope(
         ))
     except IdentityBridgeError:
         return None, _error(409, "android_read_profile_required")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="execution_profile", exc=exc)
         return None, _error(503, "android_read_broker_unavailable")
     safe_profile = _valid_profile(profile)
     if safe_profile is None:
@@ -273,7 +287,9 @@ async def connector_android_read_request(request: Request) -> JSONResponse:
         raw = await request.body()
         if len(raw) > _MAX_BODY_BYTES:
             return _error(413, "android_read_request_too_large")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="request_body", exc=exc)
         return _error(400, "android_read_invalid_body")
     wire = _read_body(raw)
     if wire is None:
@@ -304,7 +320,9 @@ async def connector_android_read_request(request: Request) -> JSONResponse:
         return _error(503, "android_read_unconfigured")
     try:
         run_row = await _await(history_store.get_claw_run(scope["uid"], wire["run_id"]))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="run_lookup", exc=exc)
         return _error(503, "android_read_run_unavailable")
     if (
         not isinstance(run_row, dict)
@@ -360,7 +378,9 @@ async def connector_android_read_request(request: Request) -> JSONResponse:
         ))
     except IdentityBridgeError:
         return _error(409, "android_read_enqueue_refused")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="command_enqueue", exc=exc)
         return _error(503, "android_read_broker_unavailable")
     if (
         not isinstance(receipt, dict)
@@ -385,7 +405,9 @@ async def connector_android_read_request(request: Request) -> JSONResponse:
         if isinstance(exc, HistoryForbidden):
             return _error(503, "android_read_correlation_unavailable")
         return _error(409, "android_read_run_already_bound")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_android_read_routes", stage="correlation_record", exc=exc)
         return _error(503, "android_read_correlation_unavailable")
 
     return _response({

@@ -142,7 +142,9 @@ async def resolve_calendar_session(
         if history_store is None:
             return _verdict(CALENDAR_SESSION_NO_TRUSTED_AUTHORITY)
         profile = await _value(history_store.get_user(uid))
-    except Exception:  # noqa: BLE001 - product authentication could not be evaluated
+    except Exception as exc:  # noqa: BLE001 - product authentication could not be evaluated
+        log_swallowed_failure(
+            _LOG, event="calendar_session_authority", stage="user_profile_read", exc=exc)
         return _verdict(CALENDAR_SESSION_UNAVAILABLE)
     if profile is None:
         return _verdict(CALENDAR_SESSION_NO_TRUSTED_AUTHORITY)

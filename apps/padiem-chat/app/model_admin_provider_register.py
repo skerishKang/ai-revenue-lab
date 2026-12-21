@@ -32,6 +32,10 @@ from .byok_credentials import validate_custom_api_key
 from .central_model_control_routes import _catalog_limits, _central_admin, _error
 from .model_admin_ext_routes import _NO_STORE, _recent_login, _relay_payload
 from .model_admin_source_limits import use_source_limits
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PROVIDER_REGISTER_ROUTE = "/api/admin/model-admin/provider-register"
 SCOPES = frozenset({"company", "personal"})
@@ -47,7 +51,9 @@ async def _company(request: Request, payload: dict[str, Any]) -> JSONResponse:
             status, response = await call(PROVIDER_REGISTER_PATH, {**payload, "actor_id": current_user_id(request)})
     except ModelOpsUnavailable as exc:
         return _error(503 if exc.code.endswith("unconfigured") else 502, exc.code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_provider_register", stage="provider_register_call", exc=exc)
         return _error(502, "b14_model_ops_unavailable")
     return _relay_payload(status, response, path=PROVIDER_REGISTER_PATH)
 
@@ -75,7 +81,9 @@ async def _personal(request: Request, payload: dict[str, Any]) -> JSONResponse:
     try:
         saved = await store.save(user_id=uid, provider_id=result["provider"],
                                  api_key=key, endpoint=result.get("endpoint"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_provider_register", stage="personal_byok_save", exc=exc)
         return _error(503, "personal_byok_save_failed")
     return JSONResponse({
         "ok": True, "scope": "personal", "registered": True,

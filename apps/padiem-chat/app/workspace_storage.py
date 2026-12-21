@@ -340,8 +340,9 @@ class WorkspaceDocumentStore:
                 cleanup = self.r2_bucket.delete(object_key)
                 if inspect.isawaitable(cleanup):
                     await cleanup
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                log_swallowed_failure(
+                    _LOG, event="workspace_storage", stage="docx_cleanup", exc=cleanup_exc)
             raise WorkspaceStorageError("workspace document storage failed") from exc
         return metadata
 
@@ -481,8 +482,9 @@ class WorkspaceDocumentStore:
                 cleanup = self.r2_bucket.delete(key)
                 if inspect.isawaitable(cleanup):
                     await cleanup
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                log_swallowed_failure(
+                    _LOG, event="workspace_storage", stage="web_xlsx_cleanup", exc=cleanup_exc)
             raise WorkspaceStorageError("web XLSX write failed") from exc
         return self._web_xlsx_projection(metadata, prefix)
 

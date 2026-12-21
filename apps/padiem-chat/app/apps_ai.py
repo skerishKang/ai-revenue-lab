@@ -24,6 +24,10 @@ from .local_engine_transport import (
 )
 from .local_p01_engine import local_p01_engine_config_from_env
 from .com2_hmac import signature_matches, signature_time_error
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 APPS_AI_PATH = "/api/apps/ai"
 POLICY_ENV = "PADIEM_APPS_AI_POLICY_JSON"
@@ -363,8 +367,9 @@ class AppsAIService:
             if callable(close):
                 try:
                     await close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="apps_ai", stage="stream_close", exc=exc)
 
         if terminal is None:
             yield _error_frame("engine_stream_incomplete", retryable=True)

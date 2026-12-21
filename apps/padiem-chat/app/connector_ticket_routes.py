@@ -166,7 +166,9 @@ async def google_connector_ticket(request: Request) -> JSONResponse:
         )
     except IdentityBridgeError as exc:
         return _error(exc.status_code, exc.code, "Google 연결 요청을 승인할 수 없습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_ticket_routes", stage="connect_ticket", exc=exc)
         return _error(503, "connector_ticket_unavailable", "Google 연결을 현재 사용할 수 없습니다.")
 
     if not isinstance(receipt, PrivateGoogleConnectTicket):

@@ -6,6 +6,10 @@ changes execution authorization. Each tool call still verifies the owner.
 from __future__ import annotations
 
 from typing import Any
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def pc_tool_omission_reason(
@@ -33,7 +37,9 @@ async def pc_tool_omission_reason(
                 continue
             try:
                 rows = await lister()
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="chat_pc_exclusion", stage="registered_model_lookup", exc=exc)
                 continue
             if not isinstance(rows, list) or not rows:
                 continue
@@ -62,7 +68,9 @@ async def pc_tool_omission_reason(
             request, owner_id=uid, workspace_id=workspace,
             session_id=session.session_id, selected_device_id=selected,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_exclusion", stage="pc_work_context", exc=exc)
         return "pc_not_verified"
     if selected is not None and not context.selected_confirmed:
         return "selected_device_unconfirmed"

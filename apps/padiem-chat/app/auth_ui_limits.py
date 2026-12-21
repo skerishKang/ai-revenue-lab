@@ -9,6 +9,10 @@ from __future__ import annotations
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 
 from .member_grade_access import verified_pc_tool_limits
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 _UI_FIELDS = {
@@ -43,5 +47,7 @@ async def verified_ui_limits(request, user_id: str | None) -> dict[str, int | No
                 calendar_memo_chars=4000,  # tier-limit-keep: 3 CalendarWorkLog domain contract
             )
         return projected
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_ui_limits", stage="verified_limits", exc=exc)
         return _project(MEMBER_LIMITS)

@@ -660,8 +660,9 @@ async def build_range_projection(
                         r_date = dt.astimezone(tz).date()
                         if start_date <= r_date <= end_date:
                             items.append(project_claw_run(r, workspace_id, tz=tz))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            _LOG, event="calendar_projection", stage="claw_run_projection", exc=exc)
 
 
     # 6. Durable automation runs (read-only; store already enforces workspace isolation).
@@ -677,7 +678,9 @@ async def build_range_projection(
                     run_date = scheduled.astimezone(tz).date()
                     if start_date <= run_date <= end_date:
                         items.append(project_automation_run(run, workspace_id, tz=tz))
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="calendar_projection", stage="automation_run_projection", exc=exc)
                     continue
 
     # Deterministic sorting: date ascending, all_day events first, start_at ascending, tie-breaker id
