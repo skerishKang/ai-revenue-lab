@@ -302,6 +302,9 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     # #9379 (ops 102): the copy-parts test replaces output_store._sync_directory to count each
     # folder sync; output_store.py is a real module of the package.
     ("apps/padiem-mesh-queue/tests/test_261203_output_copy_parts_102.py", "output_store"),
+    # #10214 batch 27: the swallowed-failure test patches document_normalization.extract_docx_text
+    # directly; document_normalization.py is a real module of the package.
+    ("apps/padiem-chat/tests/test_10034_chat_remaining_batch27_swallowed_failure.py", "document_normalization"),
 }
 
 
