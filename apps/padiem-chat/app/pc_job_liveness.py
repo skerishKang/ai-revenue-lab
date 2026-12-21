@@ -25,10 +25,14 @@ and the presence window is the presence constant, both reused as-is.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 from typing import Any, Mapping
 
 from .history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
 from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 RUNNING_QUIET = "running_quiet"
 RELAY_STALE = "relay_stale"
@@ -93,8 +97,10 @@ async def _beat(request: Any, device_id: str) -> Any:
     if not callable(loader):
         return None
     try:
-        return await loader(device_id)
-    except Exception:
+        return await loader(device_id=device_id)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_job_liveness", stage="beat", exc=exc)
         return None
 
 

@@ -12,12 +12,16 @@ a B62 in-memory map is permitted. The broker response is *not* an install ACK.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 import re
 from typing import Any
 
 from padiem_control_plane.auth_sessions import AuthSessionSnapshot
 from .request_telemetry import emit_stage_event
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 OWNER_PENDING_BROKER_PRIVATE_RPC_EXPORTED = False
 OWNER_PENDING_BROKER_PRODUCTION_ENABLED = False
@@ -49,7 +53,9 @@ def _valid_owner(owner_session: Any) -> bool:
             and bool(owner_session.tenant_id)
             and owner_session.is_active(now=now)
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_pending_pc_owner_rpc", stage="valid_owner", exc=exc)
         return False
 
 

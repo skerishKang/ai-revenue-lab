@@ -808,7 +808,9 @@ async def _pc_jobs_recent_admin(request, identity: Mapping) -> bool:
     try:
         from .platform_admin_authority import platform_authority_for
         return await platform_authority_for(request).is_global_model_admin(user_id=uid) is True
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOGGER, event="mcp_gateway_shell", stage="pc_jobs_recent_admin", exc=exc)
         return False
 
 

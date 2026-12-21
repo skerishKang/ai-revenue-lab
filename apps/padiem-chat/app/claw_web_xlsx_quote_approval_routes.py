@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from datetime import datetime,timedelta,timezone
 from starlette.requests import Request
 from starlette.responses import JSONResponse,Response
@@ -22,6 +23,9 @@ from .claw_web_xlsx_quote_write_pause_store import D1WebQuoteWritePauseStore
 from .claw_web_xlsx_quote_write_owner_decision import D1WebQuoteWriteOwnerDecisionStore
 from .claw_web_xlsx_p01_request import _utc
 from .claw_web_quote_artifact_publisher import register_completed_web_quote_revision
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG=logging.getLogger(__name__)
 
 REQUEST="/api/claw/office/web-selections/{selection_ref}/quote-edit/request"
 DECISION="/api/claw/office/web-selections/{selection_ref}/quote-edit/decision"
@@ -100,7 +104,10 @@ async def request_quote_write(request:Request)->Response:
             tenant_id=workspace,owner_id=owner,workspace_id=workspace,
             run_id=read["run_id"],source_document_id=read["document_id"],
             expected_source_sha256=read["source_sha256"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_find_workcopy",exc=exc)
         return _error(503,"write_workcopy_unavailable")
     if not isinstance(workcopy,dict) or workcopy.get("workcopy_created") is not True:
         return _error(404,"write_workcopy_not_found")
@@ -116,7 +123,10 @@ async def request_quote_write(request:Request)->Response:
     try:
         await ledger.reserve(row)
         await pause_store.reserve(row)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_reserve",exc=exc)
         return _error(409,"write_request_already_reserved_or_unavailable")
     try:
         emitted=await _wait(client.start_pause(row))
@@ -128,7 +138,10 @@ async def request_quote_write(request:Request)->Response:
                     continuation_ref=emitted["continuation_ref"],
                     expires_at=emitted["expires_at"])):
             return _error(503,"engine_write_pause_unknown")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_start_pause",exc=exc)
         return _error(503,"engine_write_pause_unknown")
     return JSONResponse({
         "ok":True,"contract_version":"claw-web-xlsx-quote-write-pause.v1",
@@ -166,7 +179,10 @@ async def decide_quote_write(request:Request)->Response:
         await owner_store.reserve(
             row=row,pause_id=paused["pause_id"],
             continuation_ref=paused["continuation_ref"],outcome=outcome)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_decision_reserve",exc=exc)
         return _error(409,"owner_write_decision_already_consumed")
     try:
         result=await _wait(client.resume_owner_decision(
@@ -221,7 +237,10 @@ async def decide_quote_write(request:Request)->Response:
                     continuation_ref=paused["continuation_ref"],outcome=outcome,
                     engine_status="confirmed") is not True):
             return _error(503,"engine_write_completion_unknown")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG,event="claw_web_xlsx_quote_approval_routes",
+            stage="quote_approval_complete",exc=exc)
         return _error(503,"engine_write_completion_unknown")
     # Separate owner-only follow-up indexing is not part of P01 WRITE
     # authorization and MUST NOT cause another Engine resume or XLSX write.

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Protocol
 
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Bucket key for PDF→Markdown conversion takes. Kept apart from the chat
 #: minute/day/global buckets so a conversion never consumes chat capacity.
@@ -196,8 +200,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume_conversion", exc=exc)
         return UsageDecision(
             allowed=True,
             subject_type=subject_type,
@@ -299,9 +304,9 @@ class D1UsageCounterStore:
                         bucket_start=bstart,
                         updated_at=updated_at,
                     )
-                except Exception:
+                except Exception as exc:
                     # Conservative over-counting is safer than allowing provider execution.
-                    pass
+                    log_swallowed_failure(_LOG, event="usage_gate", stage="refund_acquired", exc=exc)
 
         minute_stmt = self._take_statement(
             subject_type=subject_type,
@@ -375,8 +380,9 @@ class D1UsageCounterStore:
             parsed = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
             cutoff = (parsed - timedelta(days=8)).isoformat(timespec="seconds").replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="consume", exc=exc)
 
         return UsageDecision(
             allowed=True,
@@ -499,7 +505,9 @@ class UsageGate:
             return False
         try:
             return bool(await self._exempt_check(user_id))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="is_exempt", exc=exc)
             return False
 
     @property
@@ -571,7 +579,9 @@ class UsageGate:
                 updated_at=updated_at,
                 unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_abuse_gate", exc=exc)
             return UsageDecision(
                 allowed=False,
                 code="live_abuse_gate_unavailable",
@@ -635,7 +645,9 @@ class UsageGate:
                 updated_at=updated_at,
                 unlimited=await self._is_exempt(user_id),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="usage_gate", stage="authorize_conversion", exc=exc)
             return self._conversion_unavailable()
         if decision.allowed and decision.count is not None:
             return replace(decision, receipt=(

@@ -11,12 +11,16 @@ user's Drive and are never deleted here.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS
 from .project_files import project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # tier-limit-keep: 1 삭제 중 표시가 1시간 넘게 남으면 다음 회차가 다시 시도한다(시간)
 _PURGING_STALE_AFTER = timedelta(hours=1)
@@ -60,8 +64,9 @@ async def _release_action_claim(binding: Any, row: dict[str, Any], marked_at: st
             "AND user_id=? AND workspace_id=? AND purging_at=?"
         ).bind(row.get("action_ref"), row.get("user_id"), row.get("workspace_id"),
                marked_at).run()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="meeting_trash_purge", stage="release_action_claim", exc=exc)
 
 
 async def _release_meeting_claim(binding: Any, row: dict[str, Any], marked_at: str) -> None:
@@ -71,8 +76,9 @@ async def _release_meeting_claim(binding: Any, row: dict[str, Any], marked_at: s
             "AND user_id=? AND workspace_id=? AND purging_at=?"
         ).bind(row.get("meeting_ref"), row.get("user_id"), row.get("workspace_id"),
                marked_at).run()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="meeting_trash_purge", stage="release_meeting_claim", exc=exc)
 
 
 async def purge_expired_meetings(

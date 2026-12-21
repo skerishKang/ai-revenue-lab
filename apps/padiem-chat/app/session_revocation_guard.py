@@ -44,6 +44,7 @@ guard, the product/tenant separation and the admin-role lookup are untouched.
 from __future__ import annotations
 
 import inspect
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,6 +55,9 @@ from starlette.responses import JSONResponse
 from .auth import SESSION_COOKIE, decode_session_claims, sidless_session_cutoff_passed
 from .config import session_local_verify_enabled, session_user_row_check_enabled
 from .request_timing import measure
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ACCESS_COOKIE = "__Host-padiem-shared-access"
 LOCAL_VERIFY_LEEWAY_SECONDS = 60
@@ -144,7 +148,9 @@ def _header(scope: MutableMapping[str, Any], name: bytes) -> str | None:
         for key, value in scope.get("headers") or ():
             if key.lower() == name:
                 return value.decode("latin-1")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard", stage="header", exc=exc)
         return None
     return None
 
@@ -183,8 +189,10 @@ def load_padiem_auth_verify_module() -> Any:
         if "leeway_seconds" in inspect.signature(mod.Verifier.__init__).parameters:
             _VERIFY_MODULE = mod
             return mod
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="load_padiem_auth_verify_module", exc=exc)
     import importlib.util
     from pathlib import Path
 
@@ -271,7 +279,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
 
     try:
         verifier = get_local_token_verifier(state)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="verify_access_token_locally_get_verifier", exc=exc)
         return None, "unavailable"
     inner = getattr(verifier, "_verifier", verifier)
     if not hasattr(inner, "cached") or not hasattr(inner, "until"):
@@ -284,7 +295,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
             return dict(result), "ok"
         except (ValueError, InvalidSignature, KeyError, TypeError):
             return None, "invalid_token"
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="session_revocation_guard",
+                stage="verify_access_token_locally_verify", exc=exc)
             return None, "unavailable"
 
     fetcher = getattr(inner, "fetcher", None)
@@ -320,8 +334,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
             # failure keeps the still-valid keys instead of a 503.
             try:
                 inner._keys(True)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="session_revocation_guard",
+                    stage="verify_access_token_locally_refresh_ahead", exc=exc)
             print("local_verify outcome=%s" % _reason("jwks_stale_used"), flush=True)
 
     kid = _decode_header_kid(raw_access)
@@ -348,7 +364,10 @@ async def _verify_access_token_locally(state: Any, raw_access: str) -> tuple[dic
         return dict(verified), "ok"
     except (ValueError, InvalidSignature, KeyError, TypeError):
         return None, "invalid_token"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="verify_access_token_locally_verify_cached", exc=exc)
         return None, "unavailable"
 
 
@@ -418,7 +437,10 @@ async def _end_revoked_persona_key_session(scope, state, settings, verdict):
     store = getattr(state, "persona_key_store", None)
     try:
         revoked = store is None or await store.is_revoked(claims.persona_key_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="session_revocation_guard",
+            stage="end_revoked_persona_key_session", exc=exc)
         return SessionVerdict(authenticated=False, reason="unavailable")
     if revoked:
         return SessionVerdict(authenticated=False, reason="persona_key_revoked")
@@ -522,7 +544,13 @@ class SessionRevocationGuardMiddleware:
             if callable(row_exists):
                 try:
                     known_user = await row_exists(claims.user_id)
-                except Exception:
+                except Exception as exc:
+                    # A store that cannot answer must not widen the row check
+                    # into an outage (above), so the session continues; the
+                    # failure is only recorded.
+                    log_swallowed_failure(
+                        _LOG, event="session_revocation_guard",
+                        stage="legacy_user_row_exists", exc=exc)
                     known_user = True
                 if known_user is False:
                     return SessionVerdict(
@@ -760,8 +788,9 @@ class SessionRevocationGuardMiddleware:
                     account_id=account_id,
                     user_id=user_id,
                 )
-            except Exception:
+            except Exception as exc:
                 # SQLite / revocation check error -> fail closed (503).
+                log_swallowed_failure(_LOG, event="session_revocation_guard", stage="resolve_local_verdict", exc=exc)
                 return SessionVerdict(
                     authenticated=False,
                     canonical_session_id=token_sid,
@@ -859,8 +888,9 @@ class SessionRevocationGuardMiddleware:
             from .auth_shadow_verify import run_shadow_compare as _run_shadow
 
             _run_shadow(scope, verdict)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="session_revocation_guard", stage="shadow_compare", exc=exc)
         verdict = await _end_revoked_persona_key_session(scope, state, settings, verdict)
         if verdict is None:
             await self.app(scope, receive, send)

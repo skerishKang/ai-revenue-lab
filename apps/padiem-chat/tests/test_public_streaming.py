@@ -1008,12 +1008,16 @@ def test_public_route_returns_after_first_visible_token_and_consumer_close_close
         # TTFB: the meta frame flushes first; the answer-started progress and
         # the delta follow on the next reads, and the consumer close still
         # closes the upstream transport. (#stage-card: server-issued stage.)
-        meta_chunk = await asyncio.wait_for(anext(iterator), timeout=0.2)
+        # Read the body and close it in one Context: wait_for on Python 3.11 runs each
+        # ``anext`` in a new task, so a ContextVar token set there cannot be reset here.
+        async with asyncio.timeout(0.2):
+            meta_chunk = await anext(iterator)
         assert b"event: meta" in meta_chunk
         # Chunks may coalesce on the wire; accumulate until the first delta.
         wire = b""
         while b"event: delta" not in wire:
-            wire += await asyncio.wait_for(anext(iterator), timeout=0.2)
+            async with asyncio.timeout(0.2):
+                wire += await anext(iterator)
         assert b"event: progress" in wire
         assert b"answer_started" in wire
         assert wire.index(b"event: progress") < wire.index(b"event: delta")

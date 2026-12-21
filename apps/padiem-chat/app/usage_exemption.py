@@ -16,7 +16,12 @@ if one is added later, it joins this one check.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Awaitable, Callable
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ExemptCheck = Callable[[str], Awaitable[bool]]
 
@@ -42,7 +47,9 @@ async def _is_ai_tester(db: Any, user_id: str) -> bool:
         row = await db.prepare(
             "SELECT ai_tester FROM users WHERE id=?"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="usage_exemption", stage="is_ai_tester", exc=exc)
         return False
     return _row_value(row) == 1
 
@@ -56,7 +63,9 @@ async def _is_approved_paid_member(member_store: Any, user_id: str) -> bool:
         return False
     try:
         access = await read(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="usage_exemption", stage="is_approved_paid_member", exc=exc)
         return False
     # Same approved-grade rule as the member grade resolver: only an
     # approved membership counts, so a pending tier is judged as Free.
@@ -82,8 +91,9 @@ def make_usage_exempt_check(
             try:
                 if bool(await authority.is_b66_platform_admin(user_id)):
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="usage_exemption", stage="check", exc=exc)
         if member_store is not None and await _is_approved_paid_member(
             member_store, user_id
         ):

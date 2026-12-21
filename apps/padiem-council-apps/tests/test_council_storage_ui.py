@@ -69,7 +69,10 @@ def test_generation_aborts_after_300_seconds_and_never_prints_raw_json() -> None
 
 
 def test_the_generation_and_save_buttons_wait_for_the_answer() -> None:
-    assert 'setNotice(notice, "생성 중…", "busy")' in JS
+    # #10167 C: generation starts the shared per-second clock ('생성 중… N초').
+    assert "const stopClock = startGenerationClock(submitBtn, notice);" in JS
+    assert 'const label = "생성 중… " + seconds + "초";' in JS
+    assert 'setNotice(line, label, "busy")' in JS
     # #8778 A: the shared busy helper now owns disabled and aria-busy for every submit.
     assert "beginGeneration(submitBtn)" in JS and "button.disabled = true;" in JS
     assert "endGeneration(submitBtn, originalSubmitLabel)" in JS

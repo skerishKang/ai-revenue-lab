@@ -23,7 +23,7 @@ from _support.b66_conversation_isolation import OWNER, OTHER_OWNER
 from _support.migrated_db_template import migrated_connection
 
 
-FLAG = "PADIEM_CHAT_PC_WORK_METRICS_ENABLED"
+LEGACY_FLAG = "PADIEM_CHAT_PC_WORK_METRICS_ENABLED"
 POST = "/internal/chat/pc-turn-metrics"
 GET = "/api/admin/pc-work-turns"
 KEY = secrets.token_hex(32)
@@ -44,14 +44,14 @@ def client_for():
     db = migrated_connection(check_same_thread=False, row_factory=sqlite3.Row)
     seed_accounts(db)
 
-    def client(user=OWNER, switch="true", secret=KEY):
+    def client(user=OWNER, secret=KEY):
         settings = Settings.from_values(
             runtime_mode="mock", auth_mode="password", public_base_url="https://chat.test",
             session_secret=secrets.token_hex(32),
         )
         binding = SqliteD1(db)
         app = create_app(settings=settings, history_store=D1HistoryStore(binding), d1_binding=binding)
-        install_pc_work_metrics(app, switch, secret)
+        install_pc_work_metrics(app, secret)
         app.state.central_model_admin_authorizer = SimpleNamespace(
             is_global_model_admin=lambda *, user_id: user_id == OWNER,
         )
@@ -373,13 +373,19 @@ def test_late_start_immutable_completion_and_unfinished_counts(client_for):
         assert before["turns"][1]["metrics_status"] == "not_finalized"
 
 
-@pytest.mark.parametrize("switch", [None, "false", "typo"])
-def test_disabled_routes_not_installed(client_for, switch):
+@pytest.mark.parametrize("legacy_switch", [None, "false", "typo"])
+def test_routes_are_installed_without_the_legacy_switch(client_for, monkeypatch, legacy_switch):
     make, db = client_for
-    with make(switch=switch) as client:
-        assert {POST, GET}.isdisjoint({route.path for route in client.app.routes})
-        assert report(client, {**TURN, "event": "start"}).status_code in (404, 405)
-        assert db.execute("SELECT count(*) FROM chat_pc_work_turns").fetchone()[0] == 0
+    if legacy_switch is None:
+        monkeypatch.delenv(LEGACY_FLAG, raising=False)
+    else:
+        monkeypatch.setenv(LEGACY_FLAG, legacy_switch)
+    with make() as client:
+        assert {POST, GET} <= {route.path for route in client.app.routes}
+        response = report(client, {**TURN, "event": "start"})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "started"
+        assert db.execute("SELECT count(*) FROM chat_pc_work_turns").fetchone()[0] == 1
 
 
 def test_write_requires_fresh_exact_signature_and_read_requires_admin(client_for, monkeypatch):
@@ -446,11 +452,13 @@ def test_host_composition_writes_a_signed_turn_to_its_migrated_store(tmp_path, m
         "PADIEM_CHAT_WEB_PROVIDER": "off", "PADIEM_CHAT_LIVE_ENABLED": "false",
         "PADIEM_CHAT_PUBLIC_BASE_URL": "http://127.0.0.1:8773",
         "PADIEM_CHAT_SESSION_SECRET": secrets.token_hex(32),
-        "PADIEM_B14_SERVICE_PROOF_SECRET": KEY, FLAG: "1",
+        "PADIEM_B14_SERVICE_PROOF_SECRET": KEY,
     }.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.delenv(LEGACY_FLAG, raising=False)
     app = build_app()
     with TestClient(app) as client:
+        assert {POST, GET} <= {route.path for route in app.routes}
         seed_accounts(app.state.account_data_db.connection)
         start = report(client, {**TURN, "event": "start"})
         assert start.status_code == 200 and start.json()["status"] == "started"

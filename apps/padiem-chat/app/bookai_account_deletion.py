@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 
@@ -11,6 +12,9 @@ from starlette.routing import Route
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .com2_hmac import signature_matches, signature_time_error
 from .password_rpc import _consume_service_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 DELETE_PATH = "/api/bookai/account/shared-delete"
 _SUBJECT = re.compile(r"sub_[A-Za-z0-9_-]{1,128}")
@@ -111,7 +115,10 @@ def install_bookai_account_deletion_route(app, *, env, clock=time.time):
                 code = "account_delete_admin_blocked" if response.status_code == 403 else "account_delete_unavailable"
                 return _error(response.status_code if response.status_code in {401, 403} else 503, code)
             return response
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="bookai_account_deletion",
+                stage="handle_account_delete", exc=exc)
             # Never include upstream exceptions, signed bodies or identifiers.
             return _error(503, "account_delete_unavailable")
 

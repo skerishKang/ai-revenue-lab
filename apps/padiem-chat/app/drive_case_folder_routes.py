@@ -25,6 +25,7 @@ Drive metadata and re-validates the folder before persisting.
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -34,6 +35,9 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .connector_account_shadow import mode_connector_read
 from .drive_case_folder_engine import DriveCaseFolderEngineError
 from .history import HistoryStore, validate_project_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_FOLDER_QUERY_CHARS = 200
 MAX_FOLDER_ID_CHARS = 200
@@ -104,7 +108,9 @@ async def _resolve_context(request: Request):
         return None, None, None, None, _unavailable()
     try:
         project = await history.get_project(uid, pid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="resolve_context_project", exc=exc)
         return None, None, None, None, _unavailable()
     if project is None:
         # A foreign project is never distinguished from an unknown one.
@@ -115,7 +121,9 @@ async def _resolve_context(request: Request):
         return None, None, None, None, _unavailable("identity_workspace_unavailable")
     try:
         shadow = await shadow_store.load_projection(uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="resolve_context_shadow", exc=exc)
         return None, None, None, None, _unavailable("identity_workspace_unavailable")
     session_id = getattr(shadow, "auth_session_id", None) if shadow is not None else None
     if not isinstance(session_id, str) or not session_id:
@@ -127,7 +135,9 @@ async def _resolve_context(request: Request):
     try:
         workspace_ref = await mode_connector_read(
             identity_authority, "workspace", session_id=session_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="resolve_context_workspace", exc=exc)
         return None, None, None, None, _unavailable("identity_workspace_unavailable")
     if not isinstance(workspace_ref, str) or not workspace_ref:
         return None, None, None, None, _unavailable("identity_workspace_unavailable")
@@ -146,7 +156,9 @@ async def drive_case_folder_status(request: Request) -> JSONResponse:
         body = await client.status(workspace_ref=workspace_ref, project_id=pid)
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="drive_case_folder_status", exc=exc)
         return _generic_failure()
     return JSONResponse(
         {
@@ -178,7 +190,9 @@ async def drive_folders_collection(request: Request) -> JSONResponse:
         body = await client.folders(workspace_ref=workspace_ref, project_id=pid, query=query)
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="drive_folders_collection", exc=exc)
         return _generic_failure()
     return JSONResponse(
         {
@@ -224,7 +238,9 @@ async def drive_case_folder_put(request: Request) -> JSONResponse:
         result = await client.select(workspace_ref=workspace_ref, project_id=pid, folder_id=folder_id.strip())
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="drive_case_folder_put", exc=exc)
         return _generic_failure()
     return JSONResponse(
         {
@@ -249,7 +265,9 @@ async def drive_case_folder_delete(request: Request) -> JSONResponse:
         result = await client.clear(workspace_ref=workspace_ref, project_id=pid)
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_folder_routes", stage="drive_case_folder_delete", exc=exc)
         return _generic_failure()
     return JSONResponse({"configured": False, "cleared": bool(result.get("cleared"))})
 

@@ -56,11 +56,21 @@ def _security(security: Any):
     return WindowsSecurity()
 
 
-def _administrators_only(security: Any, path: Path) -> bool:
-    """Owned by SYSTEM or the Administrators, and only those two may change it."""
+def _administrators_only(security: Any, path: Path, *, allowed: int | None = None) -> bool:
+    """Owned by SYSTEM or the Administrators, and only those two may change it.
+
+    Every other account may hold the rights in "allowed" and nothing more: plain read by default.
+    The helper's folder and the direct settings file pass read plus execute, which is what the
+    installer gives the signed-in user on the folder and what the handoff gives Users on the
+    settings file. A write, append, delete, delete-child, change-permissions, take-ownership or
+    full-control bit on any other account refuses, as does an owner that is not SYSTEM or the
+    Administrators.
+    """
     from .user_helper_provisioning import (
         ADMINISTRATORS_SID, SYSTEM_SID, _READ, descriptor_facts,
     )
+
+    allowed = _READ if allowed is None else allowed
 
     trusted = {SYSTEM_SID, ADMINISTRATORS_SID}
     try:
@@ -69,7 +79,7 @@ def _administrators_only(security: Any, path: Path) -> bool:
         _, _, entries = descriptor_facts(security.describe(str(path)))
     except (OSError, ValueError):
         return False
-    return all(account in trusted or mask & ~_READ == 0 for account, mask, _ in entries)
+    return all(account in trusted or mask & ~allowed == 0 for account, mask, _ in entries)
 
 
 def start_direct_path(*, secret_file: str | None, secret: bytes):
@@ -89,7 +99,9 @@ def read_direct_settings(folder: str | os.PathLike[str], *, security: Any = None
     path = Path(folder) / SETTINGS_NAME
     if not os.path.lexists(path):
         return None
-    if not _administrators_only(_security(security), path):
+    from .user_helper_provisioning import _READ_EXECUTE
+
+    if not _administrators_only(_security(security), path, allowed=_READ_EXECUTE):
         raise DirectSettingsRefused("direct_settings_untrusted")
     try:
         record = json.loads(path.read_bytes().decode("utf-8"))

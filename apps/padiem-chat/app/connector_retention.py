@@ -389,29 +389,41 @@ async def _count_originals(bucket: Any, conversation_id: str) -> int:
     return counted
 
 
-async def _drop_originals(bucket: Any, conversation_id: str) -> int:
-    """Delete one conversation's stored originals; a failed delete is a leaked object."""
+async def _drop_originals(bucket: Any, conversation_id: str) -> tuple[int, int]:
+    """Delete one conversation's stored originals; return (dropped, failed).
+
+    A failed delete leaves the object in place for the next cleanup pass and is
+    counted separately instead of as a deletion.
+    """
     prefix = _original_prefix(conversation_id)
     dropped = 0
+    failed = 0
+    failed_keys: set[str] = set()
     try:
         for _ in range(_LIST_ROUNDS):
             removed = 0
             for key in await _original_keys(bucket, conversation_id):
+                if key in failed_keys:
+                    continue
                 try:
                     await _maybe(bucket.delete(key))
                     removed += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    failed += 1
+                    failed_keys.add(key)
+                    log_swallowed_failure(
+                        _LOG, event="connector_retention", stage="drop_originals", exc=exc)
             dropped += removed
             if not removed:
                 break
         tidy = getattr(bucket, "remove_empty_prefix", None)
         if callable(tidy) and prefix is not None:
             await _maybe(tidy(prefix))
-    except Exception:
+    except Exception as exc:
         # The rows are already decided; storage trouble never fails the pass.
-        pass
-    return dropped
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="drop_originals", exc=exc)
+    return dropped, failed
 
 
 class _Writes:
@@ -524,7 +536,9 @@ async def _shed_conversations(
 
     async def drop_emptied() -> None:
         while emptied:
-            counts["originals"] += await _drop_originals(bucket, emptied.pop())
+            dropped, failed = await _drop_originals(bucket, emptied.pop())
+            counts["originals"] += dropped
+            counts["failed_originals"] += failed
 
     after = ("", "")
     try:
@@ -603,8 +617,12 @@ async def _shed_originals(
             if not await _made_by_connector(binding, conversation_id, user_id):
                 foreign.add(conversation_id)
                 continue
-            counts["originals"] += await (
-                _count_originals if dry_run else _drop_originals)(bucket, conversation_id)
+            if dry_run:
+                counts["originals"] += await _count_originals(bucket, conversation_id)
+            else:
+                dropped, failed = await _drop_originals(bucket, conversation_id)
+                counts["originals"] += dropped
+                counts["failed_originals"] += failed
         if len(page) < _PAGE_ROWS:
             return
 
@@ -664,6 +682,7 @@ async def _shed_call_records(
 def _empty_counts() -> dict[str, int]:
     return {
         "conversations": 0, "messages": 0, "runs": 0, "originals": 0, "call_records": 0,
+        "failed_originals": 0,
         "kept_unfinished": 0, "kept_not_connector": 0, "kept_receipts": 0,
         "owners_unknown": 0, "left": 0,
     }
@@ -778,15 +797,20 @@ async def _run_once_async(periods: Periods, *, dry_run: bool) -> str:
             try:
                 await client.call("forget_stale_searches",
                                   before=_cutoff(datetime.now(timezone.utc), periods.call_records))
-            except Exception:
-                pass  # an older queue has no such method; the next daily run tries again
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="connector_retention",
+                    stage="run_once_async", exc=exc)
+                # an older queue has no such method; the next daily run tries again
     finally:
         closer = getattr(client, "aclose", None)
         if callable(closer):
             try:
                 await closer()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="connector_retention",
+                    stage="run_once_async", exc=exc)
         connection.close()
     if counts is None:
         return STATUS_PREFIX + "SKIPPED reason=another_run_active"
@@ -811,7 +835,9 @@ def run_once(environ: Any = None, *, dry_run: bool = False) -> str | None:
         return None
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     if str(env.get(DISABLED_ENV) or "").strip().lower() in {"1", "true", "yes"}:
         return STATUS_PREFIX + "SKIPPED reason=disabled_by_env"
@@ -819,7 +845,9 @@ def run_once(environ: Any = None, *, dry_run: bool = False) -> str | None:
         return asyncio.run(_run_once_async(periods, dry_run=dry_run))
     except sqlite3.OperationalError:
         return STATUS_PREFIX + "STORAGE_ERROR reason=database_unavailable"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_retention", stage="run_once", exc=exc)
         return STATUS_PREFIX + "ERROR reason=connector_retention_failed"
 
 

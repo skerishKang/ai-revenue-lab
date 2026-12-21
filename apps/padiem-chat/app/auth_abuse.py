@@ -3,11 +3,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
 
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 IDENTIFIER_DAILY_FAILURE_LIMIT = 5
@@ -217,10 +221,11 @@ class D1AuthAbuseStore:
                 timespec="seconds"
             ).replace("+00:00", "Z")
             await self._cleanup(cutoff)
-        except Exception:
+        except Exception as exc:
             # Cleanup failure never widens the authorization surface. The
             # guarded counters above remain authoritative for this attempt.
-            pass
+            log_swallowed_failure(
+                _LOG, event="auth_abuse", stage="record_failure", exc=exc)
 
         return AuthAbuseWindow(
             identifier_failures=identifier_failures,
@@ -361,5 +366,7 @@ class AuthAbuseGate:
                 global_limit=GLOBAL_DAILY_FAILURE_LIMIT,
                 updated_at=updated_at,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_abuse", stage="record_failure_window", exc=exc)
             return UNAVAILABLE_WINDOW

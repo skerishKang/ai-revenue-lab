@@ -1,9 +1,14 @@
 """Authenticated routes for recoverable PDF→Markdown results."""
+import logging
+
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from .document_convert_store import MAX_DOCUMENT_JOBS_PAGE
 from .document_convert_trash import Target
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def convert_item_delete(request: Request):
@@ -18,7 +23,9 @@ async def convert_item_delete(request: Request):
         if not await ledger.trash.move(Target.ITEM, uid, item.id):
             return _busy() if await ledger.get_item(uid, item.id) else _not_found()
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes", stage="convert_item_delete", exc=exc)
         return _unavailable()
     return JSONResponse({"job": (refreshed or job).public_dict()})
 
@@ -34,7 +41,10 @@ async def convert_job_delete(request: Request):
             return _unavailable()
         if not await ledger.trash.move(Target.JOB, uid, job.id):
             return _busy() if await ledger.get_job(uid, job.id) else _not_found()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="convert_job_delete", exc=exc)
         return _unavailable()
     return JSONResponse({"job_id": job.id, "deleted_items": job.item_count})
 
@@ -55,7 +65,10 @@ async def convert_trash_list(request: Request):
         if not await ledger.trash.ready():
             return JSONResponse({"jobs": [], "items": []})
         return JSONResponse(await ledger.trash.list(uid, MAX_DOCUMENT_JOBS_PAGE))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="convert_trash_list", exc=exc)
         return _unavailable()
 
 
@@ -86,6 +99,9 @@ async def _change_trash(request: Request, *, restore: bool):
             await ledger.refresh_job(uid, row["job_id"] if target is Target.ITEM else id_)
         elif not await ledger.trash.purge(target, uid, id_, bucket):
             return _not_found()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_trash_routes",
+            stage="change_trash", exc=exc)
         return _unavailable()
     return Response(status_code=204)

@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
@@ -56,6 +57,9 @@ from .auth import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .config import Settings
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ANDROID_HANDOFF_TTL_SECONDS = 600
 ANDROID_HANDOFF_CONFIRM_ATTEMPTS = 10
@@ -229,7 +233,9 @@ async def _authorized_record(request: Request) -> tuple[AndroidHandoffRecord | N
         return None, _json_error(404, "android_handoff_not_found", "로그인 요청을 찾을 수 없습니다.")
     try:
         record = await store.get(handoff_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="authorized_record", exc=exc)
         return None, _json_error(
             503, "android_handoff_unavailable", "앱 로그인을 현재 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
         )
@@ -263,7 +269,9 @@ async def android_handoff_create(request: Request) -> Response:
         )
     except AuthError as exc:
         return _json_error(exc.status_code, exc.code, exc.user_message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="android_handoff_create", exc=exc)
         return _json_error(
             503, "android_handoff_unavailable", "앱 로그인을 현재 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
         )
@@ -334,7 +342,9 @@ async def android_handoff_claim(request: Request) -> Response:
             secret_hash=_hash_claim_secret(settings, claim_secret),
             now_iso=now_iso,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="android_handoff_claim", exc=exc)
         return _json_error(
             503, "android_handoff_unavailable", "앱 로그인을 현재 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
         )
@@ -494,7 +504,9 @@ async def load_android_handoff_for_callback(
         return None, android_handoff_terminal_page("unavailable")
     try:
         record = await store.get(handoff_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="handoff_callback_store_get", exc=exc)
         return None, android_handoff_terminal_page("unavailable")
     if record is None:
         return None, android_handoff_terminal_page("invalid")
@@ -533,7 +545,10 @@ async def bind_android_handoff_user(
             now_iso=_now_iso(),
             canonical_session_id=canonical_session_id or None,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes",
+            stage="bind_android_handoff_user", exc=exc)
         return False
 
 
@@ -576,7 +591,9 @@ async def android_handoff_confirm(request: Request) -> Response:
         return android_handoff_terminal_page("invalid")
     try:
         record = await store.get(handoff_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="handoff_confirm_store_get", exc=exc)
         return android_handoff_terminal_page("unavailable")
     if record is None:
         return android_handoff_terminal_page("invalid")
@@ -610,7 +627,9 @@ async def android_handoff_confirm(request: Request) -> Response:
             code_hash=_hash_user_code(settings, handoff_id, user_code),
             now_iso=now_iso,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="handoff_confirm_store_confirm", exc=exc)
         return android_handoff_terminal_page("unavailable")
     if confirmed:
         done = android_handoff_terminal_page("confirmed")
@@ -628,7 +647,9 @@ async def android_handoff_confirm(request: Request) -> Response:
             maximum=ANDROID_HANDOFF_CONFIRM_ATTEMPTS,
             now_iso=now_iso,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_auth_routes", stage="handoff_confirm_failed_attempt", exc=exc)
         return android_handoff_terminal_page("unavailable")
     attempts_left = max(0, ANDROID_HANDOFF_CONFIRM_ATTEMPTS - attempts)
     if attempts_left <= 0:

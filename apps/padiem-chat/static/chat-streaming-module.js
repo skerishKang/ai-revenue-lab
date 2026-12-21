@@ -105,6 +105,10 @@
       used.textContent = deps.uiT("project-files-used", { count: data.project_files_used });
       article.querySelector(".assistant-content").appendChild(used);
     }
+    if (typeof data.save_notice === "string" && data.save_notice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: data.save_notice });
+      article.querySelector(".assistant-content").appendChild(note).setAttribute("role", "status");
+    }
     deps.renderWebGroundingNotice(article.querySelector(".assistant-content"), data.notice, data.metadata);
     // #5573: the live PC scope notice is its own line above the answer.
     window.PadiemChatPcScopeNotice?.render?.(
@@ -291,7 +295,6 @@
     ) ?? payload.pc_run_id ?? null;
     deps.activeClawRunId = clawGeneralRequest && typeof pcProgressRunId === "string"
       ? pcProgressRunId : null;
-
     let answer = "";
     let paragraph = null;
     let answerTextNode = null;
@@ -539,6 +542,7 @@
           // An explicit refusal is terminal even before the first token.
           // Handle it here so the outer catch never starts pending-result GETs.
           terminalError = true;
+          if (data && typeof data.save_notice === "string" && data.save_notice) contextSnapshot.saveNotice = data.save_notice;
           const terminalFailure = deps.chatTransport.errorFor(data, message);
           deps.renderStreamError(article, message, outboundMessages, skill, contextSnapshot, clawGeneralRequest, deps.lifecycleForError(terminalFailure), clawFailure, terminalFailure.code);
           if (clawGeneralRequest && contextSnapshot.accountSkillChoice?.mode === "select") {
@@ -837,7 +841,7 @@
         deps.setNote(deps.uiT("model-requires-login"), "error");
         deps.openAuthDialog();
       } else if (error && error.code === "chat_pc_b54_session_expired") {
-        deps.setNote(error.message || deps.uiT("claw-b54-session-expired"), "error");
+        deps.setNote(globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("claw-b54-session-expired")) || (error instanceof Error && error.message ? error.message : deps.uiT("claw-b54-session-expired")), "error");
         deps.openAuthDialog();
       }
       // #9632: the model this turn resolved to is no longer served (the saved

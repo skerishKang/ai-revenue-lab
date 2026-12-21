@@ -290,13 +290,18 @@ def _markdown_name(name: str) -> str:
 _CONVERSION_GRADES = ("free", "plus", "pro", "max", "admin")
 
 
-async def _conversion_grade(request: Request, user_id: str) -> str:
-    """Verified grade for the conversion caps; any failure falls back to free."""
+async def _conversion_grade(request: Request, user_id: str) -> str | JSONResponse:
+    """Verified grade for the conversion caps; a store outage stays unavailable."""
     try:
         if await is_model_admin(request, user_id):
             return "admin"
-        return await verified_member_grade(request, user_id)
-    except Exception:
+        grade = await verified_member_grade(request, user_id)
+        if isinstance(grade, JSONResponse):
+            return grade
+        return grade
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="conversion_grade", exc=exc)
         return "free"
 
 
@@ -335,22 +340,40 @@ def _conversion_quota_denied(decision: UsageDecision) -> JSONResponse:
     return JSONResponse(body, status_code=decision.status_code or 429)
 
 
+class _ConversionRefundNotApplied(RuntimeError):
+    """The charged conversion allowance could not be returned."""
+
+
 def _conversion_refund(usage_gate, decision: UsageDecision):
     done = False
 
-    async def refund() -> None:
+    async def refund() -> bool:
         nonlocal done
         if done:
-            return
+            return False
         done = True
         refund_conversion = getattr(usage_gate, "refund_conversion", None)
         if not callable(refund_conversion):
-            return
+            try:
+                raise _ConversionRefundNotApplied("conversion refund unavailable")
+            except _ConversionRefundNotApplied as exc:
+                log_swallowed_failure(
+                    _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
         try:
-            await refund_conversion(decision)
+            applied = await refund_conversion(decision)
         except Exception as exc:
             log_swallowed_failure(
                 _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
+        if applied is False:
+            try:
+                raise _ConversionRefundNotApplied("conversion refund not applied")
+            except _ConversionRefundNotApplied as exc:
+                log_swallowed_failure(
+                    _LOG, event="document_convert_routes", stage="refund_conversion", exc=exc)
+            return False
+        return True
 
     return refund
 
@@ -375,7 +398,9 @@ async def convert_jobs_collection(request: Request):
             limit = int(raw_limit)
         try:
             jobs = await ledger.list_jobs(uid, limit=limit)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="convert_jobs_list", exc=exc)
             return _unavailable()
         return JSONResponse({"jobs": [job.public_dict() for job in jobs], "limit": limit,
                              "new_work_enabled": not _new_work_disabled(request)})
@@ -398,7 +423,9 @@ async def convert_jobs_collection(request: Request):
         return _error("invalid_request", '요청은 {"mode": "fast"|"verify"} 형식이어야 합니다.', 422)
     try:
         job = await ledger.create_job(uid, mode=mode)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_create", exc=exc)
         return _unavailable()
     return JSONResponse({"job": job.public_dict()}, status_code=201)
 
@@ -425,7 +452,9 @@ async def _resolve_job(request: Request):
         return None, None, None, None, _not_found()
     try:
         job = await ledger.get_job(uid, job_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_job", exc=exc)
         return None, None, None, None, _unavailable()
     if job is None:
         return None, None, None, None, _not_found()
@@ -487,8 +516,10 @@ async def convert_job_files(request: Request):
     settings = getattr(request.app.state, "settings", None)
     size_limit = None
     if settings is not None:
-        size_limit = _conversion_policy_value(settings, "conversion_max_bytes",
-                                             await _conversion_grade(request, uid))
+        grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
+        size_limit = _conversion_policy_value(settings, "conversion_max_bytes", grade)
     created = []
     rejected: list[dict[str, str]] = []
     try:
@@ -529,7 +560,9 @@ async def convert_job_files(request: Request):
                     )
                 except LookupError:
                     return _not_found()
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="document_convert_routes", stage="convert_job_files_add_item", exc=exc)
                     return _unavailable()
                 created.append(item)
     except RequestBodyTooLarge:
@@ -539,7 +572,9 @@ async def convert_job_files(request: Request):
                       413 if exc.code == "document_size_limit" else 422)
     except zipfile.BadZipFile:
         return _error("invalid_archive", "압축 파일을 열 수 없습니다.", 422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_files", exc=exc)
         return _unavailable()
     if not created and not rejected:
         return _error("empty_archive", "변환할 PDF가 없습니다.", 422)
@@ -573,13 +608,17 @@ async def _resolve_item(request: Request):
         return None, None, None, None, None, _not_found()
     try:
         item = await ledger.get_item(uid, item_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_item_get_item", exc=exc)
         return None, None, None, None, None, _unavailable()
     if item is None:
         return None, None, None, None, None, _not_found()
     try:
         job = await ledger.get_job(uid, item.job_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="resolve_item_get_job", exc=exc)
         return None, None, None, None, None, _unavailable()
     if job is None:
         return None, None, None, None, None, _not_found()
@@ -752,7 +791,9 @@ async def _run_conversion(
                 report=result.public_dict(),
                 error_code=None,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="run_conversion_complete_item", exc=exc)
             # The UPDATE might have committed. Retain bytes and let the ledger
             # decide whether a later run needs to recover the working claim.
             return
@@ -760,7 +801,9 @@ async def _run_conversion(
         # or that the owner may have just moved to the trash.
         try:
             await ledger.refresh_job(uid, job.id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_routes", stage="run_conversion_refresh_job", exc=exc)
             pass
     except Exception:
         # _fail swallows its own ledger errors; an escape here would leave the
@@ -819,7 +862,9 @@ async def _record_stopped_run(run: _BackgroundRun) -> None:
         )
         if run.refund_quota is not None:
             await run.refund_quota()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="record_stopped_run", exc=exc)
         pass
 
 
@@ -865,6 +910,8 @@ async def convert_item_run(request: Request):
     grade: str | None = None
     if settings is not None or usage_gate_enforced:
         grade = await _conversion_grade(request, uid)
+        if isinstance(grade, JSONResponse):
+            return grade
     page_limit = None
     if settings is not None and grade is not None:
         page_limit = _conversion_policy_value(
@@ -877,7 +924,9 @@ async def convert_item_run(request: Request):
         return await _fail(ledger, uid, item, job, "document_page_limit", 422)
     try:
         working = await ledger.claim_item_run(uid, item)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_item_run_claim", exc=exc)
         return _unavailable()
     if working is None:
         # Another request changed the row first: it owns this run.
@@ -925,26 +974,38 @@ async def convert_item_run(request: Request):
             if not started:
                 await _release_run_claim(ledger, uid, working, item)
     try:
-        scan_limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
-    except Exception:
-        scan_limits = MEMBER_LIMITS
-    scan_model_id: str | None = None
-    if scan_ocr_enabled() and grade is not None:
         try:
-            scan_model_id = await b66_grade_model_id_for_request(request, grade)
+            scan_limits = for_pc_limits(await verified_pc_tool_limits(request, uid))
         except Exception:
-            # A grade with no resolvable model keeps the existing conversion;
-            # it never gets a model this code chose on its own.
-            scan_model_id = None
-    await record_for_request(request, util_feature("pdfmd"))
-    _RUNNING_ITEMS.add(item.id)
-    task = asyncio.create_task(
-        _run_conversion(
-            ledger, bucket, uid, working, job, page_limit, scan_model_id,
-            scan_limits, grade if scan_model_id else None,
-            refund_quota=refund_quota,
-        )
-    )
+            scan_limits = MEMBER_LIMITS
+        scan_model_id: str | None = None
+        if scan_ocr_enabled() and grade is not None:
+            try:
+                scan_model_id = await b66_grade_model_id_for_request(request, grade)
+            except Exception:
+                # A grade with no resolvable model keeps the existing conversion;
+                # it never gets a model this code chose on its own.
+                scan_model_id = None
+        await record_for_request(request, util_feature("pdfmd"))
+        _RUNNING_ITEMS.add(item.id)
+        try:
+            task = asyncio.create_task(
+                _run_conversion(
+                    ledger, bucket, uid, working, job, page_limit, scan_model_id,
+                    scan_limits, grade if scan_model_id else None,
+                    refund_quota=refund_quota,
+                )
+            )
+        except BaseException:
+            _RUNNING_ITEMS.discard(item.id)
+            raise
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="start_conversion", exc=exc)
+        failed = await _fail(ledger, uid, working, job, "convert_failed", 503)
+        if refund_quota is not None:
+            await refund_quota()
+        return failed
 
     def _release_run(done: asyncio.Task) -> None:
         _RUNNING_ITEMS.discard(item.id)
@@ -966,7 +1027,9 @@ async def _run_already_claimed(ledger, uid: str, item, job) -> JSONResponse:
 
     try:
         current = await ledger.get_item(uid, item.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="run_already_claimed_get_item", exc=exc)
         return _unavailable()
     if current is None:
         # The item was removed while this request was on its way to the write;
@@ -988,7 +1051,9 @@ async def _release_run_claim(ledger, uid: str, working, item) -> None:
 
     try:
         await ledger.release_item_run(uid, working, item)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="release_run_claim", exc=exc)
         pass
 
 
@@ -1013,7 +1078,9 @@ async def _fail(
             error_code=code,
         )
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="fail_refresh_job", exc=exc)
         return _unavailable()
     return JSONResponse(
         {
@@ -1036,7 +1103,9 @@ async def convert_item_review(request: Request):
     try:
         updated = await ledger.set_item_status(uid, item.id, JOB_STATUS_DONE)
         refreshed = await ledger.refresh_job(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_item_review", exc=exc)
         return _unavailable()
     if updated is None:
         return _unavailable()
@@ -1046,7 +1115,9 @@ async def convert_item_review(request: Request):
 async def _stream_object(bucket, key: str, media_type: str, headers: dict[str, str]):
     try:
         obj = await _r2_call(bucket, "get", key)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="stream_object_get", exc=exc)
         return _unavailable()
     if obj is None:
         return _not_found()
@@ -1137,7 +1208,9 @@ async def convert_job_detail(request: Request):
     uid, ledger, _bucket, job, _error = resolved
     try:
         items = await ledger.list_items(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_detail", exc=exc)
         return _unavailable()
     return JSONResponse({"job": job.public_dict(), "items": [item.public_dict() for item in items]})
 
@@ -1151,7 +1224,9 @@ async def convert_job_archive(request: Request):
     uid, ledger, bucket, job, _error = resolved
     try:
         items = await ledger.list_items(uid, job.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_archive_list_items", exc=exc)
         return _unavailable()
     raw_selection = request.query_params.getlist("item_id")
     manifest_items = items
@@ -1221,7 +1296,9 @@ async def convert_job_archive(request: Request):
                     indent=2,
                 ).encode("utf-8"),
             )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="document_convert_routes", stage="convert_job_archive_bundle", exc=exc)
         return _unavailable()
     return Response(
         content=bundle.getvalue(),

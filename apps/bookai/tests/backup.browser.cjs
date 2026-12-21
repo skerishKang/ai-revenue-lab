@@ -16,10 +16,13 @@ const assert=require('node:assert/strict');
   const stream=await download.createReadStream(); let content=''; for await(const chunk of stream)content+=chunk;
   assert.deepEqual(JSON.parse(content).data['storymemory.pinnedEntities.v1'],'["backup-test"]');
   await page.evaluate(async()=>{BookAIStorage.setItem('storymemory.pinnedEntities.v1','["changed"]');await BookAILocalDB.flush()});
-  page.once('dialog',dialog=>dialog.accept());
   await page.locator('#smBackupFile').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(content)});
-  await page.waitForLoadState('load');
-  await page.waitForFunction(()=>BookAIStorage.getItem('storymemory.pinnedEntities.v1')==='["backup-test"]');
+  await page.locator('#bookaiTrashConfirm').waitFor({state:'visible',timeout:10000});
+  await Promise.all([
+   page.waitForNavigation({waitUntil:'domcontentloaded',timeout:30000}),
+   page.locator('#bookaiTrashConfirmOk').click()
+  ]);
+  await page.waitForFunction(()=>window.BookAIStorage&&BookAIStorage.getItem('storymemory.pinnedEntities.v1')==='["backup-test"]',null,{timeout:20000});
   await page.evaluate(async()=>{BookAIStorage.setItem('storymemory.readerProgress.synthetic',JSON.stringify(['\uAC00'.repeat(1800000)]));await BookAILocalDB.flush();window.openStoryMemoryAuth()});
   const oversized=new Promise(resolve=>page.once('dialog',async dialog=>{const type=dialog.type();await dialog.accept();resolve(type)}));
   await page.locator('#smBackupExport').click({timeout:10000});

@@ -37,8 +37,9 @@ from padiem_ai_core.tool_channel import ToolDefinition
 from .auth_routes import auth_ready, current_user_id
 from .chat_pc_errors import ChatPCApprovalPause, ChatPCDriveError
 from .feature_usage import PC_NO_RESPONSE, record_for_request
-from .pc_dispatch_wait_window import PC_DISPATCH_NO_RESULT_TEXT, await_pc_dispatch
+from .pc_dispatch_wait_window import await_pc_dispatch
 from .connector_account_shadow import mode_connector_read
+from .swallowed_failure_log import log_swallowed_failure
 from .harness_tool_rules import strip_turn_status_footer
 from .history import (
     HistoryForbidden,
@@ -47,6 +48,25 @@ from .history import (
     is_multi_command_action,
     validate_chat_pc_run_id,
 )
+
+_LOG = logging.getLogger(__name__)
+
+SAVE_FAILED_NOTICE = "이 대화는 기록에 저장되지 못했습니다."
+
+
+class _UnsavedExchange(str):
+    """The original conversation id when the exchange could not be saved."""
+
+
+class ChatPCLaneOutcome(tuple):
+    """``(answer, conversation_id)`` with the save failure kept off the answer."""
+
+    def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False):
+        self = super().__new__(cls, (answer, conversation_id))
+        self.save_failed = bool(save_failed)
+        self.save_notice = SAVE_FAILED_NOTICE if save_failed else None
+        return self
+
 
 CHAT_PC_DRIVE_COMMAND = (
     "Get-PSDrive -PSProvider FileSystem | "
@@ -510,7 +530,8 @@ def _close_pc_lane(request: Any, code: str) -> None:
     if state is not None:
         try:
             state.pc_lane_closed = code
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="close_pc_lane", exc=exc)
             pass
     return None
 
@@ -866,7 +887,8 @@ async def _check_mesh_grant(
         return _mesh_grant_denied("identity_authority_unavailable", denied_reason)
     try:
         scope = await mode_connector_read(identity, "owner_scope", session_id=session.session_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_owner_scope", exc=exc)
         return _mesh_grant_denied("owner_scope_resolution_failed", denied_reason)
     account_ref = scope.get("account_ref") if isinstance(scope, dict) else None
     if not isinstance(account_ref, str) or not account_ref:
@@ -882,14 +904,16 @@ async def _check_mesh_grant(
     target = None
     try:
         target = mesh_source.command_target(account_ref=map_ref, device_id=device_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_command_target", exc=exc)
         return _mesh_grant_denied("mesh_command_target_lookup_failed", denied_reason)
     if target is None and owner_ref and owner_ref != map_ref:
         # The connector token's owner is the identity the map rows name in the
         # product vocabulary; the scope read may carry a different ref form.
         try:
             target = mesh_source.command_target(account_ref=owner_ref, device_id=device_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mesh_grant_command_target_owner", exc=exc)
             return _mesh_grant_denied("mesh_command_target_lookup_failed", denied_reason)
     if target is None:
         # None covers two different facts: no grant row for this account at
@@ -939,7 +963,9 @@ async def _owner_links_active(
         return False
     try:
         links = await pairing.links_for_owner(user_id=owner_ref)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="owner_links_active", exc=exc)
         return False
     for link in links if isinstance(links, list) else []:
         if (
@@ -1018,7 +1044,8 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
             session_id=getattr(session, "session_id", None),
             selected_device_id=device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="pc_tools_available", exc=exc)
         return False
     if not pc_context.tool_available:
         return False
@@ -1027,22 +1054,31 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
     return await _check_mesh_grant(request, session, device_id=device_id,
                                    owner_ref=uid)
 
-async def chat_pc_connection_available(
-    request: Request, *, uid: str | None, requested_device_id: str | None = None,
-) -> bool:
-    """Whether this account has a server-verified, executable PC right now.
+PC_CONNECTION_AVAILABLE = "available"
+PC_CONNECTION_NONE = "none"
+PC_CONNECTION_UNKNOWN = "unknown"
 
-    This is the connection half of ``chat_pc_tools_available`` without the
-    turn's intent: the Chat sentence has to know the PC is connected even on a
-    turn that carries no tool (#7165). It grants nothing - every tool and
-    command still re-verifies the owner, grant and target when it runs.
+
+async def chat_pc_connection_state(
+    request: Request, *, uid: str | None, requested_device_id: str | None = None,
+) -> str:
+    """Server truth for chat guidance: available / none / unknown.
+
+    ``none`` is only a verified zero: the configured device directory answered
+    with no devices, there are no linked PCs, and no remembered/selected target
+    exists. An offline PC, a paused owner, an unconfigured or failed directory
+    read, a missing grant or an unreadable authority is ``unknown`` so the
+    existing note and flow stay exactly as they were.
     """
+
     if not uid:
-        return False
+        return PC_CONNECTION_UNKNOWN
     try:
         session, _subject_id, workspace_id = await _resolve_chat_owner(request, uid)
         from .pc_work_context import (
             SAVED_SELECTION_SELECTED,
+            SAVED_SELECTION_UNAVAILABLE,
+            _NO_DEVICE,
             read_saved_device_selection,
             resolve_pc_work_context,
         )
@@ -1062,12 +1098,46 @@ async def chat_pc_connection_available(
             session_id=getattr(session, "session_id", None),
             selected_device_id=device_id,
         )
-    except Exception:
-        return False
-    if not getattr(context, "tool_available", False):
-        return False
-    return await _check_mesh_grant(request, session, device_id=device_id,
-                                   owner_ref=uid)
+        if getattr(context, "tool_available", False):
+            granted = await _check_mesh_grant(
+                request, session, device_id=device_id, owner_ref=uid,
+            )
+            return (
+                PC_CONNECTION_AVAILABLE if granted else PC_CONNECTION_UNKNOWN
+            )
+        broker_status = getattr(context, "broker_status", None)
+        devices = getattr(context, "devices", None)
+        if (
+            broker_status == _NO_DEVICE
+            and isinstance(devices, (tuple, list))
+            and len(devices) == 0
+            and not getattr(context, "selected_device_id", None)
+            and getattr(context, "saved_selection_status", None)
+            != SAVED_SELECTION_UNAVAILABLE
+        ):
+            return PC_CONNECTION_NONE
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="pc_connection_available", exc=exc)
+        return PC_CONNECTION_UNKNOWN
+    return PC_CONNECTION_UNKNOWN
+
+
+async def chat_pc_connection_available(
+    request: Request, *, uid: str | None, requested_device_id: str | None = None,
+) -> bool:
+    """Whether this account has a server-verified, executable PC right now.
+
+    This is the connection half of ``chat_pc_tools_available`` without the
+    turn's intent: the Chat sentence has to know the PC is connected even on a
+    turn that carries no tool (#7165). It grants nothing - every tool and
+    command still re-verifies the owner, grant and target when it runs.
+    """
+    return (
+        await chat_pc_connection_state(
+            request, uid=uid, requested_device_id=requested_device_id,
+        )
+        == PC_CONNECTION_AVAILABLE
+    )
 
 
 async def resolve_chat_pc_stream_context(
@@ -1161,7 +1231,8 @@ async def resolve_chat_pc_stream_context(
                 scopes.append("files_write")
         return {"pc_tools": {"device_id": device_id, "allowed_scopes": scopes},
                 "subject_id": subject_id, "workspace_id": workspace_id}
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="resolve_stream_context", exc=exc)
         # An unreadable authority withholds tools and preserves the normal turn.
         return _close_pc_lane(request, PC_LANE_AUTHORITY_UNREADABLE)
 
@@ -1203,7 +1274,8 @@ async def chat_pc_route_declares_tools(request: Request, model_id: str) -> bool:
             continue
         try:
             candidate = await lister()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="route_declares_tools", exc=exc)
             continue
         if isinstance(candidate, list) and candidate:
             rows = candidate
@@ -1300,8 +1372,23 @@ async def _save_pair(
         )
     except HistoryForbidden:
         return None
-    except Exception:
-        return conversation_id
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_drive", stage="save_pair", exc=exc,
+        )
+        return _UnsavedExchange(conversation_id or "")
+
+
+def _lane_outcome(answer: str, saved_id: str) -> ChatPCLaneOutcome:
+    save_failed = isinstance(saved_id, _UnsavedExchange)
+    return ChatPCLaneOutcome(
+        answer, str(saved_id) or None, save_failed=save_failed,
+    )
+
+
+def lane_save_fields(outcome: object) -> dict[str, str]:
+    notice = getattr(outcome, "save_notice", None)
+    return {"save_notice": notice} if isinstance(notice, str) and notice else {}
 
 
 async def execute_chat_pc_drive_lane(
@@ -1473,7 +1560,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "대화를 찾을 수 없습니다.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
     if not await _check_mesh_grant(request, session, device_id=device_id,
                                    owner_ref=uid):
         answer = _no_pc_lane_answer(files_only)
@@ -1483,7 +1570,7 @@ async def execute_chat_pc_drive_lane(
         )
         if saved_id is None:
             raise ChatPCDriveError("conversation_not_found", "\ub300\ud654\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.", 404)
-        return answer, saved_id
+        return _lane_outcome(answer, saved_id)
 
     pc_work_text = render_pc_work_context(pc_context)
 
@@ -1638,12 +1725,11 @@ async def _execute_chat_pc_files_lane(
         # result after this response returns. Do not write a terminal notice or
         # summary: either would trip the existing exact-result summary guard.
         from .pc_dispatch_wait_window import (
-            PC_PRE_DISPATCH_WAIT_TEXT,
-            PC_RESULT_WAITING_TEXT,
             PC_RESULT_WINDOW_EXPIRED,
             dispatch_state,
             note_dispatch_state,
             note_result_still_pending,
+            pc_wait_text,
         )
 
         state = await dispatch_state(store, user_id=uid, run_id=lane_run_id)
@@ -1652,13 +1738,13 @@ async def _execute_chat_pc_files_lane(
         note_dispatch_state(state)
         if state == "pending":
             note_result_still_pending(lane_run_id)
-            return PC_RESULT_WAITING_TEXT, staged_conversation_id
+            return pc_wait_text("waiting", request), staged_conversation_id
         # Terminal window expiry. A failed dispatch was registered and the PC
-        # never answered; no dispatch at all means answer preparation ate the
-        # window before the PC lane started. The copy names only that fact.
-        notice_text = (
-            PC_DISPATCH_NO_RESULT_TEXT if state == "failed"
-            else PC_PRE_DISPATCH_WAIT_TEXT
+        # never answered; no dispatch visible at this check may still be
+        # registered afterwards, so the copy names only that the result was
+        # not confirmed, never that the PC work never started.
+        notice_text = pc_wait_text(
+            "no_result" if state == "failed" else "pre_dispatch", request,
         )
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
@@ -1729,7 +1815,8 @@ async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | 
         if not isinstance(uid, str) or not uid or not callable(reader):
             return None
         notice = await reader(user_id=uid, run_id=run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="scope_notice", exc=exc)
         return None
     return notice if isinstance(notice, str) and notice else None
 
@@ -1817,7 +1904,8 @@ async def _append_lane_notice(
     _ = request
     try:
         run_row = await store.get_claw_run(uid, run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="append_lane_notice_get_run", exc=exc)
         return False
     if not isinstance(run_row, dict):
         return False
@@ -1843,7 +1931,8 @@ async def _append_lane_notice(
             summary=notice_summary, content=content, status=status,
         )
         return bool(appended)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="append_lane_notice_append", exc=exc)
         return False
 
 
@@ -1853,7 +1942,10 @@ __all__ = [
     "CHAT_PC_QUERY_TOOL_ID",
     "CHAT_PC_TOOL_DEFINITIONS",
     "ChatPCDriveError",
+    "ChatPCLaneOutcome",
+    "SAVE_FAILED_NOTICE",
     "build_chat_pc_agent_plan",
+    "lane_save_fields",
     "build_chat_pc_browser_agent_plan",
     "build_chat_pc_files_agent_plan",
     "chat_pc_plan_for_tool",

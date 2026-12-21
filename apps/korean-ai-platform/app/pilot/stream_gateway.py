@@ -39,16 +39,22 @@ from app.pilot.call_ledger_store import record_call
 
 
 @contextlib.asynccontextmanager
-async def _first_token_attempt_scope(timeout_seconds: float, *, final_completed: bool):
-    """One streaming attempt wall, with #7212's rule on the chain's last candidate.
+async def _first_token_attempt_scope(timeout_seconds: float, *, final_stream_seconds: float | None):
+    """One pre-visible-token streaming attempt wall.
 
-    #7215: while a fallback candidate remains behind this attempt, a slow first
+    #10202: while a fallback candidate remains behind this attempt, a slow first
     token is cut at the streaming first-byte bound and the chain moves on. On the
-    last candidate there is nothing to fall back to, so its first token may use
-    the attempt budget. The attempt wall, the chain budget and the post-first-token
-    idle limit are unchanged.
+    last candidate there is nothing to fall back to, so its first token may wait
+    the generous streaming first-token budget (``stream_first_token_seconds``)
+    instead of the 40 s attempt wall. After the first visible token the gateway
+    applies no attempt or chain wall: the provider's between-chunk idle limit
+    alone bounds a reply that is still arriving.
     """
-    with final_completed_attempt(final_completed):
+    scope = (
+        final_stream_attempt(final_stream_seconds)
+        if final_stream_seconds is not None else contextlib.nullcontext()
+    )
+    with scope:
         async with asyncio.timeout(timeout_seconds):
             yield
 from app.pilot.deferred_writes import enqueue, skipped
@@ -70,7 +76,7 @@ from app.pilot.gateway import (
 )
 from app.pilot.b14_runtime_config import runtime_config
 from app.pilot.b14_timeout_policy import (
-    final_completed_attempt,
+    final_stream_attempt,
     get_timeout_policy,
 )
 from app.pilot.stream_types import (
@@ -424,22 +430,6 @@ async def _close_iterator(iterator: AsyncIterator[StreamEvent]) -> None:
         await close()
 
 
-async def _next_before_chain_deadline(
-    iterator: AsyncIterator[StreamEvent], deadline: float | None,
-) -> StreamEvent:
-    """Get one stream event while preserving the cumulative chain deadline."""
-    if deadline is None:
-        return await anext(iterator)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise UpstreamTimeout(timeout_reason="chain_budget")
-    try:
-        async with asyncio.timeout(remaining):
-            return await anext(iterator)
-    except TimeoutError as exc:
-        raise UpstreamTimeout(timeout_reason="chain_budget") from exc
-
-
 def _enqueue_ledger(record) -> None:
     async def write() -> None:
         status = await record_call(record)
@@ -556,7 +546,6 @@ async def _stream_body(
     candidate: dict[str, str] | None = None,
     attempt_started: float | None = None,
     tools_declared: bool = False,
-    chain_deadline: float | None = None,
     retry_index: int = 0,
 ) -> AsyncIterator[bytes]:
     """Emit the primed events; after the first visible event, never switch routes."""
@@ -601,8 +590,6 @@ async def _stream_body(
 
     try:
         for event in initial_events:
-            if chain_deadline is not None and time.monotonic() >= chain_deadline:
-                raise UpstreamTimeout(timeout_reason="chain_budget")
             _observe(event)
             yield _encode_event(
                 event, request_id=request_id, decision=decision,
@@ -615,7 +602,7 @@ async def _stream_body(
 
         while True:
             try:
-                event = await _next_before_chain_deadline(iterator, chain_deadline)
+                event = await anext(iterator)
             except StopAsyncIteration:
                 break
             _observe(event)
@@ -847,7 +834,6 @@ async def _user_credential_stream_preview(
             candidate=candidate,
             attempt_started=attempt_started,
             tools_declared=False,
-            chain_deadline=chain_deadline,
         ),
         status_code=200,
         media_type="text/event-stream",
@@ -1036,6 +1022,7 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
             # before a single answer byte was selected. Staying inside the
             # candidate is what keeps the retry on the same model and route.
             retry_index = 0
+            is_final_candidate = attempt_index == len(attempt_candidates) - 1
             while True:
                 dispatched = False
                 attempt_started = time.perf_counter()
@@ -1059,8 +1046,16 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                             ledger = None
                             skipped(request_id, ledger_exc)
                     raise timeout_error
-                attempt_timeout = min(timeout_policy.attempt_seconds, remaining_chain)
-                chain_limits_attempt = remaining_chain <= timeout_policy.attempt_seconds
+                if is_final_candidate:
+                    # #10202: the chain's last streaming candidate has no
+                    # fallback left; its first token waits the generous
+                    # streaming first-token budget instead of the 40 s attempt
+                    # wall, without being clipped by the fallback chain budget.
+                    attempt_timeout = timeout_policy.stream_first_token_seconds
+                    chain_limits_attempt = False
+                else:
+                    attempt_timeout = min(timeout_policy.attempt_seconds, remaining_chain)
+                    chain_limits_attempt = remaining_chain <= timeout_policy.attempt_seconds
 
                 if tools_declared:
                     # #4727: a fallback candidate is a different provider wire, so
@@ -1146,7 +1141,10 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     try:
                         async with _first_token_attempt_scope(
                             attempt_timeout,
-                            final_completed=attempt_index == len(attempt_candidates) - 1,
+                            final_stream_seconds=(
+                                timeout_policy.stream_first_token_seconds
+                                if is_final_candidate else None
+                            ),
                         ):
                             while True:
                                 try:
@@ -1185,7 +1183,9 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                         break
                     except TimeoutError as exc:
                         timeout_reason = (
-                            "chain_budget" if chain_limits_attempt else "attempt_total"
+                            "first_byte" if is_final_candidate
+                            else "chain_budget" if chain_limits_attempt
+                            else "attempt_total"
                         )
                         raise UpstreamTimeout(timeout_reason=timeout_reason) from exc
                 except PilotError as exc:
@@ -1282,7 +1282,6 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                         candidate=attempt_candidate,
                         attempt_started=attempt_started,
                         tools_declared=tools_declared,
-                        chain_deadline=chain_deadline,
                         retry_index=retry_index,
                     ),
                     status_code=200,

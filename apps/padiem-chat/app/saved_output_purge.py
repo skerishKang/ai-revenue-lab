@@ -8,12 +8,16 @@ live in the row itself, so there is no external object to remove.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS
 from .project_files import project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # tier-limit-keep: 1 삭제 중 표시가 1시간 넘게 남으면 다음 회차가 다시 시도한다(시간)
 _PURGING_STALE_AFTER = timedelta(hours=1)
@@ -106,8 +110,8 @@ async def purge_expired_saved_outputs(
                     "UPDATE saved_outputs SET purging_at=NULL WHERE id=? AND user_id=? "
                     "AND purging_at=?"
                 ).bind(output_id, user_id, marked_at).run()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="saved_output_purge", stage="release_purging_claim", exc=exc)
             continue
         if _changes(outcome) >= 1:
             result["outputs"] += 1

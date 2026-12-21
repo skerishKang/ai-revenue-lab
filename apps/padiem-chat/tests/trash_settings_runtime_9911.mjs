@@ -31,8 +31,9 @@ for (const key of [
 }
 
 function makeLocale(lang) {
+  // Mirrors window.__padiemLocale.text(key, variables) from locale.js.
   return {
-    text(key, _lang, vars) {
+    text(key, vars) {
       let value = settingsLocale[lang][key] || key;
       if (vars) {
         for (const [name, replacement] of Object.entries(vars)) {

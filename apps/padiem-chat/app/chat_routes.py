@@ -22,7 +22,8 @@ from .drive_general_grounding import DriveGroundingError, drive_general_groundin
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
 from .native_calendar_intent import parse_native_calendar_intent, try_native_calendar_chat
 from .native_calendar_adapter import NativeCalendarAdapterError
-from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
+from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, connector_connect_text, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
+from .chat_connection_guidance import api_chat_stream_connection_guide, direct_note_sse_response
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .b14_client import B14Client, ChatRuntimeError
 from .byok_client import CustomProviderError, complete_request_custom
@@ -32,7 +33,7 @@ from .chat_pc_note import PC_TOOLS_ABSENT_NOTE, PC_TOOLS_CONNECTED_NOTE, PC_TOOL
 from .harness_tool_rules import MAX_AUTO_CONTINUATIONS, count_trailing_auto_continuations, fire_auto_continuation, make_auto_continuation_message, strip_turn_status_footer, turn_status_fields
 from .harness_stream_round import consume_first_visible
 from .chat_attachment_links import keep_saved_turn
-from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failure_copy_for
+from .chat_failed_turn import TurnSaveGuard, append_exchange_with_sources, failed_stream_turn_payload
 from .chat_stream_timing import ChatStreamTiming
 from .account_skill_search import maybe_chat_skill_context, with_skill_header
 from .history_reference import maybe_history_reference, with_history_reference_header
@@ -51,10 +52,11 @@ from .member_grade_access import selected_admin_denial, selected_grade_denial
 from .connector_result_context import connector_result_context_chars, cut_connector_result
 from .tier_identity_client import is_padiem_identity_question
 from .project_files import ProjectFileStore
-from .public_chat import public_chat_result
+from .public_chat import public_chat_result, public_evidence as _public_evidence
 from .request_contract import MAX_BROWSER_BODY_BYTES, BrowserRequestError, CustomModelSelection, _apply_b62_model_policy, _validate_payload_async, declared_a2ui_cards, declared_product_surface, declared_util_scope
 from padiem_ai_core.dispatch_preinstruction import MAIL_CARD_GUIDE
 from .request_telemetry import emit_stage_event
+from .pc_dispatch_wait_window import request_language
 from .swallowed_failure_log import log_swallowed_failure
 from .tool_presentations import get_tool_presentation
 from .usage_gate import UsageGate
@@ -66,22 +68,6 @@ _LOG = logging.getLogger(__name__)
 ensure_journal_visible(_LOG)
 
 
-def _public_evidence(items) -> list[dict[str, Any]]:
-    raw = [
-        {
-            "id": item.id,
-            "title": item.title,
-            "url": item.url,
-            "snippet": item.snippet,
-            "retrieved_at": item.retrieved_at,
-            "provider": item.provider,
-            "source_type": item.source_type,
-        }
-        for item in items
-    ]
-    projected = public_chat_result({"evidence": raw})
-    evidence = projected.get("evidence", [])
-    return evidence if isinstance(evidence, list) else []
 
 
 def _too_large_response() -> JSONResponse:
@@ -209,7 +195,8 @@ async def _close_stream(stream: Any) -> None:
             await asyncio.shield(closer())
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="close_stream", exc=exc)
             pass
 
 
@@ -715,7 +702,8 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
         else:
             try:
                 existing_conversation = await existing_task
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="chat_routes", stage="stream_context_existing", exc=exc)
                 return _history_unavailable(), None
             owned_context = None
         if existing_conversation is None:
@@ -736,7 +724,8 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
             return _model_history_incomplete(), None
         except OverflowError:
             return _model_history_too_large(), None
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="stream_context_model_messages", exc=exc)
             return _history_unavailable(), None
     timing.mark("history")
 
@@ -756,7 +745,8 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
         )
         try:
             project = await project_task
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="stream_context_project", exc=exc)
             return _history_unavailable(), None
         if project is None:
             return _project_not_found(), None
@@ -764,7 +754,8 @@ async def _api_chat_stream_context(request: Request, timing: ChatStreamTiming, u
         if files_task is not None:
             try:
                 project_files = await files_task
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="chat_routes", stage="stream_context_project_files", exc=exc)
                 return _project_files_unavailable(), None
             project_files_context, project_files_used = build_project_files_context(project_files)
     timing.mark("project")
@@ -861,7 +852,10 @@ async def _api_chat_stream_preflight(request, timing, uid, messages, reference_c
     identity_question = is_padiem_identity_question(latest_user_text)
 
     async def _drive_preflight() -> tuple[str | None, tuple[dict[str, str], ...]]:
-        if identity_question:
+        # Explicit Google connector naming belongs to the connector lane (or
+        # its own connection guidance). The generic Drive grounding must not
+        # pre-empt it with a query-error or a Drive-specific 409.
+        if identity_question or google_connector_intent(latest_user_text):
             return (None, ())
         return await drive_general_grounding(request, latest_user_text)
 
@@ -950,7 +944,13 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
             native_read_moved_to_connector = True
             _LOG.info("calendar_branch verdict=google_named_granted")
         else:
-            recommended_connect_note = GOOGLE_CALENDAR_CONNECT_NOTE
+            from .pc_dispatch_wait_window import request_language
+
+            recommended_connect_note = (
+                GOOGLE_CALENDAR_CONNECT_NOTE
+                if request_language(request) == "ko"
+                else connector_connect_text(("calendar",), language="en")
+            )
             native_read_moved_to_connector = True
             _LOG.info("calendar_branch verdict=google_named_no_grant")
     if needs_native_calendar and calendar_store is None and not native_read_moved_to_connector:
@@ -1008,35 +1008,17 @@ async def _api_chat_stream_calendar(request, timing, uid, messages, conversation
         # The external calendar was named and no READ grant exists. Answer
         # with the connection guidance instead of dispatching: the model has
         # no calendar data on this turn and must not describe one.
-        async def connect_note_iterator():
-            yield _public_sse("delta", {"delta": recommended_connect_note})
-            done_payload = {"done": True}
-            if uid is not None and store is not None and latest_user_text:
-                try:
-                    saved_id = await store.append_exchange(
-                        uid, conversation_id, latest_user_text,
-                        recommended_connect_note, product_scope=PRODUCT_SCOPE_CHAT,
-                    )
-                except Exception:
-                    saved_id = None
-                if saved_id is not None:
-                    done_payload["conversation_id"] = saved_id
-            yield _public_sse("done", done_payload)
-
-        async def connect_note_timing_iterator():
-            try:
-                async for chunk in connect_note_iterator():
-                    yield chunk
-            finally:
-                timing.emit()
-
-        return StreamingResponse(
-            connect_note_timing_iterator(),
-            status_code=200,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
+        return direct_note_sse_response(
+            recommended_connect_note, timing=timing, uid=uid, store=store,
+            conversation_id=conversation_id, user_text=latest_user_text,
         ), None, None
 
+    guide_response = await api_chat_stream_connection_guide(
+        request, timing, uid, raw, browser_project_id, latest_user_text,
+        conversation_id, store,
+    )
+    if guide_response is not None:
+        return guide_response, None, None
     timing.mark("calendar")
     return None, util_scope, google_connector_turn
 
@@ -1174,7 +1156,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
         tier_id, route_model = tier_binding
         tier_id, route_model, policy, client, stream, latest_user = await _api_chat_stream_dispatch_prepare(request, timing, client, messages, uid, browser_project_id, google_connector_turn, skill, reference_context, tier_binding, a2ui_cards=declared_a2ui_cards(raw))
 
-        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id)  # #9673
+        guard = TurnSaveGuard(store, uid, conversation_id, latest_user, effective_project_id, notice_language=request_language(request))  # #9673
 
         async def body_iterator():
             nonlocal stream, client
@@ -1190,13 +1172,9 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                 answer_parts: list[str] = []
 
                 async def _fail(code: str, *, started: bool, message=None):
-                    # #9632 후속: 실패 턴도 저장하고 프레임 페이로드를 만든다.
-                    # #9591: 이미 받은 답이 있으면 실패 문구 대신 부분 답을 남긴다.
-                    frame_code, copy, use_copy = failure_copy_for(code, started=started)
-                    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
-                    payload = {"error": {"code": frame_code, "message": copy if use_copy or message is None else message}}
-                    if saved: payload["conversation_id"] = saved
-                    return payload
+                    return await failed_stream_turn_payload(
+                        guard, code, started=started,
+                        answer_parts=answer_parts, message=message)
                 try:
                     round_messages = list(messages)
                     continuations_done = 0
@@ -1324,7 +1302,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                         from .chat_pc_drive import (
                             ChatPCDriveError,
                             chat_pc_plan_for_tool,
-                            execute_chat_pc_drive_lane,
+                            execute_chat_pc_drive_lane, lane_save_fields,
                         )
 
                         selected_tool = getattr(tool_call, "name", None)
@@ -1429,7 +1407,7 @@ async def _api_chat_stream_body(request: Request, timing: ChatStreamTiming):
                             # field, so the live answer states "목록만 조회합니다"
                             # without the notice being folded into the answer text.
                             tool_done["scope_notice"] = lane_scope_notice
-                        yield _public_sse("done", tool_done)
+                        yield _public_sse("done", {**tool_done, **lane_save_fields(lane_outcome)})
                         return
 
 
@@ -1564,7 +1542,8 @@ async def api_chat(request: Request) -> JSONResponse:
             existing_conversation = await store.get_conversation(
                 uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="chat_existing_conversation", exc=exc)
             return _history_unavailable()
         if existing_conversation is None:
             return _conversation_not_found()
@@ -1583,7 +1562,8 @@ async def api_chat(request: Request) -> JSONResponse:
             return _model_history_incomplete()
         except OverflowError:
             return _model_history_too_large()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="chat_model_messages", exc=exc)
             return _history_unavailable()
 
     project = None
@@ -1595,7 +1575,8 @@ async def api_chat(request: Request) -> JSONResponse:
             return JSONResponse({"error": {"code": "unauthorized", "message": "프로젝트를 사용하려면 로그인이 필요합니다."}}, status_code=401)
         try:
             project = await store.get_project(uid, effective_project_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_routes", stage="chat_project", exc=exc)
             return _history_unavailable()
         if project is None:
             return _project_not_found()
@@ -1603,7 +1584,8 @@ async def api_chat(request: Request) -> JSONResponse:
         if project_file_store is not None:
             try:
                 project_files = await project_file_store.list_files(uid, effective_project_id)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="chat_routes", stage="chat_project_files", exc=exc)
                 return _project_files_unavailable()
             project_files_context, project_files_used = build_project_files_context(project_files)
 
@@ -1664,7 +1646,10 @@ async def api_chat(request: Request) -> JSONResponse:
     identity_question = is_padiem_identity_question(latest_user_text)
 
     async def _drive_preflight() -> tuple[str | None, tuple[dict[str, str], ...]]:
-        if identity_question:
+        # Explicit Google connector naming belongs to the connector lane (or
+        # its own connection guidance). The generic Drive grounding must not
+        # pre-empt it with a query-error or a Drive-specific 409.
+        if identity_question or google_connector_intent(latest_user_text):
             return (None, ())
         return await drive_general_grounding(request, latest_user_text)
 

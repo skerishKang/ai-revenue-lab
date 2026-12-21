@@ -218,7 +218,8 @@ html body .app-shell .sidebar .history-row .history-actions > .history-more {
   transform: none;
   margin: 0;
 }
-html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item) {
+html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-item, .history-item),
+html body .app-shell .sidebar .conversation-search-input::placeholder {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
@@ -233,6 +234,7 @@ html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-ite
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 1;
 }
 html body .app-shell .sidebar :is(.project-row, .history-row) > :is(.project-manage, .history-actions) {
   flex: 0 0 44px;
@@ -271,8 +273,10 @@ html body .app-shell .sidebar :is(.project-manage, .history-more):focus-visible 
 html body .app-shell .sidebar :is(.project-row, .history-row) {
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0;
+  row-gap: 4px;
   width: 100%;
   min-width: 0;
   min-height: 46px;

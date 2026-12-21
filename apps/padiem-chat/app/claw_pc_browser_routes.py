@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 
 from starlette.requests import Request
@@ -18,6 +19,9 @@ from .claw_pc_browser_command import (
     BROWSER_CALL_REF, PC_BROWSER_OPS, PcBrowserCommandError, browser_scope_claim, pc_browser_command,
 )
 from .claw_pc_browser_failure import failed_browser_dispatch
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 BROWSER_CAPTURE_PATH = "/api/claw/connector/browser-captures/{dispatch_id}"
 _CALL_REF = BROWSER_CALL_REF
@@ -139,7 +143,9 @@ async def _device(request, session, selected, *, owner_ref):
         target = await _owner_command_target(
             request, source, account_ref=account, owner_id=owner_ref, device_id=selected,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_pc_browser_routes", stage="device_resolve", exc=exc)
         return None, mesh._error(503, "oracle_mesh_device_directory_unavailable")
     if not target:
         return None, mesh._error(403, "oracle_mesh_command_unverified")
@@ -207,12 +213,16 @@ async def _browser_call(request: Request, *, product: str):
             return mesh._error(403, "pc_scope_required")
     except mesh.HistoryForbidden:
         return mesh._error(403, "pc_scope_frozen")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_pc_browser_routes", stage="browser_call_run_scope", exc=exc)
         return mesh._error(503, "oracle_mesh_run_unavailable")
     if mode in ("command_status", "result"):
         try:
             dispatch = await store.get_oracle_mesh_dispatch_for_owner(user_id=uid, dispatch_id=payload["dispatch_id"])
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_pc_browser_routes", stage="browser_call_dispatch_load", exc=exc)
             return mesh._error(503, "oracle_mesh_dispatch_unavailable")
         op = _browser_op(dispatch)
         if not op or dispatch.get("run_id") != payload["run_id"] or op not in claim["ops"]:
@@ -242,7 +252,9 @@ async def _browser_call(request: Request, *, product: str):
         except BrowserReceiptError as exc:
             no_answer = failed and exc.code == "browser_original_json_invalid"
             return mesh._error(503, "browser_child_no_answer" if no_answer else exc.code)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_pc_browser_routes", stage="browser_call_receipt", exc=exc)
             return mesh._error(503, "browser_result_unavailable")
     device, error = await _device(request, session, selected, owner_ref=uid)
     if error is not None:
@@ -279,8 +291,9 @@ async def _browser_call(request: Request, *, product: str):
     if response.status_code == 200:
         try:
             await store.update_claw_run_status(uid, payload["run_id"], "running")
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_pc_browser_routes", stage="browser_call_run_running", exc=exc)
     return response
 
 
@@ -323,7 +336,9 @@ async def browser_capture(request: Request):
     try:
         raw, digest = await read_browser_capture(request.app.state.history_store, user_id=uid,
                                                  dispatch_id=request.path_params.get("dispatch_id"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_pc_browser_routes", stage="browser_capture", exc=exc)
         return mesh._error(404, "browser_capture_unavailable")
     return Response(raw, media_type="image/png", headers={**mesh._NO_STORE,
         "X-Content-Type-Options": "nosniff", "X-Padiem-Browser-Capture-Sha256": digest})

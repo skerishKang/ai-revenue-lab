@@ -91,6 +91,10 @@
   const GEN_OFFLINE_COPY = "인터넷 연결을 확인해 주세요.";
   // 임시 완화(2026-11-02 한도 감사): 120초는 긴 생성을 시간으로 죽인다. 근본 해결은 진행 표시 전환.
   const GEN_TIMEOUT_MS = 300000;
+  // 261220 B: 축사·SNS·회의 요청 글은 본문만 받는다. 활동집 사실 확인 규칙은 그대로 둔다.
+  const DRAFT_ONLY_INSTRUCTION = "본문만 쓴다. 굵게 표시 기호(**)·제목 표시·작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
+  // SNS(제목·본문·해시태그)와 회의 정리(번호 항목)는 구분 형식을 지키므로 기호·설명만 막는다.
+  const DRAFT_PLAIN_INSTRUCTION = "굵게 표시 기호(**)와 작성 설명('작성 결과', '남은 일')을 쓰지 않는다.";
 
   function generationFailureText(error) {
     if (error && error.emptyResult) return "생성 실패: 답을 받지 못했습니다. 다시 시도해 주세요.";
@@ -459,10 +463,23 @@
 
   // #8778 A / E: keep the original filename in title/identity while showing
   // a readable manuscript name, update date, and only a genuinely known count.
-  function savedFileCaption(file) {
+  // 261220 D: the list date is the browser's local date, not a UTC string cut.
+  function localDateStamp(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) {
+      return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : "";
+    }
+    const pad = (n) => (n < 10 ? "0" + n : String(n));
+    return parsed.getFullYear() + "-" + pad(parsed.getMonth() + 1) + "-" + pad(parsed.getDate());
+  }
+
+  function savedFileCaptionParts(file) {
     const name = storedName(file);
     let title = name.replace(/\.txt$/i, "");
-    const stamp = String(file.updated_at || file.created_at || "").slice(0, 10)
+    const stamp = localDateStamp(file.updated_at || file.created_at)
       || ((name.match(/\d{4}-\d{2}-\d{2}/) || [])[0]);
     // #8778 #8788: the date is already displayed separately; do not repeat
     // a matching _YYYY-MM-DD suffix in the visible title. The file name used
@@ -472,7 +489,30 @@
     }
     const count = Number(file.content_chars);
     const chars = Number.isFinite(count) && count > 0 ? count + "자" : "";
-    return [title, stamp, chars].filter(Boolean).join(" · ");
+    return { title, stamp, chars, fullName: name };
+  }
+
+  function savedFileCaption(file) {
+    const parts = savedFileCaptionParts(file);
+    return [parts.title, parts.stamp, parts.chars].filter(Boolean).join(" · ");
+  }
+
+  // #10192 3: keep the title, date and count as separate pieces so the 390
+  // list can clamp only the title and never split the date.
+  function applySavedFileCaption(button, file) {
+    const parts = savedFileCaptionParts(file);
+    const title = el("span", "council-saved-title", parts.title);
+    title.setAttribute("title", parts.fullName || parts.title);
+    button.appendChild(title);
+    if (parts.stamp || parts.chars) {
+      const meta = el("span", "council-saved-meta");
+      meta.appendChild(el("span", "council-saved-meta-sep", " · "));
+      if (parts.stamp) meta.appendChild(el("span", "council-saved-date", parts.stamp));
+      if (parts.stamp && parts.chars) meta.appendChild(el("span", "council-saved-meta-sep", " · "));
+      if (parts.chars) meta.appendChild(el("span", "council-saved-count", parts.chars));
+      button.appendChild(meta);
+    }
+    return button;
   }
 
   function addPagedSavedRows(container, list, files, render) {
@@ -622,6 +662,18 @@
     return res.ok || res.status === 404;
   }
 
+  // #9911: the project-file DELETE only marks the row for the 30-day trash;
+  // the same file comes back through the per-file restore route.
+  async function restoreProjectFile(pid, fileId) {
+    const res = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(fileId) + "/restore", {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data && data.file ? data.file : null;
+  }
+
   async function fetchOriginalDataUrl(pid, fileId) {
     const res = await fetch("/api/projects/" + pid + "/files/" + encodeURIComponent(fileId) + "/original", {
       credentials: "include",
@@ -702,8 +754,24 @@
       .replace(/[\\/:*?"<>|]/g, "")
       .trim();
   }
+  // #10201 3: a long generated first line is trimmed to a short title:
+  // drop sentence-like boilerplate tails, stop at sentence punctuation, then
+  // cap at 30 characters on a word boundary.
+  function bookShortTitle(text) {
+    let title = fileNamePart(bookTitleFromDraft(text)).replace(/\.*$/, "").trim();
+    title = title.replace(/\s*(?:을|를)\s*바탕으로.*$/, "").trim();
+    title = title.replace(/\s*에\s*(?:대한|관한).*$/, "").trim();
+    title = title.replace(/\s*(?:내용|기록|활동집)?\s*(?:입니다|이다)\.?$/, "").trim();
+    title = title.replace(/[.!?。？！].*$/, "").trim();
+    if (title.length > 30) {
+      title = title.slice(0, 30).trim();
+      const cut = title.lastIndexOf(" ");
+      if (cut >= 2) title = title.slice(0, cut).trim();
+    }
+    return title;
+  }
   function bookBaseName(text) {
-    const safe = fileNamePart(bookTitleFromDraft(text)).replace(/\.*$/, "").slice(0, 40).trim();
+    const safe = bookShortTitle(text).slice(0, 30).trim();
     if (safe.length < 2) {
       const from = document.getElementById("councilBookStart")?.value || "";
       const to = document.getElementById("councilBookEnd")?.value || "";
@@ -817,6 +885,71 @@
     button.setAttribute("aria-busy", "false");
     button.classList.remove("council-generating");
   }
+  // 261220 B: keep the draft body intact; strip only paired ** markers and a
+  // trailing 작성 결과/남은 일 explanation paragraph (never middle body text).
+  function cleanCouncilDraft(text) {
+    let value = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+    value = value.replace(/\*\*([\s\S]*?)\*\*/g, "$1");
+    let end = value.replace(/\s+$/, "");
+    let removedRemaining = false;
+    for (;;) {
+      const separator = /\n[ \t]*\n/g;
+      let match = null;
+      let last = null;
+      while ((match = separator.exec(end))) last = match;
+      if (!last) break;
+      const paragraph = end.slice(last.index + last[0].length).replace(/^\s+/, "");
+      const startsResult = paragraph.startsWith("작성 결과");
+      const startsRemaining = paragraph.startsWith("남은 일");
+      if (!startsResult && !startsRemaining) break;
+      if (startsRemaining && removedRemaining) break;
+      const head = end.slice(0, last.index).replace(/\s+$/, "");
+      if (!head.trim()) break;
+      end = head;
+      if (startsResult) break;
+      removedRemaining = true;
+    }
+    return end;
+  }
+  // #10192 2: activity-book display cleanup. Only display markers are removed;
+  // the prose itself is untouched. Applied before and after the fact-check pass.
+  function cleanBookDraft(text) {
+    let value = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
+    value = value.replace(/\*\*([\s\S]*?)\*\*/g, "$1");
+    const lines = value.split("\n")
+      .filter((line) => !/^[ \t]*---[ \t]*$/.test(line))
+      .map((line) => {
+        let next = line.replace(/^[ \t]*#{1,6}[ \t]*/, "");
+        next = next.replace(/^([ \t]*)[*-][ \t]+/, "$1· ");
+        return next;
+      });
+    return lines.join("\n");
+  }
+  // 261220 C: the submit button and notice line tick together every second as
+  // '생성 중… N초' and stop as soon as generation ends.
+  function setGeneratingLabel(button, label) {
+    const spin = button.querySelector ? button.querySelector(".council-loading-spinner") : null;
+    button.textContent = label;
+    if (spin && spin.parentNode !== button) button.appendChild(spin);
+  }
+  function startGenerationClock(button, line) {
+    const startedAt = Date.now();
+    let stopped = false;
+    const tick = () => {
+      if (stopped) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      const label = "생성 중… " + seconds + "초";
+      setGeneratingLabel(button, label);
+      setNotice(line, label, "busy");
+    };
+    tick();
+    const id = typeof setInterval === "function" ? setInterval(tick, 1000) : null;
+    return function stopGenerationClock() {
+      if (stopped) return;
+      stopped = true;
+      if (id !== null && typeof clearInterval === "function") clearInterval(id);
+    };
+  }
   // 복사(주 버튼)·저장·다운로드는 모두 결과 본문 바로 아래 한 줄이다.
   function resultPanel(options) {
     const result = el("div", "council-result");
@@ -874,6 +1007,11 @@
   // ── 파일 이름과 사진 줄이기 ─────────────────────────────────────────────
   function fileNamePart(value) {
     return String(value || "").replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim();
+  }
+  // #10201 3: a reopened manuscript keeps its stored file name for downloads
+  // with only the extension swapped.
+  function stripFileExtension(name) {
+    return String(name || "").replace(/\.[^./\\]+$/, "");
   }
   function todayStamp() {
     const now = new Date();
@@ -1220,6 +1358,19 @@
     const list = el("ul", "council-pc-ref-list");
     list.hidden = true;
     box.append(pick, note, list, status);
+    // #10192 4: on a phone the whole reference section folds into one line;
+    // desktop CSS hides this toggle and keeps the original open box.
+    const wrap = el("div", "council-pc-ref-wrap");
+    const toggle = el("button", "council-pc-ref-toggle", "PC 글 참고 열기");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.addEventListener("click", () => {
+      const open = !wrap.classList.contains("is-open");
+      if (open) wrap.classList.add("is-open");
+      else wrap.classList.remove("is-open");
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    wrap.append(toggle, box);
     const files = [];
 
     function say(text) {
@@ -1300,7 +1451,7 @@
     }
 
     return {
-      box,
+      box: wrap,
       check,
       read() {
         const lineBreak = String.fromCharCode(10);
@@ -1532,6 +1683,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n축사 초안을 작성해 주세요. 행사 성격에 맞는 공식 축사 형식으로 작성하고, 인사말과 마무리 인사를 포함해 주세요.";
+    prompt += "\n" + DRAFT_ONLY_INSTRUCTION;
     return prompt;
   }
 
@@ -1564,7 +1716,7 @@
       const form = el("form", "council-form");
       form.id = "councilSpeechForm";
 
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "참고 글"));
       pcSection = createPcReferenceSection();
       refFieldset.appendChild(pcSection.box);
@@ -1668,6 +1820,9 @@
 
       let busy = false;
       let failed = false;
+      // 261220 E: a manuscript reopened from the list keeps its own stored
+      // file name as the save default until a new draft is generated.
+      let reopenedName = null;
       function refreshSave() {
         saveBtn.disabled = busy || failed || !String(output.value || "").trim();
       }
@@ -1692,11 +1847,12 @@
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "council-saved-open";
-          btn.textContent = savedFileCaption(f);
+          applySavedFileCaption(btn, f);
           btn.title = f.name;
           btn.addEventListener("click", async () => {
             const content = await fetchProjectFile(pid, f.id);
             if (typeof content === "string") {
+              reopenedName = storedName(f) || f.name || null;
               setResultValue(output, content);
               result.hidden = false;
               failed = false;
@@ -1740,19 +1896,20 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        reopenedName = null;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(
             buildSpeechPrompt(form, pcSection ? pcSection.read() : ""), "speech",
             (partial) => {
-              setResultValue(output, partial);
+              setResultValue(output, cleanCouncilDraft(partial));
               result.hidden = false;
             },
           );
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
@@ -1761,6 +1918,7 @@
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
@@ -1770,14 +1928,17 @@
         e.preventDefault();
         void runGeneration();
       });
+      function speechDownloadBase() {
+        return reopenedName ? stripFileExtension(reopenedName) : speechBaseName(form);
+      }
       wireCopy(copyBtn, output);
       dlBtn.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        if (text) downloadText(text, speechFileName(form));
+        if (text) downloadText(text, speechDownloadBase() + ".txt");
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxBtn, docxBtn: dlDocxBtn, kind: "speech",
-        baseName: () => speechBaseName(form),
+        baseName: () => speechDownloadBase(),
         title: () => {
           const event = form.querySelector("[name=event]");
           return fileNamePart(event ? event.value : "") || "행사";
@@ -1810,7 +1971,7 @@
         saveBtn.disabled = true;
         saveBtn.textContent = "저장 중…";
         const outcome = await saveCouncilText({
-          pid, name: speechFileName(form), text, kind: "speech", anchor: saveBtn,
+          pid, name: reopenedName || speechFileName(form), text, kind: "speech", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -1845,6 +2006,16 @@
   // time. No LOCAL 1 code is copied — the storage contract is the shipped
   // PADIEM one, re-stated against this app's own DOM.
 
+  // #10201 2: SNS saved names carry the platform ("SNS_인스타그램_…").
+  // Reopening a stored draft restores that tab from the file name.
+  function snsPlatformFromSavedName(name) {
+    const match = /^SNS_(인스타그램|블로그|페이스북)_/.exec(String(name || ""));
+    if (!match) return "";
+    if (match[1] === "인스타그램") return "instagram";
+    if (match[1] === "페이스북") return "facebook";
+    return "blog";
+  }
+
   function buildSnsPrompt(form, platform, photos, references) {
     const d = new FormData(form);
     const event = (d.get("event") || "").trim();
@@ -1876,6 +2047,7 @@
     // #5895: texts brought from the owner's PC are references, never copies.
     if (references) prompt += `\n아래는 사용자의 PC에서 가져온 예전 글입니다. 문체와 어휘, 글의 구성을 참고하되 그대로 옮기지 마세요:\n---\n${references}\n---\n`;
     prompt += "\n제목, 본문, 해시태그를 구분하여 작성해 주세요.";
+    prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
 
@@ -1887,7 +2059,7 @@
     function buildForm(host) {
       const form = el("form", "council-form");
       form.id = "councilSnsForm";
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "참고 글"));
       pcSection = createPcReferenceSection();
       refFieldset.appendChild(pcSection.box);
@@ -1990,8 +2162,17 @@
       photoList.id = "councilSnsPhotoList";
       const photoNote = el("p", "council-photo-note");
       photoNote.id = "councilSnsPhotoNote";
+      // 261220: photo removal asks on a line under the row and the 30-day
+      // trash notice sits under the photo bundle with a one-step 되돌리기.
+      const photoTrashNotice = el("p", "council-tool-notice council-photo-trash-notice");
+      photoTrashNotice.id = "councilSnsPhotoTrashNotice";
+      photoTrashNotice.hidden = true;
+      photoTrashNotice.setAttribute("role", "status");
+      photoTrashNotice.setAttribute("aria-live", "polite");
       photoBox.append(photoHead, photoList, photoNote);
       form.appendChild(photoBox);
+      form.appendChild(photoTrashNotice);
+      let pendingRemove = null;
 
       function photoNoteText() {
         if (platform === "blog") return "블로그는 각 사진을 본문 문단 사이에 삽입합니다. 미리보기에서 위치를 확인하세요.";
@@ -2104,12 +2285,102 @@
           controls.append(up, down, del);
           li.append(img, nameSpan, controls);
           photoList.appendChild(li);
+          if (pendingRemove && String(pendingRemove.id) === String(item.id)) {
+            const confirm = el("li", "council-photo-confirm");
+            confirm.dataset.photoId = String(item.id);
+            confirm.appendChild(el("span", "council-photo-confirm-text", "'" + item.name + "' 사진을 지울까요?"));
+            const yes = el("button", "council-photo-confirm-yes", "지우기");
+            yes.type = "button"; yes.dataset.action = "confirm-remove"; yes.dataset.photoId = String(item.id);
+            const no = el("button", "council-photo-confirm-no", "취소");
+            no.type = "button"; no.dataset.action = "cancel-remove"; no.dataset.photoId = String(item.id);
+            confirm.append(yes, no);
+            photoList.appendChild(confirm);
+          }
         });
+      }
+
+      function showPhotoTrashNotice(removed) {
+        photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
+        if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
+        photoTrashNotice.textContent = "사진을 지웠습니다. 30일 동안 되돌릴 수 있습니다.";
+        const undo = el("button", "council-photo-trash-undo", "되돌리기");
+        undo.type = "button";
+        undo.addEventListener("click", () => { void restoreRemovedPhoto(removed); });
+        photoTrashNotice.appendChild(undo);
+        photoTrashNotice.hidden = false;
+      }
+
+      function hidePhotoTrashNotice() {
+        photoTrashNotice.className = "council-tool-notice council-photo-trash-notice";
+        if (photoTrashNotice.dataset) delete photoTrashNotice.dataset.tone;
+        photoTrashNotice.textContent = "";
+        photoTrashNotice.hidden = true;
+      }
+
+      function showPhotoRestoreFailure(removed) {
+        // Same failure band shape as the save failure: ! + 다시 시도.
+        photoTrashNotice.className = "council-tool-notice council-notice-error council-photo-trash-notice";
+        photoTrashNotice.dataset.tone = "error";
+        photoTrashNotice.textContent = "사진을 되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.";
+        const retry = el("button", "council-notice-retry", "다시 시도");
+        retry.type = "button";
+        retry.addEventListener("click", () => { void restoreRemovedPhoto(removed); });
+        photoTrashNotice.appendChild(retry);
+        photoTrashNotice.hidden = false;
+      }
+
+      async function restoreRemovedPhoto(removed) {
+        const pid = councilProject.get();
+        if (!pid || !removed || !removed.id) return;
+        const restored = await restoreProjectFile(pid, removed.id);
+        if (!restored) { showPhotoRestoreFailure(removed); return; }
+        if (!photos.some((p) => String(p.id) === String(removed.id))) {
+          const at = Math.max(0, Math.min(Number(removed.index) || 0, photos.length));
+          photos.splice(at, 0, {
+            id: removed.id, name: removed.name, dataUrl: removed.dataUrl,
+            position: removed.position || "auto",
+          });
+        }
+        hidePhotoTrashNotice();
+        renderPhotoList();
+        renderPreview();
+        await writePhotoRoster(pid);
       }
 
       photoList.addEventListener("click", async (ev) => {
         const target = ev.target;
         if (!target || !target.dataset) return;
+        const action = target.dataset.action;
+        if (action === "cancel-remove") {
+          pendingRemove = null;
+          renderPhotoList();
+          return;
+        }
+        if (action === "confirm-remove") {
+          const id = String(target.dataset.photoId);
+          const index = photos.findIndex((p) => String(p.id) === id);
+          if (index < 0) { pendingRemove = null; renderPhotoList(); return; }
+          const item = photos[index];
+          const removed = {
+            id: item.id, name: item.name, dataUrl: item.dataUrl,
+            position: item.position, index: index,
+          };
+          const pid = councilProject.get();
+          if (item.id && pid) {
+            const gone = await deleteProjectFile(pid, item.id);
+            if (!gone) { alert("사진 삭제 실패: " + item.name); return; }
+          }
+          photos.splice(index, 1);
+          pendingRemove = null;
+          renderPhotoList();
+          renderPreview();
+          if (item.id && pid) showPhotoTrashNotice(removed);
+          // Every durable composition change (reorder and removal here,
+          // insertion positions on the selects) rewrites the roster file, so
+          // the order and the blog insertion positions outlive the session.
+          await writePhotoRoster(pid);
+          return;
+        }
         // Stored photos carry server ids like "file_<hex>"; local-only rows
         // carry numeric ids. Compare as strings so both resolve.
         const id = String(target.dataset.photoId);
@@ -2120,23 +2391,18 @@
           if (to < 0 || to >= photos.length) return;
           const [moved] = photos.splice(index, 1);
           photos.splice(to, 0, moved);
-        } else if (target.dataset.action === "remove") {
-          const pid = councilProject.get();
-          if (photos[index].id && pid) {
-            const gone = await deleteProjectFile(pid, photos[index].id);
-            if (!gone) { alert("사진 삭제 실패: " + photos[index].name); return; }
-          }
-          photos.splice(index, 1);
+        } else if (action === "remove") {
+          // Ask on a line right under this row; nothing is deleted until 지우기.
+          pendingRemove = { id: id };
+          renderPhotoList();
+          return;
         } else {
           return;
         }
-         renderPhotoList();
-         renderPreview();
-         // Every durable composition change (reorder and removal here,
-         // insertion positions on the selects) rewrites the roster file, so
-         // the order and the blog insertion positions outlive the session.
-         await writePhotoRoster(councilProject.get());
-       });
+        renderPhotoList();
+        renderPreview();
+        await writePhotoRoster(councilProject.get());
+      });
 
       // #5728/#5895: with a linked PC, 사진 추가 reuses the shared 가져오기
       // dialog and the picked PC file is read through /api/pc/file into this
@@ -2326,7 +2592,8 @@
         savedList.appendChild(ul);
         addPagedSavedRows(savedList, ul, drafts, (f) => {
           const li = el("li", "council-saved-item");
-          const btn = el("button", "council-saved-open", savedFileCaption(f));
+          const btn = el("button", "council-saved-open");
+          applySavedFileCaption(btn, f);
           btn.title = f.name;
           btn.type = "button";
           btn.addEventListener("click", async () => {
@@ -2335,9 +2602,22 @@
               setNotice(notice, "저장된 SNS 글의 본문을 읽을 수 없습니다.", "error");
               return;
             }
+            const savedName = storedName(f) || f.name || "";
+            reopenedName = savedName || null;
             setResultValue(output, content);
             result.hidden = false;
             failed = false;
+            const savedPlatform = snsPlatformFromSavedName(savedName);
+            if (savedPlatform) {
+              const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab"))
+                .find((t) => t.dataset.platform === savedPlatform);
+              if (targetTab) targetTab.click();
+              else {
+                platform = savedPlatform;
+                title.textContent = ({ blog: "블로그", facebook: "페이스북", instagram: "인스타그램" })[savedPlatform] + " 게시글";
+              }
+              showSnsView(false);
+            }
             refreshSave();
             setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
           });
@@ -2422,6 +2702,8 @@
 
       let busy = false;
       let failed = false;
+      // 261220 E: an SNS draft reopened from the list saves under its own name.
+      let reopenedName = null;
       function refreshSave() {
         saveBtn.disabled = busy || failed || !String(output.value || "").trim();
       }
@@ -2429,20 +2711,21 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        reopenedName = null;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(
             buildSnsPrompt(form, platform, photos, pcSection ? pcSection.read() : ""), "sns",
             (partial) => {
-              setResultValue(output, partial);
+              setResultValue(output, cleanCouncilDraft(partial));
               result.hidden = false;
               showSnsView(false);
             },
           );
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           showSnsView(false);
           failed = false;
@@ -2455,6 +2738,7 @@
             showSnsView(true);
           }
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
@@ -2465,18 +2749,25 @@
         void runGeneration();
       });
       wireCopy(copyB, output);
-      /** SNS_행사명_날짜 (행사명이 비면 플랫폼 게시글 이름) — 저장·내려받기·PC 저장이 같은 줄기를 쓴다. */
+      /** SNS_행사명_날짜 (행사명이 비면 '게시글') — 저장·내려받기 이름이 같은 줄기를 쓴다. */
       function snsStoredName() {
         const event = form.querySelector("[name=event]");
-        return "SNS_" + tabNames[platform] + "_" + (fileNamePart(event ? event.value : "") || title.textContent || "게시글") + "_" + todayStamp();
+        const eventPart = fileNamePart(event ? event.value : "") || "게시글";
+        return "SNS_" + tabNames[platform] + "_" + eventPart + "_" + todayStamp();
+      }
+      function snsSaveName() {
+        return reopenedName || (snsStoredName() + ".txt");
+      }
+      function snsDownloadBase() {
+        return stripFileExtension(snsSaveName());
       }
       dlB.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        if (text) downloadText(text, snsStoredName() + ".txt");
+        if (text) downloadText(text, snsSaveName());
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "sns",
-        baseName: () => "SNS_" + tabNames[platform] + "_" + (title.textContent || "게시글") + "_" + todayStamp(),
+        baseName: () => snsDownloadBase(),
         title: () => title.textContent || "게시글",
         text: () => String(output.value || "").trim(),
       });
@@ -2507,7 +2798,7 @@
         // 새 이름/덮어쓰기. The platform name stays the fallback when no event
         // was typed. Stored drafts are listed by their doc_kind, not by name.
         const outcome = await saveCouncilText({
-          pid, name: snsStoredName() + ".txt", text, kind: "sns", anchor: saveBtn,
+          pid, name: snsSaveName(), text, kind: "sns", anchor: saveBtn,
         });
         saveBtn.textContent = "내 기록에 저장";
         refreshSave();
@@ -2558,6 +2849,7 @@
     if (attendees) prompt += `참석자: ${attendees}\n`;
     prompt += `회의 내용:\n${content}\n\n`;
     prompt += "다음 항목으로 정리해 주세요:\n1. 회의 요약 (3-5문장)\n2. 주요 논의사항 (bullet)\n3. 결정사항 (bullet)\n4. 후속 업무 (담당자/일정이 원문에 있으면 포함)\n5. 미해결 사항";
+    prompt += "\n" + DRAFT_PLAIN_INSTRUCTION;
     return prompt;
   }
 
@@ -2598,7 +2890,7 @@
       // file brought here is the meeting text itself, not a style reference,
       // so it goes into 회의 내용 where the writer can trim it before the
       // summary. Same PC window, same reads (#5895/#6584) — no new path.
-      const refFieldset = el("fieldset", "council-fieldset");
+      const refFieldset = el("fieldset", "council-fieldset council-pc-ref-fieldset");
       refFieldset.appendChild(el("legend", null, "회의 원문 가져오기"));
       pcSection = createPcReferenceSection({
         pickLabel: "내 PC에서 회의 원문 가져오기",
@@ -2673,15 +2965,15 @@
         if (busy) return;
         busy = true;
         const originalSubmitLabel = beginGeneration(submitBtn);
+        const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
         refreshSave();
-        setNotice(notice, "생성 중…", "busy");
         try {
           const answer = await apiChat(buildMeetingPrompt(form), "meeting", (partial) => {
-            setResultValue(output, partial);
+            setResultValue(output, cleanCouncilDraft(partial));
             result.hidden = false;
           });
-          setResultValue(output, answer);
+          setResultValue(output, cleanCouncilDraft(answer));
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
@@ -2690,6 +2982,7 @@
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
+          stopClock();
           busy = false;
           endGeneration(submitBtn, originalSubmitLabel);
           refreshSave();
@@ -2699,18 +2992,18 @@
         e.preventDefault();
         void runGeneration();
       });
+      function meetingDownloadBase() {
+        const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
+        return titlePart;
+      }
       wireCopy(copyB, output);
       dlB.addEventListener("click", () => {
         const text = String(output.value || "").trim();
-        const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
-        if (text) downloadText(text, "회의_" + titlePart + "_" + todayStamp() + ".txt");
+        if (text) downloadText(text, meetingDownloadBase() + ".txt");
       });
       wireResultDownloads({
         hwpxBtn: dlHwpxB, docxBtn: dlDocxB, kind: "meeting",
-        baseName: () => {
-          const titlePart = fileNamePart(form.querySelector("[name=title]")?.value) || "회의";
-          return "회의_" + titlePart + "_" + todayStamp();
-        },
+        baseName: () => meetingDownloadBase(),
         title: () => fileNamePart(form.querySelector("[name=title]")?.value) || "회의",
         text: () => String(output.value || "").trim(),
       });
@@ -2791,7 +3084,6 @@
         factResult.id = "councilBookFactResult";
         factResult.setAttribute("role", "status");
         factResult.hidden = true;
-        bookResult.append(factCheck, factResult);
         bookResult.appendChild(el("h3", null, "활동집 초안"));
         const bookOutput = document.createElement("textarea");
         bookOutput.id = "councilBookOutput";
@@ -2823,6 +3115,9 @@
         bookActions.append(bookCopy, bookSave, bookHwpx, bookDocx, bookDl, bookPcSave);
         bookActions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
         bookResult.appendChild(bookActions);
+        // #10192 2: the fact-check guidance comes after the result body/actions,
+        // so it never reads before the draft itself.
+        bookResult.append(factCheck, factResult);
 
         const bookBtn = el("button", "council-generate", "선택 기록으로 활동집 초안 생성");
         bookBtn.type = "button";
@@ -3047,24 +3342,26 @@
             factResult.hidden = true;
             stage = "generate";
             const answer = await apiChat(buildBookPrompt(contents), "meeting", (partial) => {
-              setResultValue(bookOutput, partial);
+              setResultValue(bookOutput, cleanBookDraft(partial));
               bookResult.hidden = false;
             });
+            const draft = cleanBookDraft(answer);
+            setResultValue(bookOutput, draft);
             // Same stream route and util scope as the generation call: a second
             // pass brings overstated sentences back to the source level.
-            let final = answer;
+            let final = draft;
             let factMessage = "";
             try {
-              const checked = await apiChat(buildBookFactCheckPrompt(contents, answer), "meeting");
+              const checked = await apiChat(buildBookFactCheckPrompt(contents, draft), "meeting");
               const countMatch = /(?:^|\n)\s*고친\s*곳\s*:\s*(\d+)\s*$/.exec(checked);
               const count = countMatch ? Number(countMatch[1]) : 0;
-              final = (countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
+              final = cleanBookDraft(countMatch ? checked.slice(0, countMatch.index) : checked).replace(/\s+$/, "");
               factMessage = count > 0 ? "원문과 대조해 " + count + "곳을 고쳤습니다" : "원문과 대조했습니다";
             } catch (_) {
               // Keep the first draft; only the notice tells the writer to check.
               factMessage = "원문 대조를 하지 못했습니다. 사실관계를 직접 확인해 주세요";
             }
-            setResultValue(bookOutput, final);
+            setResultValue(bookOutput, cleanBookDraft(final));
             factResult.textContent = factMessage;
             factResult.hidden = !factMessage;
             bookResult.hidden = false;
@@ -3143,6 +3440,9 @@
           if (current && currentResult) {
             current.value = text;
             currentResult.hidden = false;
+            // #10201 1: the rebuilt editor starts with an empty draft, so its
+            // save button is disabled until the restored text is accounted for.
+            if (currentSave) currentSave.disabled = !String(current.value || "").trim();
           }
           currentSave.textContent = "저장됨";
           setTimeout(() => { currentSave.textContent = "활동집 저장"; }, 1500);

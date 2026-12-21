@@ -6,6 +6,7 @@ P01/PC/file/tool grants. A presentation cookie alone never produces an allow.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -26,11 +27,13 @@ from .control_plane_identity_shadow import (
     request_canonical_session_id,
     resolve_refreshed_session,
 )
+from .swallowed_failure_log import log_swallowed_failure
 
 
 ACCESS_PATH = "/api/home/product-access"
 BUNDLE_AUTHORITY_ID = "padiem-chat-claw-bundle-v1"
 _HEADERS = {"cache-control": "private, no-store", "vary": "Cookie", "x-content-type-options": "nosniff"}
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,7 +81,9 @@ async def home_product_access(request: Request) -> JSONResponse:
     store = request.app.state.history_store
     try:
         user = await store.get_user(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="home_product_access_routes", stage="load_user", exc=exc)
         return _error(503, "product_access_unavailable")
     if user is None:
         return _error(401, "authentication_required")
@@ -107,5 +112,8 @@ async def home_product_access(request: Request) -> JSONResponse:
         if set(projection.available_product_ids) != set(PADIEM_HOME_PRODUCT_IDS):
             return _error(503, "product_access_unavailable")
         return JSONResponse(projection.to_browser_dict(), headers=_HEADERS)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="home_product_access_routes",
+            stage="resolve_product_access", exc=exc)
         return _error(503, "product_access_unavailable")

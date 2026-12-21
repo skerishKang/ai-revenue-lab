@@ -15,6 +15,7 @@ from typing import Any
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
 from .chat_failed_turn import category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
+from .swallowed_failure_log import log_swallowed_failure
 
 from .history_constants import MAX_HISTORY_MESSAGE_CHARS, MAX_MODEL_CONTEXT_BYTES, _require_product_scope, strip_pc_session_confirmation_marker
 from .history_errors import HistoryContextIncomplete, HistoryError
@@ -89,7 +90,9 @@ class StoreCore:
             return MEMBER_LIMITS
         try:
             verified = await self._verified_pc_limits_for_owner(user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_store_core", stage="history_tier_limits", exc=exc)
             # A failed or unreadable grade is the member row, never the admin row.
             return MEMBER_LIMITS
         return for_pc_limits(verified)
@@ -172,14 +175,26 @@ class StoreCore:
         bucket = self.full_context_bucket
         if bucket is None:
             return
+        failed: list[str] = []
         for key in keys:
             try:
                 result = bucket.delete(key)
                 if inspect.isawaitable(result):
                     await result
-            except Exception:
-                # DB owner/row authority remains independent of R2 cleanup.
-                pass
+            except Exception as exc:
+                # DB owner/row authority remains independent of R2 cleanup;
+                # the key waits in the existing daily cleanup pending table.
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="delete_full_keys", exc=exc)
+                failed.append(key)
+        if failed:
+            from .account_object_cleanup import queue_failed_object_keys
+
+            await queue_failed_object_keys(
+                getattr(self, "db", None), failed, logger=_LOG,
+                event="history_store_core", stage="queue_failed_object_keys",
+            )
 
     async def _delete_orphan_full_keys(self, keys: list[tuple[str, str]]) -> None:
         """Remove only the originals whose own message row never landed.
@@ -198,7 +213,10 @@ class StoreCore:
         for message_id, key in keys:
             try:
                 landed = await self._first("SELECT id FROM messages WHERE id=?", message_id)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="delete_orphan_full_keys", exc=exc)
                 continue
             if not isinstance(landed, dict):
                 orphan_keys.append(key)

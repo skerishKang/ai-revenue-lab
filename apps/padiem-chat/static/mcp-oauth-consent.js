@@ -79,6 +79,7 @@
       const fallback = safeLoginUrl(requested);
       if (fallback !== "/") next = fallback;
     } catch (_) {}
+    let handedOff = false;
     fetch(target, {
       method: "POST",
       credentials: "same-origin",
@@ -86,8 +87,17 @@
       redirect: "manual",
       headers: {"Content-Type": "application/json", Accept: "application/json"},
       body: "{}",
-    }).catch(() => {}).finally(() => {
-      window.location.assign(next);
+    }).then((response) => {
+      if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
+        handedOff = true;
+        window.location.assign(next);
+        return;
+      }
+      showStatus("mcp-oauth-switch-failed");
+    }).catch(() => {
+      showStatus("mcp-oauth-switch-failed");
+    }).finally(() => {
+      if (!handedOff) switchSubmitting = false;
     });
   }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 from pathlib import Path
 
@@ -24,18 +25,17 @@ class _FakePage:
         return self.packed
 
 
-@pytest.mark.asyncio
-async def test_sample_returns_state_and_page_clock_evidence() -> None:
+def test_sample_returns_state_and_page_clock_evidence() -> None:
     state = {"progress": 0.71, "portalOpacity": 0.62}
     evidence: list[dict] = []
-    sample = await timing.sample_at_page_clock(
+    sample = asyncio.run(timing.sample_at_page_clock(
         _FakePage({"sampledMs": 903.5, "frames": 54, "fps": 59.8, "state": state}),
         started_ms=100.0,
         target_ms=900.0,
         read_expr="() => ({})",
         evidence_log=evidence,
         label="glass-mid-900ms",
-    )
+    ))
 
     assert sample == {
         "state": state,
@@ -89,16 +89,15 @@ def test_normal_assertion_failure_records_settle_timing_and_state() -> None:
     ]
 
 
-@pytest.mark.asyncio
-async def test_overshoot_evidence_retains_sample_state() -> None:
+def test_overshoot_evidence_retains_sample_state() -> None:
     state = {"progress": 0.67}
     with pytest.raises(timing.TimingOvershoot) as caught:
-        await timing.sample_at_page_clock(
+        asyncio.run(timing.sample_at_page_clock(
             _FakePage({"sampledMs": 1_050.0, "frames": 4, "fps": 3.5, "state": state}),
             started_ms=100.0,
             target_ms=900.0,
             read_expr="() => ({})",
-        )
+        ))
 
     assert caught.value.evidence == {
         "label": "",

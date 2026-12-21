@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 from urllib.parse import urlencode
@@ -12,6 +13,9 @@ from .auth import SESSION_COOKIE
 from .auth_routes import auth_ready, current_user_id
 from .github_oauth_provider import GITHUB_CLIENT_ID
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATE_COOKIE = "padiem_claw_github_oauth_state"
 CALLBACK_PATH = "/api/connectors/github/callback"
@@ -31,7 +35,9 @@ async def _owner(request: Request) -> str | None:
         return None
     try:
         return uid if await store.get_user(uid) is not None else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="owner", exc=exc)
         return None
 
 def _callback(request: Request) -> str | None:
@@ -58,7 +64,9 @@ async def github_start(request: Request) -> Response:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     try:
         await store.begin(user_id=uid, session=session, state=state, verifier=verifier)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_start", exc=exc)
         return _error("github_state_unavailable")
     params = {"client_id": GITHUB_CLIENT_ID, "redirect_uri": callback,
               "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
@@ -101,7 +109,9 @@ async def github_callback(request: Request) -> Response:
         installation_id = await provider.installation(tokens["access_token"])
         await store.save(user_id=uid, github_user_id=github_id, login=login,
                          installation_id=installation_id, **tokens)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_callback", exc=exc)
         return _clear(_error("github_oauth_exchange_failed"))
     return _clear(RedirectResponse("/?claw-github=connected", status_code=303, headers=HEADERS))
 
@@ -134,7 +144,9 @@ async def _credentials(request: Request):
         if actual_id != status["installation_id"]:
             return uid, None, None, "github_installation_changed"
         return uid, tokens["access_token"], status, None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="credentials", exc=exc)
         return uid, None, None, "github_authority_unavailable"
 
 async def github_installation_settings(request: Request) -> Response:
@@ -156,7 +168,9 @@ async def github_status(request: Request):
         return _error("github_connector_unavailable")
     try:
         status = await store.status(uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_status", exc=exc)
         return _error("github_authority_unavailable")
     if status and status.get("enabled") is False:
         return JSONResponse({"ok": True, "state": "off", "linked": True,
@@ -187,7 +201,9 @@ async def github_repositories(request: Request):
     _, provider = _ports(request)
     try:
         repos = await provider.repositories(token, state["installation_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_repositories", exc=exc)
         return _error("github_repositories_unavailable")
     return JSONResponse({"ok": True, "repositories": repos}, headers=HEADERS)
 
@@ -213,7 +229,9 @@ async def github_pause(request: Request):
         if not await store.status(uid):
             return _error("github_not_connected", 409)
         await store.set_enabled(uid, False)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_pause", exc=exc)
         return _error("github_pause_failed")
     return JSONResponse({"ok": True, "state": "off", "linked": True}, headers=HEADERS)
 
@@ -238,8 +256,9 @@ async def github_resume(request: Request):
     except Exception:
         try:
             await store.set_enabled(uid, False)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="github_oauth_routes", stage="github_resume", exc=exc)
         return _error("github_resume_failed")
     return JSONResponse({"ok": True, "state": "on", "linked": True}, headers=HEADERS)
 
@@ -260,7 +279,9 @@ async def github_disconnect(request: Request):
         return _error("github_connector_unavailable")
     try:
         await store.disconnect(uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="github_oauth_routes", stage="github_disconnect", exc=exc)
         return _error("github_disconnect_failed")
     # Local credential revocation is authoritative; user may separately revoke GitHub App access.
     return JSONResponse({"ok": True, "state": "off"}, headers=HEADERS)

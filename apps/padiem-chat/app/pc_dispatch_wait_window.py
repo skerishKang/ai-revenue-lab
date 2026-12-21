@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 from collections.abc import Awaitable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 #: PC no-response notice. Only for a dispatch that was actually registered
 #: and then failed to answer: the PC side is the side to check. No English,
@@ -23,11 +23,12 @@ from typing import TypeVar
 PC_DISPATCH_NO_RESULT_TEXT = (
     "PC가 응답하지 않습니다. PC가 켜져 있고 PADIEM 연결 프로그램이 실행 중인지 확인한 뒤 다시 시도해 주세요."
 )
-#: The window ended before any dispatch existed. The slow side was answer
-#: preparation, never the PC, so this copy must not ask for a PC check.
+#: No dispatch was visible at Chat's check. The Engine may still register one
+#: afterwards, so this copy must not claim the PC work never started and must
+#: not ask for a PC check: it names only that the result was not confirmed.
 PC_PRE_DISPATCH_WAIT_TEXT = (
     "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
-    "PC 작업은 시작되지 않았습니다. 잠시 후 다시 시도해 주세요."
+    "PC 작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
 )
 #: The closed reason word the timing line carries when the turn window ended
 #: first. Same shape as the #7857 append reasons: a lower-case word only.
@@ -38,6 +39,27 @@ PC_RESULT_WINDOW_EXPIRED = "pc_result_window_expired"
 PC_RESULT_WAITING_TEXT = (
     "PC 작업은 계속 진행 중입니다. 결과가 오면 이 대화에서 다시 볼 수 있습니다."
 )
+PC_DISPATCH_NO_RESULT_TEXTS = {
+    "ko": PC_DISPATCH_NO_RESULT_TEXT,
+    "en": (
+        "The PC did not respond. Check that the PC is on and the PADIEM "
+        "connector is running, then try again."
+    ),
+}
+PC_PRE_DISPATCH_WAIT_TEXTS = {
+    "ko": PC_PRE_DISPATCH_WAIT_TEXT,
+    "en": (
+        "Answer preparation took too long, so this request could not be completed. "
+        "We couldn't confirm the PC task result. Please try again shortly."
+    ),
+}
+PC_RESULT_WAITING_TEXTS = {
+    "ko": PC_RESULT_WAITING_TEXT,
+    "en": (
+        "The PC task is still in progress. When the result arrives, you can "
+        "see it again in this conversation."
+    ),
+}
 _RESULT_STILL_PENDING = contextvars.ContextVar(
     "pc_result_still_pending_after_chat_window", default=None,
 )
@@ -50,14 +72,42 @@ _WAIT_REASON = contextvars.ContextVar(
 )
 # PR1.1 (나): the dispatch_state verdict of the most recent expired window in
 # this context. The NDJSON lane reads it to pin the tool_failed card label:
-# "none" (never registered) reads as work that never started; anything else
-# keeps the registered-PC failure wording. Fail-closed default is "pending".
+# "none" (no dispatch visible at the check) reads as unconfirmed because a
+# late dispatch may still exist; anything else keeps the registered-PC
+# failure wording. Fail-closed default is "pending".
 _DISPATCH_STATE = contextvars.ContextVar(
     "pc_dispatch_expiry_state", default="pending",
 )
 _DISPATCH_STATES = frozenset({"none", "pending", "failed"})
 
 _Result = TypeVar("_Result")
+
+
+def request_language(request: Any) -> str:
+    """Fold the request's first Accept-Language tag to a Chat UI locale."""
+
+    headers = getattr(request, "headers", None)
+    try:
+        raw = headers.get("accept-language") if headers is not None else ""
+    except Exception:
+        raw = ""
+    first = raw.split(",")[0].strip().lower() if isinstance(raw, str) else ""
+    return "en" if first.startswith("en") else "ko"
+
+
+def pc_wait_text(
+    kind: str, request: Any = None, *, language: str | None = None,
+) -> str:
+    """Return the Korean or English PC wait notice for one closed kind."""
+
+    tables = {
+        "no_result": PC_DISPATCH_NO_RESULT_TEXTS,
+        "pre_dispatch": PC_PRE_DISPATCH_WAIT_TEXTS,
+        "waiting": PC_RESULT_WAITING_TEXTS,
+    }
+    table = tables.get(kind, PC_PRE_DISPATCH_WAIT_TEXTS)
+    lang = language if language in ("ko", "en") else request_language(request)
+    return table.get(lang, table["ko"])
 
 
 def reset_wait_reason() -> None:
@@ -175,16 +225,21 @@ async def await_pc_dispatch(
 __all__ = [
     "PC_DISPATCH_NO_RESULT_CODE",
     "PC_DISPATCH_NO_RESULT_TEXT",
+    "PC_DISPATCH_NO_RESULT_TEXTS",
     "PC_DISPATCH_WAIT_NONE",
     "PC_PRE_DISPATCH_WAIT_TEXT",
+    "PC_PRE_DISPATCH_WAIT_TEXTS",
     "PC_RESULT_WINDOW_EXPIRED",
     "PC_RESULT_WAITING_TEXT",
+    "PC_RESULT_WAITING_TEXTS",
     "dispatch_state",
     "dispatched_or_uncertain",
     "last_dispatch_state",
     "note_dispatch_state",
     "note_result_still_pending",
+    "pc_wait_text",
     "pending_run_id",
+    "request_language",
     "result_still_pending",
     "await_pc_dispatch",
     "last_wait_reason",

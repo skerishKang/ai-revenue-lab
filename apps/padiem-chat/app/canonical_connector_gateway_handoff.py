@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 import re
 from typing import Any, Callable, Protocol
 
@@ -22,7 +23,10 @@ from .canonical_connector_credential_handoff import (
     DeviceCredentialInstallAck,
     parse_install_ack,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from padiem_control_plane.local_agent_broker_pairing import MAX_PAIRING_CREDENTIAL_BYTES
+
+_LOG = logging.getLogger(__name__)
 
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+\-]{0,255}$")
 _PUBLIC_BINDING_FIELDS = frozenset({
@@ -241,7 +245,10 @@ class CanonicalGatewayProtectedHandoff:
             return await self._gateway.authenticate_ack_sender(
                 lease=self._lease, ack=ack,
             ) is True
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="canonical_connector_gateway_handoff",
+                stage="verify_authenticated_ack", exc=exc)
             return False
 
 

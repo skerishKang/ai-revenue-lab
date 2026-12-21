@@ -178,7 +178,6 @@ def create_app() -> Starlette:
     from app.pilot.model_admin_ops import router as model_admin_ops_router
     # One-step Provider registration on the same proof (#9346).
     from app.pilot.provider_register import router as provider_register_router
-    from app.pilot.pc_work_metrics_routes import router as pc_work_metrics_router
     # One image page per request under its own bounded policy (#5568). The
     # route itself is off unless the deployment opens B14_SCAN_READ_ENABLED.
     from app.pilot.scan_read_routes import router as scan_read_router
@@ -192,7 +191,6 @@ def create_app() -> Starlette:
         *pilot_api_router.routes,
         *pilot_stream_router.routes,
         *provider_readiness_router.routes,
-        *pc_work_metrics_router.routes,
         *call_ledger_admin_router.routes,
         *credential_slots_router.routes,
         *model_admin_ops_router.routes,

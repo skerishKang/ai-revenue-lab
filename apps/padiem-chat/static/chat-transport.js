@@ -14,6 +14,10 @@
   function orchestrationStreamingEnabled() {
     return window.PADIEM_CHAT_ORCHESTRATION_STREAM !== false;
   }
+  function requestLanguage() {
+    const lang = globalThis.__padiemLocale?.getCurrent?.();
+    return lang === "en" ? "en" : "ko";
+  }
   function invalidateOrchestrationReady() { orchestrationReadyAt = 0; }
   function orchestrationReadyCached() {
     return orchestrationReadyAt > 0 && Date.now() - orchestrationReadyAt < ORCHESTRATION_STATUS_TTL_MS;
@@ -199,7 +203,9 @@
             return { event: "delta", data: JSON.stringify({ delta: data.text }) };
           }
           if (data.type === "error") {
-            return { event: "error", data: JSON.stringify({ error: { code: data.code } }) };
+            const payload = { error: { code: data.code } };
+            if (typeof data.save_notice === "string" && data.save_notice) payload.save_notice = data.save_notice;
+            return { event: "error", data: JSON.stringify(payload) };
           }
           if (data.type === "event") {
             return { event: "orchestration_event", data: JSON.stringify(data.event || {}) };
@@ -415,7 +421,7 @@
     const { body, contentType } = attachmentRequestBody(wire);
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": contentType, "Accept": "application/json" },
+      headers: { "Content-Type": contentType, "Accept": "application/json", "Accept-Language": requestLanguage() },
       body,
       signal,
     });
@@ -457,7 +463,7 @@
   async function postOrchestration(path, payload, signal, requestPayload) {
     const response = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      headers: { "Content-Type": "application/json", "Accept": "application/json", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -543,6 +549,7 @@
     // its own field. It rides the completion frame so the live answer shows
     // the same notice a reload would show; the answer text is untouched.
     if (typeof data.scope_notice === "string" && data.scope_notice) donePayload.scope_notice = data.scope_notice;
+    if (typeof data.save_notice === "string" && data.save_notice) donePayload.save_notice = data.save_notice;
     if (Array.isArray(data.evidence) && data.evidence.length) donePayload.evidence = data.evidence;
     if (data.tool && typeof data.tool === "object") donePayload.tool = data.tool;
     if (data.pc_pending === true || data.decision_status === "pc_command_pending") {
@@ -661,7 +668,7 @@
   async function requestContinuation(payload, signal) {
     const response = await fetch("/api/chat/continue", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -693,7 +700,7 @@
 
     const response = await fetch("/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+      headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "Accept-Language": requestLanguage() },
       body: JSON.stringify(wire),
       signal,
     });
@@ -763,7 +770,7 @@
     }
     const response = await fetch("/api/orchestration", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson" },
+      headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "Accept-Language": requestLanguage() },
       body: JSON.stringify(payload || {}),
       signal,
     });

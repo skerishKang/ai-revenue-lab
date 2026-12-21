@@ -167,8 +167,9 @@ def test_the_pc_bridge_reuses_the_existing_pc_routes_only() -> None:
 # #8778 A: the Node harness must observe in-flight disabled/aria-busy and restoration.
 def test_shipped_streaming_resets_the_busy_submit_button() -> None:
     obs = run("streaming")
+    # #10167 C: '생성 중… N초' ticks while the answer streams; disabled/aria-busy/spinner stay intact.
     assert obs["during"] == {
-        "text": "생성 중…",
+        "text": "생성 중… 0초",
         "disabled": True,
         "busy": "true",
         "spinner": 1,

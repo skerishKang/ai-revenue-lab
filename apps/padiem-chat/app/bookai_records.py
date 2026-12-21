@@ -1,10 +1,17 @@
-"""COM2 BookAI records API: signed subject, SQLite persistence, protocol v1."""
+"""COM2 BookAI records API: signed subject, SQLite persistence, protocol v1.
+
+Trash tombstones stay as deleted=1 rows with their original payload so offline
+devices can receive the deletion. A permanent purge marker (`purged: true`)
+contains no original content and is only a sync signal; expired tombstones and
+markers are hard-deleted by the daily purge pass.
+"""
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
 import time
+from datetime import datetime, timezone
 from typing import Any, Mapping
 from urllib.parse import parse_qs
 
@@ -56,6 +63,12 @@ def _records(body):
         if row["record_id"] in seen:
             raise ValueError("duplicate_record_id")
         seen.add(row["record_id"])
+        if row["payload"].get("purged") is True:
+            meta = row["payload"].get("_bookai")
+            if not isinstance(meta, dict) or any(
+                    not isinstance(meta.get(key), str) or not meta.get(key)
+                    for key in ("key", "mode", "slot")):
+                raise ValueError("invalid_record")
         # Reject non-UTF-8 lone surrogates before an atomic DB batch starts.
         json.dumps(row, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return data["records"]
@@ -72,6 +85,14 @@ def _query(raw):
             raise ValueError("invalid_query")
         result.append(int(value))
     return tuple(result)
+
+
+def _purged_payload(payload):
+    """Keep only the sync-addressing metadata; never store original content."""
+    meta = payload.get("_bookai") if isinstance(payload, dict) else None
+    clean = {key: meta[key] for key in ("key", "mode", "slot")
+             if isinstance(meta, dict) and isinstance(meta.get(key), str)}
+    return {"_bookai": clean, "purged": True}
 
 
 class BookAIAccountDeleted(RuntimeError):
@@ -115,6 +136,12 @@ class BookAIRecordsStore:
         allowed, values = account_deletion_allowed_sql(subject, now=now)
         statements = [self._db.prepare(f"SELECT {allowed} AS allowed").bind(*values)]
         for row in records:
+            # A permanent purge marker replaces the original content with the
+            # minimal sync metadata and always stays deleted; the original bytes
+            # never enter the database. Ordinary trash tombstones keep payload.
+            purged = row["payload"].get("purged") is True
+            stored_payload = _purged_payload(row["payload"]) if purged else row["payload"]
+            stored_deleted = 1 if purged else int(row["deleted"])
             # The conditional UPSERT is the LWW decision, inside one transaction.
             # Equal timestamps are idempotent: preserve the current row.
             statements.append(self._db.prepare(
@@ -126,8 +153,8 @@ class BookAIRecordsStore:
                 "payload=excluded.payload, updated_at=excluded.updated_at, deleted=excluded.deleted "
                 "WHERE excluded.updated_at > bookai_records.updated_at"
             ).bind(subject, row["record_id"], row["book_id"], row["locator"], row["kind"],
-                   json.dumps(row["payload"], ensure_ascii=False, allow_nan=False, separators=(",", ":")),
-                   row["updated_at"], int(row["deleted"]), *values))
+                   json.dumps(stored_payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+                   row["updated_at"], stored_deleted, *values))
             # Read the winner in the SAME transaction, never a pre-read/write race.
             statements.append(self._db.prepare(
                 "SELECT updated_at FROM bookai_records WHERE subject=? AND record_id=? "
@@ -140,6 +167,61 @@ class BookAIRecordsStore:
             if results[i * 2 + 2]["results"][0]["updated_at"] > row["updated_at"]
         ]
         return {"accepted": len(records) - len(kept), "kept_newer": kept}
+
+
+async def _bookai_records_table_exists(binding: Any) -> bool:
+    row = await binding.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bookai_records'"
+    ).first()
+    return row is not None
+
+
+def _changes(outcome: Any) -> int:
+    meta = outcome.get("meta") if isinstance(outcome, dict) else getattr(outcome, "meta", None)
+    if isinstance(meta, dict):
+        try:
+            return int(meta.get("changes") or 0)
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+async def purge_expired_bookai_records(
+    binding: Any,
+    *,
+    retention_days: int = 30,
+    batch_size: int = 1000,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Hard-delete one bounded batch of BookAI tombstones older than retention.
+
+    The tombstone timestamp is the record's ``updated_at`` (Unix milliseconds):
+    when a live record is removed, the client writes the tombstone with the
+    deletion time; restoring makes it live again and re-deleting stamps a fresh
+    time. No schema change is needed.
+    """
+    if retention_days < 0:
+        raise ValueError("retention_days must not be negative")
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    if not await _bookai_records_table_exists(binding):
+        return {"records": 0}
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    cutoff_ms = int(current.astimezone(timezone.utc).timestamp() * 1000) - retention_days * 86_400_000  # tier-limit-keep: 1 휴지통 30일 보관 기준 시각(밀리초), 등급 한도 아님
+    if dry_run:
+        row = await binding.prepare(
+            "SELECT COUNT(*) AS n FROM bookai_records WHERE deleted = 1 AND updated_at < ?"
+        ).bind(cutoff_ms).first()
+        count = int(row["n"]) if row is not None and row.get("n") is not None else 0
+        return {"records": count}
+    outcome = await binding.prepare(
+        "DELETE FROM bookai_records WHERE rowid IN ("
+        "SELECT rowid FROM bookai_records WHERE deleted = 1 AND updated_at < ? LIMIT ?)"
+    ).bind(cutoff_ms, batch_size).run()
+    return {"records": _changes(outcome)}
 
 
 class BookAIRecordsService:

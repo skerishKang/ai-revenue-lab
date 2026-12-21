@@ -96,7 +96,7 @@
     function text(key, vars) {
       if (typeof host.text === "function") return host.text(key, vars);
       const locale = win && win.__padiemLocale;
-      if (locale && typeof locale.text === "function") return locale.text(key, undefined, vars);
+      if (locale && typeof locale.text === "function") return locale.text(key, vars);
       return key;
     }
 

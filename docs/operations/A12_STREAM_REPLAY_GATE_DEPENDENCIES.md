@@ -31,7 +31,9 @@ execution happens through.
 
 ```text
 MANDATORY (provider-independent)   S0, S3        always evaluated, must pass
-MANDATORY (when an execution ran)  S4            skipped runs record NOT_APPLICABLE, never "passed"
+MANDATORY (when an execution ran)  S4            skipped runs with no execution record NOT_APPLICABLE,
+                                                 never "passed"; when an execution ran but S4 cannot run,
+                                                 the verdict is SKIPPED_UPSTREAM (s4_d1_check_unavailable)
 PROVIDER LEG                       S1, S2        outcome is PASS or SKIPPED_UPSTREAM, never silently dropped
 ```
 
@@ -39,8 +41,10 @@ PROVIDER LEG                       S1, S2        outcome is PASS or SKIPPED_UPST
 
 ```text
 A12_STREAM_REPLAY_SMOKE=PASS                every stage ran and every invariant held
-A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM    the provider leg hit an external 5xx; the mandatory stages
-                                            still ran and still had to pass
+A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM    part of this run could not be verified, so this is not a pass:
+                                            the provider leg hit an external 5xx, or the S4 D1 check was
+                                            unavailable (reason s4_d1_check_unavailable); the mandatory
+                                            stages still ran and still had to pass
 A12_STREAM_REPLAY_SMOKE=FAIL                anything else
 ```
 
@@ -50,6 +54,7 @@ records the outcome it actually reached:
 ```text
 A12_REPLAY_EVIDENCE=PASS
 A12_REPLAY_EVIDENCE=SKIPPED_UPSTREAM MANDATORY_STAGES=S0,S3 A12_SKIP_REASON=S1: upstream provider returned 502 (HTTP 502)
+A12_REPLAY_EVIDENCE=SKIPPED_UPSTREAM MANDATORY_STAGES=S0,S3 A12_SKIP_REASON=s4_d1_check_unavailable
 ```
 
 `SKIPPED_UPSTREAM` is a **recorded external condition**, not a pass. A gate that answers
@@ -71,6 +76,7 @@ Engine 5xx without an upstream status   -> FAIL (an Engine defect is never a ski
 idempotency invariant violation         -> FAIL
 S3 conflict contract violation          -> FAIL
 S4 D1 row-state mismatch                -> FAIL
+S4 D1 check unavailable                 -> SKIPPED_UPSTREAM (reason s4_d1_check_unavailable), never PASS
 ```
 
 ## 5. Provider dependency and outage disposition

@@ -94,9 +94,14 @@
     "test_chat_connector_calendar_drive_e2e_261107.py": "B14_MANAGED",
     "test_9632_failed_turn_save.py": "B14_MANAGED",
     "test_10034_guard_read_fail_closed.py": "B14_MANAGED",
+    "test_10034_chat_remaining_batch13_swallowed_failure.py": "B14_MANAGED",
+    "test_109_chat_attachment_pc_save.py": "NO_MODEL",
+    "test_110_backup_prune.py": "NO_MODEL",
     "test_10045_b14_refusal_visibility.py": "B14_MANAGED",
     "test_261209_b14_client_app_headers.py": "B14_MANAGED",
     "test_chat_b14_default_turn_wire_contract.py": "B14_MANAGED",
-    "test_tier_image_order_scan_reader.py": "B14_MANAGED"
+    "test_tier_image_order_scan_reader.py": "B14_MANAGED",
+    "test_pc_helper_evidence_presence_load_261219.py": "NO_MODEL",
+    "test_oracle_mesh_lane_status_presence_load_261219.py": "NO_MODEL"
   }
 }

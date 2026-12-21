@@ -18,6 +18,7 @@
   window.PadiemRichResponse = Object.freeze({
     build: buildRichResponse,
     render: renderRichText,
+    downloadTableCsv: downloadCsv,
   });
 
   if (!messageList) return;

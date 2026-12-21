@@ -12,7 +12,8 @@ const THEMES=process.env.BOOKAI_AUDIT_THEME?[process.env.BOOKAI_AUDIT_THEME]:['d
 const WIDTHS=process.env.BOOKAI_AUDIT_WIDTH?[Number(process.env.BOOKAI_AUDIT_WIDTH)]:[1440,390];
 const STATES=['feedback-open','feedback-sending','feedback-sent','feedback-error',
  'delete-first','delete-confirmed','delete-pending','delete-error',
- 'startup-booting','startup-load-failure','startup-offline'];
+ 'startup-booting','startup-load-failure','startup-offline',
+ 'trash-list','trash-toast','trash-confirm'];
 const output=process.env.BOOKAI_AUDIT_OUTPUT;
 const baselineFile=path.join(__dirname,'bookai-8804-dialogs-contrast-baseline.json');
 const rgb=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
@@ -104,6 +105,29 @@ async function prepare(page,state){
   await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
   await page.locator('#bookaiOfflineBanner').waitFor({state:'visible',timeout:1000}).catch(()=>{});
   return '#bookaiOfflineBanner';
+ }
+ if(state.startsWith('trash-')){
+  await page.waitForFunction(()=>!!window.BookAITrash&&!!window.createUserMemory,null,{timeout:20000});
+  await page.evaluate(async()=>{
+   window.showScreen('reader');
+   const railTab=document.getElementById('memoryRailTab');
+   if(railTab&&!document.body.classList.contains('memory-open'))railTab.click();
+   await new Promise(r=>setTimeout(r,300));
+   const created=window.createUserMemory({kind:'note',title:'휴지통 시험 메모',body:'휴지통 시험 메모',context:window.__smCurrentReaderLabel||'고린도전서 3장',page:0,source:'고린도전서 3장 · 페이지 1'});
+   if(created)window.deleteUserMemory(created.id);
+   await window.BookAILocalDB.flush();
+   await window.BookAITrash.refreshTrash();
+  });
+  await page.waitForTimeout(260);
+  if(state==='trash-toast')return '#bookaiTrashToast';
+  await page.evaluate(()=>document.getElementById('memoryTrashOpen')?.click());
+  await page.waitForFunction(()=>document.getElementById('memoryTrashPanel')?.hidden===false&&document.querySelectorAll('#memoryTrashList .memory-trash-item').length>0,null,{timeout:10000});
+  await page.waitForTimeout(180);
+  if(state==='trash-list')return '#memoryTrashPanel';
+  await page.evaluate(()=>document.querySelector('#memoryTrashList [data-trash-purge]')?.click());
+  await page.waitForFunction(()=>document.getElementById('bookaiTrashConfirm')?.hidden===false,null,{timeout:10000});
+  await page.waitForTimeout(120);
+  return '#bookaiTrashConfirm';
  }
  if(state==='startup-load-failure'){
   await page.evaluate(()=>document.getElementById('openBook')?.click());

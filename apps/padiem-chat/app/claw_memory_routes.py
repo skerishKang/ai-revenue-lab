@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -39,12 +40,15 @@ from .approved_memory import (
     validate_memory_id,
 )
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
 from .project_files import project_file_trash_expired
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .control_plane_identity_shadow import (
     request_canonical_session_id,
     resolve_refreshed_session,
 )
+
+_LOG = logging.getLogger(__name__)
 
 MAX_MEMORY_BODY_BYTES = 64 * 1024
 
@@ -103,7 +107,10 @@ async def _resolve_memory_workspace(request: Request, user_id: str) -> str | Non
         try:
             from .chat_pc_drive import _resolve_chat_owner
             _session, _subject, workspace = await _resolve_chat_owner(request, user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_memory_routes",
+                stage="resolve_memory_workspace_shared", exc=exc)
             return None
         return workspace if isinstance(workspace, str) and workspace.strip() else None
     candidate = getattr(session, "tenant_id", None)
@@ -117,7 +124,9 @@ def _require_owner(request: Request) -> str | None:
         return None
     try:
         uid = current_user_id(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="require_owner", exc=exc)
         return None
     return uid if uid else None
 
@@ -179,7 +188,9 @@ async def claw_memory_approve(request: Request) -> JSONResponse:
             outcome = await outcome
     except ApprovedMemoryError:
         return _error(400, "invalid_proposal", "제안 형식이 올바르지 않습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_approve", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 저장에 실패했습니다.")
     if not isinstance(outcome, dict):
         return _error(503, "approved_memory_write_failed", "승인 메모리 저장에 실패했습니다.")
@@ -242,7 +253,9 @@ async def claw_memory_list(request: Request) -> JSONResponse:
             trashed, trash_next = paged
         except ListCursorError:
             return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_memory_routes", stage="memory_list_trashed", exc=exc)
             return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
         if not isinstance(trashed, list):
             return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
@@ -266,7 +279,9 @@ async def claw_memory_list(request: Request) -> JSONResponse:
                 memories = await memories
     except ListCursorError:
         return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다. 처음부터 다시 열어 주세요.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_list", exc=exc)
         return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
     if not isinstance(memories, list):
         return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
@@ -305,7 +320,9 @@ async def claw_memory_detail(request: Request) -> JSONResponse:
         memory = get_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
         if inspect.isawaitable(memory):
             memory = await memory
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_detail", exc=exc)
         return _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
     if memory is None:
         # Non-disclosing: a foreign record is observationally identical to a
@@ -345,7 +362,9 @@ async def claw_memory_update(request: Request) -> JSONResponse:
             outcome = await outcome
     except ApprovedMemoryError:
         return _error(400, "invalid_edit", "수정 내용 형식이 올바르지 않습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_update", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 수정에 실패했습니다.")
     if outcome is None:
         # Non-disclosing: a foreign record is observationally identical to a missing one.
@@ -380,7 +399,9 @@ async def claw_memory_delete(request: Request) -> JSONResponse:
             deleted = await deleted
     except ApprovedMemoryError:
         return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_delete", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 지우기에 실패했습니다.")
     if deleted is not True:
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
@@ -406,7 +427,9 @@ async def _trashed_memory_record(request: Request, uid: str, memory_id: str):
             record = await record
     except ApprovedMemoryError:
         return None, None, None, _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="trashed_memory_record", exc=exc)
         return None, None, None, _error(503, "approved_memory_read_failed", "승인 메모리 읽기에 실패했습니다.")
     if record is None:
         return None, None, None, _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
@@ -442,7 +465,9 @@ async def claw_memory_restore(request: Request) -> JSONResponse:
             memory = await memory
     except ApprovedMemoryError:
         return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_restore", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 복원에 실패했습니다.")
     if restored is not True or memory is None:
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
@@ -489,14 +514,18 @@ async def claw_memory_permanent_delete(request: Request) -> JSONResponse:
             purged = await purged
     except ApprovedMemoryError:
         return _error(400, "invalid_memory_id", "잘못된 메모리 ID입니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_memory_routes", stage="memory_permanent_delete", exc=exc)
         if marked and unmark_fn is not None:
             try:
                 released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
                 if inspect.isawaitable(released):
                     await released
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_memory_routes",
+                    stage="memory_permanent_delete_unmark_failed", exc=exc)
         return _error(503, "approved_memory_write_failed", "승인 메모리 삭제에 실패했습니다.")
     if purged is not True:
         if unmark_fn is not None:
@@ -504,8 +533,10 @@ async def claw_memory_permanent_delete(request: Request) -> JSONResponse:
                 released = unmark_fn(user_id=uid, workspace_id=workspace_id, memory_id=memory_id)
                 if inspect.isawaitable(released):
                     await released
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_memory_routes",
+                    stage="memory_permanent_delete_unmark_not_purged", exc=exc)
         return _error(404, "approved_memory_not_found", "메모리를 찾을 수 없습니다.")
     return JSONResponse(
         {"ok": True, "purged": True, "memory_id": memory_id},

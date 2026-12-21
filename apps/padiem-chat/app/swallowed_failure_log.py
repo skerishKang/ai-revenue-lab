@@ -25,6 +25,15 @@ def failure_at(exc: BaseException) -> str:
     return "%s:%s:%s" % (os.path.basename(code.co_filename), tb.tb_lineno, code.co_name)
 
 
+def log_swallowed_failure_named(
+    logger_name: str, *, event: str, stage: str, exc: BaseException,
+    expected: tuple[type[BaseException], ...] = (),
+) -> None:
+    """Same one line for modules that resolve their logger by name."""
+    log_swallowed_failure(
+        logging.getLogger(logger_name), event=event, stage=stage, exc=exc, expected=expected)
+
+
 def log_swallowed_failure(
     logger: logging.Logger, *, event: str, stage: str, exc: BaseException,
     expected: tuple[type[BaseException], ...] = (),

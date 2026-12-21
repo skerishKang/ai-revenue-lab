@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import re
 import time as _time
 from dataclasses import dataclass, replace
@@ -35,6 +36,9 @@ from .connector_account_subject import (
 )
 from .control_plane_identity import IdentityBridgeError
 from .pc_scope_cache import KIND_CONNECTOR_SCOPE, cached_connector_scope
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PC_WORK_CONTEXT_VERSION = "padiem-pc-work-context.v1"
 PC_DRIVE_TOOL_ID = "claw.pc.query_drives"
@@ -235,7 +239,9 @@ async def _resolve_owner_session(
         session = await resolve_refreshed_session(
             authority=authority, store=shadow_store, product_user_id=owner_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context", stage="resolve_owner_session", exc=exc)
         return None, None
     workspace = getattr(session, "tenant_id", None)
     if not isinstance(workspace, str) or not workspace.strip():
@@ -281,7 +287,10 @@ async def _resolve_execution_target(
         target = command_target(
             account_ref=account_ref, device_id=selected_device_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_context",
+            stage="resolve_execution_target_command_target", exc=exc)
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
     if not isinstance(target, Mapping):
         return PcExecutionTarget(status=_EXEC_NO_TARGET)
@@ -853,7 +862,7 @@ def _link_execution_target(
     return PcExecutionTarget(status=_EXEC_READY, device_id=chosen[0], pinned=False)
 
 
-async def resolve_pc_work_context(
+async def _resolve_pc_work_context_now(
     request: Any,
     *,
     owner_id: str | None,
@@ -1109,6 +1118,49 @@ async def resolve_pc_work_context(
         selection_offline=selection_offline,
         selection_auto_switched=selection_auto_switched,
     )
+
+
+async def resolve_pc_work_context(
+    request: Any,
+    *,
+    owner_id: str | None,
+    workspace_id: str | None,
+    session_id: str | None = None,
+    selected_device_id: str | None = None,
+    execution_device_id: str | None = None,
+) -> PcWorkContext:
+    """Resolve the PC work context once per exact owner/workspace key in a request.
+
+    #10202: one Chat turn asked the same question from several pre-dispatch
+    helpers, and when the canonical connector scope was not established every
+    ask repeated the identity authority reads. The answer is shared only on this
+    request object and only for the same normalized inputs; a new request reads
+    the authority again, so a refusal is never remembered across requests.
+    """
+    owner = owner_id if isinstance(owner_id, str) and owner_id else None
+    workspace = workspace_id if isinstance(workspace_id, str) and workspace_id else None
+    session = session_id if isinstance(session_id, str) and session_id else None
+    cache_key = None
+    if owner is not None and workspace is not None:
+        cache_key = (owner, workspace, session, selected_device_id, execution_device_id)
+        cache = getattr(request, "_padiem_pc_work_context_reads", None)
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+    context = await _resolve_pc_work_context_now(
+        request,
+        owner_id=owner_id,
+        workspace_id=workspace_id,
+        session_id=session_id,
+        selected_device_id=selected_device_id,
+        execution_device_id=execution_device_id,
+    )
+    if cache_key is not None:
+        cache = getattr(request, "_padiem_pc_work_context_reads", None)
+        if cache is None:
+            cache = {}
+            setattr(request, "_padiem_pc_work_context_reads", cache)
+        cache[cache_key] = context
+    return context
 
 
 def _broker_lines(context: PcWorkContext) -> list[str]:

@@ -45,6 +45,45 @@ _CATEGORIES: dict[str, str] = {
 
 FAILED_CONTENTS: tuple[str, ...] = tuple(_CATEGORIES)
 
+#: #10034: a completed answer or failed turn could not be stored. The browser
+#: shows the localized sentence only when the note actually rides the response.
+SAVE_FAILED_NOTICE_TEXTS = {
+    "ko": "이 답은 저장하지 못했어요. 복사해 두세요.",
+    "en": "We couldn't save this answer. Please copy it.",
+}
+
+
+def save_failed_notice_fields(*, language: str | None = None, request=None) -> dict[str, str]:
+    """Return the notice fields for the request's Korean/English locale."""
+    if language not in SAVE_FAILED_NOTICE_TEXTS:
+        if request is not None:
+            from .pc_dispatch_wait_window import request_language
+
+            language = request_language(request)
+        else:
+            language = "ko"
+    if language not in SAVE_FAILED_NOTICE_TEXTS:
+        language = "ko"
+    return {"save_notice": SAVE_FAILED_NOTICE_TEXTS[language]}
+
+
+async def failed_stream_turn_payload(
+    guard, code: str, *, started: bool, answer_parts: list[str], message=None,
+) -> dict:
+    """Build one failed-turn SSE error payload after saving the failed turn."""
+    frame_code, copy, use_copy = failure_copy_for(code, started=started)
+    saved = await guard.fail(copy, partial=strip_turn_status_footer("".join(answer_parts)))
+    payload = {
+        "error": {
+            "code": frame_code,
+            "message": copy if use_copy or message is None else message,
+        },
+    }
+    if saved:
+        payload["conversation_id"] = saved
+    payload.update(getattr(guard, "save_notice_fields", {}) or {})
+    return payload
+
 
 def category_for_copy(content: object) -> str | None:
     """저장 문구가 실패 안내 문구면 그 원인 구분을 돌려준다."""
@@ -66,11 +105,14 @@ def failure_copy_for(code: str, *, started: bool) -> tuple[str, str, bool]:
 
 async def save_failed_exchange(
     store, uid, conversation_id, user_text, copy: str, *, project_id=None,
+    failure_sink: dict[str, bool] | None = None,
 ) -> str | None:
     """실패 턴 1건을 저장한다. 저장 실패는 흐름 오류를 가리지 않는다.
 
     자동 재시도(#9643)가 같은 턴을 한 번 더 보내 실패해도 마지막 교환이
     이미 같은 질문의 실패 턴이면 중복으로 저장하지 않는다.
+    #10034: 저장 예외는 기록하고 한 번 다시 시도한다. 두 번 실패하면
+    failure_sink에 표시해 호출자가 사용자 안내를 실을 수 있게 한다.
     """
     if store is None or not uid or not user_text:
         return None
@@ -92,19 +134,29 @@ async def save_failed_exchange(
             and str(previous.get("content", "")).strip() == str(user_text).strip()
         ):
             return conversation_id
-    try:
-        if project_id is None:
-            saved_id = await store.append_exchange(
-                uid, conversation_id, user_text, copy,
-                product_scope=PRODUCT_SCOPE_CHAT,
-            )
-        else:
-            saved_id = await store.append_exchange(
-                uid, conversation_id, user_text, copy,
-                project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
-            )
-    except Exception:
-        return None
+    saved_id = None
+    for attempt in range(2):
+        try:
+            if project_id is None:
+                saved_id = await store.append_exchange(
+                    uid, conversation_id, user_text, copy,
+                    product_scope=PRODUCT_SCOPE_CHAT,
+                )
+            else:
+                saved_id = await store.append_exchange(
+                    uid, conversation_id, user_text, copy,
+                    project_id=project_id, product_scope=PRODUCT_SCOPE_CHAT,
+                )
+        except Exception as exc:
+            if attempt == 1:
+                log_swallowed_failure(
+                    _LOG, event="chat_failed_turn",
+                    stage="save_failed_exchange", exc=exc)
+                if failure_sink is not None:
+                    failure_sink["failed"] = True
+                return None
+            continue
+        break
     await _mark_last_assistant_status(store, saved_id, "failed")
     return saved_id
 
@@ -135,8 +187,9 @@ async def _refresh_last_partial(store, conversation_id, partial_text: str) -> No
                 "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
                 partial_text, str(row.get("id", "")), conversation_id,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="refresh_last_partial", exc=exc)
 
 
 async def _mark_last_assistant_status(store, conversation_id, status: str) -> None:
@@ -158,8 +211,9 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
                 "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
                 status, str(row.get("id", "")), conversation_id,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="mark_last_assistant_status", exc=exc)
 
 
 def continuation_capable(store) -> bool:
@@ -310,7 +364,7 @@ class TurnSaveGuard:
     """
 
     def __init__(self, store, uid, conversation_id, user_text, project_id=None,
-                 assistant_sources=None, attachments=None) -> None:
+                 assistant_sources=None, attachments=None, notice_language=None) -> None:
         self.store = store
         # #10018: 저장한 턴(성공·실패·부분 답)의 첨부를 그 대화에 잇는다.
         self.attachments = attachments
@@ -319,12 +373,15 @@ class TurnSaveGuard:
         self.user_text = user_text
         self.project_id = project_id
         self.assistant_sources = assistant_sources
+        self.notice_language = notice_language
+        self.save_notice_fields: dict[str, str] = {}
         self.settled = False
         self._partial = ""
         self._interrupted = False
         self._saved = False
 
     async def fail(self, copy: str, partial: str = "") -> str | None:
+        self.save_notice_fields = {}
         saved = None
         if partial and str(partial).strip():
             saved = await save_partial_exchange(
@@ -332,10 +389,15 @@ class TurnSaveGuard:
                 project_id=self.project_id, sources=self.assistant_sources,
             )
         if saved is None:
+            failure: dict[str, bool] = {}
             saved = await save_failed_exchange(
                 self.store, self.uid, self.conversation_id, self.user_text, copy,
-                project_id=self.project_id,
+                project_id=self.project_id, failure_sink=failure,
             )
+            if saved is None and failure.get("failed"):
+                self.save_notice_fields = save_failed_notice_fields(
+                    language=self.notice_language,
+                )
         self.settled = True
         await link_saved_turn(self.store, saved, self.attachments)
         return saved
@@ -432,7 +494,9 @@ async def _replace_failed_last(
         assistant_content = _bounded_text(
             answer, "assistant_text", max_chars=message_chars,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="replace_failed_last_bounded_text", exc=exc)
         return False
     rows = await store._all(
         "SELECT * FROM messages WHERE conversation_id=? "

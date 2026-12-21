@@ -162,6 +162,8 @@ const requests = [];
 const chatPayloads = [];
 const loginAttempts = [];
 const storedFiles = [];
+const trashedFiles = [];
+let restoreFailureOverride = null;
 let fileIdSeq = 0;
 let chatResponseOverride = null;
 let saveFailureOverride = null;
@@ -335,7 +337,20 @@ async function fetch(url, init) {
     return json({ project: { id: createdProjectId, name: (body && body.name) || "" } });
   }
   const filesMatch = /^\/api\/projects\/([^/]+)\/files\/?([^/]*)$/.exec(String(url));
+  const restoreMatch = /^\/api\/projects\/([^/]+)\/files\/([^/]+)\/restore$/.exec(String(url));
   const originalMatch = /^\/api\/projects\/([^/]+)\/files\/([^/]+)\/original$/.exec(String(url));
+  if (restoreMatch && method === "POST") {
+    if (restoreFailureOverride) {
+      const forced = restoreFailureOverride;
+      return forced;
+    }
+    const idx = trashedFiles.findIndex((f) => f.id === restoreMatch[2]);
+    if (idx < 0) return json({ error: { code: "project_file_not_found" } }, 404);
+    const [restored] = trashedFiles.splice(idx, 1);
+    storedFiles.push(restored);
+    const { text, bytes, ...meta } = restored;
+    return json({ file: meta });
+  }
   if (originalMatch) {
     const found = storedFiles.find((f) => f.id === originalMatch[2]);
     if (!found) return json({ error: { code: "not_found" } }, 404);
@@ -406,7 +421,7 @@ async function fetch(url, init) {
     }
     if (method === "DELETE" && filesMatch[2]) {
       const idx = storedFiles.findIndex((f) => f.id === filesMatch[2]);
-      if (idx >= 0) storedFiles.splice(idx, 1);
+      if (idx >= 0) trashedFiles.push(...storedFiles.splice(idx, 1));
       return json({ ok: true });
     }
     if (method === "GET" && filesMatch[2]) {
@@ -993,7 +1008,7 @@ const SCENARIOS = {
       await sleep(40);
     };
     const speechList = () => s.root.querySelectorAll(".council-saved-open")
-      .map((n) => String(n.textContent).trim().replace(/ \(.*/, ""));
+      .map((n) => deepText(n).trim().replace(/ \(.*/, ""));
     const archiveList = () => {
       const arc = find(s, "councilMeetingArchive");
       return arc ? arc.querySelectorAll(".council-archive-item").map((li) => {
@@ -1253,7 +1268,7 @@ const SCENARIOS = {
     const recordLabels = archiveB.querySelectorAll("li button")
       .map((b) => text(b)).filter((value) => value.indexOf("활동집 - ") !== 0);
     const speechLabelsB = find(B, "councilSpeechSaved").querySelectorAll(".council-saved-open")
-      .map((b) => text(b));
+      .map((b) => deepText(b));
 
     let reopened = null;
     let resultHiddenAfterOpen = null;
@@ -1328,7 +1343,7 @@ const SCENARIOS = {
     await refButton.dispatch("click");
     await sleep(20);
     const styleAfterRef = speechForm.querySelector("[name=style]").value;
-    const savedListLabels = speechSaved.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const savedListLabels = speechSaved.querySelectorAll(".council-saved-open").map((b) => deepText(b));
 
     // The generation that follows the 참고로 선택 must fence the picked
     // manuscript as the style sample, like a pasted one (#5731).
@@ -1511,7 +1526,7 @@ const SCENARIOS = {
     await sleep(60);
 
     const speechSavedB = find(B, "councilSpeechSaved");
-    const speechLabelsB = speechSavedB.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const speechLabelsB = speechSavedB.querySelectorAll(".council-saved-open").map((b) => deepText(b));
     const speechRefCountB = speechSavedB.querySelectorAll(".council-speech-use-ref").length;
 
     const photoCountB = text(find(B, "councilSnsPhotoCount"));
@@ -1532,6 +1547,11 @@ const SCENARIOS = {
     const removeTarget = removeButtonsB.find((b) => b.dataset.photoId === middleId);
     if (!removeTarget) throw new Error("remove control for 중간.jpg missing");
     await removeTarget.dispatch("click");
+    await sleep(20);
+    // The photo row now asks on a line under itself before anything is deleted.
+    const removeConfirm = find(B, "councilSnsPhotoList").querySelector(".council-photo-confirm-yes");
+    if (!removeConfirm) throw new Error("remove confirmation button missing");
+    await removeConfirm.dispatch("click");
     await sleep(30);
     const deleteRequested = requests.some((r) => r.method === "DELETE" && r.url === "/api/projects/p1/files/" + middleId);
     const middleStillStored = storedFiles.some((f) => f.id === middleId);
@@ -2132,11 +2152,11 @@ const SCENARIOS = {
     const speechNotice = text(find(s, "councilSpeechNotice"));
     const speechBody = find(s, "councilSpeechOutput").value;
 
-    const speechLabels = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open").map((b) => text(b));
+    const speechLabels = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open").map((b) => deepText(b));
 
     // a stored SNS draft is listed and reopens
     const snsList = find(s, "councilSnsSaved");
-    const snsLabels = snsList.querySelectorAll(".council-saved-open").map((b) => text(b));
+    const snsLabels = snsList.querySelectorAll(".council-saved-open").map((b) => deepText(b));
     await snsList.querySelectorAll(".council-saved-open")[0].dispatch("click");
     await sleep(30);
     const snsBody = find(s, "councilSnsOutput").value;
@@ -2751,169 +2771,13 @@ const SCENARIOS = {
     out.bookSaved = blocked(s);
     return { ...out, alerts, pageErrors };
   },
-  async pc_import() {
-    // 2026-11-02: 축사·SNS 참고 글의 "내 PC에서 가져오기"가 문서까지 잡는다.
-    // 텍스트(.txt·.md)는 기존 /api/pc/reference 읽기, 문서(.hwpx·.docx·.pdf)는
-    // /api/pc/file 원본 바이트 → #6584 tus 프로젝트 파일 경로 → Chat 추출 결과
-    // (GET …/files/{id}의 file.content). 구형 .hwp는 #6598 사유 코드 문장으로
-    // 거절하고, 다른 계정의 PC 파일은 서버 404 뒤 조용한 안내로 끝난다.
-    authState = { authenticated: true, user: { name: "테스트 사용자" } };
-    pcLinks = [{ state: "active" }];
-    pcReferenceText = "예전 인사말 원고입니다. 문체를 참고하세요.";
-    pcReferenceName = "예전 인사말.md";
-    pcReferenceReads.length = 0;
-    pcDispatches.length = 0;
-    storedFiles.length = 0;
-    pcFileBytes = { "pc-doc-hwpx": new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x2d, 0x00]) };
-    pcFileRefusals = { "pc-file-other-account": true };
-    pcExtractedText = "문서에서 추출한 예전 축사 본문입니다.";
-    const opened = [];
-    const uploads = [];
-    let pick = null;
-    const exchange = {
-      open(options) {
-        opened.push({ accept: options.accept || null, mode: options.mode || "import" });
-        if (options.onSelect && pick) {
-          const chosen = pick;
-          pick = null;
-          options.onSelect(chosen);
-        }
-      },
-    };
-    const uploader = {
-      upload(options) {
-        if (pcUploadFails) return Promise.reject(new Error("project-upload-unavailable"));
-        const file = options.file || {};
-        uploads.push({
-          name: file.name, projectId: options.projectId,
-          mediaType: options.mediaType, byteCount: file.__bytes ? file.__bytes.length : 0,
-        });
-        const storedFile = stored("예전 축사.hwpx", pcExtractedText, options.mediaType);
-        return Promise.resolve({ file: { id: storedFile.id, name: storedFile.name } });
-      },
-    };
-    const state = { PadiemPcFileExchange: exchange, PadiemProjectFileUpload: uploader };
-    const A = spawnSession(state);
-    await A.ctx.window.PadiemCouncilApps.init();
-    await sleep(30);
-    await A.root.querySelectorAll(".council-card-select")[0].dispatch("click");
-    await sleep(40);
-    const form = find(A, "councilSpeechForm");
-    const pickBtn = form.querySelector(".council-pc-ref-pick");
-    const status = () => text(form.querySelector(".council-pc-ref-status"));
-    const previews = () => form.querySelectorAll(".council-pc-ref-preview").map((n) => text(n));
-
-    // 문서(.hwpx): 원본 바이트 → tus 프로젝트 파일 → Chat 추출 본문이 참고 글로.
-    pick = { fileId: "pc-doc-hwpx", name: "예전 축사.hwpx" };
-    await pickBtn.dispatch("click");
-    await sleep(80);
-    const doc = {
-      accept: opened[0] ? opened[0].accept : null,
-      dispatches: pcDispatches.slice(),
-      upload: uploads[0] || null,
-      preview: previews()[0] || "",
-    };
-
-    // 구형 .hwp: 어떤 읽기도 부르지 않고 #6598 사유 코드의 문장으로 거절한다.
-    pick = { fileId: "pc-doc-hwp", name: "옛날 축사.hwp" };
-    await pickBtn.dispatch("click");
-    await sleep(40);
-    const hwp = {
-      status: status(),
-      dispatchesAfter: pcDispatches.length,
-      uploadsAfter: uploads.length,
-      referenceReadsAfter: pcReferenceReads.length,
-    };
-
-    // 텍스트(.md): 기존 /api/pc/reference 읽기 그대로.
-    pick = { fileId: "pc-doc-md", name: "예전 인사말.md" };
-    await pickBtn.dispatch("click");
-    await sleep(40);
-    const textMd = {
-      reads: pcReferenceReads.slice(),
-      previews: previews(),
-      status: status(),
-    };
-
-    // 다른 계정의 PC 파일: 서버가 소유자 범위 404로 거절 — 조용한 안내, 업로드 없음.
-    pick = { fileId: "pc-file-other-account", name: "남의 문서.hwpx" };
-    await pickBtn.dispatch("click");
-    await sleep(40);
-    const foreign = {
-      status: status(),
-      dispatchesAfter: pcDispatches.length,
-      uploadsAfter: uploads.length,
-    };
-
-    // tus 업로드 실패: 기존 '프로젝트에 올리지 못했습니다' 안내.
-    pcUploadFails = true;
-    pick = { fileId: "pc-doc-hwpx", name: "예전 축사.hwpx" };
-    await pickBtn.dispatch("click");
-    await sleep(40);
-    const uploadFail = { status: status(), uploadsAfter: uploads.length };
-    pcUploadFails = false;
-
-    // 추출 본문이 비면(서버가 빈 content를 답함) 참고 글로 넣지 않는다.
-    pcExtractedText = "";
-    pick = { fileId: "pc-doc-hwpx", name: "예전 축사.hwpx" };
-    await pickBtn.dispatch("click");
-    await sleep(60);
-    const emptyDoc = { status: status() };
-    pcExtractedText = "문서에서 추출한 예전 축사 본문입니다.";
-
-    // SNS 참고 글도 같은 형식 필터를 건다.
-    await A.ctx.window.PadiemCouncilApps.select("sns", false);
-    await sleep(40);
-    await find(A, "councilSnsForm").querySelector(".council-pc-ref-pick").dispatch("click");
-    await sleep(40);
-    const snsAccept = opened[opened.length - 1] ? opened[opened.length - 1].accept : null;
-
-    // 2026-11-05: 회의정리도 가져온다 — 참고 글이 아니라 회의 원문이라 '회의 내용'
-    // 칸에 들어가고(수정 가능), 그 칸이 그대로 프롬프트로 간다. 미리보기 없음.
-    await A.ctx.window.PadiemCouncilApps.select("meeting", false);
-    await sleep(40);
-    const meetingForm = find(A, "councilMeetingForm");
-    const meetingContent = meetingForm.querySelector("[name=content]");
-    meetingContent.value = "직접 적은 첫 줄";
-    pick = { fileId: "pc-doc-md", name: "예전 인사말.md" };
-    await meetingForm.querySelector(".council-pc-ref-pick").dispatch("click");
-    await sleep(40);
-    meetingForm.querySelector("[name=title]").value = "원문 가져온 회의";
-    const meetingCalls = chatPayloads.length;
-    await meetingForm.dispatch("submit");
-    await sleep(40);
-    const meetingImport = {
-      pickLabel: text(meetingForm.querySelector(".council-pc-ref-pick")),
-      content: meetingContent.value,
-      previews: meetingForm.querySelectorAll(".council-pc-ref-preview").length,
-      names: meetingForm.querySelectorAll(".council-pc-ref-name").map((n) => text(n)),
-      prompt: chatPayloads[meetingCalls] && chatPayloads[meetingCalls].messages
-        ? chatPayloads[meetingCalls].messages[0].content : "",
-    };
-
-    // 두 참고 글이 모두 프롬프트로 간다.
-    await A.ctx.window.PadiemCouncilApps.select("speech", false);
-    await sleep(40);
-    const speech = find(A, "councilSpeechForm");
-    speech.querySelector("[name=event]").value = "문서 참고 검증";
-    await speech.dispatch("submit");
-    await sleep(40);
-    const prompt = chatPayloads[chatPayloads.length - 1];
-    const out = {
-      meetingImport,
-      doc, hwp, textMd, foreign, uploadFail, emptyDoc, snsAccept,
-      speechPrompt: prompt && prompt.messages && prompt.messages[0] ? prompt.messages[0].content : "",
-      endpoints: endpointSet(),
-      alerts, pageErrors,
-    };
-    pcLinks = [];
-    pcFileBytes = null;
-    pcFileRefusals = null;
-    pcReferenceText = "예전 축사 원고입니다. 문체를 참고하세요.";
-    pcReferenceName = "예전 축사.txt";
-    return out;
-  },
 };
+
+// #9347: pc_import and photo_trash live in _council_harness_more.js. Direct eval
+// keeps them in this file's scope (shared fake backend state such as
+// storedFiles, trashedFiles and restoreFailureOverride).
+// eslint-disable-next-line no-eval
+eval(fs.readFileSync(require("node:path").join(__dirname, "_council_harness_more.js"), "utf8"));
 
 function toForm(fields) {
   // A minimal form shim whose querySelector resolves named fields.

@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from dataclasses import replace
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -48,8 +49,12 @@ from .calendar_projection import (
 from .calendar_store import CalendarStore
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _require_owner, _resolve_memory_workspace
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .project_files import project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
 from .trash_cursor import TrashCursorError
+
+_LOG = logging.getLogger(__name__)
 
 MAX_CALENDAR_BODY_BYTES = 64 * 1024  # 64 KiB
 _MAX_HTTP_LIMIT = 100
@@ -194,7 +199,9 @@ async def calendar_today(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_today", exc=exc)
         return _error(500, "projection_failed", "오늘 캘린더를 생성하지 못했습니다.")
 
     return JSONResponse(
@@ -242,7 +249,9 @@ async def calendar_upcoming(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_upcoming", exc=exc)
         return _error(500, "projection_failed", "다가오는 일정을 조회하지 못했습니다.")
 
     return JSONResponse(
@@ -309,7 +318,9 @@ async def calendar_items(request: Request) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_items", exc=exc)
         return _error(500, "projection_failed", "캘린더 항목 범위를 조회하지 못했습니다.")
 
     return JSONResponse(
@@ -359,7 +370,9 @@ async def calendar_item_detail(request: Request) -> JSONResponse:
         if exc.code == "calendar_item_not_found":
             return _error(404, "calendar_item_not_found", "캘린더 항목을 찾을 수 없습니다.")
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_item_detail", exc=exc)
         return _error(500, "detail_read_failed", "캘린더 항목 상세를 불러오지 못했습니다.")
 
     return JSONResponse(
@@ -396,7 +409,9 @@ async def calendar_work_logs_create(request: Request) -> JSONResponse:
         saved = await store.add_work_log(log)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_logs_create", exc=exc)
         return _error(500, "work_log_creation_failed", "업무 기록 생성에 실패했습니다.")
 
     return JSONResponse(
@@ -444,7 +459,9 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
                 workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
         except TrashCursorError:
             return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="calendar_routes", stage="calendar_work_logs_list_trashed", exc=exc)
             return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
@@ -464,7 +481,9 @@ async def calendar_work_logs_list(request: Request) -> JSONResponse:
             end_date=end_d,
             limit=limit_val,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_logs_list", exc=exc)
         return _error(500, "work_log_list_failed", "업무 기록 목록 조회에 실패했습니다.")
 
     return JSONResponse(
@@ -506,7 +525,9 @@ async def calendar_appointments_create(request: Request) -> JSONResponse:
         saved = await store.add_appointment(apt)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointments_create", exc=exc)
         return _error(500, "appointment_creation_failed", "일정 생성에 실패했습니다.")
 
     return JSONResponse(
@@ -554,7 +575,9 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
                 workspace_id, owner_id=uid, limit=limit_val, cursor=_trash_cursor(request))
         except TrashCursorError:
             return _error(400, "invalid_cursor", "목록을 이어 볼 위치가 올바르지 않습니다.")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="calendar_routes", stage="calendar_appointments_list_trashed", exc=exc)
             return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
         return JSONResponse(
             {"ok": True, "trashed": True, "items": [
@@ -572,7 +595,9 @@ async def calendar_appointments_list(request: Request) -> JSONResponse:
             end_date=end_d,
             limit=limit_val,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointments_list", exc=exc)
         return _error(500, "appointment_list_failed", "일정 목록 조회에 실패했습니다.")
 
     return JSONResponse(
@@ -629,7 +654,9 @@ async def calendar_appointment_manage(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "appointment": project_appointment(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_appointment_manage", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to change appointment")
 
 
@@ -673,7 +700,9 @@ async def calendar_work_log_manage(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "work_log": project_work_log(saved).safe_dict()}, headers=_NO_STORE_HEADERS)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_work_log_manage", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to change work log")
 
 
@@ -719,7 +748,9 @@ async def _calendar_completion(request: Request, *, kind: str) -> JSONResponse:
         )
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="calendar_completion", exc=exc)
         return _error(500, "completion_mutation_failed", "완료 상태를 저장하지 못했습니다.")
     if saved is None:
         return _error(404, not_found_code, "캘린더 항목을 찾을 수 없습니다.")
@@ -742,24 +773,32 @@ async def calendar_appointment_restore(request: Request) -> JSONResponse:
     appointment_id = request.path_params.get("appointment_id", "")
     get_trashed = getattr(store, "get_trashed_appointment", None)
     restore_fn = getattr(store, "restore_appointment", None)
+    unmark_fn = getattr(store, "unmark_appointment_purging", None)
     if not callable(get_trashed) or not callable(restore_fn):
         return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
     try:
         record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="appointment_restore_get_trashed", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            purging_at=record.purging_at,
+            event="calendar_routes", stage="appointment_restore_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
         return _error(409, "appointment_trash_expired", "Trash retention has ended")
     try:
         restored = await restore_fn(workspace_id, uid, appointment_id)
         saved = await store.get_appointment(workspace_id, appointment_id, owner_id=uid) if restored else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="appointment_restore", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to restore appointment")
     if restored is not True or saved is None:
         return _error(404, "appointment_not_found", "Appointment not found")
@@ -790,11 +829,17 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
         record = await get_trashed(workspace_id, appointment_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes",
+            stage="appointment_permanent_delete_get_trashed", exc=exc)
         return _error(500, "appointment_mutation_failed", "Unable to delete appointment")
     if record is None:
         return _error(404, "appointment_not_found", "Appointment not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, appointment_id,
+            purging_at=record.purging_at,
+            event="calendar_routes", stage="appointment_permanent_delete_release_stale_marker"):
         return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
     body = await _read_json_body(request)
     if isinstance(body, JSONResponse):
@@ -802,25 +847,26 @@ async def calendar_appointment_permanent_delete(request: Request) -> JSONRespons
     if not isinstance(body.get("name"), str) or body["name"] != record.title:
         return _error(400, "appointment_name_confirmation_failed", "Appointment title does not match")
     marked = False
+    marked_at = None
     try:
         claimed = await mark_fn(workspace_id, uid, appointment_id)
         if claimed is not True:
             return _error(409, "appointment_purge_in_progress", "Appointment is being deleted")
         marked = True
+        refreshed = await get_trashed(workspace_id, appointment_id, owner_id=uid)
+        if refreshed is not None:
+            marked_at = getattr(refreshed, "purging_at", None)
         purged = await purge_fn(workspace_id, uid, appointment_id)
     except Exception:
-        if marked and callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, appointment_id)
-            except Exception:
-                pass
+        if marked:
+            await unmark_after_failure(
+                unmark_fn, workspace_id, uid, appointment_id, purging_at=marked_at,
+                event="calendar_routes", stage="appointment_permanent_delete_unmark_after_error")
         return _error(503, "appointment_mutation_failed", "Unable to delete appointment")
     if purged is not True:
-        if callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, appointment_id)
-            except Exception:
-                pass
+        await unmark_after_failure(
+            unmark_fn, workspace_id, uid, appointment_id, purging_at=marked_at,
+            event="calendar_routes", stage="appointment_permanent_delete_unmark_not_purged")
         return _error(404, "appointment_not_found", "Appointment not found")
     return JSONResponse(
         {"ok": True, "purged": True, "appointment_id": appointment_id},
@@ -840,24 +886,32 @@ async def calendar_work_log_restore(request: Request) -> JSONResponse:
     log_id = request.path_params.get("log_id", "")
     get_trashed = getattr(store, "get_trashed_work_log", None)
     restore_fn = getattr(store, "restore_work_log", None)
+    unmark_fn = getattr(store, "unmark_work_log_purging", None)
     if not callable(get_trashed) or not callable(restore_fn):
         return _error(503, "calendar_store_unavailable", "Calendar storage unavailable")
     try:
         record = await get_trashed(workspace_id, log_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_restore_get_trashed", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to restore work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            purging_at=record.purging_at,
+            event="calendar_routes", stage="work_log_restore_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     if project_file_trash_expired(_trash_iso_text(record.deleted_at)):
         return _error(409, "work_log_trash_expired", "Trash retention has ended")
     try:
         restored = await restore_fn(workspace_id, uid, log_id)
         saved = await store.get_work_log(workspace_id, log_id, owner_id=uid) if restored else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_restore", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to restore work log")
     if restored is not True or saved is None:
         return _error(404, "work_log_not_found", "Work log not found")
@@ -888,11 +942,16 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
         record = await get_trashed(workspace_id, log_id, owner_id=uid)
     except CalendarContractError as exc:
         return _error(400, exc.code, exc.message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="calendar_routes", stage="work_log_permanent_delete_get_trashed", exc=exc)
         return _error(500, "work_log_mutation_failed", "Unable to delete work log")
     if record is None:
         return _error(404, "work_log_not_found", "Work log not found")
-    if getattr(record, "purging_at", None) is not None:
+    if getattr(record, "purging_at", None) is not None and not await release_stale_marker(
+            record.purging_at, unmark_fn, workspace_id, uid, log_id,
+            purging_at=record.purging_at,
+            event="calendar_routes", stage="work_log_permanent_delete_release_stale_marker"):
         return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
     body = await _read_json_body(request)
     if isinstance(body, JSONResponse):
@@ -900,25 +959,26 @@ async def calendar_work_log_permanent_delete(request: Request) -> JSONResponse:
     if not isinstance(body.get("name"), str) or body["name"] != record.title:
         return _error(400, "work_log_name_confirmation_failed", "Work log title does not match")
     marked = False
+    marked_at = None
     try:
         claimed = await mark_fn(workspace_id, uid, log_id)
         if claimed is not True:
             return _error(409, "work_log_purge_in_progress", "Work log is being deleted")
         marked = True
+        refreshed = await get_trashed(workspace_id, log_id, owner_id=uid)
+        if refreshed is not None:
+            marked_at = getattr(refreshed, "purging_at", None)
         purged = await purge_fn(workspace_id, uid, log_id)
     except Exception:
-        if marked and callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, log_id)
-            except Exception:
-                pass
+        if marked:
+            await unmark_after_failure(
+                unmark_fn, workspace_id, uid, log_id, purging_at=marked_at,
+                event="calendar_routes", stage="work_log_permanent_delete_unmark_after_error")
         return _error(503, "work_log_mutation_failed", "Unable to delete work log")
     if purged is not True:
-        if callable(unmark_fn):
-            try:
-                await unmark_fn(workspace_id, uid, log_id)
-            except Exception:
-                pass
+        await unmark_after_failure(
+            unmark_fn, workspace_id, uid, log_id, purging_at=marked_at,
+            event="calendar_routes", stage="work_log_permanent_delete_unmark_not_purged")
         return _error(404, "work_log_not_found", "Work log not found")
     return JSONResponse(
         {"ok": True, "purged": True, "log_id": log_id},

@@ -166,9 +166,20 @@ def zip_bytes(entries: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+class _DefaultFreeMemberStore:
+    """Approved free member row; no test relies on a store outage as a grade."""
+
+    async def is_google_admin(self, user_id):
+        return False
+
+    async def runtime_access(self, user_id):
+        return {"status": "approved", "tier": "FREE"}
+
+
 async def build_client(*, d1=None, r2=None, user_id=OWNER):
     cfg = settings()
     app = create_app(cfg, history_store=StubHistory(), d1_binding=d1 if d1 is not None else FakeD1())
+    app.state.b66_member_admin_store = _DefaultFreeMemberStore()
     app.state.workspace_document_store = SimpleNamespace(
         r2_bucket=r2 if r2 is not None else MemoryR2()
     )

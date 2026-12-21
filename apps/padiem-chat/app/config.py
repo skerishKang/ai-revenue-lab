@@ -502,6 +502,14 @@ def _values_limits_document(
             conversion_pages, extra_base_urls)
 
 
+#: Why a deployment runs on mock although it was meant to run live. Written
+#: only by worker_config when it forces or defaults the mode; an ordinary mock
+#: test double never carries one. member_grade_access refuses the mock max
+#: grade for any app whose settings carry a reason.
+MOCK_REASON_LIVE_DEADMAN = "live_deadman"
+MOCK_REASON_RUNTIME_BINDING_MISSING = "runtime_binding_missing"
+
+
 @dataclass(frozen=True)
 class Settings:
     runtime_mode: str = "mock"
@@ -631,6 +639,10 @@ class Settings:
     # today's cross-check. On returns the single tenant check's answer while
     # the cross-check comparison is still journalled.
     pc_scope_tenant_only_enabled: bool = False
+    # Set only when a Worker deployment fell back to mock (see
+    # MOCK_REASON_*). None for every deliberate mock app, so the mock max
+    # grade stays available to test doubles and local runs.
+    mock_reason: str | None = None
 
     @classmethod
     def from_values(

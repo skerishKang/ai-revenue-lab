@@ -48,13 +48,25 @@
   const MIN_INPUT_FIELDS = 2; // tier-limit-keep: 1 입력 카드 칸 수 하한
   const MAX_INPUT_FIELDS = 4; // tier-limit-keep: 1 입력 카드 칸 수 상한
   const INPUT_TYPES = new Set(["text", "date", "number"]);
+  const MIN_PROGRESS_STEPS = 2; // tier-limit-keep: 1 진행 상황 카드 단계 수 하한
+  const MAX_PROGRESS_STEPS = 8; // tier-limit-keep: 1 진행 상황 카드 단계 수 상한
+  const PROGRESS_STATES = new Set(["pending", "active", "done", "failed"]);
+  // Shape and word per state, so a state is never told by colour alone.
+  const PROGRESS_MARKS = Object.freeze({
+    pending: "○", active: "◐", done: "✓", failed: "✕", stopped: "■",
+  });
   const SENSITIVE_INPUT_RX = /비밀\s*번호|패스\s*워드|카드\s*번호|신용\s*카드|주민\s*(?:등록\s*)?번호|계좌\s*번호|password|passcode|card\s*number|credit\s*card|\bssn\b|social\s*security|resident\s*registration/i;
   const SURFACE_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
   const LAYOUT_ALIGN = new Set(["start", "center", "end", "stretch"]);
   const LAYOUT_JUSTIFY = new Set(["start", "center", "end", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"]);
   const BUTTON_VARIANTS = new Set(["default", "primary", "borderless"]);
   const TEXT_VARIANTS = new Set(["body", "caption"]);
-  const DEFAULT_LABELS = Object.freeze({ copied: "복사됨", copyFailed: "복사 실패" });
+  const DEFAULT_LABELS = Object.freeze({
+    copied: "복사됨", copyFailed: "복사 실패",
+    progress: Object.freeze({
+      pending: "대기", active: "진행 중", done: "완료", failed: "실패", stopped: "멈춤",
+    }),
+  });
   const MAIL_BUTTON_LABEL = "메일로 보내기";
   const MAIL_ARG_KEYS = new Set(["to", "subject", "body"]);
 
@@ -202,7 +214,11 @@
       const table = node.querySelector(".a2ui-table");
       return table ? shownText(table) : null;
     }
-    if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card")) return null;
+    if (node.classList.contains("a2ui-table-block")) {
+      const table = node.querySelector(".a2ui-table");
+      return table ? shownText(table) : null;
+    }
+    if (!node.classList.contains("a2ui-row") && !node.classList.contains("a2ui-column") && !node.classList.contains("a2ui-card") && !node.classList.contains("a2ui-surface")) return null;
     const parts = Array.from(node.children).map(shownText).filter((part) => part !== null);
     if (!parts.length) return null;
     const labelled = node.classList.contains("a2ui-row") && parts.length !== 1 && node.children[0].classList.contains("a2ui-text--caption");
@@ -218,8 +234,13 @@
     node.addEventListener("click", () => {
       const shown = ctx.drawn.get(target);
       const text = shown ? shownText(shown) : null;
-      Promise.resolve()
-        .then(() => (text ? ctx.options.copyText(text) : false))
+      let result;
+      try {
+        result = text ? ctx.options.copyText(text) : false;
+      } catch (_) {
+        result = false;
+      }
+      Promise.resolve(result)
         .then((copied) => copied === true, () => false)
         .then((copied) => {
           node.textContent = copied ? ctx.labels.copied : ctx.labels.copyFailed;
@@ -380,7 +401,26 @@
       table.appendChild(thead);
       table.appendChild(tbody);
       wrap.appendChild(table);
-      return wrap;
+
+      const block = element(ctx, "div", "a2ui-table-block");
+      const actions = element(ctx, "div", "rich-table-actions");
+      const label = element(ctx, "span", "a2ui-table-label");
+      label.textContent = "표";
+      const download = element(ctx, "button", "rich-table-download");
+      download.type = "button";
+      download.textContent = "CSV 다운로드";
+      const tableIndex = ctx.tableIndex;
+      ctx.tableIndex += 1;
+      const allRows = [headCells].concat(bodyRows);
+      if (typeof ctx.options.downloadCsv !== "function") download.disabled = true;
+      download.addEventListener("click", () => {
+        if (typeof ctx.options.downloadCsv === "function") {
+          ctx.options.downloadCsv(allRows.map((row) => row.slice()), tableIndex);
+        }
+      });
+      actions.append(label, download);
+      block.append(actions, wrap);
+      return block;
     },
     Text(def, ctx) {
       const text = resolve(def.text, ctx.surface, ctx.errors);
@@ -457,7 +497,76 @@
       wrap.appendChild(error);
       return wrap;
     },
+    Progress(def, ctx) {
+      if (!Array.isArray(def.steps)) {
+        ctx.errors.push(fail("INVALID_PROGRESS_STEPS", def.id));
+        return null;
+      }
+      if (def.steps.length < MIN_PROGRESS_STEPS || def.steps.length > MAX_PROGRESS_STEPS) {
+        ctx.errors.push(fail("INVALID_PROGRESS_COUNT", def.id));
+        return null;
+      }
+      const rows = [];
+      let active = 0;
+      for (const step of def.steps) {
+        if (!isObject(step)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STEP", def.id));
+          return null;
+        }
+        const rawLabel = resolve(step.label, ctx.surface, ctx.errors);
+        const label = rawLabel.trim();
+        if (!label || /[\r\n]/.test(rawLabel) || label.length > MAX_EVENT_LABEL_CHARS) {
+          ctx.errors.push(fail("INVALID_PROGRESS_LABEL", def.id));
+          return null;
+        }
+        if (!PROGRESS_STATES.has(step.state)) {
+          ctx.errors.push(fail("INVALID_PROGRESS_STATE", def.id));
+          return null;
+        }
+        if (step.state === "active") active += 1;
+        rows.push({ label, state: step.state });
+      }
+      if (active > 1) {
+        ctx.errors.push(fail("INVALID_PROGRESS_ACTIVE", def.id));
+        return null;
+      }
+      ctx.progressCards.push(def.id);
+      const wrap = element(ctx, "div", "a2ui-column");
+      wrap.setAttribute("data-a2ui-progress", "true");
+      const words = ctx.labels.progress || DEFAULT_LABELS.progress;
+      // Draw-time settling: the card is drawn after the answer ended, so a
+      // pending/active step left in the model's steps is shown as finished
+      // (completed answer) or stopped (failed/aborted answer). The steps data
+      // and the model's own done/failed steps are never rewritten.
+      const outcome = ctx.options.progressOutcome;
+      const settled = (raw) => {
+        if (raw !== "pending" && raw !== "active") return raw;
+        if (outcome === "completed") return "done";
+        if (outcome === "stopped") return "stopped";
+        return raw;
+      };
+      for (const row of rows) {
+        const shown = settled(row.state);
+        const line = element(ctx, "div", "a2ui-row");
+        line.setAttribute("data-a2ui-progress-step", shown);
+        const mark = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        mark.setAttribute("data-a2ui-progress-mark", shown);
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = PROGRESS_MARKS[shown];
+        const name = element(ctx, "span", "a2ui-text");
+        name.textContent = row.label;
+        const state = element(ctx, "span", "a2ui-text a2ui-text--caption");
+        state.setAttribute("data-a2ui-progress-state", shown);
+        state.textContent = words[shown] || shown;
+        line.appendChild(mark);
+        line.appendChild(name);
+        line.appendChild(state);
+        wrap.appendChild(line);
+      }
+      return wrap;
+    },
     Button(def, ctx, depth) {
+      ctx.buttons.push(def.id);
       const label = typeof def.child === "string" ? ctx.draw(def.child, depth + 1, true) : null;
       if (!label || !label.textContent || !isObject(def.action)) {
         ctx.errors.push(fail("BUTTON_INCOMPLETE", def.id));
@@ -564,14 +673,20 @@
   }
 
   function paintSurface(surface, doc, options, errors) {
+    const labels = Object.assign({}, DEFAULT_LABELS, options.labels);
+    labels.progress = Object.assign({}, DEFAULT_LABELS.progress,
+      isObject(options.labels) && isObject(options.labels.progress) ? options.labels.progress : {});
     const ctx = {
       doc, surface, errors, options,
       win: doc.defaultView,
-      labels: Object.assign({}, DEFAULT_LABELS, options.labels),
+      labels,
       inline: false,
       drawn: new Map(),
       eventButtons: [],
       inputFields: [],
+      progressCards: [],
+      buttons: [],
+      tableIndex: 0,
       draw: null,
     };
     const active = new Set();
@@ -612,6 +727,10 @@
     } else if (ctx.eventButtons.length && (ctx.eventButtons.length < MIN_CHOICE_OPTIONS || ctx.eventButtons.length > MAX_CHOICE_OPTIONS)) {
       errors.push(fail("INVALID_CHOICE_COUNT", surface.id));
     }
+    // A progress card is view-only: any button in the same surface refuses the card.
+    if (ctx.progressCards.length && ctx.buttons.length) {
+      errors.push(fail("PROGRESS_HAS_BUTTON", surface.id));
+    }
     if (!content) return null;
     const section = doc.createElement("section");
     section.className = "a2ui-surface";
@@ -646,6 +765,23 @@
     }
   }
 
+  // The readable text of a card block: table rows as table text, a card as
+  // the content it draws (never its buttons or the a2ui JSON source).
+  function plainText(input) {
+    const parsed = parse(input);
+    if (parsed.error) return null;
+    const doc = (typeof document !== "undefined" && document && typeof document.createElement === "function") ? document : null;
+    if (!doc) return null;
+    const holder = doc.createElement("div");
+    const result = render(holder, parsed.messages, { strict: true });
+    if (!result.ok || result.errors.length) return null;
+    const parts = Array.from(holder.children)
+      .map(shownText)
+      .filter((part) => typeof part === "string" && part.trim());
+    const text = parts.join("\n\n").trim();
+    return text || null;
+  }
+
   return Object.freeze({
     VERSION,
     PROTOCOL_VERSION,
@@ -653,5 +789,6 @@
     COMPONENTS: Object.freeze(Object.keys(BUILDERS)),
     parse,
     render,
+    plainText,
   });
 });

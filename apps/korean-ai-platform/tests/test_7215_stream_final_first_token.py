@@ -1,19 +1,21 @@
-"""#7215: a streaming chain's last candidate waits the attempt budget for its first token.
+"""#7215 / #10202: a streaming chain's last candidate waits the generous first-token budget.
 
 A streamed answer's first visible token is the equivalent of the completed answer
 on the non-streaming path (#7156/#7212). While a fallback candidate remains, the
 15 s first-byte bound is right: the chain moves on sooner. On the last candidate
-there is nothing to fall back to, and cutting at 15 s only turns a slow first
-token into a 504.
+there is nothing to fall back to, so #10202 gives it the generous streaming
+first-token budget (120 s default, based on the production distribution) instead
+of the 40 s attempt wall.
 
 Pinned here:
 
-* the first token may arrive between the first-byte bound and the attempt budget
-  on the last candidate (16–39 s at production values; scaled here), and a token
-  past the attempt budget is still cut (``attempt_total``);
+* the first token may arrive past the attempt wall on the last candidate when it
+  is inside the streaming first-token budget, and a token past that budget is
+  still cut (``first_byte``);
 * a candidate with a fallback behind it keeps the 15 s first-byte cut;
 * the post-first-token idle limit is unchanged on the last candidate;
-* the streaming gateway marks only the last candidate of the chain.
+* the streaming gateway marks only the last candidate of the chain with the
+  streaming first-token budget.
 
 No provider is contacted: MockTransport and a monkeypatched adapter only.
 """
@@ -33,10 +35,11 @@ from app.pilot.b14_timeout_policy import (
     ATTEMPT_TIMEOUT_ENV,
     CHAIN_BUDGET_ENV,
     FIRST_BYTE_TIMEOUT_ENV,
+    STREAM_FIRST_TOKEN_TIMEOUT_ENV,
     STREAM_IDLE_TIMEOUT_ENV,
     ProviderAttemptTimeout,
-    final_completed_attempt,
-    first_byte_bound_is_attempt_total,
+    final_stream_attempt,
+    final_stream_first_token_seconds,
     iter_provider_response_bytes,
     send_provider_request,
 )
@@ -88,9 +91,10 @@ class _DelayedStream(httpx.AsyncByteStream):
 
 @pytest.fixture(autouse=True)
 def _policy(monkeypatch):
-    """Scaled production policy: 15 s / 40 s / 20 s becomes 0.15 / 1.0 / 0.25."""
+    """Scaled production policy: 15 s / 40 s / 120 s / 20 s becomes 0.15 / 1.0 / 1.5 / 0.25."""
     monkeypatch.setenv(FIRST_BYTE_TIMEOUT_ENV, "0.15")
     monkeypatch.setenv(ATTEMPT_TIMEOUT_ENV, "1.0")
+    monkeypatch.setenv(STREAM_FIRST_TOKEN_TIMEOUT_ENV, "1.5")
     monkeypatch.setenv(STREAM_IDLE_TIMEOUT_ENV, "0.25")
     monkeypatch.setenv(CHAIN_BUDGET_ENV, "4.0")
     old_mode = rcfg.provider_mode
@@ -125,7 +129,7 @@ async def _read(pieces):
 @pytest.mark.asyncio
 async def test_a_late_first_token_is_returned_on_the_last_candidate():
     """0.3 s is past the 0.15 s first-byte bound and inside the 1.0 s attempt."""
-    with final_completed_attempt(True):
+    with final_stream_attempt(1.5):
         body = await _read([(0.3, b"data: first-token\n\n")])
     assert body == b"data: first-token\n\n"
 
@@ -138,17 +142,25 @@ async def test_a_late_first_token_is_cut_when_a_fallback_remains():
 
 
 @pytest.mark.asyncio
-async def test_the_last_candidate_is_still_bounded_by_the_attempt_budget():
-    with final_completed_attempt(True):
+async def test_the_last_candidate_waits_past_the_attempt_wall_for_its_first_token():
+    """1.2 s is past the 1.0 s attempt wall and inside the 1.5 s stream budget."""
+    with final_stream_attempt(1.5):
+        body = await _read([(1.2, b"data: first-token\n\n")])
+    assert body == b"data: first-token\n\n"
+
+
+@pytest.mark.asyncio
+async def test_the_last_candidate_is_bounded_by_the_stream_first_token_budget():
+    with final_stream_attempt(1.5):
         with pytest.raises(ProviderAttemptTimeout) as raised:
-            await _read([(1.5, b"data: first-token\n\n")])
-    assert raised.value.reason == "attempt_total"
+            await _read([(1.8, b"data: first-token\n\n")])
+    assert raised.value.reason == "first_byte"
 
 
 @pytest.mark.asyncio
 async def test_the_idle_limit_after_the_first_token_is_unchanged():
     """0.5 s of silence after the first token still exceeds the 0.25 s idle limit."""
-    with final_completed_attempt(True):
+    with final_stream_attempt(1.5):
         with pytest.raises(ProviderAttemptTimeout) as raised:
             await _read([(0.0, b"data: first-token\n\n"), (0.5, b"data: late\n\n")])
     # #9632: the idle bound fired, so the reason names it (the ledger maps
@@ -167,12 +179,12 @@ def _request(tier: str = "free") -> dict:
 
 
 def _run(monkeypatch):
-    seen: list[bool] = []
+    seen: list[float | None] = []
 
     def fake(*, model_id, upstream_model, provider, platform_provider_id, messages,
              temperature=0.2, max_tokens=300, transport=None, **kwargs):
         async def gen():
-            seen.append(first_byte_bound_is_attempt_total())
+            seen.append(final_stream_first_token_seconds())
             raise UpstreamServerError()
             yield  # pragma: no cover - never reached
         return gen()
@@ -197,24 +209,24 @@ def test_the_gateway_marks_only_the_last_streaming_candidate(monkeypatch):
     # A route whose roster has one candidate is its own last candidate; a chain
     # marks every candidate before it as non-final. #6724 retries that final
     # attempt once, so it is observed twice and both are final.
-    assert seen[-2:] == [True, True], seen
-    assert not any(seen[:-2]), seen
+    assert seen[-2:] == [1.5, 1.5], seen
+    assert not any(value is not None for value in seen[:-2]), seen
     # The flag never leaks past the attempt.
-    assert first_byte_bound_is_attempt_total() is False
+    assert final_stream_first_token_seconds() is None
 
 
-def test_the_last_candidate_uses_the_attempt_budget_for_its_first_token(monkeypatch):
+def test_the_last_candidate_uses_the_stream_first_token_budget(monkeypatch):
     seen, _ = _run(monkeypatch)
 
-    assert seen[-1] is True
+    assert seen[-1] == 1.5
     # #6724: the final attempt's same-route retry is final too.
-    assert not any(seen[:-2])
+    assert not any(value is not None for value in seen[:-2])
 
 
 def test_the_error_contract_is_unchanged_for_a_first_byte_timeout(monkeypatch):
     seen, response = _run(monkeypatch)
 
     body = response.json()
-    assert seen[-1] is True
+    assert seen[-1] == 1.5
     assert response.status_code == 502
     assert body.get("error", {}).get("code") == "upstream_server_error"

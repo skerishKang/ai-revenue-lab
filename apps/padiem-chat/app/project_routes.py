@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 from typing import Any
@@ -18,6 +20,9 @@ from .history import (
 )
 from .history import PRODUCT_SCOPE_CHAT
 from .project_files import original_object_missing, project_file_trash_expired
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_PROJECT_BODY_BYTES = 8192
 
@@ -120,7 +125,10 @@ async def projects_collection(request: Request) -> JSONResponse:
                 },
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes",
+                stage="projects_list", exc=exc)
             return _unavailable()
         return JSONResponse({
             "projects": [item.public_dict() for item in projects],
@@ -137,7 +145,9 @@ async def projects_collection(request: Request) -> JSONResponse:
         project = await store.create_project(uid, name, instructions)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_project", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_create", exc=exc)
         return _unavailable()
     return JSONResponse({"project": project.public_dict()}, status_code=201)
 
@@ -168,7 +178,9 @@ async def project_detail(request: Request) -> JSONResponse:
                 deleted = await trash(uid, project_id)
             else:
                 deleted = await store.delete_project(uid, project_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes", stage="project_trash", exc=exc)
             return _unavailable()
         if not deleted:
             return _not_found()
@@ -180,7 +192,10 @@ async def project_detail(request: Request) -> JSONResponse:
             if project is None:
                 return _not_found()
             conversations = await store.list_project_conversations(uid, project_id, product_scope=PRODUCT_SCOPE_CHAT)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes",
+                stage="project_detail_get", exc=exc)
             return _unavailable()
         return JSONResponse({
             "project": project.public_dict(),
@@ -200,7 +215,9 @@ async def project_detail(request: Request) -> JSONResponse:
         updated = await store.update_project(uid, project_id, clean_name, clean_instructions)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_project", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_update", exc=exc)
         return _unavailable()
     if updated is None:
         return _not_found()
@@ -269,7 +286,9 @@ async def project_restore(request: Request) -> JSONResponse:
         if not await restore(uid, project_id):
             return _not_found()
         restored = await store.get_project(uid, project_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_restore", exc=exc)
         return _unavailable()
     if restored is None:
         return _not_found()
@@ -355,7 +374,8 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
         if marked:
             try:
                 await store.unmark_project_purging(uid, project_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="project_routes", stage="project_purge_unmark", exc=exc)
         return _unavailable()
     return JSONResponse({"purged": True, "project_id": project_id})

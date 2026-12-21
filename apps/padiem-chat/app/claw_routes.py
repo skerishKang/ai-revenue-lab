@@ -88,6 +88,7 @@ from .model_policy import (
 )
 
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_execute_receipt_store import (
     D1ClawExecuteReceiptStore,
@@ -169,7 +170,8 @@ async def _manual_sender_cap(request: Request) -> int | None:
         user_id = current_user_id(request)
         verified = await verified_pc_tool_limits(request, user_id)
         return for_pc_limits(verified).util_quote_sender_chars
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="manual_sender_cap", exc=exc)
         return MEMBER_LIMITS.util_quote_sender_chars
 
 _NO_STORE_HEADERS = {
@@ -389,7 +391,9 @@ async def _resolve_canonical_owner(request: Request) -> tuple[str, str] | None:
     """
     try:
         return await _resolve_canonical_owner_strict(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _logger, event="claw_routes", stage="resolve_canonical_owner", exc=exc)
         return None
 
 
@@ -418,7 +422,9 @@ async def _owns_generated_document(
         owned = lookup(product_user_id, document_id)
         if inspect.isawaitable(owned):
             owned = await owned
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _logger, event="claw_routes", stage="owns_generated_document", exc=exc)
         return False
     return owned is not None
 
@@ -457,7 +463,8 @@ async def _resolve_intake_session_reference(
         conversation = get_conversation(uid, candidate, product_scope=PRODUCT_SCOPE_CHAT)
         if inspect.isawaitable(conversation):
             conversation = await conversation
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="resolve_intake_session_reference", exc=exc)
         return None, _error(503, "conversation_authority_unavailable", "대화 세션 권한을 확인할 수 없습니다.")
     if not isinstance(conversation, dict) or conversation.get("id") != candidate:
         return None, _error(404, "conversation_not_found", "대화를 찾을 수 없습니다.")
@@ -534,6 +541,7 @@ async def claw_manual_intake_preview(request: Request) -> JSONResponse:
     except ContractError as exc:
         return _error(400, "contract_violation", str(exc))
     except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="manual_intake_preview", exc=exc)
         return _error(500, "preview_generation_failed", "미리보기 생성에 실패했습니다.")
 
     safe_projection = intake_result.safe_dict()
@@ -680,7 +688,8 @@ async def _wait_for_claw_execute_receipt(
         await asyncio.sleep(_CLAW_EXECUTE_RECEIPT_POLL_SECONDS)
         try:
             current = await store.read(uid, key)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="wait_for_claw_execute_receipt", exc=exc)
             return None
         if current is None:
             # The other process ended without a reply and released its claim.
@@ -717,7 +726,8 @@ async def _renew_claw_execute_claim(
         try:
             if not await store.extend(uid, key, claim_id):
                 return
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="renew_claw_execute_claim", exc=exc)
             # A missed renewal is covered by the lease, which is ten renewals long.
             pass
 
@@ -744,7 +754,8 @@ async def _settle_claw_execute_receipt(
     if entry is None:
         try:
             await store.release(uid, key, claim_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="settle_claw_execute_receipt_release", exc=exc)
             # The claim then ends with its lease; nothing else depends on it.
             pass
         return
@@ -759,7 +770,8 @@ async def _settle_claw_execute_receipt(
             ttl_seconds=_CLAW_EXECUTE_IDEMPOTENCY_TTL_SECONDS,
         ):
             return
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="settle_claw_execute_receipt_read", exc=exc)
         pass
     status_code, body, headers = _replay_unavailable_reply()
     try:
@@ -772,7 +784,8 @@ async def _settle_claw_execute_receipt(
             body=body,
             ttl_seconds=_CLAW_EXECUTE_IDEMPOTENCY_TTL_SECONDS,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="settle_claw_execute_receipt_complete", exc=exc)
         pass
 
 
@@ -1020,7 +1033,8 @@ async def _claw_manual_intake_prepare(request: Request, data: dict, channel: obj
         router.process(intake_req)
     except ContractError as exc:
         return _error(400, "contract_violation", str(exc)), None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="claw_manual_intake_prepare", exc=exc)
         # Unexpected router/runtime details are never browser-facing. Contract
         # violations above remain specific; everything else is an internal
         # execution failure with bounded product copy.
@@ -1322,7 +1336,8 @@ async def claw_manual_intake_execute(request: Request) -> JSONResponse:
                 "artifact_generation_failed",
                 "문서 아티팩트 생성에 실패했습니다.",
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="manual_intake_execute_artifact", exc=exc)
             return _error(
                 500,
                 "artifact_storage_failed",
@@ -1403,6 +1418,7 @@ async def claw_manual_intake_artifact(request: Request) -> JSONResponse | Respon
         # normalized.
         return _error(404, "artifact_not_found", "아티팩트를 찾을 수 없습니다.")
     except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="manual_intake_artifact", exc=exc)
         return JSONResponse(
             {
                 "ok": False,
@@ -1485,7 +1501,8 @@ async def _record_claw_run_history(
         )
         if inspect.isawaitable(outcome_record):
             await outcome_record
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="record_claw_run_history", exc=exc)
         return _error(503, "run_history_write_failed", "실행 이력 저장에 실패했습니다.")
     return None
 
@@ -1542,7 +1559,8 @@ async def _record_claw_approval_handoff(
     workspace_id: str | None = None
     try:
         workspace_id = await _resolve_memory_workspace(request, uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="record_approval_handoff_workspace", exc=exc)
         return _error(503, "approval_handoff_write_failed", "승인 인계 저장에 실패했습니다.")
     try:
         outcome_record = record(
@@ -1558,7 +1576,8 @@ async def _record_claw_approval_handoff(
         )
         if inspect.isawaitable(outcome_record):
             await outcome_record
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="record_approval_handoff_record", exc=exc)
         return _error(503, "approval_handoff_write_failed", "승인 인계 저장에 실패했습니다.")
     return None
 
@@ -1615,6 +1634,7 @@ async def _build_decision_artifact(
         if inspect.isawaitable(rows):
             rows = await rows
     except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="build_decision_artifact_rows", exc=exc)
         return _decision_artifact_unavailable(run_id, type(exc).__name__)
     if not isinstance(rows, list):
         return None, None
@@ -1676,6 +1696,7 @@ async def _build_decision_artifact(
     except DocumentExportError as exc:
         return _decision_artifact_unavailable(run_id, type(exc).__name__)
     except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="build_decision_artifact_export", exc=exc)
         return _decision_artifact_unavailable(run_id, type(exc).__name__)
     return descriptor, None
 
@@ -1735,13 +1756,15 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
         return _error(503, "approval_handoff_unavailable", _APPROVAL_NOT_AVAILABLE_MESSAGE)
     try:
         workspace_id = await _resolve_memory_workspace(request, uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_workspace", exc=exc)
         return _error(503, "approval_handoff_unavailable", _APPROVAL_NOT_AVAILABLE_MESSAGE)
     try:
         handoff = load(user_id=uid, run_id=run_id, workspace_id=workspace_id)
         if inspect.isawaitable(handoff):
             handoff = await handoff
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_load", exc=exc)
         return _error(503, "approval_handoff_unavailable", _APPROVAL_NOT_AVAILABLE_MESSAGE)
     if not isinstance(handoff, dict):
         return _error(404, "approval_not_available", _APPROVAL_NOT_AVAILABLE_MESSAGE)
@@ -1795,7 +1818,8 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
         )
         if inspect.isawaitable(claim_token):
             claim_token = await claim_token
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_claim", exc=exc)
         return _error(503, "approval_handoff_unavailable", _APPROVAL_NOT_AVAILABLE_MESSAGE)
     if not isinstance(claim_token, str) or not claim_token.startswith("decision_claim:"):
         return _error(409, "approval_decision_in_progress", _APPROVAL_NOT_AVAILABLE_MESSAGE)
@@ -1831,7 +1855,8 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
             "Engine 승인 처리에 실패했습니다.",
             _safe_engine_failure_detail(exc),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_engine", exc=exc)
         return _error(502, "engine_execution_failed", "Engine 승인 처리에 실패했습니다.")
 
     # Engine returned a proven canonical outcome. Only this exact winning
@@ -1841,7 +1866,8 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
                             workspace_id=workspace_id, claim_token=claim_token)
         if inspect.isawaitable(consumed):
             consumed = await consumed
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_consume", exc=exc)
         return _error(503, "approval_handoff_unavailable", "승인 상태를 저장하지 못했습니다.")
     if consumed is not True:
         return _error(503, "approval_handoff_unavailable", "승인 상태를 저장하지 못했습니다.")
@@ -1893,7 +1919,8 @@ async def claw_approval_decision(request: Request) -> JSONResponse:
             updated = update(**update_kwargs)
             if inspect.isawaitable(updated):
                 updated = await updated
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="approval_decision_update_history", exc=exc)
             return _error(503, "run_history_write_failed", "실행 이력 저장에 실패했습니다.")
         if updated is False:
             return _error(404, "approval_not_available", _APPROVAL_NOT_AVAILABLE_MESSAGE)
@@ -2026,7 +2053,8 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             )
         return JSONResponse({"ok": True, "result": result},
                             headers=_NO_STORE_HEADERS)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="pending_result_read", exc=exc)
         return _error(503, "run_result_unavailable", "Result unavailable")
 
 
@@ -2092,7 +2120,8 @@ async def claw_runs_history(request: Request) -> JSONResponse:
         runs = list_runs(uid, limit + 1 if limit is not None else None, **narrowed)
         if inspect.isawaitable(runs):
             runs = await runs
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="runs_history_list", exc=exc)
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
     if not isinstance(runs, list):
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
@@ -2139,7 +2168,8 @@ async def _claw_thread_runs(request: Request, uid: str, history_store: Any, raw:
         runs = read(uid, conversation_ids)
         if inspect.isawaitable(runs):
             runs = await runs
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="claw_thread_runs", exc=exc)
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
     if not isinstance(runs, list):
         return _error(503, "run_history_read_failed", "실행 이력 읽기에 실패했습니다.")
@@ -2169,7 +2199,8 @@ async def _reconcile_local_runner_runs(request: Request, uid: str, runs: list) -
             projected = project(owner_id=uid, run_id=run_id)
             if inspect.isawaitable(projected):
                 await projected
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_logger, event="claw_routes", stage="reconcile_local_runner_runs", exc=exc)
             # A single refused reconciliation must never break the history read.
             continue
 
@@ -2254,7 +2285,8 @@ async def claw_manual_intake_quote_compare(request: Request) -> JSONResponse:
         return _error(400, exc.error_code, exc.public_message)
     except ContractError:
         return _error(400, "contract_violation", "견적 입력을 비교할 수 없습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_logger, event="claw_routes", stage="manual_intake_quote_compare", exc=exc)
         return _error(500, "quote_compare_failed", "견적 비교에 실패했습니다.")
 
     comparison = outcome.safe_dict()

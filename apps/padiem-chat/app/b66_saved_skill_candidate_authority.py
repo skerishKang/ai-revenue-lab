@@ -8,6 +8,7 @@ neither. No user-controlled parameters can mint a grant or resolve a target.
 from __future__ import annotations
 
 import inspect
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -24,6 +25,9 @@ from .b66_saved_skill_candidate_store import (
     SavedQuoteSkillCandidateStore,
     validate_candidate_row_id,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class D1B66SavedQuoteSkillCandidateOperatorAuthority:
@@ -53,7 +57,10 @@ class D1B66SavedQuoteSkillCandidateOperatorAuthority:
             return None
         try:
             uid = current_user_id(request)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_saved_skill_candidate_authority",
+                stage="verified_admin_subject", exc=exc)
             return None
         if not isinstance(uid, str) or not uid:
             return None
@@ -61,7 +68,10 @@ class D1B66SavedQuoteSkillCandidateOperatorAuthority:
             authorized = self._member_admin_store.is_google_admin(uid)
             if inspect.isawaitable(authorized):
                 authorized = await authorized
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_saved_skill_candidate_authority",
+                stage="verified_admin_subject", exc=exc)
             return None
         return uid if authorized is True else None
 
@@ -88,7 +98,10 @@ class D1B66SavedQuoteSkillCandidateOperatorAuthority:
             if grant.expires_at - grant.issued_at > timedelta(minutes=self._max_grant_minutes):
                 return None
             return grant
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_saved_skill_candidate_authority",
+                stage="issue_operator_grant", exc=exc)
             return None
 
     async def resolve_operator_target(self, request: Any, candidate_id: str) -> ResolvedB66ProvisioningTarget | None:
@@ -114,7 +127,10 @@ class D1B66SavedQuoteSkillCandidateOperatorAuthority:
             )
             if inspect.isawaitable(envelope):
                 envelope = await envelope
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="b66_saved_skill_candidate_authority",
+                stage="resolve_operator_target", exc=exc)
             return None
         if not isinstance(envelope, dict) or envelope.get("status") != "pending":
             return None

@@ -11,6 +11,7 @@ from typing import Any
 from padiem_control_plane.b54_identity_bridge import resolve_current_b54_canonical_session
 
 from .pc_work_context import _resolve_connector_scope_crosscheck, _resolve_owner_session
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 #: Denials callers already expect from a stored row of the wrong shape; the refusal
@@ -47,7 +48,8 @@ async def active_owner_link(request: Any, *, owner_id: str, device_id: str | Non
         return "unavailable"
     try:
         rows = await reader(user_id=owner_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_command_scope_recovery", stage="active_owner_link", exc=exc)
         return "unavailable"
     if not isinstance(rows, list) or any(
         not isinstance(row, dict) or not isinstance(row.get("link_id"), str)

@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import inspect
 import json
+import logging
 import re
 import time
 import uuid
@@ -62,6 +63,7 @@ from .auth_routes import (
     current_user_id,
 )
 from .history import _row_to_dict
+from .swallowed_failure_log import log_swallowed_failure
 from .pc_device_pairing_store import (
     mesh_presence_account_cleanup_statements,
     oracle_mesh_dispatch_identity_cleanup_statements,
@@ -73,6 +75,7 @@ from .pc_device_pairing_store import (
 #: records can be deleted with the account instead of waiting for a later step.
 #: The second mapping source, ``auth_account_link_cache``, is transient and is
 #: itself deleted by this batch, so it is read before the batch runs.
+_LOG = logging.getLogger(__name__)
 _SHARED_SUBJECT_PREFIX = "shared:"
 _SUBJECT_RE = re.compile(r"sub_[A-Za-z0-9_-]{1,128}")
 _CHAT_PRODUCTS = frozenset({"b62", "b54-padiem-claw"})
@@ -296,7 +299,9 @@ async def _drain_cleanup(request, db, targets: list[tuple[str, str]]) -> dict[st
             deadline=time.monotonic() + max(float(REQUEST_CLEANUP_BUDGET_SECONDS), 0.0),
             call_timeout=max(float(REQUEST_CLEANUP_CALL_TIMEOUT_SECONDS), 0.0),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="drain_cleanup", exc=exc)
         # The items are committed; the daily pass picks them up. The caller
         # still reports them as not finished.
         return {"done": 0, "failed": 0, "waiting": 0, "pending": len(ids)}
@@ -763,8 +768,10 @@ async def _account_delete(request, *, delete_all_services: bool, bookai_subject_
         if preparation.get("operation_id"):
             try:
                 await _abort_auth_account_deletion(request, preparation["subject_id"], preparation["operation_id"])
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion",
+                    stage="account_delete_abort_auth_lock", exc=exc)
 
 
 async def _account_delete_identity(request, *, bookai_subject_id: str | None):
@@ -782,7 +789,10 @@ async def _account_delete_identity(request, *, bookai_subject_id: str | None):
         from .bookai_account_deletion import resolve_bookai_user
         try:
             user_id, row = await resolve_bookai_user(request, bookai_subject_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_deletion",
+                stage="account_delete_resolve_bookai_user", exc=exc)
             return _auth_error(503, "account_delete_unavailable", "계정 연결을 확인할 수 없습니다. 데이터는 유지됩니다."), {}
     else:
         row = _row_to_dict(
@@ -808,7 +818,10 @@ async def _account_delete_identity(request, *, bookai_subject_id: str | None):
         admin_role = await db.prepare(
             "SELECT user_id FROM platform_admin_roles WHERE user_id = ? LIMIT 1"
         ).bind(user_id).first()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion",
+            stage="account_delete_admin_role_lookup", exc=exc)
         return _auth_error(503, "account_delete_unavailable", "지금 계정 탈퇴를 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."), {}
     if admin_role is not None:
         return _auth_error(403, "account_delete_admin_blocked", "관리자 권한이 있는 계정은 이 화면에서 탈퇴할 수 없습니다."), {}
@@ -840,7 +853,8 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
     try:
         link_subjects = await _account_link_subjects(db, user_id) if user_id else []
         shadow_subject = await _shadow_canonical_subject(db, user_id) if user_id else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_subject_lookup", exc=exc)
         return _auth_error(503, "account_delete_unavailable", "지금 계정 탈퇴를 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.")
     subjects = bookai_subjects(
         (row or {}).get("provider_subject"),
@@ -859,7 +873,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
         cleanup_targets = await collect_cleanup_targets(
             db, user_id, google_workspace_ref=workspace_ref,
         ) if user_id else []
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion",
+            stage="account_delete_cleanup_targets", exc=exc)
         return _auth_error(
             503, "account_delete_unavailable",
             "지금 계정 탈퇴를 처리할 수 없습니다. 아무것도 지워지지 않았습니다. 잠시 후 다시 시도해 주세요.",
@@ -872,7 +889,9 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
     if subject_id is not None:
         try:
             links = await _active_product_links(request, subject_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_deletion", stage="account_delete_active_links", exc=exc)
             return _auth_error(503, "shared_account_unavailable", "공통 계정 연결을 확인할 수 없습니다. 다시 시도해 주세요.")
         if not links or (bookai_subject_id is None and not any(item["product_id"] in _CHAT_PRODUCTS for item in links)):
             if delete_all_services or marker_subject is not None:
@@ -899,7 +918,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 await validate_removal(request, links_to_remove, subject_id)
                 preparation["operation_id"] = await _prepare_auth_account_deletion(request, subject_id)
                 preparation["subject_id"] = subject_id
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion",
+                    stage="account_delete_prepare_services", exc=exc)
                 return _auth_error(503, "shared_account_service_unavailable", "연결된 서비스 삭제를 준비할 수 없습니다. 데이터는 유지됩니다.")
         if delete_all_services and any(item["product_id"] == _LOVETREE_PRODUCT for item in links):
             settings = request.app.state.settings
@@ -915,12 +937,14 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 )
                 if set(result) != {"ok", "deleted"} or result.get("deleted") is not True:
                     raise AccountDeleteRpcError("lovetree_account_delete_unavailable")
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion", stage="account_delete_lovetree", exc=exc)
                 return _auth_error(503, "shared_account_service_unavailable", "러브트리 데이터 삭제를 완료하지 못했습니다. 다시 시도해 주세요.")
 
     failure = await _revoke_canonical_session(request) if bookai_subject_id is None else None
     if failure is not None:
-        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 다시 시도해 주세요.")
+        return _auth_error(503, failure, "세션을 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.")
 
     queue_client = getattr(request.app.state, "queue_client", None)
     include_pc_queue_data = queue_client is None
@@ -930,7 +954,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
         try:
             if not callable(cleanup) or await cleanup(user_id=user_id) is not True:
                 raise RuntimeError("queue account cleanup unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_deletion",
+                stage="account_delete_queue_cleanup", exc=exc)
             return _auth_error(
                 503,
                 "account_delete_queue_unavailable",
@@ -951,7 +978,9 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 cleanup_targets=cleanup_targets,
             )
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="account_delete_batch", exc=exc)
         return _auth_error(
             503,
             "account_delete_failed",
@@ -971,20 +1000,20 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                 user_ids=(user_id,) if user_id else (),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         if user_id is not None:
             await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         if user_id is not None:
             invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="account_delete_invalidate_owner_scope", exc=exc)
 
     # #7557: Google grants, R2 objects and the file lane, now. Whatever fails
     # stays committed as a pending item and is retried; the answer says so.
@@ -1039,9 +1068,11 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
                     preparation.clear()
                     try:
                         await _abort_auth_account_deletion(request, subject_id, auth_operation_id)
-                    except Exception:
+                    except Exception as exc:
                         # Auth's five-minute lease expires even if this compensating RPC is unavailable.
-                        pass
+                        log_swallowed_failure(
+                            _LOG, event="account_deletion",
+                            stage="shared_unlink_failed_abort_auth_lock", exc=exc)
                 return _auth_error(
                     503,
                     "shared_account_unlink_failed",
@@ -1054,8 +1085,10 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
             preparation.clear()
             try:
                 await _abort_auth_account_deletion(request, subject_id, auth_operation_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="account_deletion",
+                    stage="account_delete_release_auth_lock", exc=exc)
         if shared_complete_pending:
             # The shared-login finish is the withdrawal's own external work:
             # one pending row naming the deleted subject, retried by the same
@@ -1151,7 +1184,8 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
     try:
         if not await _consume_service_id(store, verified["service_id"], verified["at"]):
             return JSONResponse({"error": {"code": "rpc_replay_detected"}}, status_code=409)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_consume_service_id", exc=exc)
         return JSONResponse({"error": {"code": "account_delete_unavailable"}}, status_code=503)
     payload = verified["payload"]
     if (
@@ -1165,7 +1199,9 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
         row = _row_to_dict(
             await db.prepare("SELECT id, provider_subject FROM users WHERE id = ?").bind(user_id).first()
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="account_delete_rpc_row_lookup", exc=exc)
         return JSONResponse({"error": {"code": "account_delete_unavailable"}}, status_code=503)
 
     queue_client = getattr(request.app.state, "queue_client", None)
@@ -1176,7 +1212,9 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
         try:
             if not callable(cleanup) or await cleanup(user_id=user_id) is not True:
                 raise RuntimeError("queue account cleanup unavailable")
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="account_deletion", stage="account_delete_rpc_queue_cleanup", exc=exc)
             return JSONResponse({"error": {"code": "account_delete_queue_unavailable"}}, status_code=503)
 
     if row is None:
@@ -1202,7 +1240,9 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
                 cleanup_targets=cleanup_targets,
             )
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="account_delete_rpc_batch", exc=exc)
         return JSONResponse({"error": {"code": "account_delete_failed"}}, status_code=503)
 
     await _revoke_all_canonical_sessions(request, user_id=user_id, strict=False)
@@ -1215,18 +1255,18 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
                 user_ids=(user_id,),
                 permanent=True,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_record_revocation", exc=exc)
     try:
         from .auth_validation_cache import invalidate_auth_cache
         await invalidate_auth_cache(request, user_id=user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_auth_cache", exc=exc)
     try:
         from .pc_scope_cache import invalidate_owner_scope
         invalidate_owner_scope(user_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="account_deletion", stage="chat_rpc_invalidate_owner_scope", exc=exc)
     # Same external cleanup as the self-service route (#7557). The signed
     # caller's answer shape is unchanged; unfinished items stay pending and
     # are retried by the daily pass.

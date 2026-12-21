@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import inspect
 import hmac
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -31,6 +32,9 @@ from typing import Any, Callable
 from .auth_validation_cache import cache_for_request, cache_configured_for_request
 from .shared_login_timing import record_login_timing
 from .connector_account_subject import _remember_verified_login, forget_verified_login, note_legacy_session_only
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: The products whose canonical session the Claw/MCP consumers resolve. Both
 #: links already exist for a signed-in owner; only the session rows expire.
@@ -383,8 +387,8 @@ class SharedChatAuth:
                 verified = self._verifier.verify(shared_token)
                 if inspect.isawaitable(verified):
                     verified = await verified
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="shared_auth_adapter", stage="invalidate_session_verify", exc=exc)
         if isinstance(verified, dict):
             account_id, session_id = verified.get('accountId'), verified.get('sessionId')
             if (isinstance(account_id, str) and account_id.startswith('sub_')

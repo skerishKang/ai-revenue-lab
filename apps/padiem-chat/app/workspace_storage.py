@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -11,6 +12,10 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from padiem_ai_core.document_normalization import DocumentNormalizationError, validate_ooxml_archive
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 GENERATED_DOCUMENT_RETENTION_DAYS = 30
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -769,8 +774,10 @@ class WorkspaceDocumentStore:
                 deleted = self.r2_bucket.delete(key)
                 if _inspect.isawaitable(deleted):
                     await deleted
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                log_swallowed_failure(
+                    _LOG, event="workspace_storage",
+                    stage="approved_workcopy_cleanup", exc=cleanup_exc)
             raise WorkspaceStorageError("approved workcopy write failed") from exc
         return {
             "source_document_id": source_id,
@@ -908,8 +915,17 @@ class WorkspaceDocumentStore:
                 removed = self.r2_bucket.delete(key)
                 if inspect.isawaitable(removed):
                     await removed
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                log_swallowed_failure(
+                    _LOG, event="workspace_storage",
+                    stage="web_quote_revision_cleanup", exc=cleanup_exc)
+                from .account_object_cleanup import queue_failed_object_keys
+
+                await queue_failed_object_keys(
+                    getattr(self.metadata_store, "db", None), [key],
+                    logger=_LOG, event="workspace_storage",
+                    stage="queue_failed_object_keys",
+                )
             raise WorkspaceStorageError("XLSX revision storage unavailable") from exc
         return {
             "source_document_id": source_id,

@@ -752,6 +752,23 @@ results.renderAnswer = {
   decoratedLabel: decorated.nodes.label.textContent,
   proposals: memoryReviewRenders[memoryReviewRenders.length - 1],
 };
+const saveNoticeArticle = makeArticle();
+api.renderAnswer(saveNoticeArticle, {
+  answer: "실패 안내 답변", save_notice: "<b>저장되지 않았습니다</b>",
+});
+const noSaveNoticeArticle = makeArticle();
+api.renderAnswer(noSaveNoticeArticle, { answer: "정상 답변" });
+results.renderAnswer.saveNotice = {
+  paragraph: saveNoticeArticle.nodes.content.children
+    .filter((node) => node.className !== "reference-note partial-answer-notice")
+    .map((node) => node.textContent),
+  notes: saveNoticeArticle.nodes.content.children
+    .filter((node) => node.className === "reference-note partial-answer-notice")
+    .map((node) => ({ text: node.textContent, role: node.getAttribute("role"), children: node.children.length })),
+  without: noSaveNoticeArticle.nodes.content.children
+    .filter((node) => String(node.className).includes("reference-note"))
+    .map((node) => node.textContent),
+};
 
 // 19. renderStreamError replaces the typing indicator with the retry box.
 const failed = makeArticle();
@@ -1083,6 +1100,15 @@ def test_render_answer_renders_paragraph_notes_and_runtime_label(observed: dict)
     assert answer["referenceNote"] == ["project-files-used"]
     assert answer["decoratedLabel"] == "mock-response · Translate"
     assert answer["proposals"] == [{"id": "p1"}]
+    assert answer["saveNotice"] == {
+        "paragraph": ["실패 안내 답변"],
+        "notes": [{
+            "text": "<b>저장되지 않았습니다</b>",
+            "role": "status",
+            "children": 0,
+        }],
+        "without": [],
+    }
 
 
 def test_render_stream_error_replaces_typing_with_retry_box(observed: dict) -> None:

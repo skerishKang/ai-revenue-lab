@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -13,7 +14,10 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import _central_admin
 from .feedback_store import BODY_CHARS, FEEDBACK_ID, STATUSES, FeedbackDailyLimit, FeedbackOwnerMissing
 from .same_origin_guard import expected_browser_origins
+from .swallowed_failure_log import log_swallowed_failure
 from .view_only_privacy import view_only_masked
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache',
              'X-Content-Type-Options': 'nosniff'}
@@ -62,7 +66,9 @@ async def _record_ops_action(request, *, action: str, target_id: str,
         await audit.append(actor_user_id=actor, action=action,
                            target_type='feedback', target_id=target_id,
                            detail=detail)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes", stage="record_ops_action", exc=exc)
         return
 
 
@@ -81,7 +87,10 @@ async def _body(request):
         value = json.loads(raw.decode('utf-8'))
     except RequestBodyTooLarge:
         return None, _error('feedback_too_large', 413)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="_body", exc=exc)
         return None, _error('feedback_invalid_request', 400)
     if not isinstance(value, dict):
         return None, _error('feedback_invalid_request', 400)
@@ -132,7 +141,10 @@ async def feedback(request):
                               'next_cursor': next_cursor, 'unread_fixed_count': unread,
                               'unread_ops_replies_count': unread_replies,
                               'limits': _limits(request)})
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="feedback_routes",
+                stage="feedback_list", exc=exc)
             return _error('feedback_unavailable', 503)
     value, denied = await _body(request)
     if denied is not None:
@@ -142,7 +154,10 @@ async def feedback(request):
         return _error('feedback_invalid_request', 400)
     try:
         screen = _screen(request, value['screen']) if 'screen' in value else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="feedback_screen", exc=exc)
         return _error('feedback_invalid_request', 400)
     try:
         row = await store.submit(user_id, body, screen=screen, daily_limit=_limits(request)['daily_submissions'],
@@ -156,7 +171,10 @@ async def feedback(request):
         return _error('feedback_daily_limit', 429, headers={'Retry-After': _retry_after()})
     except FeedbackOwnerMissing:
         return _error('authentication_required', 401)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="feedback_submit", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -178,7 +196,10 @@ async def feedback_read(request):
             return _error('feedback_not_found', 404)
         record = await _store(request).get_record(feedback_id, user_id=user_id)
         return _response({'ok': True, 'feedback': (record or row).public()})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="feedback_read", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -204,7 +225,10 @@ async def feedback_reply(request):
         record = await store.get_record(feedback_id, user_id=user_id)
         return _response({'ok': True, 'reply': reply.public(),
                           'feedback': record.public() if record is not None else None}, 201)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="feedback_reply", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -265,7 +289,10 @@ async def admin_feedback(request):
             request,
             {'ok': True, 'feedback': items, 'total': total,
              'next_cursor': next_cursor, 'limits': _limits(request)}))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="admin_feedback", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -294,7 +321,10 @@ async def admin_feedback_reply(request):
                                  detail={'reply_chars': len(body)})
         return _response({'ok': True, 'reply': reply.public(),
                           'feedback': record.public(admin=True) if record is not None else None}, 201)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="admin_feedback_reply", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -319,7 +349,10 @@ async def admin_feedback_ai_tester(request):
                                  target_id=feedback_id, detail={'enabled': enabled})
         return (_response({'ok': True, 'feedback': row.public(admin=True)}) if row is not None
                 else _error('feedback_not_found', 404))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="admin_feedback_ai_tester", exc=exc)
         return _error('feedback_unavailable', 503)
 
 
@@ -346,5 +379,8 @@ async def admin_feedback_status(request):
                                  target_id=feedback_id, detail={'to': status})
         return (_response({'ok': True, 'feedback': record.public(admin=True)}) if record is not None
                 else _error('feedback_not_found', 404))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="feedback_routes",
+            stage="admin_feedback_status", exc=exc)
         return _error('feedback_unavailable', 503)

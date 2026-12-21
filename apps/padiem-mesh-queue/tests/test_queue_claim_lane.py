@@ -315,7 +315,7 @@ def test_busy_refuses_to_end_work_when_the_answer_cannot_be_read():
     state.history_store.oracle_mesh_node_live_claims = broken
     answer = _json(asyncio.run(oracle_mesh_read_busy_check(
         _Request(state, {"node_ref": "node-ABC", "dispatch_id": "dsp_" + "1" * 32}))))
-    assert answer == {"ok": True, "working": True, "live_claims": 1}
+    assert answer == {"ok": False, "working": True, "live_claims": 1}
 
 
 def test_busy_shares_the_channel_proof_rules():

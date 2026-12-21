@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -41,6 +42,9 @@ from .b66_saved_skill_candidate_store import (
 )
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_memory_routes import _resolve_memory_workspace
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_LIST_LIMIT = MAX_CANDIDATES
@@ -361,7 +365,10 @@ async def b66_saved_skill_candidate_operator_decision(request: Request) -> JSONR
             admin_result = await admin_result
         if admin_result is not True:
             return _error(403, "operator_forbidden", "운영자 권한이 없습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_saved_skill_candidate_routes",
+            stage="operator_decision_admin_check", exc=exc)
         return _error(503, "operator_unavailable", "운영자 권한을 확인할 수 없습니다.")
 
     try:

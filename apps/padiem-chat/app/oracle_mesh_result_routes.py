@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import datetime, timezone
 from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -13,7 +14,11 @@ from padiem_ai_core.pc_detached_page import (
 
 from .auth_routes import current_user_id
 from .claw_local_task_result_projection import result_message_id
-from .history import HistoryError, HistoryForbidden, is_multi_command_action, validate_conversation_id
+from .history import (
+    HistoryError, HistoryForbidden, is_multi_command_action,
+    validate_conversation_id,
+)
+from .history_errors import HistoryRunTerminal
 from .history_append_reason import (
     APPEND_REASON_SAME_MESSAGE, APPEND_REASON_SUMMARY_GUARD, APPEND_REASON_SUMMARY_SAME,
     last_append_reason, note_append_reason,
@@ -39,6 +44,101 @@ from .oracle_mesh_result_projection import (
     _oracle_mesh_read_result_outcome, _oracle_mesh_read_result_verify,
 )
 from .swallowed_failure_log import log_swallowed_failure
+
+
+#: #9124 A2: the queue's own markers for a direct-migration handoff dispatch.  A PC-sent
+#: field never decides this; only the dispatch row the queue stored names the handoff.
+_DIRECT_HANDOFF_ROOT_REF = "padiem-helper"
+_DIRECT_HANDOFF_FOLDER = r"C:\ProgramData\Padiem"
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _direct_handoff_command_head(dispatch_id: Any) -> str | None:
+    """The first words of the queue's handoff command; they carry this dispatch's own id.
+
+    The command starts the windowless helper and reads one result file named after the dispatch
+    (``pc_direct_handoff.command_head`` builds the same text). Another dispatch's command, a command
+    of the old shape or anything else the queue stored never starts with this dispatch's own head.
+    """
+    if (not isinstance(dispatch_id, str) or len(dispatch_id) != 36
+            or not dispatch_id.startswith("dsp_") or not _HEX_DIGITS.issuperset(dispatch_id[4:])):
+        return None
+    return f"$d='{_DIRECT_HANDOFF_FOLDER}';$n='helper-direct-result-{dispatch_id[4:]}.txt';"
+
+
+def _is_direct_handoff_dispatch(dispatch: dict[str, Any]) -> bool:
+    command = dispatch.get("command_text")
+    head = _direct_handoff_command_head(dispatch.get("dispatch_id"))
+    return (
+        dispatch.get("kind") == "command"
+        and dispatch.get("root_ref") == _DIRECT_HANDOFF_ROOT_REF
+        and head is not None
+        and isinstance(command, str)
+        and command.startswith(head)
+        and bool(dispatch.get("node_ref"))
+    )
+
+
+async def _finish_unavailable_run_result(
+    history_store: Any, dispatch: dict[str, Any], wire: dict[str, Any], *,
+    durable: bool, outcome: str, status: str, claim: str, audit: tuple[Any, str, str],
+) -> JSONResponse:
+    """#10169/#9124: a result no conversation run can take is closed once, not retried."""
+    result_log, result_run_hash, result_dispatch_id = audit
+    if durable:
+        log_pc_result_store_stage(
+            result_log, stage="not_appended", run_hash=result_run_hash,
+            dispatch_id=result_dispatch_id, reason="run_missing",
+        )
+        return await _acknowledge_result(
+            history_store, dispatch, outcome=outcome, message_id=None,
+            status=status, appended=False, claim=claim, audit=audit,
+        )
+    try:
+        await history_store.finish_oracle_mesh_dispatch(
+            dispatch_id=wire["dispatch_id"], outcome="failed",
+        )
+    except Exception:
+        pass
+    return _error(404, "oracle_mesh_run_unavailable")
+
+
+async def _direct_handoff_result(
+    request: Request, history_store: Any, dispatch: dict[str, Any], raw: bytes, *,
+    outcome: str, status: str, claim: str, audit: tuple[Any, str, str],
+) -> JSONResponse:
+    """#9124 A2: a handoff round has no conversation run; the queue's handoff owns it."""
+    result_log, result_run_hash, result_dispatch_id = audit
+    pairing_store = getattr(request.app.state, "pc_device_pairing_store", None)
+    advance = getattr(pairing_store, "direct_handoff_output", None)
+    if callable(advance):
+        try:
+            output = (
+                raw.decode("utf-8", "replace")
+                if isinstance(raw, (bytes, bytearray)) else raw
+            )
+            await advance(
+                dispatch_id=dispatch["dispatch_id"], output=output,
+                node=dispatch.get("node_ref"), now=datetime.now(timezone.utc),
+            )
+        except Exception:
+            log_pc_result_store_stage(
+                result_log, stage="not_appended", run_hash=result_run_hash,
+                dispatch_id=result_dispatch_id, reason="handoff_error",
+            )
+            await park_result(history_store, dispatch["dispatch_id"])
+            return _error(503, "oracle_mesh_dispatch_unavailable")
+        reason = "handoff"
+    else:
+        reason = "handoff_unwired"
+    log_pc_result_store_stage(
+        result_log, stage="not_appended", run_hash=result_run_hash,
+        dispatch_id=result_dispatch_id, reason=reason,
+    )
+    return await _acknowledge_result(
+        history_store, dispatch, outcome=outcome, message_id=None,
+        status=status, appended=False, claim=claim, audit=audit,
+    )
 
 
 async def _store_oracle_mesh_read_original(
@@ -165,6 +265,12 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if resp is not None:
             return resp
 
+    if _is_direct_handoff_dispatch(dispatch):
+        return await _direct_handoff_result(
+            request, history_store, dispatch, raw,
+            outcome=outcome, status=status, claim=claim, audit=audit,
+        )
+
     run_row = None
     try:
         run_row = await history_store.get_claw_run(
@@ -177,15 +283,10 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         if isinstance(run_row, dict) else None
     )
     if not conversation_id:
-        if durable:
-            return _error(503, "oracle_mesh_run_unavailable")
-        try:
-            await history_store.finish_oracle_mesh_dispatch(
-                dispatch_id=wire["dispatch_id"], outcome="failed",
-            )
-        except Exception:
-            pass
-        return _error(404, "oracle_mesh_run_unavailable")
+        return await _finish_unavailable_run_result(
+            history_store, dispatch, wire, durable=durable, outcome=outcome,
+            status=status, claim=claim, audit=audit,
+        )
 
     base_message_id = result_message_id(
         conversation_id=conversation_id,
@@ -344,6 +445,27 @@ async def oracle_mesh_read_result(request: Request) -> JSONResponse:
         except Exception:
             pass
         return _error(403, "oracle_mesh_conversation_forbidden")
+    except HistoryRunTerminal:
+        # The run already carries a different terminal result — for example the
+        # PC turn's own window-expiry notice written before this dispatch was
+        # created. No resend of these verified bytes can ever land, so the
+        # dispatch is closed and acknowledged as not appended instead of being
+        # parked for a 503 retry loop the PC would repeat forever.
+        log_pc_result_store_stage(
+            result_log, stage="not_appended", run_hash=result_run_hash,
+            dispatch_id=result_dispatch_id, reason="run_terminal",
+            run_action=_pc_result_word(
+                (run_row or {}).get("action"), _PC_RESULT_ACTION_WORDS,
+            ),
+            run_status_before=_pc_result_word(
+                (run_row or {}).get("status"), _PC_RESULT_STATUS_WORDS,
+            ),
+            scoped=command_scope is not None,
+        )
+        return await _acknowledge_result(
+            history_store, dispatch, outcome=outcome, message_id=base_message_id,
+            status=status, appended=False, claim=claim, audit=audit,
+        )
     except Exception:
         # Transient conversation-store failure. The verified result is parked
         # (claim and expiry intact) so the executor can resend the SAME result

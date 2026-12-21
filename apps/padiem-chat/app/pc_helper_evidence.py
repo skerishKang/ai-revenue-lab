@@ -25,9 +25,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: How long a reader that needs the report waits for the executor to read the PC. A read is a short
 #: command and a few small file reads (about two seconds in the 2026-12-02 journal); this leaves room
@@ -60,14 +65,15 @@ def _stamp(row: Any) -> str | None:
 
 
 async def _connected(state: Any, device_id: str) -> bool:
-    """A PC the server does not see connected is not asked; unknown presence does not stop the ask."""
+    """A PC the server does not see connected is not asked; a presence read failure is not connected."""
     loader = getattr(getattr(state, "mesh_device_presence_store", None), "load", None)
     if not callable(loader):
         return True
     try:
-        row = await _call(loader(device_id))
-    except Exception:
-        return True
+        row = await _call(loader(device_id=device_id))
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_helper_evidence", stage="connected", exc=exc)
+        return False
     if not isinstance(row, dict) or row.get("device_id") != device_id:
         return True
     from .claw_local_access_source import mesh_presence_connected

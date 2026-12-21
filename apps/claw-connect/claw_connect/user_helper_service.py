@@ -1042,17 +1042,28 @@ def main(argv: list[str] | None = None) -> int:
     import argparse  # noqa: PLC0415 - keeps the module import cheap for tests
 
     parser = argparse.ArgumentParser(prog="claw_connect.user_helper_service")
-    parser.add_argument("--device-id", required=True)
+    parser.add_argument("--device-id", default=None)
     parser.add_argument("--secret-file", default=None)
     parser.add_argument("--max-requests", type=int, default=None)
+    # #9124 A2: the two one-shot direct-handoff modes run without the pipe.
+    parser.add_argument("--direct-handoff-key", action="store_true")
+    parser.add_argument("--direct-handoff-apply", default=None)
+    parser.add_argument("--ttl", type=int, default=None)
+    parser.add_argument("--result-name", default=None)
     args = parser.parse_args(argv)
+    if args.direct_handoff_key or args.direct_handoff_apply is not None:
+        from .helper_direct_handoff import run_cli
+
+        return run_cli(args)
+    if not args.device_id:
+        parser.error("--device-id is required")
     direct = None
     try:
         secret = load_secret(args.secret_file)
         # The protected install handoff and normal direct settings share one startup slot.
-        from .helper_install_startup import start_helper_path
+        from .helper_install_startup import watch_helper_path
 
-        direct = start_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
+        direct = watch_helper_path(device_id=args.device_id, secret_file=args.secret_file, secret=secret)
         from .user_helper_update_signal import announce_ready, update_requested
         from .user_helper_update_notice import windows_notice
         from .user_helper_share_candidates import share_candidate_refresh

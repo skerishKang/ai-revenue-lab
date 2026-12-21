@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from starlette.responses import JSONResponse
@@ -11,6 +12,9 @@ from .mcp_gateway_store import MCP_PAT_EXPIRY_CHOICES, McpGatewayStoreError
 from .mcp_connector_address import request_connector
 from .mcp_oauth_metadata import MCP_OAUTH_SCOPE, request_resource, served_path
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 MCP_TOKENS_PATH = "/api/account/mcp/tokens"
@@ -66,7 +70,9 @@ async def _paired_device(request, owner_id, device_id):
     # second failure still fails closed through the caller.
     try:
         return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="paired_device_retry", exc=exc)
         return await pairing.link_for(user_id=owner_id, mesh_node_id=device_id)
 
 
@@ -119,7 +125,10 @@ async def mcp_tokens_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         return _response({"ok": True, "tokens": await _store(request).list_tokens(user_id=owner)})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes",
+            stage="mcp_tokens_get", exc=exc)
         return _unavailable()
 
 
@@ -144,7 +153,9 @@ async def mcp_tokens_post(request):
         issued = await _store(request).issue_token(user_id=owner, device_id=body["device_id"], name=body["name"], **options)
     except (McpGatewayStoreError, ValueError):
         return _error(422, "invalid_mcp_token", "연결 이름과 내 PC를 확인해 주세요.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_tokens_post", exc=exc)
         return _unavailable()
     return _response({"ok": True, **issued}, 201)
 
@@ -158,7 +169,9 @@ async def mcp_token_delete(request):
         return denied
     try:
         revoked = await _store(request).revoke_token(user_id=owner, token_id=request.path_params["token_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_token_delete", exc=exc)
         return _unavailable()
     if not revoked:
         return _error(404, "mcp_token_not_found", "연결을 찾을 수 없습니다.")
@@ -181,7 +194,9 @@ async def mcp_oauth_clients_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         clients = await _store(request).list_oauth_clients(user_id=owner)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_oauth_clients_get", exc=exc)
         return _unavailable()
     return _response({"ok": True, "clients": clients})
 
@@ -203,7 +218,9 @@ async def mcp_oauth_client_delete(request):
         return _error(404, "mcp_oauth_client_not_found", "연결을 찾을 수 없습니다.")
     try:
         revoked = await _store(request).revoke_oauth_client(user_id=owner, client_id=client_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_oauth_client_delete", exc=exc)
         return _unavailable()
     return _response({"ok": True, "revoked": revoked})
 
@@ -214,7 +231,9 @@ async def mcp_approvals_get(request):
         return _error(401, "unauthorized", "로그인이 필요합니다.")
     try:
         return _response({"ok": True, "approvals": await _store(request).list_approvals(user_id=owner)})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_approvals_get", exc=exc)
         return _unavailable()
 
 
@@ -237,7 +256,9 @@ async def mcp_approval_post(request):
                                               request_digest=body["request_digest"], decision=body["decision"])
     except (McpGatewayStoreError, ValueError):
         return _error(422, "invalid_mcp_decision", "확인할 작업과 선택을 다시 확인해 주세요.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_approval_post", exc=exc)
         return _unavailable()
     if approved is None:
         return _error(409, "mcp_approval_unavailable", "이미 처리했거나 시간이 지난 작업입니다. 외부 AI에서 다시 요청해 주세요.")

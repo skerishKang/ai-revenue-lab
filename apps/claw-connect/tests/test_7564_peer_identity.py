@@ -466,6 +466,15 @@ def test_runtime_configuration_cannot_supply_the_peer_verifier(monkeypatch):
     assert error.value.code == 2
 
 
+#: #9124 A2 one-shot options: each line says why it cannot change peer admission.
+HANDOFF_ONLY_FLAGS = {
+    "--direct-handoff-key": "writes one key pair marker; returns before serve_pipe",
+    "--direct-handoff-apply": "opens one sealed envelope; returns before serve_pipe",
+    "--ttl": "key pair lifetime for round one only; peer admission never reads it",
+    "--result-name": "names the file one round answers in; the same branch returns before serve_pipe",
+}
+
+
 def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
     for function in (service.handle_connection, service.serve_pipe):
         assert inspect.signature(function).parameters["peer_verifier"].default is None
@@ -476,7 +485,18 @@ def test_source_has_no_environment_cli_or_config_switch_for_peer_admission():
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and node.func.attr == "add_argument"
              for arg in node.args if isinstance(arg, ast.Constant)]
-    assert flags == ["--device-id", "--secret-file", "--max-requests"]
+    # #9124 A2: three options start a one-shot key/ticket mode that returns before the pipe.
+    # They never reach peer admission: the branch returns before load_secret/serve_pipe, and
+    # helper_direct_handoff names no peer-lane symbol and reads no environment or argv.
+    assert flags == ["--device-id", "--secret-file", "--max-requests", *HANDOFF_ONLY_FLAGS]
+    from claw_connect import helper_direct_handoff
+
+    handoff_source = inspect.getsource(helper_direct_handoff)
+    for forbidden in ("peer_verifier", "verify_system_peer", "user_helper_peer",
+                      "handle_connection", "serve_pipe", "environ", "getenv", "argv"):
+        assert forbidden not in handoff_source
+    main_source = inspect.getsource(service.main)
+    assert main_source.index("return run_cli(args)") < main_source.index("serve_pipe(")
     production_calls = [node for node in ast.walk(main)
                         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id == "serve_pipe"]

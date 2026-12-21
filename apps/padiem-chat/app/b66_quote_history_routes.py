@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -32,6 +33,9 @@ from .b66_quote_history_store import (
     validate_row_id,
 )
 from .claw_memory_routes import _resolve_memory_workspace
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {
     "Cache-Control": "private, no-store, max-age=0",
@@ -117,7 +121,10 @@ async def b66_quote_history_list(request: Request) -> Response:
         quotes = await _call(list_fn, user_id=uid, workspace_id=workspace_id, limit=limit)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_list", exc=exc)
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
 
     return JSONResponse({"ok": True, "quotes": list(quotes or []), "limit": limit},
@@ -132,7 +139,10 @@ async def b66_quote_history_save(request: Request) -> Response:
 
     try:
         body = await request.json()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_save_body", exc=exc)
         return _error(400, "invalid_snapshot", "견적 스냅샷 형식이 올바르지 않습니다.")
 
     if _reject_client_owner(body):
@@ -153,7 +163,10 @@ async def b66_quote_history_save(request: Request) -> Response:
         saved = await _call(save_fn, user_id=uid, workspace_id=workspace_id, snapshot=snapshot)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_write_failed", "최근 견적을 저장하지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_save", exc=exc)
         return _error(503, "quote_history_write_failed", "최근 견적을 저장하지 못했습니다.")
 
     return JSONResponse({"ok": True, "quote": saved}, status_code=201, headers=_NO_STORE)
@@ -180,7 +193,10 @@ async def b66_quote_history_detail(request: Request) -> Response:
                              quote_history_id=row_id)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_detail", exc=exc)
         return _error(503, "quote_history_read_failed", "최근 견적을 읽지 못했습니다.")
 
     if not record:
@@ -211,7 +227,10 @@ async def b66_quote_history_delete(request: Request) -> Response:
                               quote_history_id=row_id)
     except QuoteHistoryStoreError:
         return _error(503, "quote_history_delete_failed", "최근 견적을 삭제하지 못했습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="b66_quote_history_routes",
+            stage="quote_history_delete", exc=exc)
         return _error(503, "quote_history_delete_failed", "최근 견적을 삭제하지 못했습니다.")
 
     if not deleted:

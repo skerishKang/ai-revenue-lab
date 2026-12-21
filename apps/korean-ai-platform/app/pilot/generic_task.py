@@ -19,6 +19,7 @@ from .generic_task_shared import (
     ATTEMPT_SECONDS, FIRST_BYTE_SECONDS, _PRIVATE_KEY_PARTS, _key_part,
 )
 from .reasoning_policy import REASONING_LEVELS
+from .swallowed_failure_log import log_swallowed_failure
 from .tool_channel import InvalidToolDeclaration, MAX_TOOL_ARGUMENT_CHARS, validate_tools
 from .user_tier import USER_TIER_FIELD, USER_TIER_FREE, normalize_user_tier
 
@@ -267,7 +268,9 @@ def _check_bounded_value(schema: Any, value: Any, *, tool: bool = False) -> None
 def _arguments_match_schema(schema: Any, arguments: Any) -> bool:
     try:
         _check_bounded_value(schema, arguments)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            logger, event="generic_task", stage="arguments_match_schema", exc=exc)
         return False
     return True
 

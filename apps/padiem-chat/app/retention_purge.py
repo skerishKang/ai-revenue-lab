@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -46,6 +47,9 @@ from typing import Any
 
 from .local_cron import _entry_mode
 from .byok_audit import BYOK_AUDIT_RETENTION_DAYS
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATUS_PREFIX = "CHAT_RETENTION_PURGE="
 
@@ -190,7 +194,9 @@ def run_once(environ: dict[str, str] | None = None, *, dry_run: bool = False) ->
     env = os.environ if environ is None else environ
     try:
         _entry_mode(env)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="retention_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "SKIPPED reason=cpython_host_entry_required"
     if disabled_from_env(env):
         return STATUS_PREFIX + "SKIPPED reason=disabled_by_env"
@@ -198,7 +204,9 @@ def run_once(environ: dict[str, str] | None = None, *, dry_run: bool = False) ->
         return asyncio.run(_run_once_async(env, dry_run=dry_run))
     except sqlite3.OperationalError:
         return STATUS_PREFIX + "STORAGE_ERROR reason=database_unavailable"
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="retention_purge", stage="run_once", exc=exc)
         return STATUS_PREFIX + "ERROR reason=retention_purge_failed"
 
 

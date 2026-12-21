@@ -31,11 +31,10 @@ if($Publish -and ($BaseUrl -cne $ProductionBaseUrl -or $Bucket -cne $ProductionB
 if($ApplyEnv -and -not $Publish){throw 'applyenv_requires_publish'}
 $PublishScript=Join-Path $PSScriptRoot '..\apps\claw-connect\release-windows-paired-publish.ps1'
 . ([IO.Path]::GetFullPath($PublishScript))
-# A freshly uploaded R2 object can stay 404 on the public host for minutes
-# (rc9 took minutes, not the library's 40 s). Wait longer here; a wrong served
-# digest still fails at once, and a 404 that outlasts the wait is reported as
-# a visibility delay instead of an upload or digest failure.
-$script:PairedServedRetryLimit=36
+# A freshly uploaded R2 object can stay 404 on the public host for minutes. The public
+# wait is the library default (36 checks, 5 s apart); a wrong served digest still fails at
+# once, and a 404 that outlasts the wait is reported as a visibility delay instead of an
+# upload or digest failure.
 if(-not $OutRoot){
     $tag=if($RunId){$RunId}else{[Guid]::NewGuid().ToString('N').Substring(0,8)}
     $OutRoot=Join-Path ([IO.Path]::GetTempPath()) "helper-release-$tag"

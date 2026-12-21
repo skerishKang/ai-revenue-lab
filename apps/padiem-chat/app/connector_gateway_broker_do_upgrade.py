@@ -17,6 +17,7 @@ of live Windows DPAPI enrollment.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -25,6 +26,9 @@ from .connector_gateway_first_pairing_tls_review import (
     CloudflareFirstPairingTlsTransportReview,
 )
 from .worker_config import binding_value, LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ACCEPTANCE_NATIVE_WSS_BRIDGE_PRODUCTION_ENABLED = False
 _BRIDGE_FLAG = "PADIEM_CONNECTOR_ACCEPTANCE_BROKER_NATIVE_WSS_ENABLED"
@@ -71,7 +75,10 @@ def is_native_wss_review_target(request: Any) -> bool:
             ))
             and urlsplit(url).netloc == "connector-acceptance.padiem.net"
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_broker_do_upgrade",
+            stage="is_native_wss_review_target", exc=exc)
         return False
 
 

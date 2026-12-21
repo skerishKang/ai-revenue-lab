@@ -320,6 +320,19 @@
     []
    ],
    [
+    "/internal/chat/pc-turn-metrics",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-work-turns",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/health",
     [
      "GET",
@@ -2796,6 +2809,18 @@
    ],
    [
     "/api/pc/devices/{link_id}/managed",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/pc/devices/{link_id}/direct-migration",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-devices/{link_id}/direct-handoff",
     [
      "POST"
     ]
@@ -3262,6 +3287,19 @@
     []
    ],
    [
+    "/internal/chat/pc-turn-metrics",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-work-turns",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
     "/health",
     [
      "GET",
@@ -5738,6 +5776,18 @@
    ],
    [
     "/api/pc/devices/{link_id}/managed",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/pc/devices/{link_id}/direct-migration",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/admin/pc-devices/{link_id}/direct-handoff",
     [
      "POST"
     ]

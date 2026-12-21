@@ -256,6 +256,10 @@ PADIEM_CONNECTOR_OWNER_PRODUCTION_ENABLED = "enabled"
 PADIEM_CONNECTOR_OWNER_ONE_CLICK_ENABLED = "enabled"
 PADIEM_CONNECTOR_OWNER_PC_IDENTITY_PREFLIGHT_ENABLED = "enabled"
 PADIEM_CONNECTOR_OWNER_PC_NATIVE_DELIVERY_ENABLED = "enabled"
+# #9758/#10112: phone (Android) enrollment redeem + disconnect over the Chat
+# origin. Owner-approved ON 2026-12-19; declared here so the approved state is
+# part of the reviewed deployment config and survives every deploy.
+PADIEM_CONNECTOR_PHONE_ENROLLMENT_ENABLED = "enabled"
 
 # #5573 PC 작업 대기열 전환(COM2). "com2"이면 페어링·presence·history 상태가
 # 컴2 큐로 이동하고, 그 외의 값은 이 Worker의 D1을 유지한다. 전환 코드

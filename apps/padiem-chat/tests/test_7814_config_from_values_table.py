@@ -4,6 +4,9 @@
 (비밀 칸은 '있음/없음'만)과 오류 메시지가 리팩터 전 origin/main
 (fb358229)에서 생성한 골든 표와 같다. 단계 하나를 바꾸면 이 시험이
 실패한다. 실제 운영 설정 값·비밀값은 쓰지 않는다(가짜 값만).
+#10034 mock 강등 표시 mock_reason 추가: Settings 기본값 None 필드가 붙어 성공 4행과
+from_env fields 끝에 mock_reason:null 만 더해졌다(from_env 는 이 값을 env 에서 읽지
+않아 access_order 는 그대로다).
 """
 from __future__ import annotations
 

@@ -79,6 +79,10 @@ PC_PAIRING_ADOPT_PATH = "/api/pc/pairings/adopt"
 #: 2026-11-08: administrator-only managed(contract) PC mark/unmark. SYSTEM
 #: execution needs this mark together with the administrator verdict.
 PC_PAIRING_MANAGED_PATH = "/api/pc/devices/{link_id}/managed"
+#: #9124: one-use handoff that gives an already-linked PC its own key, no reinstall.
+PC_DIRECT_MIGRATION_PATH = "/api/pc/devices/{link_id}/direct-migration"
+#: #9124 A2: administrator-only start of the two-round direct handoff on the Mesh lane.
+PC_DIRECT_HANDOFF_PATH = "/api/admin/pc-devices/{link_id}/direct-handoff"
 PC_PAIRING_LINK_PATH = "/api/pc/pairings/{link_id}"
 PC_PAIRING_ROOTS_PATH = "/api/pc/pairings/{link_id}/roots"
 PC_PAIRING_ROOT_PATH = "/api/pc/pairings/{link_id}/roots/{root_ref}"
@@ -114,8 +118,10 @@ _CLAIM_FAILURE_WINDOW_SECONDS = 600
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 from .journal_host import ensure_journal_visible
 from .auth_validation_cache import drop_cached_owner_scope_of
+from .swallowed_failure_log import log_swallowed_failure
 
 _LOGGER = logging.getLogger("padiem_chat.request")
+_LOG = logging.getLogger(__name__)
 
 #: Refusal codes this surface can produce, and the browser-visible sentence for
 #: each. Anything else is the generic failure: a pairing refusal must not
@@ -141,6 +147,7 @@ _MESSAGES = {
     "pc_pairing_claim_throttled": "연결 코드 입력이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "pc_device_key_pending": "PC 연결 확인이 진행 중입니다.",
     "pc_device_key_unavailable": "PC 도우미 키를 발급할 수 없습니다.",
+    "pc_direct_handoff_unavailable": "PC 도우미 직접 이전을 시작할 수 없습니다.",
     "pc_device_key_throttled": "PC 도우미 등록 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_claim_unavailable": "연결 코드 확인이 지금 불가합니다. 잠시 후 다시 시도해 주세요.",
     "pc_pairing_node_invalid": "PC 식별 형식이 올바르지 않습니다.",
@@ -272,6 +279,8 @@ async def _await_store(action: Any, **values: Any) -> tuple[Any, JSONResponse | 
     except PcPairingError as exc:
         return None, _refused(exc)
     except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_device_pairing_routes", stage="await_store", exc=exc)
         return None, _unavailable(exc)
 
 
@@ -755,6 +764,61 @@ async def pc_pairing_managed(request: Request) -> JSONResponse:
     _log_managed(actor=user_id, link_id=link_id, managed=body["managed"], result="ok")
     drop_cached_owner_scope_of(request, user_id)
     return _json({"ok": True, "link": link}, 200)
+
+
+async def pc_direct_migration(request: Request) -> JSONResponse:
+    """Seal one ticket for an existing link; answered to the signed-in owner only (#9124).
+
+    The ticket names this link and the helper device id that link already showed. A refusal
+    is the same 404 as every other key refusal, so a wrong link or device id learns nothing.
+    """
+    user_id = current_user_id(request)
+    if not user_id:
+        return _error(401, "unauthorized")
+    store = _store(request)
+    if store is None:
+        return _error(503, "pc_pairing_unavailable")
+    body = await _body(request)
+    if body is None or set(body) != {"device_id"} or not isinstance(body["device_id"], str):
+        return _error(400, "pc_pairing_body_invalid")
+    sealed, refused = await _await_store(
+        store.seal_direct_migration_ticket, user_id=user_id,
+        link_id=request.path_params.get("link_id"), device_id=body["device_id"], now=_now(),
+    )
+    if refused is not None:
+        return refused
+    if not isinstance(sealed, dict):
+        return _error(404, "pc_device_key_unavailable")
+    return _json({"ok": True, "activation": sealed["handle"] + "." + sealed["expires_at"],
+                  "expires_at": sealed["expires_at"]}, 200)
+
+
+async def pc_direct_handoff_start(request: Request) -> JSONResponse:
+    """Administrator-only: start one Mesh-bound direct handoff for one managed link.
+
+    Nothing a PC claims about itself reaches this route. Off switch, unmanaged link, a key
+    already present or an attempt in progress all answer the same 404.
+    """
+    from .central_model_control_routes import _central_admin
+
+    denied = await _central_admin(request)
+    if denied is not None:
+        return denied
+    user_id = current_user_id(request)
+    store = _store(request)
+    if store is None:
+        return _error(503, "pc_pairing_unavailable")
+    link_id = request.path_params.get("link_id")
+    started, refused = await _await_store(
+        store.start_direct_handoff, user_id=user_id, link_id=link_id, now=_now(),
+    )
+    if refused is not None:
+        return refused
+    if not isinstance(started, dict):
+        return _error(404, "pc_direct_handoff_unavailable")
+    return _json({"ok": True, "handoff_id": started["handoff_id"],
+                  "first_dispatch_id": started["first_dispatch_id"],
+                  "expires_at": started["expires_at"]}, 200)
 
 
 async def pc_pairing_managed_state(request: Request) -> JSONResponse:
@@ -1473,6 +1537,38 @@ async def _open_install_ticket(request, store, body):
     return _error(404, "pc_device_key_unavailable")
 
 
+_DIRECT_CLAIM_FIELDS = frozenset({"direct_handle", "install_tag", WRAP_PUBLIC_FIELD})
+
+
+async def _claim_direct(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
+    """#9124: an already-linked PC opens its one-use ticket and receives that link's key."""
+    if (set(body) != _DIRECT_CLAIM_FIELDS or not hex_32_bytes(body["direct_handle"])
+            or not isinstance(body["install_tag"], str)
+            or not hex_32_bytes(body[WRAP_PUBLIC_FIELD])):
+        return _error(400, "pc_pairing_body_invalid")
+    registration = {"wrap_public": body[WRAP_PUBLIC_FIELD],
+                    "source_sha256": source_digest(request)}
+    result, refused = await _await_store(
+        store.claim_direct_migration, handle=body["direct_handle"], device_id=body["install_tag"],
+        registration=registration, now=_now(),
+    )
+    if refused is not None:
+        return refused
+    if not isinstance(result, dict):
+        return _error(404, "pc_device_key_unavailable")
+    outcome = result.get("outcome")
+    if outcome == "issued":
+        envelope, node = result.get("device_key"), result.get("node")
+        if not valid_key_envelope(envelope) or not is_pc_device_id(node):
+            return _error(503, "pc_pairing_unavailable")
+        return _json({"ok": True, "device_key": envelope, "node": node}, 201)
+    if outcome == "throttled":
+        response = _error(429, "pc_device_key_throttled")
+        response.headers["Retry-After"] = str(result.get("retry_after", 0))
+        return response
+    return _error(404, "pc_device_key_unavailable")
+
+
 async def _register_device_key(request: Request, store: Any, body: dict[str, Any]) -> JSONResponse:
     _BASE = {"code", "install_token", WRAP_PUBLIC_FIELD}
     if set(body) not in (_BASE, _BASE | {"device_kind"}, _BASE | {"device_kind", "shares"}) or not hex_32_bytes(
@@ -1547,6 +1643,9 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
     body = await _body(request)
     if body and "install_handle" in body and _ticket_origin(request.app.state):
         return await _open_install_ticket(request, store, body)
+    if (body and "direct_handle" in body
+            and getattr(request.app.state, "pc_device_keys_enabled", False) is True):
+        return await _claim_direct(request, store, body)
     if (getattr(request.app.state, "pc_device_keys_enabled", False) is True
             and body is not None and WRAP_PUBLIC_FIELD in body):
         return await _register_device_key(request, store, body)
@@ -1610,7 +1709,10 @@ async def pc_pairing_claim(request: Request) -> JSONResponse:
         locked = await _claim_locked(
             store, source_key=source_key, window_start=window_start,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_device_pairing_routes",
+            stage="pc_pairing_claim_locked", exc=exc)
         # #7626: an unreadable meter is not an unlocked one. The code check
         # never proceeds uncounted - the request is refused until the meter
         # answers again.

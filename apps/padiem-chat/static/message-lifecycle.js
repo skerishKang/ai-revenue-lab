@@ -1133,7 +1133,8 @@
     const content = article.querySelector(".assistant-content");
     const note = document.createElement("p");
     note.className = "reference-note";
-    note.textContent = error instanceof Error ? error.message : "확인 요청을 처리하지 못했습니다.";
+    note.textContent = globalThis.__padiemLocale?.errorMessage?.(error, "확인 요청을 처리하지 못했습니다.")
+      || (error instanceof Error && error.message ? error.message : "확인 요청을 처리하지 못했습니다.");
     content.appendChild(note);
   }
 

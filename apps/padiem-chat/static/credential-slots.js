@@ -190,6 +190,10 @@
     if (code === "b14_slot_status_unreachable" || code === "b14_slot_status_refused") {
       return "B14에 연결하지 못했거나 조회가 거부되었습니다. (code: " + code + ")";
     }
+    if (/^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_)/i.test(String(code || ""))
+        || !/^[a-z][a-z0-9_]{0,63}$/.test(code)) {
+      return "슬롯 상태를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    }
     return "슬롯 상태를 가져오지 못했습니다. (code: " + code + ")";
   }
 

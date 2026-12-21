@@ -18,10 +18,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "helper_release.ps1"
-VERSION = "0.3.0-rc10"
+VERSION = "0.3.0-rc15"
 HELPER = "padiem-user-helper.exe"
 PARSER = "padiem-document-parser.exe"
 MANIFEST = "pc-helper-manifest.json"
+# PowerShell prints its own error text in the console code page (cp949 on a Korean Windows),
+# so the bytes are read as UTF-8 with replacement. The ASCII markers these tests look for
+# survive in any locale, and a stray byte can no longer kill the reader thread.
+TEXT_KWARGS = {"capture_output": True, "text": True, "encoding": "utf-8",
+               "errors": "replace", "timeout": 120}
 
 
 def _sha(data: bytes) -> str:
@@ -69,7 +74,7 @@ class HelperReleaseCommand(unittest.TestCase):
                 "-OutRoot", str(self.root / "out"),
                 *extra,
             ],
-            capture_output=True, text=True, timeout=120,
+            **TEXT_KWARGS,
         )
 
     def _store(self, name: str, data: bytes) -> None:
@@ -90,7 +95,7 @@ class HelperReleaseCommand(unittest.TestCase):
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(wrapper),
              str(SCRIPT), "-ArtifactDir", str(self.bundle), "-R2ObjectDir", str(self.bucket),
              "-OutRoot", str(self.root / "out")],
-            capture_output=True, text=True, timeout=120,
+            **TEXT_KWARGS,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"PC_USER_HELPER_SHA256={self.hashes[HELPER]}", result.stdout)
@@ -138,12 +143,12 @@ class HelperReleaseCommand(unittest.TestCase):
 
 
 class HelperReleaseTransportContract(unittest.TestCase):
-    """-ApplyEnv reaches COM2's Linux shell and the public wait is longer.
+    """-ApplyEnv reaches COM2's Linux shell and the public wait is the library default.
 
     COM2's ssh lands in a Windows shell without sudo, so the apply half must
-    go through `wsl -u root -- bash -s` with the script on stdin. The helper
-    library's 40 s public wait was too short for rc9, and a 404 that outlasts
-    the wait is a visibility delay, not a digest or upload failure.
+    go through `wsl -u root -- bash -s` with the script on stdin. The public wait
+    (36 checks, 5 s apart) comes from the publish library alone, and a 404 that
+    outlasts the wait is a visibility delay, not a digest or upload failure.
     """
 
     def test_apply_env_uses_the_com2_wsl_root_shell_over_stdin(self):
@@ -152,12 +157,14 @@ class HelperReleaseTransportContract(unittest.TestCase):
         self.assertNotIn("'sudo','-n'", script)
         self.assertIn("-RedirectStandardInput $stdinFile", script)
 
-    def test_public_wait_is_longer_and_a_lagging_404_is_named_apart(self):
+    def test_public_wait_follows_the_library_default_and_a_lagging_404_is_named_apart(self):
         script = SCRIPT.read_text(encoding="utf-8")
         publish = (
             ROOT / "apps" / "claw-connect" / "release-windows-paired-publish.ps1"
         ).read_text(encoding="utf-8")
-        self.assertRegex(script, r"(?m)^\$script:PairedServedRetryLimit=36$")
+        # No private count here: the publish library's default (36) is the one wait.
+        self.assertNotIn("PairedServedRetryLimit", script)
+        self.assertRegex(publish, r"(?m)^\$script:PairedServedRetryLimit=36$")
         self.assertIn("helper_release_public_url_delayed", script)
         self.assertIn(
             "-like 'paired_served_uploaded_but_not_visible:*'", script

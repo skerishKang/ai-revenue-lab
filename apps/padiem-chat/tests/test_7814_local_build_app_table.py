@@ -79,7 +79,7 @@ def _app_surface(app: object) -> dict:
 def test_golden_fixture_is_the_pre_refactor_surface():
     # A truncated golden would make every comparison below vacuous.
     golden = surface_golden()
-    assert len(golden["routes"]) == 396  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개; #9911 저장한 결과물 휴지통 restore/permanent route 2개; #9911 회의 휴지통 restore/permanent route 3개; #9911 계정 스킬 휴지통 restore/permanent route 2개; #10008 MCP 별칭 주소 route 2개; #9911 대화 휴지통 restore/permanent route 2개; GET /api/trash 휴지통 묶음 목록 route 1개
+    assert len(golden["routes"]) == 400  # #9124 A2 관리자 이관 시작 route 1개; #9124 기존 링크 직접 이전 route 1개; #10087 Chat PC 작업 지표 route 2개; #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개; #9911 저장한 결과물 휴지통 restore/permanent route 2개; #9911 회의 휴지통 restore/permanent route 3개; #9911 계정 스킬 휴지통 restore/permanent route 2개; #10008 MCP 별칭 주소 route 2개; #9911 대화 휴지통 restore/permanent route 2개; GET /api/trash 휴지통 묶음 목록 route 1개
     assert len(golden["state"]) == 152
 
 
@@ -250,7 +250,7 @@ def _binding_kinds(app: object) -> dict:
 
 def test_bindings_golden_is_the_pre_refactor_table():
     golden = bindings_golden()
-    assert len(golden["routes"]) == 396  # #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개; #9911 저장한 결과물 휴지통 restore/permanent route 2개; #9911 회의 휴지통 restore/permanent route 3개; #9911 계정 스킬 휴지통 restore/permanent route 2개; #10008 MCP 별칭 주소 route 2개; #9911 대화 휴지통 restore/permanent route 2개; GET /api/trash 휴지통 묶음 목록 route 1개
+    assert len(golden["routes"]) == 400  # #9124 A2 관리자 이관 시작 route 1개; #9124 기존 링크 직접 이전 route 1개; #10087 Chat PC 작업 지표 route 2개; #9346 BYOK 저장 전 검증 route; #9663 4단계에서 manual-intake/preview 제거; #9679 /api/admin/metrics route 추가; #2592 등급 읽기 route; #9591 이어서 받기 route; #9911 프로젝트 파일 휴지통 route 3개; #9911 프로젝트 휴지통 restore/permanent route 2개; #9911 메모 휴지통 restore/permanent route 2개; #9911 키 휴지통 restore/permanent route 2개; #9932 캘린더 완료 route 2개; #9911 PDF→MD 휴지통 route 5개; #9911 캘린더 휴지통 restore/permanent route 4개; #9911 저장한 결과물 휴지통 restore/permanent route 2개; #9911 회의 휴지통 restore/permanent route 3개; #9911 계정 스킬 휴지통 restore/permanent route 2개; #10008 MCP 별칭 주소 route 2개; #9911 대화 휴지통 restore/permanent route 2개; GET /api/trash 휴지통 묶음 목록 route 1개
     assert set(golden["bindings"]) == {"base", *BINDING_TOGGLES}
     assert set(golden["states"]) == {"base", *BINDING_TOGGLES}
     # The voice lane is the only pair that changes the app.state NAME list.

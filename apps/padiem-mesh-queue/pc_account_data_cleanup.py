@@ -67,6 +67,49 @@ class QueuePcAccountDataStore(D1PcPairingStore):
             return {"outcome": "unknown"}
         return await exchange(self, handle=handle, tag=tag, user_id=user_id, failed=failed, now=now)
 
+    #: Set only while the server switch for the direct-migration ticket is on.
+    direct_migration = False
+
+    async def seal_direct_migration_ticket(self, *, user_id, link_id, device_id, now):
+        from pc_direct_migration import seal
+
+        if self.device_keys is None:
+            return None
+        return await seal(self, user_id=user_id, link_id=link_id, device_id=device_id,
+                          now=now, enabled=self.direct_migration)
+
+    async def claim_direct_migration(self, *, handle, device_id, registration, now):
+        from pc_direct_migration import claim
+
+        if self.device_keys is None:
+            return {"outcome": "unknown"}
+        return await claim(self, self.device_keys, handle=handle, device_id=device_id,
+                           registration=registration, now=now, enabled=self.direct_migration)
+
+    #: #9124 A2: origins written into the helper's direct settings; both required to start.
+    direct_door_origin = None
+    direct_report_origin = None
+
+    async def start_direct_handoff(self, *, user_id, link_id, now):
+        from pc_direct_handoff import start
+
+        return await start(self, user_id=user_id, link_id=link_id, now=now,
+                           enabled=self.direct_migration, door_origin=self.direct_door_origin,
+                           report_origin=self.direct_report_origin)
+
+    async def direct_handoff_output(self, *, dispatch_id, output, node, now):
+        from pc_direct_handoff import on_command_output
+
+        return await on_command_output(self, dispatch_id=dispatch_id, output=output, node=node,
+                                       now=now, enabled=self.direct_migration,
+                                       door_origin=self.direct_door_origin,
+                                       report_origin=self.direct_report_origin)
+
+    async def direct_handoff_finish(self, *, dispatch_id, outcome, now):
+        from pc_direct_handoff import finish
+
+        return await finish(self, dispatch_id=dispatch_id, outcome=outcome, now=now)
+
     async def list_codes(self, *, user_id, now, include_helper_direct=False):
         codes = await super().list_codes(user_id=user_id, now=now)
         if include_helper_direct is not True:

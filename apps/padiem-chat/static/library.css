@@ -315,11 +315,14 @@ html[data-theme="padiem-glass"] #filesNavButton[aria-current="page"] {
   gap: 8px;
 }
 
-.library-file-list .library-item {
+.library-file-list .library-item,
+body .library-file-list .library-item,
+body .library-file-list .library-item:focus-visible {
   width: 100%;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  color: var(--text);
 }
 
 /* #7788: the row's name and its meta line ("텍스트 · 695자") are separate
@@ -330,8 +333,10 @@ html[data-theme="padiem-glass"] #filesNavButton[aria-current="page"] {
   display: block;
 }
 
-.library-file-list .library-item:hover {
+.library-file-list .library-item:hover,
+body .library-file-list .library-item:hover {
   border-color: var(--accent-strong);
+  color: var(--text);
 }
 
 .library-item-openable {

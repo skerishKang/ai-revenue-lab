@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import inspect
+import logging
 from urllib.parse import unquote
 
 from starlette.requests import Request
@@ -19,6 +20,7 @@ from padiem_ai_core.document_parser_boundary import (
     production_worker_runtime,
 )
 from .documents import DocumentValidationError, validate_document_fields
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .history import HistoryStore, validate_project_id
 from .request_contract import COUNTRIES
 from .project_files import (
@@ -39,6 +41,10 @@ from .project_files import (
     validate_file_id,
 )
 from .trash_cursor import TrashCursorError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
+
 
 def _project_original_object_key(user_id: str, project_id: str, file_id: str) -> str:
     # All identifiers originate from an authenticated session and validated IDs.
@@ -214,13 +220,17 @@ async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | N
     if callable(head):
         try:
             return await _r2_call(bucket, "head", key) is not None
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
     list_objects = getattr(bucket, "list", None)
     if callable(list_objects):
         try:
             listing = await _r2_call(bucket, "list", {"prefix": key, "limit": 1})  # tier-limit-keep: 1 exact-key existence probe, not a member limit
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
         objects = listing.get("objects") if isinstance(listing, dict) else getattr(listing, "objects", [])
         for item in objects or []:
@@ -232,7 +242,9 @@ async def _original_exists(bucket, uid: str, pid: str, file_id: str) -> bool | N
     if callable(get_object):
         try:
             return await _r2_call(bucket, "get", key) is not None
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="original_exists", exc=exc)
             return None
     return None
 
@@ -260,7 +272,9 @@ async def _identity(request: Request):
     history: HistoryStore = request.app.state.history_store
     try:
         project = await history.get_project(uid, pid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_identity", exc=exc)
         return None, None, _unavailable()
     if project is None:
         return None, None, _not_found()
@@ -341,7 +355,9 @@ async def owner_files_collection(request: Request) -> JSONResponse:
             return _bad_request("cursor")
     try:
         rows = await list_owner_files(uid, after=after, limit=limit + 1)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="owner_files_list", exc=exc)
         return _unavailable()
     has_more = len(rows) > limit
     page = rows[:limit]
@@ -417,7 +433,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
                 {"error": {"code": "invalid_cursor", "message": "목록을 이어 볼 위치가 올바르지 않습니다."}},
                 status_code=400,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_files_list", exc=exc)
             return _unavailable()
         if wants_trash:
             return JSONResponse({"files": [item.public_dict() for item in files], "next_cursor": next_cursor})
@@ -463,7 +481,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
             else:
                 message = str(exc)
             return JSONResponse({"error": {"code": "invalid_document", "message": message}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_binary_upload", exc=exc)
             return _unavailable()
     try:
         body = await read_bounded_request_body(
@@ -511,7 +531,9 @@ async def project_files_collection(request: Request) -> JSONResponse:
         return JSONResponse({"error": {"code": "invalid_document", "message": str(exc) or "문서 형식이 올바르지 않습니다."}}, status_code=422)
     except ProjectFileLimitError as exc:
         return JSONResponse({"error": {"code": "project_file_limit", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_create", exc=exc)
         return _unavailable()
     return JSONResponse({"file": created.public_dict()}, status_code=201)
 
@@ -581,7 +603,9 @@ async def project_file_original(request: Request) -> Response:
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
         })
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_original", exc=exc)
         return _unavailable()
 
 
@@ -600,7 +624,10 @@ async def project_file_restore(request: Request) -> JSONResponse:
         record = await _trashed_record(store, uid, pid, fid)
         if record is None:
             return _not_found()
-        if getattr(record, "purging_at", None):
+        if getattr(record, "purging_at", None) and not await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                purging_at=record.purging_at,
+                event="project_file_routes", stage="project_file_restore_release_stale_marker"):
             return _trash_conflict(
                 "project_file_purge_in_progress", "삭제 중인 파일은 되살릴 수 없습니다.")
         if project_file_trash_expired(record.deleted_at):
@@ -625,7 +652,9 @@ async def project_file_restore(request: Request) -> JSONResponse:
         if restored is None:
             return _not_found()
         return JSONResponse({"file": restored.public_dict()})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_restore", exc=exc)
         return _unavailable()
 
 
@@ -644,6 +673,14 @@ async def project_file_permanent_delete(request: Request) -> Response:
         record = await _trashed_record(store, uid, pid, fid)
         if record is None:
             return _not_found()
+        if getattr(record, "purging_at", None):
+            # A claim older than the retention purge's reclaim window is a leftover:
+            # release it so the claim below can be taken. A fresh one stays and the
+            # claim below refuses as before.
+            await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                purging_at=record.purging_at,
+                event="project_file_routes", stage="project_file_permanent_delete_release_stale_marker")
         # Claim the row first, then the original goes: a restore racing the
         # delete is refused while the claim stands, and a failed original
         # delete releases the claim so the row stays restorable. Only a
@@ -654,11 +691,15 @@ async def project_file_permanent_delete(request: Request) -> Response:
             if bucket is not None:
                 mark = getattr(store, "mark_file_purging", None)
                 marked = False
+                marked_at = None
                 if callable(mark):
                     if not await mark(uid, pid, fid):
                         return _trash_conflict(
                             "project_file_purge_in_progress", "이미 삭제 중인 파일입니다.")
                     marked = True
+                    refreshed = await _trashed_record(store, uid, pid, fid)
+                    if refreshed is not None:
+                        marked_at = getattr(refreshed, "purging_at", None)
                 exists = await _original_exists(bucket, uid, pid, fid)
                 if exists is not False:
                     try:
@@ -666,17 +707,20 @@ async def project_file_permanent_delete(request: Request) -> Response:
                     except Exception as exc:
                         if not original_object_missing(exc):
                             if marked:
-                                try:
-                                    await store.unmark_file_purging(uid, pid, fid)
-                                except Exception:
-                                    pass
+                                await unmark_after_failure(
+                                    getattr(store, "unmark_file_purging", None), uid, pid, fid,
+                                    purging_at=marked_at,
+                                    event="project_file_routes",
+                                    stage="project_file_permanent_delete_unmark_after_original_failed")
                             return _original_delete_failed()
         purge = getattr(store, "purge_file", None)
         deleted = await purge(uid, pid, fid) if callable(purge) else await store.delete_file(uid, pid, fid)
         if not deleted:
             return _not_found()
         return Response(status_code=204)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_permanent_delete", exc=exc)
         return _unavailable()
 
 
@@ -695,7 +739,9 @@ async def project_file_detail(request: Request):
     if request.method == "GET":
         try:
             record = await store.get_file(uid, pid, fid)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_read", exc=exc)
             return _unavailable()
         if record is None:
             return _not_found()
@@ -743,7 +789,9 @@ async def project_file_detail(request: Request):
             )
         except ProjectFileLimitError as exc:
             return JSONResponse({"error": {"code": "project_file_limit", "message": str(exc)}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_file_routes", stage="project_file_detail_update", exc=exc)
             return _unavailable()
         if replaced is None:
             return _not_found()
@@ -770,7 +818,9 @@ async def project_file_detail(request: Request):
                 if bucket is not None:
                     await _r2_call(bucket, "delete", _project_original_object_key(uid, pid, fid))
             deleted = await store.delete_file(uid, pid, fid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_file_routes", stage="project_file_delete", exc=exc)
         return _unavailable()
     if not deleted:
         return _not_found()

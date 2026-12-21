@@ -109,6 +109,15 @@ const DEFAULT_API_READ_TIMEOUT_MS = 30000;
 // straight to the CHAT_WORKER service binding so that lane needs no public
 // hostname of its own; the Worker still verifies the host's service proof.
 const VOICE_RPC_PATH = "/internal/rpc/voice_stt";
+// #10112: the three Android enrollment paths belong to the Chat Worker, which
+// already holds the canonical Identity and Broker bindings. Default OFF: only
+// the exact switch value sends them there; otherwise routing stays unchanged.
+const ENROLLMENT_WORKER_SWITCH = "PADIEM_FRONT_ENROLLMENT_TO_WORKER";
+const ENROLLMENT_WORKER_PATHS = new Set([
+  "/api/claw/connector/android-enrollment/challenge",
+  "/api/claw/connector/enrollments/redeem",
+  "/api/claw/connector/android-enrollment/disconnect",
+]);
 // Resumable chunked uploads (tus, /api/projects/*/files/tus) hold the request
 // open while a ≤90MB chunk drains to COM2 — a healthy upload must not die on
 // the plain write deadline. PATCH/POST on those paths get their own allowance
@@ -423,6 +432,21 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
         return requestFailure(request, 502, "voice_rpc_transport_failed", requestId);
       }
     }
+    // #10112: when the server-owned front switch is enabled, only these three
+    // enrollment paths go straight to the Chat Worker; every other path keeps
+    // the existing origin proxy. The Worker applies its own session and
+    // enrollment checks unchanged.
+    if (String(env[ENROLLMENT_WORKER_SWITCH] || "").trim() === "enabled" &&
+        ENROLLMENT_WORKER_PATHS.has(url.pathname)) {
+      if (!env.CHAT_WORKER || typeof env.CHAT_WORKER.fetch !== "function") {
+        return requestFailure(request, 503, "enrollment_worker_unbound", requestId);
+      }
+      try {
+        return await env.CHAT_WORKER.fetch(request);
+      } catch {
+        return requestFailure(request, 502, "enrollment_worker_transport_failed", requestId);
+      }
+    }
     // MCP OAuth endpoints and metadata are dynamic, no-store responses. Keep
     // them out of the static asset/cache branch and give them the API-read
     // budget (DB + redirect work) instead of the generic proxy deadline.
@@ -439,7 +463,9 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
     const canonicalWrites = String(env.COM2_CANONICAL || "off").trim().toLowerCase() === "writes";
     // App AI needs time for a completed model response; records stay on COM2.
     const appsAI = request.method === "POST" && url.pathname === "/api/apps/ai";
-    const bookAIRecords = url.pathname === "/api/bookai/records";
+    // #9374: the BookAI key-login checks carry a persona key, so they stay on COM2 exactly like
+    // records: a refused connection answers 503 and never reaches the old Cloudflare backup.
+    const bookAIRecords = url.pathname === "/api/bookai/records" || url.pathname.startsWith("/api/bookai/persona-key/");
     const accountDelete = request.method === "POST" && new Set([
       "/api/account/delete", "/api/account/shared-delete", "/api/bookai/account/shared-delete",
     ]).has(url.pathname);

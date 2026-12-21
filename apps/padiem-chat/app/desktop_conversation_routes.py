@@ -56,6 +56,7 @@ Contract markers
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -68,6 +69,9 @@ from .desktop_conversation_authority import (
 )
 from .history import HistoryStore, validate_conversation_id
 from .history import PRODUCT_SCOPE_CHAT
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "DESKTOP_CONVERSATIONS_PATH",
@@ -196,7 +200,9 @@ async def _authenticate_request(request: Request) -> tuple[str | None, JSONRespo
             binding_ref=binding_ref,
             credential_b64=credential_b64,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="desktop_conversation_routes", stage="authenticate_request", exc=exc)
         return None, _unauthorized()
     if not isinstance(projection, dict) or projection.get("authenticated") is not True:
         return None, _unauthorized()

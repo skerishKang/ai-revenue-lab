@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -43,7 +44,10 @@ from app.execution_admission import (
     TrustedUsageReservation,
     permission_product_id_for_execution_app,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 from padiem_ai_core.clock_skew import SERVER_CLOCK_SKEW_TOLERANCE
+
+_LOG = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -627,14 +631,19 @@ def admission_combined_rpc_enabled(source: Any) -> bool:
     source, or any unrecognized value keeps the single ``admit_usage`` round
     trip. The exact spellings "false", "0" and "off" (case- and
     whitespace-tolerant), or a boolean False, restore the legacy two-call
-    flow kept as the emergency path.
+    flow kept as the emergency path. The switch selects only which round-trip
+    shape resolves the same authority decision; a read failure keeps the
+    default path and is logged with the exception kind and place.
     """
     raw = None
     getter = getattr(source, "get", None)
     if callable(getter):
         try:
             raw = getter(COMBINED_ADMISSION_RPC_ENV)
-        except Exception:  # noqa: BLE001 - a read failure keeps the default (on)
+        except Exception as exc:  # noqa: BLE001 - a read failure keeps the default (on)
+            log_swallowed_failure(
+                _LOG, event="tenant_auth",
+                stage="admission_combined_rpc_enabled", exc=exc)
             raw = None
     else:
         raw = getattr(source, COMBINED_ADMISSION_RPC_ENV, None)

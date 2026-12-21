@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+
 from padiem_ai_core.pc_output_cursor import iter_verified_output
 
 from .claw_local_task_result_projection import result_message_id
 from .history import validate_conversation_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 async def read_session_original(request, *, identity, dispatch, conversation_id):
@@ -34,5 +39,7 @@ async def read_session_original(request, *, identity, dispatch, conversation_id)
         return "".join([page async for page in iter_verified_output(
             ref, fetch=fetch, sha256=dispatch["result_sha256"],
         )])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_pc_session_output", stage="read_session_original", exc=exc)
         return None

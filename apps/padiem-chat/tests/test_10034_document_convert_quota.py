@@ -8,6 +8,7 @@ successful conversion still takes exactly one unit.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import sqlite3
@@ -58,6 +59,14 @@ def _allow_new_work(monkeypatch):
     monkeypatch.setattr(document_convert_routes, "PDFMD_NEW_WORK_DISABLED", False)
 
 
+class _MemberStore:
+    async def is_google_admin(self, user_id):
+        return False
+
+    async def runtime_access(self, user_id):
+        return {"status": "approved", "tier": "FREE"}
+
+
 class _RefundableStore(InMemoryUsageCounterStore):
     def __init__(self):
         super().__init__()
@@ -88,6 +97,8 @@ async def _client(store):
     app = create_app(
         cfg, history_store=StubHistory(), d1_binding=FakeD1(), usage_store=store,
     )
+    app.state.b66_member_admin_store = _MemberStore()
+
     r2 = MemoryR2()
     app.state.workspace_document_store = SimpleNamespace(r2_bucket=r2)
     client = httpx.AsyncClient(
@@ -322,3 +333,128 @@ async def test_d1_store_conversion_refund_restores_the_charged_bucket():
     assert await gate.refund_conversion(decision) is True
     assert count() == 0
     conn.close()
+
+
+def _encrypted_pdf_bytes() -> bytes:
+    pypdf = pytest.importorskip("pypdf")
+    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes(texts=["one"])))
+    writer = pypdf.PdfWriter()
+    writer.append(reader)
+    writer.encrypt("pw")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_encrypted_pdf_failure_refunds_quota_once():
+    store = _RefundableStore()
+    wrapped = DispatchAwareUsageCounterStore(store)
+    client, _app, _r2 = await _client(wrapped)
+    try:
+        job_id = await open_job(client)
+        uploaded = await upload(client, job_id, _encrypted_pdf_bytes(), name="locked.pdf")
+        assert uploaded.status_code == 201, uploaded.text
+        item_id = uploaded.json()["items"][0]["id"]
+        started = await client.post(f"/api/document-conversions/items/{item_id}/run")
+        assert started.status_code == 202, started.text
+        assert started.json()["conversion"] == {
+            "daily_limit": 2, "used": 1, "remaining": 1,
+        }
+        failed = await wait_item_terminal(client, item_id)
+        assert failed["status"] == "failed"
+        assert failed["error_code"] == "pdf_encrypted"
+        await _wait_for(lambda: store.refund_calls == 1)
+        await _wait_background_settled()
+        assert _conversion_count(store) == 0
+        assert store.consume_calls == 1
+        assert store.refund_calls == 1
+    finally:
+        await client.aclose()
+
+
+def test_refund_failure_is_logged_once_and_never_retried(caplog):
+    from app import document_convert_routes as routes
+
+    class FailingGate:
+        def __init__(self):
+            self.calls = 0
+
+        async def refund_conversion(self, decision):
+            del decision
+            self.calls += 1
+            raise RuntimeError(SECRET)
+
+    gate = FailingGate()
+    refund = routes._conversion_refund(gate, SimpleNamespace())
+    with caplog.at_level(logging.WARNING, logger=routes.__name__):
+        assert asyncio.run(refund()) is False
+        assert asyncio.run(refund()) is False
+    assert gate.calls == 1
+    entries = _log_entries(caplog, routes)
+    assert len(entries) == 1
+    entry = _fields(entries[0])
+    assert (entry["event"], entry["stage"], entry["exception"]) == (
+        "document_convert_routes", "refund_conversion", "RuntimeError",
+    )
+
+
+def test_a_refund_that_is_not_applied_is_logged(caplog):
+    from app import document_convert_routes as routes
+
+    class RefusingGate:
+        def __init__(self):
+            self.calls = 0
+
+        async def refund_conversion(self, decision):
+            del decision
+            self.calls += 1
+            return False
+
+    gate = RefusingGate()
+    refund = routes._conversion_refund(gate, SimpleNamespace())
+    with caplog.at_level(logging.WARNING, logger=routes.__name__):
+        assert asyncio.run(refund()) is False
+    assert gate.calls == 1
+    entries = _log_entries(caplog, routes)
+    assert len(entries) == 1
+    entry = _fields(entries[0])
+    assert (entry["event"], entry["stage"], entry["exception"]) == (
+        "document_convert_routes", "refund_conversion", "_ConversionRefundNotApplied",
+    )
+
+
+@pytest.mark.asyncio
+async def test_start_failure_after_charge_refunds_and_marks_the_item_failed(monkeypatch, caplog):
+    from app import document_convert_routes as routes
+
+    store = _RefundableStore()
+    wrapped = DispatchAwareUsageCounterStore(store)
+
+    async def broken_record(*args, **kwargs):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(routes, "record_for_request", broken_record)
+    client, _app, _r2 = await _client(wrapped)
+    try:
+        job_id = await open_job(client)
+        uploaded = await upload(client, job_id, pdf_bytes(texts=["one"]), name="one.pdf")
+        assert uploaded.status_code == 201, uploaded.text
+        item_id = uploaded.json()["items"][0]["id"]
+        with caplog.at_level(logging.WARNING, logger=routes.__name__):
+            started = await client.post(f"/api/document-conversions/items/{item_id}/run")
+        assert started.status_code == 503, started.text
+        assert started.json()["item"]["status"] == "failed"
+        assert started.json()["item"]["error_code"] == "convert_failed"
+        assert _conversion_count(store) == 0
+        assert store.consume_calls == 1
+        assert store.refund_calls == 1
+        entries = _log_entries(caplog, routes)
+        assert len(entries) == 1
+        entry = _fields(entries[0])
+        assert (entry["event"], entry["stage"], entry["exception"]) == (
+            "document_convert_routes", "start_conversion", "RuntimeError",
+        )
+        await _wait_background_settled()
+    finally:
+        await client.aclose()

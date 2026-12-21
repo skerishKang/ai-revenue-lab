@@ -77,6 +77,7 @@ _S2_REDEEM_REFUSALS = frozenset({
     "enrollment_duplicate_redeem_denied", "enrollment_rate_limited",
     "enrollment_duplicate_device_denied", "enrollment_binding_revoked_denied",
     "enrollment_dependency_unavailable", "enrollment_dependency_refused",
+    "enrollment_invalid_request",
 })
 _S2_REDEEM_REFUSAL_ALIASES = {
     "enrollment_consent_changed_during_redeem": "enrollment_consent_withdrawn",
@@ -85,9 +86,25 @@ _S2_REDEEM_REFUSAL_ALIASES = {
     "enrollment_credential_handoff_failed": "enrollment_dependency_refused",
     "enrollment_handoff_revoke_unconfirmed": "enrollment_dependency_unavailable",
     "enrollment_server_dependency_unavailable": "enrollment_dependency_unavailable",
+    # Known dependency outcomes keep their own name instead of collapsing into
+    # "refused": the Broker could not be reached, answered with an unusable
+    # store, or the timed-out redemption could not be confirmed.
+    "enrollment_redeem_recovered": "enrollment_dependency_unavailable",
+    "enrollment_redeem_unconfirmed": "enrollment_dependency_unavailable",
+    "canonical_broker_unavailable": "enrollment_dependency_unavailable",
+    "durable_pairing_store_unavailable": "enrollment_dependency_unavailable",
     "connector_enrollment_device_gateway_denied": "enrollment_dependency_refused",
-    "connector_enrollment_invalid_request": "enrollment_dependency_refused",
+    # A malformed redeem body is the caller's request problem, not a dependency
+    # refusal.
+    "connector_enrollment_invalid_request": "enrollment_invalid_request",
+    "invalid_enrollment_request": "enrollment_invalid_request",
+    # The Broker DO answers these canonical refusal codes itself; each names
+    # the same bounded reason the synchronous S1 table already uses.
+    "pairing_challenge_not_found": "enrollment_challenge_not_found",
+    "pairing_challenge_expired": "enrollment_challenge_expired",
+    "enrollment_bootstrap_scope_mismatch": "enrollment_binding_scope_mismatch",
     "invalid_pairing_proof": "enrollment_proof_invalid",
+    "invalid_pairing_code": "enrollment_proof_invalid",
     "pairing_challenge_already_redeemed": "enrollment_duplicate_redeem_denied",
 }
 

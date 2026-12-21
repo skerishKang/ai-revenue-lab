@@ -8,7 +8,9 @@ The gate must separate an external provider outage from an Engine failure:
 S0 (health + manifest) and S3 (conflict) are mandatory and provider-independent:
 they still have to pass on a run whose provider leg was skipped. S4 is only
 meaningful when an execution actually happened, so a skipped run records it as
-not applicable rather than claiming it passed.
+not applicable rather than claiming it passed. When an execution ran but S4
+could not run, the result is SKIPPED_UPSTREAM with reason
+s4_d1_check_unavailable, never PASS.
 """
 
 from __future__ import annotations
@@ -179,7 +181,7 @@ def test_provider_skip_verdict_keeps_mandatory_stages(
     out = capsys.readouterr().out
     assert "A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM" in out
     assert "MANDATORY_STAGES=S0,S3" in out
-    assert "A12_SKIP_REASON=" in out
+    assert "A12_SKIP_REASON=S1: upstream provider returned 502 (HTTP 502)" in out
     assert calls == ["S0", "S3"]
 
 
@@ -238,4 +240,101 @@ def test_s2_skip_is_recorded_but_the_executed_run_still_checks_d1(
 
     out = capsys.readouterr().out
     assert "A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM" in out
+    assert "A12_SKIP_REASON=S2: upstream provider returned 503 (HTTP 503)" in out
     assert calls == ["S0", "S3", "S4"]
+
+
+def _raise_runner(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("no local runner")
+
+
+def test_s4_unavailable_is_skipped_upstream_with_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls: list[str] = []
+    _patch_mandatory(monkeypatch, calls)
+    monkeypatch.setattr(smoke, "s1_first_stream_run", lambda _p: (True, "OK"))
+    monkeypatch.setattr(smoke, "s2_replay_stream_run", lambda _p, _a: None)
+    monkeypatch.setattr(smoke.subprocess, "run", _raise_runner)
+
+    assert smoke.main() == 0
+
+    out = capsys.readouterr().out
+    assert "A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM" in out
+    assert "A12_SKIP_REASON=s4_d1_check_unavailable" in out
+    assert "A12_STREAM_REPLAY_SMOKE=PASS" not in out
+    assert smoke._skips == ["s4_d1_check_unavailable"]
+    assert smoke._failures == []
+    assert calls == ["S0", "S3"]
+
+
+def test_s4_unavailable_reason_wins_when_provider_skip_is_also_present(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls: list[str] = []
+    _patch_mandatory(monkeypatch, calls)
+    monkeypatch.setattr(smoke, "s1_first_stream_run", lambda _p: (True, "OK"))
+
+    def s2(_payload: Any, _answer: Any) -> None:
+        smoke._classify_upstream_skip("S2", 503, [_upstream_error(503)])
+
+    monkeypatch.setattr(smoke, "s2_replay_stream_run", s2)
+    monkeypatch.setattr(smoke.subprocess, "run", _raise_runner)
+
+    assert smoke.main() == 0
+
+    out = capsys.readouterr().out
+    assert "A12_STREAM_REPLAY_SMOKE=SKIPPED_UPSTREAM" in out
+    assert "A12_SKIP_REASON=s4_d1_check_unavailable" in out
+    assert "A12_STREAM_REPLAY_SMOKE=PASS" not in out
+    assert calls == ["S0", "S3"]
+
+
+def test_s4_success_is_pass(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls: list[str] = []
+    _patch_mandatory(monkeypatch, calls)
+    monkeypatch.setattr(smoke, "s1_first_stream_run", lambda _p: (True, "OK"))
+    monkeypatch.setattr(smoke, "s2_replay_stream_run", lambda _p, _a: None)
+
+    class _Done:
+        returncode = 0
+        stderr = ""
+        stdout = '[{"results": [{"state": "completed", "n": 1}]}]'
+
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: _Done())
+
+    assert smoke.main() == 0
+
+    out = capsys.readouterr().out
+    assert "A12_STREAM_REPLAY_SMOKE=PASS" in out
+    assert "SKIPPED_UPSTREAM" not in out
+    assert smoke._skips == []
+    assert smoke._failures == []
+    assert calls == ["S0", "S3"]
+
+
+def test_s4_mismatch_is_fail(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    calls: list[str] = []
+    _patch_mandatory(monkeypatch, calls)
+    monkeypatch.setattr(smoke, "s1_first_stream_run", lambda _p: (True, "OK"))
+    monkeypatch.setattr(smoke, "s2_replay_stream_run", lambda _p, _a: None)
+
+    class _Mismatch:
+        returncode = 0
+        stderr = ""
+        stdout = '[{"results": [{"state": "reserved", "n": 1}]}]'
+
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **k: _Mismatch())
+
+    assert smoke.main() == 1
+
+    out = capsys.readouterr().out
+    assert "A12_STREAM_REPLAY_SMOKE=PASS" not in out
+    assert "SKIPPED_UPSTREAM" not in out
+    assert smoke._skips == []
+    assert smoke._failures
+    assert calls == ["S0", "S3"]

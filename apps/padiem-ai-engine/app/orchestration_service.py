@@ -70,12 +70,15 @@ from app.service import (
     _service_error,
     build_execution_request,
 )
+from app.swallowed_failure_log import log_swallowed_failure
 
 from app.orchestration_continuation import (
     ContinuationRecord,
     ContinuationStore,
     InMemoryContinuationStore,
 )
+
+_LOG = logging.getLogger(__name__)
 
 # #5015: the only plan agents whose tool arguments carry a PC execution target.
 # The target is a closed property: no other argument may ride along.
@@ -1351,7 +1354,10 @@ class OrchestrationEngineService:
             return None
         try:
             return self._tool_result_ledger_factory(app_id, subject_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_service",
+                stage="tool_result_ledger", exc=exc)
             return None
 
     def _pc_work_metrics(self, app_id: str, request: OrchestrationRequest, payload: Any):
@@ -1901,7 +1907,10 @@ class OrchestrationEngineService:
                         persisted = await persisted
                     if persisted is not True:
                         raise ValueError("trusted Office receipt not persisted")
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="orchestration_service",
+                    stage="office_read_receipt", exc=exc)
                 # Continuation is already consumed; never return success or
                 # dispatch a local file operation when durable evidence
                 # recording is unknown. Owner must start a fresh operation.

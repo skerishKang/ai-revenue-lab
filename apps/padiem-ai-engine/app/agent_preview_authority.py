@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+import logging
 import re
 from typing import Any
 
@@ -42,7 +43,10 @@ from app.agent_skill_authority import (
 )
 from app.agent_skill_service import AgentSkillEngineService
 from app.capability_manifest import CapabilityState
+from app.swallowed_failure_log import log_swallowed_failure
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
+
+_LOG = logging.getLogger(__name__)
 
 DEPLOY_ENV_NAME = "ENGINE_DEPLOY_ENV"
 ENABLE_ENV_NAME = "ENGINE_AGENT_PREVIEW_ENABLED"
@@ -71,7 +75,9 @@ def _env_value(env: Any, name: str) -> str | None:
             raw = env.get(name)
         else:
             raw = getattr(env, name, None)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="agent_preview_authority", stage="env_value", exc=exc)
         return None
     if not isinstance(raw, str):
         return None

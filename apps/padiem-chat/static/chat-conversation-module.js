@@ -270,6 +270,11 @@
       ? window.PadiemChatLifecycle.stripTurnStatusFooter(result.answer)
       : result.answer;
     content.appendChild(paragraph);
+    if (typeof result.save_notice === "string" && result.save_notice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: result.save_notice });
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
     window.PadiemChatLifecycle?.renderTurnStateChip?.(article, result);
     if (Number.isInteger(result.project_files_used) && result.project_files_used > 0) {
       const used = document.createElement("small");
@@ -312,6 +317,13 @@
     const buttonOnly = !message && contentHasBodyText(content);
     const box = deps.buildRetryBox(message, article, retryMessages, retrySkill, null, retryContext, clawGeneralRequest, undefined, clawFailure, buttonOnly);
     content.appendChild(box);
+    const saveNotice = retryContext && typeof retryContext.saveNotice === "string" ? retryContext.saveNotice : "";
+    if (retryContext && typeof retryContext === "object") delete retryContext.saveNotice;
+    if (saveNotice.trim()) {
+      const note = Object.assign(document.createElement("p"), { className: "reference-note partial-answer-notice", textContent: saveNotice });
+      note.setAttribute("role", "status");
+      content.appendChild(note);
+    }
     PadiemChatLifecycle.set(article, lifecycle);
     deps.revealErrorState(article);
   }
@@ -472,7 +484,7 @@
           type: "document",
           name: file && file.name ? file.name : "file",
           byteSize: file && typeof file.size === "number" ? file.size : 0,
-          error: error instanceof Error ? error.message : deps.uiT("file-read-failed"),
+          error: globalThis.__padiemLocale?.errorMessage?.(error, deps.uiT("file-read-failed")) || (error instanceof Error && error.message ? error.message : deps.uiT("file-read-failed")),
         });
       }
     }
@@ -658,10 +670,13 @@
         button.removeAttribute("aria-disabled");
         button.removeAttribute("aria-busy");
         button.textContent = deps.uiT("partial-answer-continue");
-        const message = result && result.error && result.error.message
-          ? result.error.message
-          : result instanceof Error ? result.message : "";
-        if (message) showPartialContinuationError(article, message);
+        const cause = result && result.error ? result.error
+          : result instanceof Error ? result : null;
+        const message = cause && cause.message ? cause.message : "";
+        if (message) {
+          showPartialContinuationError(article,
+            globalThis.__padiemLocale?.errorMessage?.(cause, deps.uiT("stream-continue-failed")) || cause.message);
+        }
       }
     });
     parent.appendChild(button);
@@ -796,7 +811,7 @@
     const strong = document.createElement("strong");
     strong.textContent = deps.uiT("answer-load-failed");
     const p = document.createElement("p");
-    p.textContent = message || deps.uiT("try-again");
+    p.textContent = globalThis.__padiemLocale?.errorMessage?.(message, deps.uiT("try-again")) || (typeof message === "string" && message ? message : deps.uiT("try-again"));
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "retry-button";

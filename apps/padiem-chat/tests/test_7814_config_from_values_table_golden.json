@@ -82,7 +82,8 @@
         "email_confirmation_enabled": false,
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
-        "pc_scope_tenant_only_enabled": false
+        "pc_scope_tenant_only_enabled": false,
+        "mock_reason": null
       }
     },
     {
@@ -169,7 +170,8 @@
         "email_confirmation_enabled": true,
         "connector_account_shadow_enabled": true,
         "connector_account_key_enabled": true,
-        "pc_scope_tenant_only_enabled": false
+        "pc_scope_tenant_only_enabled": false,
+        "mock_reason": null
       }
     },
     {
@@ -256,7 +258,8 @@
         "email_confirmation_enabled": false,
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
-        "pc_scope_tenant_only_enabled": false
+        "pc_scope_tenant_only_enabled": false,
+        "mock_reason": null
       }
     },
     {
@@ -341,7 +344,8 @@
         "email_confirmation_enabled": false,
         "connector_account_shadow_enabled": false,
         "connector_account_key_enabled": false,
-        "pc_scope_tenant_only_enabled": false
+        "pc_scope_tenant_only_enabled": false,
+        "mock_reason": null
       }
     },
     {
@@ -699,7 +703,8 @@
       "email_confirmation_enabled": false,
       "connector_account_shadow_enabled": false,
       "connector_account_key_enabled": false,
-      "pc_scope_tenant_only_enabled": false
+      "pc_scope_tenant_only_enabled": false,
+      "mock_reason": null
     }
   }
 }
