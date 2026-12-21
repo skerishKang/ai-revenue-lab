@@ -336,8 +336,10 @@
         toggleState.textContent = deviceLabel(device);
         toggleState.dataset.state = device.connectionState || device.state;
         const api = window.PadiemPcConnectionDisplay;
-        toggleState.style.color = device.connectionState && api
-          ? api.of(device.connectionState).color : "";
+        if (toggleState.style) {
+          toggleState.style.color = device.connectionState && api
+            ? api.of(device.connectionState).color : "";
+        }
         toggleState.hidden = false;
       } else {
         toggleTitle.textContent = t.entryTitle;
@@ -393,7 +395,7 @@
         }
         const chip = element("span", "claw-device-manager-state", deviceLabel(device));
         chip.dataset.state = device.connectionState || device.state;
-        if (device.connectionState && window.PadiemPcConnectionDisplay) {
+        if (device.connectionState && window.PadiemPcConnectionDisplay && chip.style) {
           chip.style.color = window.PadiemPcConnectionDisplay.of(device.connectionState).color;
         }
         detail.append(chip);
@@ -749,7 +751,7 @@
         const display = api ? api.of(lastPairingsState) : null;
         stateCode = "empty";
         status.textContent = display ? display.label : locale().empty;
-        status.style.color = display ? display.color : "";
+        if (status.style) status.style.color = display ? display.color : "";
         if (!rows.length && options.backgroundRefresh !== true) {
           window.dispatchEvent(new Event("padiem:claw-pc-guide"));
         }
@@ -823,7 +825,7 @@
               const display = api ? api.of(lastPairingsState || "none") : null;
               stateCode = "empty";
               status.textContent = display ? display.label : t.empty;
-              status.style.color = display ? display.color : "";
+              if (status.style) status.style.color = display ? display.color : "";
             }
           } else {
             setStatus(lastDirectory.canTarget ? "selected" :
@@ -925,8 +927,9 @@
         reset();
         // Let the shared flow's own auth listener reset the snapshot first so
         // this restore read joins the one new pairing read instead of reading
-        // the previous owner's transient state.
-        window.setTimeout(() => { void load({ restoreOnly: true }); }, 0);
+        // the previous owner's transient state. A microtask keeps the read in
+        // the same event turn for the Node harness as well.
+        Promise.resolve().then(() => { void load({ restoreOnly: true }); });
       });
     }
     // Selection hint for both product transports. This is a server-restored
