@@ -964,7 +964,9 @@ async def _install_helper_pair(state):
         return pair
     try:
         selected = await device_offer(state, manifest)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_device_pairing_routes", stage="install_helper_pair", exc=exc)
         return None
     return selected["download_url"], selected["sha256"]
 

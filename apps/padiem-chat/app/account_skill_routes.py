@@ -294,7 +294,9 @@ async def _route(request, action):
         return reply({"ok": False, "error": {"code": "invalid_cursor"}}, 400)
     except ValueError:
         return reply({"ok": False, "error": {"code": "invalid_skill_payload"}}, 400)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_skill_routes", stage="skill_route", exc=exc)
         return reply({"ok": False, "error": {"code": "skill_store_unavailable"}}, 503)
 
 

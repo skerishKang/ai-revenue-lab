@@ -39,6 +39,8 @@ target/output edit, cron registration or live binding mutation.
 
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 from typing import Any
@@ -60,6 +62,9 @@ from .claw_automation_rules_routes import (
     _error,
     project_web_rule_row,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # This slice's write surface: the stored rule setting only.
 RULE_ENABLED_TOGGLE = True
@@ -137,7 +142,9 @@ def _is_mutable(rule: ClawAutomationRule) -> bool:
             classify_rule_background_authority(rule)
             is ClawAutomationRuleAuthority.CANONICAL_BACKGROUND_ELIGIBLE
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_enabled_routes", stage="rule_mutable", exc=exc)
         return False
 
 
@@ -173,7 +180,9 @@ async def claw_automation_rule_set_enabled(request: Request) -> JSONResponse:
     # a nonexistent rule are indistinguishable (both 404).
     try:
         rule = await _call(store.get_rule(rule_id, context.tenant_id))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_enabled_routes", stage="rule_read", exc=exc)
         return _error(503, "automation_rule_read_failed", "규칙 상태를 변경하지 못했습니다.")
     if not isinstance(rule, ClawAutomationRule):
         return _error(404, "automation_rule_not_found", "해당 자동화 규칙을 사용할 수 없습니다.")
@@ -195,8 +204,10 @@ async def claw_automation_rule_set_enabled(request: Request) -> JSONResponse:
 
     try:
         updated = await _call(store.set_rule_enabled(context.tenant_id, rule_id, enabled))
-    except Exception:
+    except Exception as exc:
         # No retry: an ambiguous write failure must not mint a second write.
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_enabled_routes", stage="rule_save", exc=exc)
         return _error(503, "automation_rule_save_failed", "규칙 상태를 변경하지 못했습니다.")
     if not isinstance(updated, ClawAutomationRule):
         return _error(503, "automation_rule_save_failed", "규칙 상태를 변경하지 못했습니다.")

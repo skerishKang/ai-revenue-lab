@@ -11,6 +11,8 @@ from JSON. The client's one-time proof never grants READ/WRITE/P01 execution.
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 import json
 import re
@@ -30,6 +32,9 @@ from .control_plane_identity import IdentityBridgeError
 from .connector_account_shadow import mode_grant_consent, mode_revoke_consent
 from .pc_scope_cache import invalidate_owner_scope
 from .auth_validation_cache import drop_cached_owner_scope_of
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CONNECTOR_ENROLLMENT_ISSUE_PATH = "/api/claw/connector/enrollments/issue"
 CONNECTOR_ENROLLMENT_REDEEM_PATH = "/api/claw/connector/enrollments/redeem"
@@ -347,7 +352,9 @@ async def _verified_owner_request(request: Request) -> tuple[AuthSessionSnapshot
         ):
             return None, _error(403, "connector_owner_forbidden")
         return None, _error(503, "enrollment_server_dependency_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_connector_enrollment_routes", stage="owner_request", exc=exc)
         return None, _error(503, "enrollment_server_dependency_unavailable")
 
 
@@ -457,7 +464,9 @@ async def connector_enrollment_issue(request: Request) -> JSONResponse:
     except IdentityBridgeError as exc:
         status = exc.status_code if exc.status_code in (400, 401, 403, 404, 409, 429, 503) else 503
         return _error(status, exc.code if _SAFE_VALUE.fullmatch(exc.code) else "enrollment_server_dependency_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_connector_enrollment_routes", stage="enrollment_consent", exc=exc)
         return _error(503, "enrollment_server_dependency_unavailable")
 
 
@@ -507,5 +516,7 @@ async def connector_enrollment_redeem(request: Request) -> JSONResponse:
         status = exc.status_code if exc.status_code in (400, 401, 403, 404, 409, 429, 503) else 503
         code = exc.code if isinstance(exc.code, str) and _SAFE_VALUE.fullmatch(exc.code) else "enrollment_server_dependency_unavailable"
         return _redeem_error(status, code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_connector_enrollment_routes", stage="enrollment_redeem", exc=exc)
         return _redeem_error(503, "enrollment_server_dependency_unavailable")

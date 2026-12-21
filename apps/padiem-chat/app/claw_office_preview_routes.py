@@ -13,6 +13,8 @@ fact and the whole-file digest before returning a single byte.
 """
 from __future__ import annotations
 
+import logging
+
 import inspect
 import re
 from urllib.parse import quote
@@ -22,6 +24,9 @@ from starlette.responses import JSONResponse, Response
 
 from .auth_routes import auth_ready, current_user_id
 from .claw_local_office_binary_reader import MAX_OFFICE_BYTES, VerifiedOfficeBinary
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 OFFICE_PDF_PREVIEW_PATH = "/api/claw/office/runs/{run_id}/pdf"
 OFFICE_XLSX_DOWNLOAD_PATH = "/api/claw/office/runs/{run_id}/xlsx"
@@ -80,8 +85,10 @@ async def _staged(reader, *, owner_id: str, run_id: str, kind: str):
         output = reader(owner_id=owner_id, run_ref=run_id, kind=kind)
         if inspect.isawaitable(output):
             output = await output
-    except Exception:
+    except Exception as exc:
         # Never disclose missing run vs foreign owner, device, Drive or Broker.
+        log_swallowed_failure(
+            _LOG, event="claw_office_preview_routes", stage="office_preview", exc=exc)
         return _refuse(404, f"office_{kind}_unavailable")
     if isinstance(output, VerifiedOfficeBinary) and output.kind == kind and len(output.content) > MAX_OFFICE_BYTES:
         # The size bound is a Worker memory protection (#5895-C), so an over-bound

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 import os
@@ -17,6 +19,9 @@ from typing import Any, Protocol
 
 from .voice_stt_routes import RELAY_WS_PATH, _canonical_session
 from .same_origin_guard import expected_browser_origins
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_CONCURRENT_RELAYS = 8
 PROVIDER_ORIGIN_ENV = "PADIEM_VOICE_RELAY_WS_ORIGIN"
@@ -67,7 +72,9 @@ class SettingsRelayConnector:
             async def recv(self) -> str | None:
                 try:
                     return await socket.recv()
-                except Exception:
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="voice_relay", stage="relay_recv", exc=exc)
                     return None
 
             async def close(self) -> None:
@@ -163,13 +170,15 @@ async def voice_relay_ws(ws: Any, session_resolver=_canonical_session) -> None:
         if link is not None:
             try:
                 await link.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="voice_relay", stage="relay_link_close", exc=exc)
         if getattr(ws, "closed", None) is None:
             try:
                 await ws.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="voice_relay", stage="relay_ws_close", exc=exc)
 
 
 __all__ = ["RELAY_WS_PATH", "voice_relay_ws", "SettingsRelayConnector",

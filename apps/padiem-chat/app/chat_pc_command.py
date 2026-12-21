@@ -309,6 +309,11 @@ async def dispatch_chat_pc_command(
         except Exception as exc:
             log_swallowed_failure(
                 _LOG, event="chat_pc_command", stage="dispatch_record_run", exc=exc)
+            return _error(
+                "chat_pc_store_unavailable",
+                "PC 명령 기록을 저장하지 못해 실행하지 않았습니다. 잠시 후 다시 요청해 주세요.",
+                503,
+            )
 
     pc_tools = pc_context.get("pc_tools") if isinstance(pc_context, Mapping) else None
     device_id = pc_tools.get("device_id") if isinstance(pc_tools, Mapping) else None

@@ -39,6 +39,10 @@ from .history_store_core import StoreCore
 from .history_text import _bounded_text, _now_iso, _title_from_user_text
 from .history_types import ProjectProfile
 from .project_files import _changed_row_count, project_file_trash_expired
+from .project_purge_marker import (
+    mark_project_purging as _mark_project_purging,
+    unmark_project_purging as _unmark_project_purging,
+)
 from .workspace_storage import _safe_identifier
 
 _LOG = logging.getLogger(__name__)
@@ -596,32 +600,15 @@ class ConversationStore(StoreCore):
         return await self.get_project(user_id, project_id) is not None
 
     async def mark_project_purging(self, user_id: str, project_id: str) -> bool:
-        """Claim a trashed project for permanent deletion, or report it taken.
+        """Claim a trashed project for permanent deletion, or report it taken."""
+        return await _mark_project_purging(self, user_id, project_id)
 
-        Same rule as ``mark_file_purging``: the guarded write decides the
-        winner, because a millisecond stamp can repeat between two callers.
-        """
-        marked_at = _now_iso()
-        result = await self._run(
-            "UPDATE projects SET purging_at=? WHERE id=? AND user_id=? "
-            "AND deleted_at IS NOT NULL AND purging_at IS NULL",
-            marked_at, project_id, user_id,
-        )
-        changed = _changed_row_count(result)
-        if changed is not None:
-            return changed == 1
-        record = await self._project_including_trashed(user_id, project_id)
-        return record is not None and record.purging_at == marked_at
-
-    async def unmark_project_purging(self, user_id: str, project_id: str) -> bool:
+    async def unmark_project_purging(
+        self, user_id: str, project_id: str, *, purging_at: str | None = None,
+    ) -> bool:
         """Release a permanent-delete claim after its contents did not go."""
-        await self._run(
-            "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? "
-            "AND purging_at IS NOT NULL",
-            project_id, user_id,
-        )
-        record = await self._project_including_trashed(user_id, project_id)
-        return record is not None and record.purging_at is None
+        return await _unmark_project_purging(
+            self, user_id, project_id, purging_at=purging_at)
 
     async def purge_project(self, user_id: str, project_id: str) -> bool:
         """Hard-delete a trashed project row (contents are removed first)."""

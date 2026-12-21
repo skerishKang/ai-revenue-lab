@@ -1,6 +1,8 @@
 """Owner-only controls for the installed, fixed Windows helper update task."""
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 
 from starlette.responses import JSONResponse
@@ -10,6 +12,9 @@ from .auth_routes import current_user_id
 from .pc_device_pairing_routes import _body, _now
 from .pc_helper_evidence import ensure_helper_report, is_look
 from .pc_helper_update_policy import load_update_view, version_parts
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 PATH = "/api/pc/helper-updates"
 _LINK = PATH + "/{link_id}"
@@ -104,7 +109,9 @@ async def list_updates(request):
         look = is_look(request)
         return response({"ok": True, "devices": [
             await _view(request, row, ask=look) for row in await _rows(request, uid)]})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_update_routes", stage="list_updates", exc=exc)
         return failure("pc_update_unavailable", 503)
 
 
@@ -170,7 +177,9 @@ async def change_update(request):
             if not await store.set_helper_update_preference(user_id=uid, link_id=row["link_id"], auto=body["enabled"]):
                 return failure("pc_link_not_found", 404)
         return await _staged(result, run=run)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_update_routes", stage="change_update", exc=exc)
         return failure("pc_update_unavailable", 503)
 
 
