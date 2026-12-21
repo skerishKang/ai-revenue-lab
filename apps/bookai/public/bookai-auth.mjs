@@ -58,8 +58,22 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
  async function centralIdentity(req){const token=cookies(req).__Host_bookai_session;if(!token)return null;try{return await verify(token);}catch{return null;}}
  /* #9374: 공통 로그인 세션이 먼저, 없으면 AI 고객 키 세션(키가 끊겼으면 null). */
  async function identity(req,env){return await centralIdentity(req)||await persona.identity(env,cookies(req)[PERSONA_COOKIE]);}
+ /* AI 질문 통로가 서명 주체를 고르는 데 쓰는 호출자 분류. 서명 쿠키가 있는데
+    키가 끊겼거나 확인되지 않으면 손님으로 낮추지 않고 invalid_persona 로 닫는다. */
+ async function resolveCaller(req,env){
+  const member=await centralIdentity(req);
+  if(member)return {kind:'member',subject:member.accountId,personaKeyId:null};
+  let token=null;
+  try{token=cookies(req)[PERSONA_COOKIE]||null;}catch{return {kind:'invalid_persona'};}
+  if(!token)return {kind:'guest',subject:null,personaKeyId:null};
+  const claims=await persona.read(env,token);
+  if(!claims)return {kind:'invalid_persona'};
+  const who=await persona.identity(env,token);
+  if(!who)return {kind:'invalid_persona'};
+  return {kind:'persona',subject:who.accountId,personaKeyId:who.personaKeyId};
+ }
  function sessionCookies(tokens){return [cookie('__Host_bookai_session',tokens.access_token,900),cookie('__Host_bookai_refresh',tokens.refresh_token,2592000)];}
- return async function handle(request,env){
+ const handle=async function handle(request,env){
   const url=new URL(request.url),path=url.pathname;
   if(!['/auth/login','/auth/callback','/auth/session','/auth/refresh','/auth/logout','/api/bookai/records',ACCOUNT_DELETE_PATH,PERSONA_LOGIN_PATH].includes(path))return null;
   try{
@@ -112,4 +126,6 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
    return reply({error:'method_not_allowed'},405);
   }catch(error){console.log('bookai_auth_error', path, error && error.message, error && error.status);return reply({error:'service_unavailable'},503);}
  };
+ handle.resolveCaller=resolveCaller;
+ return handle;
 }

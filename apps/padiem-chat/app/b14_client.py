@@ -930,8 +930,9 @@ class B14Client:
             return
         try:
             await recorder(bucket)
-        except Exception:  # noqa: BLE001 - 기록 실패가 오류 전파를 바꾸지 않는다
-            pass
+        except Exception as exc:  # noqa: BLE001 - 기록 실패가 오류 전파를 바꾸지 않는다
+            log_swallowed_failure(
+                _LOG, event="b14_client", stage="usage_record", exc=exc)
 
     def _config(
         self, timeout_seconds: float | None = None, *,
@@ -1072,10 +1073,11 @@ class B14Client:
 
             try:
                 await core_stream.aclose()
-            except Exception:
+            except Exception as exc:
                 # Cleanup is best-effort and must not replace the bounded stream
                 # result/error with raw transport details.
-                pass
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="stream_close", exc=exc)
 
     async def stream_text_preview(
         self,
@@ -1132,8 +1134,9 @@ class B14Client:
         finally:
             try:
                 await inner_stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="preview_stream_close", exc=exc)
 
     async def stream_text_auto(
         self,
@@ -1212,8 +1215,9 @@ class B14Client:
         finally:
             try:
                 await inner_stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="b14_client", stage="auto_stream_close", exc=exc)
 
     async def _complete_text(
         self,

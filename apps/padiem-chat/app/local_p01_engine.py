@@ -58,7 +58,6 @@ from .worker_config import (
     P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR,
     validate_p01_caller_and_credential,
 )
-
 _LOG = logging.getLogger(__name__)
 
 LOCAL_P01_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN"

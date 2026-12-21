@@ -18,6 +18,10 @@ from starlette.responses import JSONResponse
 
 from .member_grade_access import selected_grade_denial, selected_admin_denial
 from .model_policy import ADMIN_B14_MODEL_ID
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 #: The B14 roster is read-only catalog data. One Claw screen load asked for
@@ -234,7 +238,9 @@ async def claw_verified_model_choices(request: Request) -> JSONResponse:
             available = bool(route_ids & listed_ids)
         else:
             available = bool(listed_ids)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="owner_model_preview_routes", stage="model_catalog", exc=exc)
         return JSONResponse(
             {"ok": False, "error": {"code": "model_catalog_unavailable"}},
             status_code=503, headers=headers,

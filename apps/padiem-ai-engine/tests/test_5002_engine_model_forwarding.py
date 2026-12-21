@@ -134,3 +134,22 @@ async def test_a_missing_model_still_fails_closed_before_any_b14_call() -> None:
     assert response.body["error"]["code"] == "invalid_request"
     assert runtime.calls == []
     assert b14.calls == []
+
+@pytest.mark.asyncio
+async def test_a_server_owned_product_tier_reaches_b14_without_an_explicit_model() -> None:
+    # #6821: Chat chose the grade; B14's registry owns the model order.
+    b14 = _FakeB14()
+    service = EngineService(
+        runtime_factory=lambda app_id: ExecutionRuntime(app_id=app_id, b14_client=b14),
+        b14_service_bound=True,
+    )
+    payload = _payload("unused-placeholder")
+    payload["agent"]["model_policy"] = {"product_tier": "pro"}
+
+    response = await service.execute_payload(payload)
+
+    assert response.status_code == 200, response.body
+    assert len(b14.calls) == 1
+    body = b14.calls[0].to_payload()
+    assert "model" not in body
+    assert body["business14"]["product_tier"] == "pro"

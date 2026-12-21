@@ -17,6 +17,10 @@ from .bounded_request_body import read_bounded_request_body
 from .central_model_control_routes import _central_admin
 from .ops_notify_event import KEY_HEADER, authorized
 import json
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _FIELDS = {"node", "at", "action", "detail", "result"}
 _MAX_NODE = 60
@@ -52,7 +56,9 @@ async def report_self_heal(request):
     try:
         raw = await read_bounded_request_body(request, max_bytes=2048)
         payload = json.loads(raw)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="ops_pc_self_heal", stage="self_heal_body", exc=exc)
         return _response({"ok": False, "error": {"code": "self_heal_invalid"}}, 400)
     if not isinstance(payload, dict) or set(payload) != _FIELDS:
         return _response({"ok": False, "error": {"code": "self_heal_invalid"}}, 400)

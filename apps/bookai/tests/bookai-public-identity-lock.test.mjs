@@ -11,11 +11,6 @@
 //   2. Well-known model family words (industry vocabulary, not owner data).
 //
 // What it cannot catch (recorded so the next sweep does not re-litigate):
-//   - public/_worker.js is exempt for now: Chat's /api/apps/ai requires
-//     agent.model_policy.model in the caller allowlist (apps_ai.py validates
-//     the key set and the allowlist), so the caller must name a model until a
-//     server-side selection path exists (#6828 follow-up). The exemption is
-//     by path only and must be removed together with that Chat change.
 //   - Bare upstream names without a provider prefix (no "/" shape).
 //   - Provider hosts and provider ids that never appear in an id shape; hosts
 //     are covered by the chat-side user-path contract, not here.
@@ -57,8 +52,8 @@ const MODEL_ID_SHAPE = new RegExp(
 // registry value is named here, and the list must stay free of them.
 const MODEL_FAMILY_WORDS = /\b(gemini|gemma|gpt-?\d|claude|llama|qwen\d?|deepseek|mistral|kimi)\b/gi;
 
-// Files the identity lock may not judge yet, with the reason recorded above.
-const PENDING_SERVER_SELECTION = new Set(['_worker.js']);
+// #6821: the BookAI worker now sends no model name, so no file is exempt.
+const PENDING_SERVER_SELECTION = new Set();
 
 function* deployedFiles(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -105,13 +100,6 @@ test('deployed public files carry no model-identity shapes', () => {
   );
 });
 
-test('the pending exemption list stays minimal and reason-bound', () => {
-  // The exemption exists only while the caller must name a model. If the file
-  // goes away or the Chat path lands, this test forces the list to shrink.
-  for (const relative of PENDING_SERVER_SELECTION) {
-    assert.ok(
-      fs.existsSync(path.join(publicRoot, relative)),
-      `exempted file no longer deployed, drop it from the exemption list: ${relative}`,
-    );
-  }
+test('the pending exemption list stays empty after the server selection path landed', () => {
+  assert.equal(PENDING_SERVER_SELECTION.size, 0);
 });
