@@ -72,6 +72,7 @@ from .orchestration_stream import (
     line,
     ndjson_answer,
     stream_on_for,
+    stream_timeout_policy,
     wants_ndjson,
 )
 from .public_chat import public_chat_result
@@ -1088,11 +1089,14 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
         raw, request.headers.get("accept")
     ):
         # #6742: 일반 답변도 엔진 토큰이 오는 대로 흘려보낸다. 게이트·등급·PC 순서는 그대로다.
+        # #10202: /api/chat/stream과 같은 계약이다. 첫 글자 전 대기는 120초
+        # stream_first_token_seconds를 쓰고, 첫 글자 뒤에는 기록 사이 공백만
+        # 본다. 이 스트림 길에는 Engine 전체 실행 예산을 보내지 않는다.
+        first_token_seconds, idle_seconds = stream_timeout_policy()
         base_kwargs = dict(
             user_id=uid, messages=policy.messages, skill=skill, model_id=policy.model_id,
             user_text=user_text, conversation_id=conversation_id,
             additional_system_context=answer_context, product_identity=product_identity,
-            timeout_seconds=answer_budget_seconds,
             **turn_dispatch_kwargs(request),
         )
 
@@ -1110,10 +1114,11 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             ndjson_answer(
                 bridge=bridge,
                 stream_kwargs={**base_kwargs, "pc_tools": None, "subject_id": None, "session_id": None},
-                buffered_kwargs=base_kwargs,
+                buffered_kwargs={**base_kwargs, "timeout_seconds": first_token_seconds},
                 timing=timing,
                 on_completed=completed_stream,
-                timeout_seconds=answer_budget_seconds,
+                timeout_seconds=first_token_seconds,
+                idle_seconds=idle_seconds,
                 on_incomplete=_incomplete_handler(guard),
             ),
             media_type=NDJSON_MEDIA_TYPE,
