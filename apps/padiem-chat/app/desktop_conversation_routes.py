@@ -223,7 +223,9 @@ async def desktop_conversations(request: Request) -> JSONResponse:
         return _history_unavailable()
     try:
         conversations = await store.list_conversations(account_ref, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="desktop_conversation_routes", stage="conversation_list", exc=exc)
         return _history_unavailable()
     return JSONResponse(
         {"conversations": conversations},
@@ -254,7 +256,9 @@ async def desktop_conversation_detail(request: Request) -> JSONResponse:
         return _history_unavailable()
     try:
         conversation = await store.get_conversation(account_ref, cid, product_scope=PRODUCT_SCOPE_CHAT)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="desktop_conversation_routes", stage="conversation_detail", exc=exc)
         return _history_unavailable()
     if conversation is None:
         # Same answer for a foreign id and an unknown one: existence in

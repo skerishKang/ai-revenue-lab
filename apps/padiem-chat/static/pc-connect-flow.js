@@ -248,6 +248,10 @@
     read: "idle", // idle | ok | not_ready | unavailable
     everRead: false, // display only: has any read answered this session
     polling: null,
+    // A page/static harness with no pairing route at all keeps the older
+    // directory snapshot as its fallback; an answered-but-failed route is a
+    // real failure and never falls back.
+    endpointMissing: false,
   };
 
   function activeLinks() {
@@ -289,11 +293,18 @@
     const kind = classifiedState();
     if (kind === "connected" || kind === "disconnected" || kind === "offline") return kind;
     if (kind === "connecting") return "checking";
+    // A settled failed/not-ready read is a failure line, not a permanent
+    // "확인 중…": the first read attempt has already answered the owner.
     return state.everRead ? "failed" : "checking";
   }
 
   function publish() {
-    const detail = { state: classifiedState(), links: state.links.slice(), read: state.read };
+    const detail = {
+      state: classifiedState(),
+      links: state.links.slice(),
+      read: state.read,
+      endpointMissing: state.endpointMissing === true,
+    };
     try {
       window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail }));
     } catch (eventError) {
@@ -355,17 +366,22 @@
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
       if (generation !== pairingsGeneration) return result;
       if (options.poll && options.poll !== state.polling) return result;
+      // Any settled server answer (including a refusal or a failed read) moves
+      // the display out of "확인 중…" into the vocabulary's settled line.
+      state.everRead = true;
       if (result.ok && result.body?.ok !== false && Array.isArray(result.body?.links)) {
         state.links = result.body.links;
         state.codes = Array.isArray(result.body.codes) ? result.body.codes : [];
         state.read = "ok";
-        state.everRead = true;
+        state.endpointMissing = false;
         pairingsReadAt = Date.now();
         if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
         state.read = "not_ready";
+        state.endpointMissing = false;
       } else {
         state.read = "unavailable";
+        state.endpointMissing = result.status === 404 || result.status === 405 || result.status === 501;
       }
       if (state.read !== "ok" && install === activeInstall) install?.unanswered();
       publish();
@@ -900,6 +916,7 @@
         state: classifiedState(),
         read: state.read,
         everRead: state.everRead,
+        endpointMissing: state.endpointMissing === true,
         links: state.links.slice(),
         codes: state.codes.slice(),
       }),
@@ -922,6 +939,7 @@
       state.codes = [];
       state.read = "unavailable";
       state.everRead = false;
+      state.endpointMissing = false;
       if (activeInstall?.helperTicket || view.parts?.install.disabled) closeModal();
       else forgetInstall();
       void readPairings();

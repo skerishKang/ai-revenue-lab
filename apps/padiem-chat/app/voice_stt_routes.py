@@ -182,7 +182,9 @@ async def _canonical_session(request: Request) -> Any | None:
         session = await authority.resolve_current_auth_session(
             product_id="b62", product_user_id=uid,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="canonical_session", exc=exc)
         return None
     now = datetime.now(timezone.utc)
     if (
@@ -303,8 +305,9 @@ async def voice_transcribe(request: Request) -> JSONResponse:
             candidate = parsed.get("error", {}).get("code")
             if isinstance(candidate, str) and candidate:
                 code = candidate
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="voice_stt_routes", stage="transcribe_read_body", exc=exc)
         return _error(code, 413 if status == 413 and code in ("audio_too_large", "request_too_large") else 403 if status in (401, 403) else 502)
 
     try:
@@ -395,8 +398,9 @@ async def voice_live_token(request: Request) -> JSONResponse:
             candidate = parsed.get("error", {}).get("code")
             if isinstance(candidate, str) and candidate:
                 code = candidate
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="voice_stt_routes", stage="live_token_read_body", exc=exc)
         return _error(code, 403 if status in (401, 403) else 502)
 
     try:

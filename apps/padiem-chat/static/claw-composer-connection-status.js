@@ -254,6 +254,31 @@
       return "connecting";
     }
 
+    // The connect flow's pairing answer is the one PC status value shared by
+    // every surface. The directory snapshot stays a legacy fallback only for
+    // pages without the flow module.
+    function pairingSnapshot() {
+      const flow = window.PadiemPcConnectFlow;
+      if (!flow || typeof flow.current !== "function") return null;
+      try {
+        const snapshot = flow.current();
+        if (!snapshot || typeof snapshot.read !== "string" || snapshot.read === "idle"
+          || snapshot.endpointMissing === true) {
+          return null;
+        }
+        return snapshot;
+      } catch (_error) {
+        return null;
+      }
+    }
+
+    function pairingDisplayState(snapshot) {
+      const state = snapshot && typeof snapshot.state === "string" ? snapshot.state : "";
+      if (state === "connected" || state === "offline" || state === "disconnected") return state;
+      if (state === "preparing" || state === "unavailable" || state === "failed") return "unavailable";
+      return "connecting";
+    }
+
     function syncExecutable() {
       const shared = window.PadiemComputerConnection;
       executableReady = Boolean(shared && shared.executableReady === true);
@@ -261,6 +286,13 @@
 
     function apply(snapshot) {
       syncExecutable();
+      const pairing = pairingSnapshot();
+      if (pairing) {
+        paint(pairingDisplayState(pairing));
+        watchPanel();
+        syncPanelState();
+        return;
+      }
       paint(classify(snapshot));
       watchPanel();
       syncPanelState();
@@ -372,19 +404,21 @@
       const detail = event && event.detail ? event.detail : null;
       if (!detail || typeof detail.state !== "string") return;
       executableReady = detail.executableReady === true;
-      paint(detail.state);
+      const pairing = pairingSnapshot();
+      paint(pairing ? pairingDisplayState(pairing) : detail.state);
       watchPanel();
       syncPanelState();
     });
     // #5573 step 1: the pairing list (/api/pc/pairings) is the PC-list truth
-    // the 2026-10-29 redesign asks for. When the connect-flow module has
-    // actually read it (read === "ok"), that state wins here; any other read
-    // keeps the directory-driven state above, so a static or unconfigured
-    // deployment never flips this control on its own.
+    // the 2026-10-29 redesign asks for. Every settled read (including failure)
+    // paints here; an idle read never invents a state.
     window.addEventListener("padiem:pc-pairing-state", (event) => {
       const detail = event && event.detail ? event.detail : null;
-      if (!detail || detail.read !== "ok" || typeof detail.state !== "string") return;
-      paint(detail.state);
+      if (!detail || detail.read === "idle" || detail.endpointMissing === true
+        || typeof detail.state !== "string") return;
+      paint(pairingDisplayState(detail));
+      watchPanel();
+      syncPanelState();
     });
     // Signed-out pages do not show a PC-check state: the approved login hint
     // replaces it whenever the existing auth gate changes.

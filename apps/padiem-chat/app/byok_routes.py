@@ -58,15 +58,28 @@ async def _enforce_probe_limit(request: Request, uid: str) -> JSONResponse | Non
     return None
 
 
-async def _owner(request: Request) -> str | None:
-    uid = current_user_id(request) if auth_ready(request) else None
+def _owner_unavailable() -> JSONResponse:
+    return _error(
+        "custom_credential_unavailable",
+        "로그인 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        503,
+    )
+
+
+async def _owner(request: Request) -> str | JSONResponse:
     store = getattr(request.app.state, "history_store", None)
-    if not uid or store is None:
-        return None
+    if store is None:
+        return _owner_unavailable()
+    uid = current_user_id(request) if auth_ready(request) else None
+    if not uid:
+        return _error("authentication_required", "로그인이 필요합니다.", 401)
     try:
-        return uid if await store.get_user(uid) is not None else None
+        user = await store.get_user(uid)
     except Exception:
-        return None
+        return _owner_unavailable()
+    if user is None:
+        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    return uid
 
 
 def _store(request: Request):
@@ -195,9 +208,10 @@ async def _read_json_object(request: Request) -> dict | None | JSONResponse:
 
 
 async def custom_credential_status(request: Request):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     store = _store(request)
     if store is None:
         return _unavailable()
@@ -221,9 +235,10 @@ async def custom_credential_status(request: Request):
 
 
 async def custom_credential_save(request: Request):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     store = _store(request)
     if store is None:
         return _unavailable()
@@ -329,9 +344,10 @@ async def custom_credential_save(request: Request):
 
 
 async def custom_credential_delete(request: Request):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     store = _store(request)
     if store is None:
         return _unavailable()
@@ -371,9 +387,10 @@ async def custom_credential_delete(request: Request):
 
 
 async def _trash_action(request: Request, action: str):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     store = _store(request)
     if store is None:
         return _unavailable()
@@ -415,9 +432,10 @@ async def custom_credential_permanent_delete(request: Request):
 
 
 async def custom_provider_models(request: Request):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     store = _store(request)
     client = await request_custom_client(request, uid)
     if store is None or client is None:
@@ -485,9 +503,10 @@ async def custom_provider_models(request: Request):
 
 
 async def custom_credential_test(request: Request):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     limited = await _enforce_probe_limit(request, uid)
     if limited is not None:
         return limited
@@ -573,9 +592,10 @@ async def custom_credential_verify(request: Request):
     the existing sanitized provider-error vocabulary, which never embeds the
     key or the upstream body.
     """
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     limited = await _enforce_probe_limit(request, uid)
     if limited is not None:
         return limited
@@ -669,9 +689,10 @@ async def custom_credential_verify(request: Request):
 
 
 async def _detect_request(request, *, register=False):
-    uid = await _owner(request)
-    if not uid:
-        return _error("authentication_required", "로그인이 필요합니다.", 401)
+    owner = await _owner(request)
+    if isinstance(owner, JSONResponse):
+        return owner
+    uid = owner
     limited = await _enforce_probe_limit(request, uid)
     if limited is not None:
         return limited

@@ -5,6 +5,8 @@ No provider transport, OAuth token or new grant is created by this module.
 """
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import inspect
 import re
@@ -17,6 +19,9 @@ from .auth_routes import auth_ready, current_user_id
 from .claw_conversation_artifact_routes import _bounded_rows
 from .claw_routes import _resolve_canonical_tenant
 from .history import validate_conversation_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _ARTIFACT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,127}$")
 _PDF = "application/pdf"
@@ -80,7 +85,9 @@ async def _deliver(request: Request, *, preview: bool) -> Response:
                 or record.durable_location is None
                 or record.durable_location.location_kind != "google_drive"):
             return _error(503, "artifact_index_invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_durable_drive_artifact_routes", stage="artifact_index", exc=exc)
         return _error(503, "artifact_index_read_failed")
 
     if preview and record.media_type != _PDF:
@@ -99,7 +106,9 @@ async def _deliver(request: Request, *, preview: bool) -> Response:
         data = fetch(owner_id=owner, workspace_ref=workspace, artifact=record)
         if inspect.isawaitable(data):
             data = await data
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_durable_drive_artifact_routes", stage="drive_read", exc=exc)
         return _error(503, "drive_read_unavailable")
     if (type(data) is not bytes or not data
             or len(data) != record.size_bytes

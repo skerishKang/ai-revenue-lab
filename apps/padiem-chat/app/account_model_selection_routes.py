@@ -14,6 +14,8 @@ never handed back as an executable tier.
 """
 from __future__ import annotations
 
+import logging
+
 import json
 
 from starlette.requests import Request
@@ -28,6 +30,9 @@ from .member_grade_access import (
     selected_grade_denial,
     verified_member_grade,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MODEL_SELECTION_PATH = "/api/account/model-selection"
 
@@ -134,14 +139,18 @@ async def account_model_selection_get(request: Request) -> JSONResponse:
         return _unavailable()
     try:
         selection = await store.load(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_model_selection_routes", stage="selection_load", exc=exc)
         return _unavailable()
     try:
         tiers = await allowed_tiers(request, user_id)
         if isinstance(tiers, JSONResponse):
             return tiers
         admin = await admin_state(request, user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_model_selection_routes", stage="selection_tiers", exc=exc)
         return _unavailable()
     return JSONResponse(_selection_payload(selection, tiers, admin), headers=_NO_STORE)
 
@@ -179,7 +188,9 @@ async def account_model_selection_put(request: Request) -> JSONResponse:
         return _unavailable()
     try:
         selection = await store.save(user_id, tier)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_model_selection_routes", stage="selection_save", exc=exc)
         return _unavailable()
     try:
         tiers = await allowed_tiers(request, user_id)

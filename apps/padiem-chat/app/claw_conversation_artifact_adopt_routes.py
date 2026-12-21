@@ -19,6 +19,8 @@ mismatch fails closed as ``artifact_not_available``.
 """
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import inspect
 import json
@@ -31,6 +33,9 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_web_xlsx_source_routes import _authority, _error, _NO_STORE
 from .history import validate_conversation_id
 from .workspace_storage import MAX_WEB_XLSX_BYTES, XLSX_MEDIA_TYPE
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ADOPT_PATH = "/api/claw/conversations/{conversation_id}/artifact-followup/adopt"
 CONTRACT = "claw-web-xlsx-source-adopt.v1"
@@ -103,7 +108,9 @@ async def claw_conversation_artifact_adopt(request: Request) -> Response:
         )
         if inspect.isawaitable(row):
             row = await row
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_conversation_artifact_adopt_routes", stage="artifact_index", exc=exc)
         return _error(503, "artifact_index_read_failed")
     if (not isinstance(row, dict)
             or row.get("artifact_id") != artifact_id
@@ -123,7 +130,9 @@ async def claw_conversation_artifact_adopt(request: Request) -> Response:
         item = await store.get_for_tenant(
             tenant_id=workspace, document_id=artifact_id, user_id=owner,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_conversation_artifact_adopt_routes", stage="artifact_bytes", exc=exc)
         return _error(503, "artifact_bytes_unavailable")
     if not isinstance(item, tuple) or len(item) != 2:
         return _error(404, "artifact_bytes_expired")
@@ -142,7 +151,9 @@ async def claw_conversation_artifact_adopt(request: Request) -> Response:
             tenant_id=workspace, owner_id=owner, workspace_id=workspace,
             filename=filename, body=payload,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_conversation_artifact_adopt_routes", stage="artifact_adopt", exc=exc)
         return _error(503, "web_xlsx_adopt_write_unavailable")
     # A NEW immutable identity that is explicitly unauthorized for processing.
     if (not isinstance(adopted, dict)

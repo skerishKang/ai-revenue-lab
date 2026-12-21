@@ -224,7 +224,9 @@ async def outputs_collection(request: Request) -> JSONResponse:
         saved = await output_store.create_output(uid, title, content, conversation_id, project_id)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_saved_output", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="saved_output_routes", stage="outputs_collection", exc=exc)
         return _unavailable()
     return JSONResponse({"output": saved.detail_dict()}, status_code=201)
 
@@ -266,7 +268,9 @@ async def output_detail(request: Request) -> JSONResponse:
             saved = await output_store.update_output_title(uid, output_id, title)
         except ValueError as exc:
             return JSONResponse({"error": {"code": "invalid_saved_output", "message": str(exc)}}, status_code=422)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="saved_output_routes", stage="output_update_title", exc=exc)
             return _unavailable()
         if saved is None:
             return _not_found()
@@ -278,7 +282,9 @@ async def output_detail(request: Request) -> JSONResponse:
         return _trash_unavailable()
     try:
         deleted = await trash_fn(uid, output_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="saved_output_routes", stage="output_trash", exc=exc)
         return _unavailable()
     if not deleted:
         return _not_found()
@@ -293,7 +299,9 @@ async def _trashed_output(request: Request, uid: str, output_id: str):
         return None, _trash_unavailable()
     try:
         record = await get_trashed(uid, output_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="saved_output_routes", stage="trashed_output_get", exc=exc)
         return None, _unavailable()
     if record is None:
         return None, _not_found()

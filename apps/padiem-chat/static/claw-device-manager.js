@@ -649,7 +649,8 @@
           }
           if (payload.reason === "device_directory_unconfigured") {
             setStatus("unconfigured");
-          } else if (payload.reason === "device_directory_read_failed") {
+          } else if (payload.reason === "device_directory_read_failed" ||
+                     payload.reason === "device_directory_unavailable") {
             setStatus("readFailed");
           } else {
             setStatus("unavailable");

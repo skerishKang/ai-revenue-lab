@@ -362,7 +362,9 @@ async def claw_automation_rules(request: Request) -> JSONResponse:
         rules = store.list_rules(tenant_id)
         if inspect.isawaitable(rules):
             rules = await rules
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rules_routes", stage="rules_list", exc=exc)
         return _error(503, "automation_rules_read_failed", "자동화 규칙을 불러오지 못했습니다.")
     if not isinstance(rules, list):
         return _error(503, "automation_rules_read_failed", "자동화 규칙을 불러오지 못했습니다.")

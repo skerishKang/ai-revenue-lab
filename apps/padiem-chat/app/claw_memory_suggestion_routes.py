@@ -6,6 +6,8 @@ Actual memory approval remains exclusively with the pre-existing memory API.
 """
 from __future__ import annotations
 
+import logging
+
 from starlette.responses import JSONResponse
 
 from .approved_memory import MAX_APPROVED_MEMORIES
@@ -21,6 +23,9 @@ from .d1_rows import rows_from_result
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_rows import _changed_rows, _row_to_dict
 from .history_text import _now_iso
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _reply(data, status=200):
@@ -123,6 +128,8 @@ async def memory_suggestion_view(request, uid, *, force_view=None):
         if _changed_rows(claimed) != 1:
             return _reply({"ok": True, "proposal": None})
         return _reply({"ok": True, "proposal": proposal})
-    except Exception:
+    except Exception as exc:
         # No error text from SQL/records reaches the browser.
+        log_swallowed_failure(
+            _LOG, event="claw_memory_suggestion_routes", stage="memory_suggestion_view", exc=exc)
         return _reply({"ok": False, "error": {"code": "suggestion_unavailable"}}, 503)

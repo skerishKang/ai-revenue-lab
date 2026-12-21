@@ -45,8 +45,8 @@ concurrency:
 
 jobs:
   dom-sink-audit:
-    # GitHub-hosted image for every event: the self-hosted runner pool is retired.
-    runs-on: ubuntu-24.04
+    # Runner comes from the repository variable; empty keeps the hosted image.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,7 +67,7 @@ jobs:
         run: python .github/scripts/b62_dom_sink_audit.py
 
   static-origin-audit:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Materialize complete self-hosted checkout
@@ -86,7 +86,7 @@ jobs:
         run: python .github/scripts/b62_static_origin_audit.py
 
   browser-persistence-audit:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Materialize complete self-hosted checkout

@@ -12,6 +12,8 @@ command's authorization; a missing or old row means "not known".
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 
 from starlette.requests import Request
@@ -23,6 +25,9 @@ from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_rea
 from .oracle_mesh_read_return_routes import (
     _channel_proof, _channel_source, _error, _read_body, _response,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MESH_DEVICE_HELPER_READY_PATH = "/api/claw/connector/mesh-reads/helper-ready"
 _REPORT_KEYS = frozenset({"device_id", "helper"})
@@ -58,7 +63,9 @@ async def mesh_device_helper_ready_report(request: Request) -> JSONResponse:
         written = await store.upsert_helper_ready(
             device_id=scope["device_id"], state=state, received_at=received_at,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mesh_device_helper_ready_routes", stage="helper_ready_report", exc=exc)
         return _error(503, "mesh_helper_ready_unavailable")
     if written is not True:
         return _error(503, "mesh_helper_ready_unavailable")
@@ -81,7 +88,9 @@ async def _seed_reported_shares(pairing, scope, state, received_at) -> None:
     moment = received_at.isoformat().replace("+00:00", "Z")
     try:
         await seed(device_id=scope["device_id"], candidates=candidates, moment=moment)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mesh_device_helper_ready_routes", stage="seed_reported_shares", exc=exc)
         return
 
 

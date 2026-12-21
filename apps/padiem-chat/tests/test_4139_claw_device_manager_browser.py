@@ -451,6 +451,15 @@ def test_unconfigured_and_read_failed_reasons_are_distinct(browser, server):
     status = page.locator("#clawDeviceManagerStatus").inner_text()
     assert "설정되지 않았습니다" not in status
     assert page.locator("#clawDeviceManagerList li").count() == 0
+    fixture["body"] = json.dumps(unavailable_envelope("device_directory_unavailable"))
+    page.locator(".claw-device-manager-refresh").click()
+    page.wait_for_function(
+        "() => (document.querySelector('.claw-device-manager-status') || {}).textContent"
+        "?.includes('조회 중 문제가 발생했습니다')", timeout=5000)
+    status = page.locator("#clawDeviceManagerStatus").inner_text()
+    assert "설정되지 않았습니다" not in status
+    assert "준비되지 않았습니다" not in status
+    assert page.locator("#clawDeviceManagerList li").count() == 0
     assert not errors, errors
     page.close()
 

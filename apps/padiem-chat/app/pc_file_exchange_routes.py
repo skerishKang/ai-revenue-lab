@@ -48,6 +48,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -60,6 +61,9 @@ from .auth_routes import auth_ready, current_user_id
 from .claw_local_task_result_projection import result_message_id
 from .history import HistoryError, validate_conversation_id
 from .pc_device_pairing_store import is_pc_device_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: The lane modules this file speaks through, and every name it uses from them.
 #:
@@ -213,7 +217,8 @@ async def _live_links(request: Request, uid: str) -> list[dict[str, Any]] | JSON
         return _error(503, "pc_pairing_not_ready")
     try:
         links = await store.links_for_owner(user_id=uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="live_links", exc=exc)
         return _error(503, "pc_pairing_unavailable")
     if not isinstance(links, list):
         return _error(503, "pc_pairing_unavailable")
@@ -323,7 +328,8 @@ async def _stage_run(
             user_text=note, conversation_id=None,
             action="pc_files_query", title_prefix="내 PC 파일: ",
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="stage_run", exc=exc)
         return _error(503, "chat_pc_store_unavailable")
     if not validate_conversation_id(conversation_id):
         return _error(503, "chat_pc_store_unavailable")
@@ -350,7 +356,8 @@ async def _continued_run(
         return _error(503, "oracle_mesh_unconfigured")
     try:
         row = await reader(uid, run_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="continued_run", exc=exc)
         return _error(503, "chat_pc_store_unavailable")
     conversation_id = validate_conversation_id(
         row.get("conversation_id") if isinstance(row, dict) else None
@@ -712,7 +719,8 @@ async def _dispatch_row(request: Request, uid: str, dispatch_id: str) -> dict[st
         return _error(503, "oracle_mesh_unconfigured")
     try:
         dispatch = await reader(user_id=uid, dispatch_id=dispatch_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="dispatch_row", exc=exc)
         return _error(503, "oracle_mesh_dispatch_unavailable")
     return dispatch if isinstance(dispatch, dict) else _error(404, "pc_dispatch_not_found")
 
@@ -737,7 +745,8 @@ async def _stored_output(
         return None, _error(503, "oracle_mesh_unconfigured")
     try:
         run = await run_reader(uid, dispatch.get("run_id"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="stored_output_run", exc=exc)
         return None, _error(503, "oracle_mesh_run_unavailable")
     conversation_id = validate_conversation_id(
         run.get("conversation_id") if isinstance(run, dict) else None
@@ -756,7 +765,8 @@ async def _stored_output(
         )
     except HistoryError:
         return None, _error(503, "oracle_mesh_original_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="stored_output_original", exc=exc)
         return None, _error(503, "oracle_mesh_original_unavailable")
     if stored is None:
         return None, _error(404, "pc_result_missing")
@@ -953,7 +963,8 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
         return _error(503, "oracle_mesh_unconfigured")
     try:
         stopped = await canceller(user_id=uid, run_id=run[0])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="cancel_stop", exc=exc)
         return _error(503, "oracle_mesh_dispatch_unavailable")
     if not isinstance(stopped, int) or stopped < 0:
         return _error(503, "oracle_mesh_dispatch_unavailable")
@@ -968,12 +979,20 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
     if callable(marker):
         try:
             marked = await marker(uid, run[0], "cancelled") is True
-        except Exception:
-            marked = False
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_file_exchange_routes", stage="cancel_mark_run", exc=exc)
+            return _error(503, "chat_pc_store_unavailable")
+    if not marked:
+        # The stop could not be recorded on the run itself, so the owner's stop
+        # is not claimed as cancelled; the same button can be sent again.
+        return _response({"ok": False, "state": "not_cancelled", "run_id": run[0],
+                          "stopped": stopped, "stopped_at": stopped_at,
+                          "poll_seconds": RESULT_POLL_SECONDS})
     # The stop time itself is the record. It lands in the run's own
     # conversation as the one message this button writes, once per run.
     notice = getattr(store, "append_step_result_message", None)
-    if marked and callable(notice):
+    if callable(notice):
         try:
             await notice(
                 user_id=uid, run_id=run[0],
@@ -987,7 +1006,8 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
                     "보내지 않습니다."
                 ),
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="cancel_mark_history", exc=exc)
             pass
     return _response({"ok": True, "state": "cancelled", "run_id": run[0],
                       "stopped": stopped, "stopped_at": stopped_at,
@@ -1382,7 +1402,8 @@ async def _lane_file_bytes(
         return None, _error(503, "file_lane_unavailable")
     try:
         headers, _expires = client.read_ticket(uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="lane_file_ticket", exc=exc)
         return None, _error(503, "file_lane_unavailable")
     try:
         import httpx
@@ -1397,7 +1418,8 @@ async def _lane_file_bytes(
                 if response.status_code != 200:
                     return None, _error(502, "file_lane_read_failed")
                 data = b"".join([chunk async for chunk in response.aiter_bytes()])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="lane_file_read", exc=exc)
         return None, _error(503, "file_lane_unavailable")
     if not data:
         return None, _error(502, "file_lane_read_failed")
@@ -1434,7 +1456,8 @@ async def _project_file_bytes(
         return None, _error(404, "pc_project_file_not_found")
     try:
         record = await store.get_file(uid, project_id, fid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="project_file_read_metadata", exc=exc)
         return None, _error(503, "pc_project_file_unavailable")
     if record is None or (
         record.media_type not in {"extracted/pdf", "extracted/docx", "extracted/hwpx"}
@@ -1458,11 +1481,25 @@ async def _project_file_bytes(
             data = obj.read()
         else:
             data = bytes(obj)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="project_file_read_bytes", exc=exc)
         return None, _error(502, "pc_project_file_read_failed")
     if not data:
         return None, _error(502, "pc_project_file_read_failed")
     return data, None
+
+
+class _ReferenceExtractionUnavailable(Exception):
+    """The server-side parser failed; the file itself was not judged unreadable."""
+
+
+def _is_unreadable_document_error(exc: BaseException) -> bool:
+    """True only for the document authority's refusal of the file's own content."""
+    try:
+        from padiem_ai_core.document_semantics import DocumentNormalizationError
+    except ImportError:
+        return False
+    return isinstance(exc, DocumentNormalizationError)
 
 
 def _reference_text(name: str, content: bytes) -> str | None:
@@ -1472,6 +1509,7 @@ def _reference_text(name: str, content: bytes) -> str | None:
     external parser, no second authority), and they are imported here — inside the
     request — so no document parser joins the Worker's cold init (#6034). A file this
     build cannot read is refused by name; nothing is guessed at or passed through raw.
+    A parser failure is not the file's fault and raises _ReferenceExtractionUnavailable.
     """
 
     if _is_text(content):
@@ -1496,8 +1534,11 @@ def _reference_text(name: str, content: bytes) -> str | None:
             from padiem_ai_core.document_normalization import _extract_pdf_text
 
             return _extract_pdf_text(content)
-    except Exception:
-        return None
+    except Exception as exc:
+        if _is_unreadable_document_error(exc):
+            return None
+        log_swallowed_failure(_LOG, event="pc_file_exchange_routes", stage="reference_text_extract", exc=exc)
+        raise _ReferenceExtractionUnavailable() from exc
     return None
 
 
@@ -1545,7 +1586,14 @@ async def pc_file_exchange_reference(request: Request) -> JSONResponse:
         # .hwp whose bytes are a real HWPX (ZIP) package falls through and is
         # read as HWPX below, exactly like a .hwpx upload.
         return _error(422, "legacy_hwp_unsupported")
-    text = _reference_text(name, content)
+    try:
+        text = _reference_text(name, content)
+    except _ReferenceExtractionUnavailable:
+        return _error(
+            503,
+            "pc_reference_unavailable",
+            "파일 내용을 읽는 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        )
     if not isinstance(text, str) or not text.strip():
         return _error(422, "pc_reference_unreadable")
     return _response({"ok": True, "name": name, "text": text, "chars": len(text)})
