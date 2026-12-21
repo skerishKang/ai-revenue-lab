@@ -142,6 +142,7 @@ async def _device(request, session, selected, *, owner_ref):
             raise ValueError("owner unavailable")
         target = await _owner_command_target(
             request, source, account_ref=account, owner_id=owner_ref, device_id=selected,
+            allow_user_pairing=True,
         )
     except Exception as exc:
         log_swallowed_failure(
@@ -285,7 +286,7 @@ async def _browser_call(request: Request, *, product: str):
     response = await mesh.dispatch_oracle_mesh_command_intent(request, command=command,
         wire={"run_id": payload["run_id"], "device_id": device, "confirmed": True},
         trusted_owner=(session, uid, workspace), tool_call_ref=_PREFIX + op + ":" + reference,
-        files_target=None,
+        files_target=None, allow_owner_pairing=True,
         **({"job_operation": {"op": op, "action": payload["arguments"]["action"]}}
            if payload.get("mcp_job_result") is True else {}))
     if response.status_code == 200:

@@ -383,11 +383,14 @@ async def _owner_command_target(
 async def _command_intent_target(
     request: Request, mesh_source: Any, *, files_target: dict[str, Any] | None,
     account_ref: str, owner_id: str, device_id: str | None, user_mode: bool,
+    allow_owner_pairing: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve exactly one server-verified target before command dispatch.
 
     A file operation already binds its own device; a USER shell may resolve
     an owner-confirmed pairing. SYSTEM retains the legacy map requirement.
+    ``allow_owner_pairing`` lets the server-internal browser lane use the same
+    owner-link fallback without switching that command to USER mode.
     """
     if files_target is not None:
         # The files lane resolves its device once. Never retarget that grant.
@@ -399,7 +402,8 @@ async def _command_intent_target(
     return await _owner_command_target(
         request, mesh_source, account_ref=account_ref,
         owner_id=owner_id, device_id=device_id,
-        **({"allow_user_pairing": True} if user_mode else {}),
+        **({"allow_user_pairing": True}
+           if user_mode or allow_owner_pairing else {}),
     )
 
 
@@ -542,6 +546,7 @@ async def dispatch_oracle_mesh_command_intent(
     file_retry_fingerprint: str | None = None,
     shell_input: bool = False,
     session_input_receipt: SessionInputReceipt | None = None,
+    allow_owner_pairing: bool = False,
 ) -> JSONResponse:
     """Owner intent for ONE terminal command on the pinned management PC.
 
@@ -670,6 +675,7 @@ async def dispatch_oracle_mesh_command_intent(
     target = await _command_intent_target(
         request, mesh_source, files_target=files_target, account_ref=account_ref,
         owner_id=uid, device_id=selected, user_mode=user_mode,
+        allow_owner_pairing=allow_owner_pairing,
     )
     if target is None:
         return _error(*(await missing_target_denial(
