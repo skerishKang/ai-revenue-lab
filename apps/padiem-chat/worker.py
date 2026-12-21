@@ -196,7 +196,7 @@ def _automation_source_enabled(env: Any) -> bool:
     return value is True
 
 
-class _ScheduledLookupDeferred(LookupError):
+class ScheduledLookupDeferred(LookupError):
     """#10034: this tick deferred workspaces whose rule/membership lookup failed.
 
     Never leaves this module and is never a failure answer: it exists so the
@@ -221,8 +221,8 @@ def _log_scheduled_lookup_deferrals(receipt: Any) -> None:
     if count <= 0:
         return
     try:
-        raise _ScheduledLookupDeferred("scheduled workspace lookup failed twice")
-    except _ScheduledLookupDeferred as exc:
+        raise ScheduledLookupDeferred("scheduled workspace lookup failed twice")
+    except ScheduledLookupDeferred as exc:
         log_swallowed_failure(
             _LOG, event="chat_worker",
             stage="scheduled_automation_lookup_deferred", exc=exc, count=count)

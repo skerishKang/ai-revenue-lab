@@ -122,7 +122,7 @@ def test_a_deferred_workspace_leaves_one_count_and_reason_line(
     assert set(entry) == {"event", "stage", "exception", "at", "count"}
     assert entry["event"] == "chat_worker"
     assert entry["stage"] == STAGE
-    assert entry["exception"] == "_ScheduledLookupDeferred"
+    assert entry["exception"] == "ScheduledLookupDeferred"
     assert entry["count"] == 1
     assert entry["at"].endswith(":_log_scheduled_lookup_deferrals")
     messages = [record.getMessage() for record in caplog.records]
