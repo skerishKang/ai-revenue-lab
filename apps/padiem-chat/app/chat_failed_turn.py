@@ -187,8 +187,9 @@ async def _refresh_last_partial(store, conversation_id, partial_text: str) -> No
                 "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
                 partial_text, str(row.get("id", "")), conversation_id,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="refresh_last_partial", exc=exc)
 
 
 async def _mark_last_assistant_status(store, conversation_id, status: str) -> None:
@@ -210,8 +211,9 @@ async def _mark_last_assistant_status(store, conversation_id, status: str) -> No
                 "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
                 status, str(row.get("id", "")), conversation_id,
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="mark_last_assistant_status", exc=exc)
 
 
 def continuation_capable(store) -> bool:
@@ -492,7 +494,9 @@ async def _replace_failed_last(
         assistant_content = _bounded_text(
             answer, "assistant_text", max_chars=message_chars,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_failed_turn", stage="replace_failed_last_bounded_text", exc=exc)
         return False
     rows = await store._all(
         "SELECT * FROM messages WHERE conversation_id=? "

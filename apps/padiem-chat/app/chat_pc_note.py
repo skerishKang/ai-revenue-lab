@@ -36,6 +36,25 @@ PC_TOOLS_ABSENT_NOTE = (
     "없습니다. '원격 AI라 컴퓨터에 접속할 수 없다'고 단정하지 말고, 사용자가 PC "
     "작업을 요청하면 내 컴퓨터(Claw)에서 PC를 연결하는 방법을 안내하세요."
 )
+#: Server-authored immediate answer when this account has no connected PC.
+#: Same sentence every time, Korean or English from Accept-Language.
+PC_NO_CONNECTION_TEXTS = {
+    "ko": "이 계정에 연결된 PC가 없어요. 내 컴퓨터에서 PC를 연결하면 할 수 있어요.",
+    "en": (
+        "No PC is connected to this account. Connect a PC from My Computer "
+        "to do this."
+    ),
+}
+
+
+def pc_no_connection_text(request: Any = None, *, language: str | None = None) -> str:
+    """The fixed no-PC sentence for the request's Chat locale."""
+
+    if language not in ("ko", "en"):
+        from .pc_dispatch_wait_window import request_language
+
+        language = request_language(request)
+    return PC_NO_CONNECTION_TEXTS.get(language, PC_NO_CONNECTION_TEXTS["ko"])
 
 
 PC_TOOL_OMISSION_MESSAGES = {
@@ -110,9 +129,91 @@ _PC_MENTION = re.compile(
 )
 
 
+#: Shell execution asks that need a PC even without an explicit "PC" word.
+#: "Get-Date 실행해 줘" is the report's example.
+_SHELL_EXEC_VERB = re.compile(r"(실행|돌려|구동|\brun\b|\bexecute\b)", re.IGNORECASE)
+_SHELL_EXECUTABLE = re.compile(
+    r"\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd(?:\.exe)?"
+    r"|bash|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+"
+    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b",
+    re.IGNORECASE,
+)
+_COMMAND_WORD = re.compile(
+    r"(명령어?|셸|\bshell\b|스크립트|\bscript\b|파워셸|\bterminal\b|터미널)", re.IGNORECASE,
+)
+_BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
+_BACKTICK_SHELL_HINT = re.compile(
+    r"(?:\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd|bash"
+    r"|dir|ls|cd|pwd|cat|echo|mkdir|rm|cp|mv|git|python|node|npm"
+    r"|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+"
+    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b"
+    r"|[\w.-]+\.(?:ps1|bat|cmd|sh|exe))",
+    re.IGNORECASE,
+)
+#: A request clearly points at the owner's PC only with a local/possessive
+#: marker or a locative particle ("내 PC", "내 컴퓨터", "PC에서", "PC에").
+#: Bare file/drive words ("파일 목록", "드라이브에서 찾아줘") are not enough.
+_PC_TARGET = re.compile(
+    r"(내\s*PC|내PC|내\s*컴퓨터|로컬\s*PC|로컬\s*컴퓨터"
+    r"|\bmy\s+(?:pc|computer)\b|\bthis\s+(?:pc|computer)\b|\blocal\s+(?:pc|computer)\b"
+    r"|(?<![A-Za-z])PC\s*(?:에서|에|로|의|가|를|는)"
+    r"|컴퓨터\s*(?:에서|에|로|의|가|를|는)"
+    r"|바탕화면|\bdesktop\b|[A-Za-z]:\\)",
+    re.IGNORECASE,
+)
+_PC_REQUEST_VERB = re.compile(
+    r"(목록|나열|리스트|보여|찾아|검색|열어|열람|확인|읽어|조회|실행|돌려|구동"
+    r"|저장|써\s*줘|작성|고쳐|수정|바꿔|삭제|지워|이동|옮겨|설치|상태|알려|다운로드|업로드"
+    r"|\b(?:list|show|open|find|search|read|display|browse|run|execute|save"
+    r"|write|edit|delete|remove|status|check|install|download|upload)\b)",
+    re.IGNORECASE,
+)
+
+
+def pc_request_requires_pc(
+    user_text: Any, *, named_device: bool = False, requested_device: bool = False,
+) -> bool:
+    """Whether this turn clearly asks for work on the owner's PC.
+
+    Only a clear PC target (``내 PC``/``내 컴퓨터``/``PC에서`` etc. plus a
+    request verb), a known shell executable with an execution verb, or a
+    backtick shell command qualifies. A browser device hint or a bare file/
+    drive word never qualifies on its own.
+    """
+
+    del named_device, requested_device
+    if not isinstance(user_text, str) or not user_text.strip():
+        return False
+    from .chat_connector_tools import google_connector_intent
+
+    if google_connector_intent(user_text):
+        return False
+    has_pc_target = bool(_PC_TARGET.search(user_text))
+    has_exec_verb = bool(_SHELL_EXEC_VERB.search(user_text))
+    for span in _BACKTICK_SPAN.findall(user_text):
+        if _BACKTICK_SHELL_HINT.search(span):
+            return True
+    if _BACKTICK_SPAN.search(user_text) and (has_pc_target or has_exec_verb):
+        return True
+    if _SHELL_EXECUTABLE.search(user_text) and has_exec_verb:
+        return True
+    if _COMMAND_WORD.search(user_text) and has_exec_verb:
+        return True
+    if has_pc_target and _PC_REQUEST_VERB.search(user_text):
+        return True
+    from .chat_pc_command import chat_pc_command_for_turn
+
+    return chat_pc_command_for_turn(user_text) is not None
+
+
 def pc_note_applies(user_text: Any, pc_tools: Any) -> bool:
     """Whether this turn should carry the PC sentence at all."""
 
     if pc_tools:
         return True
+    if isinstance(user_text, str) and user_text:
+        from .chat_connector_tools import google_connector_intent
+
+        if google_connector_intent(user_text):
+            return False
     return isinstance(user_text, str) and bool(_PC_MENTION.search(user_text))

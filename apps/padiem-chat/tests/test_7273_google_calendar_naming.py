@@ -21,8 +21,10 @@ import pytest
 from app import chat_connector_tools as connector_tools
 from app.chat_connector_tools import (
     GOOGLE_CALENDAR_CONNECT_NOTE,
+    GOOGLE_DRIVE_CONNECT_NOTE,
     google_calendar_named,
 )
+from app.chat_pc_note import PC_NO_CONNECTION_TEXTS
 from test_chat_connector_calendar_drive_e2e_261107 import (  # noqa: F401 - harness
     CALENDAR_QUESTION,
     CALENDAR_TITLE,
@@ -180,6 +182,22 @@ def test_naming_google_without_a_grant_states_the_missing_connection(
     # Neither product pretends to answer: no tools, no internal calendar, and
     # no model turn that could describe a schedule it never read.
     assert native_calls == []
+    assert gateway.requests == []
+
+
+def test_naming_google_drive_without_a_grant_states_only_the_drive_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_grant(monkeypatch, drive=False, calendar=False)
+    gateway = _calendar_gateway(monkeypatch)
+
+    with _client(gateway, _GoogleToolEngine()) as client:
+        response = _post(client, "구글 드라이브 파일 목록 보여줘", tier="max")
+
+    assert response.status_code == 200, response.text
+    assert GOOGLE_DRIVE_CONNECT_NOTE in response.text
+    assert GOOGLE_CALENDAR_CONNECT_NOTE not in response.text
+    assert PC_NO_CONNECTION_TEXTS["ko"] not in response.text
     assert gateway.requests == []
 
 

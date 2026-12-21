@@ -724,12 +724,94 @@ GOOGLE_CALENDAR_NAMING = re.compile(r"구글\s*캘린더|google\s*calendar", re.
 GOOGLE_CALENDAR_CONNECT_NOTE = (
     "Google 캘린더 연결이 필요합니다. 설정 > 연결에서 Google 캘린더를 연결하고 읽기 권한을 켠 뒤 다시 요청해 주세요."
 )
+GOOGLE_DRIVE_CONNECT_NOTE = (
+    "Google 드라이브 연결이 필요합니다. 설정 > 연결에서 Google 드라이브를 연결하고 읽기 권한을 켠 뒤 다시 요청해 주세요."
+)
+GMAIL_CONNECT_NOTE = (
+    "Gmail 연결이 필요합니다. 설정 > 연결에서 Gmail을 연결하고 읽기 권한을 켠 뒤 다시 요청해 주세요."
+)
+GOOGLE_DRIVE_NAMING = re.compile(r"구글\s*드라이브|google\s*drive", re.IGNORECASE)
+GMAIL_NAMING = re.compile(r"지메일|구글\s*메일|gmail", re.IGNORECASE)
+_GOOGLE_CONNECTOR_CONNECT_TEXTS = {
+    "ko": {
+        "calendar": GOOGLE_CALENDAR_CONNECT_NOTE,
+        "drive": GOOGLE_DRIVE_CONNECT_NOTE,
+        "gmail": GMAIL_CONNECT_NOTE,
+    },
+    "en": {
+        "calendar": (
+            "Google Calendar needs to be connected. Go to Settings > Connections, "
+            "connect Google Calendar and allow read access, then try again."
+        ),
+        "drive": (
+            "Google Drive needs to be connected. Go to Settings > Connections, "
+            "connect Google Drive and allow read access, then try again."
+        ),
+        "gmail": (
+            "Gmail needs to be connected. Go to Settings > Connections, "
+            "connect Gmail and allow read access, then try again."
+        ),
+    },
+}
 
 
 def google_calendar_named(user_text: Any) -> bool:
     """True only when the turn names the external Google calendar."""
 
     return isinstance(user_text, str) and bool(GOOGLE_CALENDAR_NAMING.search(user_text))
+
+
+def named_google_connector_services(user_text: Any) -> tuple[str, ...]:
+    """The explicitly named Google connectors in this turn, in fixed order."""
+
+    if not isinstance(user_text, str) or not user_text.strip():
+        return ()
+    services: list[str] = []
+    if google_calendar_named(user_text):
+        services.append("calendar")
+    if GOOGLE_DRIVE_NAMING.search(user_text):
+        services.append("drive")
+    if GMAIL_NAMING.search(user_text):
+        services.append("gmail")
+    return tuple(services)
+
+
+def connector_connect_text(services: tuple[str, ...], *, language: str = "ko") -> str:
+    """The user-facing connection guidance for the named connectors only."""
+
+    table = _GOOGLE_CONNECTOR_CONNECT_TEXTS.get(
+        language, _GOOGLE_CONNECTOR_CONNECT_TEXTS["ko"],
+    )
+    return " ".join(table[service] for service in services if service in table)
+
+
+async def connector_connect_guidance(
+    request: Request, *, uid: str | None, user_text: Any,
+) -> str | None:
+    """Direct connector guidance when a named service is known unconnected.
+
+    Only a verified ``granted``/``not_connected`` decision can produce the
+    guidance. An unverified or timed-out check declares nothing and keeps the
+    existing lane, so no account is told it lacks a connection we could not
+    verify.
+    """
+
+    services = named_google_connector_services(user_text)
+    if not services or not isinstance(uid, str) or not uid:
+        return None
+    decision, _elapsed_ms, _timed_out = await _bounded_grant_decision(
+        request, uid=uid,
+    )
+    if decision.reason not in (GRANT_REASON_GRANTED, GRANT_REASON_NOT_CONNECTED):
+        return None
+    missing = tuple(
+        service for service in services if not getattr(decision, service, False)
+    )
+    if not missing:
+        return None
+    from .pc_dispatch_wait_window import request_language
+
+    return connector_connect_text(missing, language=request_language(request))
 
 
 def google_connector_intent(user_text: Any) -> bool:
