@@ -172,10 +172,18 @@ async def _dispatch_user_command_request(
     )
     if selected is None and link_node is not None:
         selected = link_node
-    dispatch_args = {"user_mode": True} if link_user_mode else {}
+    dispatch_args: dict[str, Any] = {}
+    dispatched_command = command
+    if link_user_mode:
+        # The owner-link user-session helper expects the canonical JSON
+        # material; legacy map accounts keep the raw command and default mode.
+        from .mcp_gateway_shell import build_pc_shell_user_material
+
+        dispatched_command = build_pc_shell_user_material({"command": command})
+        dispatch_args = {"user_mode": True}
     dispatched = await dispatch_oracle_mesh_command_intent(
         request,
-        command=command,
+        command=dispatched_command,
         wire={
             "run_id": run.run_id,
             "device_id": selected,

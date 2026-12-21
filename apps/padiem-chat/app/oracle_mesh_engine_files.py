@@ -36,6 +36,56 @@ from .oracle_mesh_engine_output import (
 
 logger = logging.getLogger(__name__)
 
+#: The model-facing file tools one admitted scope ceiling allows. The context
+#: response lists these, never a fixed read-only set: a write-scoped run must
+#: show its write tools, or the model refuses work the server already admitted.
+_PC_FILES_TOOLS_BY_OP = (
+    ("list", "claw.pc.list_files"),
+    ("read", "claw.pc.read_file"),
+    ("read_chunk", "claw.pc.read_file_chunk"),
+    ("search_name", "claw.pc.search_files"),
+    ("search_content", "claw.pc.search_contents"),
+    ("drives", "claw.pc.query_drives"),
+    ("write", "claw.pc.write_file"),
+    ("edit", "claw.pc.edit_file"),
+    ("move", "claw.pc.move_file"),
+    ("delete", "claw.pc.delete_file"),
+    ("mkdir", "claw.pc.mkdir"),
+)
+#: The historical no-claim context named only the read tools, so a model-first
+#: write turn saw "read only" before its first plan was admitted and refused
+#: work the owner asked for. Context is discovery, never authority: every
+#: dispatch still checks the signed claim, so name every tool this lane serves.
+_PC_FILES_READ_CONTEXT_TOOLS = (
+    "claw.pc.list_files",
+    "claw.pc.read_file",
+    "claw.pc.read_file_chunk",
+    "claw.pc.search_files",
+    "claw.pc.search_contents",
+    "claw.pc.query_drives",
+    "claw.pc.write_file",
+    "claw.pc.edit_file",
+    "claw.pc.move_file",
+    "claw.pc.delete_file",
+    "claw.pc.mkdir",
+)
+
+
+def _pc_files_context_tools(scope_claim: dict | None) -> list[str]:
+    """Tools the model may choose inside this run's signed scope claim.
+
+    Without a claim yet (the first model-first step) the full lane vocabulary
+    is listed because the claim is admitted with the decision that follows.
+    With a claim, the ops list is the ceiling the dispatch will enforce, so
+    the context names exactly those tools.
+    """
+    if not isinstance(scope_claim, dict):
+        return list(_PC_FILES_READ_CONTEXT_TOOLS)
+    ops = scope_claim.get("ops")
+    if not isinstance(ops, list):
+        return []
+    return [tool for op, tool in _PC_FILES_TOOLS_BY_OP if op in ops]
+
 
 def _log_pc_files_identity(metrics: dict, started: float) -> None:
     """One line per engine-pc-files call: who, which device, which tool, how long.
@@ -132,13 +182,7 @@ async def _engine_pc_files_call(
                 },
                 "online_verified": False,
             },
-            "tools": [
-                "claw.pc.list_files",
-                "claw.pc.read_file",
-                "claw.pc.search_files",
-                "claw.pc.search_contents",
-                "claw.pc.query_drives",
-            ],
+            "tools": _pc_files_context_tools(scope_claim),
             "run_id": payload["run_id"],
         })
 

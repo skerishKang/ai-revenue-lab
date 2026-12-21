@@ -324,10 +324,20 @@ async def dispatch_chat_pc_command(
     )
     if device_id is None and link_node is not None:
         device_id = link_node
-    dispatch_args = {"user_mode": True} if link_user_mode else {}
+    dispatch_args: dict[str, Any] = {}
+    dispatched_command = command
+    if link_user_mode:
+        # #10234 follow-up: the owner-link lane runs in the helper's user
+        # session. That executor accepts only the canonical user-helper JSON
+        # material (shell/command/cwd/timeout_seconds/distro), never the raw
+        # backtick text. Legacy map accounts keep their original wire.
+        from .mcp_gateway_shell import build_pc_shell_user_material
+
+        dispatched_command = build_pc_shell_user_material({"command": command})
+        dispatch_args = {"user_mode": True}
     dispatched = await dispatch_oracle_mesh_command_intent(
         request,
-        command=command,
+        command=dispatched_command,
         wire={"run_id": run_id, "device_id": device_id, "confirmed": True},
         read_only=natural_pc_query_is_read_only(command),
         **dispatch_args,

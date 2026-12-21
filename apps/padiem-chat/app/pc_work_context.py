@@ -47,7 +47,8 @@ PC_READ_FILE_TOOL_ID = "claw.pc.read_file"
 PC_DRIVE_TOOL_CAPABILITY = "읽기 전용 파일 시스템 드라이브 목록"
 PC_TOOL_SUMMARY = (
     f"{PC_DRIVE_TOOL_ID} (드라이브 목록), {PC_LIST_FILES_TOOL_ID} "
-    f"(승인된 폴더 목록), {PC_READ_FILE_TOOL_ID} (UTF-8 텍스트 파일 읽기)"
+    f"(승인된 폴더 목록), {PC_READ_FILE_TOOL_ID} (텍스트 파일 읽기), "
+    "파일 검색·저장·수정·이동·삭제, 브라우저 작업 (이번 요청에서 허용된 범위)"
 )
 # #5895-D: the rendering is bounded by structure - 24 directory rows with
 # 60-char names plus fixed guidance lines - not by a text slice: a hard
@@ -1211,7 +1212,7 @@ def _execution_lines(context: PcWorkContext) -> list[str]:
             lines = ["PC 실행 권한의 주체를 확인하지 못했습니다. 실행 가능하다고 안내하지 마세요."]
         # The registered capability set is an observation, not permission.
         lines.append(
-            "등록된 PC 작업 종류: 드라이브 목록, 승인된 폴더 목록, UTF-8 텍스트 파일 읽기. "
+            "등록된 PC 작업 종류: 드라이브 목록, 승인된 폴더 목록, 파일 검색·읽기·저장·수정, 브라우저 작업. "
             "실행 권한·대상은 확인되지 않았으므로 사용 가능하다고 안내하지 마세요."
         )
         return lines

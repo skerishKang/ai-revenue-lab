@@ -8,6 +8,7 @@ Claw 컴포저의 device_id 보충, 타 계정·상태 경계·다중 링크·ph
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 from app import chat_pc_command as chat_cmd
@@ -418,6 +419,10 @@ def test_backtick_owner_link_dispatches_user_mode_one(monkeypatch):
     row = next(iter(store.rows.values()))
     assert row["user_mode"] is True
     assert row["node_ref"] == NODE and row["device_id"] == NODE
+    # A user-session helper accepts only the canonical JSON material.
+    material = json.loads(row["command_text"])
+    assert set(material) == {"shell", "command", "cwd", "timeout_seconds", "distro"}
+    assert material["command"] == "Get-Date"
 
 
 def test_backtick_legacy_map_account_keeps_user_mode_default(monkeypatch):
@@ -427,13 +432,14 @@ def test_backtick_legacy_map_account_keeps_user_mode_default(monkeypatch):
     row = next(iter(store.rows.values()))
     assert row["user_mode"] is False
     assert row["node_ref"] == NODE
+    assert row["command_text"] == "Get-Date"
 
 
 def _claw_run(monkeypatch, *, rows):
     calls = []
 
     async def fake_intent(request, *, command, wire, **kwargs):
-        calls.append({"wire": wire, "kwargs": kwargs})
+        calls.append({"command": command, "wire": wire, "kwargs": kwargs})
         return SimpleNamespace(status_code=200)
 
     async def reference(request, data): return None, None
@@ -463,12 +469,14 @@ def test_claw_fills_missing_device_and_sends_user_mode(monkeypatch):
     assert response.status_code == 200
     assert calls and calls[0]["wire"]["device_id"] == NODE
     assert calls[0]["kwargs"].get("user_mode") is True
+    assert json.loads(calls[0]["command"])["command"] == "Get-Date"
 
 
 def test_claw_legacy_map_link_does_not_force_user_mode(monkeypatch):
     _, calls = _claw_run(monkeypatch, rows=[_map_row()])
     assert calls and calls[0]["wire"]["device_id"] == NODE
     assert "user_mode" not in calls[0]["kwargs"]
+    assert calls[0]["command"] == "Get-Date"
 
 
 # --- 승인 폴더 · ORACLE_MESH_LEGACY_MAP_LANE off ---------------------------
