@@ -10,11 +10,12 @@ This route owns only identity, grade, the daily counter and dispatch:
   * normal login: BookAI account subject -> Chat account (missing Chat account
     is Free); administrator authority is the administrator lane;
   * AI-customer key session: key_id -> Chat account, live key checked on every
-    request, daily allowance unlimited;
-  * guest: Free allowance, counted under a hashed anonymous key.
+    request; unlimited through Chat's existing usage_exemption authority;
+  * guest: Chat UsageGate's existing anonymous path (quota_salt hashed IP).
 The request body never carries a grade, tier or model. Chat resolves the grade
-from server state, consumes the existing usage bucket and dispatches through
-the same model_policy / B14 registry product_tier path as Chat turns.
+from server state, consumes Chat's existing UsageGate buckets (minute/day/
+global_day, same as a Chat turn; exempt tiers still record usage) and
+dispatches through the same model_policy / B14 registry product_tier path.
 
 No provider or model name is returned to the caller or written to a log here.
 """
@@ -52,7 +53,6 @@ from .model_policy import ModelPolicyError, resolve_tier_policy
 from .persona_key_store import KEY_ID_RE, PersonaKeyStore, account_is_admin
 from .platform_model_authority import is_model_admin
 from .swallowed_failure_log import log_swallowed_failure
-from .usage_gate import BOOKAI_ASK_BUCKET_TYPE
 
 import logging
 
@@ -66,21 +66,12 @@ MAX_ASK_TOKENS = 8192  # tier-limit-keep: 3 BookAI answer budget cap (old worker
 MAX_MESSAGES = 8  # tier-limit-keep: 3 one bounded BookAI question envelope
 MAX_AGENT_TEXT_CHARS = 40000  # tier-limit-keep: 3 system/agent text receiving bound
 MAX_TRACE_CHARS = 128  # tier-limit-keep: 3 trace identifier receiving bound
-MAX_TIERS = ("free", "plus", "pro", "max", "admin")
 TIER_LABELS = {
     "free": "Padiem Free",
     "plus": "Padiem Plus",
     "pro": "Padiem Pro",
     "max": "Padiem Max",
     "admin": "관리자",
-}
-#: Chat's per-grade daily table; admin is unlimited and never reaches the cap.
-BOOKAI_ASK_DAILY_LIMITS: dict[str, int | None] = {  # tier-limit-keep: 3 Chat per-grade daily table for bookai_ask
-    "free": 10,
-    "plus": 30,
-    "pro": 100,
-    "max": 300,  # tier-limit-keep: 3 Chat per-grade daily table value
-    "admin": None,
 }
 SUBJECT_RE = re.compile(r"sub_[A-Za-z0-9_-]{1,128}\Z")
 _NO_STORE = {"cache-control": "private, no-store, max-age=0", "pragma": "no-cache",
@@ -162,15 +153,9 @@ class BookAIAskEngineTransport(LocalEngineHttpTransport):
 
 
 class BookAIAskService:
-    def __init__(self, env: Mapping[str, Any], *, clock=time.time, engine=None, daily_limits=None):
-        self._env = env
+    def __init__(self, env: Mapping[str, Any], *, clock=time.time, engine=None):
         self._clock = clock
         self._secret = env.get("BOOKAI_COM2_SYNC_SECRET", "")
-        self._daily_limits = dict(BOOKAI_ASK_DAILY_LIMITS)
-        if isinstance(daily_limits, Mapping):
-            for key, value in daily_limits.items():
-                if key in MAX_TIERS and (value is None or (type(value) is int and value >= 0)):
-                    self._daily_limits[key] = value
         self._engine = engine
         if self._engine is None:
             config, _diagnostic = local_p01_engine_config_from_env(env)
@@ -218,23 +203,29 @@ class BookAIAskService:
         identity = await self._identity(request, subject, persona_key_id, client_ip)
         if isinstance(identity, JSONResponse):
             return identity
-        user_id, grade, unlimited, bucket_type, bucket_key = identity
+        gate_user_id, grade, raw_ip = identity
 
         gate = getattr(request.app.state, "usage_gate", None)
         if gate is None:
             return _error("usage_gate_unavailable", 503, retryable=True)
-        limit = self._daily_limits.get(grade)
-        unlimited = bool(unlimited or grade == "admin" or limit is None)
-        decision = await gate.authorize_bookai_ask(
-            subject_type=bucket_type, subject_key=bucket_key,
-            limit=limit if isinstance(limit, int) else 0,  # tier-limit-keep: 3 grade table int or unlimited sentinel
-            unlimited=unlimited)
+        # Exactly Chat's UsageGate: same user/anonymous buckets, same minute/day/
+        # global limits and the same usage_exemption authority (AI customer,
+        # administrator, approved Plus/Pro/Max). Exempt takes still record.
+        decision = await gate.authorize(raw_ip=raw_ip, user_id=gate_user_id)
         if not decision.allowed:
-            if decision.code == "bookai_ask_limit_reached":
+            if decision.status_code == 429 and decision.code in (
+                    "quota_exhausted", "service_limit_reached"):
                 return _reply({
                     "ok": False,
                     "error": {"code": "bookai_ask_limit_reached", "message": "오늘 AI 질문을 다 썼어요",
                               "retryable": False},
+                    "tier": grade, "tier_label": TIER_LABELS.get(grade, "Padiem Free"),
+                }, 429)
+            if decision.status_code == 429 and decision.code == "rate_limited":
+                return _reply({
+                    "ok": False,
+                    "error": {"code": "bookai_ask_rate_limited", "message": "질문이 잠시 많아요",
+                              "retryable": True},
                     "tier": grade, "tier_label": TIER_LABELS.get(grade, "Padiem Free"),
                 }, 429)
             return _error(decision.code or "usage_gate_unavailable",
@@ -394,8 +385,8 @@ class BookAIAskService:
         if subject == GUEST_SUBJECT:
             if persona_key_id is not None:
                 return _error("invalid_request", 400)
-            key = self._anonymous_key("guest:" + (client_ip or "unavailable"))
-            return None, "free", False, "anonymous", key
+            # UsageGate's existing anonymous branch hashes raw_ip with quota_salt.
+            return None, "free", client_ip
         if persona_key_id is not None:
             store = getattr(request.app.state, "persona_key_store", None)
             if store is None:
@@ -413,7 +404,7 @@ class BookAIAskService:
             grade = await self._member_grade(request, user_id)
             if isinstance(grade, JSONResponse):
                 return grade
-            return user_id, grade, True, "user", user_id
+            return user_id, grade, None
 
         user_id = None
         try:
@@ -422,32 +413,16 @@ class BookAIAskService:
         except Exception:
             user_id = None
         if not user_id:
-            # PADIEM member without a Chat account: Free, with a stable hashed
-            # anonymous bucket so the same subject keeps one daily count.
-            return None, "free", False, "anonymous", self._anonymous_key("member:" + subject)
+            # PADIEM member without a Chat account: Free. No Chat account id
+            # exists, so use a stable HMAC-derived user key with UsageGate's
+            # normal member (Free) allowance; no raw BookAI subject is stored.
+            return self._derived_free_user_id(subject), "free", None
         if await is_model_admin(request, user_id):
-            return user_id, "admin", True, "user", user_id
+            return user_id, "admin", None
         grade = await self._member_grade(request, user_id)
         if isinstance(grade, JSONResponse):
             return grade
-        exempt = await self._exempt_from_limit(request, user_id)
-        return user_id, grade, exempt, "user", user_id
-
-    async def _exempt_from_limit(self, request, user_id):
-        """Chat's existing exemption authority: AI customer, beta, administrator."""
-        from .platform_admin_authority import platform_authority_for
-        from .usage_exemption import make_usage_exempt_check
-        check = make_usage_exempt_check(
-            getattr(request.app.state, "account_data_db", None),
-            platform_authority_for(request),
-            member_store=getattr(request.app.state, "b66_member_admin_store", None))
-        if check is None:
-            return False
-        try:
-            return bool(await check(user_id))
-        except Exception as exc:
-            log_swallowed_failure(_LOG, event="bookai_ask", stage="usage_exempt", exc=exc)
-            return False
+        return user_id, grade, None
 
     async def _member_grade(self, request, user_id):
         try:
@@ -458,9 +433,10 @@ class BookAIAskService:
             return _error("member_grade_unavailable", 503, retryable=True)
         return grade if grade in ("free", "plus", "pro", "max") else "free"
 
-    def _anonymous_key(self, material: str) -> str:
-        digest = hmac.new(self._secret.encode("utf-8"), material.encode("utf-8"), hashlib.sha256).hexdigest()
-        return "anon_" + digest
+    def _derived_free_user_id(self, subject: str) -> str:
+        digest = hmac.new(self._secret.encode("utf-8"), b"bookai-free:" + subject.encode("utf-8"),
+                          hashlib.sha256).hexdigest()
+        return "bookai_free_" + digest
 
     async def _dispatch_payload(self, request, ask_request, grade):
         if self._engine is None:
@@ -490,8 +466,8 @@ class BookAIAskService:
         return payload, None
 
 
-def install_bookai_ask_routes(app, *, env, clock=time.time, engine=None, daily_limits=None):
-    service = BookAIAskService(env, clock=clock, engine=engine, daily_limits=daily_limits)
+def install_bookai_ask_routes(app, *, env, clock=time.time, engine=None):
+    service = BookAIAskService(env, clock=clock, engine=engine)
     app.state.bookai_ask_service = service
     app.router.routes.insert(0, Route(PATH, service.handle, methods=["POST"]))
     return service

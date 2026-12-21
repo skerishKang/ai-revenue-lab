@@ -181,7 +181,6 @@ _OVERRIDES = {
     ("claw_web_xlsx_quote_write_pauses", "status"): "dispatching",
     # #7557: usage counters keyed by the account, and one Android handoff.
     ("live_usage_buckets", "subject_type"): "user",
-    ("bookai_ask_daily", "subject_type"): "user",
     ("live_usage_buckets", "bucket_type"): "day",
     ("live_usage_buckets", "bucket_start"): "2026-11-12",
     ("padiem_android_auth_handoffs", "status"): "awaiting_confirmation",

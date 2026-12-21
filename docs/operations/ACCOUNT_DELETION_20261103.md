@@ -176,7 +176,6 @@ presence까지 Chat batch에서 처리하고, COM2는 큐 DB를 먼저 정리한
 | 테이블 | 마이그레이션 | 처리 |
 |---|---|---|
 | live_usage_buckets | 005 | `subject_key = ? AND subject_type = 'user'` 삭제. 계정 id가 결정적이라 같은 계정으로 다시 가입하면 옛 사용량이 붙던 문제 |
-| bookai_ask_daily | 186 | `subject_key = ? AND subject_type = 'user'` 삭제. 북AI AI 질문의 하루 한도 카운터(#6821) |
 | padiem_android_auth_handoffs | 058 | `pending_user_id = ?` 삭제 |
 | auth_login_abuse_buckets | 024 | 남김(예외). 계정 키가 아니라 입력 아이디·접속망의 HMAC 일별 실패 횟수 |
 | b66_model_policy_audit | — | 남김(예외). 관리자 행위 감사. 관리자 권한 계정은 이 경로로 탈퇴할 수 없다. 권한을 내려놓은 뒤 탈퇴한 관리자 기록의 보존 여부는 결정 필요 |
