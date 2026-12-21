@@ -436,7 +436,7 @@
           }
           detail.append(drives);
         }
-        if (!phone && !device.fromPairings) {
+        if (!phone) {
           const pick = element("button", "claw-device-manager-select", t.choose);
           pick.type = "button";
           pick.disabled = !device.selectable;
@@ -448,8 +448,15 @@
             // The choice is saved server-side as a PREFERENCE; execution
             // re-verifies owner, device and Mesh target.
             if (!lastDirectory || !lastDirectory.available) return;
-            const candidate = projector(lastEnvelope, device.deviceId);
-            if (!candidate.canTarget) return;
+            let candidate;
+            if (device.fromPairings) {
+              if (!device.selectable) return;
+              candidate = { ...lastDirectory, selectedDeviceId: device.deviceId,
+                selectedDevice: device, canTarget: true };
+            } else {
+              candidate = projector(lastEnvelope, device.deviceId);
+              if (!candidate.canTarget) return;
+            }
             pick.disabled = true;
             const saved = await saveSelection(device.deviceId);
             pick.disabled = !device.selectable;
@@ -458,6 +465,7 @@
               return;
             }
             selectedId = device.deviceId;
+            savedTargetId = device.deviceId;
             lastDirectory = candidate;
             setStatus("selected");
             renderDirectory();
@@ -722,8 +730,12 @@
 
     function applyPairingDirectory(payload, options = {}) {
       const rows = Array.isArray(payload?.devices) ? payload.devices : [];
-      savedTargetId = null;
-      selectedId = null;
+      const restored = typeof payload?.selectedDeviceId === "string" && payload.selectedDeviceId
+        ? payload.selectedDeviceId : null;
+      const chosen = restored
+        ? rows.find((d) => d.deviceId === restored && d.selectable) || null : null;
+      savedTargetId = restored;
+      selectedId = chosen ? chosen.deviceId : null;
       lastPairingsState = payload?.connectionState || "none";
       lastEnvelope = {
         available: true, ownerScoped: true, usagePaused: false,
@@ -740,7 +752,8 @@
       };
       lastDirectory = {
         available: true, reason: null, devices: rows,
-        selectedDeviceId: null, selectedDevice: null, canTarget: false,
+        selectedDeviceId: chosen ? chosen.deviceId : null,
+        selectedDevice: chosen, canTarget: Boolean(chosen),
         fromPairings: true,
       };
       renderDirectory();

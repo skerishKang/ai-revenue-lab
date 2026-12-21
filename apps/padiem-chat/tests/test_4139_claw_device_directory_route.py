@@ -329,14 +329,35 @@ def post_select(
     return asyncio.run(perform())
 
 
+class ActiveLinks:
+    """Minimal owner-scoped pairing links for the select route's new source."""
+
+    def __init__(self, links):
+        self.links = links
+
+    async def links_for_owner(self, *, user_id):
+        return [dict(row) for row in self.links
+                if row.get("user_id") == user_id and row.get("state") == "active"
+                and not row.get("paused") and not row.get("paused_at")]
+
+    async def list_links(self, *, user_id):
+        return [dict(row) for row in self.links if row.get("user_id") == user_id]
+
+
+def _link(node, *, state="active", kind="pc", user_id=OWNER):
+    return {"user_id": user_id, "mesh_node_id": node, "state": state,
+            "device_kind": kind, "paused": state == "paused"}
+
+
 def test_selection_is_saved_and_restored_for_the_owner():
     store = SelectionStore()
     app, settings = make_app(Binding([active_fact("office")]), selection_store=store)
+    app.state.pc_device_pairing_store = ActiveLinks([_link("office")])
     saved = post_select(app, settings, body={"device_id": "office"})
     assert saved.status_code == 200, saved.text
     assert saved.json() == {
         "ok": True, "selectedDeviceId": "office",
-        "selectedUsable": True, "selectedState": "CONNECTED",
+        "selectedUsable": True, "selectedState": "ACTIVE",
     }
     assert store.saves == [(OWNER, WORKSPACE, "office")]
     restored = get(app, settings).json()
@@ -349,6 +370,7 @@ def test_selection_store_failure_is_never_reported_as_saved():
     app, settings = make_app(
         Binding([active_fact("office")]), selection_store=SelectionStore(fail=True),
     )
+    app.state.pc_device_pairing_store = ActiveLinks([_link("office")])
     response = post_select(app, settings, body={"device_id": "office"})
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "pc_selection_not_confirmed"
@@ -379,6 +401,9 @@ def test_selection_rejects_foreign_offline_guest_origin_and_malformed_bodies():
     app, settings = make_app(
         Binding([active_fact("office"), fact("laptop")]), selection_store=store,
     )
+    app.state.pc_device_pairing_store = ActiveLinks([
+        _link("office"), _link("laptop", state="paused"),
+    ])
     assert post_select(app, settings, body={"device_id": "foreign"}).json()["error"]["code"] == "pc_selection_not_owned"
     offline = post_select(app, settings, body={"device_id": "laptop"})
     assert offline.status_code == 409
@@ -479,6 +504,7 @@ def test_mesh_only_target_is_listed_selectable_and_saved():
     from app.claw_device_directory_routes import CLAW_PC_SELECT_PATH
     store = SelectionStore()
     app, settings = _mesh_app(Binding(available=False), store=store)
+    app.state.pc_device_pairing_store = ActiveLinks([_link("mesh-node")])
     p1, p2 = _mesh_patches()
     with p1, p2:
         data = get(app, settings).json()
@@ -520,6 +546,7 @@ def test_selection_preference_stays_product_scoped_under_the_connector_scope():
     app, settings = _mesh_app(Binding([active_fact(
         "office", account=CONNECTOR_ACCOUNT, workspace=CONNECTOR_WORKSPACE,
     )]), store=store)
+    app.state.pc_device_pairing_store = ActiveLinks([_link("office")])
     p1, p2 = _mesh_patches()
     with p1, p2:
         saved = post_select(app, settings, body={"device_id": "office"})

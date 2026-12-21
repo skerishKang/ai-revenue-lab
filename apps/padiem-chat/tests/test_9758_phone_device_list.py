@@ -127,6 +127,10 @@ def test_phone_and_pc_rows_show_platform_and_hide_pc_only_actions():
     assert "selectable" not in rows["phone-1"]
     assert "drivesStatus" not in rows["phone-1"]
     assert drives.loaded == ["pc-1"]
+    app.state.pc_device_pairing_store = SimpleNamespace(links_for_owner=lambda user_id: [{
+        "user_id": user_id, "mesh_node_id": "phone-1", "state": "active",
+        "device_kind": "phone",
+    }])
     refused = post_select(app, settings, "phone-1")
     assert refused.status_code == 409
     assert refused.json()["ok"] is False
@@ -168,6 +172,10 @@ def test_phone_only_directory_lists_phone_without_pc_target():
     assert data["devices"][0]["platform"] == "android"
     assert "drivesStatus" not in data["devices"][0]
     assert drives.loaded == []
+    app.state.pc_device_pairing_store = SimpleNamespace(links_for_owner=lambda user_id: [{
+        "user_id": user_id, "mesh_node_id": "phone-1", "state": "active",
+        "device_kind": "phone",
+    }])
     assert post_select(app, settings, "phone-1").status_code == 409
     connected_phone = {
         "deviceId": "phone-1", "state": "CONNECTED", "usable": True,

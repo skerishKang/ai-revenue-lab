@@ -250,6 +250,7 @@
   const state = {
     links: [],
     codes: [],
+    selectedDeviceId: null,
     read: "idle", // idle | ok | not_ready | unavailable
     everRead: false, // display only: has any read answered this session
     polling: null,
@@ -283,6 +284,7 @@
       state: classifiedState(),
       connection_state: classifiedState(),
       links: state.links.slice(),
+      selectedDeviceId: state.selectedDeviceId,
       read: state.read,
       endpointMissing: state.endpointMissing === true,
     };
@@ -318,14 +320,17 @@
     return {
       ok: true,
       status: 200,
-      body: { ok: true, links: state.links.slice(), codes: state.codes.slice() },
+      body: {
+        ok: true, links: state.links.slice(), codes: state.codes.slice(),
+        selectedDeviceId: state.selectedDeviceId,
+      },
     };
   }
 
   async function readPairings(options = {}) {
     if (window.PadiemAuthGate?.authenticated() === false) {
       activeInstall?.unanswered();
-      state.links = []; state.codes = [];
+      state.links = []; state.codes = []; state.selectedDeviceId = null;
       state.read = "unavailable"; state.everRead = false;
       invalidatePairings();
       publish();
@@ -353,14 +358,18 @@
       if (result.ok && result.body?.ok !== false && Array.isArray(result.body?.links)) {
         state.links = result.body.links;
         state.codes = Array.isArray(result.body.codes) ? result.body.codes : [];
+        state.selectedDeviceId = typeof result.body.selectedDeviceId === "string"
+          && result.body.selectedDeviceId ? result.body.selectedDeviceId : null;
         state.read = "ok";
         state.endpointMissing = false;
         pairingsReadAt = Date.now();
         if (install?.helperTicket && install === activeInstall) install.inspect(state.codes);
       } else if (result.code === "pc_pairing_not_ready" || result.status === 503) {
+        state.selectedDeviceId = null;
         state.read = "not_ready";
         state.endpointMissing = false;
       } else {
+        state.selectedDeviceId = null;
         state.read = "unavailable";
         state.endpointMissing = result.status === 404 || result.status === 405 || result.status === 501;
       }
@@ -902,6 +911,7 @@
         endpointMissing: state.endpointMissing === true,
         links: state.links.slice(),
         codes: state.codes.slice(),
+        selectedDeviceId: state.selectedDeviceId,
       }),
     };
     wireStarter();
@@ -920,6 +930,7 @@
       invalidatePairings();
       state.links = [];
       state.codes = [];
+      state.selectedDeviceId = null;
       state.read = "unavailable";
       state.everRead = false;
       state.endpointMissing = false;
