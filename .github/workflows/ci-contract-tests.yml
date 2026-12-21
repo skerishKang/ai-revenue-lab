@@ -22,7 +22,7 @@ concurrency:
 jobs:
   ci-contract-tests:
     name: CI contract tests
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '["ubuntu-24.04"]') }}
     timeout-minutes: 10
     steps:
       - name: Check out reviewed revision

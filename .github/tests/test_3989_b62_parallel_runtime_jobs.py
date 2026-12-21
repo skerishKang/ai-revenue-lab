@@ -212,11 +212,15 @@ class ParallelB62JobsContract(unittest.TestCase):
         self.assertIn('if [ "$STATIC_CHANGED" = true ]; then', self.aggregate)
 
     def test_tests_only_runner_gate_and_cross_workflow_paths(self):
-        # The self-hosted runner pool is retired: every event and attempt runs on
-        # the hosted image, and no guard may route this job to a self-hosted label.
+        # The job uses the shared repository variable; an empty variable keeps
+        # the previous hosted image, and the old event/attempt self-hosted
+        # branch stays gone.
         focused = job("b62-tests-only-tests", self.source)
-        self.assertIn("runs-on: ubuntu-24.04", focused)
-        for retired in ("padiem-com2-ci", "fromJSON", "run_attempt", "tests_only_runner"):
+        self.assertIn(
+            "runs-on: ${{ fromJSON(vars.CI_RUNNER_LABELS || '[\"ubuntu-24.04\"]') }}",
+            focused,
+        )
+        for retired in ("padiem-com2-ci", "run_attempt", "tests_only_runner"):
             self.assertNotIn(retired, focused)
         for marker in ("actions/setup-python", "actions/setup-node", "setup-uv",
                        "playwright install --only-shell chromium", "actions/cache/restore",

@@ -526,38 +526,40 @@ def test_workflow_and_script_changes_run_the_ci_contract_tests() -> None:
     assert "docs/operations/tests/test_ci_scope_policy.py" in runs
 
 
-# The self-hosted runner pool (padiem-com2-ci) is retired. These light PR jobs
-# used to route a same-repository PR to it and fall back to a hosted image for
-# every other event; they now name the hosted image for every event, and no
-# event may point them back at a self-hosted label.
+# PR runner choice: one repository variable, empty at present, selects the
+# runner for the light PR jobs that 12-17 moved off the self-hosted fleet.
+# With the variable unset the expression falls back to the same ubuntu-24.04
+# image as before. policy-consistency keeps ubuntu-latest: it runs only for
+# fork PRs and manual recovery, so untrusted fork code must stay hosted.
+RUNNER_VARIABLE_EXPRESSION = "${{ fromJSON(vars.CI_RUNNER_LABELS || '[\"ubuntu-24.04\"]') }}"
 @pytest.mark.parametrize(
-    "workflow,job_id,hosted_image",
+    "workflow,job_id,expected_runs_on",
     [
-        ("b62-padiem-chat-ci.yml", "registry-ci-plan", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "b62-static-ui", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "b62-registry-contract", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "b62-ui-contract-tests", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "b62-tests-only-tests", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "b62-test", "ubuntu-24.04"),
-        ("b62-padiem-chat-ci.yml", "grade-live-smoke", "ubuntu-24.04"),
-        ("validate-b14-alpha.yml", "registry-ci-plan", "ubuntu-24.04"),
-        ("validate-b14-alpha.yml", "alpha-model-registry-contract", "ubuntu-24.04"),
-        ("validate-b14-alpha.yml", "alpha", "ubuntu-24.04"),
-        ("b62-static-audits.yml", "static-origin-audit", "ubuntu-24.04"),
-        ("b62-static-audits.yml", "browser-persistence-audit", "ubuntu-24.04"),
-        ("b62-static-audits.yml", "dom-sink-audit", "ubuntu-24.04"),
-        ("padiem-chat-contract-tests.yml", "chat-contract-tests", "ubuntu-24.04"),
-        ("operations-policy-guard.yml", "pr-contract", "ubuntu-24.04"),
+        ("b62-padiem-chat-ci.yml", "registry-ci-plan", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "b62-static-ui", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "b62-registry-contract", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "b62-ui-contract-tests", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "b62-tests-only-tests", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "b62-test", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-padiem-chat-ci.yml", "grade-live-smoke", RUNNER_VARIABLE_EXPRESSION),
+        ("validate-b14-alpha.yml", "registry-ci-plan", RUNNER_VARIABLE_EXPRESSION),
+        ("validate-b14-alpha.yml", "alpha-model-registry-contract", RUNNER_VARIABLE_EXPRESSION),
+        ("validate-b14-alpha.yml", "alpha", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-static-audits.yml", "static-origin-audit", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-static-audits.yml", "browser-persistence-audit", RUNNER_VARIABLE_EXPRESSION),
+        ("b62-static-audits.yml", "dom-sink-audit", RUNNER_VARIABLE_EXPRESSION),
+        ("padiem-chat-contract-tests.yml", "chat-contract-tests", RUNNER_VARIABLE_EXPRESSION),
+        ("operations-policy-guard.yml", "pr-contract", RUNNER_VARIABLE_EXPRESSION),
         ("operations-policy-guard.yml", "policy-consistency", "ubuntu-latest"),
-        ("ci-contract-tests.yml", "ci-contract-tests", "ubuntu-24.04"),
+        ("ci-contract-tests.yml", "ci-contract-tests", RUNNER_VARIABLE_EXPRESSION),
     ],
 )
-def test_light_pr_jobs_run_on_the_github_hosted_image(
-    workflow: str, job_id: str, hosted_image: str,
+def test_light_pr_jobs_use_repository_runner_variable(
+    workflow: str, job_id: str, expected_runs_on: str,
 ) -> None:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     job = document["jobs"][job_id]
-    assert job["runs-on"] == hosted_image, (workflow, job_id)
+    assert job["runs-on"] == expected_runs_on, (workflow, job_id)
 
 
 @pytest.mark.parametrize("workflow,job_id,image", [
