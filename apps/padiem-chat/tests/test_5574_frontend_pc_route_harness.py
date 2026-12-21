@@ -432,7 +432,9 @@ class _ActivePairingLinks:
         self.device_id = device_id
 
     async def links_for_owner(self, *, user_id: str) -> list[dict[str, Any]]:
-        return [{"mesh_node_id": self.device_id, "state": "active"}]
+        # Real links_for_owner rows carry the verified owner id; the owner-link
+        # rule (#10234/#10235) reads it instead of trusting a caller-scoped row.
+        return [{"user_id": user_id, "mesh_node_id": self.device_id, "state": "active"}]
 
 
 class _FreshPresence:
@@ -455,6 +457,36 @@ class _FreshPresence:
             "source": "mesh",
             "credential_generation": None,
             "received_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
+        }
+
+
+class _FreshHelperReady:
+    """A fresh ready helper report for the harness PC.
+
+    #10235: connection_state 'ready' requires the helper's own ready report
+    (pipe open), not only the Mesh presence receipt.
+    """
+
+    def __init__(self, device_id: str) -> None:
+        self.device_id = device_id
+
+    async def load_helper_ready(
+        self, *, device_id: str, include_versions: bool = False,
+    ) -> dict[str, Any] | None:
+        if device_id != self.device_id:
+            return None
+        return {
+            "device_id": device_id,
+            "received_at": (
+                datetime.now(timezone.utc) - timedelta(seconds=10)
+            ).isoformat(),
+            "state": {
+                "task_present": True,
+                "install_dir_present": True,
+                "pipe_open": True,
+                "interactive_session": True,
+                "helper_build": "9f2acb5916c0",
+            },
         }
 
 
@@ -686,6 +718,7 @@ class _PcHarness:
         # that device only while its presence receipt is fresh.
         app.state.pc_device_pairing_store = _ActivePairingLinks(DEVICE_ID)
         app.state.mesh_device_presence_store = _FreshPresence(DEVICE_ID)
+        app.state.mesh_device_drive_store = _FreshHelperReady(DEVICE_ID)
         app.state.control_plane_identity_authority = self.authority
         app.state.identity_shadow_store = _ShadowStore(self.authority)
         app.state.b14_client = self.b14
