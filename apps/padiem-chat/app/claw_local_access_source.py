@@ -77,6 +77,7 @@ from kagent.local_agent_server_projection import project_server_backed_online_bi
 __all__ = [
     "MESH_PRESENCE_MAX_AGE_SECONDS",
     "MeshPresenceReceipt",
+    "presence_online",
     "TrustedLocalAccessDeviceTruthPort",
     "CanonicalClawLocalAccessTruthSource",
     "project_mesh_online_binding",
@@ -214,39 +215,38 @@ def _mesh_presence_receipt(value: Any) -> MeshPresenceReceipt | None:
     )
 
 
-def mesh_presence_online(row: Any, *, device_id: str, now: datetime) -> bool:
-    """Requirement 6: Broker is not a prerequisite for mapped Mesh liveness.
+def presence_online(row: Any, *, device_id: str, now: datetime) -> bool:
+    """The one PC online rule, shared by display and execution.
 
-    Callers must first verify the owner/device against the deployment map.
-    This receipt is display evidence only; it creates no execution grant.
+    A receipt is online only when it names the exact PC, says connected, comes
+    from the Mesh-only source (source ``mesh``) with no Broker credential
+    generation, and was received inside the one staleness bound. Callers must
+    first verify the owner/device against the deployment map. The receipt
+    grants nothing by itself.
     """
-    if not is_pc_device_id(device_id) or not isinstance(row, Mapping) or row.get("source") != "mesh":
-        return False
-    observed = _parse_iso(row.get("received_at", row.get("observed_at")))
-    if (row.get("device_id") != device_id or row.get("connected") is not True
-            or row.get("credential_generation") is not None or observed is None):
-        return False
-    return 0 <= (_aware(now, "now") - observed).total_seconds() <= MESH_PRESENCE_MAX_AGE_SECONDS
-
-
-def mesh_presence_connected(row: Any, *, device_id: str, now: datetime) -> bool:
-    """Display judgment: the newest beat says connected, whichever source recorded it.
-
-    The receipt is written with source ``broker`` once a Broker credential generation is
-    resolved for the account. :func:`mesh_presence_online` accepts only the Mesh-only source, so
-    such a PC read as offline even while its beat was fresh and connected. This judgment answers
-    only "is the PC shown as online": it uses the same freshness window and the same device check,
-    and it grants nothing. Execution readiness may reuse this connectivity check; authorization remains separate.
-    """
-    if not is_pc_device_id(device_id) or not isinstance(row, Mapping):
-        return False
-    if row.get("source") not in ("mesh", "broker"):
+    if (not is_pc_device_id(device_id) or not isinstance(row, Mapping)
+            or row.get("source") != "mesh"
+            or row.get("credential_generation") is not None):
         return False
     observed = _parse_iso(row.get("received_at", row.get("observed_at")))
     if (row.get("device_id") != device_id or row.get("connected") is not True
             or observed is None):
         return False
     return 0 <= (_aware(now, "now") - observed).total_seconds() <= MESH_PRESENCE_MAX_AGE_SECONDS
+
+
+def mesh_presence_online(row: Any, *, device_id: str, now: datetime) -> bool:
+    """Backward-compatible name for :func:`presence_online`."""
+    return presence_online(row, device_id=device_id, now=now)
+
+
+def mesh_presence_connected(row: Any, *, device_id: str, now: datetime) -> bool:
+    """Display/listing name for the same :func:`presence_online` rule.
+
+    Display must not be more lenient than execution: a Broker receipt or a
+    receipt with a credential generation reads offline here too.
+    """
+    return presence_online(row, device_id=device_id, now=now)
 
 
 def mesh_directory_local_access_projection(directory: Any) -> dict[str, Any] | None:

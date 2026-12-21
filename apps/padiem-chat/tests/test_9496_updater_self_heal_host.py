@@ -95,7 +95,11 @@ class Queue:
         return False
 
     async def load(self, **kw):
-        return {"device_id": DEVICE, "connected": self.online, "received_at": self.now.isoformat()}
+        # #10235 one Mesh-only online rule: a valid receipt names the mesh
+        # source with no Broker credential generation, matching the real store.
+        return {"device_id": DEVICE, "connected": self.online,
+                "source": "mesh", "credential_generation": None,
+                "received_at": self.now.isoformat()}
 
     async def load_helper_ready(self, **kw):
         self.calls["report"] += 1

@@ -1090,14 +1090,17 @@ async def chat_pc_connection_state(
         from .pc_work_context import (
             SAVED_SELECTION_SELECTED,
             SAVED_SELECTION_UNAVAILABLE,
-            _NO_DEVICE,
             read_saved_device_selection,
-            resolve_pc_work_context,
+        )
+        from .pc_connection_state import (
+            STATE_NONE, STATE_READY, resolve_pc_connection_state,
         )
 
         selection = await read_saved_device_selection(
             request, owner_id=uid, workspace_id=workspace_id,
         )
+        if selection.status == SAVED_SELECTION_UNAVAILABLE:
+            return PC_CONNECTION_UNKNOWN
         device_id = (
             selection.device_id
             if selection.status == SAVED_SELECTION_SELECTED
@@ -1105,32 +1108,18 @@ async def chat_pc_connection_state(
         )
         if requested_device_id is not None:
             device_id = requested_device_id
-        context = await resolve_pc_work_context(
-            request, owner_id=uid, workspace_id=workspace_id,
-            session_id=getattr(session, "session_id", None),
-            selected_device_id=device_id,
+        state = await resolve_pc_connection_state(
+            request, owner_id=uid, device_id=device_id,
         )
-        if getattr(context, "tool_available", False):
-            granted = await _check_mesh_grant(
-                request, session, device_id=device_id, owner_ref=uid,
-            )
-            return (
-                PC_CONNECTION_AVAILABLE if granted else PC_CONNECTION_UNKNOWN
-            )
-        broker_status = getattr(context, "broker_status", None)
-        devices = getattr(context, "devices", None)
-        if (
-            broker_status == _NO_DEVICE
-            and isinstance(devices, (tuple, list))
-            and len(devices) == 0
-            and not getattr(context, "selected_device_id", None)
-            and getattr(context, "saved_selection_status", None)
-            != SAVED_SELECTION_UNAVAILABLE
-        ):
-            return PC_CONNECTION_NONE
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_pc_drive", stage="pc_connection_available", exc=exc)
         return PC_CONNECTION_UNKNOWN
+    if state.state == STATE_READY:
+        return (
+            PC_CONNECTION_AVAILABLE if session is not None else PC_CONNECTION_UNKNOWN
+        )
+    if state.state == STATE_NONE:
+        return PC_CONNECTION_NONE
     return PC_CONNECTION_UNKNOWN
 
 
