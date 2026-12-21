@@ -27,10 +27,13 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from .swallowed_failure_log import log_swallowed_failure
+
 ATTACHMENT_ROOT = "chat-attachments"
 ATTACHMENT_ID = re.compile(r"file_[a-f0-9]{32}\Z")
 _MISSING_TABLE = ("no such table: chat_attachments", "no such table: chat_attachment_links")
 _NO_CLAIM_COLUMN = "no such column: a.purging_at"
+_NO_PURGING_COLUMN = "no such column: purging_at"
 _LINK_SQL = (
     "INSERT OR IGNORE INTO chat_attachment_links "
     "(attachment_id, conversation_id, user_id, created_at) "
@@ -152,20 +155,32 @@ async def attachment_claimed(binding: Any, user_id: Any, attachment_id: Any) -> 
 
     Such an attachment takes no new link and its stored objects are going, so
     a turn that names it is refused as expired. Never raises: an older schema
-    or any read failure answers False and the normal path decides.
+    (no ``purging_at``) answers False because no claim can exist there. Any
+    other read failure is retried once; when it still fails the answer is
+    True (fail closed) and the failure is logged, so a turn never uses an
+    attachment that may be on its way out.
     """
 
     if binding is None or not isinstance(attachment_id, str) or not ATTACHMENT_ID.fullmatch(attachment_id):
         return False
-    try:
-        rows = _rows(await _run(
-            binding,
-            "SELECT 1 AS claimed FROM chat_attachments WHERE id=? AND user_id=? AND purging_at IS NOT NULL",
-            attachment_id, str(user_id or ""),
-        ))
-    except Exception:
-        return False
-    return bool(rows)
+    for attempt in range(2):
+        try:
+            rows = _rows(await _run(
+                binding,
+                "SELECT 1 AS claimed FROM chat_attachments WHERE id=? AND user_id=? AND purging_at IS NOT NULL",
+                attachment_id, str(user_id or ""),
+            ))
+        except Exception as exc:
+            if _NO_PURGING_COLUMN in str(exc):
+                return False  # migration 185 not applied yet
+            if attempt == 0:
+                continue
+            log_swallowed_failure(
+                _LOG, event="chat_attachment_links",
+                stage="attachment_claimed", exc=exc)
+            return True
+        return bool(rows)
+    return True
 
 
 async def link_saved_turn(store: Any, conversation_id: Any, attachments: Any) -> int:
