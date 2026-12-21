@@ -282,8 +282,8 @@ async def test_reference_text_extract_failure_logs(monkeypatch, caplog):
     from padiem_ai_core import document_normalization
     monkeypatch.setattr(document_normalization, "extract_docx_text", broken_extract)
     with caplog.at_level(logging.WARNING, logger=log):
-        value = exchange._reference_text("a.docx", bytes([0xff, 0xfe]))
-    assert value is None
+        with pytest.raises(exchange._ReferenceExtractionUnavailable):
+            exchange._reference_text("a.docx", bytes([0xff, 0xfe]))
     entry = only_entry(
         caplog, log, event="pc_file_exchange_routes",
         stage="reference_text_extract")

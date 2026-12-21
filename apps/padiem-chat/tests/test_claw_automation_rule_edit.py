@@ -356,6 +356,23 @@ def test_missing_owner_ref_is_409_without_write() -> None:
     assert store.update_calls == []
 
 
+def test_classification_failure_is_503_without_write(monkeypatch) -> None:
+    import app.claw_automation_rule_edit_routes as edit_routes
+
+    store = _RecordingStore([_rule("rule_1")])
+    client = _client(store)
+
+    def broken(_rule):
+        raise RuntimeError("authority classifier unavailable")
+
+    monkeypatch.setattr(edit_routes, "classify_rule_background_authority", broken)
+    resp = _edit(client)
+    assert resp.status_code == 503
+    assert resp.json()["error"]["code"] == "automation_rule_classification_unavailable"
+    assert "잠시 후" in resp.json()["error"]["message"]
+    assert store.update_calls == []
+
+
 def test_missing_execution_intent_is_409_without_write() -> None:
     rule = ClawAutomationRule(
         rule_id="rule_1",

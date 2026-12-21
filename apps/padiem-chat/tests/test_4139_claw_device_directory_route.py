@@ -12,7 +12,7 @@ import pytest
 from app.auth import SESSION_COOKIE, create_session_token
 from app.claw_device_directory_routes import (
     CLAW_DEVICE_DIRECTORY_PATH, CLAW_PC_SELECT_PATH, BrokerDeviceDirectorySource,
-    build_broker_device_directory_source,
+    UnavailableDeviceDirectorySource, build_broker_device_directory_source,
 )
 from app.config import Settings
 from app.main import create_app
@@ -35,6 +35,7 @@ def test_unconfigured_cannot_pretend_zero_devices():
     response = get(app, settings)
     assert response.status_code == 200
     assert response.json()["available"] is False
+    assert response.json()["reason"] == "device_directory_unconfigured"
     assert "devices" not in response.json()
     assert response.headers["cache-control"].startswith("no-store")
 
@@ -97,6 +98,7 @@ def test_broker_failure_and_unscoped_claim_do_not_expose_devices():
         app, settings = make_app(binding)
         data = get(app, settings).json()
         assert data["available"] is False
+        assert data["reason"] == "device_directory_read_failed"
         assert "devices" not in data
 
 
@@ -105,11 +107,25 @@ def test_runtime_composition_requires_true_broker_rpc():
     class FakeBinding:
         def fetch(self, *args):
             raise AssertionError
-    assert build_broker_device_directory_source({"LOCAL_AGENT_BROKER_AUTHORITY_SERVICE": FakeBinding()}) is None
+    failed = build_broker_device_directory_source({"LOCAL_AGENT_BROKER_AUTHORITY_SERVICE": FakeBinding()})
+    assert isinstance(failed, UnavailableDeviceDirectorySource)
+    assert failed.configured is False
+    assert failed.reason == "device_directory_unavailable"
     source = build_broker_device_directory_source(
         {"LOCAL_AGENT_BROKER_AUTHORITY_SERVICE": Binding([fact("pc")])}
     )
     assert isinstance(source, BrokerDeviceDirectorySource)
+
+
+def test_source_build_failure_is_unavailable_not_unconfigured():
+    app, settings = make_app()
+    app.state.claw_device_directory_source = UnavailableDeviceDirectorySource()
+    response = get(app, settings)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["available"] is False
+    assert data["reason"] == "device_directory_unavailable"
+    assert "devices" not in data
 
 
 def test_recent_canonical_session_and_heartbeat_projects_connected():

@@ -95,8 +95,10 @@ async def test_device_directory_set_usage_failure_logs(caplog):
 async def test_build_broker_device_directory_source_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(dd, "binding_value", returns_value(object()))
     monkeypatch.setattr(dd, "BrokerDeviceDirectorySource", broken_sync)
-    assert await _logged_value(caplog, dd, "device_directory_source_build",
-                               lambda: dd.build_broker_device_directory_source(object())) is None
+    value = await _logged_value(caplog, dd, "device_directory_source_build",
+                                lambda: dd.build_broker_device_directory_source(object()))
+    assert isinstance(value, dd.UnavailableDeviceDirectorySource)
+    assert value.configured is False and value.reason == "device_directory_unavailable"
 
 async def test_device_directory_broker_read_failure_logs(monkeypatch, caplog):
     request = await _directory_reading(monkeypatch,
@@ -628,7 +630,7 @@ def _edit_patches(monkeypatch, store):
 
 async def test_rule_edit_is_mutable_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(ae, "classify_rule_background_authority", broken_sync)
-    assert await _logged_value(caplog, ae, "is_mutable", lambda: ae._is_mutable(object())) is False
+    assert await _logged_value(caplog, ae, "is_mutable", lambda: ae._is_mutable(object())) is None
 
 async def test_rule_edit_existing_read_failure_logs(monkeypatch, caplog):
     request = _edit_patches(monkeypatch, SimpleNamespace(get_rule=broken))

@@ -333,8 +333,8 @@ def test_the_grade_job_calls_the_serving_origin_from_every_runner() -> None:
     assert job["if"] == ("${{ github.event_name == 'schedule' || "
                          "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}")
     assert job["environment"] == "grade-smoke"
-    # The self-hosted pool is retired: the nightly smoke runs on the hosted image.
-    assert job["runs-on"] == "ubuntu-24.04"
+    # The runner comes from the shared repository variable; empty keeps 24.04.
+    assert job["runs-on"] == "${{ fromJSON(vars.CI_RUNNER_LABELS || '[\"ubuntu-24.04\"]') }}"
     assert job["strategy"]["matrix"]["tier"] == ["free", "plus", "pro", "max"]
     assert job["env"]["PADIEM_B14_SERVICE_PROOF_SECRET"] == "${{ secrets.PADIEM_B14_SERVICE_PROOF_SECRET }}"
     call = next(step for step in job["steps"] if "b14_real_model_call_smoke.py" in step.get("run", ""))
