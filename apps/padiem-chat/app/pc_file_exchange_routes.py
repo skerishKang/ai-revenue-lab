@@ -979,12 +979,20 @@ async def pc_file_exchange_cancel(request: Request) -> JSONResponse:
     if callable(marker):
         try:
             marked = await marker(uid, run[0], "cancelled") is True
-        except Exception:
-            marked = False
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_file_exchange_routes", stage="cancel_mark_run", exc=exc)
+            return _error(503, "chat_pc_store_unavailable")
+    if not marked:
+        # The stop could not be recorded on the run itself, so the owner's stop
+        # is not claimed as cancelled; the same button can be sent again.
+        return _response({"ok": False, "state": "not_cancelled", "run_id": run[0],
+                          "stopped": stopped, "stopped_at": stopped_at,
+                          "poll_seconds": RESULT_POLL_SECONDS})
     # The stop time itself is the record. It lands in the run's own
     # conversation as the one message this button writes, once per run.
     notice = getattr(store, "append_step_result_message", None)
-    if marked and callable(notice):
+    if callable(notice):
         try:
             await notice(
                 user_id=uid, run_id=run[0],
