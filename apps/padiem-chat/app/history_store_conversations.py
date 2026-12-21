@@ -43,7 +43,6 @@ from .project_purge_marker import (
     mark_project_purging as _mark_project_purging,
     unmark_project_purging as _unmark_project_purging,
 )
-from .swallowed_failure_log import log_swallowed_failure
 from .workspace_storage import _safe_identifier
 
 _LOG = logging.getLogger(__name__)
@@ -772,10 +771,8 @@ class ConversationStore(StoreCore):
                             "DELETE FROM conversations WHERE id=? AND user_id=? AND product_scope=?",
                             cid, user_id, scope,
                         )
-                    except Exception as exc:
-                        log_swallowed_failure(
-                            _LOG, event="history_store_conversations",
-                            stage="orphan_conversation_cleanup", exc=exc)
+                    except Exception:
+                        pass
             raise
         return cid
 

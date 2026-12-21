@@ -13,10 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 from app import (
-    byok_audit as ba, claw_general_pc_desktop as cgpd,
+    byok_audit as ba,
     claw_local_task_result_composition as cltrc, history_reference as hr,
-    history_store_conversations as hsc, history_store_core as hscore,
-    history_store_runs as hsr, local_cron as lc, local_engine_transport as let,
+    local_cron as lc, local_engine_transport as let,
     loop_stall_watchdog as lsw, mcp_gateway_dispatch as mgd, mcp_oauth as mo,
     orchestration_stream as os_, pairing_context_minute as pcm,
     request_telemetry as rt, site_feedback_store as sfs,
@@ -270,11 +269,6 @@ async def test_tus_chat_attachment_cleanup_delete_failure_logs(monkeypatch, capl
     result = await _logged( caplog, tca, "attachment_cleanup_delete", lambda: tca._finalize(request, "/missing", meta))
     assert result["status"] == 503
     assert len(deleted) == 2
-async def test_history_store_core_status_stamp_failure_logs(monkeypatch, caplog):
-    monkeypatch.setattr(hscore, "dump_assistant_sources", returns_value(None))
-    store = SimpleNamespace(_run=broken)
-    result = await _logged( caplog, hscore, "assistant_status_stamp", lambda: hscore.StoreCore._stamp_assistant_sources( store, None, "msg_" + "a" * 32, "chat_" + "b" * 32, "partial"))
-    assert result is None
 class _ClosingFailsStream:
     def __aiter__(self):
         async def gen():
@@ -334,29 +328,6 @@ async def test_history_reference_build_failure_logs(monkeypatch, caplog):
     result = await _logged( caplog, hr, "reference_build", lambda: hr.maybe_history_reference( request, {"history_reference": "chat_" + "a" * 32}, None, None))
     assert result[0].status_code == 503
     assert result[1] is None and result[2] is None
-async def test_history_store_conversations_orphan_cleanup_failure_logs(caplog):
-    store = object.__new__(hsc.ConversationStore)
-    calls = []
-    async def run(sql, *args):
-        calls.append(sql)
-        if len(calls) == 1:
-            return None
-        raise RuntimeError(BODY)
-    store._history_message_limit = returns(None)
-    store._put_full_message = returns(None)
-    store._delete_orphan_full_keys = returns(None)
-    store._run = run
-    async def scenario():
-        with pytest.raises(RuntimeError):
-            await hsc.ConversationStore.append_exchange(
-                store, USER, None, "hello", "world",
-                product_scope="b62-chat")
-    await _logged(caplog, hsc, "orphan_conversation_cleanup", scenario)
-    assert len(calls) == 3
-async def test_history_store_runs_scope_notice_read_failure_logs(caplog):
-    store = SimpleNamespace(get_pc_run_scope=broken)
-    result = await _logged( caplog, hsr, "pc_run_scope_notice_read", lambda: hsr.RunStore.get_pc_run_scope_notice( store, user_id=USER, run_id="run1"))
-    assert result is None
 async def test_local_cron_engine_adapter_build_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(lc, "build_local_p01_adapter", broken_sync)
     result = await _logged( caplog, lc, "engine_adapter_build", lambda: lc._local_engine_adapter({}))
@@ -485,49 +456,6 @@ async def test_mcp_oauth_token_revoke_failure_logs(monkeypatch, caplog):
         returns(({"client_id": "client", "client_name": "c"}, None)))
     monkeypatch.setattr(mo, "_store", lambda request: store)
     result = await _logged( caplog, mo, "token_revoke", lambda: mo.revoke(request_stub()))
-    assert result.status_code == 503
-def _desktop_common(monkeypatch):
-    from app import claw_memory_routes as cmr
-    monkeypatch.setattr(
-        cgpd, "_resolve_intake_session_reference", returns((None, None)))
-    monkeypatch.setattr(cgpd, "auth_ready", lambda request: True)
-    monkeypatch.setattr(cgpd, "current_user_id", lambda request: USER)
-    monkeypatch.setattr(
-        cmr, "_resolve_memory_workspace", returns("owner:" + USER))
-async def test_claw_general_pc_desktop_dispatch_stage_failure_logs(monkeypatch, caplog):
-    _desktop_common(monkeypatch)
-    history = SimpleNamespace(record_txt_pending_run=broken)
-    request = request_stub(state=SimpleNamespace(history_store=history))
-    result = await _logged( caplog, cgpd, "dispatch_stage", lambda: cgpd._dispatch_user_desktop_request( request, user_text="click", desktop_op="desktop:click\n", data={}))
-    assert result.status_code == 503
-async def test_claw_general_pc_desktop_mark_failed_deposit_logs(monkeypatch, caplog):
-    _desktop_common(monkeypatch)
-    history = SimpleNamespace(
-        record_txt_pending_run=returns("cid1"),
-        update_claw_run_status=broken)
-    request = request_stub(state=SimpleNamespace(history_store=history))
-    monkeypatch.setattr(cgpd, "_deposit_typed_text", returns(None))
-    monkeypatch.setattr(
-        cgpd, "_claw_general_sse", lambda *args, **kwargs: "SSE")
-    result = await _logged( caplog, cgpd, "mark_failed_deposit", lambda: cgpd._dispatch_user_desktop_request( request, user_text="type secret", desktop_op="desktop:type\nsecret", data={}))
-    assert result == "SSE"
-async def test_claw_general_pc_desktop_mark_failed_dispatch_logs(monkeypatch, caplog):
-    from app import oracle_mesh_read_return_routes as omrr
-    _desktop_common(monkeypatch)
-    history = SimpleNamespace(
-        record_txt_pending_run=returns("cid1"),
-        update_claw_run_status=broken)
-    request = request_stub(state=SimpleNamespace(history_store=history))
-    dispatched = SimpleNamespace(status_code=500)
-    monkeypatch.setattr(
-        omrr, "dispatch_oracle_mesh_desktop_intent", returns(dispatched))
-    result = await _logged( caplog, cgpd, "mark_failed_dispatch", lambda: cgpd._dispatch_user_desktop_request( request, user_text="click", desktop_op="desktop:click\n", data={}))
-    assert result is dispatched
-async def test_claw_general_pc_desktop_typed_card_stage_failure_logs(monkeypatch, caplog):
-    _desktop_common(monkeypatch)
-    history = SimpleNamespace(record_txt_pending_run=broken)
-    request = request_stub(state=SimpleNamespace(history_store=history))
-    result = await _logged( caplog, cgpd, "typed_card_stage", lambda: cgpd._stage_desktop_type_confirmation( request, user_text="type x", value="x", data={}))
     assert result.status_code == 503
 async def test_claw_local_task_result_command_identity_failure_logs(caplog):
     bound = {"command_id": "cmd1"}

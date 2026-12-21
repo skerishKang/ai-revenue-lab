@@ -35,7 +35,20 @@ from __future__ import annotations
 import logging
 from typing import Any, AsyncIterator
 
-from app.swallowed_failure_log import log_swallowed_failure
+try:
+    from .swallowed_failure_log import log_swallowed_failure
+except ImportError:
+    # Loaded as a loose module by the Workers-shim tests: use this app's sibling
+    # helper without importing another app's package namespace.
+    import importlib.util as _importlib_util
+    from pathlib import Path as _Path
+    _helper_spec = _importlib_util.spec_from_file_location(
+        "_chat_httpx_swallowed_failure_log",
+        _Path(__file__).with_name("swallowed_failure_log.py"),
+    )
+    _helper = _importlib_util.module_from_spec(_helper_spec)
+    _helper_spec.loader.exec_module(_helper)
+    log_swallowed_failure = _helper.log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
