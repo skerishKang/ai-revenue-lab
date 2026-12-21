@@ -31,6 +31,11 @@ handing the body over is step six.
 ``X-Padiem-Device-Browser: 1`` beside the stop opt-in says it runs browser steps; only then is
 that said to the queue, and a browser step it is handed carries ``"browser_op"`` (one of the
 four ops). Off, the header is never passed on and the answer is the one above.
+
+#9124 files: with MESH_QUEUE_PC_HELPER_FILES=on in the Chat host as well, a helper that sends
+``X-Padiem-Device-Files: 1`` beside the stop opt-in says it runs file reads; only then is that said
+to the queue, and a file read it is handed carries ``"file_op"`` (the checked operation, see
+padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answer is the one above.
 """
 from __future__ import annotations
 
@@ -42,6 +47,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from padiem_ai_core.pc_file_op_wire import SWITCH_ENV as HELPER_FILES_ENV, checked_file_op
+
 from .claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS
 from .direct_door import door_host
 from .oracle_mesh_http import _error, _response
@@ -52,6 +59,7 @@ HELPER_JOBS_ENV = "MESH_QUEUE_PC_HELPER_JOBS"
 HELPER_BROWSER_ENV = "MESH_QUEUE_PC_HELPER_BROWSER"
 CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
+FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
     "dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
@@ -59,7 +67,8 @@ _JOB_FIELDS = (
 )
 
 __all__ = [
-    "BROWSER_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
+    "BROWSER_OPT_IN_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
+    "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
     "helper_jobs_requested",
     "install_pc_helper_jobs", "pc_helper_take",
 ]
@@ -82,6 +91,9 @@ def install_pc_helper_jobs(app: Any, env: Any = None) -> bool:
     # #105: Chat passes a helper's "I run browser steps" on only with its own switch on as well.
     app.state.pc_helper_browser_enabled = (
         str(env.get(HELPER_BROWSER_ENV, "") or "").strip().lower() == "on")
+    # #9124 files: the same for "I run file reads".
+    app.state.pc_helper_files_enabled = (
+        str(env.get(HELPER_FILES_ENV, "") or "").strip().lower() == "on")
     return True
 
 
@@ -100,7 +112,8 @@ def _job(value: Any) -> dict[str, Any] | None:
     return job
 
 
-def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False) -> JSONResponse:
+def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
+            files_opt_in: bool = False) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -120,6 +133,10 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 job.update(cancel_poll_url=url, cancel_token=token)
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
+        if files_opt_in:
+            file_op = checked_file_op(outcome["job"].get("file_op"))
+            if file_op is not None:
+                job["file_op"] = file_op
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
 
@@ -145,12 +162,17 @@ async def pc_helper_take(request: Request) -> JSONResponse:
     cancel_opt_in = request.headers.get(CANCEL_OPT_IN_HEADER) == "1"
     browser_opt_in = (cancel_opt_in and request.headers.get(BROWSER_OPT_IN_HEADER) == "1"
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
+    files_opt_in = (cancel_opt_in and request.headers.get(FILES_OPT_IN_HEADER) == "1"
+                    and getattr(request.app.state, "pc_helper_files_enabled", False) is True)
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}
         if browser_opt_in:
             options["browser_opt_in"] = True
+        if files_opt_in:
+            options["files_opt_in"] = True
         outcome = await call("take_pc_helper_job", node=node,
                              body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options)
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
-    return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in)
+    return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
+                   files_opt_in=files_opt_in)

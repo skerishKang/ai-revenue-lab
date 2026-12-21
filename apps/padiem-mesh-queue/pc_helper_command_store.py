@@ -50,6 +50,7 @@ from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import browser_step_op
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
+from pc_helper_file_jobs import file_read_job
 from pc_helper_job_store import attempt_nonce
 from pc_helper_report_store import _RECORDED
 
@@ -113,6 +114,8 @@ def browser_job(arguments, job_operation, background) -> bool:
 class PcHelperCommandStore:
     #: #105: browser steps go to the helper too. Set only while the helper browser switch is on.
     browser = False
+    #: #9124 files: header-led file reads go to the helper too. Set only while the files switch is on.
+    files = False
 
     def __init__(self, db, history, jobs, reports, *, now=None):
         self.db = db
@@ -126,17 +129,25 @@ class PcHelperCommandStore:
         """Hand one freshly staged command to its PC's helper when it qualifies; else leave it."""
         if row.get("nonce_sha256") is not None:
             return False
+        file_op = None
         if direct_command(arguments, job_operation):
             browser, assign = False, self.jobs.assign_pc_helper_job
         elif self.browser and browser_job(arguments, job_operation, background):
             browser, assign = True, self.jobs.assign_browser_job
+        elif self.files and (file_op := file_read_job(arguments, job_operation)) is not None:
+            browser, assign = False, None
         else:
             return False
         link = await self.db.prepare(_LINK).bind(
             arguments.get("user_id"), arguments.get("node_ref")).first()
-        if link is None or not self.jobs.present(link["link_id"], browser=browser):
+        if link is None or not self.jobs.present(
+                link["link_id"], browser=browser, files=file_op is not None):
             return False
-        answer = await assign(dispatch_id=row["dispatch_id"])
+        if file_op is not None:
+            answer = await self.jobs.assign_file_job(
+                dispatch_id=row["dispatch_id"], root=file_op["root"])
+        else:
+            answer = await assign(dispatch_id=row["dispatch_id"])
         return answer.get("outcome") == "assigned"
 
     async def renew(self, dispatch_id) -> str | None:
