@@ -23,6 +23,7 @@ public worker surface.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from starlette.requests import Request
@@ -38,7 +39,10 @@ from app.pilot.call_ledger_store import (
     store_from_env,
 )
 from app.pilot.service_proof import service_proof_denial
+from app.pilot.swallowed_failure_log import log_swallowed_failure
 from padiem_ai_core.tier_limits import limits_for_admin
+
+_LOG = logging.getLogger(__name__)
 
 LIST_PATH = "/v1/admin/model-calls"
 DETAIL_PATH = "/v1/admin/model-calls/{log_id}"
@@ -181,7 +185,9 @@ async def list_model_calls(request: Request):
         )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="call_ledger_admin", stage="list_calls", exc=exc)
         return _error("call_ledger_unavailable", "호출 이력을 읽을 수 없습니다.", status=502)
     return JSONResponse(
         {
@@ -228,7 +234,9 @@ async def aggregate_model_calls(request: Request):
         )
     except CallLedgerError as exc:
         return _error("invalid_query", str(exc))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="call_ledger_admin", stage="aggregate_calls", exc=exc)
         return _error("call_ledger_unavailable", "집계를 계산할 수 없습니다.", status=502)
     return JSONResponse(
         {
@@ -255,7 +263,9 @@ async def get_model_call(request: Request):
         return _error("invalid_log_id", "log_id 형식이 올바르지 않습니다.")
     try:
         row = await store.get_call(log_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="call_ledger_admin", stage="get_call", exc=exc)
         return _error("call_ledger_unavailable", "호출 이력을 읽을 수 없습니다.", status=502)
     if row is None:
         return _error("call_not_found", "해당 호출 이력이 없습니다.", status=404)

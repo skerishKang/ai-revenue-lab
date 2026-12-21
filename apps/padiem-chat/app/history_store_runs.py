@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -49,6 +50,9 @@ from .history_text import (
     _title_from_user_text,
 )
 from .history_store_core import StoreCore
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: A run that has started and not ended. The conversation screen asks for these
 #: to keep showing work that is still going on (#5895).
@@ -670,7 +674,10 @@ class RunStore(StoreCore):
         """
         try:
             claim = await self.get_pc_run_scope(user_id=user_id, run_id=run_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="history_store_runs",
+                stage="pc_run_scope_notice_read", exc=exc)
             return None
         return pc_scope_notice(claim)
 

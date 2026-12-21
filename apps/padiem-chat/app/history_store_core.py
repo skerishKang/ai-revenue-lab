@@ -401,8 +401,10 @@ class StoreCore:
         if status in ("partial", "failed") and isinstance(message_id, str) and message_id:
             try:
                 await self._run("UPDATE messages SET status=? WHERE id=? AND conversation_id=?", status, message_id, conversation_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="history_store_core",
+                    stage="assistant_status_stamp", exc=exc)
         sources_json = dump_assistant_sources(sources)
         if sources_json is None or not isinstance(message_id, str) or not message_id:
             return

@@ -7,6 +7,7 @@ symbols, and Oracle Mesh keeps its five stable entry-point exports.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -23,6 +24,9 @@ from .claw_general_pc_intent import (
 from .claw_general_response import _claw_general_sse
 from .claw_routes import _error, _resolve_intake_session_reference
 from .history import PRODUCT_SCOPE_CHAT
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 _SCREEN_VIEW_FAILURE_COPY = {
@@ -127,7 +131,10 @@ async def _dispatch_user_desktop_request(
             user_id=uid, run_id=run.run_id, workspace_id=workspace,
             user_text=stored_user_text, conversation_id=conversation_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_general_pc_desktop",
+            stage="dispatch_stage", exc=exc)
         return _error(503, "command_history_unavailable", "대화 저장에 실패했습니다.")
     if desktop_op.startswith("desktop:type\n"):
         prepared = await _deposit_typed_text(request, desktop_op.split("\n", 1)[1])
@@ -136,8 +143,10 @@ async def _dispatch_user_desktop_request(
             if callable(mark_failed):
                 try:
                     await mark_failed(uid, run.run_id, "failed")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="claw_general_pc_desktop",
+                        stage="mark_failed_deposit", exc=exc)
             return _claw_general_sse(
                 "입력값을 PC로 안전하게 보내는 통로를 지금 사용할 수 없어 실행하지 않았습니다. "
                 "잠시 후 다시 시도해 주세요.",
@@ -159,8 +168,10 @@ async def _dispatch_user_desktop_request(
         if callable(mark_failed):
             try:
                 await mark_failed(uid, run.run_id, "failed")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_general_pc_desktop",
+                    stage="mark_failed_dispatch", exc=exc)
         if failure_guidance:
             # A read-only view never leaves a raw error body in the composer:
             # the owner gets one Korean sentence explaining what to check.
@@ -221,7 +232,10 @@ async def _stage_desktop_type_confirmation(
             user_text=user_text, conversation_id=conversation_id,
             action=ACTION_DESKTOP_TYPE, status=STATUS_AWAITING_CONFIRMATION,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_general_pc_desktop",
+            stage="typed_card_stage", exc=exc)
         return _error(503, "command_history_unavailable", "대화 저장에 실패했습니다.")
     return _claw_general_sse(desktop_type_confirmation_card(value), conversation_id=cid)
 
