@@ -382,3 +382,33 @@ def test_a_file_job_this_helper_cannot_run_is_refused_and_not_started_as_a_shell
         helper._start(job, threading.Event())
         (run,) = launched
         assert run._execute is direct._refuse and run._request is None
+
+
+def test_a_folder_whose_listing_is_refused_is_access_denied_but_its_record_still_says_folder(tree, monkeypatch):
+    real = os.scandir
+
+    def refused(path):
+        if os.path.basename(str(path)) == "하위":
+            raise PermissionError(13, "denied")
+        return real(path)
+
+    monkeypatch.setattr(ops.os, "scandir", refused)
+    with pytest.raises(ops.FileOpRefused) as answer:
+        ops.run_file_op(_op(tree, "하위"))
+    assert answer.value.code == "access_denied"
+    assert _run(_op(tree, "하위", "read_chunk")) == {"ok": False, "error": "not_a_file"}
+    assert "하위" in [item["Name"] for item in _run(_op(tree, ""))["items"]]
+
+
+def test_a_file_this_user_may_not_open_is_access_denied_not_missing(tree, monkeypatch):
+    real = open
+
+    def guarded(path, *args, **kwargs):
+        if str(path).endswith("가나다.txt"):
+            raise PermissionError(13, "denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", guarded)
+    with pytest.raises(ops.FileOpRefused) as answer:
+        ops.run_file_op(_op(tree, "하위/가나다.txt", "read_chunk"))
+    assert answer.value.code == "access_denied"

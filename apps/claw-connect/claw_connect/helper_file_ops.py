@@ -215,11 +215,19 @@ def _name_key(entry: Mapping[str, Any]) -> tuple[bool, Any, str]:
     return (not entry["PSIsContainer"], _CULTURE_KEY(name) if _CULTURE_KEY else name.casefold(), name)
 
 
-def _entry(path: Path | os.DirEntry) -> dict[str, Any]:
-    status = os.stat(path)
-    container = stat.S_ISDIR(status.st_mode)
-    return {"Name": os.path.basename(str(path)), "Length": None if container else status.st_size,
+def _row(name: str, status: os.stat_result) -> dict[str, Any]:
+    attributes = getattr(status, "st_file_attributes", None)
+    container = (bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY) if attributes is not None
+                 else stat.S_ISDIR(status.st_mode))
+    return {"Name": name, "Length": None if container else status.st_size,
             "Modified": _ticks(status), "PSIsContainer": container}
+
+
+def _entry(found: os.DirEntry) -> dict[str, Any]:
+    # The folder's own listing record, as Get-ChildItem reads it: no entry is opened or followed,
+    # so a folder this user may not open, a broken junction or a file in use is listed like the
+    # server's command lists it (on Windows this record is the enumeration's, never a new call).
+    return _row(found.name, found.stat(follow_symlinks=False))
 
 
 def _list(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
@@ -230,18 +238,21 @@ def _list(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         return _jdump({"error": "path_not_found"})
     if not _inside(str(target), _spell(op["root"])):
         return _jdump({"error": LINK_MESSAGE_LIST})
-    target_is_file = not os.path.isdir(target)
+    # Judged from the folder's own record, like Get-Item: a folder this user may not open is still a
+    # folder (and its listing below is then refused as access_denied), never read as a file.
+    itself = _row(target.name, os.stat(target))
+    target_is_file = not itself["PSIsContainer"]
     entries: list[dict[str, Any]] = []
     if target_is_file:
-        entries.append(_entry(target))
+        entries.append(itself)
     else:
         with os.scandir(target) as scan:
             for count, found in enumerate(scan):
                 if count % _CHECK_EVERY == 0:
                     tick()
                 try:
-                    entries.append(_entry(found.path))
-                except FileNotFoundError:
+                    entries.append(_entry(found))
+                except FileNotFoundError:  # gone between the listing and its record (not on Windows)
                     continue
     entries.sort(key=_name_key)
     offset, size = op["offset"], op["page_size"]
@@ -324,7 +335,7 @@ def _read(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
     target, linked = _target(op)
     if linked:
         return _fail("link_refused", message=LINK_MESSAGE_READ)
-    if not os.path.isfile(target):
+    if not os.path.lexists(target) or _row(target.name, os.stat(target))["PSIsContainer"]:
         return _fail("not_a_file")
     if not _inside(str(target), _spell(op["root"])):
         return _fail("link_refused", message=LINK_MESSAGE_READ)

@@ -160,3 +160,106 @@ def test_the_switched_on_header_in_front_of_the_server_command_changes_nothing_i
     assert _powershell(header + plain_list, base) == _powershell(plain_list, base)
     assert _powershell(led_read, base) == _powershell(plain_read, base)
     assert _powershell(led_read, base) == _helper(wire.decode_file_op(led_read))
+
+
+# -- a folder whose entries cannot all be opened (#10249 follow-up) ---------------------------------
+def _icacls(*arguments) -> bool:
+    return subprocess.run(["icacls", *map(str, arguments)], capture_output=True).returncode == 0
+
+
+def _hold_exclusively(path: Path):
+    import ctypes
+    from ctypes import wintypes
+
+    create = ctypes.windll.kernel32.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    handle = create(str(path), 0x80000000, 0, None, 3, 0, None)   # read, no sharing, open existing
+    assert handle not in (None, wintypes.HANDLE(-1).value)
+    return handle
+
+
+@pytest.fixture()
+def odd(tmp_path):
+    root = tmp_path / "섞인 폴더"
+    root.mkdir()
+    (root / "보통.txt").write_bytes("보통".encode("utf-8"))
+    denied = root / "권한없음"
+    denied.mkdir()
+    (denied / "안.txt").write_bytes(b"x")
+    user = os.environ.get("USERNAME", "")
+    if not user or not _icacls(denied, "/deny", user + ":(OI)(CI)F"):
+        pytest.skip("this account cannot deny itself a folder")
+    target = tmp_path / "사라질 곳"
+    target.mkdir()
+    broken = root / "끊어진 정션"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(broken), str(target)], capture_output=True)
+    os.rmdir(target)
+    try:
+        os.symlink(tmp_path / "없는 곳", root / "끊어진 링크", target_is_directory=True)
+    except OSError:
+        pass                                                     # no symlink right: the junction stands in
+    busy = root / "사용 중.txt"
+    busy.write_bytes("열려 있음".encode("utf-8"))
+    handle = _hold_exclusively(busy)
+    try:
+        yield tmp_path, root, made.returncode == 0
+    finally:
+        import ctypes
+
+        ctypes.windll.kernel32.CloseHandle(handle)
+        _icacls(denied, "/remove:d", user)
+        for link in (broken, root / "끊어진 링크"):
+            if os.path.lexists(link):
+                os.rmdir(link)
+
+
+def test_a_folder_with_a_denied_folder_a_broken_link_and_a_busy_file_lists_like_the_server(odd):
+    base, root, junction = odd
+    for size in (50, 2, 1):
+        offset = 0
+        while True:
+            legacy, mine = _list_both(base, root, "", offset, size)
+            assert mine == legacy, (size, offset)
+            if not mine["has_more"]:
+                break
+            offset += size
+    names = [item["Name"] for item in _helper({"v": 1, "op": "list", "root": _spell(root), "relative": "",
+                                               "offset": 0, "page_size": 50})["items"]]
+    assert "권한없음" in names and "사용 중.txt" in names and (not junction or "끊어진 정션" in names)
+
+
+def test_a_busy_file_and_a_denied_folder_inside_still_list_their_own_entry_alone(odd):
+    base, root, _ = odd
+    legacy, mine = _list_both(base, root, "사용 중.txt", 0, 50)
+    assert mine == legacy and mine["target_is_file"] is True
+
+
+def test_a_folder_this_user_may_not_open_is_access_denied_on_the_helper(tmp_path):
+    # icacls deny does not bind an account that holds backup rights, so a folder that even an
+    # administrator may not open is used: the system volume information folder on the system drive.
+    closed = "System Volume Information"
+    try:
+        os.listdir("C:/" + closed)
+    except PermissionError:
+        pass
+    else:
+        pytest.skip("this account can open the folder, so there is nothing to refuse")
+    with pytest.raises(ops.FileOpRefused) as refused:
+        ops.run_file_op({"v": 1, "op": "list", "root": "C:", "relative": closed,
+                         "offset": 0, "page_size": 50})
+    assert refused.value.code == "access_denied"
+    assert _helper({"v": 1, "op": "read_chunk", "root": "C:", "relative": closed,
+                    "offset": 0, "length": 50}) == {"ok": False, "error": "not_a_file"}
+    legacy, mine = _list_both(tmp_path, "C:", "", 0, 2000)
+    assert mine == legacy and closed in [item["Name"] for item in mine["items"]]
+
+
+def test_the_top_of_the_system_drive_and_the_documents_folder_list_like_the_server(tmp_path):
+    for root in ("C:", _spell(Path.home() / "Documents")):
+        if not os.path.isdir(root + "/"):
+            continue
+        legacy, mine = _list_both(tmp_path, root, "", 0, 2000)
+        assert mine["total"] == legacy["total"]
+        assert mine == legacy                                    # names never printed: only same or not
