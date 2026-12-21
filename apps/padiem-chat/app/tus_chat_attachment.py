@@ -317,6 +317,7 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
                 user_id=saved["user_id"], size_bytes=saved["size_bytes"],
             )
         except Exception:
+            failed: list[str] = []
             for key in attachment_object_keys(saved["user_id"], saved["attachment_id"]):
                 try:
                     await _awaitable(store.r2_bucket.delete(key))
@@ -324,6 +325,15 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
                     log_swallowed_failure(
                         _LOG, event="tus_chat_attachment",
                         stage="attachment_cleanup_delete", exc=exc)
+                    failed.append(key)
+            if failed:
+                from .account_object_cleanup import queue_failed_object_keys
+
+                await queue_failed_object_keys(
+                    binding, failed, logger=_LOG,
+                    event="tus_chat_attachment",
+                    stage="queue_failed_object_keys",
+                )
             return _unavailable()
     return {"status": 201, "body": {"ok": True, "file": {
         "file_id": saved["attachment_id"],
