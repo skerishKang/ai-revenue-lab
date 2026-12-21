@@ -8,6 +8,7 @@ the authenticated Mesh node, and this door resolves its current active pairing.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import datetime, timezone
 
@@ -20,6 +21,9 @@ from padiem_ai_core.pc_drive_inventory import DriveInventoryError, validate_driv
 from .oracle_mesh_read_return_routes import (
     _channel_proof, _channel_source, _error, _read_body, _response,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MESH_DEVICE_DRIVES_PATH = "/api/claw/connector/mesh-reads/drives"
 MESH_DEVICE_DRIVE_TARGETS_PATH = MESH_DEVICE_DRIVES_PATH + "/targets"
@@ -58,7 +62,9 @@ async def mesh_device_drive_report(request: Request) -> JSONResponse:
         written = await store.upsert_drives(
             device_id=scope["device_id"], drives=drives, received_at=received_at,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mesh_device_drive_routes", stage="mesh_device_drive_report", exc=exc)
         return _error(503, "mesh_drives_unavailable")
     if written is not True:
         return _error(503, "mesh_drives_unavailable")
@@ -90,7 +96,9 @@ async def mesh_device_drive_targets(request: Request) -> JSONResponse:
     pairing = getattr(request.app.state, "pc_device_pairing_store", None)
     try:
         devices = await pairing.list_active_device_ids()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mesh_device_drive_routes", stage="mesh_device_drive_targets", exc=exc)
         return _error(503, "mesh_drives_unavailable")
     # ``requested`` is the part an executor that probes nothing on its own reads: the
     # active PCs a person asked about whose last list is older than ten minutes. A store
@@ -112,7 +120,9 @@ async def _active_asks(store, name: str, devices) -> list[str]:
     try:
         asked = set(await lister())
         return [device for device in devices if device in asked]
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mesh_device_drive_routes", stage="active_asks", exc=exc)
         return []
 
 
@@ -125,7 +135,9 @@ async def _wait_for_asks(store, seconds: int) -> None:
             try:
                 if callable(lister) and await lister():
                     return
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="mesh_device_drive_routes", stage="wait_for_asks", exc=exc)
                 return
         await asyncio.sleep(_TARGETS_WATCH_SECONDS)
 

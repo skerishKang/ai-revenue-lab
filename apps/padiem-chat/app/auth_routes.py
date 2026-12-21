@@ -774,7 +774,9 @@ async def google_callback(request: Request) -> Response:
         )
     except AuthError as exc:
         return _auth_failure(request, exc.status_code, exc.code, exc.user_message)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="google_callback", exc=exc)
         return _auth_failure(request, 503, "auth_storage_error", "로그인 정보를 저장하지 못했습니다. 다시 시도해 주세요.")
 
     # #3240: the B62 Google login above is already complete and unchanged. The
@@ -950,7 +952,9 @@ async def _identifier_failure_window(
             identifier=identifier,
             raw_ip=request.headers.get("cf-connecting-ip"),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="identifier_failure_window", exc=exc)
         return UNAVAILABLE_WINDOW
     return window if isinstance(window, AuthAbuseWindow) else UNAVAILABLE_WINDOW
 
@@ -1268,7 +1272,9 @@ async def password_login(request: Request) -> JSONResponse:
 
     try:
         await store.reset_password_failures(credential.user.id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_login_reset_failures", exc=exc)
         return _auth_error(503, "auth_storage_error", "로그인 정보를 갱신하지 못했습니다.")
 
     # #7078: a credential change whose shared-session revoke failed leaves a
@@ -1460,7 +1466,9 @@ async def password_change(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         credential = await store.find_password_credential_by_user_id(user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_change_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "계정 정보를 확인하지 못했습니다.")
     if credential is None:
         # A Google-only account has no password credential to change, and the
@@ -1515,7 +1523,9 @@ async def password_change(request: Request) -> JSONResponse:
                 user_ids=(user_id,),
             )
             await invalidate_auth_cache(request, user_id=user_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_routes", stage="password_change_revocation", exc=exc)
             return _auth_error(
                 503,
                 "session_revocation_failed",
@@ -1608,7 +1618,9 @@ async def password_reset_request(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         credential = await store.find_password_credential(identifier)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_reset_request_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "계정 정보를 확인하지 못했습니다.")
 
     # Always run the verifier, including for an unknown identifier, so the
@@ -1694,7 +1706,9 @@ async def password_reset_confirm(request: Request) -> JSONResponse:
     store: HistoryStore = request.app.state.history_store
     try:
         credential = await store.find_password_credential_by_user_id(peeked.user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_routes", stage="password_reset_confirm_credential", exc=exc)
         return _auth_error(503, "auth_storage_error", "계정 정보를 확인하지 못했습니다.")
     if credential is None:
         return _auth_error(
