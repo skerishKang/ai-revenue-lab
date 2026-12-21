@@ -275,3 +275,44 @@ async def purge_deleted_conversations(
             result["r2_keys"] += len(full_keys)
 
     return result
+
+
+async def purge_empty_conversations(
+    binding: Any, *, batch_size: int = DEFAULT_BATCH, dry_run: bool = False,
+) -> dict[str, int]:
+    """Delete marked empty conversations in one bounded batch (#10034 31차 후보).
+
+    The failed-first-turn cleanup marks the row deleted; the next daily pass
+    removes it with its messages in the same delete unit, the same shape the
+    permanent conversation delete uses.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    result = {"conversations": 0}
+    if not await _has_marker_column(binding):
+        return result
+    listed = await binding.prepare(
+        "SELECT c.id FROM conversations c WHERE c.deleted_at IS NOT NULL AND "
+        "NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id) "
+        "ORDER BY c.deleted_at ASC LIMIT ?"
+    ).bind(int(batch_size)).run()
+    for row in _rows(listed):
+        conversation_id = row.get("id")
+        if not isinstance(conversation_id, str) or not conversation_id:
+            continue
+        if dry_run:
+            result["conversations"] += 1
+            continue
+        outcome = await binding.batch([
+            binding.prepare(
+                "DELETE FROM messages WHERE conversation_id=? AND EXISTS ("
+                "SELECT 1 FROM conversations WHERE id=? AND deleted_at IS NOT NULL "
+                "AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=conversations.id))"
+            ).bind(conversation_id, conversation_id),
+            binding.prepare(
+                "DELETE FROM conversations WHERE id=? AND deleted_at IS NOT NULL AND "
+                "NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id)"
+            ).bind(conversation_id),
+        ])
+        result["conversations"] += _changes(outcome[1])
+    return result
