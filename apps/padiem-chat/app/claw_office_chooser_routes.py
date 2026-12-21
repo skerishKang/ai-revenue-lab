@@ -7,6 +7,8 @@ Existing /api/claw/approvals/decision remains the ONLY owner decision route.
 """
 from __future__ import annotations
 
+import logging
+
 import inspect
 import re
 from typing import Any, Protocol
@@ -20,6 +22,9 @@ from .auth_routes import auth_ready, current_user_id
 from .bounded_request_body import read_bounded_request_body, RequestBodyTooLarge
 from .claw_memory_routes import _resolve_memory_workspace
 from .member_grade_access import verified_pc_tool_limits
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 LIST_PATH = "/api/claw/office/candidates"
 SELECT_PATH = "/api/claw/office/candidates/select"
@@ -90,7 +95,9 @@ async def candidates(request: Request) -> JSONResponse:
         result = source.candidates(owner_id=owner_id, run_id=run_id)
         if inspect.isawaitable(result):
             result = await result
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_office_chooser_routes", stage="candidates", exc=exc)
         return _error(503, "office_chooser_unavailable")
     if not isinstance(result, dict) or result.get("run_id") != run_id:
         return _error(404, "office_candidates_unavailable")
@@ -149,7 +156,9 @@ async def select_candidate(request: Request) -> JSONResponse:
         )
         if inspect.isawaitable(result):
             result = await result
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_office_chooser_routes", stage="select_candidate", exc=exc)
         return _error(503, "office_selection_unavailable")
     # Source is ONLY permitted to return a genuinely persisted canonical Engine
     # pause for the exact chosen request, never a local "approved" shortcut.
@@ -176,7 +185,9 @@ async def select_candidate(request: Request) -> JSONResponse:
         handoff = load(user_id=owner_id, run_id=run_id, workspace_id=workspace_id)
         if inspect.isawaitable(handoff):
             handoff = await handoff
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_office_chooser_routes", stage="approval_handoff", exc=exc)
         return _error(503, "p01_approval_handoff_unavailable")
     if (not isinstance(handoff, dict)
             or handoff.get("p01_run_id") != result["engine_run_id"]

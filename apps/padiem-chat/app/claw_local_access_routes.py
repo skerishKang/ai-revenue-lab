@@ -311,8 +311,9 @@ async def claw_local_access(request: Request) -> JSONResponse:
             if workspace:
                 response = await _read_device_directory(request, uid=uid, workspace_id=workspace)
                 projected = mesh_directory_local_access_projection(json.loads(response.body))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_local_access_routes", stage="local_access_directory", exc=exc)
     if projected is None:
         return _failure(reason, conversation_id)
     if (_flag(_read(projected, "requires_local_access"))

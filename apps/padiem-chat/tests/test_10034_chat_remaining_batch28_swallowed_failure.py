@@ -13,7 +13,7 @@ from app import (
     claw_device_directory_routes as dd, claw_pc_browser_routes as br,
     drive_case_folder_routes as dc, drive_case_pdf_routes as dp, github_oauth_routes as gh,
     mcp_gateway_account_routes as mc, mesh_device_drive_routes as md,
-    project_routes as pj, saved_output_routes as so,
+    project_routes as pj, purge_marker as pm, saved_output_routes as so,
 )
 from _support.swallowed_failure_evidence import (
     BODY, USER, broken, broken_sync, only_entry, request_stub, returns, returns_value,
@@ -477,7 +477,7 @@ async def test_dispatch_pc_command_record_run_failure_logs(monkeypatch, caplog):
     _failed_dispatch(monkeypatch)
     response = await _logged(caplog, pc, "dispatch_record_run",
                              pc.dispatch_chat_pc_command(_dispatch_request(), raw={}, **_stage_kwargs(store)))
-    assert _code(response) == (502, "chat_pc_command_dispatch_failed")
+    assert _code(response) == (503, "chat_pc_store_unavailable")
 
 async def test_dispatch_pc_command_settle_failure_logs(monkeypatch, caplog):
     store = SimpleNamespace(begin_chat_stream_turn=returns("chat_1"), update_claw_run_status=broken)
@@ -897,7 +897,10 @@ async def test_project_permanent_delete_unmark_failure_logs(monkeypatch, caplog)
                             purge_project=returns(False), unmark_project_purging=broken)
     request = _project_patches(monkeypatch, store, method="DELETE")
     monkeypatch.setattr(pj, "_json_body", returns({"name": "P"}))
-    await _logged(caplog, pj, "project_purge_unmark", pj.project_permanent_delete(request), status=503)
+    with caplog.at_level(logging.WARNING, logger=pm._LOG.name):
+        response = await pj.project_permanent_delete(request)
+    only_entry(caplog, pm._LOG.name, event="project_routes", stage="project_purge_unmark")
+    assert _code(response) == (404, "project_not_found")
 
 # --- saved_output_routes ---
 

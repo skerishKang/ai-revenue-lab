@@ -331,7 +331,9 @@ async def prepare_conversation_turn(
         saved = await _stored_choice(request, uid, cid)
     except OptionsConversationNotFound:
         return _missing_conversation(), None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_model_options", stage="prepare_turn_load", exc=exc)
         return options_unavailable(), None
     if saved and saved.get("tier") == grade:
         _, normalized = options.selection(saved)
@@ -341,7 +343,9 @@ async def prepare_conversation_turn(
                 await save_conversation_options(
                     store, uid, cid, normalized, product_scope=PRODUCT_SCOPE_CHAT, previous=saved,
                 )
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="conversation_model_options", stage="prepare_turn_save", exc=exc)
                 return options_unavailable(), None
     supplied = raw["conversation_options"] if "conversation_options" in raw else saved
     if "conversation_options" in raw and isinstance(supplied, dict):
@@ -425,5 +429,7 @@ async def conversation_options_endpoint(request) -> JSONResponse:
         return _response("invalid_request", "대화 옵션 형식을 확인해 주세요.", 422)
     except OptionsConversationNotFound:
         return _missing_conversation()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="conversation_model_options", stage="options_endpoint", exc=exc)
         return options_unavailable()

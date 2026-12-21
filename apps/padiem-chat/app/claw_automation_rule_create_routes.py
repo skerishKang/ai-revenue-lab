@@ -44,6 +44,8 @@ Fail-closed boundaries:
 
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 import secrets
@@ -81,6 +83,9 @@ from .claw_automation_rules_routes import (
     _require_owner,
     project_web_rule_row,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # This slice's write surface. Everything else stays closed exactly as in the
 # read-only slice; production scheduler truth is unchanged (#2833 HOLD).
@@ -158,7 +163,9 @@ async def _current_b54_session(request: Request) -> Any | None:
 
     try:
         return await resolve_current_b54_canonical_session(request)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_create_routes", stage="canonical_session", exc=exc)
         return None
 
 
@@ -245,7 +252,9 @@ async def claw_automation_rule_create(request: Request) -> JSONResponse:
             "automation_execution_target_unavailable",
             "자동화 생성 준비가 아직 완료되지 않았습니다.",
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_create_routes", stage="execution_target", exc=exc)
         return _error(
             503,
             "automation_execution_target_unavailable",
@@ -316,9 +325,11 @@ async def claw_automation_rule_create(request: Request) -> JSONResponse:
         saved = store.save_rule(rule)
         if inspect.isawaitable(saved):
             await saved
-    except Exception:
+    except Exception as exc:
         # No retry: minting a new rule_id after an ambiguous storage failure
         # could create a second rule.
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_create_routes", stage="rule_save", exc=exc)
         return _error(503, "automation_rule_save_failed", "자동화 규칙을 저장하지 못했습니다.")
 
     return JSONResponse(

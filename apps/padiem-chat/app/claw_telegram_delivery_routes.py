@@ -26,6 +26,8 @@ Telegram call is possible**, because the adapter itself is never reached.
 
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import re
 from datetime import datetime, timezone
@@ -46,6 +48,9 @@ from .claw_artifact_delivery_receipt_store import (
 )
 from .claw_routes import _resolve_canonical_tenant
 from .history import validate_conversation_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 TELEGRAM_DELIVERY_PATH = (
     "/api/claw/conversations/{conversation_id}/artifacts/{artifact_id}/telegram"
@@ -160,7 +165,9 @@ async def claw_telegram_artifact_delivery(request: Request) -> JSONResponse:
             user_id=owner, conversation_id=conversation,
             workspace_ref=workspace, artifact_id=artifact_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_telegram_delivery_routes", stage="artifact_scope", exc=exc)
         return _error(403, "artifact_scope_unavailable")
     if not isinstance(row, dict):
         return _error(404, "artifact_not_found")
@@ -187,7 +194,9 @@ async def claw_telegram_artifact_delivery(request: Request) -> JSONResponse:
             workspace_ref=workspace, run_ref=source_run_ref,
             artifact_ref=artifact_ref, now=now,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_telegram_delivery_routes", stage="send_approval", exc=exc)
         return _error(403, "send_approval_unavailable")
     if not isinstance(delivery_request, ArtifactDeliveryExecutionRequest):
         return _error(403, "send_approval_unavailable")
@@ -204,7 +213,9 @@ async def claw_telegram_artifact_delivery(request: Request) -> JSONResponse:
         )
     except ArtifactDeliveryReceiptError:
         return _error(403, "delivery_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_telegram_delivery_routes", stage="delivery_receipt", exc=exc)
         return _error(503, "delivery_receipt_store_unavailable")
 
     if reservation.disposition == RESERVATION_REFUSED:

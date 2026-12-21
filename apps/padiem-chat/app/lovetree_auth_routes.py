@@ -21,6 +21,8 @@ has been claimed there with the matching login-request digest.
 
 from __future__ import annotations
 
+import logging
+
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -44,6 +46,9 @@ from app.lovetree_auth_store import (
     handoff_digest,
     is_loopback_origin,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # 2026-11-22: 120초는 구글 로그인(계정 고르기·비밀번호·2단계 확인)을 다 끝내기에 짧아
 # 돌아온 뒤 러브트리 쪽 클레임에서 만료로 거절되는 일이 반복됐다. 러브트리 로그인 요청
@@ -152,8 +157,10 @@ async def lovetree_handoff_start(request: Request) -> Response:
         location = await _sign_in_entry(request, settings, signed)
     except AuthError as exc:
         return _error(exc.status_code, exc.code, exc.user_message)
-    except Exception:
+    except Exception as exc:
         # A row that could not be created must not turn into a half-started login.
+        log_swallowed_failure(
+            _LOG, event="lovetree_auth_routes", stage="lovetree_handoff_start", exc=exc)
         return _unavailable()
     if location is None:
         return _unavailable()
