@@ -64,6 +64,15 @@ async def _logged(caplog, module, stage, call, *, exception="RuntimeError"):
         caplog, _logger_name(module), event, stage, call, exception=exception)
 
 
+async def _logged_raise(caplog, module, stage, call, error, *, exception="RuntimeError"):
+    """#10034 batch 33: the failure is logged AND handed on, not flattened to ()."""
+    event = module.__name__.rsplit(".", 1)[-1]
+    log = _logger_name(module)
+    with pytest.raises(error):
+        await _log_at(caplog, log, event, stage, call, exception=exception)
+    only_entry(caplog, log, event=event, stage=stage, exception=exception)
+
+
 # --- canonical_connector_owner_recovery -------------------------------------
 CCOR_CHALLENGE = "pairing." + "a" * 32
 CCOR_DEVICE = "device.1"
@@ -159,11 +168,11 @@ async def test_due_workspace_rules_list_failure_logs(caplog):
     authority = cdwd.CanonicalAutomationMembershipAuthority(
         rule_store=SimpleNamespace(list_rules=broken),
         control_plane_identity_authority=object())
-    result = await _logged(
+    await _logged_raise(
         caplog, cdwd, "workspace_rules_list",
         lambda: authority.resolve_workspace_memberships(
-            workspace_id=DW_CANONICAL_WORKSPACE, now=DW_NOW))
-    assert result == ()
+            workspace_id=DW_CANONICAL_WORKSPACE, now=DW_NOW),
+        cdwd.DueWorkspaceMembershipLookupError)
 
 
 async def test_due_workspace_membership_resolve_failure_logs(caplog):
@@ -179,22 +188,22 @@ async def test_due_workspace_membership_resolve_failure_logs(caplog):
         rule_store=SimpleNamespace(list_rules=lambda workspace: [rule]),
         control_plane_identity_authority=SimpleNamespace(
             resolve_active_tenant_membership=broken))
-    result = await _logged(
+    await _logged_raise(
         caplog, cdwd, "workspace_membership_resolve",
         lambda: authority.resolve_workspace_memberships(
-            workspace_id=DW_CANONICAL_WORKSPACE, now=DW_NOW))
-    assert result == ()
+            workspace_id=DW_CANONICAL_WORKSPACE, now=DW_NOW),
+        cdwd.DueWorkspaceMembershipLookupError)
 
 
 async def test_due_workspace_memberships_resolve_failure_logs(caplog):
     engine = SimpleNamespace(
         _membership_authority=SimpleNamespace(
             resolve_workspace_memberships=broken))
-    result = await _logged(
+    await _logged_raise(
         caplog, cdwd, "workspace_memberships_resolve",
         lambda: cdwd.ClawAutomationDueWorkspaceDiscovery._resolve_memberships(
-            engine, DW_CANONICAL_WORKSPACE, DW_NOW))
-    assert result == ()
+            engine, DW_CANONICAL_WORKSPACE, DW_NOW),
+        cdwd.DueWorkspaceMembershipLookupError)
 
 
 # --- claw_p01_composition ---------------------------------------------------
@@ -517,10 +526,15 @@ class FakeRecord:
 record = FakeRecord()
 claimed = FakeRecord("claim_1")
 class Store:
+    def __init__(self):
+        self.released = []
     async def resolve(self, **kwargs):
         return record
     async def claim_cancel(self, **kwargs):
         return claimed
+    async def release_cancel(self, **kwargs):
+        self.released.append(kwargs.get("claim_token"))
+        return record
 class Coordinator:
     _atomic_cancel = True
     _agent_run_ledger = None
@@ -534,8 +548,11 @@ mod._parse_continuation_ref = lambda value: "cont_ref_1"
 mod._parse_cancel_reason = lambda value: "user_cancelled"
 def fail_runtime(app_id):
     raise RuntimeError(BODY)
-fake = Coordinator(Store(), fail_runtime)
+store = Store()
+fake = Coordinator(store, fail_runtime)
 response = await mod.AgentSkillContinuationCoordinator.cancel_payload(
     fake, {"app_id": "app", "continuation_ref": "cont_ref_1"})
 assert response.status_code == 500
+# #10034 batch 33: the cancel claim taken before the failure is given back.
+assert store.released == ["claim_1"]
 """)

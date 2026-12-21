@@ -54,6 +54,26 @@ from app.swallowed_failure_log import log_swallowed_failure
 _LOG = logging.getLogger(__name__)
 
 
+async def _close_failed_lease(ledger: Any, lease: AgentRunLease) -> None:
+    """Close a failed run lease, retried once, and record a close that still fails.
+
+    #10034: the caller's own error is what propagates. This close is only the
+    chance to leave an honest terminal record, so one retry is spent on a
+    transient store fault and a close that fails twice is logged, not raised.
+    """
+    last: BaseException | None = None
+    for _ in range(2):
+        try:
+            if await ledger.finish(lease, state="failed"):
+                return
+            last = AgentDurableLeaseError("failed Agent lease was already lost")
+        except Exception as exc:
+            last = exc
+    log_swallowed_failure(
+        _LOG, event="agent_skill_continuation_service",
+        stage="failed_lease_finish", exc=last)
+
+
 class AgentSkillContinuationCoordinator:
     def __init__(
         self,
@@ -271,12 +291,7 @@ class AgentSkillContinuationCoordinator:
                 raise AgentDurableLeaseError("approved Agent lease was lost")
             return result
         except BaseException:
-            try:
-                await ledger.finish(lease, state="failed")
-            except Exception as exc:
-                log_swallowed_failure(
-                    _LOG, event="agent_skill_continuation_service",
-                    stage="failed_lease_finish", exc=exc)
+            await _close_failed_lease(ledger, lease)
             raise
         finally:
             stopped.set()
@@ -534,6 +549,10 @@ class AgentSkillContinuationCoordinator:
             )
         if set(payload) - {"app_id", "continuation_ref", "reason"}:
             return _service_error("invalid_request", "Cancellation contains unsupported fields.", status_code=400)
+        # #10034: held from the moment the cancel claim is taken until the
+        # cancellation commits; any early exit gives it back in ``finally`` so
+        # the continuation is never left stuck in the "cancelling" state.
+        cancel_claim_token: str | None = None
         app_id = payload.get("app_id")
         if not isinstance(app_id, str) or not app_id.strip():
             return _service_error("invalid_request", "app_id must be a non-empty string.", status_code=400)
@@ -560,6 +579,7 @@ class AgentSkillContinuationCoordinator:
                     "Continuation cancel claim failed.",
                     status_code=503,
                 )
+            cancel_claim_token = claimed.claim_token
             if self._agent_run_ledger is not None:
                 try:
                     cancelled = await self._agent_run_ledger.cancel_awaiting_approval(
@@ -569,13 +589,6 @@ class AgentSkillContinuationCoordinator:
                     if not cancelled:
                         raise AgentDurableLeaseError("Agent approval lease unavailable")
                 except (AgentDurableLeaseError, TypeError, ValueError):
-                    try:
-                        await self._store_call(
-                            "release_cancel", app_id=app_id,
-                            continuation_ref=continuation_ref, claim_token=claimed.claim_token,
-                        )
-                    except ServiceContractError:
-                        pass
                     return _service_error(
                         "agent_run_lease_unavailable",
                         "Trusted Agent run storage is unavailable.", status_code=503,
@@ -597,6 +610,7 @@ class AgentSkillContinuationCoordinator:
                     "Continuation cancellation did not persist.",
                     status_code=503,
                 )
+            cancel_claim_token = None
             # #2786 S13-4 Phase 2: response assembly hook only. The cancel flow
             # above is untouched; the block records what it already established.
             continuation = project_agent_cancellation_result(
@@ -614,6 +628,19 @@ class AgentSkillContinuationCoordinator:
                 _LOG, event="agent_skill_continuation_service",
                 stage="cancel_payload", exc=exc)
             return _service_error("engine_internal_error", "Agent/Skill cancellation failed.", status_code=500)
+        finally:
+            if cancel_claim_token is not None:
+                try:
+                    await self._store_call(
+                        "release_cancel",
+                        app_id=app_id,
+                        continuation_ref=continuation_ref,
+                        claim_token=cancel_claim_token,
+                    )
+                except ServiceContractError as exc:
+                    log_swallowed_failure(
+                        _LOG, event="agent_skill_continuation_service",
+                        stage="cancel_claim_release", exc=exc)
         return ServiceResponse(
             status_code=200,
             body={
