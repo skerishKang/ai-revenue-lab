@@ -28,7 +28,7 @@ const strings = {
     unavailable: 'This request cannot be completed right now. Please try again shortly.',
   },
 };
-export const confirmationStrings = lang => strings[lang === 'en' ? 'en' : 'ko'];
+export const confirmationStrings = lang => strings[lang === 'ko' ? 'ko' : 'en'];
 export const validConfirmationToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
 export const validConfirmationDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -56,17 +56,18 @@ export async function confirmationTokenDigest(token) {
 
 const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
-export function confirmationPage(lang) {
+export function confirmationPage(lang, langSuffix = '') {
   const text = confirmationStrings(lang);
+  const htmlLang = lang === 'ko' ? 'ko' : 'en';
   // The button is deliberate: opening the link alone confirms nothing, so a
   // mail scanner that follows links cannot confirm an address.
   // #9504: the page wears the shared Chat glass surface (CHAT_GLASS_PAGE_CSS);
   // the markup, the wording and the token handling are unchanged.
-  return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>${CHAT_GLASS_PAGE_CSS}</style></head><body><main><h1>${esc(text.title)}</h1><form id="confirm" method="post" action="/email/confirm"><p>${esc(text.lead)}</p><button type="submit">${esc(text.submit)}</button></form><p id="result" role="status"></p><script>${confirmationClient(text)}</script></main></body></html>`;
+  return `<!doctype html><html lang="${htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>${CHAT_GLASS_PAGE_CSS}</style></head><body><main><h1>${esc(text.title)}</h1><form id="confirm" method="post" action="/email/confirm${esc(langSuffix)}"><p>${esc(text.lead)}</p><button type="submit">${esc(text.submit)}</button></form><p id="result" role="status"></p><script>${confirmationClient(text, langSuffix)}</script></main></body></html>`;
 }
 
-function confirmationClient(text) {
+function confirmationClient(text, langSuffix = '') {
   // A URL fragment is never sent in the page request or in a Referer. It is
   // cleared before anything else; only the confirming POST carries the token.
-  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('confirm'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/email/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token})});const data=await response.json();result.className=data.ok===true?'ok':'error';if(data.redirect_uri){location.replace(data.redirect_uri);return;}result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok||response.status===400){form.hidden=true;}}catch{result.className='error';result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
+  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('confirm'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/email/confirm${langSuffix}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token})});const data=await response.json();result.className=data.ok===true?'ok':'error';if(data.redirect_uri){location.replace(data.redirect_uri);return;}result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok||response.status===400){form.hidden=true;}}catch{result.className='error';result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
 }

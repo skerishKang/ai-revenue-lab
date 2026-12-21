@@ -5,7 +5,7 @@ import { issueAccessToken } from './access-token.mjs';
 import { emailAssertionField } from './email-assertion.mjs';
 import { verifyClientAssertion } from './client-assertion.mjs';
 import { profileClaimAllowlist, verifiedProfile, verifiedIssuedProfile } from './profile-claims.mjs';
-import { AUTH_SKIN_ASSET_PREFIX, authSkinAsset, brandLoginPage, brandSignupCompletePage, brandSignupPage, brandUnderagePage, brandAgeConfirmPage, brandAgeNoticePage, AGE_CONFIRM_TEXT, AGE_CONFIRM_PLAIN_CSS, CHAT_GLASS_TOKENS, padiemAccountLine, resolveBrand, resolveLang, resolveTheme } from './skin.mjs';
+import { AUTH_SKIN_ASSET_PREFIX, authSkinAsset, brandLoginPage, brandSignupCompletePage, brandSignupPage, brandUnderagePage, brandAgeConfirmPage, brandAgeNoticePage, AGE_CONFIRM_TEXT, AGE_CONFIRM_PLAIN_CSS, CHAT_GLASS_TOKENS, padiemAccountLine, resolveBrand, resolveLang, resolveTheme, AUTH_LANGS, displayLang, normalizeLang, resolveRequestLang } from './skin.mjs';
 import { privacyPage, termsPage } from './shared-docs.mjs';
 import { PLAIN_SIGNUP_COMPLETE_CSS, SIGNUP_RESEND_CSS, signupCompleteBody, signupCompleteRefresh, signupCompleteText } from './signup-complete.mjs';
 import { addRecoveryLink, emailRecoveryEnabled as recoverySwitch, recoveryBody, recoveryPage, recoveryStrings, validRecoveryEmail, validRecoveryToken } from './email-recovery.mjs';
@@ -19,6 +19,9 @@ const encoder = new TextEncoder();
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 const validClient = /^[A-Za-z0-9_-]+$/;
 const cookie = '__Host-padiem-auth-state';
+const langCookie = '__Host-padiem-auth-lang';
+const LANG_COOKIE_LIFETIME = 31536000;
+const langCookieHeader = (lang) => `${langCookie}=${lang}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${LANG_COOKIE_LIFETIME}`;
 const b64 = (a) => btoa(String.fromCharCode(...a)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const un64 = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
@@ -89,14 +92,65 @@ const split = (token) => {
   const parts = token.split('.');
   return parts.length === 2 && parts.every(x => opaque.test(x)) ? parts : null;
 };
-const cookieValue = (request) => {
-  const matches = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).filter(x => x.startsWith(`${cookie}=`));
-  return matches.length === 1 ? matches[0].slice(cookie.length + 1) : '';
+const cookieNamed = (request, name) => {
+  const prefix = `${name}=`;
+  const matches = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).filter(x => x.startsWith(prefix));
+  return matches.length === 1 ? matches[0].slice(prefix.length) : '';
 };
+const cookieValue = (request) => cookieNamed(request, cookie);
 const cookieHeader = (value, maxAge) => `${cookie}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 function one(params, name) {
   const values = params.getAll(name);
   return values.length === 1 ? values[0] : '';
+}
+
+// Selected language for one request. `text` is the language actually painted
+// (only ko/en translations exist in stage 1; other allowed locales paint en).
+// `carry` marks a language already chosen or persisted by the flow, so links
+// and forms keep it; legacy Accept-Language ko/en responses stay byte-identical.
+function requestLanguage(request, url) {
+  const selected = resolveRequestLang({
+    query: url.searchParams.get('lang') ?? '',
+    cookie: cookieNamed(request, langCookie),
+    acceptLanguage: request.headers.get('accept-language'),
+  });
+  const modern = selected.source !== 'header' || (selected.locale !== 'ko' && selected.locale !== 'en');
+  return {
+    locale: selected.locale,
+    text: displayLang(selected.locale),
+    source: selected.source,
+    carry: selected.source === 'query' || selected.source === 'cookie',
+    saveCookie: selected.source === 'query',
+    modern,
+  };
+}
+function storedLanguage(language, stored) {
+  const locale = normalizeLang(stored);
+  if (!locale || language.source === 'query') return language;
+  return { ...language, locale, text: displayLang(locale), source: 'flow', carry: true, modern: true };
+}
+function carryLang(href, language) {
+  if (!language?.carry) return href;
+  const hashIndex = href.indexOf('#');
+  const base = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
+  const hash = hashIndex >= 0 ? href.slice(hashIndex) : '';
+  if (/[?&]lang=/.test(base)) return href;
+  return `${base}${base.includes('?') ? '&' : '?'}lang=${encodeURIComponent(language.locale)}${hash}`;
+}
+function langSuffix(language) {
+  return language?.carry ? `?lang=${encodeURIComponent(language.locale)}` : '';
+}
+function withLanguageCookie(response, language) {
+  if (!language?.saveCookie) return response;
+  const headers = new Headers(response.headers);
+  headers.append('set-cookie', langCookieHeader(language.locale));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+const defaultLanguage = Object.freeze({ locale: 'ko', text: 'ko', source: 'header', carry: false, saveCookie: false, modern: false });
+function asLanguage(value) {
+  if (value && typeof value === 'object') return value;
+  const locale = normalizeLang(value) || 'ko';
+  return { locale, text: displayLang(locale), source: 'header', carry: false, saveCookie: false, modern: true };
 }
 
 async function diagnosed(stage, operation) {
@@ -222,15 +276,68 @@ const AGE_TEXT = {
   ko: { confirm: "만 14세 이상입니다", required: "(필수)", under14: "만 14세 미만이에요", needCheck: "만 14세 이상 확인에 체크해 주세요.", notice: "PADIEM은 만 14세 이상부터 가입할 수 있어요.", back: "가입 화면으로 돌아가기", privacy: "개인정보처리방침", terms: "이용약관" },
   en: { confirm: "I am 14 or older", required: "(required)", under14: "I am under 14", needCheck: "Please confirm you are 14 or older.", notice: "You must be 14 or older to sign up for PADIEM.", back: "Back to sign up", privacy: "Privacy Policy", terms: "Terms of Service" },
 };
-const ageText = (lang) => AGE_TEXT[lang] || AGE_TEXT.ko;
-const docLinksPlain = (lang) => { const t = ageText(lang); return `<nav class="padiem-doc-links" aria-label="legal"><a href="/privacy">${esc(t.privacy)}</a><span aria-hidden="true">·</span><a href="/terms">${esc(t.terms)}</a></nav>`; };
-const page = (title, body, lang = 'ko', head = '') => `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${pageStyle}</style>${head}</head><body><main>${body}${docLinksPlain(lang)}<p class="padiem-account-line">${esc(padiemAccountLine(lang))}</p></main></body></html>`;
-const emailFields = (message) => `${message ? `<p class="message">${esc(message)}</p>` : ''}<label for="email">이메일</label><input id="email" name="email" type="email" required maxlength="255" autocomplete="username"><label for="password">비밀번호</label><input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">`;
-const loginFormPage = (action, message, lang = 'ko', signupHref = '') => page('로그인', `<h1>이메일로 로그인</h1><form method="post" action="${esc(action)}">${emailFields(message)}<button class="btn btn-primary" type="submit">로그인</button></form>${signupHref ? `<a class="link" href="${esc(signupHref)}">이메일로 회원가입</a>` : ''}`, lang);
-const signupFormPage = (action, message, lang = 'ko', loginHref = '', carry = '', notice = '', signupHref = '') => {
-  const t = ageText(lang);
-  if (notice) return page('회원가입', `<h1>이메일로 회원가입</h1><p class="padiem-notice" role="alert">${esc(notice)}</p>${signupHref ? `<a class="link" href="${esc(signupHref)}">${esc(t.back)}</a>` : ''}`, lang);
-  return page('회원가입', `<h1>이메일로 회원가입</h1><form method="post" action="${esc(action)}">${carry ? `<input type="hidden" name="carry" value="${esc(carry)}">` : ''}${message ? `<p class="message">${esc(message)}</p>` : ''}<label for="name">이름(선택)</label><input id="name" name="name" type="text" maxlength="160" autocomplete="name">${emailFields('')}<label class="padiem-check" for="ageConfirm"><input id="ageConfirm" name="age_confirm" value="yes" type="checkbox"><span>${esc(t.confirm)} <small>${esc(t.required)}</small></span></label><button id="signupSubmit" class="btn btn-primary" type="submit">회원가입</button><button class="padiem-under14" type="submit" name="under14" value="1">${esc(t.under14)}</button></form>${loginHref ? `<a class="link" href="${esc(loginHref)}">이메일로 로그인</a>` : ''}<script>(function(){var c=document.getElementById("ageConfirm"),b=document.getElementById("signupSubmit");if(!c||!b)return;var f=function(){b.disabled=!c.checked};c.addEventListener("change",f);f()})();</scr'+'ipt>}`, lang);
+const ageText = (lang) => AGE_TEXT[displayLang(lang)] || AGE_TEXT.en;
+const docLinksPlain = (language) => {
+  const t = ageText(language.locale);
+  const suffix = langSuffix(language);
+  return `<nav class="padiem-doc-links" aria-label="legal"><a href="/privacy${esc(suffix)}">${esc(t.privacy)}</a><span aria-hidden="true">·</span><a href="/terms${esc(suffix)}">${esc(t.terms)}</a></nav>`;
+};
+const page = (title, body, language = defaultLanguage, head = '') => {
+  const l = asLanguage(language);
+  return `<!doctype html><html lang="${l.text}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${pageStyle}</style>${head}</head><body><main>${body}${docLinksPlain(l)}<p class="padiem-account-line">${esc(padiemAccountLine(l.locale))}</p></main></body></html>`;
+};
+const PLAIN_TEXT = {
+  ko: { loginTitle: '로그인', loginHeading: '이메일로 로그인', loginSubmit: '로그인', signupLink: '이메일로 회원가입', signupTitle: '회원가입', signupHeading: '이메일로 회원가입', signupSubmit: '회원가입', nameLabel: '이름(선택)', loginLink: '이메일로 로그인', emailLabel: '이메일', passwordLabel: '비밀번호', noticeTitle: '안내', noticeHeading: '안내', choiceTitle: '로그인', choiceHeading: 'PADIEM 로그인', google: 'Google 계정으로 계속', divider: '또는 이메일로', choiceSubmit: '이메일로 로그인', choiceSignup: '이메일로 회원가입' },
+  en: { loginTitle: 'Sign in', loginHeading: 'Sign in with email', loginSubmit: 'Sign in', signupLink: 'Create an account with email', signupTitle: 'Create your account', signupHeading: 'Create your account', signupSubmit: 'Create account', nameLabel: 'Name (optional)', loginLink: 'Sign in with email', emailLabel: 'Email', passwordLabel: 'Password', noticeTitle: 'Notice', noticeHeading: 'Notice', choiceTitle: 'Sign in', choiceHeading: 'Sign in to PADIEM', google: 'Continue with Google', divider: 'or with email', choiceSubmit: 'Sign in with email', choiceSignup: 'Create an account with email' },
+};
+// Legacy Accept-Language-only en requests keep their frozen plain-screen bytes.
+const LEGACY_EN_PLAIN = { loginTitle: '로그인', loginHeading: '이메일로 로그인', loginSubmit: '로그인', signupLink: '이메일로 회원가입', signupTitle: '회원가입', signupHeading: '이메일로 회원가입', signupSubmit: '회원가입', nameLabel: '이름(선택)', loginLink: '이메일로 로그인', emailLabel: '이메일', passwordLabel: '비밀번호', noticeTitle: '안내', noticeHeading: '안내', choiceTitle: '로그인', choiceHeading: 'PADIEM 로그인', google: 'Google 계정으로 계속', divider: '또는 이메일로', choiceSubmit: '이메일로 로그인', choiceSignup: '이메일로 회원가입' };
+const plainText = (language) => {
+  const base = PLAIN_TEXT[language.text] || PLAIN_TEXT.en;
+  return !language.modern && language.text === 'en' ? { ...base, ...LEGACY_EN_PLAIN } : base;
+};
+const WORKER_ERRORS = {
+  ko: {
+    tooManyAttempts: '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+    attemptsExceeded: '시도 횟수가 초과되었습니다. 처음부터 다시 로그인해 주세요.',
+    emailPasswordFormat: '이메일과 비밀번호 형식을 확인해 주세요.',
+    emailPasswordMissing: '이메일 주소와 비밀번호를 입력해 주세요.',
+    signupAccountExists: '이미 PADIEM 계정이 있는 이메일입니다. 로그인해 주세요.',
+    loginAccountUnknown: '이 이메일의 PADIEM 계정을 확인할 수 없습니다. 처음 가입한 방법으로 로그인하거나 문의해 주세요.',
+    accountDeletedSignup: '탈퇴한 계정입니다. 같은 이메일로 새로 가입해 주세요.',
+    unavailable: '지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    connectFailed: '로그인 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+    invalidCredentials: '이메일 또는 비밀번호가 올바르지 않습니다.',
+    emailInUse: '이미 사용 중인 이메일입니다.',
+    invalidInput: '입력 정보를 확인해 주세요.',
+    deletedStart: '탈퇴한 계정입니다. 다시 시작하려면 새 계정으로 가입해 주세요.',
+  },
+  en: {
+    tooManyAttempts: 'Too many sign-in attempts. Please try again shortly.',
+    attemptsExceeded: 'Too many attempts. Please sign in again from the start.',
+    emailPasswordFormat: 'Check your email and password format.',
+    emailPasswordMissing: 'Enter your email address and password.',
+    signupAccountExists: 'An account with this email already exists. Please sign in.',
+    loginAccountUnknown: 'We could not confirm the PADIEM account for this email. Sign in the way you first signed up, or contact us.',
+    accountDeletedSignup: 'This account has been closed. Please sign up again with the same email.',
+    unavailable: 'This cannot be completed right now. Please try again shortly.',
+    connectFailed: 'Cannot connect to the sign-in service. Please try again shortly.',
+    invalidCredentials: 'Incorrect email or password.',
+    emailInUse: 'This email is already in use.',
+    invalidInput: 'Check the information you entered.',
+    deletedStart: 'This account has been closed. Please sign up with a new account to start again.',
+  },
+};
+const workerErrors = (language) => WORKER_ERRORS[language.text] || WORKER_ERRORS.en;
+const emailFields = (message, t) => `${message ? `<p class="message">${esc(message)}</p>` : ''}<label for="email">${esc(t.emailLabel)}</label><input id="email" name="email" type="email" required maxlength="255" autocomplete="username"><label for="password">${esc(t.passwordLabel)}</label><input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">`;
+const loginFormPage = (action, message, language = defaultLanguage, signupHref = '') => {
+  const l = asLanguage(language), t = plainText(l);
+  return page(t.loginTitle, `<h1>${esc(t.loginHeading)}</h1><form method="post" action="${esc(action)}">${emailFields(message, t)}<button class="btn btn-primary" type="submit">${esc(t.loginSubmit)}</button></form>${signupHref ? `<a class="link" href="${esc(signupHref)}">${esc(t.signupLink)}</a>` : ''}`, l);
+};
+const signupFormPage = (action, message, language = defaultLanguage, loginHref = '', carry = '', notice = '', signupHref = '') => {
+  const l = asLanguage(language), t = plainText(l), a = ageText(l.locale);
+  if (notice) return page(t.signupTitle, `<h1>${esc(t.signupHeading)}</h1><p class="padiem-notice" role="alert">${esc(notice)}</p>${signupHref ? `<a class="link" href="${esc(signupHref)}">${esc(a.back)}</a>` : ''}`, l);
+  return page(t.signupTitle, `<h1>${esc(t.signupHeading)}</h1><form method="post" action="${esc(action)}">${carry ? `<input type="hidden" name="carry" value="${esc(carry)}">` : ''}${message ? `<p class="message">${esc(message)}</p>` : ''}<label for="name">${esc(t.nameLabel)}</label><input id="name" name="name" type="text" maxlength="160" autocomplete="name">${emailFields('', t)}<label class="padiem-check" for="ageConfirm"><input id="ageConfirm" name="age_confirm" value="yes" type="checkbox"><span>${esc(a.confirm)} <small>${esc(a.required)}</small></span></label><button id="signupSubmit" class="btn btn-primary" type="submit">${esc(t.signupSubmit)}</button><button class="padiem-under14" type="submit" name="under14" value="1">${esc(a.under14)}</button></form>${loginHref ? `<a class="link" href="${esc(loginHref)}">${esc(t.loginLink)}</a>` : ''}<script>(function(){var c=document.getElementById("ageConfirm"),b=document.getElementById("signupSubmit");if(!c||!b)return;var f=function(){b.disabled=!c.checked};c.addEventListener("change",f);f()})();</scr'+'ipt>}`, l);
 };
 // #7818: the 14-or-older confirmation gates every email signup. The
 // browser disables the submit until the box is checked; the server refuses
@@ -238,41 +345,53 @@ const signupFormPage = (action, message, lang = 'ko', loginHref = '', carry = ''
 // re-rendered same-skin screen, or null when the confirmation is present.
 // The posted brand/carry fields only pick the re-rendered skin and its back
 // links; the carry values were already on the signup screen.
-function signupAgeGateResponse({ form, lang, action, render }) {
+function signupAgeGateResponse({ form, language, action, render }) {
+  const l = asLanguage(language);
   const postedBrand = resolveBrand(one(form, 'brand'));
   const postedTheme = resolveTheme(postedBrand, one(form, 'lt_theme'));
   let postedCarry = '';
   try {
     const q = new URLSearchParams(one(form, 'carry'));
-    if (q.get('client_id') && q.get('redirect_uri')) postedCarry = q.toString();
+    if (q.get('client_id') && q.get('redirect_uri')) {
+      if (l.carry && !q.get('lang')) q.set('lang', l.locale);
+      postedCarry = q.toString();
+    }
   } catch { /* a forged carry only affects the refuser's own links */ }
-  const loginHref = postedCarry ? '/login?' + postedCarry : '';
-  const signupHref = postedCarry ? '/signup?' + postedCarry : '';
+  const loginHref = postedCarry ? carryLang('/login?' + postedCarry, l) : '';
+  const signupHref = postedCarry ? carryLang('/signup?' + postedCarry, l) : '';
   if (one(form, 'under14') === '1') {
     return render(postedBrand
-      ? brandUnderagePage({ brand: postedBrand, theme: postedTheme, lang, signupHref })
-      : signupFormPage(action, '', lang, '', postedCarry, ageText(lang).notice, signupHref));
+      ? brandUnderagePage({ brand: postedBrand, theme: postedTheme, lang: l.locale, signupHref })
+      : signupFormPage(action, '', l, '', postedCarry, ageText(l.locale).notice, signupHref));
   }
   if (one(form, 'age_confirm') !== 'yes') {
-    const s = postedBrand ? (postedBrand.strings[lang] || postedBrand.strings.ko) : ageText(lang);
+    const s = postedBrand ? (postedBrand.strings[displayLang(l.locale)] || postedBrand.strings.ko) : ageText(l.locale);
     return render(postedBrand
-      ? brandSignupPage({ brand: postedBrand, theme: postedTheme, lang, formAction: action, loginHref, message: s.needCheck, carry: postedCarry })
-      : signupFormPage(action, s.needCheck, lang, loginHref, postedCarry));
+      ? brandSignupPage({ brand: postedBrand, theme: postedTheme, lang: l.locale, formAction: action, loginHref, message: s.needCheck, carry: postedCarry })
+      : signupFormPage(action, s.needCheck, l, loginHref, postedCarry));
   }
   return null;
 };
-const messagePage = (message, lang = 'ko') => page('안내', `<h1>안내</h1><p class="message" role="status">${esc(message)}</p>`, lang);
+const messagePage = (message, language = defaultLanguage) => {
+  const l = asLanguage(language), t = plainText(l);
+  return page(t.noticeTitle, `<h1>${esc(t.noticeHeading)}</h1><p class="message" role="status">${esc(message)}</p>`, l);
+};
 const htmlPage = (status, body, extra = {}) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer', ...extra } });
 // #7679: the one screen an email signup lands on before returning to the
 // service. A registered brand renders it inside its own skin.
-const signupCompletePage = ({ brand, theme, lang, email, continueHref, mailNotice = false, resend = '', resendStatus = '' }) => {
-  if (brand) return brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice, resend, resendStatus });
-  const text = signupCompleteText(lang);
+const signupCompletePage = ({ brand, theme, lang, language, email, continueHref, mailNotice = false, resend = '', resendStatus = '' }) => {
+  const l = language ? asLanguage(language) : asLanguage(lang);
+  const locale = language ? l.locale : (lang || l.locale);
+  const resendAction = carryLang('/signup/confirmation/resend', l);
+  if (brand) return brandSignupCompletePage({ brand, theme, lang: locale, email, continueHref, mailNotice, resend, resendStatus, resendAction });
+  const text = signupCompleteText(locale);
   const completeCss = `${PLAIN_SIGNUP_COMPLETE_CSS}${resend ? SIGNUP_RESEND_CSS : ''}`;
-  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice, resend, resendStatus }), lang, `${mailNotice ? '' : signupCompleteRefresh(continueHref)}<style>${completeCss}</style>`);
+  return page(text.title, signupCompleteBody({ text, action: text.action, email, href: continueHref, buttonClass: 'btn btn-primary', mailNotice, resend, resendStatus, resendAction }), l, `${mailNotice ? '' : signupCompleteRefresh(continueHref)}<style>${completeCss}</style>`);
 };
-const loginChoicePage = (googleHref, formAction, signupHref, lang = 'ko') => page('로그인', `<h1>PADIEM 로그인</h1><a class="btn" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">Google 계정으로 계속</a><div class="divider"><span>또는 이메일로</span></div><form method="post" action="${esc(formAction)}">${emailFields('')}<button class="btn btn-primary" type="submit">이메일로 로그인</button></form><a class="link" href="${esc(signupHref)}">이메일로 회원가입</a>`, lang);
-
+const loginChoicePage = (googleHref, formAction, signupHref, language = defaultLanguage) => {
+  const l = asLanguage(language), t = plainText(l);
+  return page(t.choiceTitle, `<h1>${esc(t.choiceHeading)}</h1><a class="btn" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">${esc(t.google)}</a><div class="divider"><span>${esc(t.divider)}</span></div><form method="post" action="${esc(formAction)}">${emailFields('', t)}<button class="btn btn-primary" type="submit">${esc(t.choiceSubmit)}</button></form><a class="link" href="${esc(signupHref)}">${esc(t.choiceSignup)}</a>`, l);
+};
 // Per-IP fixed-minute window for the email form POST. The window uses the
 // replay-memory DO (claimAssertion): N slots per (ip, minute), each claimed at
 // most once, so the check is durable and serialized without a new primitive.
@@ -296,7 +415,6 @@ async function allowPasswordAttempt(stateFor, ip, now, limit = 10) {
 // recovery source digest, so a blocked address is unlocked when its window
 // rolls over, without operator action.
 const LOGIN_FAILURE_DAILY = 50, SIGNUP_HOURLY = 5, RECOVERY_DAILY = 10;
-const TOO_MANY_ATTEMPTS = '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.';
 
 // 대표 결정 2026-11-25: PADIEM_AUTH_TRUSTED_SOURCE_HASHES는 쉼표로 구분된
 // SHA-256 해시 목록(소문자 hex)만 받는다. 해시는 cf-connecting-ip 헤더 원문의
@@ -423,7 +541,7 @@ async function adminAuthorized(request, adminSecret) {
   return mismatch === 0;
 }
 
-const deletedGoogleAccountResponse = (request) => htmlPage(403, messagePage('탈퇴한 계정입니다. 다시 시작하려면 새 계정으로 가입해 주세요.', resolveLang(request.headers.get('accept-language'))));
+const deletedGoogleAccountResponse = (language) => { const l = asLanguage(language); return htmlPage(403, messagePage(workerErrors(l).deletedStart, l)); };
 const DELETED_ACCOUNT = Object.freeze({ state: 'deleted' });
 
 // An adapter is injected in tests; the deployed entry point selects DO or the signed COM2 store.
@@ -441,7 +559,10 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const record = await stateFor('google-account-registry').accountCreatedAt({ accountId });
     return record ? record.account_created_at : null;
   };
-  const passwordPage = (status, body, lang, extra = {}) => htmlPage(status, recoveryEnabled ? addRecoveryLink(body, lang, findEnabled) : body, extra);
+  const passwordPage = (status, body, lang, extra = {}) => {
+    const l = asLanguage(lang);
+    return htmlPage(status, recoveryEnabled ? addRecoveryLink(body, l.locale, findEnabled, langSuffix(l)) : body, extra);
+  };
   // #7679: the optional confirmation mail after an email signup, on its own switch.
   const confirmEnabled = passwordRpcConfigured && recoverySwitch(emailConfirmationEnabled);
   // The registry admits a mail first (live account, not confirmed, budgets).
@@ -454,7 +575,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   // Asks Chat to mail the link and keeps only the digest Chat reports for it.
   async function sendEmailConfirmation({ registry, fingerprint, epoch, email, userId, lang, current, redirectUri }) {
     const path = '/internal/email-confirmation/send';
-    const body = encoder.encode(JSON.stringify({ email, lang: lang === 'en' ? 'en' : 'ko', product_user_id: userId }));
+    const body = encoder.encode(JSON.stringify({ email, lang: lang === 'ko' ? 'ko' : 'en', product_user_id: userId }));
     const response = await fetcher(passwordRpcOrigin.replace(/\/+$/, '') + path, { method: 'POST', redirect: 'manual', headers: await passwordRpcHeaders(passwordRpcSecret, path, body, current), body });
     const data = response.status === 200 ? await response.json() : null;
     if (data?.ok !== true || !validConfirmationDigest(data.token_digest)) return false;
@@ -487,7 +608,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         !validRecoveryEmail(data.email) ||
         !/^usr_[A-Za-z0-9_-]{1,79}$/.test(data.userId ?? '') ||
         !Object.hasOwn(clients, data.client ?? '') ||
-        !['ko', 'en'].includes(data.lang) ||
+        !AUTH_LANGS.includes(data.lang ?? '') ||
         typeof data.theme !== 'string' ||
         typeof data.continueHref !== 'string' || !secureHref ||
         !(data.redirectUri === null || (typeof data.redirectUri === 'string' && /^https:\/\//.test(data.redirectUri)))) return null;
@@ -504,24 +625,29 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   // large request router above it does not grow. The verified identity is kept
   // in the server-side DO; the browser only carries the opaque handle.
   const AGE_CONFIRM_TTL_SECONDS = 600;
-  const ageConfirmFormPage = (action, handle, lang = 'ko', message = '') => {
-    const a = AGE_CONFIRM_TEXT[lang] || AGE_CONFIRM_TEXT.ko;
-    const t = ageText(lang);
+  const ageConfirmFormPage = (action, handle, language = defaultLanguage, message = '') => {
+    const l = asLanguage(language), text = l.text;
+    const a = AGE_CONFIRM_TEXT[text] || AGE_CONFIRM_TEXT.en;
+    const t = ageText(l.locale);
     const script = '<scr' + 'ipt>(function(){var c=document.getElementById("ageConfirm"),b=document.getElementById("signupSubmit");if(!c||!b)return;var f=function(){b.disabled=!c.checked};c.addEventListener("change",f);f()})();(function(){var b=document.getElementById("signupSubmit");if(!b||!b.form)return;var s=false;b.form.addEventListener("submit",function(e){if(s){e.preventDefault();return}s=true;setTimeout(function(){b.disabled=true},0)})})();</scr' + 'ipt>';
-    return page(a.title, `<h1 id="age-confirm-title">${esc(a.title)}</h1><p class="padiem-notice">${esc(a.lead)}</p><form method="post" action="${esc(action)}"><input type="hidden" name="handle" value="${esc(handle)}">${message ? `<p class="message">${esc(message)}</p>` : ''}<label class="padiem-check age-screen" for="ageConfirm"><input id="ageConfirm" name="age_confirm" value="yes" type="checkbox"><span>${esc(t.confirm)} <small>${esc(t.required)}</small></span></label><button id="signupSubmit" class="btn btn-primary" type="submit">${esc(a.submit)}</button><button class="padiem-under14" type="submit" name="under14" value="1">${esc(t.under14)}</button></form>${script}`, lang, `<style>${AGE_CONFIRM_PLAIN_CSS}</style>`);
+    return page(a.title, `<h1 id="age-confirm-title">${esc(a.title)}</h1><p class="padiem-notice">${esc(a.lead)}</p><form method="post" action="${esc(action)}"><input type="hidden" name="handle" value="${esc(handle)}">${message ? `<p class="message">${esc(message)}</p>` : ''}<label class="padiem-check age-screen" for="ageConfirm"><input id="ageConfirm" name="age_confirm" value="yes" type="checkbox"><span>${esc(t.confirm)} <small>${esc(t.required)}</small></span></label><button id="signupSubmit" class="btn btn-primary" type="submit">${esc(a.submit)}</button><button class="padiem-under14" type="submit" name="under14" value="1">${esc(t.under14)}</button></form>${script}`, l, `<style>${AGE_CONFIRM_PLAIN_CSS}</style>`);
   };
-  const ageConfirmNoticePage = (lang) => {
-    const a = AGE_CONFIRM_TEXT[lang] || AGE_CONFIRM_TEXT.ko;
-    return page(a.notice, `<h1>${esc(a.notice)}</h1><p class="padiem-notice" role="alert">${esc(ageText(lang).notice)}</p>`, lang);
+  const ageConfirmNoticePage = (language) => {
+    const l = asLanguage(language);
+    const a = AGE_CONFIRM_TEXT[l.text] || AGE_CONFIRM_TEXT.en;
+    return page(a.notice, `<h1>${esc(a.notice)}</h1><p class="padiem-notice" role="alert">${esc(ageText(l.locale).notice)}</p>`, l);
   };
-  const ageConfirmRender = ({ brand, theme, lang, handle, message = '', action = '/age-confirm/google' }) => brand
-    ? brandAgeConfirmPage({ brand, theme, lang, formAction: action, handle, message })
-    : ageConfirmFormPage(action, handle, lang, message);
+  const ageConfirmRender = ({ brand, theme, lang, language, handle, message = '', action = '/age-confirm/google' }) => {
+    const l = language ? asLanguage(language) : asLanguage(lang || 'ko');
+    return brand
+      ? brandAgeConfirmPage({ brand, theme, lang: l.locale, formAction: action, handle, message })
+      : ageConfirmFormPage(action, handle, l, message);
+  };
   const ageConfirmAction = (data) => data.provider === 'password' ? '/age-confirm/password' : '/age-confirm/google';
 
   // Shared tail of a Google login: resolve the account, record the confirmation
   // when one was just given, issue the short code and return to the service.
-  async function finishGoogleLogin({ request, current, pending, subject, userId, fingerprint, profile, stateKey, confirm = false }) {
+  async function finishGoogleLogin({ request, current, pending, subject, userId, fingerprint, profile, stateKey, confirm = false, language }) {
     const registry = stateFor('google-account-registry');
     const account = await diagnosed('identity_lookup_failed', async () => {
       const result = await registry.resolveAccount({
@@ -532,7 +658,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (!result || result.state !== 'active' || !/^sub_[A-Za-z0-9_-]+$/.test(result.account_id ?? '')) throw new Error('identity authority failed');
       return result;
     });
-    if (account.state === 'deleted') return deletedGoogleAccountResponse(request);
+    if (account.state === 'deleted') return deletedGoogleAccountResponse(language || requestLanguage(request, new URL(request.url)));
     // An existing account returns from resolveAccount before the confirmation
     // is written. putAccount is first-wins, so this never overwrites a record.
     if (confirm) await registry.putAccount({ fingerprint, accountId: account.account_id, ageConfirmedAt: current, now: current });
@@ -554,8 +680,8 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
 
   // Shared first step: park the verified identity in the server-side store and
   // show the PR 1 gate. The browser gets only an opaque, cookie-bound handle.
-  async function parkAndShowAgeGate({ request, current, pending, stateKey, browser, payload, action }) {
-    const lang = resolveLang(request.headers.get('accept-language'));
+  async function parkAndShowAgeGate({ request, current, pending, stateKey, browser, payload, action, language }) {
+    const l = storedLanguage(language || requestLanguage(request, new URL(request.url)), pending.lt_lang);
     const brand = resolveBrand(pending.client);
     const theme = resolveTheme(brand, pending.lt_theme || brand?.defaultTheme);
     const handle = random();
@@ -563,20 +689,21 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       ...payload, stateKey,
       client: pending.client, redirect: pending.redirect,
       serviceState: pending.service_state, serviceChallenge: pending.service_challenge,
-      ltTheme: pending.lt_theme || null,
+      ltTheme: pending.lt_theme || null, ltLang: l.locale,
     };
     await diagnosed('age_confirm_store_failed', async () => stateFor('google-age-confirmation').createAgeConfirmation({
       handleDigest: await digest(handle), browserDigest: await digest(browser),
       payload: JSON.stringify(record), expires: current + AGE_CONFIRM_TTL_SECONDS, now: current,
     }));
-    return passwordPage(200, ageConfirmRender({ brand, theme, lang, handle, action }), lang,
+    const carriedAction = carryLang(action, l);
+    return passwordPage(200, ageConfirmRender({ brand, theme, language: l, handle, action: carriedAction }), l,
       { 'set-cookie': cookieHeader(browser, AGE_CONFIRM_TTL_SECONDS) });
   }
 
-  async function googleAgeConfirmStart({ request, current, pending, stateKey, browser, subject, fingerprint, userId, profile }) {
+  async function googleAgeConfirmStart({ request, current, pending, stateKey, browser, subject, fingerprint, userId, profile, language }) {
     const fields = profileClaimAllowlist(clients[pending.client]);
     return parkAndShowAgeGate({
-      request, current, pending, stateKey, browser, action: '/age-confirm/google',
+      request, current, pending, stateKey, browser, action: '/age-confirm/google', language,
       payload: {
         provider: 'google', subject, fingerprint, userId,
         profile: fields.length ? (profile || {}) : null,
@@ -586,15 +713,15 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
 
   // A legacy email account has no confirmation row. Gate it at login, before
   // the code is issued, with the same screen and the same server-side store.
-  function passwordAgeConfirmStart({ request, current, pending, stateKey, browser, fingerprint, userId, subject, credentialEpoch }) {
+  function passwordAgeConfirmStart({ request, current, pending, stateKey, browser, fingerprint, userId, subject, credentialEpoch, language }) {
     return parkAndShowAgeGate({
-      request, current, pending, stateKey, browser, action: '/age-confirm/password',
+      request, current, pending, stateKey, browser, action: '/age-confirm/password', language,
       payload: { provider: 'password', subject, fingerprint, userId, credentialEpoch },
     });
   }
 
   // Shared second step: the form posts back with only the opaque handle.
-  async function ageConfirmSubmit(request, current, expectProvider, resume) {
+  async function ageConfirmSubmit(request, current, expectProvider, resume, language) {
     const contentLength = Number(request.headers.get('content-length') || '0');
     if (contentLength > 4096) return json(400, { error: 'invalid_request' });
     const form = new URLSearchParams(await request.text());
@@ -607,7 +734,6 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     };
     if (!handle || !opaque.test(handle)) return refuse(handle ? 'handle_malformed' : 'handle_missing');
     if (!opaque.test(browser)) return refuse(browser ? 'cookie_malformed' : ((request.headers.get('cookie') || '').includes(`${cookie}=`) ? 'cookie_duplicate' : 'cookie_missing'));
-    const lang = resolveLang(request.headers.get('accept-language'));
     const store = stateFor('google-age-confirmation');
     const handleDigest = await digest(handle), browserDigest = await digest(browser);
     // A repeat of an already confirmed form (double click, browser resend)
@@ -634,16 +760,17 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     // the form's cosmetic fields are never trusted for the rendered notice.
     const brand = resolveBrand(data.client);
     const theme = resolveTheme(brand, data.ltTheme || one(form, 'lt_theme'));
-    const action = ageConfirmAction(data);
+    const recordLanguage = storedLanguage(language || requestLanguage(request, new URL(request.url)), data.ltLang);
+    const action = carryLang(ageConfirmAction(data), recordLanguage);
     if (one(form, 'under14') === '1') {
       await store.consumeAgeConfirmation({ handleDigest, browserDigest, now: current });
       return passwordPage(200, brand
-        ? brandAgeNoticePage({ brand, theme, lang })
-        : ageConfirmNoticePage(lang), lang);
+        ? brandAgeNoticePage({ brand, theme, lang: recordLanguage.locale })
+        : ageConfirmNoticePage(recordLanguage), recordLanguage);
     }
     if (one(form, 'age_confirm') !== 'yes') {
-      const s = brand ? (brand.strings[lang] || brand.strings.ko) : ageText(lang);
-      return passwordPage(200, ageConfirmRender({ brand, theme, lang, handle, message: s.needCheck, action }), lang);
+      const s = brand ? (brand.strings[displayLang(recordLanguage.locale)] || brand.strings.ko) : ageText(recordLanguage.locale);
+      return passwordPage(200, ageConfirmRender({ brand, theme, language: recordLanguage, handle, message: s.needCheck, action }), recordLanguage);
     }
     // First-wins claim: a concurrent second submit that read the open record
     // too loses here and follows the first one's result instead.
@@ -653,7 +780,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     }
     let response;
     try {
-      response = await diagnosed('age_confirm_resume_failed', () => resume({ data, brand, theme, lang, handle }));
+      response = await diagnosed('age_confirm_resume_failed', () => resume({ data, brand, theme, lang: recordLanguage.locale, language: recordLanguage, handle }));
     } catch (error) {
       // #9455: a failed resume must not burn the form. Reopen the unrecorded
       // claim so the same browser can submit again; the pending account and
@@ -669,21 +796,21 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     return response;
   }
 
-  async function googleAgeConfirmSubmit(request, current) {
-    return ageConfirmSubmit(request, current, 'google', ({ data, brand, theme, lang }) => {
+  async function googleAgeConfirmSubmit(request, current, language) {
+    return ageConfirmSubmit(request, current, 'google', ({ data, brand, theme, lang, language: recordLanguage }) => {
       const pending = {
         client: data.client, redirect: data.redirect,
         service_state: data.serviceState, service_challenge: data.serviceChallenge,
       };
       return finishGoogleLogin({
         request, current, pending, subject: data.subject, userId: data.userId,
-        fingerprint: data.fingerprint, profile: data.profile, stateKey: data.stateKey, confirm: true,
+        fingerprint: data.fingerprint, profile: data.profile, stateKey: data.stateKey, confirm: true, language: recordLanguage,
       });
-    });
+    }, language);
   }
 
-  async function passwordAgeConfirmSubmit(request, current) {
-    return ageConfirmSubmit(request, current, 'password', ({ data, brand, theme, lang }) => {
+  async function passwordAgeConfirmSubmit(request, current, language) {
+    return ageConfirmSubmit(request, current, 'password', ({ data, brand, theme, lang, language: recordLanguage }) => {
       const pending = {
         client: data.client, redirect: data.redirect,
         service_state: data.serviceState, service_challenge: data.serviceChallenge,
@@ -692,14 +819,16 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         request, current, pending, stateKey: data.stateKey,
         fingerprint: data.fingerprint, userId: data.userId, subject: data.subject,
         credentialEpoch: data.credentialEpoch, register: false, email: data.subject,
-        brand, theme, lang, confirm: true,
+        brand, theme, lang, language: recordLanguage, confirm: true,
       });
-    });
+    }, language);
   }
 
   // Shared tail of an email login: resolve the account, record a confirmation
   // given at the gate, issue the code and return to the service.
-  async function finishPasswordLogin({ request, current, pending, stateKey, fingerprint, userId, subject, credentialEpoch, register, email, brand, theme, lang, confirm = false }) {
+  async function finishPasswordLogin({ request, current, pending, stateKey, fingerprint, userId, subject, credentialEpoch, register, email, brand, theme, lang, language, confirm = false }) {
+    const flowLanguage = language ? asLanguage(language) : asLanguage(lang || 'ko');
+    const locale = flowLanguage.locale;
     const registry = stateFor('google-account-registry');
     const account = await diagnosed('identity_lookup_failed', async () => {
       const result = await registry.resolveAccount({
@@ -719,7 +848,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         confirmationReserved = await reserveEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, source: request.headers.get('cf-connecting-ip'), current });
       } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
       if (confirmationReserved) {
-        const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, userId, lang, current, redirectUri: emailConfirmationRedirectFor(clients[pending.client]) })
+        const mail = sendEmailConfirmation({ registry, fingerprint, epoch: credentialEpoch, email, userId, lang: locale, current, redirectUri: emailConfirmationRedirectFor(clients[pending.client]) })
           .catch(() => { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); });
         if (typeof defer === 'function') defer(mail); else await mail;
       }
@@ -746,16 +875,16 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const leave = { 'set-cookie': cookieHeader('', 0), 'referrer-policy': 'no-referrer' };
     if (register) {
       const resend = confirmationReserved ? await confirmationResendHandle({
-        fingerprint, epoch: credentialEpoch, email, userId, lang, client: pending.client,
+        fingerprint, epoch: credentialEpoch, email, userId, lang: locale, client: pending.client,
         theme, continueHref: target.href, redirectUri: emailConfirmationRedirectFor(clients[pending.client]), current,
       }) : '';
-      return htmlPage(200, signupCompletePage({ brand, theme, lang, email, continueHref: target.href, mailNotice: confirmationReserved, resend }), leave);
+      return htmlPage(200, signupCompletePage({ brand, theme, lang: locale, language: flowLanguage, email, continueHref: target.href, mailNotice: confirmationReserved, resend }), leave);
     }
     return redirect(target.href, leave);
   }
 
-  async function app(request) {
-    const url = new URL(request.url), current = now();
+  async function app(request, url, language) {
+    const current = now();
     // #7818: the shared PADIEM account documents. htmlPage on purpose:
     // passwordPage would inject the optional recovery link into the docs.
     // #8897: ?theme=night|garden forwards into the document shell; unknown
@@ -766,16 +895,16 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     }
     if (url.pathname === '/password/recovery' || url.pathname.startsWith('/password/recovery/')) {
       if (!recoveryEnabled) return json(404, { error: 'not_found' });
-      const lang = resolveLang(request.headers.get('accept-language'));
-      const text = recoveryStrings(lang, findEnabled);
+      const text = recoveryStrings(language.locale, findEnabled);
+      const recoverySuffix = langSuffix(language);
       if (request.method === 'GET' && (url.pathname === '/password/recovery' || url.pathname === '/password/recovery/confirm')) {
-        return htmlPage(200, recoveryPage(url.pathname.endsWith('/confirm') ? 'confirm' : 'request', lang, findEnabled));
+        return htmlPage(200, recoveryPage(url.pathname.endsWith('/confirm') ? 'confirm' : 'request', language.locale, findEnabled, recoverySuffix));
       }
       if (request.method === 'POST' && url.pathname === '/password/recovery/request') {
         // #7789: the day budget of reset requests is charged per address
         // before any lookup, so the refusal says nothing about the address.
         if (!await allowWindowAttempt(stateFor, 'recovery-gate', request.headers.get('cf-connecting-ip') || 'unknown', current, 86400, RECOVERY_DAILY)) {
-          return htmlPage(429, messagePage(TOO_MANY_ATTEMPTS, lang));
+          return htmlPage(429, messagePage(workerErrors(language).tooManyAttempts, language));
         }
         const submitted = recoveryBody(request).then(body => new URLSearchParams(body));
         const work = async () => {
@@ -808,7 +937,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         if (findEnabled && typeof defer === 'function') { await submitted.catch(() => {}); defer(work()); }
         else await work();
         // Same bytes for an unknown address, throttling, RPC or mail failure.
-        return htmlPage(202, recoveryPage('requested', lang, findEnabled));
+        return htmlPage(202, recoveryPage('requested', language.locale, findEnabled, recoverySuffix));
       }
       if (request.method === 'POST' && url.pathname === '/password/recovery/confirm') {
         let data;
@@ -831,8 +960,8 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     }
     if (url.pathname === '/email/confirm') {
       if (!confirmEnabled) return json(404, { error: 'not_found' });
-      const text = confirmationStrings(resolveLang(request.headers.get('accept-language')));
-      if (request.method === 'GET') return htmlPage(200, confirmationPage(resolveLang(request.headers.get('accept-language'))));
+      const text = confirmationStrings(language.locale);
+      if (request.method === 'GET') return htmlPage(200, confirmationPage(language.locale, langSuffix(language)));
       if (request.method !== 'POST') return json(404, { error: 'not_found' });
       // Expired, used, unknown and malformed links share this one answer.
       const refused = () => json(400, { ok: false, error: 'email_confirmation_invalid', message: text.invalid });
@@ -852,11 +981,10 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (request.method !== 'POST') return json(404, { error: 'not_found' });
       const contentLength = Number(request.headers.get('content-length') || '0');
       if (contentLength > 4096) return json(400, { error: 'invalid_request' });
-      const lang = resolveLang(request.headers.get('accept-language'));
       const form = new URLSearchParams(await request.text());
       const handle = one(form, 'resend');
       const context = await readConfirmationResend(handle, current);
-      if (!context) return htmlPage(400, messagePage(signupCompleteText(lang).resendExpired, lang));
+      if (!context) return htmlPage(400, messagePage(signupCompleteText(language.locale).resendExpired, language));
       // The same account, source and budget as the signup mail: a resend only
       // repeats the reservation the signup already made, never bypasses it.
       const registry = stateFor('google-account-registry');
@@ -870,11 +998,12 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
           sent = await sendEmailConfirmation({ registry, fingerprint: context.fingerprint, epoch: context.epoch, email: context.email, userId: context.userId, lang: context.lang, current, redirectUri: context.redirectUri });
         } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
       }
+      const contextLanguage = storedLanguage(language, context.lang);
       const brand = resolveBrand(context.client);
       const theme = resolveTheme(brand, context.theme);
-      const text = signupCompleteText(context.lang);
+      const text = signupCompleteText(contextLanguage.locale);
       return htmlPage(200, signupCompletePage({
-        brand, theme, lang: context.lang, email: context.email, continueHref: context.continueHref,
+        brand, theme, lang: contextLanguage.locale, language: contextLanguage, email: context.email, continueHref: context.continueHref,
         mailNotice: true, resend: handle, resendStatus: sent ? text.resent : text.resendUnavailable,
       }));
     }
@@ -1147,10 +1276,11 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       // and an unknown value stays on the brand's default (night).
       const brand = resolveBrand(id);
       const theme = resolveTheme(brand, one(url.searchParams, 'lt_theme'));
-      const lang = resolveLang(request.headers.get('accept-language'));
+      const loginLanguage = language;
+      const lang = loginLanguage.locale;
       const fields = profileClaimAllowlist(client);
       const object = random(), stateSecret = random(), browser = random(), nonce = random(), verifier = random();
-      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme') });
+      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme'), ltLang: loginLanguage.modern ? loginLanguage.locale : null });
       const cookieSet = cookieHeader(browser, 600);
       // The email choice/signup screens create exactly the same login state and
       // browser cookie as the Google redirect does; the email form POST later
@@ -1159,19 +1289,20 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (passwordChoiceEnabled(client)) {
         const carry = new URLSearchParams({ client_id: id, redirect_uri: returnTo, state: serviceState, code_challenge: challenge, code_challenge_method: 'S256' });
         if (brand) carry.set('lt_theme', theme);
+        if (loginLanguage.carry) carry.set('lang', loginLanguage.locale);
         if (url.pathname === '/login' && one(url.searchParams, 'provider') !== 'google') {
-          const formAction = `/login/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`;
+          const formAction = carryLang(`/login/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`, loginLanguage);
           const body = brand
             ? brandLoginPage({ brand, theme, lang, googleHref: `/login/google?${carry}`, formAction, signupHref: `/signup?${carry}` })
-            : loginChoicePage(`/login/google?${carry}`, formAction, `/signup?${carry}`, lang);
-          return passwordPage(200, body, lang, { 'set-cookie': cookieSet });
+            : loginChoicePage(`/login/google?${carry}`, formAction, `/signup?${carry}`, loginLanguage);
+          return passwordPage(200, body, loginLanguage, { 'set-cookie': cookieSet });
         }
         if (url.pathname === '/signup') {
-          const formAction = `/signup/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`;
+          const formAction = carryLang(`/signup/password?state=${encodeURIComponent(`${object}.${stateSecret}`)}`, loginLanguage);
           const body = brand
             ? brandSignupPage({ brand, theme, lang, formAction, loginHref: `/login?${carry}`, carry: carry.toString() })
-            : signupFormPage(formAction, '', lang, `/login?${carry}`, carry.toString());
-          return passwordPage(200, body, lang, { 'set-cookie': cookieSet });
+            : signupFormPage(formAction, '', loginLanguage, `/login?${carry}`, carry.toString());
+          return passwordPage(200, body, loginLanguage, { 'set-cookie': cookieSet });
         }
       }
       if (url.pathname === '/signup') return json(404, { error: 'not_found' });
@@ -1180,8 +1311,8 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       for (const [k, v] of Object.entries(values)) google.searchParams.set(k, v);
       return redirect(google.href, { 'set-cookie': cookieSet });
     }
-    if (url.pathname === '/age-confirm/google' && request.method === 'POST') return googleAgeConfirmSubmit(request, current);
-    if (url.pathname === '/age-confirm/password' && request.method === 'POST') return passwordAgeConfirmSubmit(request, current);
+    if (url.pathname === '/age-confirm/google' && request.method === 'POST') return googleAgeConfirmSubmit(request, current, language);
+    if (url.pathname === '/age-confirm/password' && request.method === 'POST') return passwordAgeConfirmSubmit(request, current, language);
     if ((url.pathname === '/login/password' || url.pathname === '/signup/password') && request.method === 'POST') {
       if (!passwordRpcConfigured) return json(404, { error: 'not_found' });
       const register = url.pathname === '/signup/password';
@@ -1193,12 +1324,14 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       const email = one(form, 'email').trim().toLowerCase();
       const password = one(form, 'password');
       const name = one(form, 'name').trim().slice(0, 160);
-      const action = `${register ? '/signup/password' : '/login/password'}?state=${encodeURIComponent(state.join('.'))}`;
-      const lang = resolveLang(request.headers.get('accept-language'));
-      const formError = (message) => passwordPage(200, register ? signupFormPage(action, message, lang) : loginFormPage(action, message, lang), lang);
+      const baseAction = `${register ? '/signup/password' : '/login/password'}?state=${encodeURIComponent(state.join('.'))}`;
+      let action = carryLang(baseAction, language);
+      let flowLanguage = language;
+      let err = workerErrors(flowLanguage);
+      const formError = (message) => passwordPage(200, register ? signupFormPage(action, message, flowLanguage) : loginFormPage(action, message, flowLanguage), flowLanguage);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255 || password.length < 1 || password.length > 128 ||
           (register && /[\x00-\x1f\x7f]/.test(name))) {
-        return formError(register ? '이메일과 비밀번호 형식을 확인해 주세요.' : '이메일 주소와 비밀번호를 입력해 주세요.');
+        return formError(register ? err.emailPasswordFormat : err.emailPasswordMissing);
       }
       // #7789: a request without the address header shares the conservative
       // 'unknown' budget instead of bypassing the gates. A failed login only
@@ -1209,7 +1342,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       const trusted = await isTrustedSource(sourceHeader, trustedHashes);
       console.log(JSON.stringify({ auth_stage: 'password_login_ip_budget', trusted_source: trusted ? 'yes' : 'no' }));
       const failureDay = Math.floor(current / 86400);
-      const tooMany = () => htmlPage(429, messagePage(TOO_MANY_ATTEMPTS, lang));
+      const tooMany = () => htmlPage(429, messagePage(err.tooManyAttempts, flowLanguage));
       if (register && !await allowWindowAttempt(stateFor, 'signup-gate', source, current, 3600, SIGNUP_HOURLY)) return tooMany();
       // 대표 결정 2026-11-25: 신뢰 출발지는 IP 단위 실패 한도(카운트·거절)만
       // 건너뛴다. 계정 단위 잠금(beginPasswordAttempt)과 속도 제한은 그대로다.
@@ -1218,9 +1351,12 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       const attempt = await diagnosed('password_attempt_failed', async () =>
         stateFor(state[0]).beginPasswordAttempt({ stateDigest: await digest(state[1]), browserDigest: await digest(browser), now: current, maxAttempts: 5 }));
       if (!attempt.ok && attempt.reason === 'exhausted') {
-        return htmlPage(429, messagePage('시도 횟수가 초과되었습니다. 처음부터 다시 로그인해 주세요.', lang));
+        return htmlPage(429, messagePage(err.attemptsExceeded, flowLanguage));
       }
       if (!attempt.ok) return json(400, { error: 'invalid_request' });
+      flowLanguage = storedLanguage(language, attempt.login?.lt_lang);
+      err = workerErrors(flowLanguage);
+      action = carryLang(baseAction, flowLanguage);
       // The pending login record already carries the validated client and its
       // redirect/PKCE values, so a form error re-renders the same skin without a
       // new lookup and without trusting anything from the submitted form except
@@ -1233,23 +1369,24 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         code_challenge_method: 'S256',
       });
       if (brand) carry.set('lt_theme', theme);
+      if (flowLanguage.carry && !carry.get('lang')) carry.set('lang', flowLanguage.locale);
       const errorPage = (message) => passwordPage(200, register
         ? (brand
-          ? brandSignupPage({ brand, theme, lang, formAction: action, loginHref: `/login?${carry}`, message, carry: carry.toString() })
-          : signupFormPage(action, message, lang, `/login?${carry}`, carry.toString()))
+          ? brandSignupPage({ brand, theme, lang: flowLanguage.locale, formAction: action, loginHref: carryLang(`/login?${carry}`, flowLanguage), message, carry: carry.toString() })
+          : signupFormPage(action, message, flowLanguage, carryLang(`/login?${carry}`, flowLanguage), carry.toString()))
         : (brand
-          ? brandLoginPage({ brand, theme, lang, formAction: action, signupHref: `/signup?${carry}`, message, showGoogle: false })
-          : loginFormPage(action, message, lang, `/signup?${carry}`)), lang);
+          ? brandLoginPage({ brand, theme, lang: flowLanguage.locale, formAction: action, signupHref: carryLang(`/signup?${carry}`, flowLanguage), message, showGoogle: false })
+          : loginFormPage(action, message, flowLanguage, carryLang(`/signup?${carry}`, flowLanguage))), flowLanguage);
       // #7818: the 14-or-older confirmation gates every email signup.
       if (register) {
-        const refused = signupAgeGateResponse({ form, lang, action, render: (body) => passwordPage(200, body, lang) });
+        const refused = signupAgeGateResponse({ form, language: flowLanguage, action, render: (body) => passwordPage(200, body, flowLanguage) });
         if (refused) return refused;
       }
       const registry = stateFor('google-account-registry');
       const passwordFingerprint = await passwordIdentityFingerprint(identityKey, email);
-      const ownershipUnproven = () => errorPage(recoveryEnabled ? recoveryStrings(lang, findEnabled).refused : register
-        ? '이미 PADIEM 계정이 있는 이메일입니다. 로그인해 주세요.'
-        : '이 이메일의 PADIEM 계정을 확인할 수 없습니다. 처음 가입한 방법으로 로그인하거나 문의해 주세요.');
+      const ownershipUnproven = () => errorPage(recoveryEnabled ? recoveryStrings(flowLanguage.locale, findEnabled).refused : register
+        ? err.signupAccountExists
+        : err.loginAccountUnknown);
       // #7551: a signup never attaches to a live account; checked before the
       // Chat credential is created so a refused signup leaves nothing behind.
       if (register && await registry.passwordBindingRefused({ fingerprint: passwordFingerprint, epoch: '', register: true })) {
@@ -1258,13 +1395,13 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       // Prove deletion before touching the credential: a deleted identity is a
       // distinct outcome from a wrong password, and it must not mint a new sub_.
       if (!register && await registry.identityIsDeleted({ fingerprint: passwordFingerprint })) {
-        return errorPage('탈퇴한 계정입니다. 같은 이메일로 새로 가입해 주세요.');
+        return errorPage(err.accountDeletedSignup);
       }
       if (register) {
         try {
           await flushPendingChatDeletions(registry);
         } catch {
-          return htmlPage(503, messagePage('지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.', lang));
+          return htmlPage(503, messagePage(err.unavailable, flowLanguage));
         }
       }
       const rpcPath = register ? '/internal/password-register' : '/internal/password-verify';
@@ -1274,26 +1411,26 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       try {
         response = await fetcher(passwordRpcOrigin.replace(/\/+$/, '') + rpcPath, { method: 'POST', redirect: 'manual', headers: await passwordRpcHeaders(passwordRpcSecret, rpcPath, rpcBody, current), body: rpcBody });
       } catch {
-        return htmlPage(503, messagePage('로그인 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.', lang));
+        return htmlPage(503, messagePage(err.connectFailed, flowLanguage));
       }
       if (response.status !== 200) {
         if (response.status === 401 && !register) {
           // #7789: only a refused credential charges the day budget; a trusted
           // source never charges it (its rejection is skipped above as well).
           if (!trusted) await stateFor('password-login-gate').loginFailureBudget({ source, day: failureDay, charge: true });
-          return errorPage('이메일 또는 비밀번호가 올바르지 않습니다.');
+          return errorPage(err.invalidCredentials);
         }
         let code = '';
         try { code = String((await response.json())?.error?.code || ''); } catch { /* status-only fallback */ }
-        if (response.status === 409 || code === 'account_exists') return errorPage(recoveryEnabled ? recoveryStrings(lang, findEnabled).refused : '이미 사용 중인 이메일입니다.');
-        if (response.status === 400 && code.startsWith('invalid_')) return errorPage('입력 정보를 확인해 주세요.');
-        return htmlPage(503, messagePage('지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.', lang));
+        if (response.status === 409 || code === 'account_exists') return errorPage(recoveryEnabled ? recoveryStrings(flowLanguage.locale, findEnabled).refused : err.emailInUse);
+        if (response.status === 400 && code.startsWith('invalid_')) return errorPage(err.invalidInput);
+        return htmlPage(503, messagePage(err.unavailable, flowLanguage));
       }
       let data;
-      try { data = await response.json(); } catch { return htmlPage(503, messagePage('지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.', lang)); }
+      try { data = await response.json(); } catch { return htmlPage(503, messagePage(err.unavailable, flowLanguage)); }
       if (data?.ok !== true || !/^usr_[A-Za-z0-9_-]{1,79}$/.test(data.product_user_id ?? '') ||
           !CREDENTIAL_EPOCH.test(data.credential_epoch ?? '')) {
-        return htmlPage(503, messagePage('지금은 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.', lang));
+        return htmlPage(503, messagePage(err.unavailable, flowLanguage));
       }
       const credentialEpoch = data.credential_epoch;
       if (await registry.passwordBindingRefused({ fingerprint: passwordFingerprint, epoch: credentialEpoch, register })) {
@@ -1306,13 +1443,14 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       if (!clients[pending.client]?.redirect_uris?.includes(pending.redirect)) return json(400, { error: 'invalid_callback' });
       // #7818 PR 2: an account created before PR 1 has no confirmation row.
       // Ask once here, after the credential is proven and before the code.
+      const finalLanguage = storedLanguage(flowLanguage, pending.lt_lang);
       if (!register && await registry.ageConfirmedAt({ fingerprint: passwordFingerprint }) === null) {
-        return passwordAgeConfirmStart({ request, current, pending, stateKey: state[0], browser, fingerprint: passwordFingerprint, userId: data.product_user_id, subject: email, credentialEpoch });
+        return passwordAgeConfirmStart({ request, current, pending, stateKey: state[0], browser, fingerprint: passwordFingerprint, userId: data.product_user_id, subject: email, credentialEpoch, language: finalLanguage });
       }
       return finishPasswordLogin({
         request, current, pending, stateKey: state[0], fingerprint: passwordFingerprint,
         userId: data.product_user_id, subject: email, credentialEpoch, register,
-        email, brand, theme, lang,
+        email, brand, theme, lang: finalLanguage.locale, language: finalLanguage,
       });
     }
     if (url.pathname === '/oauth/google/callback' && request.method === 'GET') {
@@ -1321,6 +1459,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       const pending = await diagnosed('login_state_read_failed', async () => stateFor(state[0]).consumeLogin({ stateDigest: await digest(state[1]), browserDigest: await digest(browser), now: current }));
       if (!pending) return json(400, { error: 'invalid_callback' });
       if (!clients[pending.client]?.redirect_uris?.includes(pending.redirect)) return json(400, { error: 'invalid_callback' });
+      const callbackLanguage = storedLanguage(language, pending.lt_lang);
       const googleToken = await diagnosed('google_token_exchange_failed', async () => {
         const response = await diagnosed('google_fetch_failed', () => fetcher('https://oauth2.googleapis.com/token', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: googleClientId, client_secret: googleClientSecret, redirect_uri: CALLBACK, grant_type: 'authorization_code', code, code_verifier: pending.google_verifier }) }));
         if (!response.ok) {
@@ -1335,16 +1474,16 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         return verifyGoogleIdToken({ token: googleToken.id_token, jwks: await keyResponse.json(), clientId: googleClientId, nonce: pending.google_nonce, now: now(), profile: profileClaimAllowlist(clients[pending.client]).length > 0 });
       });
       if (await identityDeletedWithPendingCleanup({ registry: stateFor('google-account-registry'), fingerprint: await identityFingerprint(identityKey, identity.sub), flushPending: flushPendingChatDeletions })) {
-        return deletedGoogleAccountResponse(request);
+        return deletedGoogleAccountResponse(callbackLanguage);
       }
       const fingerprint = await identityFingerprint(identityKey, identity.sub);
       const userId = await googleProductUserId(identity.sub);
       // #7818 PR 2: a first Google account, or an older account that never
       // confirmed, answers the same gate before anything is created or resumed.
       if (await stateFor('google-account-registry').ageConfirmedAt({ fingerprint }) === null) {
-        return googleAgeConfirmStart({ request, current, pending, stateKey: state[0], browser, subject: identity.sub, fingerprint, userId, profile: identity.profile });
+        return googleAgeConfirmStart({ request, current, pending, stateKey: state[0], browser, subject: identity.sub, fingerprint, userId, profile: identity.profile, language: callbackLanguage });
       }
-      return finishGoogleLogin({ request, current, pending, subject: identity.sub, userId, fingerprint, profile: identity.profile, stateKey: state[0] });
+      return finishGoogleLogin({ request, current, pending, subject: identity.sub, userId, fingerprint, profile: identity.profile, stateKey: state[0], language: callbackLanguage });
     }
     if ((url.pathname === '/token' || url.pathname === '/logout') && request.method === 'POST') {
       const bodyStarted = performance.now();
@@ -1426,7 +1565,14 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     }
     return json(404, { error: 'not_found' });
   }
-  return { async fetch(request) { try { return await app(request); } catch { return json(503, { error: 'authentication_unavailable' }); } } };
+  return { async fetch(request) {
+    try {
+      const url = new URL(request.url);
+      const language = requestLanguage(request, url);
+      const response = await app(request, url, language);
+      return withLanguageCookie(response, language);
+    } catch { return json(503, { error: 'authentication_unavailable' }); }
+  } };
 }
 
 export const AUTH_STATE_METHODS = new Set(['createLogin', 'consumeLogin', 'beginPasswordAttempt', 'claimAssertion', 'loginFailureBudget', 'resetLoginFailureBudget', 'createCode', 'exchangeCode', 'inspectRefresh', 'rotate', 'revoke', 'forceRevokeForAccountDeletion', 'indexAccountSession', 'beginAccountDeletion', 'indexedAccountSessions', 'releaseAccountDeletion', 'finalizeAccountDeletion', 'pruneAccountDeletionAudit', 'nextAccountDeletionAuditExpiry', 'resolveAccount', 'accountById', 'accountCreatedAt', 'ageConfirmedAt', 'putAccount', 'createAgeConfirmation', 'readAgeConfirmation', 'consumeAgeConfirmation', 'claimAgeConfirmation', 'releaseAgeConfirmation', 'recordAgeConfirmationResult', 'readAgeConfirmationResult', 'setAccountStatus', 'identityIsDeleted', 'clearIdentityDeletion', 'recordAccountChatUsers', 'accountIdsForChatUser', 'pendingChatAccountDeletions', 'completeChatAccountDeletion', 'passwordBindingRefused', 'emailRecoveryCandidate', 'completeEmailRecovery', 'passwordEmailConfirmed', 'reserveEmailConfirmation', 'recordEmailConfirmationToken', 'completeEmailConfirmation', 'emailConfirmationBackfill', 'getCurrentBookmark', 'onNextSessionRestoreBookmark', 'abort', 'confirmPersonaKeyEmail', 'rollbackConfirmationAdoption']);
