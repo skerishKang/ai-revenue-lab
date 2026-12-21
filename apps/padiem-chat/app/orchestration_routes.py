@@ -1089,9 +1089,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
         raw, request.headers.get("accept")
     ):
         # #6742: 일반 답변도 엔진 토큰이 오는 대로 흘려보낸다. 게이트·등급·PC 순서는 그대로다.
-        # #10202: /api/chat/stream과 같은 계약이다. 첫 글자 전 대기는 120초
-        # stream_first_token_seconds를 쓰고, 첫 글자 뒤에는 기록 사이 공백만
-        # 본다. 이 스트림 길에는 Engine 전체 실행 예산을 보내지 않는다.
+        # #10202: /api/chat/stream 같은 단계별 계약으로 Engine 전체 예산을 보내지 않는다.
         first_token_seconds, idle_seconds = stream_timeout_policy()
         base_kwargs = dict(
             user_id=uid, messages=policy.messages, skill=skill, model_id=policy.model_id,
