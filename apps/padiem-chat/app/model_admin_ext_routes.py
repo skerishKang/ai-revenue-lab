@@ -27,6 +27,10 @@ from .b14_model_ops_source import (
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import _catalog_limits, _central_admin, _error
 from .model_admin_source_limits import use_source_limits
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 REGISTRY_ROUTE = "/api/admin/model-admin/registry"
 PROBE_ROUTE = "/api/admin/model-admin/model-probe"
@@ -297,7 +301,9 @@ async def _dispatch(
         code = exc.code
         http_status = 503 if code.endswith("unconfigured") else 502
         return _error(http_status, code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_ext_routes", stage="model_admin_dispatch", exc=exc)
         return _error(502, "b14_model_ops_unavailable")
     return _relay_payload(status, response, path=path)
 

@@ -317,11 +317,20 @@ async def dispatch_chat_pc_command(
 
     pc_tools = pc_context.get("pc_tools") if isinstance(pc_context, Mapping) else None
     device_id = pc_tools.get("device_id") if isinstance(pc_tools, Mapping) else None
+    from .pc_owner_link import owner_link_command_mode
+
+    link_node, link_user_mode = await owner_link_command_mode(
+        request, owner_id=uid, device_id=device_id,
+    )
+    if device_id is None and link_node is not None:
+        device_id = link_node
+    dispatch_args = {"user_mode": True} if link_user_mode else {}
     dispatched = await dispatch_oracle_mesh_command_intent(
         request,
         command=command,
         wire={"run_id": run_id, "device_id": device_id, "confirmed": True},
         read_only=natural_pc_query_is_read_only(command),
+        **dispatch_args,
     )
     if getattr(dispatched, "status_code", None) != 200:
         settle = getattr(store, "update_claw_run_status", None)

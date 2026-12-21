@@ -89,6 +89,10 @@ from .auth import SESSION_COOKIE
 from .claw_local_task_result_routes import CLAW_LOCAL_TASK_RESULT_PATH
 from .config import LOCAL_DEV_LOOPBACK_HOSTS
 from .shared_login_flow import ACCESS_COOKIE, MARKER_COOKIE, REFRESH_COOKIE
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -243,7 +247,9 @@ def _header(scope: MutableMapping[str, Any], name: bytes) -> str | None:
         for key, value in scope.get("headers") or ():
             if key.lower() == name:
                 return value.decode("latin-1")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="same_origin_guard", stage="origin_header", exc=exc)
         return None
     return None
 

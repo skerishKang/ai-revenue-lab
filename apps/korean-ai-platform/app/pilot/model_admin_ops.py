@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -22,9 +23,12 @@ from padiem_ai_core.conversation_bounds import CONVERSATION_GRADES, model_input_
 
 from app.pilot.conversation_policy import input_char_ceiling, supported_depth_wires, validate_model_policies
 from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection, probe_outcome
+from app.pilot.swallowed_failure_log import log_swallowed_failure
 from app.pilot.model_audit_pages import InvalidAuditCursor, read_audit_page
 from app.pilot.reasoning_policy import normalize_policy
 from app.pilot.service_proof import service_proof_denial
+
+_LOG = logging.getLogger(__name__)
 
 REGISTRY_PATH = "/v1/admin/model-ops/registry"
 PROBE_PATH = "/v1/admin/model-ops/model-probe"
@@ -365,7 +369,9 @@ async def model_ops_registry(request: Request):
         return guard
     try:
         return _ok(await _registry_payload())
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_ops", stage="registry_payload", exc=exc)
         return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
 
 
@@ -390,7 +396,9 @@ async def _probe(model: dict, provider: dict) -> dict:
             allowed_hosts=tuple(provider["allowed_hosts"]),
             extra_headers=tuple(_registry()._validated_headers(provider.get("extra_headers")).items()),
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_ops", stage="probe_spec", exc=exc)
         return probe_outcome(started, "address_error")
     try:
         await load_request_secret(spec.credential_binding_name)
@@ -427,7 +435,9 @@ async def model_ops_probe(request: Request):
         return invalid
     try:
         registry = _registry().read_registry()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_ops", stage="probe_registry_read", exc=exc)
         return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
 
     registered_only = "model" not in payload
@@ -544,7 +554,9 @@ def _apply_conversation_policy(payload: dict, registry: dict):
         _append_audit({**audit, "result": "requested"})
         effective = _registry().write_overlay(update)
         _install(effective)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="model_admin_ops", stage="conversation_policy_write", exc=exc)
         return _error("b14_model_registry_write_failed", "대화 설정을 저장하지 못했습니다.", status=503)
     return _ok({"tier": tier})
 
@@ -560,7 +572,9 @@ async def model_ops_model_apply(request: Request):
     with _write_lock:
         try:
             registry = registry_file.read_registry()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="model_admin_ops", stage="model_apply_registry_read", exc=exc)
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         if "conversation_policy" in payload:
             return _apply_conversation_policy(payload, registry)
@@ -655,7 +669,9 @@ async def model_ops_model_retire(request: Request):
         try:
             overlay = registry_file.read_overlay()
             registry = registry_file.read_registry()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="model_admin_ops", stage="model_retire_read", exc=exc)
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         retired = [str(x) for x in (overlay.get("retired_models") or [])]
         if retire:
@@ -704,7 +720,9 @@ async def model_ops_provider_apply(request: Request):
     with _write_lock:
         try:
             registry = registry_file.read_registry()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="model_admin_ops", stage="provider_apply_registry_read", exc=exc)
             return _error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         existing = registry["providers"].get(provider_id, {})
         if existing.get("base_origin") == row["base_origin"] and "allowed_hosts" not in payload["provider"]:

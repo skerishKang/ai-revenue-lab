@@ -45,6 +45,10 @@ from starlette.responses import JSONResponse
 from .auth_routes import auth_ready, current_user_id
 from .connector_account_shadow import mode_connector_read
 from .drive_case_folder_engine import DriveCaseFolderEngineError
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # Connectors that have an owner-facing removal action on the Connectors screen.
 SUPPORTED_CONNECTORS = frozenset({"google-drive", "gmail", "google-calendar", "github"})
@@ -144,7 +148,9 @@ async def _automations(request: Request) -> dict[str, Any]:
         names = [name for name in (_name(getattr(rule, "name", None)) for rule in matching)
                  if name]
         return _kind(len(matching), names)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_dependents_routes", stage="automation_scan", exc=exc)
         return _unavailable_kind()
 
 
@@ -223,14 +229,18 @@ async def _projects(request: Request, connector_id: str) -> dict[str, Any]:
         return _kind(count, matched)
     except DriveCaseFolderEngineError:
         return _unavailable_kind()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_dependents_routes", stage="project_scan", exc=exc)
         return _unavailable_kind()
 
 
 async def _bounded(coro) -> dict[str, Any]:
     try:
         return await asyncio.wait_for(coro, timeout=LOOKUP_BUDGET_SECONDS)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_dependents_routes", stage="bounded_lookup", exc=exc)
         return _unavailable_kind()
 
 

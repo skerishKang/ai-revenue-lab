@@ -15,15 +15,19 @@ Two pieces compose the projection into the running product:
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any
 
 from .claw_local_access_composition import LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME
 from .worker_config import binding_value
 from .history import HistoryError
+from .swallowed_failure_log import log_swallowed_failure
 from .claw_local_task_result_projection import (
     LocalRunnerTerminalObservation,
     LocalTaskResultError,
 )
+
+_LOG = logging.getLogger(__name__)
 
 LOCAL_RUNNER_RESULT_DIAG_BOUNDING_ABSENT = "local_runner_result_binding_absent"
 LOCAL_RUNNER_RESULT_DIAG_PORT_INCOMPATIBLE = "local_runner_result_port_incompatible"
@@ -305,7 +309,10 @@ class LocalRunnerResultSource:
                 run_id=run_id, owner_id=owner_id, workspace_id=workspace_id,
                 scope_proof=scope_proof,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_local_task_result_composition",
+                stage="command_identity_read", exc=exc)
             return bound
         if not isinstance(identity, dict):
             return bound
@@ -329,7 +336,10 @@ class LocalRunnerResultSource:
             )
             if inspect.isawaitable(filled):
                 await filled
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_local_task_result_composition",
+                stage="correlation_fill", exc=exc)
             return bound
         refreshed = await self._history.get_local_task_correlation(owner_id, run_id)
         return refreshed if isinstance(refreshed, dict) else bound
@@ -451,7 +461,10 @@ def build_local_task_result_source_with_diagnostic(
         return None, LOCAL_RUNNER_RESULT_DIAG_BOUNDING_ABSENT
     try:
         port = getattr(boundary, "terminal_command_result")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_local_task_result_composition",
+            stage="binding_port_read", exc=exc)
         return None, LOCAL_RUNNER_RESULT_DIAG_PORT_INCOMPATIBLE
     if not callable(port):
         return None, LOCAL_RUNNER_RESULT_DIAG_PORT_INCOMPATIBLE
@@ -461,7 +474,10 @@ def build_local_task_result_source_with_diagnostic(
             result_port=BrokerAuthorityLocalRunnerResultPort(boundary),
             office_completion=office_completion,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_local_task_result_composition",
+            stage="source_build", exc=exc)
         return None, LOCAL_RUNNER_RESULT_DIAG_CONSTRUCTION_FAILED
     return source, None
 

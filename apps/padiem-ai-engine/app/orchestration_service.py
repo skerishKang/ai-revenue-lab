@@ -1140,8 +1140,10 @@ class OrchestrationEngineService:
                 return
             if inspect.isawaitable(result):
                 await result
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_service",
+                stage="idempotency_abort", exc=exc)
 
     async def _verify_decision(
         self,
@@ -1603,7 +1605,10 @@ class OrchestrationEngineService:
             if response is not None:
                 return response
             raise
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="orchestration_service",
+                stage="execute_internal_error", exc=exc)
             return _service_error("engine_internal_error", "Orchestration execution failed.", status_code=500)
         try:
             orchestration_body = await self._orchestration_body(
@@ -2301,7 +2306,10 @@ class OrchestrationEngineService:
                 if response is not None:
                     return response
                 return _service_error("engine_internal_error", "Orchestration streaming failed.", status_code=500)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="orchestration_service",
+                    stage="stream_prepare", exc=exc)
                 return _service_error("engine_internal_error", "Orchestration streaming failed.", status_code=500)
             # A run that ends before its first lifecycle event violates the
             # orchestration event contract: the RUN_STARTED event is always
@@ -2356,7 +2364,10 @@ class OrchestrationEngineService:
                     error["metadata"] = {**(error.get("metadata") or {}), "stage": stage}
                     body["error"] = error
                 return _encode_line(body)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="orchestration_service",
+                    stage="stream_error_encode", exc=exc)
                 return _stream_error_line(fallback)
 
         started = asyncio.get_running_loop().time()

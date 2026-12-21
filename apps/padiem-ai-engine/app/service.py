@@ -118,7 +118,18 @@ def _model_policy(value: Any) -> dict[str, Any]:
         raise ServiceContractError("invalid_request", "agent.model_policy must be an object.")
     out = dict(value)
     model = out.get("model")
+    if model is not None and not isinstance(model, str):
+        raise ServiceContractError(
+            "invalid_request",
+            "agent.model_policy.model must be an explicit non-empty model route.",
+        )
     if not isinstance(model, str) or not model.strip():
+        # #6821: a server-owned product tier may delegate the exact route to
+        # B14's registry (the Core contract already allows that shape).
+        tier = out.get("product_tier")
+        if isinstance(tier, str) and tier in ("free", "plus", "pro", "max", "admin"):
+            out.pop("model", None)
+            return out
         raise ServiceContractError(
             "invalid_request",
             "agent.model_policy.model must be an explicit non-empty model route.",

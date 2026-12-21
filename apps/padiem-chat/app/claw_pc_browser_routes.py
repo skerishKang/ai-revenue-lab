@@ -289,11 +289,15 @@ async def _browser_call(request: Request, *, product: str):
         **({"job_operation": {"op": op, "action": payload["arguments"]["action"]}}
            if payload.get("mcp_job_result") is True else {}))
     if response.status_code == 200:
-        try:
-            await store.update_claw_run_status(uid, payload["run_id"], "running")
-        except Exception as exc:
-            log_swallowed_failure(
-                _LOG, event="claw_pc_browser_routes", stage="browser_call_run_running", exc=exc)
+        for attempt in range(2):
+            try:
+                await store.update_claw_run_status(uid, payload["run_id"], "running")
+                break
+            except Exception as exc:
+                if attempt == 1:
+                    log_swallowed_failure(
+                        _LOG, event="claw_pc_browser_routes",
+                        stage="browser_call_run_running", exc=exc)
     return response
 
 

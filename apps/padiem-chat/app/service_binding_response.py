@@ -8,6 +8,10 @@ chunk conversion shared by completed and streaming Chat transports.
 from __future__ import annotations
 
 from typing import Any
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class ServiceBindingResponseError(RuntimeError):
@@ -58,8 +62,9 @@ async def _cancel_reader(reader: Any) -> None:
         return
     try:
         await cancel()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="service_binding_response", stage="cancel_reader", exc=exc)
 
 
 def _release_reader(reader: Any) -> None:
@@ -68,8 +73,9 @@ def _release_reader(reader: Any) -> None:
         return
     try:
         release_lock()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="service_binding_response", stage="release_reader", exc=exc)
 
 
 async def read_bounded_service_binding_body(

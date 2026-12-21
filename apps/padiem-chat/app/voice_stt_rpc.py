@@ -46,6 +46,7 @@ from .service_binding_response import (
 )
 from .voice_stt_routes import _MAX_RESPONSE_BYTES
 from .voice_stt_binary_proof import read_bounded_binary_upload
+from .swallowed_failure_log import log_swallowed_failure
 
 VOICE_RPC_PATH = "/internal/rpc/voice_stt"
 
@@ -141,7 +142,9 @@ async def voice_stt_rpc(request: Request) -> JSONResponse:
             return _error(415, "unsupported_media_type", "legacy audio JSON is unsupported")
     except (ServiceBindingResponseError, ServiceBindingResponseTooLarge):
         return _error(503, "voice_stt_unavailable", "voice stt unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _STT_RPC_LOG, event="voice_stt_rpc", stage="voice_stt_transport", exc=exc)
         return _error(502, "voice_stt_failed", "voice stt failed")
 
     if not isinstance(status, int) or isinstance(status, bool) or \

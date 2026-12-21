@@ -1,20 +1,9 @@
-import {COM2_AI_URL, executeAppAI, executeAppAIStream, com2CredentialConfigured, ingressCredential, upstreamErrorCode} from './app-ai-transport.mjs';
-const APP_AI_CALLER = 'bookai';
+import {BOOKAI_ASK_URL, BOOKAI_ASK_GUEST_SUBJECT, askBookAI, askBookAIStream, upstreamErrorCode} from './bookai-ask-transport.mjs';
 let bookaiAuth;
 const AI_PATH = "/api/storymemory-ai";
 const AI_HEALTH_PATH = "/api/storymemory-ai/health";
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_QUESTION_CHARS = 2000;
-// Shared free-tier primary in product_tier_routes.py.
-const DEFAULT_STORYMEMORY_MODEL = "google/gemini-3.1-flash-lite";
-function storyMemoryModel(env) {
-  const configured = env?.STORYMEMORY_MODEL;
-  if (configured === undefined || configured === null || configured === "") return DEFAULT_STORYMEMORY_MODEL;
-  if (typeof configured !== "string") return null;
-  const model = configured.trim();
-  if (!model || model.length > 256) return null;
-  return model;
-}
 const MAX_REFERENCE_CHARS = 12000;
 const MAX_ENGINE_CONTEXT = 8;
 // 261106 · 접힘 응답(설계 E)과 읽기 방식별 정책(설계 F).
@@ -323,7 +312,7 @@ function parseModelParagraphs(raw) {
     .filter(Boolean)
     .map((t) => ({ text: t, citations: parseVerseCitations(t).map((c) => c.label) }));
 }
-function buildEnginePayload(question, bounded, model) {
+function buildAskRequest(question, bounded) {
   const traceId = crypto.randomUUID();
   return {
     app_id: "b61",
@@ -335,8 +324,7 @@ function buildEnginePayload(question, bounded, model) {
       task_type: "korean",
       optimize_for: "korean",
       max_tokens: 4096,
-      required_capabilities: [],
-      model_policy: { model, max_retries: 0 }
+      required_capabilities: []
     },
     messages: [{
       role: "user",
@@ -435,13 +423,12 @@ export default {
       return json({
         ok: true,
         service: "storymemory-ai-adapter",
-        transport: "com2_p01",
-        com2_url: COM2_AI_URL,
-        com2_credential_configured: com2CredentialConfigured(env, APP_AI_CALLER),
-        ingress_fallback: APP_AI_CALLER === "storymemory",
-        ingress_credential_configured: APP_AI_CALLER === "storymemory" && Boolean(ingressCredential(env)),
+        transport: "com2_bookai_ask",
+        com2_url: BOOKAI_ASK_URL,
+        com2_credential_configured: Boolean(env?.BOOKAI_COM2_SYNC_SECRET),
+        ingress_fallback: false,
         context_permission: "required",
-        auth: "deferred",
+        auth: "bookai_session_or_guest",
         direct_provider: false
       });
     }
@@ -488,9 +475,22 @@ export default {
         const status = code === "outside_knowledge_boundary" || code === "boundary_unavailable" ? 422 : (code === "reference_context_too_large" ? 413 : 400);
         return timedJson({ ok: false, error: code }, status);
       }
-      const model = storyMemoryModel(env);
-      if (!model) return timedJson({ ok: false, error: "storymemory_model_invalid" }, 503);
-      const enginePayload = buildEnginePayload(question, bounded, model);
+      let caller;
+      try {
+        bookaiAuth ||= (await import('./bookai-auth.mjs')).createBookAIAuth();
+        caller = await bookaiAuth.resolveCaller(request, env);
+      } catch {
+        caller = null;
+      }
+      if (!caller || caller.kind === "invalid_persona") return timedJson({ ok: false, error: "persona_key_invalid", retryable: false }, 401);
+      const askSubject = caller.kind === "guest" ? BOOKAI_ASK_GUEST_SUBJECT : caller.subject;
+      if (!askSubject) return timedJson({ ok: false, error: "not_authenticated", retryable: false }, 401);
+      const enginePayload = buildAskRequest(question, bounded);
+      const askBody = {
+        request: enginePayload,
+        persona_key_id: caller.personaKeyId || null,
+        client_ip: caller.kind === "guest" ? (request.headers.get("cf-connecting-ip") || null) : null
+      };
       const upstreamStarted = performance.now();
       // One envelope in, one browser body out. The one-shot and the streamed
       // terminal frame must pass the same checks.
@@ -565,16 +565,18 @@ export default {
           context_permission: contextPermission
         } };
       };
+      const limitInfo = (payload) => {
+        const out = {};
+        if (typeof payload?.tier === "string" && ["free", "plus", "pro", "max", "admin"].includes(payload.tier)) out.tier = payload.tier;
+        if (typeof payload?.tier_label === "string" && payload.tier_label.trim()) out.tier_label = clip(payload.tier_label, 40);
+        return out;
+      };
       const upstreamError = (result) => timedJson(
-        { ok: false, error: upstreamErrorCode(result.payload, result.transport === "authenticated_ingress" ? "ingress_execution_failed" : "com2_ai_execution_failed"), retryable: Boolean(result.payload?.error?.retryable) },
+        { ok: false, error: upstreamErrorCode(result.payload, result.transport === "authenticated_ingress" ? "ingress_execution_failed" : "com2_ai_execution_failed"), retryable: Boolean(result.payload?.error?.retryable), ...limitInfo(result.payload) },
         result.status >= 400 && result.status <= 599 ? result.status : 502
       );
       const respondOneShot = async () => {
-        const result = await executeAppAI({
-          env, app: APP_AI_CALLER,
-          payload: enginePayload,
-          allowIngressFallback: APP_AI_CALLER === "storymemory"
-        });
+        const result = await askBookAI({ env, subject: askSubject, body: askBody });
         upstreamMs = durationMs(upstreamStarted);
         upstreamTiming = upstreamTimingEntries(result.timing);
         const payload = result.payload;
@@ -603,7 +605,8 @@ export default {
           if (first.type === "done" && typeof first.answer === "string") {
             const finalized = finalizeAnswer({
               ok: true, answer: first.answer, context_permission: first.context_permission,
-              metadata: first.metadata, finish_reason: first.finish_reason
+              metadata: first.metadata, finish_reason: first.finish_reason,
+              answer_truncated: first.answer_truncated === true
             }, attempt.transport);
             return finalized.ok ? timedJson(finalized.body) : timedJson(finalized.body, finalized.status);
           }
@@ -632,7 +635,8 @@ export default {
                 } else if (frame.type === "done") {
                   const finalized = finalizeAnswer({
                     ok: true, answer: frame.answer, context_permission: frame.context_permission,
-                    metadata: frame.metadata, finish_reason: frame.finish_reason
+                    metadata: frame.metadata, finish_reason: frame.finish_reason,
+                    answer_truncated: frame.answer_truncated === true
                   }, attempt.transport);
                   if (!finalized.ok) {
                     send({ ok: false, type: "error", error: { code: String(finalized.body.error || "stream_failed"), retryable: finalized.body.retryable === true } });
@@ -667,7 +671,7 @@ export default {
         });
       };
       if (chatStreamEnabled(env) && (bounded.readingMode === null || bounded.readingMode === "browse")) {
-        const attempt = await executeAppAIStream({ env, app: APP_AI_CALLER, payload: enginePayload });
+        const attempt = await askBookAIStream({ env, subject: askSubject, body: askBody });
         if (attempt.stream === true) return await respondStream(attempt);
         if (attempt.status >= 200 && attempt.status < 300 && attempt.payload?.ok === true) {
           // The upstream ignored the stream hint and answered once; use it

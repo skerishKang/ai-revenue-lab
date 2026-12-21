@@ -52,6 +52,10 @@ from .pc_command_scope_recovery import (
 from .control_plane_broker_pairing_client import CloudflareCanonicalBrokerPairingClient
 from .control_plane_identity import IdentityBridgeError
 from .request_telemetry import emit_stage_event
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CONNECTOR_TXT_READ_REQUEST_PATH = "/api/claw/connector/text-reads/request"
 _MAX_BODY_BYTES = 4096
@@ -112,7 +116,9 @@ class BrokerTxtReadSource:
             profiles = await method(
                 account_ref=account_ref, workspace_ref=workspace_ref,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="connector_txt_read_routes", stage="device_profiles", exc=exc)
             return set()
         if not isinstance(profiles, list):
             return set()
@@ -168,7 +174,9 @@ def build_connector_txt_read_source(env: Any) -> BrokerTxtReadSource | None:
         return None
     try:
         return BrokerTxtReadSource(CloudflareCanonicalBrokerPairingClient(binding))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="source_binding", exc=exc)
         return None
 _NO_STORE = {
     "Cache-Control": "no-store, max-age=0",
@@ -196,7 +204,9 @@ async def _android_device_ids(
         ids = method(account_ref=account_ref, workspace_ref=workspace_ref)
         if inspect.isawaitable(ids):
             ids = await ids
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="device_ids", exc=exc)
         return set()
     if not isinstance(ids, (set, frozenset, list, tuple)):
         return set()
@@ -230,7 +240,9 @@ async def connector_txt_read_request(request: Request) -> JSONResponse:
         raw = await request.body()
         if len(raw) > _MAX_BODY_BYTES:
             return _error(413, "txt_read_request_too_large")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="request_body", exc=exc)
         return _error(400, "txt_read_invalid_body")
     wire = _read_body(raw)
     if wire is None:
@@ -310,7 +322,9 @@ async def choose_verified_txt_device(
                 account_ref=scope["account_ref"], workspace_ref=scope["workspace_ref"],
                 device_id=candidate, binding_ref=binding["binding_ref"],
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="connector_txt_read_routes", stage="execution_profile", exc=exc)
             return None, _error(503, "txt_read_execution_profile_unavailable")
         return candidate, None
     if not usable:
@@ -331,7 +345,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
     uid = current_user_id(request)
     try:
         workspace_id = await _resolve_memory_workspace(request, uid)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="workspace_lookup", exc=exc)
         return _error(503, "txt_read_workspace_unavailable")
     if not workspace_id:
         return _error(503, "txt_read_workspace_unavailable")
@@ -354,7 +370,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         consent = await mode_connector_read(
             identity, "consent", session_id=session.session_id, device_id=wire["device_id"],
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="consent_lookup", exc=exc)
         return _error(403, "txt_read_consent_required")
     if (
         not isinstance(consent, dict)
@@ -375,7 +393,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         connector_workspace = await mode_connector_read(
             identity, "workspace", session_id=session.session_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="workspace_consent", exc=exc)
         return _error(503, "txt_read_unconfigured")
     if connector_workspace != consent["workspace_ref"]:
         return _error(403, "txt_read_consent_required")
@@ -394,14 +414,18 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         if status == 403:
             return _error(403, "txt_read_device_not_usable")
         return _error(503, "txt_read_broker_unavailable")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="broker_device", exc=exc)
         return _error(503, "txt_read_broker_unavailable")
 
     try:
         run_row = await history_store.get_claw_run(uid, wire["run_id"])
         if inspect.isawaitable(run_row):
             run_row = await run_row
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="run_lookup", exc=exc)
         return _error(503, "txt_read_run_unavailable")
     if (
         not isinstance(run_row, dict)
@@ -424,7 +448,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
             account_ref=account_ref, workspace_ref=connector_workspace_ref,
             device_id=wire["device_id"], binding_ref=device["binding_ref"],
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="execution_profile_lookup", exc=exc)
         return _error(503, "txt_read_execution_profile_unavailable")
 
     try:
@@ -470,7 +496,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         )
     except IdentityBridgeError:
         return _error(409, "txt_read_enqueue_refused")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="command_enqueue", exc=exc)
         return _error(503, "txt_read_broker_unavailable")
     if (
         not isinstance(receipt, dict)
@@ -504,7 +532,9 @@ async def dispatch_verified_txt_read(request: Request, wire: dict[str, Any]) -> 
         # The run is already bound to a different command: one run carries
         # one command, so a further read needs its own conversation turn.
         return _error(409, "txt_read_run_already_bound")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_txt_read_routes", stage="correlation_record", exc=exc)
         return _error(503, "txt_read_correlation_unavailable")
     return _response({
         "ok": True,

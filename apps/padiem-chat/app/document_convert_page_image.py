@@ -42,6 +42,10 @@ from .document_page_render import (
     PageRenderUnavailable,
     render_page_jpeg,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Long edge of the rendered page. Chosen for on-screen reading of body text in
 #: a half-width pane; the renderer clamps this to its own 200..2000 bound.
@@ -115,7 +119,9 @@ async def convert_item_original_page(request):
         try:
             obj = await _r2_call(bucket, "get", item.original_key)
             payload = await _object_bytes(obj)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_page_image", stage="original_object_read", exc=exc)
             return _unavailable()
         try:
             image = await asyncio.to_thread(

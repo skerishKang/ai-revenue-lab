@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import bookai from '../public/_worker.js';
 
-const env = { BOOKAI_COM2_AI_SECRET: 'synthetic-bookai-ai-test-credential' };
+const env = { BOOKAI_COM2_SYNC_SECRET: 'synthetic-bookai-ai-test-credential' };
 const packet = {
   version: '1', mode: 'storymemory_bounded_companion', source_scope: 'ceiling_filtered',
   diagnostics: { boundary_available: true, spoiler_policy: 'hard_no_future' },
@@ -36,8 +36,8 @@ async function sentPayload(packetOverride = packet) {
   } finally {
     globalThis.fetch = originalFetch;
   }
-  assert.ok(payload, '모델 요청이 만들어지지 않았다');
-  return payload;
+  assert.ok(payload && payload.request, '모델 요청이 만들어지지 않았다');
+  return payload.request;
 }
 
 test('한국어 지시에 원어 음역·뜻 규칙이 들어간다', async () => {

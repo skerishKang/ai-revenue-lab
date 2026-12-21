@@ -585,20 +585,26 @@ class RequestTelemetryMiddleware:
                                         self.exporter([http_event] + stage_events),
                                         timeout=1.0,
                                     )
-                                except Exception:
-                                    pass
+                                except Exception as exc:
+                                    log_swallowed_failure(
+                                        _LOG, event="request_telemetry",
+                                        stage="http_export", exc=exc)
 
                             background = _export()
                             try:
                                 scheduler(background)
                             except Exception:
                                 background.close()
-                    except Exception:
+                    except Exception as exc:
                         # Remote telemetry failure MUST NOT change the response.
-                        pass
-            except Exception:
+                        log_swallowed_failure(
+                            _LOG, event="request_telemetry",
+                            stage="http_export_schedule", exc=exc)
+            except Exception as exc:
                 # Telemetry must never turn a healthy request into a failure.
-                pass
+                log_swallowed_failure(
+                    _LOG, event="request_telemetry",
+                    stage="http_event_build", exc=exc)
             finally:
                 reset_timing(timing_token)
                 _CURRENT_REQUEST_VALUES.reset(request_values_token)

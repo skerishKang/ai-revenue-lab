@@ -7,7 +7,7 @@ import worker from '../public/_worker.js';
 const BASE = 'https://bookai-3to.pages.dev';
 const env = {
   ASSETS: { fetch: async () => new Response('assets') },
-  BOOKAI_COM2_AI_SECRET: 'test-worker-secret-' + 'x'.repeat(24),
+  BOOKAI_COM2_SYNC_SECRET: 'test-worker-secret-' + 'x'.repeat(24),
 };
 
 function packet(overrides = {}) {
@@ -69,7 +69,7 @@ test('a thought block the model never closed is a retryable answer_incomplete, n
 test('generation that used the whole output budget is answer_incomplete too', async () => {
   const { response, payload } = await ask((request) => engineEnvelope(
     '문장이 여기서',
-    { metadata: { app_id: 'b61', trace_id: 'test-trace', usage: { output_tokens: request.agent.max_tokens } } }
+    { metadata: { app_id: 'b61', trace_id: 'test-trace', usage: { output_tokens: request.request.agent.max_tokens } } }
   ));
   assert.equal(response.status, 502);
   assert.equal(payload.error, 'answer_incomplete');

@@ -47,7 +47,7 @@ function makeRequest() {
 (async () => {
   const worker = (await import(pathToFileURL(path.join(publicDir, '_worker.js')).href)).default;
   const display = loadDisplayHelpers();
-  const env = {BOOKAI_COM2_AI_SECRET: 'x'.repeat(40)};
+  const env = {BOOKAI_COM2_SYNC_SECRET: 'x'.repeat(40)};
   const originalFetch = global.fetch;
   const cases = [
     ['800자 이상 다중 문단 답', completeText, completeText],
@@ -60,7 +60,7 @@ function makeRequest() {
       let requestedTokens;
       global.fetch = async request => {
         const sent = JSON.parse(await request.text());
-        requestedTokens = sent.agent.max_tokens;
+        requestedTokens = sent.request.agent.max_tokens;
         return Response.json({ok: true, answer: upstreamAnswer, context_permission: {
           boundary_disposition: 'permitted', context_filtered_count: 0, context_allowed_count: 1
         }});

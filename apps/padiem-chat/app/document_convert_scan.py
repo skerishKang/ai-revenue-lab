@@ -65,6 +65,10 @@ from .pdfmd_scan_ocr import (
 from .pdfmd_scan_ocr import (
     PAGE_KIND_SCAN as PLAN_PAGE_KIND_SCAN,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 #: Per-owner page allowance. The default is deliberately the conservative free
 #: figure from the product decision; a deployment may raise it up to the hard
@@ -341,16 +345,18 @@ class _ScanRun:
             raise ScanPublicationUncertain from error
         try:
             await self.ledger.refresh_job(self.user_id, self.job.id)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="document_convert_scan", stage="refresh_job", exc=exc)
         # The whole Markdown now holds every read page, so the per-page copies
         # are only cleanup. A failed delete must not change the item's state.
         for row in rows:
             if row.markdown_key:
                 try:
                     await _bucket_call(self.bucket, "delete", row.markdown_key)
-                except Exception:  # noqa: BLE001, S110 - cleanup never changes the item state
-                    pass
+                except Exception as exc:  # noqa: BLE001, S110 - cleanup never changes the item state
+                    log_swallowed_failure(
+                        _LOG, event="document_convert_scan", stage="page_markdown_cleanup", exc=exc)
         return {
             "status": JOB_STATUS_FAILED if failed else JOB_STATUS_REVIEWED,
             "error_code": error_code,
@@ -388,8 +394,9 @@ class _ScanRun:
             # allowed to turn a successful read into a failed one.
             try:
                 await _bucket_call(self.bucket, "delete", image_key)
-            except Exception:  # noqa: BLE001, S110 - cleanup never changes the item state
-                pass
+            except Exception as exc:  # noqa: BLE001, S110 - cleanup never changes the item state
+                log_swallowed_failure(
+                    _LOG, event="document_convert_scan", stage="page_image_cleanup", exc=exc)
         if result is None:
             return await self.ledger.complete_scan_page(
                 self.user_id,
