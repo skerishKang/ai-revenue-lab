@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as TIER_ADMIN_LIMITS, MEMBER_LIMITS, for_pc_limits
-from .chat_failed_turn import category_for_copy
+from .chat_failed_turn import COPY_INTERRUPTED, category_for_copy
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -394,15 +394,49 @@ class StoreCore:
                 raise
         return _rows_from_result(result)
 
+    async def _stamp_assistant_status(
+        self, status: str, message_id: str, conversation_id: str,
+    ) -> bool:
+        """Stamp partial/failed on a stored answer without hiding a failure.
+
+        One retry; a persistent failure is logged and the body is replaced with
+        the interrupted copy legacy readers already recognize, so the row never
+        reads as a complete answer.
+        """
+        last_exc: Exception | None = None
+        for _attempt in range(2):
+            try:
+                await self._run(
+                    "UPDATE messages SET status=? WHERE id=? AND conversation_id=?",
+                    status, message_id, conversation_id,
+                )
+                return True
+            except Exception as exc:
+                last_exc = exc
+        log_swallowed_failure(
+            _LOG, event="history_store_core",
+            stage="stamp_assistant_status", exc=last_exc)
+        last_exc = None
+        for _attempt in range(2):
+            try:
+                await self._run(
+                    "UPDATE messages SET content=? WHERE id=? AND conversation_id=?",
+                    COPY_INTERRUPTED, message_id, conversation_id,
+                )
+                return False
+            except Exception as exc:
+                last_exc = exc
+        log_swallowed_failure(
+            _LOG, event="history_store_core",
+            stage="stamp_assistant_failure_copy", exc=last_exc)
+        return False
+
     async def _stamp_assistant_sources(self, sources: object, message_id: Any, conversation_id: str, status: str | None = None) -> None:
         """#9672: 들어간 메시지에 출처를 따로 찍는다. 칸이 없는 DB에서는 조용히
         빠뜨리고, 그 밖의 오류도 턴을 막지 않되 경고 한 줄만 남긴다.
         #9673: 상태(partial/failed)도 같은 자리에서 찍는다."""
         if status in ("partial", "failed") and isinstance(message_id, str) and message_id:
-            try:
-                await self._run("UPDATE messages SET status=? WHERE id=? AND conversation_id=?", status, message_id, conversation_id)
-            except Exception:
-                pass
+            await self._stamp_assistant_status(status, message_id, conversation_id)
         sources_json = dump_assistant_sources(sources)
         if sources_json is None or not isinstance(message_id, str) or not message_id:
             return

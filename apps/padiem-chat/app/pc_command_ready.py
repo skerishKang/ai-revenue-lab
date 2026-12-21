@@ -26,13 +26,15 @@ from typing import Any
 
 from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
 
+from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
-#: The same bound the Mesh presence receipt is trusted for. The executor sends
-#: an unchanged observation again every minute, so a healthy lane is never older.
-HELPER_READY_MAX_AGE_SECONDS = 180
+#: The one shared freshness bound (Mesh presence / helper readiness). The
+#: executor sends an unchanged observation again every minute, so a healthy
+#: lane is never older than this.
+HELPER_READY_MAX_AGE_SECONDS = MESH_PRESENCE_MAX_AGE_SECONDS
 
 READY = "ready"
 NOT_READY = "not_ready"

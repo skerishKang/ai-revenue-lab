@@ -15,6 +15,7 @@ base URL and not a stdlib ``urllib`` socket that cannot run in Pyodide.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from kagent.p01_adapter import P01_APP_ID, P01CoreOrchestrationAdapter
@@ -30,7 +31,10 @@ from .worker_config import (
     p01_engine_binding_diagnostic,
     p01_engine_config_from_worker_bindings,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .worker_orchestration import CloudflareEngineServiceTransport
+
+_LOG = logging.getLogger(__name__)
 
 
 def _claw_engine_client(
@@ -46,7 +50,10 @@ def _claw_engine_client(
     """
     try:
         config = p01_engine_config_from_worker_bindings(env)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_p01_composition",
+            stage="engine_config", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
     if config is None:
         try:
@@ -70,7 +77,10 @@ def _claw_engine_client(
         )
     except (TypeError, ValueError):
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_p01_composition",
+            stage="engine_client_build", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 
@@ -158,7 +168,10 @@ def build_claw_p01_lanes_with_diagnostic(
             client, allow_subject_identity=identity_authority_bound
         )
         return adapter, continuation, None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_p01_composition",
+            stage="p01_lanes_compose", exc=exc)
         return None, None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 

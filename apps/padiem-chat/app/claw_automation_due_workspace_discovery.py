@@ -48,6 +48,12 @@ Why this is not a second scheduler, and not a caller enumeration:
 * MEMBERSHIP REVALIDATED BEFORE ANY EXECUTION. A workspace whose canonical
   membership cannot be proven current is skipped, never executed and never
   terminalized, so a stale or revoked workspace simply produces no work.
+* A FAILED LOOKUP IS NOT "NO RULES" (#10034). When the rule or membership
+  lookup itself fails, that workspace is skipped for the pass (never executed),
+  retried once right away, and named in ``lookup_failed_workspaces`` when it
+  still fails; a truncated pass then resumes at that workspace instead of
+  stepping over it, so the next pass picks it up again. No catch-up window is
+  added: the tick still evaluates exactly the observed instant.
 * SOURCE-ONLY WORKER HANDLER. The Worker handler is present but explicitly gated;
   no live Cron trigger is declared in the checked-in Worker configuration.
 
@@ -87,10 +93,16 @@ Production activation comes from it.
 
 from __future__ import annotations
 
+import logging
+
 import inspect
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import re
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 from typing import Any, Protocol
 
 from kagent.claw_automation import (
@@ -117,6 +129,7 @@ from padiem_control_plane.tenants import (
 __all__ = [
     "SERVER_OWNED_DUE_WORKSPACE_DISCOVERY",
     "DueWorkspaceDiscoveryError",
+    "DueWorkspaceMembershipLookupError",
     "DueWorkspaceDiscoveryCursor",
     "DueWorkspaceDiscoveryReceipt",
     "ClawAutomationDueWorkspaceDiscovery",
@@ -160,6 +173,19 @@ _CANONICAL_MEMBERSHIP_PROJECTION_LIFETIME = timedelta(minutes=5)
 
 class DueWorkspaceDiscoveryError(RuntimeError):
     """Raised when the discovery boundary is misconfigured or refuses a pass."""
+
+
+class DueWorkspaceMembershipLookupError(DueWorkspaceDiscoveryError):
+    """#10034: a rule or membership LOOKUP failed -- not "no rules", not "no member".
+
+    Raised only after the failure is logged. The pass treats it per workspace:
+    nothing is executed or terminalized for it this pass, the lookup is retried
+    once right away, and a workspace that still fails is named in
+    ``DueWorkspaceDiscoveryReceipt.lookup_failed_workspaces`` so the next pass
+    picks it up again instead of dropping it as if it had no rules. A failure
+    for ONE rule subject defers the whole workspace for this pass rather than
+    granting a partial subject set.
+    """
 
 
 class _CandidateWorkspacePageStore(Protocol):
@@ -228,6 +254,10 @@ class DueWorkspaceDiscoveryReceipt:
     truncated: bool
     next_cursor: DueWorkspaceDiscoveryCursor | None
     triggered_triggers: tuple[ClawAutomationTrigger, ...] = field(default=(), repr=False)
+    # #10034: workspaces whose rule/membership lookup FAILED (both the first
+    # attempt and the immediate retry), so they were skipped for this pass.
+    # Empty means every skip was a proven "no rules / not a member" skip.
+    lookup_failed_workspaces: tuple[str, ...] = ()
 
     def safe_dict(self) -> dict[str, Any]:
         return {
@@ -235,6 +265,7 @@ class DueWorkspaceDiscoveryReceipt:
             "examined_count": self.examined_count,
             "authorized_workspaces": list(self.authorized_workspaces),
             "skipped_workspaces": list(self.skipped_workspaces),
+            "lookup_failed_workspaces": list(self.lookup_failed_workspaces),
             "claimed_run_ids": list(self.claimed_run_ids),
             "triggered_count": len(self.triggered_receipts),
             "page_size": self.page_size,
@@ -339,8 +370,12 @@ class CanonicalAutomationMembershipAuthority:
         workspace = self._workspace(workspace_id)
         try:
             rules = await _call(self._rule_store.list_rules(workspace))
-        except Exception:
-            return ()
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_automation_due_workspace_discovery",
+                stage="workspace_rules_list", exc=exc)
+            raise DueWorkspaceMembershipLookupError(
+                "workspace rule lookup failed") from exc
         if not isinstance(rules, (list, tuple)):
             return ()
         subjects: set[str] = set()
@@ -370,8 +405,12 @@ class CanonicalAutomationMembershipAuthority:
                         now=observed_at,
                     )
                 )
-            except Exception:
-                continue
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_automation_due_workspace_discovery",
+                    stage="workspace_membership_resolve", exc=exc)
+                raise DueWorkspaceMembershipLookupError(
+                    "workspace membership lookup failed") from exc
             if not isinstance(membership, TenantMembership):
                 continue
             if (
@@ -586,10 +625,17 @@ class ClawAutomationDueWorkspaceDiscovery:
         receipts: list[ClawAutomationTriggerReceipt] = []
         triggers: list[ClawAutomationTrigger] = []
         claimed: list[str] = []
+        lookup_failed: list[str] = []
+        # #10034: the resume point that must NOT be advanced past a workspace
+        # whose lookup failed, or that workspace is skipped for good.
+        retry_anchor: str | None = None
+        #: the workspace examined just before the current one, in scan order.
+        examined: str | None = None
         seen: set[str] = set()
-        cursor: str | None = (
+        start_cursor: str | None = (
             continuation.after_workspace_id if continuation is not None else None
         )
+        cursor: str | None = start_cursor
         pages = 0
         truncated = False
 
@@ -613,8 +659,26 @@ class ClawAutomationDueWorkspaceDiscovery:
                 if len(discovered) >= bounded_max:
                     truncated = True
                     break
+                prior_workspace = examined
+                examined = workspace
                 discovered.append(workspace)
-                memberships = await self._resolve_memberships(workspace, observed_at)
+                memberships = await self._memberships_or_none(
+                    workspace, observed_at)
+                if memberships is None:
+                    # #10034: the lookup FAILED (recorded), it is not "no rules".
+                    lookup_failed.append(workspace)
+                    if retry_anchor is None:
+                        # Resume strictly BEFORE this workspace: the one examined
+                        # just before it, or the cursor this pass started from.
+                        retry_anchor = (
+                            prior_workspace if prior_workspace is not None
+                            else start_cursor
+                        )
+                    skipped.append(workspace)
+                    if len(discovered) >= bounded_max:
+                        truncated = True
+                        break
+                    continue
                 if not memberships:
                     skipped.append(workspace)
                     if len(discovered) >= bounded_max:
@@ -650,6 +714,15 @@ class ClawAutomationDueWorkspaceDiscovery:
             if cursor is None:
                 break
 
+        # #10034: when the pass truncated, the continuation resumes AFTER the
+        # last examined workspace -- unless a lookup failed, in which case it
+        # resumes at the earliest failure so the next pass retries it instead
+        # of dropping it. (No anchor at all means: scan from the head again.)
+        resume_after: str | None = None
+        if truncated and discovered:
+            resume_after = (
+                retry_anchor if lookup_failed else discovered[-1]
+            )
         return DueWorkspaceDiscoveryReceipt(
             discovered_workspaces=tuple(discovered),
             examined_count=len(discovered),
@@ -661,14 +734,45 @@ class ClawAutomationDueWorkspaceDiscovery:
             pages_read=pages,
             truncated=truncated,
             next_cursor=(
-                DueWorkspaceDiscoveryCursor(discovered[-1])
-                if truncated and discovered
+                DueWorkspaceDiscoveryCursor(resume_after)
+                if resume_after
                 else None
             ),
             triggered_triggers=tuple(triggers),
+            lookup_failed_workspaces=tuple(lookup_failed),
         )
 
     # --- internals ----------------------------------------------------------
+
+    async def _memberships_or_none(
+        self, workspace_id: str, now: datetime
+    ) -> tuple[TrustedWorkspaceMembershipProjection, ...] | None:
+        """Prove memberships, retrying a FAILED lookup once right away (#10034).
+
+        ``()`` keeps its old meaning: the lookup answered and proved nothing.
+        ``None`` means the lookup itself failed twice, already recorded; the
+        caller skips the workspace this pass (never executes it) and leaves the
+        resume point on it so the next pass retries it.
+        """
+
+        try:
+            return await self._resolve_memberships(workspace_id, now)
+        except DueWorkspaceMembershipLookupError:
+            # Already logged where the lookup failed; retry it once, right here.
+            pass
+        try:
+            return await self._resolve_memberships(workspace_id, now)
+        except DueWorkspaceMembershipLookupError as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_automation_due_workspace_discovery",
+                stage="workspace_lookup_deferred", exc=self._lookup_cause(exc))
+            return None
+
+    @staticmethod
+    def _lookup_cause(exc: BaseException) -> BaseException:
+        """The lookup failure itself, so the log names the real failure kind."""
+
+        return exc.__cause__ if exc.__cause__ is not None else exc
 
     async def _resolve_memberships(
         self, workspace_id: str, now: datetime
@@ -693,8 +797,12 @@ class ClawAutomationDueWorkspaceDiscovery:
                 projections = (projection,) if projection is not None else ()
         except DueWorkspaceDiscoveryError:
             raise
-        except Exception:
-            return ()
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_automation_due_workspace_discovery",
+                stage="workspace_memberships_resolve", exc=exc)
+            raise DueWorkspaceMembershipLookupError(
+                "workspace memberships lookup failed") from exc
         if not isinstance(projections, (list, tuple)):
             return ()
         valid: list[TrustedWorkspaceMembershipProjection] = []

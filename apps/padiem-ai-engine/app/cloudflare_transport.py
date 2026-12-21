@@ -6,6 +6,7 @@ ordinary httpx transport and therefore stays platform-neutral.
 
 from __future__ import annotations
 
+import logging
 import sys
 from functools import partial
 from typing import Any, Callable
@@ -29,6 +30,9 @@ from padiem_ai_core.b14_upstream import (
 )
 
 from app.b14_service_proof import service_proof_headers
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 # #4379: the model request body has no PADIEM aggregate ceiling. The request is
 # read in full and the total is never refused; the platform's own request limit
 # and the provider's context window are the real bounds.
@@ -85,8 +89,10 @@ class CloudflareReadableByteStream(httpx.AsyncByteStream):
             if converted_py is not None:
                 try:
                     return bytes(converted_py)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="cloudflare_transport",
+                        stage="to_py_bytes_convert", exc=exc)
         to_bytes = getattr(value, "to_bytes", None)
         if callable(to_bytes):
             try:
@@ -137,15 +143,19 @@ class CloudflareReadableByteStream(httpx.AsyncByteStream):
                 cancel = getattr(reader, "cancel", None)
                 if callable(cancel):
                     await cancel()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="cloudflare_transport",
+                stage="stream_cancel", exc=exc)
         finally:
             release_lock = getattr(reader, "releaseLock", None)
             if callable(release_lock):
                 try:
                     release_lock()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="cloudflare_transport",
+                        stage="stream_release_lock", exc=exc)
 
 
 def _correlation_header() -> dict[str, str]:

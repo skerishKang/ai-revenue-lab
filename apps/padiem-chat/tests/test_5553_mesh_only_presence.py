@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import claw_device_directory_routes as directory
-from app.claw_local_access_source import mesh_presence_online, CanonicalClawLocalAccessTruthSource, mesh_presence_facts
+from app.claw_local_access_source import mesh_presence_online, mesh_presence_connected, CanonicalClawLocalAccessTruthSource, mesh_presence_facts
 from app.mesh_device_presence_store import D1MeshDevicePresenceStore, MeshDevicePresenceStoreError
 from app.oracle_mesh_read_return_routes import OracleMeshReturnSource, EXECUTION_MODE_MESH
 from app.pc_work_context import PcConnectorScope, _mesh_presence_online
@@ -222,9 +222,13 @@ def test_panel_reuses_verified_mesh_directory_when_broker_is_absent(monkeypatch)
     assert json.loads(asyncio.run(panel.claw_local_access(request)).body)["available"] is False
 
 
-@pytest.mark.parametrize("generation,expected_usable", [(None, True), (3, True)])
-def test_directory_shows_a_connected_pc_online_for_either_receipt_source(monkeypatch, generation, expected_usable):
-    """#9124: a Broker-backed receipt that is fresh and connected is online in the directory too."""
+@pytest.mark.parametrize("generation,expected_state,expected_usable", [
+    (None, "CONNECTED", True), (3, "ACTION_REQUIRED", False),
+])
+def test_directory_uses_the_same_mesh_only_rule_as_access(
+    monkeypatch, generation, expected_state, expected_usable,
+):
+    """The directory and access read the same Mesh-only online rule (#9124)."""
     ids = ["pc@mesh+1", "pc@mesh+2"]
     rows = [{"account_ref": "acct_5553", "device_id": device, "node_ref": device,
              "root_ref": "root", "path_relative": "verify.txt", "file_path": "C:/verify.txt", "command_exec": True}
@@ -240,11 +244,15 @@ def test_directory_shows_a_connected_pc_online_for_either_receipt_source(monkeyp
     monkeypatch.setattr(directory, "resolve_pc_connector_scope", scope)
     payload = json.loads(asyncio.run(directory._read_device_directory(request, uid="owner", workspace_id="ws")).body)
     assert [d["deviceId"] for d in payload["devices"]] == ids
-    assert all(d["state"] == "CONNECTED" and d["usable"] is expected_usable for d in payload["devices"])
-    # Access keeps the strict Mesh-only rule for the same receipts.
+    assert all(
+        d["state"] == expected_state and d["usable"] is expected_usable
+        for d in payload["devices"]
+    )
     stored = asyncio.run(store.load(ids[0]))
     assert (stored["source"] == "broker") is (generation is not None)
-    assert mesh_presence_online(stored, device_id=ids[0], now=datetime.now(timezone.utc)) is (generation is None)
+    now = datetime.now(timezone.utc)
+    assert mesh_presence_online(stored, device_id=ids[0], now=now) is expected_usable
+    assert mesh_presence_connected(stored, device_id=ids[0], now=now) is expected_usable
 
 
 async def _seed_presence(store, ids, generation):

@@ -1118,6 +1118,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 timeout_seconds=first_token_seconds,
                 idle_seconds=idle_seconds,
                 on_incomplete=_incomplete_handler(guard),
+                notice_language=getattr(guard, "notice_language", None),
             ),
             media_type=NDJSON_MEDIA_TYPE,
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},

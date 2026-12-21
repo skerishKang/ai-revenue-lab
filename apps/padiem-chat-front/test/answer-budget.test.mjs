@@ -51,6 +51,32 @@ test("an answer request carries one request id and its remaining budget", async 
   await response.text();
 });
 
+test("bookai ask carries one request id and its remaining answer budget", async () => {
+  const { calls, fetchImpl } = captureFetch();
+  const handle = createFront({ fetchImpl });
+  const response = await handle(post("/api/bookai/ask"), ENV);
+  assert.equal(response.status, 200);
+  const id = response.headers.get("x-request-id");
+  assert.match(id, /^[A-Za-z0-9._:-]{8,64}$/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers.get("x-request-id"), id);
+  assert.equal(calls[0].headers.get("x-padiem-answer-budget-ms"), "45000");
+  await response.text();
+});
+
+test("chat continue carries one request id and its remaining answer budget", async () => {
+  const { calls, fetchImpl } = captureFetch();
+  const handle = createFront({ fetchImpl });
+  const response = await handle(post("/api/chat/continue"), ENV);
+  assert.equal(response.status, 200);
+  const id = response.headers.get("x-request-id");
+  assert.match(id, /^[A-Za-z0-9._:-]{8,64}$/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers.get("x-request-id"), id);
+  assert.equal(calls[0].headers.get("x-padiem-answer-budget-ms"), "45000");
+  await response.text();
+});
+
 test("a client request id is preserved end to end", async () => {
   const { calls, fetchImpl } = captureFetch();
   const handle = createFront({ fetchImpl });

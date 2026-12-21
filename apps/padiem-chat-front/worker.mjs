@@ -103,6 +103,8 @@ const ANSWER_GENERATION_PATHS = new Set([
   "/api/claw/manual-intake/execute",
   "/api/claw/manual-intake/preview",
   "/api/b66/ai/chat",
+  "/api/bookai/ask",
+  "/api/chat/continue",
 ]);
 const DEFAULT_API_READ_TIMEOUT_MS = 30000;
 // The host→Chat-Worker voice RPC (#7228) has exactly one edge route. It goes
