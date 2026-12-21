@@ -15,6 +15,10 @@ from .account_skill_store import AccountSkillStore
 from .auth_routes import auth_ready, current_user_id
 from .history_constants import PRODUCT_SCOPE_CHAT
 from .history_text import _now_iso
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _CORRECTION = re.compile(
     r"(?:수정|고쳐|바꿔).*(?:다시|재실행)"
@@ -53,9 +57,11 @@ async def record_used_skill(request, selected, run_id, direct_request):
             uid, run_id, int(is_correction), _now_iso(),
             selected["id"], uid, selected["version"], uid, run_id,
         ).run()
-    except Exception:
+    except Exception as exc:
         # Optional metadata must never turn a real user task into a retryable
         # execution failure. Without this owner row, no revision is offered.
+        log_swallowed_failure(
+            _LOG, event="account_skill_revision", stage="usage_record", exc=exc)
         return
 
 

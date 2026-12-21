@@ -157,7 +157,9 @@ async def admin_persona_keys_issue(request):
         except PersonaEmailConfirmationError:
             try:
                 await store.revoke(row["id"])  # fail closed: no key without the auth decision
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    log, event="persona_key_routes", stage="key_revoke_rollback", exc=exc)
                 return _error("persona_key_rollback_failed", 503)
             return _error("persona_email_confirmation_failed", 503)
     return _json({"ok": True, "key": key, "persona_key": row,
@@ -173,7 +175,9 @@ async def admin_persona_keys_list(request):
         return _error("persona_key_unavailable", 503)
     try:
         rows = await store.list_all()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="key_list", exc=exc)
         return _error("persona_key_unavailable", 503)
     return _json({"ok": True, "persona_keys": [public_row(r) for r in rows]})
 
@@ -190,7 +194,9 @@ async def admin_persona_keys_revoke(request):
         return _error("persona_key_not_found", 404)
     try:
         row = await store.revoke(key_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            log, event="persona_key_routes", stage="key_revoke", exc=exc)
         return _error("persona_key_unavailable", 503)
     if row is None:
         return _error("persona_key_not_found", 404)

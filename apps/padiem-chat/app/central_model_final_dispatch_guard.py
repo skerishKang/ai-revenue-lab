@@ -36,6 +36,10 @@ from .central_model_pre_dispatch_advice import (
     VerifiedProductModelSelection,
     inspect_pre_dispatch_policy,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .b14_client import B14ServiceTransport
@@ -174,7 +178,9 @@ class FinalDispatchGuard:
                 # Re-read the canonical server session at each actual dispatch;
                 # a cached login projection cannot prove a still-active owner.
                 session = await self._current_session_reader()
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="central_model_final_dispatch_guard", stage="session_read", exc=exc)
                 return self._deny("missing_session_authority")
             if not isinstance(session, DispatchSessionContext):
                 return self._deny("missing_session_authority")
@@ -212,7 +218,9 @@ class FinalDispatchGuard:
             return FinalDispatchDecision(
                 True, "allowed", advice.revision, model_id, product_id, tier
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="central_model_final_dispatch_guard", stage="dispatch_evaluation", exc=exc)
             return self._deny("final_dispatch_guard_unavailable")
 
     async def authorize(self) -> FinalDispatchDecision:
@@ -275,11 +283,15 @@ class GuardedServiceTransport:
 async def _request_payload(request: Any) -> Mapping[str, Any] | None:
     try:
         body = await request.aread()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_final_dispatch_guard", stage="request_body_read", exc=exc)
         return None
     try:
         payload = json.loads(body or b"{}")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_final_dispatch_guard", stage="request_body_json", exc=exc)
         return None
     return payload if isinstance(payload, dict) else None
 

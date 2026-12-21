@@ -25,6 +25,10 @@ from .scout_draft_runtime import (
     FormalFreeScoutClient,
     SqliteScoutStore,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SCOUT_DRAFT_PATH = "/v1/tasks/scout_draft"
 SCOUT_APP_ID_HEADER = "x-padiem-app-id"
@@ -110,7 +114,9 @@ async def scout_draft(request: Request) -> JSONResponse:
     except ScoutRequestError as exc:
         return _error("scout_request_invalid", "입력 형식이 올바르지 않습니다.", 422,
                       details=_request_details(exc))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="scout_draft_routes", stage="draft_call", exc=exc)
         return _error("scout_draft_unavailable", "스카우트 초안을 만들 수 없습니다.", 503)
     return JSONResponse(answer, headers=_HEADERS)
 

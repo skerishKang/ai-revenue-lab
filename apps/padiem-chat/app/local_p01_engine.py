@@ -50,6 +50,10 @@ from .worker_config import (
     P01_DIAG_COMPOSITION_UNAVAILABLE,
     validate_p01_caller_and_credential,
 )
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 LOCAL_P01_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN"
 LOCAL_P01_CALLER_ID_ENV = "PADIEM_CHAT_LOCAL_P01_CALLER_ID"
@@ -112,7 +116,9 @@ def _engine_client(
         )
     except (TypeError, ValueError):
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="engine_client_compose", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 
@@ -169,7 +175,9 @@ def build_local_p01_lanes(
         adapter, continuation = compose_p01_lanes(
             engine_client, allow_subject_identity=allow_subject_identity
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="p01_lanes_compose", exc=exc)
         return None, None, P01_DIAG_COMPOSITION_UNAVAILABLE
     return adapter, continuation, None
 
@@ -319,7 +327,9 @@ def build_local_calendar_read_activation_client(
         )
     except (TypeError, ValueError):
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="calendar_read_activation_compose", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 
@@ -356,7 +366,9 @@ def build_local_calendar_read_state_client(
         )
     except (TypeError, ValueError):
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="calendar_read_state_compose", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 
@@ -391,7 +403,9 @@ def build_local_connector_tool_client(
         )
     except (TypeError, ValueError):
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="connector_tool_compose", exc=exc)
         return None, P01_DIAG_COMPOSITION_UNAVAILABLE
 
 

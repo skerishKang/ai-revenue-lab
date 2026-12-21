@@ -31,6 +31,7 @@ from .lovetree_assistant_runtime import (
     reset_progress_reporter,
     set_progress_reporter,
 )
+from .swallowed_failure_log import log_swallowed_failure
 
 logger = logging.getLogger("korean-ai-platform.pilot.lovetree-assistant")
 
@@ -158,8 +159,9 @@ async def _stream_answer(service: LovetreeAssistantService, body: dict[str, Any]
     def report_progress(payload: dict[str, Any]) -> None:
         try:
             progress_queue.put_nowait(dict(payload))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                logger, event="lovetree_assistant_routes", stage="progress_queue", exc=exc)
 
     token = set_progress_reporter(report_progress) if allow_progress else None
     try:

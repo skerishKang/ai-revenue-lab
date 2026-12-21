@@ -31,6 +31,10 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
+import logging
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SCAN_READ_PATH = "/v1/scan-pages/read"
 SCAN_READ_ENABLED_ENV = "B14_SCAN_READ_ENABLED"
@@ -103,7 +107,9 @@ async def pilot_scan_read(request: Request) -> JSONResponse:
 
     try:
         raw = await gateway._read_json_body(request)
-    except Exception:  # noqa: BLE001 - body decoding is the boundary that answers 400
+    except Exception as exc:  # noqa: BLE001 - body decoding is the boundary that answers 400
+        log_swallowed_failure(
+            _LOG, event="scan_read_routes", stage="request_body", exc=exc)
         return _invalid("invalid_request", "요청 본문이 올바른 JSON이 아닙니다.")
     if not _is_single_image_read(raw):
         return _invalid(
