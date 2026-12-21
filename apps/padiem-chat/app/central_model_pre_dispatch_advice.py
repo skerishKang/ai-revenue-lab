@@ -17,7 +17,7 @@ from padiem_control_plane.model_assignment_policy import (
     MODEL_ID, effective_model,
 )
 
-from .kept_ledger_read import KeptLedgerRead
+from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from .swallowed_failure_log import log_swallowed_failure
 
 GLOBAL_WORKSPACE = "padiem-global"
@@ -147,6 +147,10 @@ async def inspect_pre_dispatch_policy(
             evaluation.global_action, evaluation.product_action,
             selection.exact_model_id, selection.product_id, selection.tier,
         )
+    except LedgerUnreadable:
+        # The ledger read already recorded the store failure with its own kind
+        # and place; the outer refusal is not a second failure to log.
+        return _denied(selection, "model_policy_evaluation_unavailable")
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="central_model_pre_dispatch_advice", stage="policy_evaluation", exc=exc)
