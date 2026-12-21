@@ -116,7 +116,7 @@ console.log(JSON.stringify({
 def test_connected_pairing_stays_connected_when_directory_is_still_checking() -> None:
     result = _run("connected")
     assert {key: result[key] for key in ("state", "text", "hidden", "staticHidden")} == {
-        "state": "connected", "text": "● 연결됨",
+        "state": "ready", "text": "연결됨",
         "hidden": False, "staticHidden": True,
     }
 
@@ -124,15 +124,15 @@ def test_connected_pairing_stays_connected_when_directory_is_still_checking() ->
 def test_pc_status_timeout_never_stays_at_checking() -> None:
     result = _run("timeout")
     assert {key: result[key] for key in ("state", "text", "hidden", "staticHidden")} == {
-        "state": "unavailable", "text": "확인 실패 · 다시 시도",
+        "state": "check_failed", "text": "확인 실패 · 다시 시도",
         "hidden": False, "staticHidden": True,
     }
 
 
 def test_computer_connection_event_is_handled_once_without_republish() -> None:
     result = _run("one-event")
-    assert result["state"] == "connected"
-    assert result["text"] == "● 연결됨"
+    assert result["state"] == "ready"
+    assert result["text"] == "연결됨"
     assert result["connectionEventCount"] == 1
     assert result["currentReadCount"] == 0
     assert result["paintCount"] == 1

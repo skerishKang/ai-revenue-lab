@@ -15,7 +15,8 @@ THEMES = ("light", "dark", "cinematic", "padiem-glass", "padiem-home")
 SIGNED_IN = {"ready": True, "authenticated": True, "history_ready": True,
              "user": {"email": "member@example.invalid", "name": "Member"}}
 CONNECTED = {"ok": True, "links": [{"link_id": "pc-test", "state": "active",
-                                    "online": True, "label": "Test PC"}], "codes": []}
+                                    "online": True, "connection_state": "ready",
+                                    "label": "Test PC"}], "codes": []}
 DISCONNECTED = {"ok": True, "links": [], "codes": []}
 
 
@@ -32,13 +33,13 @@ def test_existing_css_rule_count_and_connected_composer_token():
     assert values == ["var(--success)"]
 
 
-def test_card_mark_is_only_ever_painted_for_confirmed_online_pc():
+def test_the_starter_word_and_colour_come_from_the_one_display_table():
     source = sheet("pc-connect-flow.js")
-    assert 'if (shown === "connected" && statusText.startsWith("●"))' in source
-    assert 'mark.style.color = "var(--success)";' in source
-    assert 'line.replaceChildren(mark, words);' in source
-    assert 'line.textContent = statusText;' in source
-    assert 'chip.dataset.pcConnect = "connected";' in source
+    assert "window.PadiemPcConnectionDisplay" in source
+    assert "api.of(shown)" in source
+    assert "line.textContent = display ? display.label : fallback;" in source
+    assert "line.style.color = display.color;" in source
+    assert "chip.dataset.pcConnect = currentState;" in source
 
 
 @pytest.fixture(scope="module")
@@ -83,40 +84,33 @@ def test_connected_dot_color_and_unconnected_fallback(browser, site, width, them
         status=200, content_type="application/json", body=json.dumps(mocked["pairings"])))
     try:
         page.goto(f"{site}?theme={theme}", wait_until="domcontentloaded")
-        page.wait_for_function("""() => window.PadiemPcConnectFlow?.current?.().state === 'connected'
-            && !!document.querySelector('#pcConnectStarter [data-pc-connected-mark]')""",
+        page.wait_for_function("""() => window.PadiemPcConnectFlow?.current?.().state === 'ready'
+            && document.querySelector('#pcConnectStarter [data-pc-connect-state]')
+              ?.textContent.trim() === '연결됨'""",
                                timeout=12000)
-        # The shared directory can publish an older transient state during boot.
-        # Refresh the mocked pairing GET so both actual surfaces show connected.
         page.evaluate("async () => await window.PadiemPcConnectFlow.refresh()")
         page.wait_for_function("""() =>
-            document.querySelector('#composerPcStatus')?.dataset.state === 'connected'""",
+            document.querySelector('#composerPcStatus')?.dataset.state === 'ready'""",
                                timeout=12000)
         result = page.evaluate("""() => {
             const label = document.querySelector('#pcConnectStarter [data-pc-connect-state]');
-            const dot = label.querySelector('[data-pc-connected-mark]');
             const composer = document.querySelector('#composerPcStatus .composer-pc-status-dot');
-            return {text: label.textContent, mark: dot?.textContent,
-                markColor: getComputedStyle(dot).color,
-                composerColor: getComputedStyle(composer).backgroundColor,
+            return {text: label.textContent.trim(),
                 labelColor: getComputedStyle(label).color,
-                word: dot?.nextSibling?.textContent};
+                composerColor: getComputedStyle(composer).backgroundColor};
         }""")
-        assert result["mark"] == "●", (theme, width, result)
-        assert result["text"] == "●" + result["word"], (theme, width, result)
-        assert result["markColor"] == result["composerColor"], (theme, width, result)
-        assert result["markColor"] != result["labelColor"], (theme, width, result)
+        assert result["text"] == "연결됨", (theme, width, result)
+        assert result["labelColor"] == result["composerColor"], (theme, width, result)
 
         mocked["pairings"] = DISCONNECTED
         page.evaluate("async () => await window.PadiemPcConnectFlow.refresh()")
-        page.wait_for_function("""() => window.PadiemPcConnectFlow.current().state === 'disconnected'
-            && !document.querySelector('#pcConnectStarter [data-pc-connected-mark]')""",
+        page.wait_for_function("""() => window.PadiemPcConnectFlow.current().state === 'none'
+            && document.querySelector('#pcConnectStarter [data-pc-connect-state]')
+              ?.textContent.trim() === '연결 안 됨'""",
                                timeout=12000)
         neutral = page.evaluate("""() => ({
-            text: document.querySelector('#pcConnectStarter [data-pc-connect-state]').textContent,
-            markCount: document.querySelectorAll('#pcConnectStarter [data-pc-connected-mark]').length
+            text: document.querySelector('#pcConnectStarter [data-pc-connect-state]').textContent.trim()
         })""")
-        assert neutral["markCount"] == 0
-        assert neutral["text"].startswith("○"), (theme, width, neutral)
+        assert neutral["text"] == "연결 안 됨", (theme, width, neutral)
     finally:
         page.close()

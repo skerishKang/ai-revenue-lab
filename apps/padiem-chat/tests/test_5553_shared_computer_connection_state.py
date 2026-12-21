@@ -69,16 +69,33 @@ def test_the_shared_vocabulary_is_the_five_states():
 
 
 def test_the_composer_label_covers_every_state():
-    for state in STATES:
+    display = state_assets.display_js()
+    for state in ("ready", "preparing", "offline", "paused", "none", "check_failed"):
         assert f'"{state}"' in COMPOSER_JS, state
-    # The old state names are gone, so a surface cannot speak two languages.
+        assert f'    {state}:' in display, state
+    assert "window.PadiemPcConnectionDisplay" in COMPOSER_JS
+    # The old duplicate checking hint is gone.
     assert "checkingHint" not in COMPOSER_JS
     assert '"unknown"' not in COMPOSER_JS
 
 
+def test_the_one_shared_display_table_is_loaded_first():
+    scripts = state_assets.script_sources()
+    assert "./pc-connection-display.js" in scripts
+    order = scripts.index("./pc-connection-display.js")
+    for later in (
+        "./pc-connect-flow.js", "./claw-connection-state.js",
+        "./claw-composer-connection-status.js", "./claw-home-choices.js",
+        "./claw-connection-chips.js", "./claw-device-manager.js",
+    ):
+        assert order < scripts.index(later), later
+
+
 def test_the_card_copy_covers_every_state():
-    for state in STATES:
+    display = state_assets.display_js()
+    for state in ("ready", "preparing", "offline", "paused", "none", "check_failed"):
         assert f"{state}:" in HOME_JS, state
+        assert f"    {state}:" in display, state
 
 
 def test_both_surfaces_use_the_same_state_names():

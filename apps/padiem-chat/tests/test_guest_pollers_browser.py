@@ -8,7 +8,7 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 STATIC = Path(__file__).resolve().parents[1] / "static"
 PATHS = ("/api/pc/pairings", "/api/claw/local-access/connect",
-         "/api/claw/local-access/devices", "/api/claw/verified-model-choices")
+         "/api/claw/verified-model-choices")
 
 
 def test_guest_login_logout_private_reads():

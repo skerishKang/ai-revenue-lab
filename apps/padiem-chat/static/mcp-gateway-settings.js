@@ -354,6 +354,11 @@
     nodes.name.value = "";
     clearIssued(); paint();
   }
+  async function readPairings() {
+    const flow = root.PadiemPcConnectFlow;
+    if (flow && typeof flow.read === "function") return flow.read();
+    return request("/api/pc/pairings");
+  }
   async function load() {
     const epoch = ++state.epoch;
     clearIssued();
@@ -362,7 +367,7 @@
     paint();
     try {
       const [tokens, approvals, pairings] = await Promise.all([
-        request(API + "/tokens"), request(API + "/approvals"), request("/api/pc/pairings").catch(() => null),
+        request(API + "/tokens"), request(API + "/approvals"), readPairings().catch(() => null),
       ]);
       if (epoch !== state.epoch) return;
       if (tokens.status === 401 || approvals.status === 401) {
