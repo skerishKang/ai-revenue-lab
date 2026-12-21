@@ -154,6 +154,26 @@ def test_context_tools_without_claim_list_the_lane_vocabulary_including_writes(m
     assert "claw.pc.mkdir" in tools
 
 
+def test_closed_window_with_open_run_keeps_the_claim_beat_for_a_late_dispatch():
+    from datetime import datetime, timedelta, timezone
+    from app.pc_dispatch_ttl import (
+        PC_DISPATCH_TTL_SLACK_SECONDS, chat_pc_dispatch_ttl, dispatch_ttl_seconds,
+    )
+
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(
+        timespec="milliseconds").replace("+00:00", "Z")
+
+    @chat_pc_dispatch_ttl
+    async def _turn(row):
+        return dispatch_ttl_seconds(row)
+
+    assert asyncio.run(_turn({"updated_at": old, "status": "pending"})) == int(
+        PC_DISPATCH_TTL_SLACK_SECONDS)
+    assert asyncio.run(_turn({"updated_at": old, "status": "running"})) == int(
+        PC_DISPATCH_TTL_SLACK_SECONDS)
+    assert asyncio.run(_turn({"updated_at": old, "status": "failed"})) == 1
+
+
 def test_pc_tool_summary_does_not_claim_a_read_only_capability_set():
     from app import pc_work_context
 

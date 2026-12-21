@@ -115,7 +115,7 @@ def _no_delegation(monkeypatch):
     window.reset_wait_reason()
 
 
-async def test_no_result_inside_the_window_answers_the_fixed_notice():
+async def test_no_dispatch_visible_at_window_expiry_stays_pending_for_late_result():
     store = _Store()
     result = await _execute_chat_pc_files_lane(
         _request(_NoResultBridge()), store=store,
@@ -126,18 +126,15 @@ async def test_no_result_inside_the_window_answers_the_fixed_notice():
         result_wait_seconds=0.02,
     )
 
-    assert result == (GUIDANCE, "chat_conv")
-    assert "PC 작업 결과를 확인하지 못했습니다" in result[0]
-    assert "시작되지 않았" not in result[0]
-    assert PC_NO_RESPONSE_TEXT not in result[0]
+    assert result == (window.PC_RESULT_WAITING_TEXT, "chat_conv")
     assert window.last_wait_reason() == window.PC_DISPATCH_NO_RESULT_CODE
-    assert len(store.records) == 1
-    assert store.records[0]["content"] == GUIDANCE
-    assert store.records[0]["status"] == "failed"
-    assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
+    assert window.result_still_pending() is True
+    assert window.pending_run_id().startswith("chat_pcq_")
+    assert store.status == "pending" and store.summary is None
+    assert store.records == []
 
 
-async def test_no_result_notice_follows_the_request_locale():
+async def test_waiting_notice_follows_the_request_locale():
     store = _Store()
     request = _request(_NoResultBridge())
     request.headers = {"accept-language": "en-US,en;q=0.9"}
@@ -150,11 +147,9 @@ async def test_no_result_notice_follows_the_request_locale():
         result_wait_seconds=0.02,
     )
 
-    english = window.PC_PRE_DISPATCH_WAIT_TEXTS["en"]
+    english = window.PC_RESULT_WAITING_TEXTS["en"]
     assert result == (english, "chat_conv")
-    assert "We couldn't confirm the PC task result." in result[0]
-    assert store.records[0]["content"] == english
-    assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
+    assert store.status == "pending" and store.records == []
 
 
 async def test_a_real_dispatch_stays_pending_and_late_verified_output_completes():

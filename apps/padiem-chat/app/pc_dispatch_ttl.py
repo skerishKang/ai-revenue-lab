@@ -110,6 +110,12 @@ def dispatch_ttl_seconds(
     elapsed_ms = max(0, _stored_milliseconds(moment) - _stored_milliseconds(updated_at))
     remaining_ms = DEFAULT_ANSWER_BUDGET_MS - elapsed_ms - ANSWER_BUDGET_MARGIN_MS
     if remaining_ms <= 0:
+        # A run still pending/running is kept open for the browser's
+        # pending-result poll after the answer window closes. Its late
+        # dispatch still needs the normal claim beat, not a one-second row
+        # that the queue skips before the PC can pick it up.
+        if isinstance(run_row, dict) and run_row.get("status") in ("pending", "running"):
+            return int(PC_DISPATCH_TTL_SLACK_SECONDS)
         return 1
     ttl = math.ceil((remaining_ms + PC_DISPATCH_TTL_SLACK_SECONDS * 1000) / 1000)
     return max(1, min(int(max_seconds), ttl))
