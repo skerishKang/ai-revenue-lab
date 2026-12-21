@@ -17,6 +17,7 @@ from .pc_file_exchange_routes import _dispatch_target, _stage_run
 from .pc_helper_registration import (RETRYABLE_FAILURES, SOURCE_SHA256, command_finished, parse_receipt,
                                      plan_registration, registration_command)
 from .oracle_mesh_read_return_routes import _dispatch_workspace_id, dispatch_oracle_mesh_command_intent
+from .swallowed_failure_log import log_swallowed_failure
 
 PATH = "/api/admin/ops-pc-versions/refresh-updaters"
 _LOG = logging.getLogger(__name__)
@@ -54,7 +55,9 @@ async def _receipt_view(request, receipt):
         run = await history.get_claw_run(owner, dispatch["run_id"])
         text = await _read_original(request, uid=owner, dispatch=dispatch, run_row=run)
         return parse_receipt(text)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_registration_routes", stage="receipt_view", exc=exc)
         return {"action": "failed", "reason": "receipt_unverified"}
 
 
@@ -204,7 +207,9 @@ async def _refresh_rows(request, *, uid, dry, owner):
                                       link=links.get(device), plan=plan, now=now)
             rows.append({"device_id": device, **plan})
         return _response({"ok": True, "dry_run": dry, "source_sha256": SOURCE_SHA256, "devices": rows})
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_registration_routes", stage="refresh_rows", exc=exc)
         return _response({"error": "refresh_unavailable"}, 503)
 
 

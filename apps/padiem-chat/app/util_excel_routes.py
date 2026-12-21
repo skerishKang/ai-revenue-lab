@@ -16,6 +16,8 @@ stored artifact, and the uploaded bytes are discarded after the response.
 """
 from __future__ import annotations
 
+import logging
+
 from urllib.parse import unquote
 
 from starlette.requests import Request
@@ -35,6 +37,9 @@ from .feature_usage import record_for_request, util_feature
 from .member_grade_access import verified_member_grade, verified_pc_tool_limits
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
 from itertools import count
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 UTIL_EXCEL_REVIEW_PATH = "/api/util/excel/review"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -72,7 +77,9 @@ async def _grade_for_caps(request: Request, user_id: str) -> str | JSONResponse:
 
     try:
         grade = await verified_member_grade(request, user_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="util_excel_routes", stage="grade_for_caps", exc=exc)
         return "free"
     if isinstance(grade, JSONResponse):
         return grade
@@ -218,7 +225,9 @@ async def util_excel_review(request: Request) -> JSONResponse:
                 }
     except DocumentNormalizationError as exc:
         return _refusal(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="util_excel_routes", stage="excel_review", exc=exc)
         return _error(
             "excel_review_unavailable",
             "지금 검토를 마칠 수 없습니다. 잠시 후 다시 시도해 주세요.",

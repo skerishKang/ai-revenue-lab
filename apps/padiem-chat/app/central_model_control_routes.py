@@ -6,6 +6,8 @@ provider fallback, or durable policy changes are implemented in this slice.
 """
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 import re
@@ -33,6 +35,9 @@ ACTIONS = ("allow", "block", "inherit")
 
 from .platform_admin_authority import platform_authority_for
 from .platform_admin_roles import ROLE_VIEW_ONLY
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -55,7 +60,9 @@ async def _central_admin(request: Request) -> JSONResponse | None:
     try:
         result = verify(user_id=owner)
         is_admin = await result if inspect.isawaitable(result) else result
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_control_routes", stage="central_admin", exc=exc)
         return _error(503, "central_admin_authority_unavailable")
     if is_admin is not True:
         # #9555 0단계: 저장된 보기 전용 관리자는 읽기만 연다. 판정은 하나의 저장된
@@ -113,7 +120,9 @@ async def _catalog(request: Request) -> list[dict[str, str]] | None:
             found.add(model_id)
             safe.append({"model_id": model_id, "name": name})
         return sorted(safe, key=lambda item: item["model_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_control_routes", stage="catalog", exc=exc)
         return None
 
 
@@ -167,7 +176,9 @@ async def _registered_catalog(request: Request) -> list[dict[str, Any]] | None:
                 **registered_model_visibility(row),
             })
         return sorted(safe, key=lambda row: row["model_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_control_routes", stage="registered_catalog", exc=exc)
         return None
 
 
@@ -274,8 +285,9 @@ async def central_model_admin_snapshot(request: Request) -> JSONResponse:
                         "tiers": {tier: sorted(set(tiers[tier])) for tier in TIERS},
                         "disabled_models": sorted(set(disabled)),
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="central_model_control_routes", stage="admin_snapshot", exc=exc)
 
     write_ready = (isinstance(getattr(request.app.state, "central_model_policy_write_key", None), bytes)
                    and products["central"]["status"] == "stored_only"

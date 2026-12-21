@@ -10,6 +10,8 @@ never carries command material.
 
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 import inspect
 import re
@@ -23,6 +25,9 @@ from .auth_routes import auth_ready, current_user_id
 CLAW_LOCAL_TASK_RESULT_PATH = "/api/claw/runs/{run_id}/local-result"
 from .claw_local_task_result_projection import LocalTaskResultError
 from .history import HistoryError, HistoryForbidden
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,511}$")
 _UNCONFIGURED_REASON = "local_runner_result_unconfigured"
@@ -86,9 +91,11 @@ async def local_runner_result(request: Request) -> JSONResponse:
         return _error(409, "local_runner_result_conflict", "런 결과를 확정할 수 없습니다.")
     except HistoryError:
         return _error(409, "local_runner_result_conflict", "런 결과가 이미 다르게 기록되었습니다.")
-    except Exception:
+    except Exception as exc:
         # Exception text can carry identifiers or storage detail; report only
         # the bounded code.
+        log_swallowed_failure(
+            _LOG, event="claw_local_task_result_routes", stage="local_runner_result", exc=exc)
         return _error(500, _FAILED_REASON, "로컬 러너 결과 조회에 실패했습니다.")
 
     if projected is None:

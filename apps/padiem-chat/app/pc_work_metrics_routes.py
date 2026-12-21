@@ -1,6 +1,8 @@
 """Signed Engine events and a separate authenticated Chat admin projection."""
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import hmac
 import json
@@ -17,6 +19,9 @@ from .oracle_mesh_contract import _MAX_DESKTOP_ENGINE_BODY_BYTES
 from .pc_work_metrics_store import (
     PROOF_SKEW_SECONDS, parse_query, recent_turns, record_turn, summarize_pc_work_metrics,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 def _reply(payload, status=200):
@@ -61,7 +66,9 @@ async def _report(request, secret):
         )
     except (ValueError, TypeError, OverflowError, RecursionError):
         return _error("invalid_pc_work_metrics", 422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_metrics_routes", stage="report_metrics", exc=exc)
         return _error("pc_work_metrics_unavailable", 502)
     if result["status"] in {"ledger_pending", "metrics_conflict"}:
         return _error(result["status"], 409)
@@ -84,7 +91,9 @@ async def recent_pc_work_turns(request):
     try:
         turns = await recent_turns(db, filters, limit)
         summary = summarize_pc_work_metrics(turns)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_work_metrics_routes", stage="recent_turns", exc=exc)
         return _error("pc_work_metrics_unavailable", 502)
     return _reply({"turns": turns, "summary": summary, "limit": limit,
                    "unit": "pc_turn", "storage_state": "bound"})

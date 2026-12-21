@@ -5,6 +5,8 @@ Drive token, new storage authority, or fake XLSX renderer is introduced.
 """
 from __future__ import annotations
 
+import logging
+
 import re
 from typing import Any
 from urllib.parse import quote
@@ -14,6 +16,9 @@ from starlette.responses import JSONResponse, Response
 
 from .claw_routes import _owns_generated_document, _resolve_canonical_owner
 from .workspace_storage import WorkspaceStorageAccessError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _ID = re.compile(r"^doc_[A-Za-z0-9]{32}$")
 _PDF_MIME = "application/pdf"
@@ -93,8 +98,10 @@ async def claw_artifact_inline_preview(request: Request) -> JSONResponse | Respo
         )
     except WorkspaceStorageAccessError:
         return _deny(404, "artifact_not_found")
-    except Exception:
+    except Exception as exc:
         # Do not disclose private object path or foreign-vs-missing hints.
+        log_swallowed_failure(
+            _LOG, event="claw_artifact_preview_routes", stage="artifact_inline_preview", exc=exc)
         return _deny(503, "artifact_read_failed")
     if result is None:
         return _deny(404, "artifact_not_found")
