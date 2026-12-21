@@ -18,8 +18,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import os
 import time
 from typing import Any, AsyncIterator
+
+from padiem_ai_core.tier_limits import MEMBER_LIMITS
 
 from .orchestration_bridge import B62OrchestrationError
 from .journal_host import ensure_journal_visible
@@ -28,7 +32,36 @@ from .worker_config import binding_value
 
 STREAM_FLAG_ENV = "PADIEM_CHAT_ORCHESTRATION_STREAM"
 STREAM_USERS_ENV = "PADIEM_CHAT_ORCHESTRATION_STREAM_USERS"
+STREAM_FIRST_TOKEN_TIMEOUT_ENV = "BUSINESS14_STREAM_FIRST_TOKEN_TIMEOUT_SECONDS"
+STREAM_IDLE_TIMEOUT_ENV = "BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS"
 NDJSON_MEDIA_TYPE = "application/x-ndjson"
+
+
+def _positive_seconds(name: str, fallback: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return float(fallback)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return float(fallback)
+    return value if math.isfinite(value) and value > 0 else float(fallback)
+
+
+def stream_timeout_policy(
+    first_token_default: float = MEMBER_LIMITS.provider_stream_first_token_seconds,
+    idle_default: float = MEMBER_LIMITS.provider_idle_seconds,
+) -> tuple[float, float]:
+    """#10202: the same streaming contract as /api/chat/stream.
+
+    Before the first visible token Chat waits the B14 streaming first-token
+    budget (120s by default). After it, only the gap between records bounds the
+    stream, so a reply that keeps arriving is never cut by a total wall.
+    """
+    return (
+        _positive_seconds(STREAM_FIRST_TOKEN_TIMEOUT_ENV, first_token_default),
+        _positive_seconds(STREAM_IDLE_TIMEOUT_ENV, idle_default),
+    )
 
 _LOG = logging.getLogger("padiem_chat.orchestration_stream")
 
@@ -246,29 +279,63 @@ def line(payload: dict[str, Any]) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-async def _bounded_records(stream: Any, deadline: float | None) -> AsyncIterator[Any]:
-    """Yield answer records while the front-door budget still has time left.
+def _first_token_record(record: Any) -> bool:
+    """Whether one Engine record carries the first visible thought/answer text."""
+    if not isinstance(record, dict):
+        return False
+    for key in ("thought_delta", "text_delta"):
+        block = record.get(key)
+        if isinstance(block, dict):
+            delta = block.get("delta")
+            if isinstance(delta, str) and delta:
+                return True
+    return False
 
-    The 55s B14 chain is not the outer deadline: the front gives an answer request
-    60s. When the remaining budget is spent, raising here lets the route answer
-    with the same Korean timeout copy instead of letting Cloudflare's edge answer
-    first (답변 시간 예산).
+
+async def _bounded_records(
+    stream: Any,
+    *,
+    first_token_seconds: float | None,
+    idle_seconds: float | None,
+) -> AsyncIterator[Any]:
+    """Yield answer records under the streaming phase contract (#10202).
+
+    Before the first visible token the caller's first-token budget is one
+    deadline (the 120s value #10211 uses for /api/chat/stream). After that the
+    clock is only the gap between records: a reply that keeps arriving is never
+    cut by a total wall, while a stalled stream still raises TimeoutError.
     """
     iterator = stream.__aiter__()
+    first_deadline = (
+        time.monotonic() + first_token_seconds
+        if first_token_seconds is not None else None
+    )
+    first_token_seen = False
     while True:
-        if deadline is None:
+        if not first_token_seen:
+            if first_deadline is None:
+                try:
+                    record = await iterator.__anext__()
+                except StopAsyncIteration:
+                    return
+            else:
+                remaining = first_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                try:
+                    record = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+                except StopAsyncIteration:
+                    return
+        else:
             try:
-                yield await iterator.__anext__()
+                if idle_seconds is None:
+                    record = await iterator.__anext__()
+                else:
+                    record = await asyncio.wait_for(iterator.__anext__(), timeout=idle_seconds)
             except StopAsyncIteration:
                 return
-            continue
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise asyncio.TimeoutError
-        try:
-            record = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
-        except StopAsyncIteration:
-            return
+        if _first_token_record(record):
+            first_token_seen = True
         yield record
 
 
@@ -280,16 +347,23 @@ async def ndjson_answer(
     timing: OrchestrationTiming,
     on_completed: Any,
     timeout_seconds: float | None = None,
+    idle_seconds: float | None = None,
     on_incomplete: Any = None,
 ) -> AsyncIterator[bytes]:
     """엔진 NDJSON을 브라우저 NDJSON으로 옮긴다.
 
     엔진이 스트림을 주지 못하면(첫 조각 전 실패) 같은 요청을 완성 응답으로 한 번 더
     보내 한 덩어리 delta로 대체한다. 첫 delta 뒤의 실패는 다시 보내지 않는다 —
-    같은 답변을 두 번 쓰지 않기 위해서다. 시간 예산이 끝나면 재시도하지 않고
-    기존 한국어 시간 초과 코드만 보낸다.
+    같은 답변을 두 번 쓰지 않기 위해서다. #10202: 첫 글자 전에는 first-token
+    예산만 보고, 첫 글자 뒤에는 기록 사이 공백(idle)만 본다. 전체 벽으로는
+    끊지 않는다; 멈추면 정해진 공백 뒤 기존 한국어 시간 초과 코드만 보낸다.
     """
-    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    default_first_token, default_idle = stream_timeout_policy()
+    if timeout_seconds is None:
+        timeout_seconds = default_first_token
+    if idle_seconds is None:
+        idle_seconds = default_idle
+    started_at = time.monotonic()
     text_seen = False
     first_byte_seen = False
     answer_started = False
@@ -311,7 +385,9 @@ async def ndjson_answer(
         yield line({"type": "meta", "stream": True})
         stream = bridge.start_stream(**stream_kwargs)
         try:
-            async for record in _bounded_records(stream, deadline):
+            async for record in _bounded_records(
+                stream, first_token_seconds=timeout_seconds, idle_seconds=idle_seconds,
+            ):
                 if not isinstance(record, dict):
                     continue
                 if "thought_delta" in record:
@@ -378,16 +454,16 @@ async def ndjson_answer(
                 except Exception:
                     pass
         if result is None:
-            if deadline is None:
-                result = await bridge.start(**buffered_kwargs)
+            if first_byte_seen:
+                wait_seconds = idle_seconds
             else:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                wait_seconds = timeout_seconds - (time.monotonic() - started_at)
+                if wait_seconds <= 0:
                     yield line({"type": "error", "code": "upstream_timeout"})
                     return
-                result = await asyncio.wait_for(
-                    bridge.start(**buffered_kwargs), timeout=remaining,
-                )
+            result = await asyncio.wait_for(
+                bridge.start(**buffered_kwargs), timeout=wait_seconds,
+            )
         orchestration_data = getattr(result, "orchestration", None)
         if (
             isinstance(orchestration_data, dict)
@@ -445,11 +521,14 @@ __all__ = [
     "PROGRESS_KINDS",
     "ProgressFrameBuilder",
     "STREAM_FLAG_ENV",
+    "STREAM_FIRST_TOKEN_TIMEOUT_ENV",
+    "STREAM_IDLE_TIMEOUT_ENV",
     "STREAM_USERS_ENV",
     "line",
     "ndjson_answer",
     "orchestration_stream_enabled",
     "orchestration_stream_users",
     "stream_on_for",
+    "stream_timeout_policy",
     "wants_ndjson",
 ]

@@ -73,16 +73,6 @@ _FIXED_ENV_KEYS = frozenset({
     # Deployment-owned server-to-server caller proof for the platform-credential
     # execution lanes. The value lives only in Cloudflare Secrets Store.
     "PADIEM_B14_SERVICE_PROOF_SECRET",
-    # #9586: lovetree 전용 앱/실행 설정. 키 값은 비공개 저장소에만 둔다.
-    "PADIEM_LOVETREE_SCOUT_CLIENT_KEY",
-    "PADIEM_LOVETREE_SCOUT_API_KEY",
-    "PADIEM_LOVETREE_SCOUT_COMPLETION_URL",
-    "PADIEM_LOVETREE_SCOUT_FREE_MODEL",
-    "PADIEM_LOVETREE_SCOUT_FREE_FALLBACK_MODEL",
-    "PADIEM_LOVETREE_SCOUT_STORE_PATH",
-    "PADIEM_LOVETREE_SCOUT_REUSE_ENABLED",
-    # #9622: capture 대화 창구의 공통 일일 한도(앱 키·공유 장부 binding은 재사용).
-    "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
 })
 _ENV_KEYS = _FIXED_ENV_KEYS | credential_binding_names()
 
@@ -254,8 +244,6 @@ def _apply_env_once(overrides: dict[str, str]) -> None:
         "BUSINESS14_STREAM_FIRST_TOKEN_TIMEOUT_SECONDS",
         "BUSINESS14_STREAM_IDLE_TIMEOUT_SECONDS",
         "BUSINESS14_CHAIN_BUDGET_SECONDS",
-        "PADIEM_LOVETREE_ASSISTANT_DAILY_LIMIT",
-        "PADIEM_LOVETREE_SCOUT_REUSE_ENABLED",
     }
     for _env_key, _value in overrides.items():
         if _env_key in _NON_SECRET_ENV_KEYS:
