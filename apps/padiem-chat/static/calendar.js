@@ -828,9 +828,12 @@
       if (loading) loading.hidden = status !== "loading";
       if (errorBox) errorBox.hidden = status !== "error";
       visual.hidden = !isRangeTab(currentTab);
+      const omitted = Number.parseInt((empty && empty.dataset.partial) || "", 10) || 0;
+      const showPartial = omitted > 0 && (status === "empty" || status === "ready");
       if (empty) {
-        empty.hidden = status !== "empty" || isRangeTab(currentTab);
-        if (status === "empty") empty.textContent = text(EMPTY_KEYS[currentTab]);
+        empty.hidden = !showPartial && (status !== "empty" || isRangeTab(currentTab));
+        if (showPartial) empty.textContent = korean() ? `일부 일정 ${omitted}건을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.` : `${omitted} calendar item(s) could not be loaded. Try again shortly.`;
+        else if (status === "empty") empty.textContent = text(EMPTY_KEYS[currentTab]);
       }
       list.hidden = status !== "ready" || currentTab === "month" || currentTab === "week";
     }
@@ -1441,6 +1444,7 @@
             showError(response.status);
             return;
           }
+          if (empty) empty.dataset.partial = projection && projection.omitted_count > 0 ? String(projection.omitted_count) : "";
           lastItems = items;
           if (items.length === 0) {
             list.replaceChildren();
@@ -1479,6 +1483,7 @@
           showError(response.status);
           return;
         }
+        if (empty) empty.dataset.partial = projection && projection.omitted_count > 0 ? String(projection.omitted_count) : "";
         lastItems = items;
         if (items.length === 0) {
           list.replaceChildren();
