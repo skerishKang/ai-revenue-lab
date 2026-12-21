@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from kagent.claw_automation import (
@@ -74,6 +75,9 @@ from .claw_automation_rules_routes import (
     _error,
     project_web_rule_row,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 RULE_NAME_SCHEDULE_EDIT = True
 TASK_EDIT = False
@@ -155,7 +159,9 @@ def _is_mutable(rule: ClawAutomationRule) -> bool:
             classify_rule_background_authority(rule)
             is ClawAutomationRuleAuthority.CANONICAL_BACKGROUND_ELIGIBLE
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_edit_routes", stage="is_mutable", exc=exc)
         return False
 
 
@@ -188,7 +194,10 @@ async def claw_automation_rule_edit(request: Request) -> JSONResponse:
     # Tenant-scoped lookup only; missing and foreign rules are one bounded 404.
     try:
         existing = await _call(store.get_rule(rule_id, context.tenant_id))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_edit_routes",
+            stage="rule_edit_existing_read", exc=exc)
         return _error(503, "automation_rule_read_failed", "규칙을 수정하지 못했습니다.")
     if not isinstance(existing, ClawAutomationRule):
         return _error(404, "automation_rule_not_found", "해당 자동화 규칙을 사용할 수 없습니다.")
@@ -247,7 +256,10 @@ async def claw_automation_rule_edit(request: Request) -> JSONResponse:
     except ContractError:
         # The store's own immutability guard refused; nothing is written twice.
         return _error(409, "automation_rule_not_mutable", "이 규칙은 변경할 수 없습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_edit_routes",
+            stage="rule_edit_save", exc=exc)
         return _error(503, "automation_rule_save_failed", "규칙을 수정하지 못했습니다.")
 
     # The response is the durable truth re-read after the write, never the
@@ -255,7 +267,10 @@ async def claw_automation_rule_edit(request: Request) -> JSONResponse:
     # write.
     try:
         persisted = await _call(store.get_rule(rule_id, context.tenant_id))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_edit_routes",
+            stage="rule_edit_persisted_read", exc=exc)
         return _error(503, "automation_rule_read_failed", "규칙을 수정하지 못했습니다.")
     if not isinstance(persisted, ClawAutomationRule):
         return _error(503, "automation_rule_read_failed", "규칙을 수정하지 못했습니다.")
