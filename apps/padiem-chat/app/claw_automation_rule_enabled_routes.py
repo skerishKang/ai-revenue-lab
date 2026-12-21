@@ -21,7 +21,9 @@ Boundaries this slice holds:
   session's tenant. A missing rule and a foreign-tenant rule are the same
   bounded 404 — the route never probes another tenant to tell them apart.
 * legacy/quarantined rows (missing canonical subject, non-canonical workspace)
-  stay immutable: 409 ``automation_rule_not_mutable``, zero writes.
+  stay immutable: 409 ``automation_rule_not_mutable``, zero writes. A
+  classification failure is 503 ``automation_rule_classification_unavailable``
+  with no write, never a false 409.
 * enabling requires the rule to already carry ``owner_ref`` **and**
   ``execution_intent``; otherwise 409
   ``automation_rule_not_execution_ready`` and zero writes. Nothing is minted or
@@ -41,6 +43,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from typing import Any
 
 from kagent.claw_automation import (
@@ -60,6 +63,9 @@ from .claw_automation_rules_routes import (
     _error,
     project_web_rule_row,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # This slice's write surface: the stored rule setting only.
 RULE_ENABLED_TOGGLE = True
@@ -131,14 +137,17 @@ async def _call(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
-def _is_mutable(rule: ClawAutomationRule) -> bool:
+def _is_mutable(rule: ClawAutomationRule) -> bool | None:
+    """True/False for the rule class, or None when classification itself failed."""
     try:
         return (
             classify_rule_background_authority(rule)
             is ClawAutomationRuleAuthority.CANONICAL_BACKGROUND_ELIGIBLE
         )
-    except Exception:
-        return False
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_automation_rule_enabled_routes", stage="rule_mutable", exc=exc)
+        return None
 
 
 def _is_execution_ready(rule: ClawAutomationRule) -> bool:
@@ -178,7 +187,14 @@ async def claw_automation_rule_set_enabled(request: Request) -> JSONResponse:
     if not isinstance(rule, ClawAutomationRule):
         return _error(404, "automation_rule_not_found", "해당 자동화 규칙을 사용할 수 없습니다.")
 
-    if not _is_mutable(rule):
+    mutable = _is_mutable(rule)
+    if mutable is None:
+        return _error(
+            503,
+            "automation_rule_classification_unavailable",
+            "규칙 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    if not mutable:
         # Legacy/quarantined rows stay immutable in this slice. No provenance
         # or identity detail is disclosed.
         return _error(409, "automation_rule_not_mutable", "이 규칙은 변경할 수 없습니다.")

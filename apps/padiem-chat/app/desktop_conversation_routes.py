@@ -35,9 +35,10 @@ Authority boundary
   never silently dropped.
 * Read-only and GET only. No create, no delete, no chat write, no composer:
   ``CREATE = 0``, ``DELETE = 0``, ``CHAT_WRITE = 0``, ``COMPOSER = 0``.
-* Every refusal is non-disclosing. Authentiation failures are one uniform 401
+* Every refusal is non-disclosing. Authentication failures are one uniform 401
   code; a foreign, malformed or unknown conversation id is the same 404 —
-  whether an id exists in another owner's history is never disclosed.
+  whether an id exists in another owner's history is never disclosed. A
+  lookup failure is a bounded 503, never a false 401.
 * The device session material is read from closed headers, validated for
   shape, and never logged, echoed, or persisted. The conversation responses
   are assembled from the HistoryStore's own projection; no credential, digest,
@@ -80,6 +81,7 @@ __all__ = [
     "DEVICE_SESSION_BINDING_REF_HEADER",
     "DEVICE_SESSION_CREDENTIAL_HEADER",
     "DESKTOP_DEVICE_SESSION_AUTH_FAILED",
+    "DESKTOP_DEVICE_SESSION_UNAVAILABLE",
     "DESKTOP_AUTHORITY_UNCONFIGURED",
     "desktop_conversations",
     "desktop_conversation_detail",
@@ -102,6 +104,7 @@ _MAX_CREDENTIAL_B64_CHARS = ((16_384 + 2) // 3) * 4
 _BASE64_PATTERN = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
 
 DESKTOP_DEVICE_SESSION_AUTH_FAILED = "device_session_auth_required"
+DESKTOP_DEVICE_SESSION_UNAVAILABLE = "desktop_device_session_unavailable"
 DESKTOP_AUTHORITY_UNCONFIGURED = "desktop_conversation_authority_unconfigured"
 
 _NO_STORE_HEADERS = {
@@ -137,6 +140,14 @@ def _authority_unavailable() -> JSONResponse:
         503,
         DESKTOP_AUTHORITY_UNCONFIGURED,
         "Desktop conversation access is currently unavailable.",
+    )
+
+
+def _device_session_unavailable() -> JSONResponse:
+    return _error(
+        503,
+        DESKTOP_DEVICE_SESSION_UNAVAILABLE,
+        "데스크톱 대화를 지금 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.",
     )
 
 
@@ -178,9 +189,9 @@ async def _authenticate_request(request: Request) -> tuple[str | None, JSONRespo
 
     Returns ``(account_ref, None)`` on success — with the owner derived by the
     trusted authority from the verified canonical binding state, never from
-    request content — or ``(None, response)`` with the one uniform refusal:
-    503 while the trusted composition is absent, 401 for every authentication
-    failure, with no deny reason ever distinguished.
+    request content — or ``(None, response)``: 503 while the trusted
+    composition is absent or the authority lookup fails, 401 for every
+    authentication refusal, with no deny reason ever distinguished.
     """
 
     authority: DesktopDeviceSessionAuthority = getattr(
@@ -203,7 +214,7 @@ async def _authenticate_request(request: Request) -> tuple[str | None, JSONRespo
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="desktop_conversation_routes", stage="authenticate_request", exc=exc)
-        return None, _unauthorized()
+        return None, _device_session_unavailable()
     if not isinstance(projection, dict) or projection.get("authenticated") is not True:
         return None, _unauthorized()
     account_ref = projection.get("account_ref")
