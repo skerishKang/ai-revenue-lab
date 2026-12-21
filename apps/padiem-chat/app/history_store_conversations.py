@@ -759,20 +759,9 @@ class ConversationStore(StoreCore):
                 if creating:
                     # A first turn that never landed must not leave an empty
                     # conversation behind.
-                    try:
-                        # #7388: this row never became a conversation the owner
-                        # could see, so it is removed rather than marked. The
-                        # messages are deleted explicitly: this connection does
-                        # not enforce ON DELETE CASCADE.
-                        await self._run(
-                            "DELETE FROM messages WHERE conversation_id=?", cid,
-                        )
-                        await self._run(
-                            "DELETE FROM conversations WHERE id=? AND user_id=? AND product_scope=?",
-                            cid, user_id, scope,
-                        )
-                    except Exception:
-                        pass
+                    from .empty_conversation_cleanup import discard_failed_first_turn
+
+                    await discard_failed_first_turn(self, cid, user_id, scope)
             raise
         return cid
 

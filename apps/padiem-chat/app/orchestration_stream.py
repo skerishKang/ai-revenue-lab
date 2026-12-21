@@ -350,6 +350,7 @@ async def ndjson_answer(
     timeout_seconds: float | None = None,
     idle_seconds: float | None = None,
     on_incomplete: Any = None,
+    notice_language: str | None = None,
 ) -> AsyncIterator[bytes]:
     """엔진 NDJSON을 브라우저 NDJSON으로 옮긴다.
 
@@ -383,7 +384,11 @@ async def ndjson_answer(
             log_swallowed_failure(
                 _LOG, event="orchestration_stream",
                 stage="incomplete_hook", exc=exc)
-            return {}
+            # #10210: the save hook itself failed, so the error frame still
+            # carries the save notice the browser shows.
+            from .chat_failed_turn import save_failed_notice_fields
+
+            return save_failed_notice_fields(language=notice_language)
         return dict(extra) if isinstance(extra, dict) else {}
     try:
         yield line({"type": "meta", "stream": True})

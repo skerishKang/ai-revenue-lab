@@ -197,6 +197,7 @@ const jsonPost = (path, body = "{}") => () => new Request("https://chat.padiem.n
 // case uses a fresh front door so origin health never leaks between them.
 const excludedCases = [
   ["answer generation", jsonPost("/api/chat/stream", '{"messages":[]}')],
+  ["chat continue answer", jsonPost("/api/chat/continue", '{"conversation_id":"chat_' + "a".repeat(32) + '"}')],
   ["book-AI ask answer", jsonPost("/api/bookai/ask", '{"messages":[]}')],
   ["app AI", jsonPost("/api/apps/ai", '{"app_id":"b61"}')],
   ["book-AI records read", () => new Request("https://chat.padiem.net/api/bookai/records")],
@@ -239,16 +240,20 @@ for (const [name, makeRequest] of excludedCases) {
 }
 
 test("the answer-generation refusal keeps its upstream_refused answer", async () => {
-  const clock = fakeRetryClock();
-  const fetchImpl = recordingFetch(() => { throw refusedError(); });
-  const handle = frontWith(clock, fetchImpl);
+  for (const [path, body] of [
+    ["/api/chat/stream", '{"messages":[{"role":"user","content":"hi"}]}'],
+    ["/api/chat/continue", '{"conversation_id":"chat_' + "a".repeat(32) + '"}'],
+  ]) {
+    const clock = fakeRetryClock();
+    const fetchImpl = recordingFetch(() => { throw refusedError(); });
+    const handle = frontWith(clock, fetchImpl);
 
-  const response = await handle(
-    jsonPost("/api/chat/stream", '{"messages":[{"role":"user","content":"hi"}]}')(), baseEnv());
+    const response = await handle(jsonPost(path, body)(), baseEnv());
 
-  assert.equal(response.status, 503);
-  assert.match(await response.text(), /upstream_refused/);
-  assert.equal(fetchImpl.calls.length, 1);
+    assert.equal(response.status, 503, path);
+    assert.match(await response.text(), /upstream_refused/, path);
+    assert.equal(fetchImpl.calls.length, 1, path);
+  }
 });
 
 test("a write body at the replay bound (65536 bytes) is still replayable", async () => {

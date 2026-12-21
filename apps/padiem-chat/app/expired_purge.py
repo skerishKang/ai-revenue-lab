@@ -480,6 +480,20 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
             )
         except Exception:
             orphan_purged = {}
+        # #10034 31차: a failed first turn whose row cleanup failed is marked
+        # deleted and removed here on the next daily pass. A failure never
+        # stops the other passes.
+        from .empty_conversation_cleanup import purge_empty_conversations
+
+        try:
+            empty_purged = await purge_empty_conversations(
+                binding, batch_size=CONVERSATION_BATCH, dry_run=dry_run,
+            )
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="expired_purge",
+                stage="purge_empty_conversations", exc=exc)
+            empty_purged = {}
         # #7631 fourth pass: PC confirmation cards nobody answered keep
         # reading as waiting_approval until someone opens the run history;
         # the daily run retires every owner's expired cards with the same
@@ -544,6 +558,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     counts["deleted_orphan_attachments"] = orphan_purged.get("deleted", 0)
     counts["deleted_orphan_attachment_bytes"] = orphan_purged.get("deleted_bytes", 0)
     counts["failed_orphan_attachment_keys"] = orphan_purged.get("failed_keys", 0)
+    counts["deleted_empty_conversations"] = empty_purged.get("conversations", 0)
     detail = json.dumps(counts, sort_keys=True, separators=(",", ":"))
     mode = "dry_run" if dry_run else "ok"
     return f"{STATUS_PREFIX}{mode} detail={detail}"
