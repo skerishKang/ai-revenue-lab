@@ -54,9 +54,13 @@ async def pc_tool_omission_reason(
     try:
         from .pc_work_context import (
             SAVED_SELECTION_SELECTED,
-            read_saved_device_selection, resolve_pc_work_context,
+            read_saved_device_selection,
         )
-        session, _subject, workspace = await _resolve_chat_owner(request, uid)
+        from .pc_connection_state import (
+            STATE_CHECK_FAILED, STATE_NONE, STATE_OFFLINE, STATE_PAUSED,
+            resolve_pc_connection_state,
+        )
+        _session, _subject, workspace = await _resolve_chat_owner(request, uid)
         selection = await read_saved_device_selection(
             request, owner_id=uid, workspace_id=workspace,
         )
@@ -64,14 +68,16 @@ async def pc_tool_omission_reason(
             selection.device_id
             if selection.status == SAVED_SELECTION_SELECTED else None
         )
-        context = await resolve_pc_work_context(
-            request, owner_id=uid, workspace_id=workspace,
-            session_id=session.session_id, selected_device_id=selected,
+        state = await resolve_pc_connection_state(
+            request, owner_id=uid, device_id=selected,
         )
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="chat_pc_exclusion", stage="pc_work_context", exc=exc)
         return "pc_not_verified"
-    if selected is not None and not context.selected_confirmed:
+    if selected is not None and (
+        state.state in (STATE_NONE, STATE_PAUSED, STATE_OFFLINE)
+        or (state.state == STATE_CHECK_FAILED and not state.online)
+    ):
         return "selected_device_unconfirmed"
     return "pc_not_verified"

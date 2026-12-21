@@ -820,11 +820,12 @@ def test_active_pairing_runs_user_shell_without_connector_subject(
     )
     app.state.pc_device_pairing_store = PairedOnly()
     app.state.oracle_mesh_return_source = NoMap()
-    # A fresh Broker receipt is connectivity evidence, not an owner grant.
+    # A fresh Mesh-only receipt is connectivity evidence, not an owner grant.
     app.state.mesh_device_presence_store = SimpleNamespace(
         load=lambda *, device_id: {
             "device_id": device_id,
-            "source": "broker",
+            "source": "mesh",
+            "credential_generation": None,
             "connected": True,
             "received_at": datetime.now(timezone.utc).isoformat(),
         },

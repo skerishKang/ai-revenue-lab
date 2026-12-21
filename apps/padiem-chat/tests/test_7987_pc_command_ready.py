@@ -470,13 +470,16 @@ def test_the_history_reading_is_gone_and_the_list_names_no_dispatch():
         encoding="utf-8")
     judge = (ROOT / "apps" / "padiem-chat" / "app" / "pc_command_ready.py").read_text(
         encoding="utf-8")
-    for source in (routes, judge):
+    state = (ROOT / "apps" / "padiem-chat" / "app" / "pc_connection_state.py").read_text(
+        encoding="utf-8")
+    for source in (routes, judge, state):
         assert "latest_user_mode_results_for_owner" not in source
         assert "oracle_mesh_dispatch" not in source
-        # No private store method is reached for from either file (#7990's fault).
+        # No private store method is reached for from any of these files (#7990's fault).
         assert "store._all" not in source and "._all(" not in source
     assert "not_executed" not in routes
-    assert "load_command_ready(readiness" in routes
+    assert "resolve_pc_connection_state(" in routes
+    assert "command_ready_view(" in state
 
 
 def test_error_answer_keeps_the_code_and_adds_the_remedy():

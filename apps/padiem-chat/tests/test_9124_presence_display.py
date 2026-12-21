@@ -24,13 +24,19 @@ def _row(source, connected, age, *, device=DEVICE, generation=None, now=NOW):
             "received_at": (now - timedelta(seconds=age)).isoformat()}
 
 
-@pytest.mark.parametrize("source,generation", [("mesh", None), ("broker", 3)])
-@pytest.mark.parametrize("age,connected,expected", [
+@pytest.mark.parametrize("source,generation,source_ok", [
+    ("mesh", None, True), ("broker", 3, False), ("mesh", 7, False),
+])
+@pytest.mark.parametrize("age,connected,time_ok", [
     (0, True, True), (180, True, True), (181, True, False), (-1, True, False), (5, False, False),
 ])
-def test_display_follows_the_newest_beat_for_either_source(source, generation, age, connected, expected):
+def test_display_uses_the_same_mesh_only_rule_as_access(
+    source, generation, source_ok, age, connected, time_ok,
+):
     row = _row(source, connected, age, generation=generation)
+    expected = source_ok and time_ok
     assert mesh_presence_connected(row, device_id=DEVICE, now=NOW) is expected
+    assert mesh_presence_online(row, device_id=DEVICE, now=NOW) is expected
 
 
 def test_display_refuses_a_foreign_device_a_malformed_device_or_an_unknown_source():
@@ -47,7 +53,7 @@ def test_access_judgment_keeps_the_mesh_only_rule():
     assert mesh_presence_online(_row("mesh", True, 5), device_id=DEVICE, now=NOW) is True
 
 
-def test_device_listing_shows_a_broker_pc_online_only_while_its_beat_is_fresh(monkeypatch):
+def test_device_listing_uses_the_one_mesh_online_rule(monkeypatch):
     class Presence:
         def __init__(self, row):
             self.row = row
@@ -68,8 +74,9 @@ def test_device_listing_shows_a_broker_pc_online_only_while_its_beat_is_fresh(mo
         return listed["online"]
 
     real = datetime.now(timezone.utc)
-    assert online(_row("broker", True, 5, generation=3, now=real)) is True
-    assert online(_row("broker", True, 400, generation=3, now=real)) is False
-    assert online(_row("broker", False, 5, generation=3, now=real)) is False
     assert online(_row("mesh", True, 5, now=real)) is True
+    assert online(_row("mesh", True, 400, now=real)) is False
+    assert online(_row("mesh", False, 5, now=real)) is False
+    assert online(_row("mesh", True, 5, generation=7, now=real)) is False
+    assert online(_row("broker", True, 5, generation=3, now=real)) is False
     assert online(None) is False

@@ -30,8 +30,8 @@ from starlette.responses import JSONResponse, Response
 
 from .auth_routes import current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
-from .pc_command_ready import load_command_ready, unknown_command_ready
+from .claw_local_access_source import presence_online
+from .pc_connection_state import resolve_pc_connection_state
 from .pc_device_key_wire import WRAP_PUBLIC_FIELD, hex_32_bytes, source_digest, valid_key_envelope
 from .pc_device_pairing_store import (
     INSTALL_TOKEN_HEX_CHARS,
@@ -456,31 +456,15 @@ async def pc_pairing_issue(request: Request) -> JSONResponse:
     return _json({"ok": True, "pairing": _issued_pairing(request, issued)}, 201)
 
 
-def _parse_iso(value: Any) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else None
-
-
 async def _presence_view(store: Any, *, device_id: str, now: datetime) -> dict[str, Any]:
-    """MeshCentral's own node connectivity for the owner's PC list (#6694 A).
+    """The one Mesh presence rule for the owner's PC list (#6694 A).
 
     A link's `state:'active'` is a pairing record, not a connection: the agent
     it named can be uninstalled while the row stays active forever. The
-    liveness answer lives in the same server-recorded Mesh presence receipt
-    the local-access lane already reads (`mesh_device_presence`, written from
-    the executor's poll): `connected` is MeshCentral's node connection fact
-    and the receipt is trusted only inside the staleness bound that lane
-    already uses. This is display evidence for the owner's list - it creates
-    no execution grant, and dispatch keeps asking its own questions.
-
-    A missing or unreadable receipt is reported as not online, the same
-    fail-closed answer the device directory gives a linked PC nothing has
-    observed: never shown as connected without evidence.
+    liveness answer lives in the same server-recorded presence receipt and is
+    judged by :func:`presence_online`: display, execution and connection state
+    use that one rule, so the screen never shows a PC online that execution
+    refuses. A missing or unreadable receipt stays not online.
     """
     row = None
     if store is not None and callable(getattr(store, "load", None)):
@@ -488,19 +472,15 @@ async def _presence_view(store: Any, *, device_id: str, now: datetime) -> dict[s
             row = store.load(device_id=device_id)
             if inspect.isawaitable(row):
                 row = await row
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="pc_device_pairing_routes", stage="presence_view", exc=exc)
             row = None
     if not isinstance(row, dict) or row.get("device_id") != device_id:
         return {"online": False, "last_seen_at": None}
-    connected = row.get("connected") is True
-    observed = _parse_iso(row.get("received_at"))
-    online = False
-    if connected and observed is not None:
-        age = (now - observed).total_seconds()
-        online = 0 <= age <= MESH_PRESENCE_MAX_AGE_SECONDS
     last_seen = row.get("last_connected_at")
     return {
-        "online": online,
+        "online": presence_online(row, device_id=device_id, now=now),
         "last_seen_at": last_seen if isinstance(last_seen, str) and last_seen else None,
     }
 
@@ -520,7 +500,6 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
     codes, refused = await _await_store(store.list_codes, user_id=user_id, now=_now(), **options)
     if refused is not None:
         return refused
-    presence = getattr(request.app.state, "mesh_device_presence_store", None)
     now = _now()
     # #7987: what each of this account's own PCs reported about its user-session
     # helper. The row is read through the device store's public call - the one
@@ -531,12 +510,23 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
 
     looked = is_look(request)
     for link in links:
-        node = link.get("mesh_node_id") if isinstance(link, dict) else None
+        if not isinstance(link, dict):
+            continue
+        node = link.get("mesh_node_id")
+        # list_links returns owner-scoped public rows without the internal
+        # user_id column; judge a copy that names the verified owner.
+        state = await resolve_pc_connection_state(
+            request, owner_id=user_id, link={**link, "user_id": user_id}, now=now,
+        )
+        link["connection_state"] = state.state
+        link["online"] = state.online
+        link["last_seen_at"] = state.last_seen_at
+        link["command_ready"] = state.command_ready
+        link["command_ready_reason"] = state.command_ready_reason
+        link["last_user_session_failure_at"] = state.last_user_session_failure_at
+        link["helper_state"] = state.helper_state
         if not isinstance(node, str) or not node:
             continue
-        view = await _presence_view(presence, device_id=node, now=now)
-        link["online"] = view["online"]
-        link["last_seen_at"] = view["last_seen_at"]
         # Only what the executor's drive inventory already reported (#9301):
         # a cached drive list, never a new PC command. The screen reads the same
         # pairing response it already asks for; missing rows stay "pending".
@@ -552,7 +542,7 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
         else:
             status = "pending"
         link["drivesStatus"] = status
-        if view["online"] and looked:
+        if state.online and looked:
             # A person looking at a connected PC is the ask: for a drive list that is missing or old, and
             # for a helper report that is old. Neither waits here; the next look has them (#261202). A page
             # that only asks for this list again (every few seconds while a PC is being installed) carries no
@@ -568,51 +558,6 @@ async def pc_pairing_list(request: Request) -> JSONResponse:
                 for drive in snapshot["drives"]
             ]
             link["drivesUpdatedAt"] = snapshot["received_at"]
-        link.update(
-            await load_command_ready(readiness, device_id=node, now=now)
-            if view["online"] else unknown_command_ready()
-        )
-    # #8211: one word per PC about its user-session helper, from the same
-    # readiness row the executor reports and the deployment's reviewed release:
-    #   missing  -> the executor finds no helper task on the PC (install it);
-    #   outdated -> the running helper's digest differs from the reviewed
-    #               release, so the screen can ask for the new file;
-    #   current  -> the running helper matches the reviewed release;
-    #   None     -> nothing can be claimed (offline, no release, no row).
-    # Display evidence only: it grants nothing and sends no command.
-    from .pc_helper_version_routes import helper_manifest
-    manifest = helper_manifest(request.app.state)
-    from .pc_helper_rollout import device_offer
-    from .pc_helper_update_policy import version_parts
-    for link in links:
-        if not isinstance(link, dict):
-            continue
-        helper_state = None
-        if (link.get("command_ready") == "not_ready"
-                and link.get("command_ready_reason") == "helper_missing"):
-            helper_state = "missing"
-        elif link.get("online") is True and manifest:
-            node = link.get("mesh_node_id")
-            loader = getattr(readiness, "load_helper_ready", None)
-            row = None
-            if callable(loader) and isinstance(node, str) and node:
-                try:
-                    row = await loader(device_id=node, include_versions=True)
-                except Exception:
-                    row = None
-            sha = row.get("helper_sha256") if isinstance(row, dict) else None
-            if isinstance(sha, str) and sha:
-                try:
-                    selected = await device_offer(request.app.state, manifest, device_id=node)
-                except Exception:
-                    selected = None
-                if selected:
-                    current = version_parts(manifest["version"] if sha == manifest["sha256"] else row.get("helper_version"))
-                    offered = version_parts(selected["version"])
-                    helper_state = ("current" if sha == selected["sha256"] or
-                                    (current is not None and offered is not None and current > offered)
-                                    else "outdated")
-        link["helper_state"] = helper_state
     # One boolean for the settings screen: the 관리 PC toggle renders only for
     # the platform administrator (the same verdict the mark route enforces).
     from .platform_admin_authority import platform_authority_for

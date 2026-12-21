@@ -180,9 +180,11 @@ def test_pinned_offline_precedes_paired_grant():
     assert result == (False, "device_offline")
 
 
+# The one online rule accepts only a fresh connected Mesh-only receipt with no
+# Broker credential generation; a Broker-labeled receipt reads as offline.
 @pytest.mark.parametrize("source,age_seconds,connected,expected", [
     ("mesh", 5, True, (True, "ready")),
-    ("broker", 5, True, (True, "ready")),
+    ("broker", 5, True, (False, "device_offline")),
     ("broker", 185, True, (False, "device_offline")),
     ("mesh", 185, True, (False, "device_offline")),
     ("broker", 5, False, (False, "device_offline")),
