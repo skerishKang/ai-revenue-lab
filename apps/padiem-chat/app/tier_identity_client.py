@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import AsyncIterator
 from typing import Any
@@ -13,7 +14,10 @@ from .model_policy import (
     model_policy_is_request_executable,
     resolve_request_model_policy,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .task_modes import TaskMode, get_task_mode, task_mode_public_metadata
+
+_LOG = logging.getLogger(__name__)
 
 # Product identity is handled deterministically at the Padiem boundary instead
 # of adding a hidden system message to every ordinary user prompt. This keeps
@@ -181,5 +185,7 @@ class PadiemTierB14Client(B14Client):
         finally:
             try:
                 await stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="tier_identity_client",
+                    stage="stream_close", exc=exc)

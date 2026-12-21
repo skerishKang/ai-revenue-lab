@@ -521,7 +521,9 @@ async def authorize_post(request):
             device_scope=device_scope, device_scope_json=device_scope_json)
     except McpGatewayStoreError:
         return _oauth_error(400, "invalid_request")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="oauth_code_create", exc=exc)
         return _oauth_error(503, "temporarily_unavailable")
     return _json({"redirect_url": _redirect_with(
         validated["redirect_uri"], code=code,
@@ -562,7 +564,9 @@ async def register_client(request):
             token_endpoint_auth_method=method)
     except McpGatewayStoreError:
         return _register_error("client metadata is invalid")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="client_register", exc=exc)
         return _oauth_error(503, "temporarily_unavailable")
     response = {
         "client_id": registered["client_id"],
@@ -852,7 +856,9 @@ async def token(request):
                 scope=consumed["scope"], resource=consumed["resource"],
                 device_scope=consumed.get("device_scope"),
                 device_scope_json=consumed.get("device_scope_json"))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="mcp_oauth", stage="token_issue", exc=exc)
             return _oauth_error(503, "temporarily_unavailable")
         return _json(issued)
     if grant_type == "refresh_token":
@@ -862,7 +868,9 @@ async def token(request):
         try:
             issued = await store.refresh_oauth_tokens(
                 refresh_token=refresh_token, client_id=client["client_id"])
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="mcp_oauth", stage="token_refresh", exc=exc)
             return _oauth_error(503, "temporarily_unavailable")
         if issued is None:
             return _oauth_error(400, "invalid_grant")
@@ -885,7 +893,9 @@ async def revoke(request):
         return _oauth_error(503, "temporarily_unavailable")
     try:
         await store.revoke_oauth_token(token=token_value, client_id=client["client_id"])
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_oauth", stage="token_revoke", exc=exc)
         return _oauth_error(503, "temporarily_unavailable")
     return _json({})
 

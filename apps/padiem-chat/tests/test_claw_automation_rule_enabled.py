@@ -366,6 +366,24 @@ def test_legacy_missing_subject_is_409_without_write() -> None:
     assert store.save_rule_calls == []
 
 
+def test_classification_failure_is_503_without_write(monkeypatch) -> None:
+    import app.claw_automation_rule_enabled_routes as enabled_routes
+
+    store = _RecordingStore([_rule("rule_1")])
+    client = _client(store)
+
+    def broken(_rule):
+        raise RuntimeError("authority classifier unavailable")
+
+    monkeypatch.setattr(enabled_routes, "classify_rule_background_authority", broken)
+    resp = _toggle(client, "rule_1", enabled=False)
+    assert resp.status_code == 503
+    assert resp.json()["error"]["code"] == "automation_rule_classification_unavailable"
+    assert "잠시 후" in resp.json()["error"]["message"]
+    assert store.set_enabled_calls == []
+    assert store.save_rule_calls == []
+
+
 def test_legacy_noncanonical_workspace_is_409_without_write() -> None:
     store = _RecordingStore(
         [_rule("rule_legacyws", workspace_id="workspace_legacy", canonical_subject_id=CANONICAL_SUBJECT_ID)]

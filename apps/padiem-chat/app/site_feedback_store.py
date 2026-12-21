@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -9,6 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 from .d1_rows import rows_from_result
 from .feedback_store import FeedbackDailyLimit, FeedbackUnavailable
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 BODY_CHARS = 2000
 MEMO_CHARS = 2000
@@ -137,7 +141,10 @@ class D1SiteFeedbackStore:
         try:
             current = datetime.fromisoformat(now.replace('Z', '+00:00')).date()
             cutoff = (current - timedelta(days=1)).isoformat()
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="site_feedback_store",
+                stage="rate_cleanup_parse", exc=exc)
             return
         await self._rows('DELETE FROM site_feedback_rate WHERE day < ?', cutoff)
 

@@ -7,6 +7,7 @@ reference data. Nothing is cached or saved as a summary.
 from __future__ import annotations
 
 import json
+import logging
 
 from starlette.responses import JSONResponse
 from padiem_ai_core.sensitive_redaction import redact_skill_text
@@ -19,6 +20,9 @@ from .history import MAX_MODEL_CONTEXT_BYTES, PRODUCT_SCOPE_CHAT, validate_conve
 from .history_constants import CONNECTOR_REQUEST_PREFIX
 from .history_text import HISTORY_PREVIEW_SUFFIX
 from .member_grade_access import verified_pc_tool_limits
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 JSON_COMMA_BYTES = len(b",")  # Actual JSON encoding width, not a grade limit.
@@ -139,7 +143,10 @@ async def maybe_history_reference(request, raw, current_conversation_id, existin
         if len(combined.encode("utf-8")) > MAX_MODEL_CONTEXT_BYTES:
             return _error(413, "history_reference_too_large"), None, existing_context
         return None, {"id": cid, "title": title}, combined
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="history_reference",
+            stage="reference_build", exc=exc)
         return _error(503, "history_reference_unavailable"), None, existing_context
 
 

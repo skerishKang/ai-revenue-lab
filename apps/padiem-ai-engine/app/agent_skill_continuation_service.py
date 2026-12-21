@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 import inspect
+import logging
 import secrets
 import hashlib
 from typing import Any
@@ -48,6 +49,9 @@ from app.orchestration_wire import (
     _parse_continuation_ref,
 )
 from app.service import ServiceContractError, ServiceResponse, _service_error
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class AgentSkillContinuationCoordinator:
@@ -168,8 +172,10 @@ class AgentSkillContinuationCoordinator:
                 return
             if inspect.isawaitable(result):
                 await result
-        except Exception:
-            pass
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="agent_skill_continuation_service",
+                stage="idempotency_abort", exc=exc)
 
     async def issue(
         self,
@@ -267,8 +273,10 @@ class AgentSkillContinuationCoordinator:
         except BaseException:
             try:
                 await ledger.finish(lease, state="failed")
-            except Exception:
-                pass  # Uncertain side effects are never replayed.
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="agent_skill_continuation_service",
+                    stage="failed_lease_finish", exc=exc)
             raise
         finally:
             stopped.set()
@@ -601,7 +609,10 @@ class AgentSkillContinuationCoordinator:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
         except OrchestrationError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=409)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="agent_skill_continuation_service",
+                stage="cancel_payload", exc=exc)
             return _service_error("engine_internal_error", "Agent/Skill cancellation failed.", status_code=500)
         return ServiceResponse(
             status_code=200,

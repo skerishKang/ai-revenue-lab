@@ -50,6 +50,7 @@ from app.worker_config import (
     P01_DIAG_CALLER_ID_SHAPE_INVALID,
     P01_DIAG_CLIENT_CONSTRUCTOR_ERROR,
     P01_DIAG_CREDENTIAL_LENGTH_INVALID,
+    P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR,
     validate_p01_caller_and_credential,
 )
 
@@ -498,10 +499,10 @@ def test_engine_client_constructor_failure_is_named():
 
     from app import local_p01_engine
 
-    # A redirect-following client is refused by the transport constructor
-    # (ValueError), which the composition reports as one bounded constant.
+    # A redirect-following client is refused by the transport constructor,
+    # which the composition reports separately from the client constructor.
     adapter, continuation, diagnostic = local_p01_engine.build_local_p01_lanes(
         _engine_env(), client=SimpleNamespace(follow_redirects=True)
     )
     assert adapter is None and continuation is None
-    assert diagnostic == P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
+    assert diagnostic == P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR

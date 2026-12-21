@@ -19,6 +19,7 @@ from .mcp_file_receipts import keyed_file_intent, replay_file_receipt
 from .mcp_gateway_store import mcp_audit_arguments, mcp_request_digest
 from .mcp_gateway_shell import PC_SHELL_TOOL_NAMES, _exception_name
 from .same_origin_guard import expected_browser_origin
+from .swallowed_failure_log import log_swallowed_failure
 
 
 from .journal_host import ensure_journal_visible
@@ -172,7 +173,10 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
     try:
         await store.audit(**audit, status="requested",
                           command_bytes=_command_bytes(tool_name, arguments))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOGGER, event="mcp_gateway_dispatch",
+            stage="audit_requested", exc=exc)
         return {"status": "unavailable", "code": "mcp_audit_unavailable",
                     "answer": "작업 기록을 준비하지 못해 실행하지 않았습니다. 잠시 뒤 다시 시도해 주세요."}
     _log_operation(audit, "requested")
@@ -208,7 +212,10 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
         try:
             approval = await store.consume_approval(identity=identity, approval_id=approval_id,
                                                     tool_name=tool_name, arguments=arguments)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOGGER, event="mcp_gateway_dispatch",
+                stage="approval_consume", exc=exc)
             return {"status": "unavailable", "code": "mcp_approval_lookup_failed",
                     "answer": "승인 내용을 확인하지 못해 실행하지 않았습니다."}
         if approval is None:
@@ -223,7 +230,10 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
             # binds this lookup to the exact account, token, PC and request.
             approval = await store.consume_matching_approval(identity=identity, tool_name=tool_name,
                                                              arguments=arguments)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOGGER, event="mcp_gateway_dispatch",
+                stage="approval_match_consume", exc=exc)
             return {"status": "unavailable", "code": "mcp_approval_lookup_failed",
                     "answer": "승인 내용을 확인하지 못해 실행하지 않았습니다."}
     if approval is not None:
@@ -327,8 +337,10 @@ async def _record_outcome(request, store, audit, outcome):
                     try:
                         await cancel(user_id=audit["identity"]["user_id"],
                                      run_id=outcome["run_id"])
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            _LOGGER, event="mcp_gateway_dispatch",
+                            stage="audit_final_cancel", exc=exc)
                 answer = "작업 기록을 저장하지 못해 PC 작업 중지를 요청했습니다."
             outcome.update({"status": "unavailable", "code": "mcp_audit_final_failed", "answer": answer})
             for key in ("job_id", "resume", "output", "output_ref", "next_offset"):

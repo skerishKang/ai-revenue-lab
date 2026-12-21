@@ -22,12 +22,16 @@ from __future__ import annotations
 
 import asyncio
 import faulthandler
+import logging
 import os
 import sys
 import time
 from typing import Any, Callable, Mapping
 
 from .lifespan_hooks import lifespan_hooks
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "LAG_THRESHOLD_SECONDS",
@@ -105,8 +109,10 @@ class LoopStallWatchdog:
         self.dump_armed = False
         try:
             self._cancel_dump()
-        except Exception:  # noqa: BLE001 - shutdown must never raise
-            pass
+        except Exception as exc:  # noqa: BLE001 - shutdown must never raise
+            log_swallowed_failure(
+                _LOG, event="loop_stall_watchdog",
+                stage="dump_disarm", exc=exc)
 
     async def run(self) -> None:
         try:

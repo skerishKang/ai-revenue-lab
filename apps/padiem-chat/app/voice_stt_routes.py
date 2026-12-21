@@ -126,10 +126,24 @@ _MAX_UTTERANCE_ID_CHARS = 96
 _MAX_RESPONSE_BYTES = 1024 * 1024
 
 
-def _error(code: str, status: int) -> JSONResponse:
+def _error(code: str, status: int, message: str | None = None) -> JSONResponse:
     # The public voice boundary carries fixed codes only. The browser locale
     # maps known codes to user-facing copy without exposing provider details.
-    return JSONResponse({"error": {"code": code, "message": code}}, status_code=status)
+    return JSONResponse(
+        {"error": {"code": code, "message": message or code}}, status_code=status
+    )
+
+
+class _SessionLookupUnavailable(Exception):
+    """The canonical session lookup failed; the caller is not known signed out."""
+
+
+def _session_unavailable() -> JSONResponse:
+    return _error(
+        "voice_session_unavailable",
+        503,
+        "세션을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    )
 
 
 def _identity_key(settings: Any, canonical_session_id: str) -> str:
@@ -175,8 +189,10 @@ async def _canonical_session(request: Request) -> Any | None:
     from .auth_routes import auth_ready, current_user_id
 
     authority = getattr(request.app.state, "control_plane_identity_authority", None)
+    if authority is None:
+        return None
     uid = current_user_id(request) if auth_ready(request) else None
-    if authority is None or not uid:
+    if not uid:
         return None
     try:
         session = await authority.resolve_current_auth_session(
@@ -185,7 +201,7 @@ async def _canonical_session(request: Request) -> Any | None:
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="voice_stt_routes", stage="canonical_session", exc=exc)
-        return None
+        raise _SessionLookupUnavailable() from exc
     now = datetime.now(timezone.utc)
     if (
         not isinstance(session, AuthSessionSnapshot)
@@ -210,6 +226,8 @@ async def voice_identity(request: Request) -> JSONResponse:
     settings = request.app.state.settings
     try:
         session = await _canonical_session(request)
+    except _SessionLookupUnavailable:
+        return _session_unavailable()
     except Exception:
         session = None
     if session is None:
@@ -271,8 +289,12 @@ async def voice_transcribe(request: Request) -> JSONResponse:
 
     try:
         session = await _canonical_session(request)
-    except Exception:
-        session = None
+    except _SessionLookupUnavailable:
+        return _session_unavailable()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_transcribe_session", exc=exc)
+        return _session_unavailable()
     if session is None:
         # No authenticated canonical session: never reach the paid STT route.
         return _error("voice_signin_required", 401)
@@ -364,8 +386,12 @@ async def voice_live_token(request: Request) -> JSONResponse:
 
     try:
         session = await _canonical_session(request)
-    except Exception:
-        session = None
+    except _SessionLookupUnavailable:
+        return _session_unavailable()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="voice_stt_routes", stage="voice_live_token_session", exc=exc)
+        return _session_unavailable()
     if session is None:
         # No authenticated canonical session: never reach the paid Live route.
         return _error("voice_signin_required", 401)

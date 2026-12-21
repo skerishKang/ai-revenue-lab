@@ -10,11 +10,15 @@ it exits non-zero only on a real configuration error.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 
 from .config import ConfigError, Settings
 from .local_p01_engine import LOCAL_P01_UNBOUND_DIAGNOSTIC, build_local_p01_adapter
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 STATUS_PREFIX = "CHAT_LOCAL_CRON="
 
@@ -87,9 +91,11 @@ def run_once(environ: dict[str, str] | None = None) -> str:
 def _local_engine_adapter(env) -> tuple[object | None, str | None]:
     try:
         return build_local_p01_adapter(env)
-    except Exception:
+    except Exception as exc:
         # A composition failure is a bounded state, never a traceback on the
         # timer's stdout and never a claimed tick.
+        log_swallowed_failure(
+            _LOG, event="local_cron", stage="engine_adapter_build", exc=exc)
         return None, "composition_unavailable"
 
 

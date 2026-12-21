@@ -316,6 +316,31 @@ def project_automation_run(
     )
 
 
+def _record_omission(
+    omissions: dict[tuple[str, str], int],
+    source: str,
+    reason: str,
+    exc: BaseException | None = None,
+) -> None:
+    """Record one skipped run row and keep its bounded reason for the response."""
+    key = (source, reason)
+    omissions[key] = omissions.get(key, 0) + 1
+    if exc is not None:
+        log_swallowed_failure(
+            _LOG, event="calendar_projection", stage=f"{source}_projection", exc=exc)
+    else:
+        _LOG.warning(
+            "calendar_projection omitted source=%s reason=%s", source, reason)
+
+
+def _omission_payload(omissions: dict[tuple[str, str], int]) -> dict[str, Any]:
+    reasons = [
+        {"source": source, "reason": reason, "count": count}
+        for (source, reason), count in sorted(omissions.items())
+    ]
+    return {"count": sum(omissions.values()), "reasons": reasons}
+
+
 async def _safe_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
     """Invoke function whether sync or async, failing safely on error."""
     if not callable(fn):
@@ -574,6 +599,7 @@ async def build_range_projection(
 
     bounded_limit = max(1, min(limit, MAX_CALENDAR_LIST_LIMIT))
     items: list[CalendarItemProjection] = []
+    omissions: dict[tuple[str, str], int] = {}
 
     # 1. Native work logs — owner-scoped (#2952). A workspace is a tenant, and a
     # tenant holds more than one product user, so workspace scope alone would
@@ -653,17 +679,22 @@ async def build_range_projection(
         raw_runs = await _safe_call(list_runs, user_id, limit=bounded_limit)
         if raw_runs:
             for r in raw_runs:
+                if not isinstance(r, dict):
+                    _record_omission(omissions, "claw_run", "invalid_row")
+                    continue
                 c_str = r.get("created_at")
-                if c_str:
-                    try:
-                        dt = parse_aware_datetime(c_str, "claw_run_created_at")
-                        r_date = dt.astimezone(tz).date()
-                        if start_date <= r_date <= end_date:
-                            items.append(project_claw_run(r, workspace_id, tz=tz))
-                    except Exception as exc:
-                        log_swallowed_failure(
-                            _LOG, event="calendar_projection", stage="claw_run_projection", exc=exc)
-
+                if not c_str:
+                    _record_omission(omissions, "claw_run", "missing_created_at")
+                    continue
+                try:
+                    dt = parse_aware_datetime(c_str, "claw_run_created_at")
+                    r_date = dt.astimezone(tz).date()
+                    if start_date <= r_date <= end_date:
+                        items.append(project_claw_run(r, workspace_id, tz=tz))
+                except CalendarContractError as exc:
+                    _record_omission(omissions, "claw_run", "invalid_run", exc)
+                except Exception as exc:
+                    _record_omission(omissions, "claw_run", "projection_failed", exc)
 
     # 6. Durable automation runs (read-only; store already enforces workspace isolation).
     if automation_store is not None:
@@ -674,14 +705,17 @@ async def build_range_projection(
                 try:
                     scheduled = getattr(run, "scheduled_time", None)
                     if not isinstance(scheduled, datetime):
+                        _record_omission(
+                            omissions, "automation_run", "invalid_scheduled_time")
                         continue
                     run_date = scheduled.astimezone(tz).date()
                     if start_date <= run_date <= end_date:
                         items.append(project_automation_run(run, workspace_id, tz=tz))
+                except CalendarContractError as exc:
+                    _record_omission(omissions, "automation_run", "invalid_run", exc)
                 except Exception as exc:
-                    log_swallowed_failure(
-                        _LOG, event="calendar_projection", stage="automation_run_projection", exc=exc)
-                    continue
+                    _record_omission(
+                        omissions, "automation_run", "projection_failed", exc)
 
     # Deterministic sorting: date ascending, all_day events first, start_at ascending, tie-breaker id
     items.sort(
@@ -694,6 +728,7 @@ async def build_range_projection(
     )
 
     sliced = items[:bounded_limit]
+    omission_summary = _omission_payload(omissions)
     return {
         "contract_version": CALENDAR_CONTRACT_VERSION,
         "view": "range",
@@ -703,6 +738,9 @@ async def build_range_projection(
         "end_date": end_date.isoformat(),
         "items": [item.safe_dict() for item in sliced],
         "total_count": len(sliced),
+        "partial": omission_summary["count"] > 0,
+        "omitted_count": omission_summary["count"],
+        "omitted_reasons": omission_summary["reasons"],
     }
 
 

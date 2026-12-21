@@ -87,10 +87,16 @@ Production activation comes from it.
 
 from __future__ import annotations
 
+import logging
+
 import inspect
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import re
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 from typing import Any, Protocol
 
 from kagent.claw_automation import (
@@ -339,7 +345,10 @@ class CanonicalAutomationMembershipAuthority:
         workspace = self._workspace(workspace_id)
         try:
             rules = await _call(self._rule_store.list_rules(workspace))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_automation_due_workspace_discovery",
+                stage="workspace_rules_list", exc=exc)
             return ()
         if not isinstance(rules, (list, tuple)):
             return ()
@@ -370,7 +379,10 @@ class CanonicalAutomationMembershipAuthority:
                         now=observed_at,
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_automation_due_workspace_discovery",
+                    stage="workspace_membership_resolve", exc=exc)
                 continue
             if not isinstance(membership, TenantMembership):
                 continue
@@ -693,7 +705,10 @@ class ClawAutomationDueWorkspaceDiscovery:
                 projections = (projection,) if projection is not None else ()
         except DueWorkspaceDiscoveryError:
             raise
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_automation_due_workspace_discovery",
+                stage="workspace_memberships_resolve", exc=exc)
             return ()
         if not isinstance(projections, (list, tuple)):
             return ()

@@ -15,6 +15,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from .swallowed_failure_log import log_swallowed_failure
+
 _LOG = logging.getLogger(__name__)
 
 #: Every outcome the hook can have. Anything else is ignored, never counted.
@@ -79,5 +81,7 @@ def count_outcome(app: Any, outcome: str) -> None:
     """Count one outcome. Never raises: counting must not change the hook."""
     try:
         context_minute(app).count(outcome)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pairing_context_minute",
+            stage="outcome_count", exc=exc)

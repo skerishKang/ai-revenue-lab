@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import logging
 import re
 import secrets
 from pathlib import Path
@@ -48,7 +49,10 @@ from .chat_attachment_links import attachment_object_keys, record_attachment
 from .documents import DocumentAttachment, _validate_text
 from .file_lane import KINDS, owner
 from .local_r2 import put_stream
+from .swallowed_failure_log import log_swallowed_failure
 from .tus_core import TusLane, error, max_upload_bytes, tus_creation, tus_resource
+
+_LOG = logging.getLogger(__name__)
 
 LANE_NAME = "chat_attachment"
 CHAT_ATTACHMENT_TUS_COLLECTION_PATH = "/api/chat/attachments/tus"
@@ -258,7 +262,9 @@ def chat_attachment_store(request: Request) -> ChatAttachmentStore | None:
     store = ChatAttachmentStore(bucket)
     try:
         request.app.state.chat_attachment_store = store
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="tus_chat_attachment", stage="store_bind", exc=exc)
         return store
     return store
 
@@ -297,7 +303,9 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
     except ValueError:
         return {"status": 422, "body": {"ok": False, "error": {
             "code": "invalid_document", "message": INVALID_TYPE_MESSAGE}}}
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="tus_chat_attachment", stage="attachment_save", exc=exc)
         return _unavailable()
     # #10018: the row lets a later conversation delete find this upload. A row
     # that cannot be written leaves no object behind it.
@@ -312,8 +320,10 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict[str, A
             for key in attachment_object_keys(saved["user_id"], saved["attachment_id"]):
                 try:
                     await _awaitable(store.r2_bucket.delete(key))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_swallowed_failure(
+                        _LOG, event="tus_chat_attachment",
+                        stage="attachment_cleanup_delete", exc=exc)
             return _unavailable()
     return {"status": 201, "body": {"ok": True, "file": {
         "file_id": saved["attachment_id"],

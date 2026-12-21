@@ -816,16 +816,31 @@ async def fail_first_turn_grant(
 
     Call only when the failure is proven to have happened before any
     Engine/P01 transport attempt (mirrors the quota-refund rule). Ambiguous
-    outcomes must leave the grant active until expiry.
+    outcomes must leave the grant active until expiry. A settle error is
+    retried once; if it still fails the grant is logged and stays live until
+    its expiry (``release_expired`` on the next reserve), never dispatching a
+    second time. A still-reserved grant is failed the same way because no
+    dispatch can have happened before its claim.
     """
     if context is None:
         return
     store = getattr(request.app.state, "claw_first_turn_grant_store", None)
     if store is None:
         return
-    try:
-        await store.settle(
-            context.grant_id, context.user_id, STATE_FAILED, _iso(_utcnow())
-        )
-    except Exception:
-        pass
+    for attempt in range(2):
+        try:
+            await store.settle(
+                context.grant_id,
+                context.user_id,
+                STATE_FAILED,
+                _iso(_utcnow()),
+                from_states=(STATE_RESERVED, STATE_ACTIVE),
+            )
+            return
+        except Exception as exc:
+            if attempt == 0:
+                continue
+            log_swallowed_failure(
+                _LOG, event="claw_first_turn_authority",
+                stage="fail_first_turn_grant", exc=exc)
+            return
