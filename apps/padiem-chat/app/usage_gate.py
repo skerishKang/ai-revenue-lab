@@ -254,7 +254,7 @@ class D1UsageCounterStore:
             return UsageDecision(
                 allowed=False, code="usage_gate_unavailable", status_code=503,
                 subject_type=subject_type, bucket_type=BOOKAI_ASK_BUCKET_TYPE)
-        count = _batch_count(results[0]) if len(results) > 0 else None
+        count = _batch_count(results[0]) if results else None
         if count is None:
             return _limit_decision(
                 limit_code, subject_type=subject_type,
