@@ -34,7 +34,11 @@ from .auth_routes import auth_ready, current_user_id
 from .binary_documents import guidance_for_reason_code
 from .bounded_request_body import RequestBodyTooLarge, open_bounded_spooled_request
 from .feature_usage import record_for_request, util_feature
-from .member_grade_access import verified_member_grade, verified_pc_tool_limits
+from .member_grade_access import (
+    member_grade_unavailable_response,
+    verified_member_grade,
+    verified_pc_tool_limits,
+)
 from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
 from itertools import count
 from .swallowed_failure_log import log_swallowed_failure
@@ -73,18 +77,25 @@ def _quota_denied(decision) -> JSONResponse:
 
 
 async def _grade_for_caps(request: Request, user_id: str) -> str | JSONResponse:
-    """Verified grade for the size cap; a store outage stays unavailable."""
+    """Verified grade for the size cap; a store outage stays unavailable.
+
+    An unreadable or unknown grade never becomes the lower free cap: the
+    member-grade 503 answer ("잠시 후 다시 시도해 주세요") is returned instead,
+    so a paid member keeps the same refusal on a store outage.
+    """
 
     try:
         grade = await verified_member_grade(request, user_id)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="util_excel_routes", stage="grade_for_caps", exc=exc)
-        return "free"
+        return member_grade_unavailable_response()
     if isinstance(grade, JSONResponse):
         return grade
     normalized = str(grade or "").strip().lower()
-    return normalized if normalized in _GRADE_KEYS else "free"
+    if normalized not in _GRADE_KEYS:
+        return member_grade_unavailable_response()
+    return normalized
 
 
 def _policy_size_limit(settings: object, grade: str) -> int | None:

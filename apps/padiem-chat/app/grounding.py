@@ -38,6 +38,12 @@ from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
+#: #10034: bounded in-process pending counts for a failed usage recorder.
+#: A later provider call retries the oldest pending entries first; a durable
+#: cross-process pending table needs a migration and is designed separately.
+_PENDING_USAGE_LIMIT = 64  # tier-limit-keep: 2 대기열 상한
+_PENDING_USAGE_FLUSH = 8  # tier-limit-keep: 2 한 번에 다시 넣을 최대 건수
+
 
 _RESEARCH_PLANNER_SKILL = TaskMode(
     id="research_planner",
@@ -115,20 +121,41 @@ class _CoreWebProviderAdapter:
         self,
         provider: WebProvider,
         usage_recorder: Callable[[str], Awaitable[None]] | None = None,
+        pending_usage: list[str] | None = None,
     ):
         self._provider = provider
         self._usage_recorder = usage_recorder
+        self._pending_usage: list[str] = (
+            pending_usage if pending_usage is not None else []
+        )
 
     async def _record_usage(self, feature: str) -> None:
         # #9679: 제공자 호출 결과만 숫자 표에 올린다. 기록 실패는 검색 결과에 닿지 않는다.
+        # #10034: 한 번 다시 시도하고, 그래도 실패하면 기록한 뒤 다음 호출이
+        # 이어서 다시 넣도록 bounded pending 목록에 남긴다.
         recorder = self._usage_recorder
         if recorder is None:
             return
-        try:
-            await recorder(feature)
-        except Exception as exc:  # noqa: BLE001 - 기록 콜백 실패도 검색을 실패로 만들지 않는다
-            log_swallowed_failure(
-                _LOG, event="grounding", stage="usage_record", exc=exc)
+        pending = self._pending_usage
+        pending.append(feature)
+        if len(pending) > _PENDING_USAGE_LIMIT:
+            del pending[: len(pending) - _PENDING_USAGE_LIMIT]
+        for _ in range(_PENDING_USAGE_FLUSH):
+            if not pending:
+                return
+            item = pending.pop(0)
+            for attempt in range(2):
+                try:
+                    await recorder(item)
+                except Exception as exc:  # noqa: BLE001 - 기록 콜백 실패도 검색을 실패로 만들지 않는다
+                    if attempt == 0:
+                        continue
+                    if len(pending) < _PENDING_USAGE_LIMIT:
+                        pending.insert(0, item)
+                    log_swallowed_failure(
+                        _LOG, event="grounding", stage="usage_record", exc=exc)
+                    return
+                break
 
     async def search(self, query: str, limit: int | None = MEMBER_LIMITS.web_search_results) -> list[CoreEvidence]:
         try:
@@ -244,15 +271,19 @@ class GroundedChatService:
         self._b14_client = b14_client
         self._web_provider = web_provider
         self._usage_recorder = usage_recorder
+        self._pending_usage: list[str] = []
         self._runtime = CoreGroundedResearchRuntime(
-            _CoreWebProviderAdapter(web_provider, usage_recorder))
+            _CoreWebProviderAdapter(
+                web_provider, usage_recorder, self._pending_usage))
 
     def _request_search_runtime(self):
         # The Chat intake authorizes admin before binding this server-only tier.
         if current_request_tier_id() == "admin":
             return (
                 CoreGroundedResearchRuntime(
-                    _CoreWebProviderAdapter(self._web_provider, self._usage_recorder),
+                    _CoreWebProviderAdapter(
+                        self._web_provider, self._usage_recorder,
+                        self._pending_usage),
                     policy=GroundingPolicy.for_tier_limits(ADMIN_LIMITS),
                 ), ADMIN_LIMITS, _ADMIN_RESEARCH_PLANNER_SKILL,
             )
