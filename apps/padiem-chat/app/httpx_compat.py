@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 from typing import Any, AsyncIterator
 
-from .swallowed_failure_log import log_swallowed_failure
+from app.swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
