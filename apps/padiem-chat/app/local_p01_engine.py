@@ -13,6 +13,7 @@ credential length, value or exception text is ever printed.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -45,14 +46,18 @@ from .local_engine_transport import (
     LocalEngineTransportError,
     local_engine_origin,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .worker_config import (
+    P01_DIAG_CALENDAR_READ_ACTIVATION_UNAVAILABLE,
+    P01_DIAG_CALENDAR_READ_STATE_UNAVAILABLE,
     P01_DIAG_CLIENT_CONSTRUCTOR_ERROR,
-    P01_DIAG_COMPOSITION_UNAVAILABLE,
+    P01_DIAG_CLIENT_CONSTRUCTOR_UNEXPECTED,
+    P01_DIAG_CONNECTOR_TOOL_UNAVAILABLE,
+    P01_DIAG_P01_LANES_COMPOSITION_ERROR,
+    P01_DIAG_P01_LANES_CONTRACT_ERROR,
+    P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR,
     validate_p01_caller_and_credential,
 )
-import logging
-from .swallowed_failure_log import log_swallowed_failure
-
 _LOG = logging.getLogger(__name__)
 
 LOCAL_P01_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN"
@@ -105,21 +110,28 @@ def _engine_client(
     """The one Engine client constructor both host lanes use."""
 
     try:
+        transport = LocalEngineHttpTransport(config.origin, client=client)
         return (
             PadiemAiEngineClient(
-                transport=LocalEngineHttpTransport(config.origin, client=client),
+                transport=transport,
                 app_id=app_id,
                 caller_id=config.caller_id,
                 credential=config.credential,
             ),
             None,
         )
-    except (TypeError, ValueError):
+    except LocalEngineTransportError as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="engine_transport_compose", exc=exc)
+        return None, P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR
+    except (TypeError, ValueError) as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="engine_client_constructor", exc=exc)
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="local_p01_engine", stage="engine_client_compose", exc=exc)
-        return None, P01_DIAG_COMPOSITION_UNAVAILABLE
+        return None, P01_DIAG_CLIENT_CONSTRUCTOR_UNEXPECTED
 
 
 def build_local_engine_client(
@@ -175,10 +187,14 @@ def build_local_p01_lanes(
         adapter, continuation = compose_p01_lanes(
             engine_client, allow_subject_identity=allow_subject_identity
         )
+    except (TypeError, ValueError) as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine", stage="p01_lanes_contract", exc=exc)
+        return None, None, P01_DIAG_P01_LANES_CONTRACT_ERROR
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="local_p01_engine", stage="p01_lanes_compose", exc=exc)
-        return None, None, P01_DIAG_COMPOSITION_UNAVAILABLE
+        return None, None, P01_DIAG_P01_LANES_COMPOSITION_ERROR
     return adapter, continuation, None
 
 
@@ -325,12 +341,21 @@ def build_local_calendar_read_activation_client(
             ),
             None,
         )
-    except (TypeError, ValueError):
+    except LocalEngineTransportError as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_activation_transport", exc=exc)
+        return None, P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR
+    except (TypeError, ValueError) as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_activation_constructor", exc=exc)
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
     except Exception as exc:
         log_swallowed_failure(
-            _LOG, event="local_p01_engine", stage="calendar_read_activation_compose", exc=exc)
-        return None, P01_DIAG_COMPOSITION_UNAVAILABLE
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_activation_compose", exc=exc)
+        return None, P01_DIAG_CALENDAR_READ_ACTIVATION_UNAVAILABLE
 
 
 def build_local_calendar_read_state_client(
@@ -364,12 +389,21 @@ def build_local_calendar_read_state_client(
             ),
             None,
         )
-    except (TypeError, ValueError):
+    except LocalEngineTransportError as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_state_transport", exc=exc)
+        return None, P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR
+    except (TypeError, ValueError) as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_state_constructor", exc=exc)
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
     except Exception as exc:
         log_swallowed_failure(
-            _LOG, event="local_p01_engine", stage="calendar_read_state_compose", exc=exc)
-        return None, P01_DIAG_COMPOSITION_UNAVAILABLE
+            _LOG, event="local_p01_engine",
+            stage="calendar_read_state_compose", exc=exc)
+        return None, P01_DIAG_CALENDAR_READ_STATE_UNAVAILABLE
 
 
 def build_local_connector_tool_client(
@@ -401,12 +435,21 @@ def build_local_connector_tool_client(
             ),
             None,
         )
-    except (TypeError, ValueError):
+    except LocalEngineTransportError as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="connector_tool_transport", exc=exc)
+        return None, P01_DIAG_TRANSPORT_CONSTRUCTOR_ERROR
+    except (TypeError, ValueError) as exc:
+        log_swallowed_failure(
+            _LOG, event="local_p01_engine",
+            stage="connector_tool_constructor", exc=exc)
         return None, P01_DIAG_CLIENT_CONSTRUCTOR_ERROR
     except Exception as exc:
         log_swallowed_failure(
-            _LOG, event="local_p01_engine", stage="connector_tool_compose", exc=exc)
-        return None, P01_DIAG_COMPOSITION_UNAVAILABLE
+            _LOG, event="local_p01_engine",
+            stage="connector_tool_compose", exc=exc)
+        return None, P01_DIAG_CONNECTOR_TOOL_UNAVAILABLE
 
 
 __all__ = [

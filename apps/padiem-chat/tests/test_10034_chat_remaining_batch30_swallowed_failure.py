@@ -206,7 +206,15 @@ async def test_auth_ui_limits_verified_limits_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(aul, "verified_pc_tool_limits", broken)
     result, _ = await _log(caplog, aul, "verified_limits",
                            lambda: aul.verified_ui_limits(_req(), USER))
-    assert set(result) == set(aul._project(aul.MEMBER_LIMITS))
+    assert result == {
+        "automation_name_chars": None,
+        "automation_expression_chars": None,
+        "calendar_memo_chars": None,
+        "sidebar_search_chars": None,
+        "chat_message_chars": None,
+        "state": "unavailable",
+        "retryable": True,
+    }
 async def test_calendar_session_authority_profile_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(csa, "auth_ready", lambda request: True)
     request = _req(state=SimpleNamespace(
@@ -859,7 +867,7 @@ async def test_local_p01_engine_client_failure_logs(monkeypatch, caplog):
     result, _ = await _log(
         caplog, lp01, "engine_client_compose",
         lambda: lp01._engine_client(_lp01_config(), client=None, app_id="chat"))
-    assert result == (None, lp01.P01_DIAG_COMPOSITION_UNAVAILABLE)
+    assert result == (None, lp01.P01_DIAG_CLIENT_CONSTRUCTOR_UNEXPECTED)
 async def test_local_p01_lanes_compose_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(lp01, "local_p01_engine_config_from_env",
                         lambda env: (_lp01_config(), None))
@@ -867,21 +875,24 @@ async def test_local_p01_lanes_compose_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(lp01, "compose_p01_lanes", broken_sync)
     result, _ = await _log(caplog, lp01, "p01_lanes_compose",
                            lambda: lp01.build_local_p01_lanes(object()))
-    assert result == (None, None, lp01.P01_DIAG_COMPOSITION_UNAVAILABLE)
-@pytest.mark.parametrize("builder, stage", [
+    assert result == (None, None, lp01.P01_DIAG_P01_LANES_COMPOSITION_ERROR)
+@pytest.mark.parametrize("builder, stage, diagnostic", [
     (lp01.build_local_calendar_read_activation_client,
-     "calendar_read_activation_compose"),
+     "calendar_read_activation_compose",
+     lp01.P01_DIAG_CALENDAR_READ_ACTIVATION_UNAVAILABLE),
     (lp01.build_local_calendar_read_state_client,
-     "calendar_read_state_compose"),
-    (lp01.build_local_connector_tool_client, "connector_tool_compose"),
+     "calendar_read_state_compose",
+     lp01.P01_DIAG_CALENDAR_READ_STATE_UNAVAILABLE),
+    (lp01.build_local_connector_tool_client, "connector_tool_compose",
+     lp01.P01_DIAG_CONNECTOR_TOOL_UNAVAILABLE),
 ])
 async def test_local_p01_client_compose_failure_logs(monkeypatch, caplog,
-                                                      builder, stage):
+                                                      builder, stage, diagnostic):
     monkeypatch.setattr(lp01, "local_p01_engine_config_from_env",
                         lambda env: (_lp01_config(), None))
     monkeypatch.setattr(lp01, "LocalEngineFetchBinding", broken_sync)
     result, _ = await _log(caplog, lp01, stage, lambda: builder(object()))
-    assert result == (None, lp01.P01_DIAG_COMPOSITION_UNAVAILABLE)
+    assert result == (None, diagnostic)
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PILOT_PRELUDE = """
 import asyncio, json, logging, sys

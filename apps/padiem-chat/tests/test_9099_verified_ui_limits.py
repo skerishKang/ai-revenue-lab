@@ -35,12 +35,20 @@ def test_member_keeps_exact_existing_hints(monkeypatch):
     }
 
 
-def test_unknown_and_failed_verification_never_look_like_admin(monkeypatch):
+def test_failed_verification_is_unavailable_not_the_member_row(monkeypatch):
     async def broken(_request, _user):
         raise PermissionError("verification unavailable")
     monkeypatch.setattr(auth_ui_limits, "verified_pc_tool_limits", broken)
-    assert _read()["automation_name_chars"] == 120
-    assert _read()["calendar_memo_chars"] == 2000
+    failed = _read()
+    assert failed == {
+        "automation_name_chars": None,
+        "automation_expression_chars": None,
+        "calendar_memo_chars": None,
+        "sidebar_search_chars": None,
+        "chat_message_chars": None,
+        "state": "unavailable",
+        "retryable": True,
+    }
     assert asyncio.run(auth_ui_limits.verified_ui_limits(object(), None))["sidebar_search_chars"] == 80
 
 
