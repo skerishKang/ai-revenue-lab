@@ -624,7 +624,8 @@ async def test_attachment_claimed_failure_logs(caplog):
     binding = SimpleNamespace(prepare=broken_sync)
     result, _ = await _log(caplog, cal, "attachment_claimed",
                            lambda: cal.attachment_claimed(binding, USER, "file_" + "a" * 32))
-    assert result is False
+    # #10222: a persistent read failure fails closed after one retry.
+    assert result is True
 
 async def test_chat_pc_session_card_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(cps, "_transport_enabled", lambda request: True)

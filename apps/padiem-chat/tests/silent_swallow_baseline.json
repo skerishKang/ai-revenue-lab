@@ -123,7 +123,7 @@
   "apps/padiem-chat/app/claw_conversation_artifact_routes.py": 0,
   "apps/padiem-chat/app/claw_device_directory_routes.py": 0,
   "apps/padiem-chat/app/claw_durable_drive_artifact_routes.py": 0,
-  "apps/padiem-chat/app/claw_first_turn_authority.py": 1,
+  "apps/padiem-chat/app/claw_first_turn_authority.py": 0,
   "apps/padiem-chat/app/claw_general_catalog.py": 2,
   "apps/padiem-chat/app/claw_general_conversation.py": 3,
   "apps/padiem-chat/app/claw_general_intake.py": 1,

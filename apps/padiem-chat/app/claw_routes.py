@@ -93,6 +93,7 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .claw_execute_receipt_store import (
     D1ClawExecuteReceiptStore,
     LEASE_RENEW_SECONDS,
+    PENDING_LEASE_SECONDS,
     RECEIPT_CLAIMED,
     RECEIPT_DONE,
     REPLAY_UNAVAILABLE_CODE,
@@ -719,17 +720,26 @@ def _replay_unavailable_reply() -> tuple[int, bytes, tuple[tuple[str, str], ...]
 async def _renew_claw_execute_claim(
     store: D1ClawExecuteReceiptStore, uid: str, key: str, claim_id: str
 ) -> None:
-    """Keep this execute's claim alive for as long as the execute runs."""
+    """Keep this execute's claim alive for as long as the execute runs.
 
+    A missed renewal is retried on the next interval while the last confirmed
+    lease still covers the execute. This task ends when ``extend`` reports the
+    claim is no longer ours, or when the next renewal could not happen before
+    that confirmed lease runs out: the caller then cancels the execute instead
+    of letting the key expire into another worker's hands.
+    """
+
+    confirmed_at = time.monotonic()
     while True:
         await asyncio.sleep(LEASE_RENEW_SECONDS)
         try:
             if not await store.extend(uid, key, claim_id):
                 return
+            confirmed_at = time.monotonic()
         except Exception as exc:
             log_swallowed_failure(_logger, event="claw_routes", stage="renew_claw_execute_claim", exc=exc)
-            # A missed renewal is covered by the lease, which is ten renewals long.
-            pass
+            if time.monotonic() + LEASE_RENEW_SECONDS >= confirmed_at + PENDING_LEASE_SECONDS:
+                return
 
 
 async def _settle_claw_execute_receipt(
@@ -843,6 +853,7 @@ def _idempotent_claw_execute(handler: Any) -> Any:
         receipts: D1ClawExecuteReceiptStore | None = None
         claim_id: str | None = None
         renewal: asyncio.Task | None = None
+        work: asyncio.Task | None = None
         entry: tuple[float, int, bytes, tuple[tuple[str, str], ...]] | None = None
         try:
             try:
@@ -881,7 +892,24 @@ def _idempotent_claw_execute(handler: Any) -> Any:
                     )
                     _remember_claw_execute_reply(cache_key, replayed)
                     return _replay_claw_execute_response(replayed)
-            response = await handler(request)
+            if renewal is None:
+                response = await handler(request)
+            else:
+                work = asyncio.create_task(handler(request))
+                done, _ = await asyncio.wait(
+                    {work, renewal}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if work not in done:
+                    # The claim is no longer confirmed: stop this execute before
+                    # another worker can claim the same key and run it again.
+                    work.cancel()
+                    await asyncio.gather(work, return_exceptions=True)
+                    return _error(
+                        503,
+                        "idempotency_unavailable",
+                        "실행 요청을 지금 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+                    )
+                response = work.result()
             headers = tuple(
                 (name, value)
                 for name, value in response.headers.items()
@@ -896,6 +924,9 @@ def _idempotent_claw_execute(handler: Any) -> Any:
             _remember_claw_execute_reply(cache_key, entry)
             return response
         finally:
+            if work is not None and not work.done():
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
             if renewal is not None:
                 renewal.cancel()
                 await asyncio.gather(renewal, return_exceptions=True)
