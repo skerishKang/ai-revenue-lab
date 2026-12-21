@@ -57,7 +57,7 @@ def _age_bucket(row: Mapping[str, Any], now: datetime) -> str:
         return "future"
     # Buckets are fractions of the freshness limit the gate itself uses. The
     # import stays local: the PC layer is not part of the poll's import graph.
-    from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
+    from .mesh_presence_rule import MESH_PRESENCE_MAX_AGE_SECONDS
 
     limit = MESH_PRESENCE_MAX_AGE_SECONDS
     if age <= limit / 3:
@@ -105,7 +105,7 @@ def gate_verdict(row: Any, *, device_id: str, now: datetime) -> bool | None:
     """The execution rule's answer as the gate reaches it (None when it never asks)."""
     if not isinstance(row, Mapping) or row.get("device_id") != device_id:
         return None
-    from .claw_local_access_source import mesh_presence_online
+    from .mesh_presence_rule import mesh_presence_online
 
     return mesh_presence_online(row, device_id=device_id, now=now)
 

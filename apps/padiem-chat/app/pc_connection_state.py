@@ -30,7 +30,7 @@ from typing import Any, Mapping
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
-from .claw_local_access_source import presence_online
+from .mesh_presence_rule import presence_online
 from .pc_command_ready import (
     NOT_READY as COMMAND_NOT_READY,
     READY as COMMAND_READY,

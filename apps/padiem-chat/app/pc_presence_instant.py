@@ -209,7 +209,7 @@ async def pc_online_now(
 
     Never raises. Errors are "not confirmed".
     """
-    from .claw_local_access_source import mesh_presence_connected
+    from .mesh_presence_rule import mesh_presence_connected
 
     if not isinstance(device_id, str) or not device_id:
         return False

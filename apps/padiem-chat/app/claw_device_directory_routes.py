@@ -32,8 +32,8 @@ from .claw_memory_routes import _resolve_memory_workspace
 from .claw_local_access_source import (
     CanonicalClawLocalAccessTruthSource,
     mesh_presence_facts,
-    mesh_presence_connected,
 )
+from .mesh_presence_rule import mesh_presence_connected
 from .pc_work_context import (
     PC_SCOPE_OWNER_UNAVAILABLE,
     PcConnectorScope,
