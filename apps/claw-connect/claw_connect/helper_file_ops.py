@@ -48,7 +48,10 @@ PATH_CHARS_MAX = 2048  # tier-limit-keep: 1 security: 서버 경로 검사와 �
 ROOT_CHARS_MAX = 32000  # tier-limit-keep: 1 security: 서버 읽기 명령의 승인 폴더 길이 상한과 같은 값
 FILE_OP_DEADLINE_SECONDS = 60  # tier-limit-keep: 3 받는 쪽 한계 - 도우미 파일 읽기 한 건이 쓸 수 있는 시간
 _CHECK_EVERY = 256  # tier-limit-keep: 3 받는 쪽 한계 - 목록 중 중지·시간 확인 간격(항목 수)
-_SCAN_BLOCK = 64 * 1024  # tier-limit-keep: 3 받는 쪽 한계 - 한 번에 읽는 블록 크기
+_UTF8_BOM = b"\xef\xbb\xbf"
+_UTF16_LE_BOM = b"\xff\xfe"
+_UTF16_BE_BOM = b"\xfe\xff"
+_UTF8_TAIL = 3  # tier-limit-keep: 4 UTF-8 한 글자에서 첫 바이트 뒤에 이어지는 바이트의 최대 수(부호 폭, 옛 명령과 같은 값)
 
 _KEYS = {
     OP_LIST: frozenset({"v", "op", "root", "relative", "offset", "page_size"}),
@@ -259,12 +262,12 @@ def _utf16(handle, size: int, offset: int, length: int, big: bool) -> bytes:
 
 
 def _utf8(handle, size: int, offset: int, length: int, bom3: bool) -> bytes:
-    want = min(length + 3, size - offset)
+    want = min(length + _UTF8_TAIL, size - offset)
     handle.seek(offset)
     buf = handle.read(want)
     want = len(buf)
     start = 0
-    while start < want and (buf[start] & 0xC0) == 0x80 and start < 3:
+    while start < want and (buf[start] & 0xC0) == 0x80 and start < _UTF8_TAIL:
         start += 1
     count, index = want - start, 0
     while index < count and (start + index) < length:
@@ -276,7 +279,7 @@ def _utf8(handle, size: int, offset: int, length: int, bom3: bool) -> bytes:
     if index <= 0:
         return _fail("no_complete_character", size_bytes=size)
     text = buf[start:start + index].decode("utf-8", errors="replace")
-    if offset == 0 and bom3 and text[:1] == "\ufeff":
+    if offset == 0 and bom3 and text.startswith("\ufeff"):
         text = text[1:]
     if "\x00" in text:
         return _fail("binary_text_rejected", size_bytes=size)
@@ -298,13 +301,14 @@ def _read(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         size = os.fstat(handle.fileno()).st_size
         if offset > size:
             return _fail("offset_out_of_range", size_bytes=size)
-        head = handle.read(3)
-        bom3 = head[:3] == b"\xef\xbb\xbf"
-        bom = 3 if bom3 else (-2 if head[:2] == b"\xff\xfe" else 2 if head[:2] == b"\xfe\xff" else 0)
-        if offset == size or (offset == 0 and size == abs(bom)):
+        head = handle.read(len(_UTF8_BOM))
+        bom3 = head.startswith(_UTF8_BOM)
+        utf16 = "le" if head.startswith(_UTF16_LE_BOM) else "be" if head.startswith(_UTF16_BE_BOM) else None
+        bom_size = len(_UTF8_BOM) if bom3 else len(_UTF16_LE_BOM) if utf16 else 0
+        if offset == size or (offset == 0 and size == bom_size):
             return _ok(size, offset, size - offset, size, True, "")
-        if bom in (-2, 2):
-            return _utf16(handle, size, offset, length, big=bom == 2)
+        if utf16:
+            return _utf16(handle, size, offset, length, big=utf16 == "be")
         return _utf8(handle, size, offset, length, bom3)
 
 
