@@ -174,7 +174,10 @@ def test_automation_control_layout_in_real_browser(
             if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
                 pytest.skip("Playwright browser is not installed in this job")
             raise
-        page = browser.new_page(viewport={"width": width, "height": 920})
+        page = browser.new_page(
+            viewport={"width": width, "height": 920},
+            reduced_motion="reduce",
+        )
         try:
             page.route(
                 "**/api/auth/status",
@@ -193,6 +196,12 @@ def test_automation_control_layout_in_real_browser(
             )
             page.locator('#clawAutomationList [data-rule-id="r1"]').wait_for()
             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+            # The entrance rise animates an ancestor transform; its floating-point
+            # bounding rect can round a 44px control to 43.99998 on loaded runners.
+            # Wait for the resting layout before measuring it.
+            page.wait_for_function(
+                "() => document.getAnimations().every((a) => a.playState === 'finished')"
+            )
 
             layout = page.evaluate("""() => {
               const one = document.querySelector('#clawAutomationList [data-rule-id="r1"]');
