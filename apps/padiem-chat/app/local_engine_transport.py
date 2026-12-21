@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Mapping
 from urllib.parse import urlparse
 from time import perf_counter
@@ -47,7 +48,10 @@ from padiem_ai_engine_client import (
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS as PC_MEMBER_LIMITS
 from padiem_ai_core.tier_limits import ADMIN_LIMITS as ADMIN_MODEL_LIMITS
 from .model_request_tier import current_model_limits
+from .swallowed_failure_log import log_swallowed_failure
 from padiem_ai_engine_client.orchestration_stream import MAX_NDJSON_TERMINAL_LINE_BYTES
+
+_LOG = logging.getLogger(__name__)
 
 # Same envelope as ``worker_orchestration``: a Host/Worker parity test pins these
 # values, so a later widening of one side cannot silently skip the other.
@@ -207,7 +211,10 @@ class LocalEngineHttpTransport:
             return self._timeout
         try:
             parsed = json.loads(body)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_engine_transport",
+                stage="request_timeout_body_parse", exc=exc)
             return self._timeout
         if not isinstance(parsed, Mapping):
             return self._timeout

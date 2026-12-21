@@ -19,6 +19,8 @@ already depended on the #6579 surface changes.
 
 from __future__ import annotations
 
+import logging
+
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -32,6 +34,7 @@ from .project_file_routes import (
     _identity,
     save_binary_project_file,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .tus_core import (
     DEFAULT_CHUNK_MAX_BYTES,
     TUS_VERSION,
@@ -43,6 +46,8 @@ from .tus_core import (
     tus_creation,
     tus_resource,
 )
+
+_LOG = logging.getLogger(__name__)
 
 LANE_NAME = "project_file"
 NOT_FOUND_MESSAGE = "프로젝트 파일을 찾을 수 없습니다."
@@ -96,7 +101,10 @@ async def _finalize(request: Request, data_path: str, meta: dict) -> dict:
                 return _validation_failure(exc, media_type)
             except OriginalStorageUnavailable:
                 return _unavailable_result()
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="tus_project_upload",
+                    stage="project_file_save", exc=exc)
                 return _unavailable_result()
         return {"status": 201, "body": {"file": created.public_dict()}}
     except OSError:

@@ -32,7 +32,25 @@ The fetch backend supports ``data=dict`` (form-encoded), ``data=str|bytes``
 controlling the js ``redirect`` mode.
 """
 from __future__ import annotations
+import logging
 from typing import Any, AsyncIterator
+
+try:
+    from .swallowed_failure_log import log_swallowed_failure
+except ImportError:
+    # Loaded as a loose module by the Workers-shim tests: use this app's sibling
+    # helper without importing another app's package namespace.
+    import importlib.util as _importlib_util
+    from pathlib import Path as _Path
+    _helper_spec = _importlib_util.spec_from_file_location(
+        "_chat_httpx_swallowed_failure_log",
+        _Path(__file__).with_name("swallowed_failure_log.py"),
+    )
+    _helper = _importlib_util.module_from_spec(_helper_spec)
+    _helper_spec.loader.exec_module(_helper)
+    log_swallowed_failure = _helper.log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 # The runtime is detected by importing the ``js`` *module* and nothing else. Reading
@@ -155,7 +173,9 @@ if _IN_WORKERS:
                 return False
             try:
                 return bool(signal.aborted)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="httpx_compat", stage="timeout_signal_check", exc=exc)
                 return False
 
         def _reader_or_create(self) -> Any:
@@ -226,8 +246,9 @@ if _IN_WORKERS:
                 cancel = getattr(reader, "cancel", None)
                 if callable(cancel):
                     await cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="httpx_compat", stage="stream_cancel", exc=exc)
 
     class Response:
         """Minimal httpx-compatible Response. ``aiter_bytes`` delegates to the
@@ -460,8 +481,10 @@ if _IN_WORKERS:
                     try:
                         for key in js_headers:
                             resp_headers[str(key)] = str(js_headers.get(key))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            _LOG, event="httpx_compat",
+                            stage="header_fallback_read", exc=exc)
             except Exception as exc:
                 raise ProtocolError(
                     f"fetch returned malformed response metadata: {exc}",
@@ -495,8 +518,9 @@ if _IN_WORKERS:
                 return
             try:
                 await response._stream.aclose()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="httpx_compat", stage="response_close", exc=exc)
 
     class AsyncClient:
         def __init__(

@@ -11,6 +11,7 @@ from starlette.routing import Route, Router
 
 from app.pilot import model_admin_ops as ops
 from app.pilot.model_admin_probe import CHAT_COMPLETIONS, check_connection
+from app.pilot.swallowed_failure_log import log_swallowed_failure
 
 PROVIDER_REGISTER_PATH = "/v1/admin/model-ops/provider-register"
 _FIELDS = frozenset({"provider", "api_key", "test_model", "actor_id", "fallback"})
@@ -158,7 +159,9 @@ def _store(provider_id: str, row: dict, value: str, test: dict, actor_id: str,
                 existing, refusal = _fallback_existing(registry, model_id)
                 if refusal is not None:
                     return refusal
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="provider_register", stage="store_registry_read", exc=exc)
             return ops._error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.",
                               status=503)
         number, rotated = _slot_for(provider_id, registry["providers"])
@@ -267,7 +270,9 @@ async def provider_register(request: Request):
     # Refuse a host that cannot store the key before the Provider is called.
     try:
         registry = ops._registry().read_registry()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="provider_register", stage="precheck_registry_read", exc=exc)
         return ops._error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.",
                           status=503)
     candidate, _ = _slot_for(provider_id, registry["providers"])
@@ -278,7 +283,9 @@ async def provider_register(request: Request):
         model_id = f"{provider_id}/{fallback['upstream_model']}"
         try:
             _existing, refusal = _fallback_existing(registry, model_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="provider_register", stage="fallback_registry_read", exc=exc)
             return ops._error("b14_model_registry_unavailable", "모델 등록 정보를 읽지 못했습니다.", status=503)
         if refusal is not None:
             return refusal

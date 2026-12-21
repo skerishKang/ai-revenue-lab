@@ -451,6 +451,13 @@ const toggleFor = (ruleId) => {
   await tick(30);
   checks.STORE_FAILURE_MESSAGE = byId.clawAutomationToggleStatus.textContent === COPY.ko["claw-automation-toggle-failed"];
 
+  // 503 classification failure: generic failure copy, never not-mutable/login.
+  requests.length = 0;
+  patchResponse = () => jsonResponse(503, { ok: false, error: { code: "automation_rule_classification_unavailable", message: "no" } });
+  toggleFor("rule_off").click();
+  await tick(30);
+  checks.CLASSIFICATION_FAILURE_MESSAGE = byId.clawAutomationToggleStatus.textContent === COPY.ko["claw-automation-toggle-failed"];
+
   // Single flight: a double click issues exactly one PATCH.
   requests.length = 0;
   patchResponse = () => new Promise((resolve) => setTimeout(() => resolve(jsonResponse(200, { ok: true, rule: CANONICAL_OFF })), 30));
@@ -536,6 +543,7 @@ def test_behavioral_toggle_journey() -> None:
         "NOT_READY_MESSAGE",
         "FAILURE_STATE_PRESERVED_409",
         "STORE_FAILURE_MESSAGE",
+        "CLASSIFICATION_FAILURE_MESSAGE",
         "SINGLE_FLIGHT_ONE_PATCH",
         "EN_LOCALE_STATUS_COPY",
     ):

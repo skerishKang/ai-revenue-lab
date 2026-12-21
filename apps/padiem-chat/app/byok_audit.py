@@ -6,9 +6,14 @@ the credential flow itself must not depend on the audit sink being present.
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 ACTIONS = frozenset({"register", "delete", "verify"})
 # #9911 keys: the two trash steps keep that vocabulary. Migration 175 adds a
@@ -76,8 +81,9 @@ async def record_credential_event(
             trash_action,
         ).run()
         return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_audit", stage="insert_trash_action", exc=exc)
     try:
         await db.prepare(
             "INSERT INTO chat_custom_credential_events "
@@ -92,8 +98,9 @@ async def record_credential_event(
             tier,
         ).run()
         return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_audit", stage="insert_scope_tier", exc=exc)
     try:
         await db.prepare(
             "INSERT INTO chat_custom_credential_events "
@@ -105,6 +112,8 @@ async def record_credential_event(
             result,
             created_at,
         ).run()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="byok_audit", stage="insert_legacy", exc=exc)
         return False
     return True
