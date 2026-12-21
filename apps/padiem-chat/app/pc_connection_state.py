@@ -31,7 +31,6 @@ from typing import Any, Mapping
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 
 from .claw_local_access_source import presence_online
-from .oracle_mesh_read_return_routes import EXECUTION_MODE_MESH
 from .pc_command_ready import (
     NOT_READY as COMMAND_NOT_READY,
     READY as COMMAND_READY,
@@ -197,6 +196,10 @@ async def _helper_release_state(
 
 def _mesh_execution_ready(state_obj: Any) -> bool:
     """The same non-link prerequisites the #10234 grant checks."""
+    # Keep the PC lane out of app-factory import time (#5895): both the mode
+    # constant and the mesh return module are needed only when a request
+    # actually evaluates a link.
+    from .oracle_mesh_read_return_routes import EXECUTION_MODE_MESH
     mesh_source = getattr(state_obj, "oracle_mesh_return_source", None)
     if mesh_source is None or getattr(mesh_source, "configured", True) is False:
         return False
