@@ -14,10 +14,14 @@ Cloudflare ingress, browser cookie export or customer-facing disclosure.
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
 
 from .connector_account_shadow import mode_connector_read
 from .control_plane_identity import IdentityBridgeError
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 OWNER_RECOVERY_ROUTE_MOUNTED = False
 OWNER_RECOVERY_PRODUCTION_ENABLED = False
@@ -98,9 +102,12 @@ class CanonicalConnectorOwnerRecovery:
             original = await self._broker.get_enrollment_binding(
                 challenge_id=challenge,
             )
-        except Exception:
+        except Exception as exc:
             # Owner has been verified; an unreachable canonical Broker cannot
             # prove either non-redemption or revocation. Preserve the hold.
+            log_swallowed_failure(
+                _LOG, event="canonical_connector_owner_recovery",
+                stage="enrollment_binding_read", exc=exc)
             return _hold(challenge_id=challenge, device_id=device)
         expected = {
             "challenge_id": challenge,
@@ -123,7 +130,10 @@ class CanonicalConnectorOwnerRecovery:
                 account_ref=consent["account_ref"],
                 workspace_ref=consent["workspace_ref"],
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="canonical_connector_owner_recovery",
+                stage="owner_device_directory_read", exc=exc)
             return _hold(challenge_id=challenge, device_id=device)
         if type(directory) is not dict or set(directory) != {"available", "devices"}:
             raise IdentityBridgeError(503, "recovery_directory_invalid",
@@ -178,7 +188,10 @@ class CanonicalConnectorOwnerRecovery:
                 workspace_ref=consent["workspace_ref"],
                 binding_ref=expected_ref, credential_generation=1,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="canonical_connector_owner_recovery",
+                stage="recovery_verdict_read", exc=exc)
             return _hold(challenge_id=challenge, device_id=device)
         if (
             type(verdict) is not dict

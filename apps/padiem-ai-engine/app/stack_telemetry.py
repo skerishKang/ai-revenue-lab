@@ -10,9 +10,14 @@ import base64
 from collections.abc import Mapping
 from contextvars import ContextVar
 import json
+import logging
 import re
 import time
 import uuid
+
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 SAFE_ID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 SAFE_STAGE = re.compile(r"^[a-z][a-z0-9_.-]{0,47}$")
@@ -39,8 +44,10 @@ def start_trace(request, service: str, route: str):
     try:
         if headers is not None:
             incoming = headers.get("x-request-id")
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="stack_telemetry",
+            stage="request_id_header_read", exc=exc)
     if route not in {"/api/pilot/*", "/api/b66/*", "/internal/*"}:
         route = "<unmatched>"
     if str(getattr(request, "method", "")).upper() not in ("GET", "POST"):
@@ -172,7 +179,10 @@ async def _send(events: list[dict], env) -> None:
         response = await fetch(OTLP_ENDPOINT, init)
         # Avoid logging response text or headers.
         _ = int(response.status)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="stack_telemetry",
+            stage="otlp_send", exc=exc)
         return
 
 
@@ -187,7 +197,9 @@ def finish_trace(state: dict, token, response, ctx, env) -> None:
                 ctx.waitUntil(create_proxy(asyncio.wait_for(pending, timeout=1.0)))
             except Exception:
                 pending.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="stack_telemetry",
+            stage="trace_finish", exc=exc)
     finally:
         reset_trace(token)

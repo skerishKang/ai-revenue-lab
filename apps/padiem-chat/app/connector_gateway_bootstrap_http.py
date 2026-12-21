@@ -14,11 +14,16 @@ must be reviewed separately before either route is mounted.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 CONNECTOR_GATEWAY_BEGIN_PATH = "/api/claw/connector/gateway/bootstrap/begin"
 CONNECTOR_GATEWAY_FINISH_PATH = "/api/claw/connector/gateway/bootstrap/finish"
@@ -110,13 +115,19 @@ async def _entry(request: Request, *, begin: bool) -> JSONResponse:
     try:
         if await gate.verify(request) is not True:
             return _deny(403)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_bootstrap_http",
+            stage="trusted_tls_verify", exc=exc)
         return _deny()
     if not request.headers.get("content-type", "").lower().startswith("application/json"):
         return _deny(400)
     try:
         raw = await request.body()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_bootstrap_http",
+            stage="request_body_read", exc=exc)
         return _deny(400)
     payload = _decode_once(raw)
     if payload is None or not _valid(payload, begin=begin):
@@ -126,7 +137,10 @@ async def _entry(request: Request, *, begin: bool) -> JSONResponse:
         result = await broker.gateway_bootstrap_rpc({
             "operation": name, "args": payload,
         })
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="connector_gateway_bootstrap_http",
+            stage="gateway_bootstrap_rpc", exc=exc)
         return _deny()
     if type(result) is not dict or set(result) != {"ok", "gateway"} or result["ok"] is not True:
         return _deny()
