@@ -197,6 +197,7 @@ const jsonPost = (path, body = "{}") => () => new Request("https://chat.padiem.n
 // case uses a fresh front door so origin health never leaks between them.
 const excludedCases = [
   ["answer generation", jsonPost("/api/chat/stream", '{"messages":[]}')],
+  ["book-AI ask answer", jsonPost("/api/bookai/ask", '{"messages":[]}')],
   ["app AI", jsonPost("/api/apps/ai", '{"app_id":"b61"}')],
   ["book-AI records read", () => new Request("https://chat.padiem.net/api/bookai/records")],
   ["book-AI records write", jsonPost("/api/bookai/records", '{"records":[]}')],
