@@ -613,13 +613,22 @@ class ConversationStore(StoreCore):
         record = await self._project_including_trashed(user_id, project_id)
         return record is not None and record.purging_at == marked_at
 
-    async def unmark_project_purging(self, user_id: str, project_id: str) -> bool:
+    async def unmark_project_purging(
+        self, user_id: str, project_id: str, *, purging_at: str | None = None,
+    ) -> bool:
         """Release a permanent-delete claim after its contents did not go."""
-        await self._run(
-            "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? "
-            "AND purging_at IS NOT NULL",
-            project_id, user_id,
-        )
+        if purging_at is None:
+            await self._run(
+                "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? "
+                "AND purging_at IS NOT NULL",
+                project_id, user_id,
+            )
+        else:
+            await self._run(
+                "UPDATE projects SET purging_at=NULL WHERE id=? AND user_id=? "
+                "AND purging_at=?",
+                project_id, user_id, purging_at,
+            )
         record = await self._project_including_trashed(user_id, project_id)
         return record is not None and record.purging_at is None
 
