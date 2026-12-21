@@ -27,23 +27,23 @@ def normalize(value):
 
 # SHA-256 of canonical JSON for each YAML job at base commit
 # 1b55e866ea85036c0b872127c37cedbef6c86dcb. Embedded so shallow clones work.
-# Refreshed for the seven b62-padiem-chat-ci jobs whose runs-on moved to the
-# GitHub-hosted image when the self-hosted runner pool was retired.
+# Refreshed for the seven b62-padiem-chat-ci jobs whose runs-on now uses the
+# CI_RUNNER_LABELS repository variable (empty keeps the ubuntu-24.04 image).
 # b62-chat-pytest refreshed when its shard step moved from round-robin to the
 # measured-time split (b62_chat_pytest_shards.py); its `if` is unchanged.
 # b62-ui-contract-tests refreshed for #10057: the app's phone device-list test
 # raised the reviewed UI contract module bound in the workflow and script from
 # 800 to 900; its `if` is unchanged.
-BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a116446454012652a62970a3bb2266d38189929bbfc11a09',
-                            'b62-static-ui': 'e19bfebcb8ee97aff3ca174aaadf02ba88305bd1fefd42a7195f97618ffb2733',
-                            'b62-registry-contract': '0039f69427e2cd28bb4e9c1813a47c7ab2c5f6a4227838cb17d356b93b66165a',
-                            'b62-ui-contract-tests': '7c874584f4e4eb568c5c54740c72d02472962c6f4187ba1c9a152d448a99546e',
+BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'e089934552a340b6dc9f71a9223c7f6056126a5d9129c8ef0271360c7ba8fe75',
+                            'b62-static-ui': '348283e56ef4405dab3081fbfcd201988f90558d171c00a220ad0bc3c625689d',
+                            'b62-registry-contract': 'c3520a8e85229eda3a2139a752c722f2231aa5c2480328aeb25f79b61efe16ca',
+                            'b62-ui-contract-tests': '94b58656bacafc457a30dd7b573259b6ef10c0e6131773f480a54a579c729910',
                             'b62-ui-mixed-tests': '9cf9e9b4b0366423bf63e851495d9523ceebf79065f89065b113b84b26735c1c',
-                            'b62-tests-only-tests': '3120c2cfc12ca88f8b79d15398b67f32506a1d382c6cd4a179e09c067084abc8',
+                            'b62-tests-only-tests': 'c097056e60107210703e029f4d7a9b91228dc391709ee50566b08faf4f95d105',
                             'b62-source-read-tests': '658140345ea826eca9c7a9bdaf1789c65741035640edd1c0135899fc43b5d3cf',
                             'b62-chat-pytest': 'b0942d131fb0bb0a9ecff82f80d8ae7196d273d8ab914bf0ac77582ac237d023',
                             'b62-date-golden-contract': 'b194a77eb79dd8482b94159ba928f1fa1171b93c3b96a766e2a2f0667af84a15',
-                            'b62-test': 'ad9b18910832a2a36d45495ab1946acbfe07def64f60c53d28ba01ad114c3b7c',
+                            'b62-test': '727850b4ea8adfc3c3642b7f44dc193903be67fe039d0d2cedbf9a50fc726da3',
                             'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',
                             'b62-core-parser-focused': '9f04297abfd8b8709f039b7720c3dee851df8b7dcadb5c176cae61f763e9d4e7',
                             'b62-b14-attempt-focused': 'f0742e3eccaaa7ebb18b7811b4ccbfb525c9dc1c2685fe7bd835438c21efb811',
@@ -52,7 +52,7 @@ BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': '721090a61f3bb9b9a11
                             'b14-multimodal-test': '82f8e609d4c2bfd860c311211c48b1c7fa796be92a781494f1f09a6273158bcc',
                             'engine-full-regression': 'a5658823e436947a6ef35924aee24492333e88c6f68e466498f6286a97db210a',
                             'b14-full-regression': 'd491d6ab37548c5f422c16f9f43193dcfffef4af39c30715f12c0f6ad5588cf2',
-                            'grade-live-smoke': '74cb9bb29b9dfe5b88eb3ef165ab1f10af7aecb9430a62a4c57805cf2df2353e'},
+                            'grade-live-smoke': '21cbbc281db11b8bc0fdcb2a2a03a2556e9302206f43a04fb117ed451fbd4438'},
  'b62-browser-qa-unified.yml': {'plan': '66b3c7dc8aa92ae6f6720027d5a3674f67967a62954a55b889216e1f92c7f3a7',
                                 'qa-shell-visual': '9c4f9d8800ce8fc54231aae82b9bf6176e2f0a2a0c9eb4dbd122322f43354990',
                                 'qa-session-conversation': '39903d45c8d0f1d12793d0e07bb7b6e40e0491a6fd5eceb931230688b4f134f7',

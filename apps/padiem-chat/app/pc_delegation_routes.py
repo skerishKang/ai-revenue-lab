@@ -75,6 +75,8 @@ async def pc_delegation_put(request):
         return _unavailable()
     try:
         saved = await store.save(owner_id, settings)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_delegation_routes", stage="delegation_save", exc=exc)
         return _unavailable()
     return JSONResponse({"ok": True, **saved}, headers=_NO_STORE)

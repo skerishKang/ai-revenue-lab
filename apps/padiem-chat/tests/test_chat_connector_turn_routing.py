@@ -268,6 +268,52 @@ async def test_a_granted_gmail_question_hands_back_to_the_main_turn(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_an_unconnected_drive_question_gets_only_the_drive_connection_guidance(monkeypatch):
+    global bridge
+    bridge = _install(monkeypatch)
+    _patch_truth(
+        monkeypatch,
+        overrides={
+            "drive": _NOT_CONNECTED,
+            "calendar": _NOT_CONNECTED,
+            "gmail": _NOT_CONNECTED,
+        },
+        authority=True,
+    )
+    response = await routes.api_orchestration(_request(_payload(DRIVE_QUESTION)))
+
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body["answer"] == tools_module.GOOGLE_DRIVE_CONNECT_NOTE
+    assert "PC" not in body["answer"]
+    assert bridge.requests == []
+
+
+@pytest.mark.asyncio
+async def test_an_unconnected_gmail_question_gets_only_the_gmail_connection_guidance(monkeypatch):
+    global bridge
+    bridge = _install(monkeypatch)
+    _patch_truth(
+        monkeypatch,
+        overrides={
+            "drive": _NOT_CONNECTED,
+            "calendar": _NOT_CONNECTED,
+            "gmail": _NOT_CONNECTED,
+        },
+        authority=True,
+    )
+    response = await routes.api_orchestration(
+        _request(_payload("지메일에서 중요 메일 검색해줘"))
+    )
+
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body["answer"] == tools_module.GMAIL_CONNECT_NOTE
+    assert "PC" not in body["answer"]
+    assert bridge.requests == []
+
+
+@pytest.mark.asyncio
 async def test_a_grant_less_owner_keeps_the_orchestration_search_path(monkeypatch):
     global bridge
     bridge = _install(monkeypatch)

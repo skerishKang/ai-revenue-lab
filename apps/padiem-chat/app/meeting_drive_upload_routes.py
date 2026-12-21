@@ -7,6 +7,8 @@ audio, or browser-selected workspace enters this route. Missing port => 503.
 """
 from __future__ import annotations
 
+import logging
+
 import inspect
 import json
 import re
@@ -24,6 +26,9 @@ from .same_origin_guard import expected_browser_origin
 from .bounded_request_body import read_bounded_request_body, RequestBodyTooLarge
 from .member_grade_access import verified_pc_tool_limits
 from padiem_ai_core.tier_limits import for_pc_limits
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MEETING_DRIVE_SESSION_PATH = "/api/claw/meeting/drive-upload-session"
 _MAX_JSON_BYTES = 1200
@@ -132,6 +137,8 @@ async def meeting_drive_upload_session(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "session_uri": uri, "filename": filename,
                              "byte_size": size, "mime_type": mime},
                             headers=_NO_STORE)
-    except Exception:
+    except Exception as exc:
         # Never leak Drive provider errors or grant/credential material.
+        log_swallowed_failure(
+            _LOG, event="meeting_drive_upload_routes", stage="meeting_drive_upload_session", exc=exc)
         return _error(503, "meeting_drive_write_unavailable")

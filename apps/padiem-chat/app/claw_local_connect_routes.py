@@ -52,6 +52,8 @@ device session, no approval, no execution)
 
 from __future__ import annotations
 
+import logging
+
 import re
 import urllib.parse
 from datetime import datetime, timezone
@@ -61,6 +63,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .auth_routes import auth_ready, current_user_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 __all__ = [
     "CLAW_LOCAL_CONNECT_PATH",
@@ -248,7 +253,9 @@ async def claw_local_connect(request: Request) -> JSONResponse:
         # A malformed or undecodable request must never mint a challenge.
         # Silently treating it as an empty request bypasses input validation.
         return _error(400, _CODE_INVALID_BODY, "요청 본문이 올바르지 않습니다.")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_local_connect_routes", stage="connect_body", exc=exc)
         return _error(400, _CODE_INVALID_BODY, "요청 본문을 읽을 수 없습니다.")
     if body is not None and not isinstance(body, Mapping):
         return _error(400, _CODE_INVALID_BODY, "요청 본문이 올바르지 않습니다.")
@@ -274,9 +281,11 @@ async def claw_local_connect(request: Request) -> JSONResponse:
         )
         if hasattr(mint, "__await__"):
             mint = await mint
-    except Exception:
+    except Exception as exc:
         # The canonical mint refused or the transport failed: one bounded code,
         # never a retry, never upstream detail.
+        log_swallowed_failure(
+            _LOG, event="claw_local_connect_routes", stage="connect_mint", exc=exc)
         return _error(502, _CODE_REFUSED, "연결 요청이 처리되지 못했습니다.")
 
     if not isinstance(mint, Mapping) or mint.get("ok") is not True:

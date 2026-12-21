@@ -1,6 +1,8 @@
 """#8192: public release manifest and administrator-only observed PC versions."""
 from __future__ import annotations
 
+import logging
+
 import os
 import re
 from urllib.parse import urlsplit
@@ -16,6 +18,9 @@ from .pc_helper_rollout import DEVICE_HEADER, change_plan, device_offer, load_pl
 from .pc_helper_pair_release import release_pair_from_helper
 from .pc_helper_registration_routes import PATH as ADMIN_REFRESH_PATH, admin_refresh_updaters, registration_view
 from .pc_helper_update import UPDATER_SHA256, updater_download_url
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 HELPER_VERSION_PATH = "/api/pc/helper-version"
 ADMIN_PC_VERSIONS_PATH = "/api/admin/ops-pc-versions"
@@ -68,7 +73,9 @@ async def pc_helper_version(request):
     try:
         manifest = await device_offer(request.app.state, manifest,
                                       device_id=request.headers.get(DEVICE_HEADER), install_id=True)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_version_routes", stage="helper_version_manifest", exc=exc)
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
     if _updater_self_refresh_on():
         # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
@@ -106,7 +113,9 @@ async def admin_change_rollout(request):
                                target_type="helper_release", target_id=plan["target"]["version"],
                                detail={"stage": changed["stage"], "percent": changed["percent"]})
         return JSONResponse({"ok": True}, headers=_NO_STORE)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_version_routes", stage="admin_change_rollout", exc=exc)
         return JSONResponse({"error": "rollout_unavailable"}, status_code=503, headers=_NO_STORE)
 
 
@@ -159,7 +168,9 @@ async def admin_ops_pc_versions(request):
             managed = set(await pairing.list_managed_device_ids())
             outcomes = await store.load_rollout_outcomes(sha256=manifest["sha256"])
             rollout = {**plan, "groups": summarize(plan, devices, managed, observations, outcomes)}
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="pc_helper_version_routes", stage="admin_pc_versions", exc=exc)
         return JSONResponse({"error": "pc_versions_unavailable"}, status_code=503,
                             headers=_NO_STORE)
     # #9555: 보기 전용 세션에는 기기 라벨(display_name)도 회원 식별 값처럼 가린다.

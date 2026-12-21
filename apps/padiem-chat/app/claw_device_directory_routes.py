@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Mapping
@@ -39,10 +40,19 @@ from .pc_work_context import (
     resolve_pc_connector_scope,
     resolve_pc_mesh_target,
 )
+from .swallowed_failure_log import log_swallowed_failure
 from .worker_config import (
     LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME,
     binding_value,
 )
+
+_LOG = logging.getLogger(__name__)
+
+
+def _log_directory_failure(stage: str, exc: Exception) -> None:
+    log_swallowed_failure(
+        _LOG, event="claw_device_directory_routes", stage=stage, exc=exc)
+
 
 CLAW_DEVICE_DIRECTORY_PATH = "/api/claw/local-access/devices"
 CLAW_PC_PAUSE_PATH = "/api/claw/local-access/devices/pause"
@@ -59,9 +69,25 @@ _NO_STORE = {
 
 class UnconfiguredDeviceDirectorySource:
     configured = False
+    reason = "device_directory_unconfigured"
 
     async def list_devices(self, *, owner_id: str, workspace_id: str, now: datetime) -> Any:
         del owner_id, workspace_id, now
+        return None
+
+
+class UnavailableDeviceDirectorySource:
+    """A broker binding exists, but its directory RPC could not be composed."""
+
+    configured = False
+    reason = "device_directory_unavailable"
+
+    async def list_devices(self, *, owner_id: str, workspace_id: str, now: datetime) -> Any:
+        del owner_id, workspace_id, now
+        return None
+
+    async def set_usage(self, *, owner_id: str, workspace_id: str, paused: bool) -> None:
+        del owner_id, workspace_id, paused
         return None
 
 
@@ -144,7 +170,10 @@ class BrokerDeviceDirectorySource:
             result = self._port({"account_ref": owner_id, "workspace_ref": workspace_id})
             if inspect.isawaitable(result):
                 result = await result
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_device_directory_routes",
+                stage="device_directory_broker_list", exc=exc)
             return None
         if not isinstance(result, Mapping) or result.get("ok") is not True:
             return None
@@ -196,7 +225,10 @@ class BrokerDeviceDirectorySource:
                     row_facts["mesh_presence"] = block
             try:
                 state = CanonicalClawLocalAccessTruthSource._canonical_state(row_facts, now=now)
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="claw_device_directory_routes",
+                    stage="device_directory_canonical_state", exc=exc)
                 return None
             if state is None:
                 return None
@@ -261,7 +293,10 @@ class BrokerDeviceDirectorySource:
             })
             if inspect.isawaitable(result):
                 result = await result
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_device_directory_routes",
+                stage="device_directory_set_usage", exc=exc)
             return None
         if (not isinstance(result, Mapping) or result.get("ok") is not True
             or result.get("paused") is not paused
@@ -272,15 +307,18 @@ class BrokerDeviceDirectorySource:
 
 def build_broker_device_directory_source(
     env: Any, presence_store: Any = None,
-) -> BrokerDeviceDirectorySource | None:
-    """Trusted Worker composition only; missing/invalid binding is unconfigured."""
-    binding = binding_value(env, LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME)
-    if binding is None:
-        return None
+) -> BrokerDeviceDirectorySource | UnavailableDeviceDirectorySource | None:
+    """Trusted Worker composition only; missing binding is unconfigured, build failure is unavailable."""
     try:
+        binding = binding_value(env, LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME)
+        if binding is None:
+            return None
         return BrokerDeviceDirectorySource(binding, presence_store=presence_store)
-    except Exception:
-        return None
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_device_directory_routes",
+            stage="device_directory_source_build", exc=exc)
+        return UnavailableDeviceDirectorySource()
 
 
 async def claw_device_directory(request: Request) -> JSONResponse:
@@ -315,6 +353,9 @@ async def _read_device_directory(
 
     async def _broker_read() -> tuple[list[Any], str | None]:
         if getattr(source, "configured", False) is not True:
+            reason = getattr(source, "reason", None)
+            if isinstance(reason, str) and reason:
+                return [], reason
             return [], "device_directory_unconfigured"
         try:
             value = source.list_devices(
@@ -323,7 +364,8 @@ async def _read_device_directory(
             )
             if inspect.isawaitable(value):
                 value = await value
-        except Exception:
+        except Exception as exc:
+            _log_directory_failure("device_directory_broker_read", exc)
             return [], "device_directory_read_failed"
         if not isinstance(value, list) or len(value) > _DEVICE_LIMIT:
             return [], "device_directory_read_failed"
@@ -340,7 +382,8 @@ async def _read_device_directory(
             value = reader(user_id=uid)
             if inspect.isawaitable(value):
                 value = await value
-        except Exception:
+        except Exception as exc:
+            _log_directory_failure("device_directory_link_rows", exc)
             return None
         return value if isinstance(value, list) else None
 
@@ -454,8 +497,8 @@ async def _read_device_directory(
                 receipt = store.load(device_id=mesh_id)
                 if inspect.isawaitable(receipt):
                     receipt = await receipt
-            except Exception:
-                pass
+            except Exception as exc:
+                _log_directory_failure("device_directory_presence_receipt", exc)
         online = mesh_presence_connected(receipt, device_id=mesh_id, now=datetime.now(timezone.utc))
         if mesh_row is None and len(safe) < _DEVICE_LIMIT:
             safe.append({
@@ -621,7 +664,10 @@ def _drive_snapshot_stale(snapshot: Any) -> bool:
     try:
         stamp = datetime.fromisoformat(snapshot["received_at"].replace("Z", "+00:00"))
         return not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() < DRIVE_REUSE_SECONDS
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_device_directory_routes",
+            stage="device_directory_drive_snapshot_stale", exc=exc)
         return True
 
 
@@ -723,7 +769,10 @@ async def claw_pc_select(request: Request) -> JSONResponse:
         return _error(415, "pc_selection_json_required")
     try:
         raw = await request.body()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="claw_device_directory_routes",
+            stage="device_directory_pc_select_body", exc=exc)
         return _error(400, "pc_selection_invalid")
     if not raw or len(raw) > _MAX_SELECT_BODY_BYTES:
         return _error(413 if raw else 400, "pc_selection_invalid")

@@ -20,6 +20,7 @@ from .history import (
 )
 from .history import PRODUCT_SCOPE_CHAT
 from .project_files import original_object_missing, project_file_trash_expired
+from .purge_marker import release_stale_marker, unmark_after_failure
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -178,7 +179,9 @@ async def project_detail(request: Request) -> JSONResponse:
                 deleted = await trash(uid, project_id)
             else:
                 deleted = await store.delete_project(uid, project_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes", stage="project_trash", exc=exc)
             return _unavailable()
         if not deleted:
             return _not_found()
@@ -213,7 +216,9 @@ async def project_detail(request: Request) -> JSONResponse:
         updated = await store.update_project(uid, project_id, clean_name, clean_instructions)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_project", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_update", exc=exc)
         return _unavailable()
     if updated is None:
         return _not_found()
@@ -273,7 +278,11 @@ async def project_restore(request: Request) -> JSONResponse:
         record = await get_trashed(uid, project_id)
         if record is None:
             return _not_found()
-        if record.purging_at:
+        if record.purging_at and not await release_stale_marker(
+                record.purging_at, getattr(store, "unmark_project_purging", None),
+                uid, project_id, purging_at=record.purging_at,
+                event="project_routes",
+                stage="project_restore_release_stale_marker"):
             return _purge_conflict(
                 "project_purge_in_progress", "삭제 중인 프로젝트는 되살릴 수 없습니다.")
         if project_file_trash_expired(record.deleted_at):
@@ -282,7 +291,9 @@ async def project_restore(request: Request) -> JSONResponse:
         if not await restore(uid, project_id):
             return _not_found()
         restored = await store.get_project(uid, project_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_restore", exc=exc)
         return _unavailable()
     if restored is None:
         return _not_found()
@@ -316,11 +327,16 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
     if not callable(get_trashed) or not callable(mark):
         return _unavailable()
     marked = False
+    marked_at = None
+    unmark = getattr(store, "unmark_project_purging", None)
     try:
         record = await get_trashed(uid, project_id)
         if record is None:
             return _not_found()
-        if record.purging_at:
+        if record.purging_at and not await release_stale_marker(
+                record.purging_at, unmark, uid, project_id,
+                purging_at=record.purging_at, event="project_routes",
+                stage="project_permanent_delete_release_stale_marker"):
             return _purge_conflict(
                 "project_purge_in_progress", "이미 삭제 중인 프로젝트입니다.")
         try:
@@ -337,6 +353,8 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
             return _purge_conflict(
                 "project_purge_in_progress", "이미 삭제 중인 프로젝트입니다.")
         marked = True
+        refreshed = await get_trashed(uid, project_id)
+        marked_at = getattr(refreshed, "purging_at", None) if refreshed is not None else None
         file_store = getattr(request.app.state, "project_file_store", None)
         bucket = getattr(getattr(request.app.state, "workspace_document_store", None), "r2_bucket", None)
         if file_store is not None:
@@ -351,7 +369,10 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
                         await _r2_call(bucket, "delete", key)
                     except Exception as exc:
                         if not original_object_missing(exc):
-                            await store.unmark_project_purging(uid, project_id)
+                            await unmark_after_failure(
+                                unmark, uid, project_id, purging_at=marked_at,
+                                event="project_routes", stage="project_purge_unmark")
+                            marked = False
                             return _project_original_delete_failed()
                 if not item.deleted_at:
                     await file_store.trash_file(uid, project_id, item.id)
@@ -361,14 +382,16 @@ async def project_permanent_delete(request: Request) -> JSONResponse:
             await delete_conversations(uid, project_id)
         purge = getattr(store, "purge_project", None)
         if not callable(purge) or not await purge(uid, project_id):
-            await store.unmark_project_purging(uid, project_id)
+            await unmark_after_failure(
+                unmark, uid, project_id, purging_at=marked_at,
+                event="project_routes", stage="project_purge_unmark")
+            marked = False
             return _not_found()
         marked = False
     except Exception:
         if marked:
-            try:
-                await store.unmark_project_purging(uid, project_id)
-            except Exception:
-                pass
+            await unmark_after_failure(
+                unmark, uid, project_id, purging_at=marked_at,
+                event="project_routes", stage="project_purge_unmark")
         return _unavailable()
     return JSONResponse({"purged": True, "project_id": project_id})

@@ -106,7 +106,9 @@ def record_denylist(session_id: Any = None, account_id: Any = None) -> None:
             for value in (session_id, account_id):
                 if isinstance(value, str) and value:
                     _denylist[_denylist_key(value)] = until
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="record_denylist", exc=exc)
         return
 
 
@@ -131,7 +133,9 @@ def record_denylist_from_access_cookie(cookies) -> None:
         if not isinstance(verified, dict):
             return
         record_denylist(verified.get("sessionId"), verified.get("accountId"))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="record_denylist_cookie", exc=exc)
         return
 
 
@@ -280,7 +284,9 @@ def _cached_kids(verifier: Any) -> list[str] | None:
         if cached is None or now >= until:
             return None
         return [k.get("kid") for k in cached if isinstance(k, dict) and isinstance(k.get("kid"), str)]
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="cached_kids", exc=exc)
         return None
 
 
@@ -332,7 +338,9 @@ def _prewarm_retry_loop(attempts: int, delay: float) -> None:
                     % (attempt, type(exc).__name__),
                     flush=True,
                 )
-            except Exception:
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="auth_shadow_verify", stage="prewarm_retry_loop", exc=exc)
                 return
 
 
@@ -357,7 +365,9 @@ def prewarm_shadow_verifier() -> None:
                 "shadow_prewarm outcome=fail attempt=1 code=%s" % type(exc).__name__,
                 flush=True,
             )
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_shadow_verify", stage="prewarm_shadow_verifier", exc=exc)
             return
         if PREWARM_RETRY_ENABLED and PREWARM_RETRY_ATTEMPTS > 1:
             thread = threading.Thread(
@@ -375,7 +385,9 @@ def prewarm_shadow_verifier() -> None:
 def _cookie(scope: Any, name: str) -> str | None:
     try:
         headers = scope.get("headers") or ()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="cookie_headers", exc=exc)
         return None
     cookie_header: str | None = None
     try:
@@ -383,7 +395,9 @@ def _cookie(scope: Any, name: str) -> str | None:
             if key.lower() == b"cookie":
                 cookie_header = value.decode("latin-1")
                 break
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="cookie_decode", exc=exc)
         return None
     if not cookie_header:
         return None
@@ -401,7 +415,9 @@ def _shared_user_from_scope(scope: Any) -> str | None:
         if isinstance(state, dict):
             user = state.get("padiem_shared_user_id")
             return user if isinstance(user, str) and user else None
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="auth_shadow_verify", stage="shared_user_scope", exc=exc)
         return None
     return None
 
@@ -421,7 +437,9 @@ def run_shadow_compare(scope: Any, verdict: Any) -> None:
         # A shadow failure is a recording failure only (one error line).
         try:
             print("shadow_verify outcome=error ms=%d" % int(round((time.perf_counter() - started) * 1000)), flush=True)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="auth_shadow_verify", stage="shadow_compare_fallback", exc=exc)
             return
 
 
