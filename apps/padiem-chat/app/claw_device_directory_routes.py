@@ -69,9 +69,25 @@ _NO_STORE = {
 
 class UnconfiguredDeviceDirectorySource:
     configured = False
+    reason = "device_directory_unconfigured"
 
     async def list_devices(self, *, owner_id: str, workspace_id: str, now: datetime) -> Any:
         del owner_id, workspace_id, now
+        return None
+
+
+class UnavailableDeviceDirectorySource:
+    """A broker binding exists, but its directory RPC could not be composed."""
+
+    configured = False
+    reason = "device_directory_unavailable"
+
+    async def list_devices(self, *, owner_id: str, workspace_id: str, now: datetime) -> Any:
+        del owner_id, workspace_id, now
+        return None
+
+    async def set_usage(self, *, owner_id: str, workspace_id: str, paused: bool) -> None:
+        del owner_id, workspace_id, paused
         return None
 
 
@@ -291,18 +307,18 @@ class BrokerDeviceDirectorySource:
 
 def build_broker_device_directory_source(
     env: Any, presence_store: Any = None,
-) -> BrokerDeviceDirectorySource | None:
-    """Trusted Worker composition only; missing/invalid binding is unconfigured."""
-    binding = binding_value(env, LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME)
-    if binding is None:
-        return None
+) -> BrokerDeviceDirectorySource | UnavailableDeviceDirectorySource | None:
+    """Trusted Worker composition only; missing binding is unconfigured, build failure is unavailable."""
     try:
+        binding = binding_value(env, LOCAL_AGENT_BROKER_AUTHORITY_SERVICE_BINDING_NAME)
+        if binding is None:
+            return None
         return BrokerDeviceDirectorySource(binding, presence_store=presence_store)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="claw_device_directory_routes",
             stage="device_directory_source_build", exc=exc)
-        return None
+        return UnavailableDeviceDirectorySource()
 
 
 async def claw_device_directory(request: Request) -> JSONResponse:
@@ -337,6 +353,9 @@ async def _read_device_directory(
 
     async def _broker_read() -> tuple[list[Any], str | None]:
         if getattr(source, "configured", False) is not True:
+            reason = getattr(source, "reason", None)
+            if isinstance(reason, str) and reason:
+                return [], reason
             return [], "device_directory_unconfigured"
         try:
             value = source.list_devices(
