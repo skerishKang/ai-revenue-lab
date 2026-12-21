@@ -8,9 +8,13 @@ CPython test doubles that do not model the workerd ReadableStream shape.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.cloudflare_transport import CloudflareReadableByteStream
+from app.swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 class RequestBodyTooLarge(ValueError):
@@ -27,8 +31,10 @@ async def _cancel_reader(reader: Any) -> None:
         return
     try:
         await cancel()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="cloudflare_request_body",
+            stage="reader_cancel", exc=exc)
 
 
 def _release_reader(reader: Any) -> None:
@@ -37,8 +43,10 @@ def _release_reader(reader: Any) -> None:
         return
     try:
         release()
-    except Exception:
-        pass
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="cloudflare_request_body",
+            stage="reader_release", exc=exc)
 
 
 def _declared_length(request: Any) -> int | None:
@@ -47,7 +55,10 @@ def _declared_length(request: Any) -> int | None:
         return None
     try:
         raw = headers.get("content-length")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="cloudflare_request_body",
+            stage="declared_length_read", exc=exc)
         return None
     if raw is None:
         return None
