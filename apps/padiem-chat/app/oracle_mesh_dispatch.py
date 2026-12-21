@@ -304,6 +304,16 @@ async def _active_owner_link_node(
     """
     if not isinstance(user_id, str) or not user_id:
         return None
+    if require_owner_row:
+        from .pc_owner_link import resolve_owner_pc_link
+
+        resolved = await resolve_owner_pc_link(
+            request, owner_id=user_id, device_id=device_id,
+        )
+        if resolved.resolved and resolved.link is not None:
+            node = resolved.link.get("mesh_node_id")
+            return node if isinstance(node, str) and node else None
+        return None
     if not isinstance(device_id, str) or not device_id:
         return None
     store = getattr(request.app.state, "pc_device_pairing_store", None)
@@ -314,10 +324,17 @@ async def _active_owner_link_node(
     except Exception:
         return None
     for link in links if isinstance(links, list) else []:
-        if (isinstance(link, dict) and link.get("mesh_node_id") == device_id
-                and link.get("state") == "active"
-                and (not require_owner_row or link.get("user_id") == user_id)):
-            return device_id
+        if not isinstance(link, dict) or link.get("mesh_node_id") != device_id:
+            continue
+        if link.get("state") != "active":
+            continue
+        if link.get("paused") or link.get("paused_at") or link.get("superseded_at"):
+            continue
+        if link.get("device_kind") not in (None, "", "pc"):
+            continue
+        if "user_id" in link and link.get("user_id") != user_id:
+            continue
+        return device_id
     return None
 
 
