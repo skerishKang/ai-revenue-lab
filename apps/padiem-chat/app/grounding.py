@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 
 from padiem_ai_core import Evidence as CoreEvidence
@@ -32,6 +34,9 @@ from .web_tools import (
     WebProvider,
     WebToolError,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 
 _RESEARCH_PLANNER_SKILL = TaskMode(
@@ -121,8 +126,9 @@ class _CoreWebProviderAdapter:
             return
         try:
             await recorder(feature)
-        except Exception:  # noqa: BLE001 - 기록 콜백 실패도 검색을 실패로 만들지 않는다
-            pass
+        except Exception as exc:  # noqa: BLE001 - 기록 콜백 실패도 검색을 실패로 만들지 않는다
+            log_swallowed_failure(
+                _LOG, event="grounding", stage="usage_record", exc=exc)
 
     async def search(self, query: str, limit: int | None = MEMBER_LIMITS.web_search_results) -> list[CoreEvidence]:
         try:

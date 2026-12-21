@@ -495,6 +495,8 @@ async def session_card_request(request):
                               device=device, user_text=user_text)
     except (ValueError, TypeError, UnicodeError, RequestBodyTooLarge):
         return _error("pc_session_bad_request")
-    except Exception:
+    except Exception as exc:
         # Transport exceptions can contain the input or its encoded frame.
+        log_swallowed_failure(
+            _LOG, event="chat_pc_session", stage="session_card_request", exc=exc)
         return _error("pc_session_input_uncertain", 503)

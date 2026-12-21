@@ -6,6 +6,8 @@ short expiry. D1 owns atomic one-use nonce, audit and rollback history.
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timedelta, timezone
 import json
 import re
@@ -24,6 +26,9 @@ from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
 from .central_model_control_routes import (
     _catalog, _registered_catalog, _central_admin, _error, _NO_STORE,
 )
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 WORKSPACE = "padiem-global"
 _ACTOR = re.compile(r"usr_[0-9a-f]{32}\Z")
@@ -164,7 +169,9 @@ async def central_model_change_preview(request: Request) -> JSONResponse:
         if isinstance(exc, ControlPlaneContractError):
             return _contract_error(exc)
         return _error(400, "invalid_model_policy_change")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_policy_write_routes", stage="change_preview", exc=exc)
         return _error(503, "central_model_policy_store_unavailable")
 
 
@@ -208,7 +215,9 @@ async def central_model_rollback_preview(request: Request) -> JSONResponse:
         }, headers=_NO_STORE)
     except (ControlPlaneContractError, ValueError) as exc:
         return _contract_error(exc) if isinstance(exc, ControlPlaneContractError) else _error(400, "invalid_model_policy_scope")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_policy_write_routes", stage="rollback_preview", exc=exc)
         return _error(503, "central_model_policy_store_unavailable")
 
 
@@ -280,7 +289,9 @@ async def central_model_change_apply(request: Request) -> JSONResponse:
         }, headers=_NO_STORE)
     except (ControlPlaneContractError, ValueError, TypeError, KeyError) as exc:
         return _contract_error(exc) if isinstance(exc, ControlPlaneContractError) else _error(422, "model_policy_invalid_receipt")
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_policy_write_routes", stage="change_apply", exc=exc)
         return _error(503, "central_model_policy_store_unavailable")
 
 
@@ -296,5 +307,7 @@ async def central_model_change_audit(request: Request) -> JSONResponse:
             "ok": True, "mode": "stored_only", "runtime_enforced": False,
             "events": rows,
         }, headers=_NO_STORE)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="central_model_policy_write_routes", stage="change_audit", exc=exc)
         return _error(503, "central_model_policy_store_unavailable")

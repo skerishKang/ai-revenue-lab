@@ -26,6 +26,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
+from .swallowed_failure_log import log_swallowed_failure
 
 ATTACHMENT_ROOT = "chat-attachments"
 ATTACHMENT_ID = re.compile(r"file_[a-f0-9]{32}\Z")
@@ -163,7 +164,9 @@ async def attachment_claimed(binding: Any, user_id: Any, attachment_id: Any) -> 
             "SELECT 1 AS claimed FROM chat_attachments WHERE id=? AND user_id=? AND purging_at IS NOT NULL",
             attachment_id, str(user_id or ""),
         ))
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_attachment_links", stage="attachment_claimed", exc=exc)
         return False
     return bool(rows)
 

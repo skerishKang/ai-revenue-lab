@@ -6,6 +6,8 @@ This route does not register artifacts, mint read grants, or accept a path.
 """
 from __future__ import annotations
 
+import logging
+
 import inspect
 
 from starlette.requests import Request
@@ -21,6 +23,9 @@ from kagent.conversation_artifact_followup import (
 from .auth_routes import auth_ready, current_user_id
 from .claw_routes import _resolve_canonical_tenant
 from .history import validate_conversation_id
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store, max-age=0", "Vary": "Cookie"}
 
@@ -143,9 +148,11 @@ async def claw_conversation_artifact_followup(request: Request) -> JSONResponse:
             workspace=workspace, rows=_bounded_rows(items),
         )
         result = resolve_followup_artifact(selection=selection, index=index)
-    except Exception:
+    except Exception as exc:
         # Schema not yet applied, current DB unavailable, malformed private
         # source, tampered record or overflow must never become an unsafe hit.
+        log_swallowed_failure(
+            _LOG, event="claw_conversation_artifact_routes", stage="artifact_followup", exc=exc)
         return _error(503, "artifact_index_read_failed")
     projection = result.public_projection()
     # #3933 display-only extension of the existing v1 projection: a RESOLVED

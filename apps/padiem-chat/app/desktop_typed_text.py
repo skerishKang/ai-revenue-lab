@@ -9,9 +9,14 @@ storage path.
 """
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import secrets
 from typing import Any
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_TYPED_CHARS = 20000
 
@@ -45,6 +50,8 @@ async def deposit_typed_text(queue_client: Any, text: Any) -> str | None:
     ref = secrets.token_hex(16)
     try:
         deposited = await call("deposit_desktop_text", ref=ref, text=text)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="desktop_typed_text", stage="deposit_typed_text", exc=exc)
         return None
     return ref if deposited is True else None

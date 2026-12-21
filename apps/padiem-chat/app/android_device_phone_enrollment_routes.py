@@ -174,7 +174,9 @@ async def android_enrollment_disconnect(request: Request) -> JSONResponse:
         code = _safe_code(exc, _DEPENDENCY_UNAVAILABLE)
         status = 403 if code in _DISCONNECT_FORBIDDEN_CODES else 503
         return _error(status, code)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="android_device_phone_enrollment_routes", stage="enrollment_disconnect", exc=exc)
         return _error(503, _DEPENDENCY_UNAVAILABLE)
     # The consent withdrawal is the same kind of connector change as the
     # existing revoke route: this account's cached connector scope is dropped.
