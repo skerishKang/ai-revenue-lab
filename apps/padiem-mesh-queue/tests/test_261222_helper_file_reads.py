@@ -25,6 +25,7 @@ from schema import open_queue  # noqa: E402
 from service import create_app  # noqa: E402
 
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
+from pc_helper_file_jobs import file_read_job  # noqa: E402
 
 OWNER, OTHER = "usr_" + "1" * 32, "usr_" + "4" * 32
 NODE = "node//helper-direct-alpha"
@@ -316,4 +317,34 @@ def test_a_helper_whose_lease_ran_out_takes_its_own_read_again_as_the_next_attem
         second = (await rig.take())["job"]
         assert (first["attempt"], second["attempt"]) == (1, 2)
         assert second["file_op"] == READ_OP
+    _run(run())
+
+
+# -- each guard holds on its own (the offer's checks and the INSERT's are not one another's) -------
+@pytest.mark.parametrize("arguments", [
+    {"kind": "command", "user_mode": False, "read_only": False, "command_text": led(LIST_OP)},
+    {"kind": "command", "user_mode": True, "read_only": True, "command_text": led(LIST_OP)},
+    {"kind": "read", "user_mode": False, "read_only": True, "command_text": led(LIST_OP)},
+    {"kind": "command", "user_mode": False, "command_text": led(LIST_OP)},
+    {"kind": "command", "user_mode": False, "read_only": True, "command_text": LEGACY},
+], ids=["write", "user-mode", "kind-read", "read-only-missing", "no-header"])
+def test_the_offer_predicate_alone_refuses_what_is_not_a_header_led_read(arguments):
+    assert file_read_job(arguments, None) is None
+
+
+def test_the_offer_predicate_takes_a_header_led_read_and_returns_its_operation():
+    arguments = {"kind": "command", "user_mode": False, "read_only": True, "command_text": led(READ_OP)}
+    assert file_read_job(arguments, None) == READ_OP
+    assert file_read_job(arguments, JOB_OP["list"]) is None
+
+
+@pytest.mark.parametrize("staged", [dict(owner=OTHER), dict(read_only=False), dict(user_mode=True)],
+                         ids=["another-account", "a-write", "user-mode"])
+def test_the_insert_alone_refuses_another_accounts_row_a_write_and_a_user_mode_command(rig, staged):
+    async def run():
+        rig.asked(rig.link())
+        dispatch_id = await rig.stage(led(LIST_OP), **staged)
+        assert rig.helper_row(dispatch_id) is None
+        answer = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, root=FOLDER)
+        assert answer["outcome"] == "unknown" and rig.helper_row(dispatch_id) is None
     _run(run())
