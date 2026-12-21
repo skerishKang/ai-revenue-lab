@@ -89,6 +89,15 @@ class _Store:
             stopped += 1
         return stopped
 
+    async def update_claw_run_status(self, user_id, run_id, status):
+        row = self.runs.get(run_id)
+        if not isinstance(row, dict) or row.get("user_id") != user_id:
+            return False
+        if row.get("status") == "completed" or row.get("status") == status:
+            return False
+        row["status"] = status
+        return True
+
     async def record_chat_pc_drive_run(self, **fields):
         self.staged.append(fields)
         self.runs[fields["run_id"]] = {
