@@ -201,7 +201,9 @@ async def stage_pc_command_confirmation(
             user_id=uid, run_id=run_id, workspace_id=workspace_id,
             user_text=user_text, conversation_id=conversation_id,
         )
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_command", stage="stage_confirmation_begin", exc=exc)
         return _error("chat_pc_store_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
     record_run = getattr(store, "record_claw_run", None)
     if callable(record_run):
@@ -212,9 +214,11 @@ async def stage_pc_command_confirmation(
                 title=title, status=STATUS_AWAITING_CONFIRMATION,
                 conversation_id=saved_id, workspace_id=workspace_id,
             )
-        except Exception:
+        except Exception as exc:
             # A card whose run row failed to land can never be confirmed; the
             # staged turn alone does not authorize anything.
+            log_swallowed_failure(
+                _LOG, event="chat_pc_command", stage="stage_confirmation_record_run", exc=exc)
             return _error("chat_pc_store_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
     return _confirm_response(conversation_id=saved_id, answer=confirmation_card(command))
 
@@ -279,7 +283,9 @@ async def dispatch_chat_pc_command(
         )
     except HistoryForbidden:
         return _error("chat_pc_run_id_conflict", "이미 사용한 PC 작업 실행 ID입니다.", 409)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_pc_command", stage="dispatch_begin", exc=exc)
         return _error("chat_pc_store_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
 
     record_run = getattr(store, "record_claw_run", None)
@@ -322,8 +328,9 @@ async def dispatch_chat_pc_command(
         if callable(settle):
             try:
                 await settle(uid, run_id, "failed")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="chat_pc_command", stage="dispatch_settle_failed", exc=exc)
         if getattr(dispatched, "status_code", None) == 409 and b'"pc_helper_update_required"' in dispatched.body:
             return _error("pc_helper_update_required", "업데이트 후 사용할 수 있어요", 409)
         return _error(

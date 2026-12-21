@@ -18,6 +18,7 @@ from starlette.requests import Request
 from app import chat_pc_command as lane
 from app import orchestration_routes as routes
 from app.chat_pc_note import (
+    PC_NO_CONNECTION_TEXTS,
     PC_TOOLS_ABSENT_NOTE,
     PC_TOOLS_CONNECTED_NOTE,
     PC_TOOLS_PRESENT_NOTE,
@@ -196,8 +197,12 @@ def _install(monkeypatch, *, pc_context, connected: bool, dispatch=None) -> _Bri
     async def connection(request, *, uid, requested_device_id=None):
         return connected
 
+    async def connection_state(request, *, uid, requested_device_id=None):
+        return "available" if connected else "none"
+
     monkeypatch.setattr(chat_pc_drive, "resolve_chat_pc_stream_context", context)
     monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_available", connection)
+    monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_state", connection_state)
     # The route's readiness guard requires the concrete bridge contract; these
     # tests own the routing question, so they supply a ready bridge directly.
     monkeypatch.setattr(routes, "_bridge", lambda request: bridge)
@@ -228,17 +233,16 @@ def test_a_command_turn_dispatches_instead_of_answering_a_remote_ai_limit(monkey
     assert bridge.calls == []
 
 
-def test_without_a_verified_pc_the_same_command_stays_a_normal_answer(monkeypatch) -> None:
+def test_without_a_verified_pc_the_same_command_gets_the_direct_no_pc_guidance(monkeypatch) -> None:
     bridge = _install(monkeypatch, pc_context=None, connected=False)
     response = _call(_request({"messages": [{"role": "user", "content": COMMAND_TEXT}]},
                               bridge, store=_Store()))
 
     assert response.status_code == 200
-    assert json.loads(response.body)["answer"] == "일반 답변"
-    assert len(bridge.calls) == 1
-    context = bridge.calls[0].get("additional_system_context") or ""
-    assert PC_TOOLS_ABSENT_NOTE in context
-    assert "연결하는 방법" in context
+    body = json.loads(response.body)
+    assert body["answer"] == PC_NO_CONNECTION_TEXTS["ko"]
+    assert bridge.calls == []
+    assert "연결된 PC" in body["answer"]
 
 
 def test_a_connected_pc_without_tools_carries_the_connected_sentence(monkeypatch) -> None:

@@ -179,7 +179,9 @@ async def project_detail(request: Request) -> JSONResponse:
                 deleted = await trash(uid, project_id)
             else:
                 deleted = await store.delete_project(uid, project_id)
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="project_routes", stage="project_trash", exc=exc)
             return _unavailable()
         if not deleted:
             return _not_found()
@@ -214,7 +216,9 @@ async def project_detail(request: Request) -> JSONResponse:
         updated = await store.update_project(uid, project_id, clean_name, clean_instructions)
     except ValueError as exc:
         return JSONResponse({"error": {"code": "invalid_project", "message": str(exc)}}, status_code=422)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_update", exc=exc)
         return _unavailable()
     if updated is None:
         return _not_found()
@@ -287,7 +291,9 @@ async def project_restore(request: Request) -> JSONResponse:
         if not await restore(uid, project_id):
             return _not_found()
         restored = await store.get_project(uid, project_id)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="project_routes", stage="project_restore", exc=exc)
         return _unavailable()
     if restored is None:
         return _not_found()

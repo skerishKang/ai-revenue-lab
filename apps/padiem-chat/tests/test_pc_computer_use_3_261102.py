@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 from app import claw_general_routes as general                       # noqa: E402
 from app import oracle_mesh_read_return_routes as routes            # noqa: E402
 import app.pc_file_exchange_routes as exchange                       # noqa: E402
+from _support.swallowed_failure_evidence import (                     # noqa: E402
+    assert_silent, only_entry,
+)
 
 import test_4139_mesh_desktop as desktop                             # noqa: E402
 
@@ -352,9 +356,10 @@ def test_the_composer_stop_reaches_the_server_with_the_run_id():
 
 
 class CancelStore:
-    def __init__(self, *, stopped=1, mark=True):
+    def __init__(self, *, stopped=1, mark=True, mark_error=None):
         self.stopped = stopped
         self.mark = mark
+        self.mark_error = mark_error
         self.statuses = []
         self.notices = []
 
@@ -370,6 +375,8 @@ class CancelStore:
 
     async def update_claw_run_status(self, user_id, run_id, status):
         self.statuses.append((run_id, status))
+        if self.mark_error is not None:
+            raise self.mark_error
         return self.mark
 
     async def append_step_result_message(self, *, user_id, run_id, message_id, content):
@@ -435,4 +442,48 @@ def test_a_run_that_can_no_longer_be_stopped_writes_no_notice(monkeypatch):
     store = CancelStore(stopped=0, mark=False)
     status, body = _cancel(monkeypatch, store)
     assert status == 200 and body["stopped"] == 0, body
+    assert body["ok"] is False and body["state"] == "not_cancelled"
     assert store.notices == []
+
+
+def test_a_marked_stop_is_answered_cancelled_and_logs_nothing(monkeypatch, caplog):
+    store = CancelStore(stopped=1, mark=True)
+    with caplog.at_level(logging.WARNING, logger=exchange._LOG.name):
+        status, body = _cancel(monkeypatch, store)
+    assert status == 200 and body["ok"] is True, body
+    assert body["state"] == "cancelled" and body["stopped"] == 1
+    assert store.notices and store.statuses == [("chat_pcq_" + "a" * 32, "cancelled")]
+    assert_silent(caplog, exchange._LOG.name)
+
+
+def test_a_failed_run_status_update_logs_and_does_not_claim_cancelled(
+        monkeypatch, caplog):
+    store = CancelStore(
+        stopped=1, mark_error=RuntimeError("synthetic-private-failure-marker"))
+    with caplog.at_level(logging.WARNING, logger=exchange._LOG.name):
+        status, body = _cancel(monkeypatch, store)
+    assert status == 503, body
+    assert body["error"]["code"] == "chat_pc_store_unavailable"
+    assert "state" not in body and body.get("ok") is not True
+    assert store.notices == []
+    entry = only_entry(
+        caplog, exchange._LOG.name, event="pc_file_exchange_routes",
+        stage="cancel_mark_run")
+    assert entry["at"].endswith(":update_claw_run_status")
+    # The same stop button retries cleanly and can finish marking the run.
+    store.mark_error = None
+    status, body = _cancel(monkeypatch, store)
+    assert status == 200 and body["ok"] is True and body["state"] == "cancelled"
+    assert len(store.notices) == 1
+
+
+def test_an_unmarked_stop_is_answered_not_cancelled_and_logs_nothing(
+        monkeypatch, caplog):
+    store = CancelStore(stopped=0, mark=False)
+    with caplog.at_level(logging.WARNING, logger=exchange._LOG.name):
+        status, body = _cancel(monkeypatch, store)
+    assert status == 200 and body["ok"] is False, body
+    assert body["state"] == "not_cancelled" and body["stopped"] == 0
+    assert body["stopped_at"].endswith("Z")
+    assert store.notices == []
+    assert_silent(caplog, exchange._LOG.name)

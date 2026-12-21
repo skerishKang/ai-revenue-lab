@@ -22,6 +22,7 @@ Engine ceiling. Errors stay JSON so a byte-reading client can tell the two apart
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from urllib.parse import quote
 
@@ -33,6 +34,9 @@ from padiem_ai_core.tier_limits import for_pc_limits, MEMBER_LIMITS
 from .drive_case_folder_engine import DriveCaseFolderEngineError
 from .drive_case_folder_routes import _resolve_context
 from .member_grade_access import verified_pc_tool_limits
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 MAX_PDF_QUERY_CHARS = 200
 MAX_PDF_FILE_ID_CHARS = 200
@@ -101,7 +105,9 @@ async def drive_case_pdfs_collection(request: Request) -> JSONResponse:
         )
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_pdf_routes", stage="drive_case_pdfs_collection", exc=exc)
         return _generic_failure()
 
     return JSONResponse(
@@ -136,7 +142,9 @@ async def drive_case_pdf_detail(request: Request) -> Response:
         )
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_pdf_routes", stage="drive_case_pdf_detail", exc=exc)
         return _generic_failure()
 
     return Response(
@@ -170,7 +178,10 @@ async def drive_case_pdf_extraction_review(request: Request) -> JSONResponse:
 
     try:
         body = await request.json()
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_pdf_routes",
+            stage="drive_case_pdf_extraction_review_body", exc=exc)
         return _invalid("invalid_request", "PDF extraction review body is invalid.")
     if not isinstance(body, Mapping) or set(body) != {"extraction"}:
         return _invalid("invalid_request", "PDF extraction review accepts only extraction data.")
@@ -192,7 +203,10 @@ async def drive_case_pdf_extraction_review(request: Request) -> JSONResponse:
         )
     except DriveCaseFolderEngineError as exc:
         return _engine_error(exc)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="drive_case_pdf_routes",
+            stage="drive_case_pdf_extraction_review_submit", exc=exc)
         return _generic_failure()
 
     return JSONResponse(reviewed)

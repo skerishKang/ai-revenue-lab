@@ -883,6 +883,12 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 request, uid=uid, user_text=user_text, command=command,
                 pc_context=pc_context, conversation_id=conversation_id, store=store,
             )
+    from .chat_connection_guidance import orchestration_connection_guide
+
+    guidance_response = await orchestration_connection_guide(
+        request, uid=uid, user_text=user_text, raw=raw, pc_context=pc_context,
+        conversation_id=conversation_id, save_terminal_history=_save_terminal_history)
+    if guidance_response is not None: return guidance_response
     # #4469: in production the PADIEM Chat composer is answered by THIS lane
     # (the browser tries the orchestration route first), so the shared public
     # web search has to run here as well. The existing Core search decision,
