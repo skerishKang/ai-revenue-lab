@@ -133,17 +133,39 @@ _PC_MENTION = re.compile(
 #: "Get-Date 실행해 줘" is the report's example.
 _SHELL_EXEC_VERB = re.compile(r"(실행|돌려|구동|\brun\b|\bexecute\b)", re.IGNORECASE)
 _SHELL_EXECUTABLE = re.compile(
-    r"(`[^`\n]+`|\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd(?:\.exe)?"
+    r"\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd(?:\.exe)?"
     r"|bash|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+"
-    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b)",
+    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b",
     re.IGNORECASE,
 )
 _COMMAND_WORD = re.compile(
     r"(명령어?|셸|\bshell\b|스크립트|\bscript\b|파워셸|\bterminal\b|터미널)", re.IGNORECASE,
 )
-_LOCAL_PC_WORD = re.compile(
-    r"(내\s*PC|로컬\s*PC|내\s*컴퓨터|로컬\s*컴퓨터|\bmy\s+(?:pc|computer)\b"
-    r"|\bpc\b|컴퓨터|바탕화면|[A-Za-z]:\\)",
+_BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
+_BACKTICK_SHELL_HINT = re.compile(
+    r"(?:\b(?:whoami|hostname|ipconfig|ifconfig|powershell|pwsh|cmd|bash"
+    r"|dir|ls|cd|pwd|cat|echo|mkdir|rm|cp|mv|git|python|node|npm"
+    r"|Get-[A-Za-z]+|Set-[A-Za-z]+|New-[A-Za-z]+|Remove-[A-Za-z]+"
+    r"|Start-[A-Za-z]+|Stop-[A-Za-z]+|Test-[A-Za-z]+|Invoke-[A-Za-z]+)\b"
+    r"|[\w.-]+\.(?:ps1|bat|cmd|sh|exe))",
+    re.IGNORECASE,
+)
+#: A request clearly points at the owner's PC only with a local/possessive
+#: marker or a locative particle ("내 PC", "내 컴퓨터", "PC에서", "PC에").
+#: Bare file/drive words ("파일 목록", "드라이브에서 찾아줘") are not enough.
+_PC_TARGET = re.compile(
+    r"(내\s*PC|내PC|내\s*컴퓨터|로컬\s*PC|로컬\s*컴퓨터"
+    r"|\bmy\s+(?:pc|computer)\b|\bthis\s+(?:pc|computer)\b|\blocal\s+(?:pc|computer)\b"
+    r"|(?<![A-Za-z])PC\s*(?:에서|에|로|의|가|를|는)"
+    r"|컴퓨터\s*(?:에서|에|로|의|가|를|는)"
+    r"|바탕화면|\bdesktop\b|[A-Za-z]:\\)",
+    re.IGNORECASE,
+)
+_PC_REQUEST_VERB = re.compile(
+    r"(목록|나열|리스트|보여|찾아|검색|열어|열람|확인|읽어|조회|실행|돌려|구동"
+    r"|저장|써\s*줘|작성|고쳐|수정|바꿔|삭제|지워|이동|옮겨|설치|상태|알려|다운로드|업로드"
+    r"|\b(?:list|show|open|find|search|read|display|browse|run|execute|save"
+    r"|write|edit|delete|remove|status|check|install|download|upload)\b)",
     re.IGNORECASE,
 )
 
@@ -151,30 +173,33 @@ _LOCAL_PC_WORD = re.compile(
 def pc_request_requires_pc(
     user_text: Any, *, named_device: bool = False, requested_device: bool = False,
 ) -> bool:
-    """Whether this turn asks for work that needs a connected PC.
+    """Whether this turn clearly asks for work on the owner's PC.
 
-    Reuses the existing PC-work matcher (which already excludes cloud
-    services) and adds explicit shell execution asks such as "Get-Date 실행해".
-    No new authority: the caller still checks the server's PC state.
+    Only a clear PC target (``내 PC``/``내 컴퓨터``/``PC에서`` etc. plus a
+    request verb), a known shell executable with an execution verb, or a
+    backtick shell command qualifies. A browser device hint or a bare file/
+    drive word never qualifies on its own.
     """
 
+    del named_device, requested_device
     if not isinstance(user_text, str) or not user_text.strip():
         return False
     from .chat_connector_tools import google_connector_intent
 
     if google_connector_intent(user_text):
         return False
-    from .chat_pc_drive import pc_task_intent
-
-    if pc_task_intent(
-        user_text, named_device=named_device, requested_device=requested_device,
-    ):
+    has_pc_target = bool(_PC_TARGET.search(user_text))
+    has_exec_verb = bool(_SHELL_EXEC_VERB.search(user_text))
+    for span in _BACKTICK_SPAN.findall(user_text):
+        if _BACKTICK_SHELL_HINT.search(span):
+            return True
+    if _BACKTICK_SPAN.search(user_text) and (has_pc_target or has_exec_verb):
         return True
-    if _SHELL_EXECUTABLE.search(user_text) and _SHELL_EXEC_VERB.search(user_text):
+    if _SHELL_EXECUTABLE.search(user_text) and has_exec_verb:
         return True
-    if _LOCAL_PC_WORD.search(user_text) and _COMMAND_WORD.search(user_text):
+    if _COMMAND_WORD.search(user_text) and has_exec_verb:
         return True
-    if _LOCAL_PC_WORD.search(user_text) and "`" in user_text:
+    if has_pc_target and _PC_REQUEST_VERB.search(user_text):
         return True
     from .chat_pc_command import chat_pc_command_for_turn
 

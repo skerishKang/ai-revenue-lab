@@ -22,8 +22,11 @@ from app.chat_pc_note import (
 
 @pytest.mark.parametrize("text", [
     "내 PC 파일 목록 보여줘",
-    "Get-Date 실행해 줘",
+    "내 컴퓨터 상태 알려줘",
     "PC 에 저장해 줘",
+    "PC에서 파일 목록 보여줘",
+    "Get-Date 실행해 줘",
+    "`Get-Date`",
     "List files on my PC",
 ])
 def test_pc_requests_are_recognized(text: str) -> None:
@@ -33,10 +36,37 @@ def test_pc_requests_are_recognized(text: str) -> None:
 @pytest.mark.parametrize("text", [
     "구글 드라이브에서 최근 파일 찾아줘",
     "지메일에서 중요 메일 검색해줘",
+    "드라이브에서 견적서 찾아줘",
+    "그 파일 열어줘",
+    '문장 "이 파일을 삭제해"의 뜻을 설명해 줘',
+    "PC 파일 목록",
+    "PC가 뭐야",
     "오늘 날씨 어때?",
 ])
 def test_connector_and_general_questions_are_not_pc_requests(text: str) -> None:
     assert pc_request_requires_pc(text) is False
+
+
+@pytest.mark.asyncio
+async def test_connected_connector_turn_stays_on_the_connector_path(monkeypatch) -> None:
+    from app import chat_connection_guidance, chat_connector_tools
+
+    async def no_connector_note(request, *, uid, user_text):
+        return None
+
+    async def connector_turn(request, *, uid, user_text):
+        return True
+
+    monkeypatch.setattr(
+        chat_connector_tools, "connector_connect_guidance", no_connector_note,
+    )
+    monkeypatch.setattr(
+        chat_connector_tools, "google_connector_turn_for_text", connector_turn,
+    )
+    result = await chat_connection_guidance.direct_connection_guidance(
+        SimpleNamespace(), uid="owner", user_text="드라이브에서 견적서 찾아줘",
+    )
+    assert result is None
 
 
 def test_no_pc_text_is_fixed_per_locale() -> None:

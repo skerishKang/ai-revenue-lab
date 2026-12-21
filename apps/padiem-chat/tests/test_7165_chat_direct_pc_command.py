@@ -197,8 +197,12 @@ def _install(monkeypatch, *, pc_context, connected: bool, dispatch=None) -> _Bri
     async def connection(request, *, uid, requested_device_id=None):
         return connected
 
+    async def connection_state(request, *, uid, requested_device_id=None):
+        return "available" if connected else "none"
+
     monkeypatch.setattr(chat_pc_drive, "resolve_chat_pc_stream_context", context)
     monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_available", connection)
+    monkeypatch.setattr(chat_pc_drive, "chat_pc_connection_state", connection_state)
     # The route's readiness guard requires the concrete bridge contract; these
     # tests own the routing question, so they supply a ready bridge directly.
     monkeypatch.setattr(routes, "_bridge", lambda request: bridge)

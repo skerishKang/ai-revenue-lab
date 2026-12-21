@@ -79,6 +79,11 @@ def test_a_connected_pc_turn_without_tools_is_not_described_as_disconnected() ->
     assert "원격 AI" in context
 
 
+class _NoPairingLinks:
+    async def links_for_owner(self, *, user_id: str) -> list[dict]:
+        return []
+
+
 def _no_pc_stream(text: str, *, headers=None) -> tuple[str, int]:
     harness = _PcHarness(
         tools_declared=False, b14=_AnsweringB14(),
@@ -86,6 +91,7 @@ def _no_pc_stream(text: str, *, headers=None) -> tuple[str, int]:
     )
     asyncio.run(harness.seed_identity())
     app, config = harness.create_app(orchestration=False)
+    app.state.pc_device_pairing_store = _NoPairingLinks()
     with TestClient(app, base_url=BASE) as client:
         client.cookies.set(
             SESSION_COOKIE, create_session_token(config, OWNER, canonical_session_id=next(iter(harness.authority.sessions.values())).session_id),

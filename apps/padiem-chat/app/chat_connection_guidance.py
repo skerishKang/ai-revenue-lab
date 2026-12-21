@@ -33,32 +33,38 @@ async def direct_connection_guidance(
 ) -> str | None:
     """One direct answer when the turn needs a connection this account lacks.
 
-    Order matters: a named Google connector is connector guidance and is never
-    answered with the PC sentence. A project turn keeps its existing path.
-    ``pc_available`` lets a caller that already resolved the PC context skip a
-    second read; ``None`` performs the existing server verification.
+    Order matters: a named Google connector or an active connected connector
+    turn stays on the connector path; a PC sentence is returned only for a
+    clearly PC-pointing request and only when the server verified this account
+    has zero PC connections. Offline/check-failed states keep the existing
+    flow. A project turn keeps its existing path.
     """
 
     if project_turn or not isinstance(user_text, str) or not user_text.strip():
         return None
-    from .chat_connector_tools import connector_connect_guidance
+    from .chat_connector_tools import (
+        connector_connect_guidance,
+        google_connector_turn_for_text,
+    )
 
     connector_note = await connector_connect_guidance(
         request, uid=uid, user_text=user_text,
     )
     if connector_note is not None:
         return connector_note
-    from .chat_pc_note import pc_no_connection_text, pc_request_requires_pc
-
-    if not pc_request_requires_pc(
-        user_text, requested_device=bool(requested_device),
+    if await google_connector_turn_for_text(
+        request, uid=uid, user_text=user_text,
     ):
         return None
-    if pc_available is None:
-        from .chat_pc_drive import chat_pc_connection_available
+    from .chat_pc_note import pc_no_connection_text, pc_request_requires_pc
 
-        pc_available = await chat_pc_connection_available(request, uid=uid)
-    if pc_available:
+    if not pc_request_requires_pc(user_text):
+        return None
+    if pc_available is True:
+        return None
+    from .chat_pc_drive import PC_CONNECTION_NONE, chat_pc_connection_state
+
+    if await chat_pc_connection_state(request, uid=uid) != PC_CONNECTION_NONE:
         return None
     return pc_no_connection_text(request)
 

@@ -1049,22 +1049,31 @@ async def chat_pc_tools_available(request: Request, *, uid: str | None) -> bool:
     return await _check_mesh_grant(request, session, device_id=device_id,
                                    owner_ref=uid)
 
-async def chat_pc_connection_available(
-    request: Request, *, uid: str | None, requested_device_id: str | None = None,
-) -> bool:
-    """Whether this account has a server-verified, executable PC right now.
+PC_CONNECTION_AVAILABLE = "available"
+PC_CONNECTION_NONE = "none"
+PC_CONNECTION_UNKNOWN = "unknown"
 
-    This is the connection half of ``chat_pc_tools_available`` without the
-    turn's intent: the Chat sentence has to know the PC is connected even on a
-    turn that carries no tool (#7165). It grants nothing - every tool and
-    command still re-verifies the owner, grant and target when it runs.
+
+async def chat_pc_connection_state(
+    request: Request, *, uid: str | None, requested_device_id: str | None = None,
+) -> str:
+    """Server truth for chat guidance: available / none / unknown.
+
+    ``none`` is only a verified zero: the configured device directory answered
+    with no devices, there are no linked PCs, and no remembered/selected target
+    exists. An offline PC, a paused owner, an unconfigured or failed directory
+    read, a missing grant or an unreadable authority is ``unknown`` so the
+    existing note and flow stay exactly as they were.
     """
+
     if not uid:
-        return False
+        return PC_CONNECTION_UNKNOWN
     try:
         session, _subject_id, workspace_id = await _resolve_chat_owner(request, uid)
         from .pc_work_context import (
             SAVED_SELECTION_SELECTED,
+            SAVED_SELECTION_UNAVAILABLE,
+            _NO_DEVICE,
             read_saved_device_selection,
             resolve_pc_work_context,
         )
@@ -1084,12 +1093,45 @@ async def chat_pc_connection_available(
             session_id=getattr(session, "session_id", None),
             selected_device_id=device_id,
         )
+        if getattr(context, "tool_available", False):
+            granted = await _check_mesh_grant(
+                request, session, device_id=device_id, owner_ref=uid,
+            )
+            return (
+                PC_CONNECTION_AVAILABLE if granted else PC_CONNECTION_UNKNOWN
+            )
+        broker_status = getattr(context, "broker_status", None)
+        devices = getattr(context, "devices", None)
+        if (
+            broker_status == _NO_DEVICE
+            and isinstance(devices, (tuple, list))
+            and len(devices) == 0
+            and not getattr(context, "selected_device_id", None)
+            and getattr(context, "saved_selection_status", None)
+            != SAVED_SELECTION_UNAVAILABLE
+        ):
+            return PC_CONNECTION_NONE
     except Exception:
-        return False
-    if not getattr(context, "tool_available", False):
-        return False
-    return await _check_mesh_grant(request, session, device_id=device_id,
-                                   owner_ref=uid)
+        return PC_CONNECTION_UNKNOWN
+    return PC_CONNECTION_UNKNOWN
+
+
+async def chat_pc_connection_available(
+    request: Request, *, uid: str | None, requested_device_id: str | None = None,
+) -> bool:
+    """Whether this account has a server-verified, executable PC right now.
+
+    This is the connection half of ``chat_pc_tools_available`` without the
+    turn's intent: the Chat sentence has to know the PC is connected even on a
+    turn that carries no tool (#7165). It grants nothing - every tool and
+    command still re-verifies the owner, grant and target when it runs.
+    """
+    return (
+        await chat_pc_connection_state(
+            request, uid=uid, requested_device_id=requested_device_id,
+        )
+        == PC_CONNECTION_AVAILABLE
+    )
 
 
 async def resolve_chat_pc_stream_context(
