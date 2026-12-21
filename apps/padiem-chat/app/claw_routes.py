@@ -2082,6 +2082,23 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             result["answer_source"] = (
                 source if source in ("pc_command_result", "model_reply") else "unknown"
             )
+        elif status == "failed":
+            # A failed PC turn can still carry its verified receipt body in the
+            # run's own conversation message (for example not_executed). Show
+            # that receipt instead of leaving only a bare failure; a missing
+            # read never turns the failure into a 503.
+            reader = getattr(history, "get_claw_run_result", None)
+            resolved = None
+            if callable(reader):
+                try:
+                    resolved = await reader(uid, run_id, cid)
+                except Exception:
+                    resolved = None
+            if (isinstance(resolved, dict)
+                    and isinstance(resolved.get("answer"), str) and resolved["answer"]
+                    and resolved.get("answer_source") == "pc_command_result"):
+                result["answer"] = resolved["answer"]
+                result["answer_source"] = "pc_command_result"
         return JSONResponse({"ok": True, "result": result},
                             headers=_NO_STORE_HEADERS)
     except Exception as exc:

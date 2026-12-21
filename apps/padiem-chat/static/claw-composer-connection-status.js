@@ -39,6 +39,7 @@
       connectHint: "컴퓨터가 연결되어 있지 않습니다. 클릭하면 컴퓨터 연결 안내를 엽니다.",
       connectedHint: "컴퓨터가 연결되어 있습니다. 클릭하면 연결된 컴퓨터 정보를 확인합니다.",
       offlineHint: "PC 연결 기록은 있지만 지금 오프라인입니다. PC를 켜거나 에이전트를 확인한 뒤 클릭하면 상태를 다시 확인합니다.",
+      pausedHint: "이 PC 연결은 일시 중지되었습니다. 클릭하면 연결 상태를 다시 확인합니다.",
       connectingHint: "컴퓨터 연결 상태를 확인하는 중입니다. 클릭하면 컴퓨터 연결 안내를 엽니다.",
       checkHint: "컴퓨터 연결 상태를 확인하지 못했습니다. 클릭하면 연결 상태를 다시 확인합니다.",
       executableHint: "PC 실행 대상은 확인되었지만 온라인 상태는 확인되지 않았습니다. 클릭하면 연결 상태를 다시 확인합니다.",
@@ -56,6 +57,7 @@
       connectHint: "No computer is connected. Click to open the computer connection guide.",
       connectedHint: "A computer is connected. Click to review the connected computer.",
       offlineHint: "The PC has a pairing record but is offline right now. Click to check the state again after powering it on.",
+      pausedHint: "This PC connection is paused. Click to review the connection state.",
       connectingHint: "Checking the computer connection status. Click to open the computer connection guide.",
       checkHint: "The computer connection status could not be confirmed. Click to check it again.",
       executableHint: "The PC is an execution target, but its online state is not confirmed. Click to check it again.",
@@ -117,20 +119,20 @@
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("class", "composer-pc-status-mark");
     const mark = document.createElementNS(SVG_NS, "path");
-    if (state === "connected") {
+    if (state === "ready" || state === "connected") {
       mark.setAttribute("d", "M7.5 10.5l3 3 6-6");
-    } else if (state === "offline") {
-      // A state, not a failure: one hollow dash inside the screen - the PC is
-      // known and linked, just not connected right now (#6694 A).
-      mark.setAttribute("d", "M8.5 10.5h7");
-    } else if (state === "connecting" || state === "preparing") {
+    } else if (state === "offline" || state === "paused") {
+      // A state, not a failure: a state mark inside the screen (a dash for an
+      // offline PC, two pause bars for a paused link).
+      mark.setAttribute("d", state === "paused" ? "M9.5 8.5v5M14.5 8.5v5" : "M8.5 10.5h7");
+    } else if (state === "checking" || state === "preparing" || state === "connecting") {
       const circle = document.createElementNS(SVG_NS, "circle");
       circle.setAttribute("cx", "12");
       circle.setAttribute("cy", "10.5");
       circle.setAttribute("r", "3.6");
       svg.append(circle);
       mark.setAttribute("d", "M12 8.7v1.8l1.4 1.1");
-    } else if (state === "disconnected") {
+    } else if (state === "none" || state === "guest" || state === "disconnected") {
       mark.setAttribute("d", "M7 14.5L17 6.5");
     } else {
       mark.setAttribute("d", "M12 6.8v4.6M12 14.1v.01");
@@ -149,7 +151,7 @@
     const button = element("button", "composer-pc-status");
     button.type = "button";
     button.id = "composerPcStatus";
-    button.dataset.state = "connecting";
+    button.dataset.state = "checking";
     const face = element("span", "composer-pc-status-face");
     const dot = element("span", "composer-pc-status-dot");
     dot.setAttribute("aria-hidden", "true");
@@ -163,7 +165,7 @@
     form.append(button);
     form.dataset.pcStatus = "ready";
 
-    let state = "connecting";
+    let state = "checking";
     // A server-confirmed execution target whose online state is unobserved.
     // It never makes the control connected; it only names the reason the
     // state is unconfirmed instead of a generic read failure.
@@ -187,12 +189,21 @@
       // both the control here and every composer button.
     }
 
+    const LEGACY_STATES = ["connected", "offline", "disconnected", "unavailable", "preparing", "connecting"];
+    function displayFor(next) {
+      const api = window.PadiemPcConnectionDisplay;
+      if (!api) return null;
+      const known = api.STATES.includes(next) || next === "checking" || next === "guest";
+      return known ? api.of(next) : null;
+    }
+
     function hintFor(next) {
       const t = locale();
-      if (next === "connected") return t.connectedHint;
+      if (next === "ready" || next === "connected") return t.connectedHint;
       if (next === "offline") return t.offlineHint;
-      if (next === "connecting") return t.connectingHint;
-      if (next === "unavailable") return executableReady ? t.executableHint : t.checkHint;
+      if (next === "paused") return t.pausedHint;
+      if (next === "checking" || next === "connecting") return t.connectingHint;
+      if (next === "unavailable" || next === "check_failed") return executableReady ? t.executableHint : t.checkHint;
       if (next === "preparing") return t.preparingHint;
       return t.connectHint;
     }
@@ -205,6 +216,8 @@
     }
 
     function labelFor(next) {
+      const display = displayFor(next);
+      if (display) return display.label;
       const t = locale();
       if (next === "connected") return vocabStatus("connected", t.connected);
       if (next === "offline") return vocabStatus("offline", t.offline);
@@ -212,17 +225,27 @@
       if (next === "disconnected") return vocabStatus("disconnected", t.disconnected);
       if (next === "unavailable") return vocabStatus("failed", t.check);
       if (next === "preparing") return t.preparing;
+      if (next === "ready") return t.connected;
+      if (next === "none") return t.disconnected;
+      if (next === "check_failed") return t.check;
+      if (next === "guest") return t.guest;
       return t.connect;
     }
 
     function paint(next) {
       const signedOut = window.PadiemAuthGate?.authenticated?.() === false;
-      state = signedOut ? "unavailable" : next;
+      const legacy = !signedOut && LEGACY_STATES.includes(next);
+      state = signedOut ? "guest" : next;
       button.dataset.state = state;
-      label.textContent = signedOut ? locale().guest : withoutDotMarker(labelFor(state));
+      const display = displayFor(state);
+      label.textContent = withoutDotMarker(labelFor(state));
+      button.style.setProperty("--pc-status-color", (display && display.color) || "var(--muted)");
+      button.style.color = !legacy && display ? display.color : "";
+      const dot = button.querySelector(".composer-pc-status-dot");
+      if (dot) dot.style.background = display ? display.color : "";
       const connectAction = button.querySelector(".pc-connect-chip-action");
-      if (connectAction) connectAction.hidden = signedOut || state === "connected" ||
-        button.dataset.pcConnectDisplay !== "disconnected";
+      if (connectAction) connectAction.hidden = signedOut || state === "ready" ||
+        state === "connected" || button.dataset.pcConnectDisplay !== "none";
       // #5553: the mark inside the monitor swaps with the state, so the glyph
       // itself — not only the dot colour — names the state.
       const previousMark = icon.querySelector(".composer-pc-status-mark");
@@ -273,10 +296,16 @@
     }
 
     function pairingDisplayState(snapshot) {
-      const state = snapshot && typeof snapshot.state === "string" ? snapshot.state : "";
-      if (state === "connected" || state === "offline" || state === "disconnected") return state;
-      if (state === "preparing" || state === "unavailable" || state === "failed") return "unavailable";
-      return "connecting";
+      const shared = window.PadiemComputerConnectionState;
+      if (shared && typeof shared.classifyPairing === "function") {
+        return shared.classifyPairing(snapshot);
+      }
+      const api = window.PadiemPcConnectionDisplay;
+      if (api && snapshot && typeof snapshot.connection_state === "string") {
+        return api.STATES.includes(snapshot.connection_state)
+          ? snapshot.connection_state : "check_failed";
+      }
+      return "checking";
     }
 
     function syncExecutable() {
@@ -382,7 +411,7 @@
         openExistingPanel();
         return;
       }
-      if (state === "connected" && typeof flow.togglePopover === "function") {
+      if ((state === "ready" || state === "connected") && typeof flow.togglePopover === "function") {
         flow.togglePopover(button);
         return;
       }
@@ -433,7 +462,7 @@
     }
     window.addEventListener("resize", syncLayout);
 
-    paint("connecting");
+    paint("checking");
     watchPanel();
     syncPanelState();
     syncLayout();

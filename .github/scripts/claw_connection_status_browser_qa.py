@@ -23,7 +23,9 @@ def setup(context,dr,pc,pairing_mode=None):
    return
   links=[]
   if state["pairing_mode"]=="connected":
-   links=[{"link_id":"link."+"a"*32,"state":"active","online":True,
+   paused=bool(state["pc_paused"])
+   links=[{"link_id":"link."+"a"*32,"state":"paused" if paused else "active",
+    "online":not paused,"connection_state":"paused" if paused else "ready",
     "label":"QA PC","mesh_node_id":"node//qa","device_kind":"desktop"}]
   route.fulfill(status=200,content_type="application/json",
    body=json.dumps({"ok":True,"links":links,"codes":[]}))
@@ -33,6 +35,14 @@ def setup(context,dr,pc,pairing_mode=None):
   route.fulfill(status=200,content_type="application/json",
     body=json.dumps({**pc,"usagePaused":state["pc_paused"]}))
  def pc_usage(route):
+  if state["pairing_mode"]=="connected":
+   state["pc_paused"]="/pause" in route.request.url
+   link={"link_id":"link."+"a"*32,
+     "state":"paused" if state["pc_paused"] else "active",
+     "connection_state":"paused" if state["pc_paused"] else "ready"}
+   route.fulfill(status=200,content_type="application/json",
+     body=json.dumps({"ok":True,"link":link}))
+   return
   if not pc.get("devices"):
    route.fulfill(status=409,content_type="application/json",body='{"ok":false}')
    return
@@ -49,6 +59,8 @@ def setup(context,dr,pc,pairing_mode=None):
   context.route(third_party,lambda r:r.abort())
  context.route("**/api/auth/status",auth)
  context.route("**/api/pc/pairings",pairings)
+ context.route("**/api/pc/pairings/*/pause",pc_usage)
+ context.route("**/api/pc/pairings/*/resume",pc_usage)
  context.route("**/api/connectors/status",status)
  context.route("**/api/connectors/google/drive/disconnect",disconnect)
  context.route("**/api/claw/local-access/devices",devices)
@@ -81,7 +93,7 @@ with sync_playwright() as p:
  writes=setup(ctx,"connected",{"ok":True,"available":True,"ownerScoped":True,"devices":[{"state":"CONNECTED","usable":True,"expired":False,"revoked":False}]})
  page=ctx.new_page()
  a=check(page,{"pc":"on","drive":"on","github":"unknown"})
- assert page.locator("#clawPcCardStatus").inner_text().strip()=="\u25CF \uC5F0\uACB0\uB428"
+ assert page.locator("#clawPcCardStatus").inner_text().strip()=="\uC5F0\uACB0\uB428"
  # OFF only lights after durable Broker pause, and never relaunches the card.
  page.evaluate("""() => {
    window.__pcLaunches=0;
@@ -97,7 +109,7 @@ with sync_playwright() as p:
  page.wait_for_function("""() => document.querySelector('[data-claw-connection="pc"]').dataset.connectionState==='on'""",timeout=5000)
  assert page.locator('[data-claw-connection="pc"]').get_attribute("data-pc-paused")=="false"
  assert page.evaluate("window.__pcLaunches")==0
- assert sum("/api/claw/local-access/devices/" in req for req in writes)==2
+ assert sum("/api/pc/pairings/" in req and ("/pause" in req or "/resume" in req) for req in writes)==2
  writes.clear()
  # Drive ON is authorized but cannot be temporarily paused; never revoke
  # the existing OAuth grant from this status chip. Show management guidance.
@@ -108,7 +120,7 @@ with sync_playwright() as p:
  page.close();ctx.close()
  ctx=b.new_context();writes=setup(ctx,"not_connected",{"ok":True,"available":True,"ownerScoped":True,"devices":[]})
  page=ctx.new_page(); c=check(page,{"pc":"off","drive":"off","github":"unknown"})
- assert page.locator("#clawPcCardStatus").inner_text().strip()=="\u25CB \uC5F0\uACB0 \uC548 \uB428"
+ assert page.locator("#clawPcCardStatus").inner_text().strip()=="\uC5F0\uACB0 \uC548 \uB428"
  page.evaluate("""() => {
    window.__pcLaunches=0;
    document.getElementById("clawComputerWorkspace").addEventListener("click",

@@ -32,6 +32,20 @@
     UNAVAILABLE: "unavailable",
     PREPARING: "preparing",
   });
+  // The server's six verdicts, shared with every screen through the display map.
+  const SERVER_STATES = Object.freeze([
+    "ready", "preparing", "offline", "paused", "none", "check_failed",
+  ]);
+  function serverVerdict(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return "";
+    const direct = typeof snapshot.connection_state === "string"
+      ? snapshot.connection_state : "";
+    if (SERVER_STATES.includes(direct)) return direct;
+    if (snapshot.read === "not_ready" || snapshot.read === "unavailable") return "check_failed";
+    if (snapshot.read !== "ok") return "";
+    const state = typeof snapshot.state === "string" ? snapshot.state : "";
+    return SERVER_STATES.includes(state) ? state : "";
+  }
 
   function current() {
     const snapshot = window.PadiemClawDeviceDirectory;
@@ -64,6 +78,8 @@
   /* The one classification. The saved execution target decides the state when
      there is one: no other computer is substituted for it. */
   function classify(snapshot) {
+    const verdict = serverVerdict(snapshot);
+    if (verdict) return verdict;
     if (!snapshot || snapshot.readCompleted !== true) return STATE.CONNECTING;
     const status = typeof snapshot.statusCode === "string" ? snapshot.statusCode : "";
     if (status === "loading") return STATE.CONNECTING;
@@ -118,20 +134,25 @@
   }
 
   function classifyPairing(snapshot) {
-    const state = typeof snapshot.state === "string" ? snapshot.state : "";
-    if (state === "connected" || state === "offline" || state === "disconnected") return state;
-    // A pairing surface that answered unavailable/not-ready is a settled
-    // failure line on every surface, never a permanent "확인 중…".
-    if (state === "unavailable" || state === "preparing") return STATE.UNAVAILABLE;
-    if (snapshot.read === "not_ready" || snapshot.read === "unavailable") return STATE.UNAVAILABLE;
-    return STATE.CONNECTING;
+    const verdict = serverVerdict(snapshot);
+    if (verdict) return verdict;
+    if (snapshot && (snapshot.read === "not_ready" || snapshot.read === "unavailable")) {
+      return "check_failed";
+    }
+    return "checking";
   }
 
   function publish() {
     const pairing = pairingSnapshot();
     if (pairing) {
+      const state = classifyPairing(pairing);
+      const api = window.PadiemPcConnectionDisplay;
+      const display = api ? api.of(state) : { label: state, color: "" };
       const detail = {
-        state: classifyPairing(pairing),
+        state: state,
+        connection_state: state,
+        label: display.label,
+        color: display.color,
         devices: [],
         readCompleted: true,
         statusCode: pairing.read === "ok" ? "ok" : String(pairing.read || ""),
@@ -197,6 +218,7 @@
   window.PadiemComputerConnectionState = Object.freeze({
     STATE: STATE,
     classify: classify,
+    classifyPairing: classifyPairing,
     current: publish,
     requestRead: requestRead,
   });

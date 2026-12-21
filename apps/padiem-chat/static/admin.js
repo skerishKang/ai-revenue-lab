@@ -313,9 +313,12 @@
     const list = $("pcManagedList");
     list.replaceChildren();
     try {
-      const response = await fetch("/api/pc/pairings", {
-        headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store",
-      });
+      const flow = window.PadiemPcConnectFlow;
+      const response = flow && typeof flow.sharedFetch === "function"
+        ? await flow.sharedFetch("/api/pc/pairings")
+        : await fetch("/api/pc/pairings", {
+          headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store",
+        });
       const body = await response.json().catch(() => null);
       const links = body?.ok === true && Array.isArray(body.links) ? body.links : [];
       const active = links.filter((link) => link && link.state === "active" && link.link_id);

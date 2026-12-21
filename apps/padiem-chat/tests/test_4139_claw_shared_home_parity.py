@@ -194,9 +194,14 @@ def test_claw_connection_chips_keep_canonical_authority_and_do_not_forge_disconn
     assert 'fetch(' in script
     # The extra POST is the owner-scoped, reversible PC pause/resume RPC.
     # It is not a credential revocation or a second sign-in/approval.
+    # The link pause/resume POST rides the module's one bounded POST reader
+    # (read(url, "POST")) instead of a fourth inline method:"POST" fetch.
     assert script.count('method:"POST"') == 3
+    assert '+(paused?"/pause":"/resume"),"POST")' in script
     assert '"/api/claw/local-access/devices/pause"' in script
     assert '"/api/claw/local-access/devices/resume"' in script
+    assert '"/api/pc/pairings/"' in script
+    assert '"/pause":"/resume"' in script
     assert '"/api/connectors/google/drive/disconnect"' in script
     assert 'method:"DELETE"' not in script
     assert 'localStorage' not in script

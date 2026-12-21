@@ -1755,7 +1755,12 @@ async def _execute_chat_pc_files_lane(
         # PR1.1 (나): the NDJSON lane pins its tool_failed card label from this
         # same verdict, so the card and the notice copy above never disagree.
         note_dispatch_state(state)
-        if state == "pending":
+        if state in ("pending", "none"):
+            # The answer-window expiry is not a PC verdict when no dispatch
+            # is visible yet either: the Engine is still preparing the step
+            # and may register the dispatch a moment later. Keep the staged
+            # run open and hand the original run id to the browser's result
+            # poll so that late verified result can still land here.
             note_result_still_pending(lane_run_id)
             return pc_wait_text("waiting", request), staged_conversation_id
         # Terminal window expiry. A failed dispatch was registered and the PC

@@ -193,8 +193,9 @@ def test_a_failed_status_read_is_never_reported_as_not_connected():
     # #5553: the card reads the ONE shared state, and the shared
     # classification keeps "could not verify" separate from "not connected".
     shared = connection_state_js()
-    assert "컴퓨터 연결 상태를 확인하지 못했습니다." in HOME_JS
-    assert "The computer connection status could not be confirmed." in HOME_JS
+    assert "확인 실패 · 다시 시도" in HOME_JS
+    assert "Check failed · Try again" in HOME_JS
+    assert "window.PadiemPcConnectionDisplay" in HOME_JS
     assert 'return STATE.UNAVAILABLE' in shared
     # The "no approved computers" wording stays a different state.
     assert "아직 승인된 컴퓨터가 없습니다." not in HOME_JS

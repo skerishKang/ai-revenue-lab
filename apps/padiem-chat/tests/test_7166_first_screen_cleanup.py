@@ -117,7 +117,8 @@ DIRECTORY_EMPTY = {
 # 두 서버 진실(디렉터리·페어링)이 서로 다른 상태를 그리면 칩이 마지막에 받은
 # 쪽으로 다시 칠해진다. 실서비스에서는 둘이 같은 PC를 말하므로 여기서도 맞춘다.
 PAIRINGS_ONE_PC = {"ok": True, "links": [
-    {"link_id": "home", "state": "active", "online": True, "name": "집 컴퓨터"}]}
+    {"link_id": "home", "state": "active", "online": True,
+     "connection_state": "ready", "name": "집 컴퓨터"}]}
 PAIRINGS_EMPTY = {"ok": True, "links": []}
 
 
@@ -236,7 +237,7 @@ def test_a_connected_chip_draws_one_green_dot(browser, server, width) -> None:
     _serve_page(page, DIRECTORY_ONE_PC, PAIRINGS_ONE_PC)
     _open(page, server)
     _read_directory(page)
-    _wait_state(page, "connected")
+    _wait_state(page, "ready")
     chip = page.evaluate(CHIP)
     assert chip["dots"] == 1, chip
     assert not MARKERS.search(chip["label"]), chip
@@ -256,7 +257,7 @@ def test_a_disconnected_chip_also_draws_one_dot(browser, server, width) -> None:
     _serve_page(page, DIRECTORY_EMPTY, PAIRINGS_EMPTY)
     _open(page, server)
     _read_directory(page)
-    _wait_state(page, "disconnected")
+    _wait_state(page, "none")
     chip = page.evaluate(CHIP)
     assert chip["dots"] == 1, chip
     assert not MARKERS.search(chip["label"]), chip

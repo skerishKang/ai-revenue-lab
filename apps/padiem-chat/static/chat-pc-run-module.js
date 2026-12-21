@@ -121,7 +121,11 @@
               deps.showPcRuntimeStatus(article, "run_failed");
             }
             PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
-            return;
+            // A failed PC turn may still carry its verified receipt body (for
+            // example not_executed). That verified text is shown below; only
+            // its absence ends here with the failure card.
+            if (!(typeof result.answer === "string"
+                  && result.answer_source === "pc_command_result")) return;
           }
           // #5015: only a verified PC command result may replace this article as
           // the run's completed PC result. A model reply is not a PC execution:
@@ -150,11 +154,15 @@
           // completion instead of being left stale.
           window.PadiemChatLifecycle?.setTaskHint?.(article, null);
           window.PadiemChatLifecycle?.releasePreparingRuntimeLabel?.(article);
-          deps.showPcRuntimeStatus(article, "run_completed");
-          deps.conversationState.setProduct?.(product);
-          deps.conversationState.commitAssistant(outboundMessages, result.answer);
-          deps.conversationState.setProduct?.(deps.conversationProduct);
-          PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+          if (result.status === "completed") {
+            deps.showPcRuntimeStatus(article, "run_completed");
+            deps.conversationState.setProduct?.(product);
+            deps.conversationState.commitAssistant(outboundMessages, result.answer);
+            deps.conversationState.setProduct?.(deps.conversationProduct);
+            PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.COMPLETED);
+          } else {
+            PadiemChatLifecycle.set(article, deps.MESSAGE_LIFECYCLE.FAILED);
+          }
           if (product === "claw") void window.PadiemAccountSkills?.offerCompleted?.(article, runId);
           if (deps.authState.authenticated) deps.loadRecentConversations();
           return;

@@ -751,13 +751,44 @@ async def claw_pc_resume(request: Request) -> JSONResponse:
     return await _owner_usage_mutation(request, paused=False)
 
 
+async def _rejected_selection_response(
+    request: Request, *, uid: str, device_id: str,
+) -> JSONResponse:
+    """Tell an owned link that may not be targeted apart from a foreign id."""
+    state = getattr(getattr(request, "app", None), "state", None)
+    store = getattr(state, "pc_device_pairing_store", None)
+    for method in ("list_links", "links_for_owner"):
+        reader = getattr(store, method, None)
+        if not callable(reader):
+            continue
+        try:
+            rows = reader(user_id=uid)
+            if inspect.isawaitable(rows):
+                rows = await rows
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="claw_device_directory_routes",
+                stage="device_directory_pc_select_links", exc=exc)
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("mesh_node_id") != device_id:
+                continue
+            kind = row.get("device_kind")
+            if (kind not in (None, "", "pc") or row.get("state") != "active"
+                    or row.get("paused") or row.get("paused_at")
+                    or row.get("superseded_at")):
+                return _error(409, "pc_selection_not_online")
+    return _error(403, "pc_selection_not_owned")
+
+
 async def claw_pc_select(request: Request) -> JSONResponse:
     """Persist one owner-scoped target preference from an explicit choice.
 
-    The browser may name a device id, but the directory read (owner+workspace
-    scoped) decides whether it belongs to this account and is currently usable.
-    The saved row is not an execution grant; every execution re-checks the
-    Broker directory and the Mesh target.
+    The browser may name a device id, but this account's pairing links decide
+    whether it is an active, unpaused PC link. The saved row is not an
+    execution grant; every execution re-checks the owner link and connection.
     """
     if (
         request.query_params
@@ -792,26 +823,20 @@ async def claw_pc_select(request: Request) -> JSONResponse:
     workspace_id = await _resolve_memory_workspace(request, uid)
     if not workspace_id:
         return _error(503, "pc_selection_workspace_unavailable")
-    directory_response = await _read_device_directory(request, uid=uid, workspace_id=workspace_id)
-    directory = json.loads(directory_response.body)
-    if directory.get("available") is not True:
-        return _error(503, directory.get("reason", "device_directory_read_failed"))
-    devices = directory["devices"]
-    selected_row = next(
-        (row for row in devices
-         if isinstance(row, Mapping) and row.get("deviceId") == device_id),
-        None,
+    from .pc_owner_link import (
+        LINK_STATUS_UNAVAILABLE,
+        LINK_STATUS_UNCONFIGURED,
+        resolve_owner_pc_link,
     )
-    if selected_row is None:
-        return _error(403, "pc_selection_not_owned")
-    if _is_phone_platform(selected_row.get("platform")):
-        # A phone is a device row, never a PC work target for command/browser/profile lanes.
-        return _error(409, "pc_selection_not_online")
-    if (
-        selected_row.get("revoked") is True
-        or selected_row.get("selectable", selected_row.get("usable")) is not True
-    ):
-        return _error(409, "pc_selection_not_online")
+
+    resolution = await resolve_owner_pc_link(
+        request, owner_id=uid, device_id=device_id,
+    )
+    if not resolution.resolved or resolution.link is None:
+        if resolution.status in (LINK_STATUS_UNCONFIGURED, LINK_STATUS_UNAVAILABLE):
+            return _error(503, "pc_selection_unavailable")
+        return await _rejected_selection_response(request, uid=uid, device_id=device_id)
+    selected_state = str(resolution.link.get("state") or "active").upper()
 
     store = getattr(request.app.state, "claw_pc_device_selection_store", None)
     if store is None:
@@ -829,7 +854,7 @@ async def claw_pc_select(request: Request) -> JSONResponse:
         "ok": True,
         "selectedDeviceId": device_id,
         "selectedUsable": True,
-        "selectedState": selected_row["state"],
+        "selectedState": selected_state,
     })
 
 

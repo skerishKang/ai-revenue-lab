@@ -327,16 +327,15 @@ async def test_pc_no_response_notice_survives_counter_failure(caplog):
 
 
 @pytest.mark.asyncio
-async def test_lane_without_dispatch_answers_slow_copy_not_pc_copy():
+async def test_lane_without_dispatch_stays_pending_for_late_result():
     store = _Store()
     text, _saved = await _lane_text(store)
-    assert text == window.PC_PRE_DISPATCH_WAIT_TEXT
+    assert text == window.PC_RESULT_WAITING_TEXT
     assert window.PC_DISPATCH_NO_RESULT_TEXT not in text
     assert window.last_dispatch_state() == "none"
-    assert len(store.records) == 1
-    assert store.records[0]["content"] == window.PC_PRE_DISPATCH_WAIT_TEXT
-    assert store.records[0]["status"] == "failed"
-    assert store.records[0]["summary"] == window.PC_RESULT_WINDOW_EXPIRED
+    assert window.result_still_pending() is True
+    assert store.status == "pending" and store.summary is None
+    assert store.records == []
 
 
 @pytest.mark.asyncio

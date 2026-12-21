@@ -14,9 +14,9 @@ def rule(file: str, selector: str):
 def test_connected_composer_hides_connect_action_from_either_authoritative_view():
     flow = sheet("pc-connect-flow.js")
     composer = sheet("claw-composer-connection-status.js")
-    assert 'action.hidden = connected || chip.dataset.state === "connected" || shown !== "disconnected";' in flow
-    assert 'connectAction.hidden = signedOut || state === "connected" ||' in composer
-    assert 'button.dataset.pcConnectDisplay !== "disconnected"' in composer
+    assert 'action.hidden = connected || chip.dataset.state === "ready" || shown !== "none";' in flow
+    assert 'connectAction.hidden = signedOut || state === "ready" ||' in composer
+    assert 'state === "connected" || button.dataset.pcConnectDisplay !== "none"' in composer
     assert 'const flow = window.PadiemPcConnectFlow;' in composer
     assert 'button.addEventListener("click"' in composer
 

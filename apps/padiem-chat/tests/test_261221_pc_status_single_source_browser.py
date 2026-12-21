@@ -52,6 +52,7 @@ ONLINE_LINK = {
     "link_id": "link." + "a" * 32,
     "state": "active",
     "online": True,
+    "connection_state": "ready",
     "label": "테스트 PC",
     "mesh_node_id": "node//mesh-1",
 }
@@ -64,15 +65,15 @@ SURFACES = {
 }
 EXPECTED = {
     "disconnected": {
-        "home": "○ 연결 안 됨",
-        "detail": "○ 연결 안 됨",
-        "claw_home": "○ 연결 안 됨",
+        "home": "연결 안 됨",
+        "detail": "연결 안 됨",
+        "claw_home": "연결 안 됨",
         "composer": "연결 안 됨",
     },
     "connected": {
-        "home": "● 연결됨",
-        "detail": "● 연결됨",
-        "claw_home": "● 연결됨",
+        "home": "연결됨",
+        "detail": "연결됨",
+        "claw_home": "연결됨",
         "composer": "연결됨",
     },
     "failed": {
@@ -200,8 +201,12 @@ def test_all_four_pc_status_surfaces_share_the_one_pairing_state(
         values = _texts(page)
         assert values == shape, (scenario, values, _texts(page))
         assert all("확인 중" not in value for value in values.values()), values
-        if scenario in ("disconnected", "connected"):
-            assert page.locator("#composerPcStatus").get_attribute("data-state") == scenario
+        if scenario == "disconnected":
+            assert page.locator("#composerPcStatus").get_attribute("data-state") == "none"
+        if scenario == "connected":
+            assert page.locator("#composerPcStatus").get_attribute("data-state") == "ready"
+        if scenario == "failed":
+            assert page.locator("#composerPcStatus").get_attribute("data-state") == "check_failed"
         assert not errors, errors
     finally:
         page.close()

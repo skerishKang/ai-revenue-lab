@@ -50,8 +50,10 @@ DIRECTORY_REFUSAL = {"ok": True, "available": False,
                      "brokerScope": "product_fallback"}
 
 LINK_ONLINE = {"link_id": "l1", "state": "active", "online": True,
+               "connection_state": "ready",
                "mesh_node_id": "node//mesh-node-1", "label": "사무실 PC"}
 LINK_UNSEEN = {"link_id": "l2", "state": "active", "online": False,
+               "connection_state": "offline",
                "mesh_node_id": "node//mesh-node-2", "label": "집 PC"}
 
 
@@ -239,7 +241,7 @@ def test_unconfigured_signed_in_no_links_shows_unregistered_and_opens_guide():
             _open_manager(page)
             page.wait_for_function(
                 "() => (document.querySelector('.claw-device-manager-status')||{})"
-                ".textContent?.includes('설치·연결 안내')", timeout=15000)
+                ".textContent?.trim() === '연결 안 됨'", timeout=15000)
             page.wait_for_function(
                 "() => document.getElementById('clawConnectionGuide')?.open === true",
                 timeout=3000)
@@ -281,6 +283,8 @@ def test_unconfigured_signed_in_online_link_renders_connected():
               const state = item?.querySelector('.claw-device-manager-state');
               const pick = item?.querySelector('.claw-device-manager-select');
               return {state: state?.dataset.state || "",
+                      label: state?.textContent.trim() || "",
+                      pickPresent: Boolean(pick),
                       pickDisabled: pick ? pick.disabled : null};
             }""")
             page.wait_for_timeout(500)
@@ -288,8 +292,9 @@ def test_unconfigured_signed_in_online_link_renders_connected():
             browser.close()
     finally:
         server.shutdown()
-    assert chip["state"] == "CONNECTED", chip
-    assert chip["pickDisabled"] is False, chip
+    assert chip["state"] == "ready", chip
+    assert chip["label"] == "연결됨", chip
+    assert chip["pickPresent"] is False, chip
     assert guide == {"open": False, "marker": ""}, guide
     assert not page_errors, page_errors[:3]
 
@@ -319,6 +324,8 @@ def test_unconfigured_signed_in_unseen_link_renders_action_required():
               const state = item?.querySelector('.claw-device-manager-state');
               const pick = item?.querySelector('.claw-device-manager-select');
               return {state: state?.dataset.state || "",
+                      label: state?.textContent.trim() || "",
+                      pickPresent: Boolean(pick),
                       pickDisabled: pick ? pick.disabled : null};
             }""")
             page.wait_for_timeout(500)
@@ -326,9 +333,9 @@ def test_unconfigured_signed_in_unseen_link_renders_action_required():
             browser.close()
     finally:
         server.shutdown()
-    assert chip["state"] == "ACTION_REQUIRED", chip
-    # #5573: a linked own PC stays selectable without an online observation.
-    assert chip["pickDisabled"] is False, chip
+    assert chip["state"] == "offline", chip
+    assert chip["label"] == "현재 연결 끊김", chip
+    assert chip["pickPresent"] is False, chip
     assert guide == {"open": False, "marker": ""}, guide
     assert not page_errors, page_errors[:3]
 
@@ -353,23 +360,9 @@ def test_configured_directory_determination_unchanged():
                                  "executable": True, "selectable": True}]}
             _stub_directory_payload(page, directory_gets, body)
             _stub_pairings(page, [LINK_ONLINE])
-            pc_calls: list[str] = []
-            page.on("request", lambda req: pc_calls.append(req.url) if
-                    "/api/pc/pairings" in req.url else None)
             page_errors: list[str] = []
             page.on("pageerror", lambda error: page_errors.append(str(error)))
-            cdp = context.new_cdp_session(page)
-            cdp.send("Network.enable")
-            attributed = _watch_pairings(cdp)
             _open_claw(page, server.base, signed_in=True)
-            # Let any boot-time read settle, then let the flow's dedupe window
-            # expire so a wrongly-issued fallback read would be visible.
-            for _ in range(50):
-                if pc_calls:
-                    break
-                page.wait_for_timeout(100)
-            before = len(pc_calls)
-            page.wait_for_timeout(2500)
             _open_manager(page)
             page.wait_for_function(
                 "() => document.querySelectorAll('.claw-device-manager-item').length === 1",
@@ -382,8 +375,8 @@ def test_configured_directory_determination_unchanged():
             browser.close()
     finally:
         server.shutdown()
-    assert name == "구성된 PC", name
-    assert len(pc_calls) == before, (before, len(pc_calls))
+    assert name == "사무실 PC", name
+    assert directory_gets == [], directory_gets
     assert guide == {"open": False, "marker": ""}, guide
     assert not page_errors, page_errors[:3]
 
@@ -421,20 +414,16 @@ def test_unconfigured_signed_in_shared_read_once():
                 "() => document.querySelectorAll('.claw-device-manager-item').length === 1",
                 timeout=15000)
             after_open = len(pc_calls)
-            # The refresh re-runs the refusal branch and must join the cached
-            # answer, not fire a second request.
+            # The refresh button asks the shared flow for a fresh snapshot.
             page.evaluate(
                 "document.querySelector('.claw-device-manager-refresh').click()")
-            deadline = 100
-            while len(directory_gets) < 2 and deadline:
-                page.wait_for_timeout(50)
-                deadline -= 1
             page.wait_for_timeout(1500)
             browser.close()
     finally:
         server.shutdown()
     assert after_open == before + 1, (before, after_open)
-    assert len(pc_calls) == after_open, (after_open, len(pc_calls))
+    assert len(pc_calls) == after_open + 1, (after_open, len(pc_calls))
+    assert directory_gets == [], directory_gets
     assert not page_errors, page_errors[:3]
 
 
@@ -446,10 +435,7 @@ def test_card_guard_removed_guest_still_zero_pc_calls():
     source = claw_manager_js()
     run_gate = "if (window.PadiemAuthGate?.authenticated() === false) {"
     assert run_gate in source
-    card_gate = "const flow = signedIn ? window.PadiemPcConnectFlow : null;"
-    assert card_gate in source
-    tampered = source.replace(run_gate, "if (false) {", 1).replace(
-        card_gate, "const flow = window.PadiemPcConnectFlow;", 1)
+    tampered = source.replace(run_gate, "if (false) {", 1)
     assert tampered != source
 
     server = _StaticServer()
@@ -473,16 +459,15 @@ def test_card_guard_removed_guest_still_zero_pc_calls():
             page.on("pageerror", lambda error: page_errors.append(str(error)))
             _open_claw(page, server.base, signed_in=False)
             _open_manager(page)
-            # The tampered path really ran the fallback: the panel ended at
-            # the unconfigured refusal (fail closed), not at the guest login
-            # copy and not at unregistered.
+            # With the manager's own guest gate stripped, the shared flow's
+            # guest guard still refuses without any /api/pc network call.
             page.wait_for_function(
                 "() => (document.querySelector('.claw-device-manager-status')||{})"
-                ".textContent?.includes('아직 설정되지 않았습니다')", timeout=15000)
+                ".textContent?.includes('로그인한 뒤')", timeout=15000)
             page.wait_for_timeout(1000)
             browser.close()
     finally:
         server.shutdown()
     assert pc_calls == [], pc_calls[:3]
-    assert directory_gets, "the tampered runLoad must reach the directory read"
+    assert directory_gets == [], directory_gets
     assert not page_errors, page_errors[:3]

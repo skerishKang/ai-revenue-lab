@@ -225,7 +225,8 @@
   async function pcLinked() {
     if (window.PadiemAuthGate?.authenticated() === false) return null;
     try {
-      const res = await fetch("/api/pc/pairings", { credentials: "include", cache: "no-store" });
+      const source = window.PadiemPcConnectFlow?.sharedFetch;
+      const res = await (source ? source("/api/pc/pairings") : fetch("/api/pc/pairings", { credentials: "include", cache: "no-store" }));
       if (!res.ok) return null;
       const body = await res.json().catch(() => null);
       const links = body && Array.isArray(body.links) ? body.links : [];
