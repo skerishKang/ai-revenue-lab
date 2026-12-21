@@ -164,15 +164,25 @@ async def _dispatch_user_command_request(
     except Exception:
         return _error(503, "command_history_unavailable", "대화 저장에 실패했습니다.")
     selected = data.get("device_id")
+    selected = selected if isinstance(selected, str) and selected else None
+    from .pc_owner_link import owner_link_command_mode
+
+    link_node, link_user_mode = await owner_link_command_mode(
+        request, owner_id=uid, device_id=selected,
+    )
+    if selected is None and link_node is not None:
+        selected = link_node
+    dispatch_args = {"user_mode": True} if link_user_mode else {}
     dispatched = await dispatch_oracle_mesh_command_intent(
         request,
         command=command,
         wire={
             "run_id": run.run_id,
-            "device_id": selected if isinstance(selected, str) and selected else None,
+            "device_id": selected,
             "confirmed": True,  # derived from this authenticated user's own text
         },
         read_only=natural_pc_query_is_read_only(command),
+        **dispatch_args,
     )
     if dispatched.status_code != 200:
         mark_failed = getattr(history, "update_claw_run_status", None)

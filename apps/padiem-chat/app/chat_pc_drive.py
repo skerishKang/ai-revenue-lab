@@ -876,12 +876,19 @@ async def _check_mesh_grant(
     if getattr(mesh_source, "execution_mode", None) != EXECUTION_MODE_MESH:
         return _mesh_grant_denied("mesh_mode_unavailable", denied_reason)
     # An exact owner-bound active pairing is sufficient for this PC; the
-    # canonical session and Mesh mode were already verified above. Newly
-    # registered accounts need not have a legacy connector owner scope yet.
-    if device_id is not None and owner_ref and await _owner_links_active(
-        request, owner_ref, device_id, require_owner_row=True,
-    ):
-        return True
+    # canonical session and Mesh mode were already verified above. The one
+    # shared resolver also accepts a single owner PC link when the request
+    # carries no device id, and a store failure stays refused (fail-closed).
+    if owner_ref:
+        from .pc_owner_link import LINK_STATUS_UNAVAILABLE, resolve_owner_pc_link
+
+        resolved = await resolve_owner_pc_link(
+            request, owner_id=owner_ref, device_id=device_id,
+        )
+        if resolved.status == LINK_STATUS_UNAVAILABLE:
+            return _mesh_grant_denied("mesh_owner_link_lookup_failed", denied_reason)
+        if resolved.resolved:
+            return True
     identity = getattr(request.app.state, "control_plane_identity_authority", None)
     if not callable(getattr(identity, "resolve_connector_owner_scope", None)):
         return _mesh_grant_denied("identity_authority_unavailable", denied_reason)
@@ -968,13 +975,18 @@ async def _owner_links_active(
             _LOG, event="chat_pc_drive", stage="owner_links_active", exc=exc)
         return False
     for link in links if isinstance(links, list) else []:
-        if (
-            isinstance(link, dict)
-            and link.get("mesh_node_id") == device_id
-            and link.get("state") == "active"
-            and (not require_owner_row or link.get("user_id") == owner_ref)
-        ):
-            return True
+        if not isinstance(link, dict) or link.get("mesh_node_id") != device_id:
+            continue
+        if link.get("state") != "active":
+            continue
+        if link.get("paused") or link.get("paused_at") or link.get("superseded_at"):
+            continue
+        if link.get("device_kind") not in (None, "", "pc"):
+            continue
+        if require_owner_row or "user_id" in link:
+            if link.get("user_id") != owner_ref:
+                continue
+        return True
     return False
 
 
@@ -1202,6 +1214,15 @@ async def resolve_chat_pc_stream_context(
         device_id = context.execution_device_id
         if not is_pc_device_id(device_id):
             return _close_pc_lane(request, PC_LANE_DEVICE_IDENTITY_INVALID)
+        from .pc_owner_link import LINK_STATUS_UNAVAILABLE, resolve_owner_pc_link
+
+        resolved = await resolve_owner_pc_link(
+            request, owner_id=uid, device_id=device_id,
+        )
+        if resolved.status == LINK_STATUS_UNAVAILABLE:
+            return _close_pc_lane(request, PC_LANE_AUTHORITY_UNREADABLE)
+        if resolved.resolved and resolved.link is not None:
+            device_id = resolved.link.get("mesh_node_id") or device_id
         if (
             named_device_id is None
             and requested_device_id is not None
@@ -1523,6 +1544,15 @@ async def execute_chat_pc_drive_lane(
         session_id=getattr(session, "session_id", None),
         selected_device_id=device_id,
     )
+    context_device_id = getattr(pc_context, "execution_device_id", None)
+    if device_id is None and is_pc_device_id(context_device_id):
+        from .pc_owner_link import resolve_owner_pc_link
+
+        resolved = await resolve_owner_pc_link(
+            request, owner_id=uid, device_id=context_device_id,
+        )
+        if resolved.resolved and resolved.link is not None:
+            device_id = resolved.link.get("mesh_node_id") or device_id
     if device_id is not None:
         selected_row = next(
             (device for device in pc_context.devices
