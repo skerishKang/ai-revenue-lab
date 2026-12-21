@@ -13,7 +13,7 @@ const WIDTHS=process.env.BOOKAI_AUDIT_WIDTH?[Number(process.env.BOOKAI_AUDIT_WID
 const STATES=['feedback-open','feedback-sending','feedback-sent','feedback-error',
  'delete-first','delete-confirmed','delete-pending','delete-error',
  'startup-booting','startup-load-failure','startup-offline',
- 'trash-list','trash-toast','trash-confirm'];
+ 'trash-list','trash-toast','trash-confirm','ask-limit'];
 const output=process.env.BOOKAI_AUDIT_OUTPUT;
 const baselineFile=path.join(__dirname,'bookai-8804-dialogs-contrast-baseline.json');
 const rgb=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
@@ -128,6 +128,18 @@ async function prepare(page,state){
   await page.waitForFunction(()=>document.getElementById('bookaiTrashConfirm')?.hidden===false,null,{timeout:10000});
   await page.waitForTimeout(120);
   return '#bookaiTrashConfirm';
+ }
+ if(state==='ask-limit'){
+  await page.waitForFunction(()=>typeof window.appendAIMessage==='function'&&typeof window.showScreen==='function',null,{timeout:20000});
+  await page.evaluate(()=>{
+   window.showScreen('reader');
+   const tab=document.getElementById('aiRailTab');
+   if(tab&&!document.body.classList.contains('ai-open'))tab.click();
+   window.appendAIMessage('동행 독자','오늘 AI 질문을 다 썼어요 · Padiem Free','StoryMemory',{
+    liveCompanion:true,error:'bookai_ask_limit_reached',question:'오늘의 질문'});
+  });
+  await page.waitForTimeout(220);
+  return '#chatThread .msg.ai:last-child';
  }
  if(state==='startup-load-failure'){
   await page.evaluate(()=>document.getElementById('openBook')?.click());
@@ -245,7 +257,7 @@ async function sample(page,rootSel,state,theme,width){
  return Array.from(group.values());
 }
 
-test('#8804 dialog/startup contrast matrix: 11 states × 5 themes × 2 widths',async()=>{
+test('#8804 dialog/startup contrast matrix: 15 states × 5 themes × 2 widths',async()=>{
  const browser=await chromium.launch({headless:true});
  const entries=[],missing=[];
  try{

@@ -48,6 +48,8 @@ CLAW_RUN = "claw_run"
 SIGNUP = "signup"
 #: 그날 처음 인증을 확인한 로그인 사용자 수(#9679). 해시 집합으로 중복을 막는다.
 ACTIVE_USERS = "active_users"
+#: 북AI AI 질문(#6821)의 일간 호출 수. 사용자별 한도는 usage_gate 버킷이 센다.
+BOOKAI_ASK = "bookai_ask"
 
 #: 유틸 생성 요청의 고정 범위. 채팅 요청의 선언 범위(speech·sns·meeting)와
 #: 별도 유틸(pdfmd·quote·excel)을 그대로 따른다.
@@ -71,6 +73,7 @@ FEATURES = frozenset({
     CLAW_RUN,
     SIGNUP,
     ACTIVE_USERS,
+    BOOKAI_ASK,
     *(util_feature(scope) for scope in UTIL_SCOPES),
 })
 
