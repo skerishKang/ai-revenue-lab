@@ -679,6 +679,69 @@ function Invoke-PagesAliasVerify {
     return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Failure = "retry_exhausted" }
 }
 
+function Get-HtmlStampVersions([string]$Html) {
+    # Every distinct ?v= stamp the page carries. One stamp names the deployment
+    # that answered; two different stamps mean a half-switched page.
+    $seen = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($Html, '\?v=([A-Za-z0-9_.-]{1,64})')) {
+        $stamp = $m.Groups[1].Value
+        if (-not $seen.Contains($stamp)) { $seen.Add($stamp) }
+    }
+    return $seen.ToArray()
+}
+
+function Get-FrontIndexProbe {
+    # One public-host attempt: the served HTML hash (beacon-stripped, the same
+    # rule as every other surface), the release stamp it carries and whether
+    # the page mixes stamps.
+    try { $bytes = Get-HttpBytes ($Script:PublicHost + "/index.html") }
+    catch { return [pscustomobject]@{ Fetched = $false; Hash = ""; Stamp = ""; Mixed = $false } }
+    $html = (New-Object System.Text.UTF8Encoding $false).GetString($bytes)
+    $stamps = @(Get-HtmlStampVersions $html)
+    $first = ""
+    if ($stamps.Count -gt 0) { $first = $stamps[0] }
+    return [pscustomobject]@{
+        Fetched = $true
+        Hash    = (Get-BytesSha256Hex (Remove-InjectedBeacon $bytes))
+        Stamp   = $first
+        Mixed   = ($stamps.Count -gt 1)
+    }
+}
+
+function Invoke-FrontIndexVerify {
+    # The public host can answer from the outgoing Worker for a short window
+    # right after the new version deploys (release 680: the new version was
+    # live at 21:06:50 and the first read got the previous ?v= page). Re-check
+    # ONLY while an older, non-empty ?v= stamp answers: same attempt budget
+    # and interval as the pages alias, no new numbers. A same-version page
+    # with other bytes, a page mixing stamps, a missing stamp or a failed
+    # fetch is a real failure at once; exhausting the re-checks fails too.
+    param([string]$Pinned, [string]$Version, [scriptblock]$Probe = { Get-FrontIndexProbe })
+    $max = [int]$Script:PagesAliasAttempts
+    if ($max -lt 1) { $max = 1 }
+    # The loop variable must not be named $probe (the -Probe parameter).
+    $attempts = 0
+    $result = $null
+    while ($attempts -lt $max) {
+        $attempts += 1
+        $result = & $Probe
+        if (-not [bool]$result.Fetched) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = ""; Hash = ""; Failure = "fetch_error" }
+        }
+        if ([bool]$result.Mixed) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "mixed_stamp" }
+        }
+        if ($result.Hash -eq $Pinned) {
+            return [pscustomobject]@{ Matched = $true; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "" }
+        }
+        if (-not (Test-PagesAliasRetryNeeded $result.Stamp $Version)) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "mismatch" }
+        }
+        if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesAliasRetrySeconds }
+    }
+    return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "retry_exhausted" }
+}
+
 function Use-WranglerLoginForReadOnlyApi {
     # The domains check needs a bearer token. When none is in the environment,
     # reuse wrangler's own stored login (the account that just deployed) for
@@ -1286,8 +1349,18 @@ until git -C "$OPS" fetch -q origin; do
   sleep $((n * 3))
 done
 git -C "$OPS" cat-file -e "$SHA^{commit}"
+# The ops working tree is still on the PREVIOUS release: the deploy script
+# only moves that checkout to $SHA inside its own run, and it reads its own
+# HEAD as the previous release. Running the worktree copy therefore always
+# runs the previous release's script (release 680: the new cron_timer word and
+# its timer pause were missing from the summary). Run the script of the
+# commit being released, taken from the git object, and remove it when the
+# unit ends.
+SCRIPT="/tmp/padiem-deploy-$UNIT.sh"
+git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT"
+chmod 0700 "$SCRIPT"
 systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
-  /bin/bash -c "bash $OPS/deploy/host-com2/deploy_from_main.sh $SHA --apply --ops-checkout $OPS"
+  /bin/bash -c "bash $SCRIPT $SHA --apply --ops-checkout $OPS; rc=\$?; rm -f -- $SCRIPT; exit \$rc"
 rm -f -- "$0"
 '@
 $remoteSh = $remoteShTemplate.Replace("__SHA__", $shaCommit).Replace("__UNIT__", $unitName)
@@ -1643,6 +1716,7 @@ try {
                 Write-Info "  GET $($pair[1])/$asset (expect sha256 == the pinned SHA static)"
             }
         }
+        Write-Info "  front index re-check: only while an older ?v= answers (up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)"
         Write-Info "  check: workers/domains chat.padiem.net -> $Script:FrontWorker"
         foreach ($pair in $pagesStatusPairs) { Write-Info "  GET $($pair[1]) (expect 200)" }
         foreach ($pair in $pagesAssetHosts) {
@@ -1663,11 +1737,25 @@ try {
 
         foreach ($pair in $frontAssetHosts) {
             foreach ($asset in @("chat-transport.js", "index.html")) {
-                $liveHash = Get-LiveAssetSha256 ($pair[1] + "/" + $asset) $asset
                 # index.html is compared against the STAMPED copy (the bytes
                 # both surfaces must serve); every other asset in the stamped
                 # tree is byte-identical to the pinned SHA blob.
                 $pinned = Get-FileSha256Hex (Join-Path $stampStaticDir $asset)
+                if ($asset -like "*.html") {
+                    # Public host: bounded re-check while the outgoing Worker's
+                    # older ?v= page still answers, the same rule the pages
+                    # alias follows. The attempt count goes into the verify line.
+                    $frontIndex = Invoke-FrontIndexVerify -Pinned $pinned -Version $assetVersion
+                    $ok = [bool]$frontIndex.Matched
+                    $verifyLine = "$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' }) attempts=$($frontIndex.Attempts)"
+                    $verify.Add($verifyLine) | Out-Null
+                    if (-not $ok) {
+                        Write-Info $verifyLine
+                        throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $($frontIndex.Hash) vs sha $pinned) ($($frontIndex.Failure) after $($frontIndex.Attempts) attempt(s))"
+                    }
+                    continue
+                }
+                $liveHash = Get-LiveAssetSha256 ($pair[1] + "/" + $asset) $asset
                 $ok = $liveHash -eq $pinned
                 $verify.Add("$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' })") | Out-Null
                 if (-not $ok) {
