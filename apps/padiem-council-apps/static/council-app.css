@@ -18,6 +18,10 @@
   --council-accent-soft: var(--accent-soft);
   --council-accent-ink: var(--accent-contrast);
   --council-danger: var(--danger);
+  /* #10262 5: 필수 안내 글자색 — 폼 바탕에서 명암비 4.5:1 이상.
+     밝은 바탕에서는 --text 가 어두워 붉은색이 짙어지고, 어두운 스타일에서는
+     --text 가 밝아 같은 식이 밝은 붉은색이 된다(종전 var(--council-danger) 는 3.8 안팎). */
+  --council-required-ink: color-mix(in srgb, var(--council-danger) 60%, var(--council-text));
   --council-radius: 10px;
   --council-radius-card: var(--radius-md);
   --council-face: var(--font-body);
@@ -2549,16 +2553,38 @@ html[data-style="minimal"] .council-workspace-bar {
 .council-record-moves .council-record-move { min-width: 44px; min-height: 44px; }
 .council-label-text { white-space: nowrap; }
 .council-required { color: var(--text); font-weight: 700; }
-/* #10262 3: 빈 필수 칸을 비우고 생성하면 그 칸 바로 아래에 붙는 안내. */
+/* #10262 3: 빈 필수 칸을 비우고 생성하면 그 칸 바로 아래에 붙는 안내.
+   #10262 5: 글자색은 폼 바탕에서 명암비 4.5:1 이상이다(--council-required-ink). */
 .council-required-hint {
   display: block;
-  color: var(--council-danger);
+  color: var(--council-required-ink);
   font-size: 15px;
   font-weight: 700;
   line-height: 1.45;
   word-break: keep-all;
 }
 .council-form [aria-invalid="true"] { border-color: var(--council-danger); }
+/* #10262 5: 입력과 무관한 결과 알림 — 결과 글 바로 위, 문장으로 알린다. */
+.council-offtopic-notice {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--council-danger);
+  border-radius: 14px;
+  background: var(--council-accent-soft);
+  color: var(--council-text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.council-offtopic-notice[hidden] { display: none; }
+.council-offtopic-notice::before {
+  content: "!";
+  display: inline-block;
+  margin-right: 8px;
+  font-weight: 800;
+  color: var(--council-required-ink);
+}
 /* #7575 2차 CTO 검토: 좁은 화면에서도 띠에 도구 이름을 남기고, '처음으로'는
    내용 폭만큼만 차지하게 한다(390에서 전체 폭 350px → 내용 폭). */
 @media (max-width: 767px) {
@@ -3580,7 +3606,10 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
 
   html.council-in-workspace .council-card-body > .council-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    /* #10262 5: 두 칸 사이 가로 간격은 다른 화면과 같은 12px, 세로는 6px 그대로
+       (1280×900 에서 생성 단추가 첫 화면에 남는다). */
+    column-gap: 12px;
+    row-gap: 6px;
   }
   /* 사진 상자는 넓은 화면에서 제목 줄과 안내 줄을 한 줄에 나란히 둔다. */
   html.council-in-workspace .council-card-body > .council-form > .council-photos {
@@ -3619,6 +3648,13 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   html.council-in-workspace .council-card-body > .council-form .council-fieldset:not(.council-pc-ref-fieldset),
   html.council-in-workspace .council-card-body > .council-form .council-more-body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* #10262 5: 한 칸에 필수 안내가 떠도 행이 늘어나 옆 칸 라벨·입력칸이
+     늘어나지 않게 한다(그리드 기본 stretch). */
+  html.council-in-workspace .council-card-body > .council-form,
+  html.council-in-workspace .council-card-body > .council-form .council-fieldset:not(.council-pc-ref-fieldset),
+  html.council-in-workspace .council-card-body > .council-form .council-more-body {
+    align-items: start;
   }
   html.council-in-workspace .council-card-body > .council-form .council-fieldset > legend,
   html.council-in-workspace .council-card-body > .council-form .council-fieldset > label:has(textarea),
