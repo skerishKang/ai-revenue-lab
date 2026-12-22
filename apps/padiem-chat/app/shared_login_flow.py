@@ -108,31 +108,54 @@ RESTART_LOGIN_PATH = '/auth/shared/start'
 # The languages the Chat language picker offers.
 LOGIN_LANGS = ('ko', 'en')
 
-_RESTART_PAGE = (
-    '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
-    '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    '<meta name="robots" content="noindex"><title>로그인을 다시 시작해 주세요</title>'
-    '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
-    'display:flex;min-height:100vh;align-items:center;justify-content:center;'
-    'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
-    'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
-    'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
-    'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
-    'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
-    '</style></head><body><main>'
-    '<h1>로그인을 처음부터 다시 시작해 주세요</h1>'
-    '<p>이 로그인 요청은 이 주소에서 시작한 로그인과 맞지 않습니다. 로그인 창을 연 지 '
-    '10분이 지났거나, 다른 주소에서 시작했거나, 브라우저가 쿠키를 막은 경우입니다.</p>'
-    '<a class="button" href="{restart}">다시 로그인</a>'
-    '<p><code>{code}</code></p></main></body></html>'
-)
+_RESTART_PAGES = {
+    'ko': (
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>로그인을 다시 시작해 주세요</title>'
+        '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
+        'display:flex;min-height:100vh;align-items:center;justify-content:center;'
+        'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
+        'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
+        'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
+        'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
+        'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
+        '</style></head><body><main>'
+        '<h1>로그인을 처음부터 다시 시작해 주세요</h1>'
+        '<p>이 로그인 요청은 이 주소에서 시작한 로그인과 맞지 않습니다. 로그인 창을 연 지 '
+        '10분이 지났거나, 다른 주소에서 시작했거나, 브라우저가 쿠키를 막은 경우입니다.</p>'
+        '<a class="button" href="{restart}">다시 로그인</a>'
+        '<p><code>{code}</code></p></main></body></html>'
+    ),
+    'en': (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>Start signing in again</title>'
+        '<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;'
+        'display:flex;min-height:100vh;align-items:center;justify-content:center;'
+        'background:#f6f6f7;color:#1c1c1e}main{max-width:28rem;margin:1rem;padding:2rem;'
+        'background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}'
+        'h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:.5rem 0;line-height:1.55}'
+        'a.button{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;'
+        'background:#1c1c1e;color:#fff;text-decoration:none}code{font-size:.8rem;color:#6e6e73}'
+        '</style></head><body><main>'
+        '<h1>Start signing in again from the beginning</h1>'
+        '<p>This sign-in request does not match the one started on this address. It may have '
+        'been more than 10 minutes since the sign-in window opened, it may have started on '
+        'another address, or your browser may be blocking cookies.</p>'
+        '<a class="button" href="{restart}">Sign in again</a>'
+        '<p><code>{code}</code></p></main></body></html>'
+    ),
+}
+_RESTART_PAGE = _RESTART_PAGES['ko']
 
 
-def _restart_login_response(code, headers, request=None):
+def _restart_login_response(code, headers, request=None, *, language=None, include_language=False):
     """The 400 answer for a mismatched callback: what happened, and the way back in."""
-    href = _restart_login_href(request)
+    lang = language if language in LOGIN_LANGS else 'ko'
+    href = _restart_login_href(request, language=lang if include_language else None)
     return HTMLResponse(
-        _RESTART_PAGE.replace('{restart}', href).replace('{code}', code),
+        _RESTART_PAGES[lang].replace('{restart}', href).replace('{code}', code),
         status_code=400, headers=headers)
 
 
@@ -158,17 +181,26 @@ _RETRY_LATER_PAGES = {
 }
 
 
-def _retry_later_page(request) -> str:
-    language = (request.headers.get('accept-language') or '').split(',')[0].strip().lower()
-    english = language.startswith('en')
-    title, body, action = _RETRY_LATER_PAGES['en' if english else 'ko']
-    return ('<!doctype html><html lang="' + ('en' if english else 'ko') + '">'
+def _browser_language(request):
+    headers = getattr(request, 'headers', None)
+    raw = headers.get('accept-language') if headers is not None else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    language = raw.split(',')[0].strip().lower()
+    return 'en' if language.startswith('en') else 'ko'
+
+
+def _retry_later_page(request, *, language=None, include_language=False) -> str:
+    lang = language if language in LOGIN_LANGS else (_browser_language(request) or 'ko')
+    title, body, action = _RETRY_LATER_PAGES[lang]
+    return ('<!doctype html><html lang="' + lang + '">'
             '<head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex"><title>' + title + '</title>'
             '<style>' + _RETRY_LATER_STYLE + '</style></head><body><main>'
             '<h1>' + title + '</h1><p>' + body + '</p>'
-            '<a class="button" href="' + _restart_login_href(request) + '">' + action + '</a>'
+            '<a class="button" href="' + _restart_login_href(
+                request, language=lang if include_language else None) + '">' + action + '</a>'
             '</main></body></html>')
 
 
@@ -192,9 +224,12 @@ def _login_code(stage, code):
     return 'unknown'
 
 
-def _retry_later_response(request, headers, stage, code):
+def _retry_later_response(request, headers, stage, code, *,
+                          language=None, include_language=False):
     merged = {**headers, 'X-Padiem-Login-Code': _login_code(stage, code)}
-    return HTMLResponse(_retry_later_page(request), status_code=503, headers=merged)
+    return HTMLResponse(_retry_later_page(
+        request, language=language, include_language=include_language),
+        status_code=503, headers=merged)
 
 
 # Authority rejection codes that mean the presented credential is dead. When
@@ -387,14 +422,18 @@ def login_return_target(request):
     return safe_login_return(request.cookies.get(LOGIN_RETURN_COOKIE))
 
 
-def _restart_login_href(request):
-    """Keep an allowlisted council/admin return across the restart page link."""
-    if request is None:
-        return RESTART_LOGIN_PATH
-    cookies = getattr(request, 'cookies', None)
-    raw = cookies.get(LOGIN_RETURN_COOKIE) if hasattr(cookies, 'get') else None
-    target = oauth_return_target(safe_login_return(raw))
-    return RESTART_LOGIN_PATH + ('?' + urlencode({'return_to': target}) if target else '')
+def _restart_login_href(request, *, language=None):
+    """Keep the allowlisted return target and picked language across the link."""
+    params = {}
+    if request is not None:
+        cookies = getattr(request, 'cookies', None)
+        raw = cookies.get(LOGIN_RETURN_COOKIE) if hasattr(cookies, 'get') else None
+        target = oauth_return_target(safe_login_return(raw))
+        if target:
+            params['return_to'] = target
+    if language in LOGIN_LANGS:
+        params['lang'] = language
+    return RESTART_LOGIN_PATH + ('?' + urlencode(params) if params else '')
 
 
 def clear_login_return_cookie(response):
@@ -455,11 +494,51 @@ class SharedLoginFlow(ComparisonFlow):
         origin = request.headers.get('origin')
         return isinstance(origin, str) and origin.strip() in self.allowed_origins
 
+    def _state_cookie_lang(self, request):
+        """The language in a valid signed state cookie, or None."""
+        cookies = getattr(request, 'cookies', None)
+        raw = cookies.get(STATE_COOKIE) if hasattr(cookies, 'get') else None
+        if not isinstance(raw, str) or not raw:
+            return None
+        parts = raw.split('.')
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return None
+        try:
+            mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
+            if not hmac.compare_digest(mac, parts[1]):
+                return None
+            state = json.loads(_un64(parts[0]))
+        except Exception:
+            return None
+        if not isinstance(state, dict):
+            return None
+        exp = state.get('exp')
+        if type(exp) is not int or exp <= int(self.clock()):
+            return None
+        lang = state.get('lang')
+        return lang if lang in LOGIN_LANGS else None
+
+    def _failure_language(self, request):
+        """Language order: valid state cookie, then browser, then Korean."""
+        lang = self._state_cookie_lang(request)
+        if lang is not None:
+            return lang, True
+        lang = _browser_language(request)
+        if lang is not None:
+            return lang, True
+        return 'ko', False
+
     async def start_login(self, request, *, provider: str | None = None):
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        data = _encoded({'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600})
-        cookie = data + '.' + _b64(self._mac(b'shared-login', data.encode('ascii')))
+        payload = {'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600}
         request_query = getattr(request, 'query_params', None)
+        query_params = getattr(request, 'query_params', None)
+        read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
+        requested_lang = read('lang')
+        if requested_lang in LOGIN_LANGS:
+            payload['lang'] = requested_lang
+        data = _encoded(payload)
+        cookie = data + '.' + _b64(self._mac(b'shared-login', data.encode('ascii')))
         requested_return = oauth_return_target(
             request_query.get('return_to') if hasattr(request_query, 'get') else None)
         request_cookies = getattr(request, 'cookies', None)
@@ -472,13 +551,10 @@ class SharedLoginFlow(ComparisonFlow):
             'code_challenge': _b64(hashlib.sha256(verifier.encode('ascii')).digest()),
             'code_challenge_method': 'S256',
         }
-        query_params = getattr(request, 'query_params', None)
-        read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
         requested_provider = read('provider') if provider is None else provider
         if requested_provider == 'google':
             params['provider'] = 'google'
         # Chat 에서 직접 고른 언어만 넘긴다. 고르지 않았거나 허용 값 밖이면 예전 주소 그대로다.
-        requested_lang = read('lang')
         if requested_lang in LOGIN_LANGS:
             params['lang'] = requested_lang
         query = urlencode(params)
@@ -646,13 +722,18 @@ class SharedLoginFlow(ComparisonFlow):
             print(f'shared_login_timing outcome=failed stage={stage} total_ms='
                   f'{int((time.monotonic() - started) * 1000)} request_id={request_id}'
                   f'{" " + " ".join(detail_fields) if detail_fields else ""}', flush=True)
+            language, include_language = self._failure_language(request)
             if ((stage == 'validate_flow' and code in _FLOW_RESTART_CODES)
                     or (stage == 'exchange' and code in _EXCHANGE_RESTART_CODES)):
-                response = _restart_login_response(code, headers, request)
+                response = _restart_login_response(
+                    code, headers, request, language=language,
+                    include_language=include_language)
             else:
                 # #7699: a browser is on this URL. Answer with the retry page,
                 # not raw JSON; the 503 itself stays retryable.
-                response = _retry_later_response(request, headers, stage, code)
+                response = _retry_later_response(
+                    request, headers, stage, code, language=language,
+                    include_language=include_language)
         response.delete_cookie(STATE_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
         return response
 
