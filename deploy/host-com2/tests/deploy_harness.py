@@ -99,6 +99,18 @@ case "$1" in
         fi
         ;;
       ActiveState)
+        # `busy_polls_<unit>` is a oneshot that is still running: it answers
+        # activating for that many reads and inactive afterwards.
+        if [[ -f "$FAKE_ROOT/busy_polls_${unit}" ]]; then
+          left=$(cat "$FAKE_ROOT/busy_polls_${unit}")
+          if (( left > 0 )); then
+            echo $((left - 1)) > "$FAKE_ROOT/busy_polls_${unit}"
+            echo activating
+          else
+            echo inactive
+          fi
+          exit 0
+        fi
         # `restarting_<unit>` is the Restart=always window: the last start died
         # and systemd holds the next attempt, where is-active is already false.
         if [[ -f "$FAKE_ROOT/restarting_${unit}" ]]; then
@@ -120,6 +132,8 @@ case "$1" in
     rm -f "$FAKE_ROOT/restarting_$2"
     ;;
   start)
+    # `fail_start_<unit>` makes this start fail (the unit stays as it was).
+    if [[ -f "$FAKE_ROOT/fail_start_$2" ]]; then exit 1; fi
     # `crashed_<unit>` models a process that dies at once: systemd reports the
     # unit inactive while it waits out RestartSec for the next attempt.
     if [[ -f "$FAKE_ROOT/crashed_$2" ]]; then
@@ -419,6 +433,11 @@ class DeployHarness(unittest.TestCase):
         self.previous = self.tmp / "releases" / "previous"
         self.fakes = self.tmp / "fakes"
         self.fakes.mkdir()
+        # The fake reads a missing unit state as active. The COM2 scheduled
+        # automation timer is off on the host, so the two cron units start
+        # inactive here; a test that wants them on writes its own state.
+        (self.fakes / "state_padiem-chat-cron-com2.timer").write_text("0\n", encoding="utf-8")
+        (self.fakes / "state_padiem-chat-cron-com2.service").write_text("0\n", encoding="utf-8")
         self.log = self.tmp / "calls.log"
         self.p01 = self.tmp / "p01"
         (self.p01 / "rollback").mkdir(parents=True)
