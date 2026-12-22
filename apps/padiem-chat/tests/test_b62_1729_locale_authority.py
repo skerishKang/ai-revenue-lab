@@ -5,6 +5,7 @@ from _support.locale_authority import (
     AUTH_FLAGS,
     CAPABILITY_LABELS,
     GLASS_TOKENS,
+    LOCALE_STORAGE_KEY,
     LOCALE_SWITCH,
     PROJECTION,
     REQUIRED_LOCALE_PAIRS,
@@ -13,10 +14,21 @@ from _support.locale_authority import (
 )
 
 
-def test_locale_is_url_authoritative_without_hidden_browser_storage():
+def test_locale_prefers_url_then_the_explicitly_remembered_choice():
+    # 2026-12-22 (#10265): ?lang= stays first for that page, then the value
+    # picked with the language button, then Korean. No cookie/other storage.
     result = facts()
     assert set(result["url_authority"]) == set(URL_AUTHORITY)
     assert result["url_forbidden"] == ()
+    assert result["storage_keys"] == (LOCALE_STORAGE_KEY,)
+    assert result["storage_reads"] == 1
+    assert result["storage_writes"] == 1
+
+
+def test_only_one_language_value_is_written_to_browser_storage():
+    result = facts()
+    assert result["storage_keys"] == ("padiem.chat.locale",)
+    assert result["storage_writes"] == 1
 
 
 def test_locale_change_is_projection_only_and_does_not_reset_chat_state():

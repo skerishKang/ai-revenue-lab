@@ -13,12 +13,18 @@ import locale_bundle
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = ROOT / "static"
 
+LOCALE_STORAGE_KEY = "padiem.chat.locale"
 URL_AUTHORITY = (
     'searchParams.get("lang")', 'searchParams.set("lang", lang)',
     "history.replaceState", 'window.addEventListener("popstate"',
-    'apply(getUrlLocale() || "ko", false)',
+    'getUrlLocale() || readStoredLocale()',
+    'apply(chosenLocale || "ko", false)',
+    'LOCALE_STORAGE_KEY = "padiem.chat.locale"',
 )
-URL_FORBIDDEN = ('apply("ko")', "localStorage", "sessionStorage", "document.cookie")
+URL_FORBIDDEN = (
+    'apply("ko")', "sessionStorage", "document.cookie",
+    "localStorage.clear", "localStorage.removeItem",
+)
 PROJECTION = ('document.documentElement.lang = locale', "padiem:localechange")
 PROJECTION_FORBIDDEN = ("conversationState.reset", "location.reload", "window.location.assign")
 GLASS_TOKENS = (
@@ -45,7 +51,10 @@ AUTH_FLAGS = (
     'button.dataset.authenticated = "true"',
     'button.dataset.authenticated = "false"',
 )
-LOCALE_SWITCH = ("persistLocale(locale)", "button.dataset.localeValue")
+LOCALE_SWITCH = (
+    "persistLocale(locale)", "writeStoredLocale(locale)",
+    "button.dataset.localeValue",
+)
 SWITCH_FORBIDDEN = ("selectedAttachment", "conversationEpoch", "activeProject =")
 
 
@@ -65,6 +74,11 @@ def facts() -> dict:
     return {
         "url_authority": _present(URL_AUTHORITY, locale),
         "url_forbidden": _present(URL_FORBIDDEN, locale),
+        "storage_keys": tuple(re.findall(
+            r'const LOCALE_STORAGE_KEY = "([^"]+)"', locale)),
+        "storage_reads": locale.count("window.localStorage.getItem(LOCALE_STORAGE_KEY)"),
+        "storage_writes": locale.count(
+            "window.localStorage.setItem(LOCALE_STORAGE_KEY, lang)"),
         "projection": _present(PROJECTION, locale),
         "projection_forbidden": _present(PROJECTION_FORBIDDEN, locale),
         "glass_tokens": _present(GLASS_TOKENS, locale),
