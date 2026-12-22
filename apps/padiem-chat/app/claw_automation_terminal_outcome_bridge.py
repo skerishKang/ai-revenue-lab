@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from types import SimpleNamespace
 from datetime import datetime, timezone
 import hashlib
 import inspect
@@ -483,8 +484,69 @@ async def execute_and_project_scheduled_occurrence(
     )
 
 
+# The plain-language failure a run carries when the process executing it ended
+# before it could record a result. It is the row's own error_message, so the
+# run history the browser reads shows this sentence and never a success.
+INTERRUPTED_RESULT_MESSAGE = "실행 중에 멈춰 결과를 확인하지 못했습니다"
+
+
+async def finalize_interrupted_scheduled_run(
+    *,
+    store: ScheduledOutcomeStore,
+    rule: Any,
+    scheduled_run: Any,
+    completed_at: datetime,
+) -> ScheduledOutcomeProjection:
+    """End one RUNNING scheduled row as FAILED without dispatching it.
+
+    The caller has already proven that the process which claimed the row is
+    gone; this only records the existing terminal state and the plain-language
+    reason through the single projection write call site of this module. A row
+    that is not RUNNING is returned unchanged, so a second caller can never
+    rewrite a terminal result.
+    """
+
+    plan = None
+    current = None
+    if rule is not None:
+        try:
+            plan = plan_canonical_scheduled_execution(rule, scheduled_run)
+            current = await _read_existing_row(store=store, plan=plan)
+        except Exception:
+            # A deleted rule, or a legacy rule with no execution intent, cannot
+            # build a canonical plan. The row is still the scheduler's own
+            # occurrence and is ended below by its own identity.
+            plan = None
+            current = None
+    if plan is None:
+        plan = SimpleNamespace(
+            rule=SimpleNamespace(
+                workspace_id=scheduled_run.workspace_id,
+                rule_id=scheduled_run.rule_id,
+            ),
+            scheduled_run=scheduled_run,
+            run=SimpleNamespace(run_id=scheduled_run.run_id),
+        )
+        current = scheduled_run
+    if current.status is not ClawScheduledRunStatus.RUNNING:
+        return ScheduledOutcomeProjection(current, None, current.output)
+    projection = _project_status(
+        store=store,
+        plan=plan,
+        current=current,
+        status=ClawScheduledRunStatus.FAILED,
+        completed_at=completed_at,
+        error_message=INTERRUPTED_RESULT_MESSAGE,
+        outcome=None,
+        output=None,
+    )
+    return await _await_projection(projection)
+
+
 __all__ = [
+    "INTERRUPTED_RESULT_MESSAGE",
     "ScheduledOutcomeProjection",
+    "finalize_interrupted_scheduled_run",
     "ScheduledOutcomeProjectionError",
     "execute_and_project_scheduled_occurrence",
     "project_p01_outcome_to_scheduled_run",

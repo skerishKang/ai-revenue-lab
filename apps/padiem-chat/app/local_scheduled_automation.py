@@ -30,9 +30,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import sqlite3
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -40,7 +41,9 @@ from typing import Any, Callable, Mapping
 from kagent.claw_automation import (
     ClawAutomationRule,
     ClawAutomationRuleAuthority,
+    ClawScheduledRunStatus,
     FakeClawScheduler,
+    _derived_occurrence_id,
     classify_rule_background_authority,
 )
 from kagent.claw_automation_trigger import (
@@ -48,7 +51,7 @@ from kagent.claw_automation_trigger import (
     ClawAutomationTriggerBoundary,
 )
 
-from . import sqlite_settings
+from . import sqlite_settings, tier_order_runtime
 from .central_model_policy_d1 import D1CentralModelPolicyStore
 from .central_model_route_d1 import D1CentralModelRouteStore
 from .central_model_route_runtime import resolve_claw_tier_model_from_stores
@@ -56,6 +59,13 @@ from .claw_automation_due_workspace_discovery import (
     _MAX_DISCOVERY_PAGE_SIZE,
     _MAX_WORKSPACES_PER_PASS,
     compose_canonical_due_workspace_discovery,
+)
+from .claw_automation_background_execution import (
+    _DEFAULT_RECOVERY_BOUND,
+    project_ended_scheduled_run,
+)
+from .claw_automation_terminal_outcome_bridge import (
+    finalize_interrupted_scheduled_run,
 )
 from .claw_automation_owner_resolution import ClawAutomationOwnerResolver
 from .claw_automation_scheduled_execution import compose_scheduled_automation_execution
@@ -116,10 +126,18 @@ _REASON_LEGACY_RULE = "legacy_rule_quarantined"
 _REASON_ALREADY_EXISTS = "occurrence_already_exists"
 _REASON_NOT_DUE = "not_due_at_observed_minute"
 _REASON_UNASSIGNED_SKIP = "unassigned_due_skipped"
+_REASON_BUDGET_DEFERRED = "budget_deferred"
 
 #: The instant the timer's runner (`run-cron.sh`) started the tick, as UTC
 #: ISO-8601 seconds. Absent or malformed falls back to the tick-time wall clock.
 _STARTED_AT_ENV = "CHAT_CRON_STARTED_AT"
+#: The runner proves it holds the tick's exclusive lock: while this is set no
+#: other tick process is alive, so a run left RUNNING by an earlier process is
+#: interrupted for certain.
+_LOCK_HELD_ENV = "CHAT_CRON_LOCK_HELD"
+#: The oneshot unit's own start timeout (TimeoutStartSec), rendered from the
+#: profile's START_TIMEOUT. The tick uses it to stop starting new work near it.
+_START_TIMEOUT_ENV = "CRON_START_TIMEOUT"
 _IDENTITY_RPC_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN"
 _IDENTITY_RPC_SECRET_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET"
 _PUSH_SCOPE_ORIGIN_ENV = "PADIEM_CHAT_PUBLIC_BASE_URL"
@@ -132,6 +150,9 @@ class LocalAutomationOutcome:
     executed: int = 0
     skipped: int = 0
     failed: int = 0
+    # Due rules (or whole minutes) this tick left for the next one because the
+    # process budget left was too small to finish one rule.
+    deferred: int = 0
 
     @classmethod
     def not_configured(cls, reason: str) -> "LocalAutomationOutcome":
@@ -148,10 +169,13 @@ class LocalAutomationOutcome:
     def status_line(self) -> str:
         prefix = "CHAT_LOCAL_CRON="
         if self.state == _RAN:
-            return (
+            line = (
                 f"{prefix}RAN 실행 {self.executed}·건너뜀 {self.skipped}"
                 f"·실패 {self.failed}"
             )
+            if self.deferred:
+                line += f"·보류 {self.deferred}"
+            return line
         marker = {
             _IDLE: "IDLE",
             _NOT_CONFIGURED: "NOT_CONFIGURED",
@@ -311,10 +335,8 @@ def _open_local_database(
     return connection, None
 
 
-async def _scan_due_candidates(
-    store: Any, now: datetime,
-) -> tuple[list[_PendingDueRule], Counter[str], int, int]:
-    """Read existing rules and keep the ones due at this exact observed minute."""
+async def _candidate_workspaces(store: Any) -> list[str]:
+    """The bounded workspace page walk the tick and its cleanup share."""
 
     workspaces: list[str] = []
     cursor: str | None = None
@@ -335,6 +357,266 @@ async def _scan_due_candidates(
         cursor = page[-1]
         if len(page) < _MAX_DISCOVERY_PAGE_SIZE:
             break
+    return workspaces
+
+
+def _lock_held(env: Mapping[str, Any]) -> bool:
+    raw = binding_value(env, _LOCK_HELD_ENV)
+    return isinstance(raw, str) and raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _rule_budget_seconds() -> float:
+    """What one rule needs: the existing local engine call timeout.
+
+    No new number is introduced — the tick's per-rule work is one bounded P01
+    engine call, whose timeout the host already configures for this lane.
+    """
+
+    from .local_engine_transport import DEFAULT_TIMEOUT_SECONDS
+
+    return float(DEFAULT_TIMEOUT_SECONDS)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _tick_budget(env: Mapping[str, Any]) -> Callable[[], bool] | None:
+    """Whether there is still enough process time left to start one rule.
+
+    Both values already exist on the host: the oneshot unit's start timeout
+    (``CRON_START_TIMEOUT``, the profile's START_TIMEOUT) and the instant the
+    runner started the tick (``CHAT_CRON_STARTED_AT``). Without them (a manual
+    direct call) there is no wall to respect and nothing is deferred.
+    """
+
+    raw_timeout = binding_value(env, _START_TIMEOUT_ENV)
+    raw_started = binding_value(env, _STARTED_AT_ENV)
+    if not isinstance(raw_timeout, str) or not isinstance(raw_started, str):
+        return None
+    try:
+        timeout_seconds = float(raw_timeout.strip())
+        started = datetime.strptime(raw_started.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    if timeout_seconds <= 0:
+        return None
+    started = started.replace(tzinfo=timezone.utc)
+
+    def within_budget() -> bool:
+        elapsed = (_utc_now() - started).total_seconds()
+        return (timeout_seconds - elapsed) >= _rule_budget_seconds()
+
+    return within_budget
+
+
+#: One process runs the interrupted-run cleanup once: the same process observing
+#: the next minutes does not repeat it. Tests reset it per case.
+_ABANDONED_RUNS_CHECKED = False
+#: One process reads the model server's stored grade order once.
+_STARTUP_TIER_ORDER_READY = False
+#: The grade the scheduled route resolves — unchanged from before the stored
+#: order existed (the rule owner's own grade is not consulted here).
+_TICK_GRADE = "plus"
+
+
+def _tier_order_source(env: Mapping[str, Any]) -> Any | None:
+    """The reader the Chat server already composes for its grade order.
+
+    Origin and caller proof are the settings the server itself uses
+    (``settings.b14_base_url`` and the caller proof secret variable); no new
+    setting is introduced for the tick.
+    """
+
+    try:
+        from .b14_tier_order_source import HttpsTierOrderSource
+        from .config import Settings
+
+        settings = Settings.from_env()
+        origin = getattr(settings, "b14_base_url", None)
+        secret = os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET") or binding_value(
+            env, "PADIEM_B14_SERVICE_PROOF_SECRET"
+        )
+        if not origin or not isinstance(secret, str) or not secret:
+            return None
+        return HttpsTierOrderSource(origin, secret)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="tier_order_source", exc=exc,
+        )
+        return None
+
+
+async def _read_tier_order_once(env: Mapping[str, Any]) -> None:
+    """Read the model server's stored grade order once per process.
+
+    With no stored order read, the scheduled route resolves exactly as before
+    (the registry order). A failed read keeps that answer; the reader reports
+    only a bounded code, never a value.
+    """
+
+    global _STARTUP_TIER_ORDER_READY
+    if _STARTUP_TIER_ORDER_READY:
+        return
+    _STARTUP_TIER_ORDER_READY = True
+    source = _tier_order_source(env)
+    if source is None:
+        return
+    try:
+        await tier_order_runtime.refresh_grade_orders(source)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="tier_order_read", exc=exc,
+        )
+    finally:
+        close = getattr(source, "aclose", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="local_scheduled_automation",
+                    stage="tier_order_close", exc=exc,
+                )
+
+
+async def _finalize_abandoned_runs(
+    env: Mapping[str, Any],
+    store: Any,
+    db: Any,
+    observed_at: datetime,
+    identity_authority: Any | None,
+) -> tuple[str, ...]:
+    """End the scheduled runs a dead tick left RUNNING, once per process.
+
+    Only a tick that proves it holds the runner's exclusive lock may decide an
+    earlier run is interrupted: while the lock is held no other tick process is
+    alive (run-cron.sh takes ``flock -n`` and the python child inherits the
+    locked descriptor), so any RUNNING scheduler row already in the store was
+    left by a process that ended. Without that proof nothing is touched.
+
+    The read is bounded and index-served (RUNNING rows only, a fixed number
+    per workspace). One row that cannot be ended — a deleted rule, a legacy
+    rule without an execution intent, any store error — is counted and logged,
+    and the rows behind it are still processed.
+    """
+
+    global _ABANDONED_RUNS_CHECKED
+    if _ABANDONED_RUNS_CHECKED:
+        return ()
+    _ABANDONED_RUNS_CHECKED = True
+    if not _lock_held(env):
+        return ()
+    workspaces = await _candidate_workspaces(store)
+    if not workspaces:
+        return ()
+    running_by_workspace: list[tuple[str, list[Any]]] = []
+    for workspace_id in workspaces:
+        running = await _maybe_await(store.list_running_runs(
+            workspace_id, limit=_DEFAULT_RECOVERY_BOUND,
+        ))
+        if running:
+            running_by_workspace.append((workspace_id, list(running)))
+    if not running_by_workspace:
+        return ()
+
+    resolved_identity = identity_authority
+    if resolved_identity is None:
+        resolved_identity, error = _build_identity(env)
+        if resolved_identity is None:
+            _log_reasons(Counter({error or "identity_rpc_unbound": 1}))
+            return ()
+    resolver = ClawAutomationOwnerResolver(
+        owner_authority=resolved_identity,
+        session_authority=resolved_identity,
+        shadow_store=D1IdentityShadowStore(db),
+        canonical_owner_authority=resolved_identity,
+    )
+    history_store = D1HistoryStore(db)
+    push_store, push_sender, push_scope = _push_delivery_parts(env, db)
+    ended: list[str] = []
+    failed = 0
+    for workspace_id, running in running_by_workspace:
+        for run in running:
+            if len(ended) >= _DEFAULT_RECOVERY_BOUND:
+                break
+            if run.workspace_id != workspace_id:
+                continue
+            if run.scheduled_time > observed_at:
+                continue
+            # Only a row the scheduler itself created carries the
+            # occurrence-derived run id; anything else is left as it is.
+            if run.run_id != _derived_occurrence_id(
+                "sched_run", workspace_id, run.rule_id, run.scheduled_time,
+            ):
+                continue
+            try:
+                rule = await _maybe_await(store.get_rule(run.rule_id, workspace_id))
+                owner = None
+                if rule is not None and rule.owner_ref is not None:
+                    try:
+                        resolved = await resolver.resolve_owner(
+                            owner_ref=rule.owner_ref,
+                            workspace_id=workspace_id,
+                            canonical_subject_id=rule.canonical_subject_id,
+                            now=observed_at,
+                        )
+                        if getattr(resolved, "workspace_id", None) == workspace_id:
+                            owner = resolved
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            _LOG, event="local_scheduled_automation",
+                            stage="interrupted_owner_resolution", exc=exc,
+                        )
+                        owner = None
+                # A deleted rule or a legacy rule without an execution intent
+                # still ends here: the exit records the interrupted failure and
+                # the run is over; only its visible projection needs the rule.
+                stopped = await finalize_interrupted_scheduled_run(
+                    store=store, rule=rule, scheduled_run=run, completed_at=observed_at,
+                )
+                ended.append(run.run_id)
+            except Exception as exc:
+                failed += 1
+                log_swallowed_failure(
+                    _LOG, event="local_scheduled_automation",
+                    stage="finalize_abandoned_run", exc=exc,
+                )
+                continue
+            if rule is None or owner is None:
+                continue
+            try:
+                await project_ended_scheduled_run(
+                    rule=rule,
+                    scheduled_run=stopped.scheduled_run,
+                    owner=owner,
+                    history_store=history_store,
+                    push_store=push_store,
+                    push_sender=push_sender,
+                    push_scope=push_scope,
+                )
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="local_scheduled_automation",
+                    stage="interrupted_projection", exc=exc,
+                )
+        if len(ended) >= _DEFAULT_RECOVERY_BOUND:
+            break
+    if ended:
+        _LOG.info("local_automation_tick interrupted_finalized=%d", len(ended))
+    if failed:
+        _LOG.info("local_automation_tick interrupted_failed=%d", failed)
+    return tuple(ended)
+
+
+async def _scan_due_candidates(
+    store: Any, now: datetime,
+) -> tuple[list[_PendingDueRule], Counter[str], int, int]:
+    """Read existing rules and keep the ones due at this exact observed minute."""
+
+    workspaces = await _candidate_workspaces(store)
     if not workspaces:
         return [], Counter(), 0, 0
 
@@ -457,6 +739,13 @@ async def _central_route_model_id(db: Any) -> tuple[bool, str | None]:
     if not resolution.ok:
         return False, None
     model_id = resolution.model_id if resolution.source == "central" else None
+    if model_id is None and tier_order_runtime.cached_primary(_TICK_GRADE) is not None:
+        # The stored grade order read at process start replaces the registry
+        # order here exactly as it does for the Chat server (#10261): the
+        # grade's first stored model is the execution model, and the model
+        # server continues the stored order behind it. With no stored order
+        # this stays None, the behaviour before the order existed.
+        model_id = resolution.model_id
     return True, model_id
 
 
@@ -502,7 +791,7 @@ async def _summarize_receipt(
     skipped_reasons: Counter[str],
     owner_recorder: _RecordingOwnerResolver,
     identity_recorder: _RecordingIdentityAuthority,
-) -> tuple[int, int, int, Counter[str]]:
+) -> tuple[int, int, int, int, Counter[str]]:
     reasons = Counter(skipped_reasons)
     executed = 0
     failed = 0
@@ -562,13 +851,19 @@ async def _summarize_receipt(
                 ] += 1
             skipped += 1
 
+    deferred = 0
+    for execution in getattr(receipt, "executions", ()) or ():
+        deferred += len(getattr(execution, "deferred_run_ids", ()) or ())
+    if deferred > 0:
+        reasons[_REASON_BUDGET_DEFERRED] += deferred
+
     unassigned = len(pending) - triggers_created - workspace_skipped
     if unassigned > 0:
         # A due rule that reached neither a trigger receipt nor a workspace
         # skip is never silently called an owner withdrawal.
         reasons[_REASON_UNASSIGNED_SKIP] += unassigned
         skipped += unassigned
-    return executed, skipped, failed, reasons
+    return executed, skipped, failed, deferred, reasons
 
 
 async def run_scheduled_automation_tick(
@@ -604,6 +899,17 @@ async def run_scheduled_automation_tick(
 
     try:
         store = D1ClawAutomationStore(db)
+        try:
+            # A tick that holds the runner's lock may end a run an earlier
+            # process left RUNNING; a cleanup failure never blocks the tick.
+            await _finalize_abandoned_runs(
+                env, store, db, observed_at, identity_authority,
+            )
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_scheduled_automation",
+                stage="finalize_abandoned_runs", exc=exc,
+            )
         pending, skipped_reasons, enabled_count, not_due_count = (
             await _scan_due_candidates(store, observed_at)
         )
@@ -641,6 +947,7 @@ async def run_scheduled_automation_tick(
                     identity_error or "identity_rpc_unbound"
                 )
 
+        await _read_tier_order_once(env)
         route_ok, central_route_model_id = await _central_route_model_id(db)
         if not route_ok:
             _log_reasons(Counter({"central_route_unavailable": len(pending)}))
@@ -674,8 +981,9 @@ async def run_scheduled_automation_tick(
             push_scope=push_scope,
             central_route_model_id=central_route_model_id,
             now=observed_at,
+            budget=_tick_budget(env),
         )
-        executed, skipped, failed, reasons = await _summarize_receipt(
+        executed, skipped, failed, deferred, reasons = await _summarize_receipt(
             receipt,
             store,
             pending,
@@ -686,6 +994,7 @@ async def run_scheduled_automation_tick(
         _log_reasons(_with_not_due(reasons, not_due_count))
         return LocalAutomationOutcome(
             state=_RAN, executed=executed, skipped=skipped, failed=failed,
+            deferred=deferred,
         )
     except Exception as exc:
         log_swallowed_failure(
@@ -718,6 +1027,7 @@ def _series_outcome(outcomes: list[LocalAutomationOutcome]) -> LocalAutomationOu
             executed=sum(outcome.executed for outcome in ran),
             skipped=sum(outcome.skipped for outcome in ran),
             failed=sum(outcome.failed for outcome in ran),
+            deferred=sum(outcome.deferred for outcome in outcomes),
         )
     for outcome in outcomes:
         if outcome.state == _IDLE and outcome.reason == "nothing_due":
@@ -755,8 +1065,15 @@ async def run_scheduled_automation_tick_series(
     )
     minutes: list[datetime] = [first]
     outcomes: list[LocalAutomationOutcome] = []
+    budget = _tick_budget(env)
+    unstarted_minutes = 0
     index = 0
     while index < len(minutes):
+        if index > 0 and budget is not None and not budget():
+            # Too little process time is left to finish one rule: the queued
+            # minutes after this one are counted, not started.
+            unstarted_minutes += len(minutes) - index
+            break
         minute = minutes[index]
         index += 1
         outcomes.append(
@@ -774,7 +1091,10 @@ async def run_scheduled_automation_tick_series(
         while last < current:
             last = last + timedelta(minutes=1)
             minutes.append(last)
-    return _series_outcome(outcomes)
+    outcome = _series_outcome(outcomes)
+    if unstarted_minutes:
+        outcome = replace(outcome, deferred=outcome.deferred + unstarted_minutes)
+    return outcome
 
 
 def run_scheduled_automation_tick_sync(
