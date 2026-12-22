@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -50,7 +51,7 @@ from kagent.claw_automation_trigger import (
     ClawAutomationTriggerBoundary,
 )
 
-from . import sqlite_settings
+from . import sqlite_settings, tier_order_runtime
 from .central_model_policy_d1 import D1CentralModelPolicyStore
 from .central_model_route_d1 import D1CentralModelRouteStore
 from .central_model_route_runtime import resolve_claw_tier_model_from_stores
@@ -409,6 +410,78 @@ def _tick_budget(env: Mapping[str, Any]) -> Callable[[], bool] | None:
     return within_budget
 
 
+#: One process runs the interrupted-run cleanup once: the same process observing
+#: the next minutes does not repeat it. Tests reset it per case.
+_ABANDONED_RUNS_CHECKED = False
+#: One process reads the model server's stored grade order once.
+_STARTUP_TIER_ORDER_READY = False
+#: The grade the scheduled route resolves — unchanged from before the stored
+#: order existed (the rule owner's own grade is not consulted here).
+_TICK_GRADE = "plus"
+
+
+def _tier_order_source(env: Mapping[str, Any]) -> Any | None:
+    """The reader the Chat server already composes for its grade order.
+
+    Origin and caller proof are the settings the server itself uses
+    (``settings.b14_base_url`` and the caller proof secret variable); no new
+    setting is introduced for the tick.
+    """
+
+    try:
+        from .b14_tier_order_source import HttpsTierOrderSource
+        from .config import Settings
+
+        settings = Settings.from_env()
+        origin = getattr(settings, "b14_base_url", None)
+        secret = os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET") or binding_value(
+            env, "PADIEM_B14_SERVICE_PROOF_SECRET"
+        )
+        if not origin or not isinstance(secret, str) or not secret:
+            return None
+        return HttpsTierOrderSource(origin, secret)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="tier_order_source", exc=exc,
+        )
+        return None
+
+
+async def _read_tier_order_once(env: Mapping[str, Any]) -> None:
+    """Read the model server's stored grade order once per process.
+
+    With no stored order read, the scheduled route resolves exactly as before
+    (the registry order). A failed read keeps that answer; the reader reports
+    only a bounded code, never a value.
+    """
+
+    global _STARTUP_TIER_ORDER_READY
+    if _STARTUP_TIER_ORDER_READY:
+        return
+    _STARTUP_TIER_ORDER_READY = True
+    source = _tier_order_source(env)
+    if source is None:
+        return
+    try:
+        await tier_order_runtime.refresh_grade_orders(source)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="tier_order_read", exc=exc,
+        )
+    finally:
+        close = getattr(source, "aclose", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="local_scheduled_automation",
+                    stage="tier_order_close", exc=exc,
+                )
+
+
 async def _finalize_abandoned_runs(
     env: Mapping[str, Any],
     store: Any,
@@ -416,33 +489,37 @@ async def _finalize_abandoned_runs(
     observed_at: datetime,
     identity_authority: Any | None,
 ) -> tuple[str, ...]:
-    """End the scheduled runs a dead tick left RUNNING, before this one starts.
+    """End the scheduled runs a dead tick left RUNNING, once per process.
 
     Only a tick that proves it holds the runner's exclusive lock may decide an
     earlier run is interrupted: while the lock is held no other tick process is
     alive (run-cron.sh takes ``flock -n`` and the python child inherits the
     locked descriptor), so any RUNNING scheduler row already in the store was
     left by a process that ended. Without that proof nothing is touched.
+
+    The read is bounded and index-served (RUNNING rows only, a fixed number
+    per workspace). One row that cannot be ended — a deleted rule, a legacy
+    rule without an execution intent, any store error — is counted and logged,
+    and the rows behind it are still processed.
     """
 
+    global _ABANDONED_RUNS_CHECKED
+    if _ABANDONED_RUNS_CHECKED:
+        return ()
+    _ABANDONED_RUNS_CHECKED = True
     if not _lock_held(env):
         return ()
     workspaces = await _candidate_workspaces(store)
     if not workspaces:
         return ()
-    has_running = False
+    running_by_workspace: list[tuple[str, list[Any]]] = []
     for workspace_id in workspaces:
-        for run in await _maybe_await(store.list_runs(workspace_id)):
-            status = getattr(run, "status", None)
-            value = str(getattr(status, "value", status)).lower()
-            # Any RUNNING row is worth the finalize pass; that pass itself
-            # decides from the occurrence-derived scheduler identity alone.
-            if value == "running":
-                has_running = True
-                break
-        if has_running:
-            break
-    if not has_running:
+        running = await _maybe_await(store.list_running_runs(
+            workspace_id, limit=_DEFAULT_RECOVERY_BOUND,
+        ))
+        if running:
+            running_by_workspace.append((workspace_id, list(running)))
+    if not running_by_workspace:
         return ()
 
     resolved_identity = identity_authority
@@ -460,12 +537,11 @@ async def _finalize_abandoned_runs(
     history_store = D1HistoryStore(db)
     push_store, push_sender, push_scope = _push_delivery_parts(env, db)
     ended: list[str] = []
-    for workspace_id in workspaces:
-        for run in await _maybe_await(store.list_runs(workspace_id)):
+    failed = 0
+    for workspace_id, running in running_by_workspace:
+        for run in running:
             if len(ended) >= _DEFAULT_RECOVERY_BOUND:
                 break
-            if getattr(run, "status", None) is not ClawScheduledRunStatus.RUNNING:
-                continue
             if run.workspace_id != workspace_id:
                 continue
             if run.scheduled_time > observed_at:
@@ -476,31 +552,40 @@ async def _finalize_abandoned_runs(
                 "sched_run", workspace_id, run.rule_id, run.scheduled_time,
             ):
                 continue
-            rule = await _maybe_await(store.get_rule(run.rule_id, workspace_id))
-            owner = None
-            if rule is not None and rule.owner_ref is not None:
-                try:
-                    resolved = await resolver.resolve_owner(
-                        owner_ref=rule.owner_ref,
-                        workspace_id=workspace_id,
-                        canonical_subject_id=rule.canonical_subject_id,
-                        now=observed_at,
-                    )
-                    if getattr(resolved, "workspace_id", None) == workspace_id:
-                        owner = resolved
-                except Exception as exc:
-                    log_swallowed_failure(
-                        _LOG, event="local_scheduled_automation",
-                        stage="interrupted_owner_resolution", exc=exc,
-                    )
-                    owner = None
-            stopped = await finalize_interrupted_scheduled_run(
-                store=store, rule=rule, scheduled_run=run, completed_at=observed_at,
-            )
-            ended.append(run.run_id)
+            try:
+                rule = await _maybe_await(store.get_rule(run.rule_id, workspace_id))
+                owner = None
+                if rule is not None and rule.owner_ref is not None:
+                    try:
+                        resolved = await resolver.resolve_owner(
+                            owner_ref=rule.owner_ref,
+                            workspace_id=workspace_id,
+                            canonical_subject_id=rule.canonical_subject_id,
+                            now=observed_at,
+                        )
+                        if getattr(resolved, "workspace_id", None) == workspace_id:
+                            owner = resolved
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            _LOG, event="local_scheduled_automation",
+                            stage="interrupted_owner_resolution", exc=exc,
+                        )
+                        owner = None
+                # A deleted rule or a legacy rule without an execution intent
+                # still ends here: the exit records the interrupted failure and
+                # the run is over; only its visible projection needs the rule.
+                stopped = await finalize_interrupted_scheduled_run(
+                    store=store, rule=rule, scheduled_run=run, completed_at=observed_at,
+                )
+                ended.append(run.run_id)
+            except Exception as exc:
+                failed += 1
+                log_swallowed_failure(
+                    _LOG, event="local_scheduled_automation",
+                    stage="finalize_abandoned_run", exc=exc,
+                )
+                continue
             if rule is None or owner is None:
-                # The row is ended either way; its visible projection needs the
-                # rule and a resolvable owner.
                 continue
             try:
                 await project_ended_scheduled_run(
@@ -521,6 +606,8 @@ async def _finalize_abandoned_runs(
             break
     if ended:
         _LOG.info("local_automation_tick interrupted_finalized=%d", len(ended))
+    if failed:
+        _LOG.info("local_automation_tick interrupted_failed=%d", failed)
     return tuple(ended)
 
 
@@ -652,6 +739,13 @@ async def _central_route_model_id(db: Any) -> tuple[bool, str | None]:
     if not resolution.ok:
         return False, None
     model_id = resolution.model_id if resolution.source == "central" else None
+    if model_id is None and tier_order_runtime.cached_primary(_TICK_GRADE) is not None:
+        # The stored grade order read at process start replaces the registry
+        # order here exactly as it does for the Chat server (#10261): the
+        # grade's first stored model is the execution model, and the model
+        # server continues the stored order behind it. With no stored order
+        # this stays None, the behaviour before the order existed.
+        model_id = resolution.model_id
     return True, model_id
 
 
@@ -853,6 +947,7 @@ async def run_scheduled_automation_tick(
                     identity_error or "identity_rpc_unbound"
                 )
 
+        await _read_tier_order_once(env)
         route_ok, central_route_model_id = await _central_route_model_id(db)
         if not route_ok:
             _log_reasons(Counter({"central_route_unavailable": len(pending)}))

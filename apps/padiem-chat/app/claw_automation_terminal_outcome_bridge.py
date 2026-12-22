@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from types import SimpleNamespace
 from datetime import datetime, timezone
 import hashlib
 import inspect
@@ -505,8 +506,28 @@ async def finalize_interrupted_scheduled_run(
     rewrite a terminal result.
     """
 
-    plan = plan_canonical_scheduled_execution(rule, scheduled_run)
-    current = await _read_existing_row(store=store, plan=plan)
+    plan = None
+    current = None
+    if rule is not None:
+        try:
+            plan = plan_canonical_scheduled_execution(rule, scheduled_run)
+            current = await _read_existing_row(store=store, plan=plan)
+        except Exception:
+            # A deleted rule, or a legacy rule with no execution intent, cannot
+            # build a canonical plan. The row is still the scheduler's own
+            # occurrence and is ended below by its own identity.
+            plan = None
+            current = None
+    if plan is None:
+        plan = SimpleNamespace(
+            rule=SimpleNamespace(
+                workspace_id=scheduled_run.workspace_id,
+                rule_id=scheduled_run.rule_id,
+            ),
+            scheduled_run=scheduled_run,
+            run=SimpleNamespace(run_id=scheduled_run.run_id),
+        )
+        current = scheduled_run
     if current.status is not ClawScheduledRunStatus.RUNNING:
         return ScheduledOutcomeProjection(current, None, current.output)
     projection = _project_status(

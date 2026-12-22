@@ -101,6 +101,20 @@ class _FakeIdentity:
 
 
 
+@pytest.fixture(autouse=True)
+def _fresh_process_state(monkeypatch: pytest.MonkeyPatch):
+    """Each case is a fresh tick process: no startup read, no cleanup yet."""
+
+    from app import tier_order_runtime as order_runtime
+
+    monkeypatch.setattr(lsa, "_ABANDONED_RUNS_CHECKED", False)
+    monkeypatch.setattr(lsa, "_STARTUP_TIER_ORDER_READY", False)
+    monkeypatch.setattr(lsa, "_tier_order_source", lambda env: None)
+    order_runtime.reset()
+    yield
+    order_runtime.reset()
+
+
 def _connect(tmp_path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(
         str(tmp_path / "chat.sqlite3"), isolation_level=None, check_same_thread=False,
