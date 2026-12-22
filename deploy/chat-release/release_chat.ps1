@@ -412,11 +412,50 @@ function Get-Com2UnitState([string]$UnitName) {
 }
 
 function Assert-Com2DeploySummary([string]$Summary) {
-    # chat:SKIP is a valid outcome: deploy_from_main.sh skips the chat unit
-    # when the release changes no chat-runtime path (e.g. a pages/build-only
-    # release). Any :FAIL, or a chat state other than PASS/SKIP, aborts.
-    if (-not $Summary -or $Summary -match ":FAIL" -or $Summary -notmatch "chat:(PASS|SKIP)") {
-        throw "STEP2_FAIL: COM2 deploy did not end chat:PASS/SKIP without FAIL ($Summary)"
+    # Every service word in the summary must carry one of the verdicts that
+    # deploy_from_main.sh emits for a healthy run. Anything else (FAIL,
+    # ROLLBACK_FAILED, ROLLBACK_REQUIRED, PREPARE_FAILED, NOT_ATTEMPTED, HELD,
+    # ROLLBACK, WOULD_DEPLOY, an unknown word, a halt:<service> token or a
+    # missing service token) stops the release here: 2026-12-22 06:44 the queue
+    # rolled back with ROLLBACK_FAILED and the summary passed as if nothing
+    # happened, so the Worker and front steps ran on top of a broken PC lane.
+    #   chat p01 b14 queue executor             PASS or SKIP
+    #   file-lane                               PASS, SKIP or INSTALL_PENDING
+    #                                           (#8010: its installer runs later)
+    #   queue_presence                          PASS, SKIP or UNVERIFIABLE (no PC
+    #                                           was online before the deploy)
+    #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
+    #                                           harness mismatch is a warning)
+    # Any ":FAIL" anywhere (the ai word included) still stops the release, as it
+    # always did; the ai word has no other rule here.
+    if (-not $Summary) {
+        throw "STEP2_FAIL: COM2 deploy summary is empty ($Summary)"
+    }
+    if ($Summary -match ":FAIL") {
+        throw "STEP2_FAIL: COM2 deploy summary carries a FAIL ($Summary)"
+    }
+    $allowed = @{
+        "chat" = @("PASS", "SKIP"); "p01" = @("PASS", "SKIP"); "b14" = @("PASS", "SKIP")
+        "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP", "INSTALL_PENDING")
+        "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
+        "tools_serialization" = @("PASS", "SKIP", "ERROR")
+    }
+    foreach ($token in ($Summary -split "\s+")) {
+        if ($token -notmatch "^([A-Za-z0-9_-]+):(.*)$") { continue }
+        $name = $Matches[1]
+        $word = $Matches[2]
+        if ($name -eq "halt") {
+            throw "STEP2_FAIL: COM2 deploy halted at $word ($Summary)"
+        }
+        if ($allowed.ContainsKey($name) -and ($allowed[$name] -cnotcontains $word)) {
+            Write-Host "STEP2_FAIL: COM2 deploy summary carries $($name):$($word)"
+            throw "STEP2_FAIL: COM2 deploy did not end every service healthy ($Summary)"
+        }
+    }
+    foreach ($service in @("chat", "p01", "b14", "queue", "executor")) {
+        if ($Summary -cnotmatch "(^|\s)$([regex]::Escape($service)):(PASS|SKIP)(\s|$)") {
+            throw "STEP2_FAIL: COM2 deploy summary is missing the $service verdict ($Summary)"
+        }
     }
 }
 

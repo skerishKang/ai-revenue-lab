@@ -647,6 +647,8 @@
             <p id="clawAutomationError" data-locale-key="claw-automation-error" hidden>자동화 규칙을 불러오지 못했습니다.</p>
             <p id="clawAutomationForbidden" data-locale-key="claw-automation-forbidden" hidden>이 워크스페이스의 자동화 규칙을 볼 권한이 없습니다.</p>
             <p class="claw-inbox-empty tool-empty" id="clawAutomationEmpty" data-locale-key="claw-automation-empty" hidden>등록된 자동화 규칙이 없습니다.</p>
+            <!-- #10253: 서버가 알려 준 예약 실행 상태가 꺼짐일 때만 보인다. 규칙 저장은 막지 않는다. -->
+            <p class="claw-inbox-help claw-automation-schedule-notice" id="clawAutomationScheduleNotice" role="status" data-locale-key="claw-automation-schedule-off" hidden>예약 실행은 아직 준비 중이에요. 규칙은 저장되지만 정해진 시각에 자동으로 돌지는 않아요.</p>
           </div>
           <p class="claw-inbox-help" id="clawAutomationToggleStatus" role="status" aria-live="polite" hidden></p>
           <form class="calendar-record-form claw-automation-edit-form" id="clawAutomationEditForm" hidden novalidate aria-labelledby="clawAutomationEditTitle">

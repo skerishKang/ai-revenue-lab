@@ -63,6 +63,25 @@ async def admin_members(request):
         request, {'ok': True, 'members': members, 'next_cursor': next_cursor}))
 
 
+async def _queue_pc_link_count(request, user_id):
+    """회원의 PC 연결 수를 원본(큐)에서 센다. 셀 수 없으면 None = 확인 실패."""
+    pairing = getattr(request.app.state, 'pc_device_pairing_store', None)
+    lister = getattr(pairing, 'list_links', None)
+    if not callable(lister):
+        return None
+    try:
+        links = await lister(user_id=user_id)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="ops_member_routes", stage="member_pc_link_count", exc=exc)
+        return None
+    if not isinstance(links, list):
+        return None
+    # 예전 셈(state='active')과 같다: 일시중지도 active 행이고, 바뀐(replaced) 행은 아니다.
+    return sum(1 for link in links
+               if isinstance(link, dict) and link.get('state') in ('active', 'paused'))
+
+
 async def admin_member_detail(request):
     denied = await _central_admin(request)
     if denied is not None:
@@ -77,6 +96,8 @@ async def admin_member_detail(request):
         return _error('ops_member_not_found', 404)
     except OpsMemberUnavailable:
         return _error('ops_member_unavailable', 503)
+    if member.get('pc_link_count') is None:
+        member['pc_link_count'] = await _queue_pc_link_count(request, user_id)
     actor = _actor(request)
     audit = _audit_store(request)
     if audit is not None and actor:

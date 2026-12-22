@@ -873,6 +873,22 @@ async def _account_delete_identity(request, *, bookai_subject_id: str | None):
     return None, {"db": db, "user_id": user_id, "row": row, "email": email}
 
 
+async def _queue_pc_link_devices(request, user_id):
+    """2단계: 큐가 PC 연결의 원본이면 이 계정의 기기를 큐에서 읽는다.
+
+    큐가 없으면 None 이고 정리 대상은 지금처럼 Chat DB 에서 읽는다. 읽기 실패는 그대로
+    올려 보내 탈퇴를 멈춘다(아무것도 지우기 전이라 다시 시도하면 된다).
+    """
+    if getattr(request.app.state, "queue_client", None) is None or not user_id:
+        return None
+    pairing = getattr(request.app.state, "pc_device_pairing_store", None)
+    links = await pairing.list_links(user_id=user_id)
+    if not isinstance(links, list):
+        raise RuntimeError("queue link list unusable")
+    return [link["mesh_node_id"] for link in links
+            if isinstance(link, dict) and isinstance(link.get("mesh_node_id"), str)]
+
+
 async def _account_delete_impl(request, *, delete_all_services: bool,
                                bookai_subject_id: str | None, preparation: dict[str, str]) -> JSONResponse:
     """Delete Chat data, then unlink the completed product deletion from the authority."""
@@ -916,6 +932,7 @@ async def _account_delete_impl(request, *, delete_all_services: bool,
         workspace_ref = await _google_workspace_ref(request, user_id) if user_id else None
         cleanup_targets = await collect_cleanup_targets(
             db, user_id, google_workspace_ref=workspace_ref,
+            pc_link_devices=await _queue_pc_link_devices(request, user_id),
         ) if user_id else []
     except Exception as exc:
         log_swallowed_failure(
@@ -1236,6 +1253,13 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
 
     queue_client = getattr(request.app.state, "queue_client", None)
     include_pc_queue_data = queue_client is None
+    try:
+        # 큐가 PC 기록을 지우기 전에 정리 대상 기기를 큐에서 읽어 둔다.
+        pc_link_devices = await _queue_pc_link_devices(request, user_id)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="account_deletion", stage="account_delete_rpc_queue_devices", exc=exc)
+        return JSONResponse({"error": {"code": "account_delete_queue_unavailable"}}, status_code=503)
     if queue_client is not None:
         pairing_store = getattr(request.app.state, "pc_device_pairing_store", None)
         cleanup = getattr(pairing_store, "delete_account_pc_data", None)
@@ -1255,7 +1279,7 @@ async def chat_account_delete_rpc(request) -> JSONResponse:
         shadow_subject = await _shadow_canonical_subject(db, user_id)
         workspace_ref = await _google_workspace_ref(request, user_id)
         cleanup_targets = await collect_cleanup_targets(
-            db, user_id, google_workspace_ref=workspace_ref,
+            db, user_id, google_workspace_ref=workspace_ref, pc_link_devices=pc_link_devices,
         )
         subjects = bookai_subjects(
             row.get("provider_subject"),

@@ -980,7 +980,7 @@ class MeshQueueScenarioTest(DeployHarness):
         self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
 
     def test_queue_code_is_staged_from_the_mirror_and_restarts(self) -> None:
-        (self.queue / "queue.env").write_text("MESH_QUEUE_DB_PATH=/keep\n", encoding="utf-8")
+        (self.queue / "queue.env").write_text(self._quiet_queue_env(), encoding="utf-8")
         (self.queue / "queue.sqlite3").write_text("data", encoding="utf-8")
         (self.queue / "src").mkdir()
         result = self._run_apply()
@@ -1001,7 +1001,7 @@ class MeshQueueScenarioTest(DeployHarness):
         )
         # The operator's state is never part of a deploy.
         self.assertEqual(
-            (self.queue / "queue.env").read_text(encoding="utf-8"), "MESH_QUEUE_DB_PATH=/keep\n"
+            (self.queue / "queue.env").read_text(encoding="utf-8"), self._quiet_queue_env()
         )
         self.assertTrue((self.queue / "queue.sqlite3").is_file())
         self.assertTrue((self.queue / "src").is_dir())
@@ -1095,7 +1095,7 @@ class QueueInstallerSyncTest(DeployHarness):
             target = self._installed(name)
             target.write_text(f"# stale {name}\n", encoding="utf-8")
             target.chmod(0o604 if name.endswith(".sh") else 0o644)
-        (self.queue / "queue.env").write_text("MESH_QUEUE_DB_PATH=/keep\n", encoding="utf-8")
+        (self.queue / "queue.env").write_text(self._quiet_queue_env(), encoding="utf-8")
         (self.queue / "service-secret.txt").write_text("keep-secret\n", encoding="utf-8")
 
     def _installed(self, name: str) -> Path:
@@ -1153,7 +1153,7 @@ class QueueInstallerSyncTest(DeployHarness):
         # A changed unit needs exactly one reload; the queue's state is untouched.
         self.assertEqual(self._calls().count("systemctl daemon-reload"), 1, self._calls())
         self.assertEqual(
-            (self.queue / "queue.env").read_text(encoding="utf-8"), "MESH_QUEUE_DB_PATH=/keep\n"
+            (self.queue / "queue.env").read_text(encoding="utf-8"), self._quiet_queue_env()
         )
         self.assertEqual(
             (self.queue / "service-secret.txt").read_text(encoding="utf-8"), "keep-secret\n"

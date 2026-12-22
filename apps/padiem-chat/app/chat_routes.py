@@ -21,6 +21,7 @@ from .journal_host import ensure_journal_visible
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .auto_grounding import AutoGroundingService, auto_grounding_may_continue, auto_grounding_skip_fields
 from .native_calendar_intent import parse_native_calendar_intent, try_native_calendar_chat
+from .claw_automation_scheduler_state import automation_schedule_note
 from .native_calendar_adapter import NativeCalendarAdapterError
 from .chat_connector_tools import GOOGLE_CALENDAR_CONNECT_NOTE, connector_connect_text, google_calendar_named, calendar_read_reachable, CALENDAR_READ_TOOL_NAME, CONNECTOR_UNAVAILABLE_NOTE, google_connector_intent, google_connector_turn_for_text, is_connector_tool_name
 from .chat_connection_guidance import api_chat_stream_connection_guide, direct_note_sse_response
@@ -244,6 +245,17 @@ def join_system_context(*parts: Any) -> str | None:
         part for part in parts if isinstance(part, str) and part.strip()
     )
     return joined or None
+
+
+def automation_turn_note(request: Any, user_text: Any) -> str:
+    """#10253: the off-truth for a chat turn that asks for recurring work."""
+
+    return automation_schedule_note(
+        user_text,
+        source=getattr(
+            request.app.state, "claw_automation_execution_target_authority", None
+        ),
+    )
 
 
 async def _chat_connector_tools_for_turn(
@@ -1105,6 +1117,10 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
             ),
         ) if note_applies else ""
     )
+    # #10253: a turn that asks for recurring work gets the server's own truth
+    # about scheduled execution while the switch is off (empty when it is on or
+    # the turn is unrelated), so the model cannot promise a daily run.
+    automation_note = automation_turn_note(request, turn_user_text)
     # #5573 (3-B-2): only a verified PC account on a tools-declaring route
     # receives the PC tools; every other turn keeps the request bytes it
     # had before this slice. A project turn runs on its own reference
@@ -1114,7 +1130,7 @@ async def _api_chat_stream_dispatch_prepare(request, timing, client, messages, u
     stream = client.stream_text_auto(
         messages,
         skill=skill,
-        additional_system_context=join_system_context(reference_context, pc_note, connector_note, MAIL_CARD_GUIDE if a2ui_cards else ""),
+        additional_system_context=join_system_context(reference_context, pc_note, connector_note, automation_note, MAIL_CARD_GUIDE if a2ui_cards else ""),
         **({"tools": turn_tools, "tool_choice": "auto"} if turn_tools else {}),
     )
     timing.mark("lane")

@@ -752,6 +752,15 @@ def _rpc_db(*, user_row=None, batch=returns([])):
 
     return SimpleNamespace(prepare=lambda sql: Stmt(), batch=batch)
 
+def _queue_pairing(**methods):
+    """Queue pairing store: the account's links (read first, #10255), then the given cleanup."""
+    async def list_links(*, user_id):
+        assert user_id == USER
+        return [{"link_id": "link_1", "user_id": USER, "mesh_node_id": DEVICE, "label": "PC",
+                 "state": "active", "roots": []}]
+
+    return SimpleNamespace(list_links=list_links, **methods)
+
 def _impl_patches(monkeypatch, db, row=None):
     fields = dict(db=db, user_id=USER, email=MEMBER_EMAIL,
                   row=row if row is not None else {"provider_subject": MEMBER_SUBJECT})
@@ -820,7 +829,7 @@ async def test_account_delete_queue_cleanup_failure_logs(monkeypatch, caplog):
     _impl_patches(monkeypatch, _delete_db())
     monkeypatch.setattr(ad, "_active_product_links", returns([{"product_id": "b62"}]))
     monkeypatch.setattr(ad, "_revoke_canonical_session", returns(None))
-    pairing = SimpleNamespace(delete_account_pc_data=broken)
+    pairing = _queue_pairing(delete_account_pc_data=broken)
     await _logged(caplog, ad, "account_delete_queue_cleanup",
                   _run_impl(_impl_request(queue_client=object(), pc_device_pairing_store=pairing)), status=503)
 
@@ -852,7 +861,7 @@ async def test_account_delete_rpc_row_lookup_failure_logs(monkeypatch, caplog):
 
 async def test_account_delete_rpc_queue_cleanup_failure_logs(monkeypatch, caplog):
     _rpc_patches(monkeypatch)
-    pairing = SimpleNamespace(delete_account_pc_data=broken)
+    pairing = _queue_pairing(delete_account_pc_data=broken)
     request = _rpc_request(_rpc_db(user_row={"id": USER, "provider_subject": None}),
                            queue_client=object(), pc_device_pairing_store=pairing)
     await _logged(caplog, ad, "account_delete_rpc_queue_cleanup", ad.chat_account_delete_rpc(request),

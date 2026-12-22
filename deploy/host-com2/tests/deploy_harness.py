@@ -33,7 +33,9 @@ FAKE_INSTALL = """#!/usr/bin/env bash
 set -euo pipefail
 svc={svc}
 echo "install ${{svc}} $*" >> "$FAKE_LOG"
-if [[ $svc == p01 ]]; then
+# hook_<svc>: a test's own step inside the installer (e.g. a source that vanishes).
+[[ -f "$FAKE_ROOT/hook_${{svc}}" ]] && bash "$FAKE_ROOT/hook_${{svc}}"
+if [[ $svc == p01 && ! -f "$FAKE_ROOT/no_snapshot_p01" ]]; then
   snap="$P01_ROOT/rollback/p01.fake${{RANDOM}}"
   mkdir -p "$snap"
   printf '%s
@@ -130,6 +132,8 @@ case "$1" in
     key="$FAKE_ROOT/starts_${2}"
     n=$(cat "$key" 2>/dev/null || echo 0)
     echo $((n + 1)) > "$key"
+    # on_start_<unit>: what the started process does first (e.g. a PC beat).
+    [[ -f "$FAKE_ROOT/on_start_$2" ]] && bash "$FAKE_ROOT/on_start_$2"
     # The second start of one unit in a single run is the rollback start. The
     # broken-release knobs model the failure of the NEW release only, so the
     # rollback start clears them: the old release is healthy by construction.
@@ -468,6 +472,8 @@ class DeployHarness(unittest.TestCase):
             "PADIEM_COM2_PORT_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_STOP_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_WAIT_POLL_INTERVAL": "0",
+            "PADIEM_COM2_QUEUE_PRESENCE_WAIT": "3",
+            "PADIEM_COM2_QUEUE_PRESENCE_POLL": "1",
             "PADIEM_COM2_DEPLOY_LOCK": str(self.state / "deploy.lock"),  # #9894 fixture lock
             "PADIEM_COM2_DEPLOY_LOCK_WAIT": "0",
             # The script's release switches and drift proofs read through real
@@ -541,9 +547,26 @@ sys.exit(0 if code == "none" else 1)
                     "INSERT OR REPLACE INTO padiem_local_migration_ledger VALUES (?, ?)",
                     (name, "2026-10-31T00:00:00+00:00"),
                 )
+            # Production's Chat database carries an EMPTY table of the name the
+            # queue's presence beat uses; the beat itself lives in the queue
+            # database (12-22: reading this one always ended "unverifiable").
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS mesh_device_presence ("
+                "device_id TEXT PRIMARY KEY, connected INTEGER NOT NULL, "
+                "received_at TEXT NOT NULL, credential_generation INTEGER NOT NULL, "
+                "source TEXT NOT NULL DEFAULT 'broker')"
+            )
             con.commit()
         finally:
             con.close()
+
+    def _quiet_queue_env(self) -> str:
+        """queue.env text naming a readable queue database no PC has beaten into."""
+        path = self.tmp / "keep.sqlite3"
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE IF NOT EXISTS mesh_device_presence (received_at TEXT)")
+        con.close()
+        return f"MESH_QUEUE_DB_PATH={path}\n"
 
     def _head(self) -> str:
         return self._git(str(self.ops), "rev-parse", "HEAD")
