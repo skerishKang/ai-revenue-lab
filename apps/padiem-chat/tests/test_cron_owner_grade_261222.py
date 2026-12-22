@@ -454,6 +454,29 @@ async def test_an_unreadable_grade_is_not_run_and_the_reason_is_recorded(
     assert [run.status for run in await _runs(tmp_path)] == [ClawScheduledRunStatus.PENDING]
 
 
+async def test_an_unbuildable_grade_authority_runs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+):
+    """등급 판정 권위 자체를 만들지 못하면 어느 등급으로도 실행하지 않는다."""
+    await _seed(tmp_path, make_rule(rule_id=RULE_ID), tier="MAX")
+    adapter = _WireAdapter()
+    caplog.set_level(logging.INFO, logger="app.local_scheduled_automation")
+
+    def _broken(env, db):
+        raise RuntimeError("member authority unavailable")
+
+    monkeypatch.setattr(lsa, "build_run_grade_authority", _broken)
+
+    outcome = await run_scheduled_automation_tick(
+        _env(tmp_path), now=NOW, adapter=adapter, identity_authority=_Identity(),
+    )
+
+    assert (outcome.executed, outcome.skipped, outcome.failed) == (0, 1, 0)
+    assert adapter.runner.requests == []
+    assert "owner_grade_unavailable=1" in caplog.text
+    assert [run.status for run in await _runs(tmp_path)] == [ClawScheduledRunStatus.PENDING]
+
+
 # ── 저장된 등급 순서: 등급마다 자기 순서의 첫 모델 ──────────────────────────
 
 async def test_a_stored_order_gives_each_grade_its_own_first_model(

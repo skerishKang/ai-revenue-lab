@@ -52,11 +52,6 @@ from kagent.claw_automation_trigger import (
 )
 
 from . import sqlite_settings, tier_order_runtime
-from .claw_automation_run_grade import (
-    REFUSAL_GRADE_UNREADABLE,
-    OwnerRunGradeRefusal,
-    build_run_grade_authority,
-)
 from .claw_automation_due_workspace_discovery import (
     _MAX_DISCOVERY_PAGE_SIZE,
     _MAX_WORKSPACES_PER_PASS,
@@ -70,6 +65,11 @@ from .claw_automation_terminal_outcome_bridge import (
     finalize_interrupted_scheduled_run,
 )
 from .claw_automation_owner_resolution import ClawAutomationOwnerResolver
+from .claw_automation_run_grade import (
+    REFUSAL_GRADE_UNREADABLE,
+    OwnerRunGradeRefusal,
+    build_run_grade_authority,
+)
 from .claw_automation_scheduled_execution import compose_scheduled_automation_execution
 from .claw_automation_store import D1ClawAutomationStore
 from .claw_push_subscriptions import D1ClawPushSubscriptionStore
@@ -417,6 +417,7 @@ def _tick_budget(env: Mapping[str, Any]) -> Callable[[], bool] | None:
 _ABANDONED_RUNS_CHECKED = False
 #: One process reads the model server's stored grade order once.
 _STARTUP_TIER_ORDER_READY = False
+
 
 def _tier_order_source(env: Mapping[str, Any]) -> Any | None:
     """The reader the Chat server already composes for its grade order.
