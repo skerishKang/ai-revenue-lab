@@ -48,6 +48,7 @@ from kagent.claw_automation_trigger import (
     ClawAutomationTriggerBoundary,
 )
 
+from . import sqlite_settings
 from .central_model_policy_d1 import D1CentralModelPolicyStore
 from .central_model_route_d1 import D1CentralModelRouteStore
 from .central_model_route_runtime import resolve_claw_tier_model_from_stores
@@ -61,7 +62,6 @@ from .claw_automation_scheduled_execution import compose_scheduled_automation_ex
 from .claw_automation_store import D1ClawAutomationStore
 from .claw_push_subscriptions import D1ClawPushSubscriptionStore
 from .claw_web_push_sender import VapidAuthority, WebPushSender
-from . import sqlite_settings
 from .control_plane_identity import IdentityBridgeError
 from .control_plane_identity_shadow import D1IdentityShadowStore
 from .control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority
