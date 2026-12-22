@@ -35,6 +35,7 @@ import _support.pc_device_pairing as pairing            # noqa: E402
 # 시험은 배포 본문 핀(함수 범위·순서·부재 금지)과 실행 관찰을 단언한다. 이
 # 모듈은 원문 read를 갖지 않는다.
 from _support import helper_install_source
+from _support.pc_rollout_row import record_candidate
 
 from app.pc_device_pairing_routes import (                # noqa: E402
     PC_PAIRING_CONNECT_EXE_MARKER,
@@ -235,8 +236,10 @@ def test_the_handoff_names_the_same_helper_pair() -> None:
     store = pairing.store()
     app = pairing.app_with(store)
     app.state.pc_pairing_install_url = AGENT_URL
-    app.state.pc_pairing_user_helper_url = HELPER_URL
+    release_url = "https://downloads.example.padiem.net/pc-helper/0.3.0-rc1/padiem-user-helper.exe"
+    app.state.pc_pairing_user_helper_url = release_url
     app.state.pc_pairing_user_helper_sha256 = HELPER_SHA
+    record_candidate(app.state)
     issued = pairing.run(store.issue_code(user_id=pairing.OWNER, issued_at=pairing._now()))
 
     async def once():
@@ -248,7 +251,7 @@ def test_the_handoff_names_the_same_helper_pair() -> None:
     response = pairing.run(once())
     assert response.status_code == 200, response.text
     handoff = response.json()["handoff"]
-    assert handoff["user_helper_url"] == HELPER_URL
+    assert handoff["user_helper_url"] == release_url
     assert handoff["user_helper_sha256"] == HELPER_SHA
 
 

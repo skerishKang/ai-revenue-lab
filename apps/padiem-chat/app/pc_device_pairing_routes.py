@@ -923,18 +923,16 @@ async def _install_helper_pair(state):
     from .pc_helper_version_routes import helper_manifest
     from .pc_helper_rollout import device_offer
 
-    pair = user_helper_config(getattr(state, "pc_pairing_user_helper_url", None),
-                              getattr(state, "pc_pairing_user_helper_sha256", None))
     manifest = helper_manifest(state)
     if manifest is None:
-        return pair
+        return None
     try:
         selected = await device_offer(state, manifest)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_device_pairing_routes", stage="install_helper_pair", exc=exc)
         return None
-    return selected["download_url"], selected["sha256"]
+    return (selected["download_url"], selected["sha256"]) if selected else None
 
 async def pc_pairing_handoff(request: Request) -> JSONResponse:
     """Turn a code the PC already holds into the tag and installer it needs.

@@ -1860,18 +1860,19 @@ class D1PcPairingStore:
         # Compare-and-set: a stale operator cannot reopen a paused release.
         data = json.dumps(plan, sort_keys=True, separators=(",", ":"))
         stamp = _stamp(now)
+        # The statement itself says who won: two equal writes in one millisecond
+        # would both match a row read back afterwards.
         if revision == 0:
-            await self._run(
+            written = await self._first(
                 "INSERT INTO pc_helper_rollout (singleton, revision, plan_json, updated_at) "
-                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING", data, stamp,
+                "VALUES (1,1,?,?) ON CONFLICT(singleton) DO NOTHING RETURNING revision", data, stamp,
             )
         else:
-            await self._run(
+            written = await self._first(
                 "UPDATE pc_helper_rollout SET revision=revision+1, plan_json=?, updated_at=? "
-                "WHERE singleton=1 AND revision=?", data, stamp, revision,
+                "WHERE singleton=1 AND revision=? RETURNING revision", data, stamp, revision,
             )
-        row = await self.load_helper_rollout()
-        return row == {"revision": revision + 1, "plan": plan, "updated_at": stamp}
+        return written is not None
 
     async def managed_owner_for_device(self, *, device_id: str) -> list[dict[str, Any]]:
         """Read-only: at most two current managed links; ambiguity refuses."""

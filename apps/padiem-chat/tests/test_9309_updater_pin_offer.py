@@ -8,6 +8,7 @@ from app.app_factory import create_app
 from app.pc_helper_update import UPDATER_SHA256, updater_download_url
 from app.pc_helper_version_routes import HELPER_VERSION_PATH, MIN_SUPPORTED_VERSION
 from _support.ops_audit_helpers import SETTINGS
+from _support.pc_rollout_row import record_candidate
 
 URL = "https://downloads.example.test/pc-helper/0.3.0-rc1/padiem-user-helper.exe"
 SHA = "a" * 64
@@ -21,6 +22,7 @@ def _answer(monkeypatch, value):
     app = create_app(settings=SETTINGS, history_store=object())
     app.state.pc_pairing_user_helper_url = URL
     app.state.pc_pairing_user_helper_sha256 = SHA
+    record_candidate(app.state)
     with TestClient(app) as client:
         return client.get(HELPER_VERSION_PATH).json()
 

@@ -525,7 +525,7 @@ def test_the_hub_labels_the_view_only_role_and_hands_it_to_the_module():
 
 def test_the_write_buttons_carry_the_marker_the_module_locks():
     hub, models = _hub_html(), _models_html()
-    for marker in ("opsPcRolloutInitialize", "opsPcRolloutSave", "opsPcRolloutNext",
+    for marker in ("opsPcRolloutAdopt", "opsPcRolloutSave", "opsPcRolloutNext",
                    "opsPcRolloutPause", "opsPcRefreshPreview", "opsPcRefreshApply",
                    "opsScoreSubmit", "opsNewsSubmit"):
         line = next(line for line in hub.splitlines() if f'id="{marker}"' in line)

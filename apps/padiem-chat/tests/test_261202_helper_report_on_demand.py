@@ -407,7 +407,7 @@ def test_a_staged_rollout_finds_the_installer_pc_from_a_report_read_for_the_look
     monkeypatch.setattr(rollout, "load_plan", load_plan)
 
     async def body():
-        return await rollout.device_offer(world.state, {}, device_id=GUID, install_id=True)
+        return await rollout.updater_offer(world.state, {}, device_id=GUID)
 
     offered = run_with_executor(world, body)
     assert offered["sha256"] == "e" * 64, "the managed PC is in the internal stage"
@@ -417,7 +417,7 @@ def test_a_staged_rollout_finds_the_installer_pc_from_a_report_read_for_the_look
     silent.db.execute(
         "INSERT INTO pc_device_links (link_id,user_id,mesh_node_id,state,created_at,updated_at,managed_at) "
         "VALUES ('1','usr_" + "a" * 32 + "',?,'active',?,?,?)", (managed, STAMP, STAMP, STAMP))
-    assert asyncio.run(rollout.device_offer(silent.state, {}, device_id=GUID, install_id=True))["sha256"] == OLD_SHA
+    assert asyncio.run(rollout.updater_offer(silent.state, {}, device_id=GUID))["sha256"] == OLD_SHA
 
 
 def test_an_installer_that_is_not_an_install_id_reads_no_pc(quick, monkeypatch):
@@ -429,8 +429,8 @@ def test_an_installer_that_is_not_an_install_id_reads_no_pc(quick, monkeypatch):
     monkeypatch.setattr(rollout, "load_plan", load_plan)
 
     async def body():
-        await rollout.device_offer(world.state, {}, device_id=PC, install_id=True)
-        await rollout.device_offer(world.state, {}, device_id="not-a-guid", install_id=True)
+        await rollout.updater_offer(world.state, {}, device_id=PC)
+        await rollout.updater_offer(world.state, {}, device_id="not-a-guid")
 
     run_with_executor(world, body)
     assert world.reads == []

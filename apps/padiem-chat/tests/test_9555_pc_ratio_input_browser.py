@@ -191,7 +191,7 @@ def test_pc_rollout_write_buttons_are_locked_for_view_only_session():
                         state="attached", timeout=15000)
                     locks = page.evaluate(
                         LOCK_JS,
-                        ["opsPcRolloutInitialize", "opsPcRolloutSave",
+                        ["opsPcRolloutAdopt", "opsPcRolloutSave",
                          "opsPcRolloutNext", "opsPcRolloutPause"])
                     for lock in locks:
                         assert lock is not None, (theme, width, locks)

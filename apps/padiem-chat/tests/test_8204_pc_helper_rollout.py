@@ -13,6 +13,7 @@ from app.pc_device_pairing_store import D1PcPairingStore, derive_install_tag
 from app.mesh_device_drive_store import D1MeshDeviceDriveStore
 from app.d1_sqlite import SqliteD1
 from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
+from _support.pc_rollout_row import rollout_row
 from _support.ops_audit_helpers import OWNER, OTHER, database, payload, request
 
 NOW = datetime(2026, 11, 22, tzinfo=timezone.utc)
@@ -34,6 +35,8 @@ READY = {"task_present": True, "install_dir_present": True, "pipe_open": True,
 def deployment(state, version, sha):
     state.pc_pairing_user_helper_url = BASE_URL + version + "/padiem-user-helper.exe"
     state.pc_pairing_user_helper_sha256 = sha
+    state.pc_pairing_user_parser_sha256 = "e" * 64
+    state.pc_pairing_user_manifest_sha256 = "f" * 64
 
 
 @pytest.fixture
@@ -52,6 +55,11 @@ def fixture(monkeypatch):
         ("fixture-code", "d" * 64, hashlib.sha256(TAG.encode()).hexdigest(), OWNER,
          INTERNAL, STAMP, "2026-11-22T00:10:00Z", STAMP))
     monkeypatch.setattr(routes, "_now", lambda: NOW)
+
+    async def published(candidate, *, transport=None):
+        return None  # the published-files check has its own tests
+
+    monkeypatch.setattr(routes, "verify_published", published)
     req = request(feedback, user=OTHER)
     state = req.app.state
     state.pc_device_pairing_store = pairing
@@ -84,18 +92,28 @@ def test_stages_pause_minimum_and_release_rollover(fixture, monkeypatch):
 
         async def action(name, percent=25, user=OTHER, **override):
             plan = await admin()
-            body = {"action": name, "percent": percent, "revision": plan["revision"],
-                    "target_sha256": plan["target"]["sha256"], **override}
+            if name == "adopt":
+                body = {"action": name, "revision": plan["revision"], "candidate_sha256": plan["candidate"]["sha256"],
+                        "candidate_manifest_sha256": plan["candidate"]["release_manifest_sha256"]}
+            else:
+                body = {"action": name, "percent": percent, "revision": plan["revision"],
+                        "target_sha256": plan["target"]["sha256"], **override}
             return await routes.admin_change_rollout(make(user=user, body=body))
 
-        assert (await offer())["sha256"] == STABLE_SHA
+        assert (await routes.pc_helper_version(make(user=None))).status_code == 503
         assert not (await admin())["initialized"]
-        assert (await action("initialize", user=None)).status_code == 401
-        assert (await action("initialize", user=OWNER)).status_code == 403
+        assert (await action("adopt", user=None)).status_code == 401
+        assert (await action("adopt", user=OWNER)).status_code == 403
         assert await pairing.load_helper_rollout() is None
-        assert (await action("initialize")).status_code == 200
+        assert (await action("adopt")).status_code == 200
+        assert (await action("next")).status_code == 200
+        assert (await action("next")).status_code == 200
+        assert (await offer())["sha256"] == STABLE_SHA
         assert (await pairing.load_helper_rollout())["updated_at"].startswith("2026-11-22T00:00:00")
         deployment(state, "0.3.0-rc2", NEW_SHA)
+        assert (await admin())["stage"] == "all"
+        assert (await offer(INTERNAL))["sha256"] == STABLE_SHA
+        assert (await action("adopt")).status_code == 200
         assert (await admin())["stage"] == "internal"
         for pc in (INTERNAL, TAG):
             assert (await offer(pc))["sha256"] == NEW_SHA
@@ -128,6 +146,8 @@ def test_stages_pause_minimum_and_release_rollover(fixture, monkeypatch):
         assert (await action("next")).status_code == 200
         assert (await offer())["sha256"] == NEW_SHA
         deployment(state, "0.3.0-rc3", THIRD_SHA)
+        assert (await admin())["stage"] == "all"
+        assert (await action("adopt")).status_code == 200
         assert (await admin())["stage"] == "internal"
         assert (await offer(INTERNAL))["sha256"] == THIRD_SHA
         assert (await offer(REMAINING))["sha256"] == NEW_SHA
@@ -139,6 +159,8 @@ def test_outcomes_are_per_release_and_survive_later_receipts(fixture):
 
     async def run():
         deployment(state, "0.3.0-rc2", NEW_SHA)
+        assert await state.pc_device_pairing_store.save_helper_rollout(
+            revision=0, now=NOW, plan=rollout_row(routes.helper_manifest(state))["plan"])
         updated = {**READY, "helper_sha256": NEW_SHA, "helper_build": NEW_SHA[:12],
                    "helper_version": "0.3.0-rc2", "update_result": "success", "update_target_sha256": NEW_SHA}
         for device, row in ((INTERNAL, updated),
