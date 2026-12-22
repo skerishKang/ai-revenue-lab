@@ -65,7 +65,7 @@ def render(profile, schedule=SCHEDULE):
     script = "\n".join([
         "set -euo pipefail",
         f"bash install-cron.sh --profile {profile} --schedule '{schedule}' "
-        f'--render-dir "{work}/units" --app-root "{work}/app" --apply',
+        f'--render-dir "{work}/units" --app-root "{work}/app" --backup-root "{work}/backups" --apply',
         'echo "===SERVICE==="',
         f'cat "{work}/units/"*.service',
         'echo "===TIMER==="',
@@ -98,7 +98,7 @@ def render_units(profile, schedule=SCHEDULE):
     script = "\n".join([
         "set -euo pipefail",
         "bash install-cron.sh --profile %s --schedule '%s' "
-        '--render-dir "%s/units" --app-root "%s/app" --apply' % (profile, schedule, work, work),
+        '--render-dir "%s/units" --app-root "%s/app" --backup-root "%s/backups" --apply' % (profile, schedule, work, work, work),
         'for unit in "%s/units/"*.service "%s/units/"*.timer; do' % (work, work),
         '  echo "===FILE:$(basename "$unit")==="',
         '  cat "$unit"',
