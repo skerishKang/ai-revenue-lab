@@ -141,6 +141,11 @@ unit_wait_timeout=${PADIEM_COM2_UNIT_WAIT_TIMEOUT:-30}
 port_wait_timeout=${PADIEM_COM2_PORT_WAIT_TIMEOUT:-240}
 stop_wait_timeout=${PADIEM_COM2_STOP_WAIT_TIMEOUT:-30}
 wait_poll_interval=${PADIEM_COM2_WAIT_POLL_INTERVAL:-1}
+# How long a tick that is already running may finish before the deploy gives up
+# before changing anything. Same bound as every other unit wait.
+# Empty means: ask the service unit how long it may run (TimeoutStartUSec) and
+# fall back to the unit wait value only when that cannot be read.
+cron_run_wait_timeout=${PADIEM_COM2_CRON_WAIT_TIMEOUT:-}
 ss_bin=${PADIEM_COM2_SS:-ss}
 chat_port=${PADIEM_COM2_CHAT_PORT:-8798}
 p01_port=${PADIEM_COM2_P01_PORT:-8811}
@@ -186,6 +191,10 @@ P01_UNIT=padiem-p01.service
 B14_UNIT=padiem-b14.service
 QUEUE_UNIT=padiem-mesh-queue.service
 EXECUTOR_UNIT=padiem-oracle-mesh-executor.service
+# The COM2 scheduled automation timer and its oneshot service. The deploy pauses
+# the timer while it changes the host and puts it back only if it was running.
+CRON_TIMER_UNIT=padiem-chat-cron-com2.timer
+CRON_SERVICE_UNIT=padiem-chat-cron-com2.service
 
 # The files the queue's own installer installs from deploy/ (#6892 follow-up).
 # The code mirror excludes them, so they follow the deployed commit through
@@ -326,6 +335,7 @@ end_deploy_maintenance() {
 
 cleanup_deploy() {
   end_deploy_maintenance
+  resume_cron_timer || true
   release_deploy_lock
   rm -f -- "$PADIEM_COM2_DEPLOY_REEXEC_COPY"
 }
@@ -603,6 +613,129 @@ unit_state() {
   local state
   state=$("$systemctl_bin" show -p ActiveState --value "$1" 2>/dev/null || true)
   printf '%s' "${state:-unknown}"
+}
+
+# --- scheduled automation timer ---------------------------------------------
+# A tick reads the very trees this run swaps, so the timer is paused for the
+# length of the run. A tick already in flight is waited for (bounded) and never
+# killed; when the wait runs out the run stops before it changes anything. The
+# timer is put back only when it was running when the run started — a timer
+# that was off is never switched on, and no unit is ever enabled here.
+cron_timer_was_on=0
+cron_timer_paused=0
+cron_timer_result=SKIP
+
+cron_timer_on() {
+  unit_running_or_restarting "$CRON_TIMER_UNIT"
+}
+
+cron_run_active() {
+  local state
+  state=$(unit_state "$CRON_SERVICE_UNIT")
+  [[ $state == active || $state == activating || $state == reloading ]]
+}
+
+resume_cron_timer() {
+  (( cron_timer_paused )) || return 0
+  cron_timer_paused=0
+  (( cron_timer_was_on )) || return 0
+  if "$systemctl_bin" start "$CRON_TIMER_UNIT"; then
+    cron_timer_result=PASS
+    say "CRON_TIMER_RESTORE=PASS"
+    return 0
+  fi
+  # A restore failure is a warning, not a failed deploy: the services on the
+  # host already run the new release, and a later release step must not be
+  # stopped by it. The summary names it as cron_timer:ERROR and the end of the
+  # run prints the command that starts the timer again.
+  cron_timer_result=ERROR
+  say_journal "CRON_TIMER_RESTORE=ERROR unit=$CRON_TIMER_UNIT"
+  return 1
+}
+
+# The scheduler's own start timeout, as the unit declares it. No new number is
+# invented here: the wait bound is what the unit itself is allowed to run for.
+systemd_timespan_seconds() {
+  local raw=${1:-}
+  [[ -n $raw && $raw != infinity ]] || return 1
+  printf '%s\n' "$raw" | awk '{
+    for (i = 1; i <= NF; i++) {
+      t = $i
+      if (!match(t, /^[0-9]+(\.[0-9]+)?/)) exit 1
+      n = substr(t, 1, RLENGTH); u = substr(t, RLENGTH + 1)
+      if (u == "" || u == "s" || u == "sec") s += n
+      else if (u == "ms" || u == "us" || u == "usec") s += n / 1000
+      else if (u == "m" || u == "min") s += n * 60
+      else if (u == "h") s += n * 3600
+      else if (u == "d") s += n * 86400
+      else exit 1
+    }
+    printf "%d", s
+  }' 2>/dev/null || return 1
+}
+
+cron_run_wait_limit() {
+  local raw seconds
+  if [[ -n ${cron_run_wait_timeout:-} ]]; then
+    printf '%s' "$cron_run_wait_timeout"
+    return 0
+  fi
+  raw=$("$systemctl_bin" show -p TimeoutStartUSec --value "$CRON_SERVICE_UNIT" 2>/dev/null || true)
+  seconds=$(systemd_timespan_seconds "$raw") || seconds=''
+  if [[ -n $seconds && $seconds -gt 0 ]]; then
+    printf '%s' "$seconds"
+    return 0
+  fi
+  printf '%s' "$unit_wait_timeout"
+}
+
+pause_cron_timer() {
+  local deadline limit waited=0
+  cron_timer_result=SKIP
+  if ! cron_timer_on; then
+    say 'CRON_TIMER=OFF'
+    return 0
+  fi
+  if ! "$systemctl_bin" stop "$CRON_TIMER_UNIT"; then
+    cron_timer_result=ERROR
+    say_journal "CRON_TIMER_STOP=FAIL unit=$CRON_TIMER_UNIT"
+    fail CRON_TIMER_STOP_FAILED
+  fi
+  cron_timer_was_on=1
+  cron_timer_paused=1
+  say 'CRON_TIMER=PAUSED'
+  # A fail() after this point must still put the timer back.
+  if [[ -z $(trap -p EXIT) ]]; then
+    trap 'resume_cron_timer || true' EXIT
+  fi
+  limit=$(cron_run_wait_limit)
+  deadline=$((SECONDS + limit))
+  while cron_run_active; do
+    if (( SECONDS >= deadline )); then
+      say_journal "CRON_RUN_ACTIVE=YES waited=${limit}s unit=$CRON_SERVICE_UNIT"
+      resume_cron_timer || true
+      fail CRON_RUN_STILL_ACTIVE
+    fi
+    if (( waited == 0 )); then
+      say "CRON_RUN_ACTIVE=YES waiting=service unit=$CRON_SERVICE_UNIT limit=${limit}s"
+    fi
+    waited=$((waited + 1))
+    sleep "$wait_poll_interval"
+  done
+  if (( waited > 0 )); then
+    say "CRON_RUN_ACTIVE=NO waited=${SECONDS}s"
+  else
+    say 'CRON_RUN_ACTIVE=NO'
+  fi
+  return 0
+}
+
+cron_timer_word() {
+  case $cron_timer_result in
+    PASS) printf 'cron_timer:PASS' ;;
+    ERROR) printf 'cron_timer:ERROR' ;;
+    *) printf 'cron_timer:SKIP' ;;
+  esac
 }
 
 # $1 unit, optional $2 label and $3 port. Stop whenever the unit is loaded.
@@ -2795,12 +2928,17 @@ run_deploy() {
   fi
 
   if ! (( apply )); then
+    say "CRON_TIMER=$(if cron_timer_on; then printf 'WOULD_PAUSE'; else printf 'OFF'; fi)"
     for line in chat p01 b14 queue executor; do
       if (( wanted[$line] )); then result[$line]=WOULD_DEPLOY; fi
     done
     say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} $(file_lane_summary_word)"
     return 0
   fi
+
+  # Before the host changes anything: stop the scheduled timer, wait out a tick
+  # that is running (bounded, never killed), and abort here if it will not end.
+  pause_cron_timer
 
   ensure_target_units_ready "$services"
 
@@ -2966,6 +3104,12 @@ run_deploy() {
     ai_word="ai:SKIP reason=$ai_code"
   fi
   end_deploy_maintenance
+  # The timer goes back before the summary is written. A timer that was running
+  # but cannot be started again is named in the summary and fails the run; a
+  # timer that was off was never touched.
+  if (( cron_timer_was_on )); then
+    resume_cron_timer || true
+  fi
   # Reported only: an installer this run does not call may be behind the code.
   report_sidecar_drift || true
   # #10022: one line for what each service runs now, and a person for anything the
@@ -2981,12 +3125,17 @@ run_deploy() {
   fi
   if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
-  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization queue_presence:$queue_presence $ai_word $file_lane_word${halt_service:+ halt:$halt_service}"
+  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization queue_presence:$queue_presence $ai_word $file_lane_word $(cron_timer_word)${halt_service:+ halt:$halt_service}"
   if [[ $file_lane_word == file-lane:FAIL ]] && (( file_lane_changed )); then failed=1; fi
   if (( extended_smoke )); then
     "$python_bin" "$staged/deploy/host-com2/post_deploy_smoke.py" \
       --base-url "$ai_base_url" --chat-db "$chat_db" \
       --ai-status "$ai_status" --ai-code "${ai_code:-none}" || true
+  fi
+  if [[ $cron_timer_result == ERROR ]]; then
+    # Loud, after the summary, and never a failure of this run.
+    say_journal "WARNING=cron_timer_not_restarted unit=$CRON_TIMER_UNIT"
+    say_journal "CRON_TIMER_ACTION=systemctl start $CRON_TIMER_UNIT"
   fi
   if (( failed )); then exit 1; fi
   prune_deploy_copies
