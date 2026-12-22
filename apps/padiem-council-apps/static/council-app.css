@@ -3534,3 +3534,95 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
    can actually shrink inside the 390 card. */
 .council-saved-list ul { grid-template-columns: minmax(0, 1fr); }
 .council-saved-item { min-width: 0; }
+
+/* #10246 2: 활동집 본문은 낱말 단위로 줄을 바꾼다. 긴 영문·주소처럼
+   띄어쓰기 없는 토큰만 overflow-wrap:anywhere 로 상자 안에 접는다. */
+.council-result textarea { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* #10246 3·4: 1024px 이상 넓은 작업 화면.
+   - 에디터 열(폼·공지·보관함·저장 목록)은 최대 1000px 로 가운데 정렬
+   - 결과 종이는 최대 800px 로 가운데 정렬해 본문 한 줄을 720~800px 안에 둔다
+   - 입력은 2열: 짧은 칸은 나란히, 긴 글 칸·참고 글·사진·탭·단추는 두 칸 차지
+   - 로그인 상자는 460px, 로그인 단추는 입력칸과 같은 폭 */
+@media (min-width: 1024px) {
+  html.council-in-workspace .council-card-body > .council-form,
+  html.council-in-workspace .council-card-body:not(:has(.council-result:not([hidden]))) > .council-form,
+  html.council-in-workspace .council-card-body > .council-tool-notice,
+  html.council-in-workspace .council-card-body > .council-saved-list,
+  html.council-in-workspace .council-card-body > .council-archive,
+  html.council-in-workspace .council-card-body:has(.council-result:not([hidden])) > .council-form,
+  html.council-in-workspace .council-card-body:has(.council-result:not([hidden])) > .council-tool-notice,
+  html.council-in-workspace .council-card-body:has(.council-result:not([hidden])) > .council-saved-list,
+  html.council-in-workspace .council-card-body:has(.council-result:not([hidden])) > .council-archive {
+    width: min(100%, 1000px);
+    max-width: 1000px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  html.council-in-workspace .council-card-body > .council-result,
+  html.council-in-workspace .council-card-body:has(.council-result:not([hidden])) > .council-result,
+  html.council-in-workspace .council-archive .council-result {
+    width: min(100%, 800px);
+    max-width: 800px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  html.council-in-workspace .council-card-body > .council-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  /* 사진 상자는 넓은 화면에서 제목 줄과 안내 줄을 한 줄에 나란히 둔다. */
+  html.council-in-workspace .council-card-body > .council-form > .council-photos {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 6px;
+    padding: 10px 14px;
+  }
+  html.council-in-workspace .council-card-body > .council-form > .council-photos > .council-photos-head {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  html.council-in-workspace .council-card-body > .council-form > .council-photos > .council-photo-note {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  html.council-in-workspace .council-card-body > .council-form > .council-photos > .council-photo-list {
+    grid-column: 1 / -1;
+  }
+  html.council-in-workspace .council-card-body > .council-form > .council-photos > .council-photo-list:empty {
+    display: none;
+  }
+  html.council-in-workspace .council-card-body > .council-form > .council-pc-ref-fieldset,
+  html.council-in-workspace .council-card-body > .council-form > .council-fieldset,
+  html.council-in-workspace .council-card-body > .council-form > .council-more,
+  html.council-in-workspace .council-card-body > .council-form > .council-sns-tabs,
+  html.council-in-workspace .council-card-body > .council-form > .council-photos,
+  html.council-in-workspace .council-card-body > .council-form > .council-tool-notice,
+  html.council-in-workspace .council-card-body > .council-form > .council-form-actions,
+  html.council-in-workspace .council-card-body > .council-form > #councilSnsTitle,
+  html.council-in-workspace .council-card-body > .council-form > label:has(textarea) {
+    grid-column: 1 / -1;
+  }
+  html.council-in-workspace .council-card-body > .council-form .council-fieldset:not(.council-pc-ref-fieldset),
+  html.council-in-workspace .council-card-body > .council-form .council-more-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  html.council-in-workspace .council-card-body > .council-form .council-fieldset > legend,
+  html.council-in-workspace .council-card-body > .council-form .council-fieldset > label:has(textarea),
+  html.council-in-workspace .council-card-body > .council-form .council-fieldset > label:has([name="attendees"]),
+  html.council-in-workspace .council-card-body > .council-form .council-more-body > label:has(textarea),
+  html.council-in-workspace .council-card-body > .council-form .council-more-body > label:has([name="nature"]),
+  html.council-in-workspace .council-card-body > .council-form .council-more-body > label:has([name="tone"]) {
+    grid-column: 1 / -1;
+  }
+
+  .council-auth:not([hidden]) {
+    width: min(calc(100% - 40px), 460px);
+  }
+  .council-auth-form .council-login {
+    width: 100%;
+  }
+}
