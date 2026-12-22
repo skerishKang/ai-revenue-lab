@@ -64,20 +64,28 @@
       }
     }catch(_){}
   }
-  /* 확인 통로가 잠시 막혔을 때(503 auth_unavailable)는 로그아웃으로 바꾸지 않고 지금 화면을 그대로 둔다.
-     다음 확인 때(동기화의 30초 재시도) 다시 보고, 첫 로딩이면 손님 화면 그대로 있다가 회복한다. */
+  /* 키 확인 통로가 잠시 막혔을 때(503 이면서 본문이 {error:'auth_unavailable'})만 로그아웃으로 바꾸지 않고
+     지금 화면을 그대로 둔다. 다음 확인 때(동기화의 30초 재시도) 다시 보고, 첫 로딩이면 손님 화면 그대로 있다가 회복한다.
+     그 밖의 503(service_unavailable·읽을 수 없는 본문)은 만료·폐기된 로그인일 수 있으니 예전처럼 닫는다. */
+  async function authUnavailable(response){
+    if(response.status!==503)return false;
+    try{
+      const body=await response.json();
+      return !!body&&body.error==='auth_unavailable';
+    }catch(_){return false;}
+  }
   async function refreshSession(){
     try {
       let response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
-      if(response.status===503)return authenticated;
+      if(await authUnavailable(response))return authenticated;
       if(!response.ok)throw Error('session_unavailable');
       let data=await response.json();
       if(!data.authenticated){
         const refreshed=await fetch('/auth/refresh',{method:'POST',credentials:'same-origin'});
-        if(refreshed.status===503)return authenticated;
+        if(await authUnavailable(refreshed))return authenticated;
         if(refreshed.ok){
           response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
-          if(response.status===503)return authenticated;
+          if(await authUnavailable(response))return authenticated;
           data=await response.json();
         }
       }

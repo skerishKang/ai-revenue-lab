@@ -151,4 +151,19 @@ test('AI 질문이 고르는 호출자: 확인 불가는 손님도 다른 계정
  assert.deepEqual(await handler.resolveCaller(new Request(origin+'/api/storymemory-ai',{method:'POST',headers:{cookie:'__Host_bookai_session='+centralToken+'; '+session}}),env),{kind:'member',subject:'sub_central_fixture',personaKeyId:null});
 });
 
+test('만료된 구글 로그인 갱신 거절은 503 service_unavailable 그대로다 — 화면은 auth_unavailable 하고만 가른다',async()=>{
+ const down=async url=>{
+  if(url.endsWith('/.well-known/jwks.json'))return Response.json({keys:[pub]});
+  if(url.endsWith('/token'))return Response.json({error:'invalid_grant'},{status:400});
+  throw Error('unexpected upstream '+url);
+ };
+ const h=createBookAIAuth({fetcher:down,clock:()=>now});
+ const refresh=await h(new Request(origin+'/auth/refresh',{method:'POST',headers:{origin,cookie:'__Host_bookai_refresh=synthetic-refresh-token'}}),env);
+ assert.equal(refresh.status,503);
+ assert.deepEqual(await refresh.json(),{error:'service_unavailable'});
+ const who=await h(new Request(origin+'/auth/session',{headers:{cookie:'__Host_bookai_session='+centralToken}}),env);
+ assert.equal(who.status,200);
+ assert.equal((await who.json()).authenticated,true);
+});
+
 console.log('PASS: persona key check — live passes, revoked is 401/authenticated:false, unavailable (network/5xx/429/unreadable) is 503 auth_unavailable on session, refresh, records and ask caller, logout clears cookies, central login untouched');
