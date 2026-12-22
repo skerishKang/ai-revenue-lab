@@ -38,7 +38,7 @@ from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
 from .pc_output_pages import pc_output_pages, read_pc_json
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
-from padiem_ai_core.agent_runtime import AgentStepDecision
+from padiem_ai_core.agent_runtime import AgentRuntimeError, AgentStepDecision
 from padiem_ai_core.pc_tool_limits import (
     ADMIN_LIMITS,
     IMAGE_BYTE_CAP_MEMBER,
@@ -2628,6 +2628,22 @@ def _scope_allowed_tool_ids(tool_arguments: Any) -> frozenset[str] | None:
     return frozenset(PC_REQUEST_SCOPE_TOOLS[key])
 
 
+PC_WORK_FAILED_CODE = "pc_work_not_completed"
+_PC_FAILURE_TEXTS = {
+    "write": "PC에 저장하지 못했어요. 다시 시도해 주세요.",
+    "browser": "PC에서 브라우저 작업을 하지 못했어요. 다시 시도해 주세요.",
+}
+_PC_WRITE_TOOLS = frozenset({
+    PC_WRITE_FILE_TOOL_ID, PC_EDIT_FILE_TOOL_ID, PC_MOVE_FILE_TOOL_ID,
+    PC_DELETE_FILE_TOOL_ID, PC_MKDIR_TOOL_ID,
+})
+_PC_MUTATION_NAMES = {
+    PC_WRITE_FILE_TOOL_ID: "write", PC_EDIT_FILE_TOOL_ID: "edit",
+    PC_MOVE_FILE_TOOL_ID: "move", PC_DELETE_FILE_TOOL_ID: "delete",
+    PC_MKDIR_TOOL_ID: "mkdir",
+}
+
+
 class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
     """Check user evidence at the common PC invocation boundary.
 
@@ -2635,6 +2651,83 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
     streaming route. A question is a normal completed answer, so no tool or
     approval continuation is created for an unresolved action.
     """
+
+    def configure_request_scope(self, authorization, *, ceiling_tool_ids=None,
+                                request_context=None, declared_plan=None,
+                                allow_absolute_paths=False) -> None:
+        ceiling = frozenset(ceiling_tool_ids or ())
+        super().configure_request_scope(
+            authorization, ceiling_tool_ids=ceiling_tool_ids,
+            request_context=request_context, declared_plan=declared_plan,
+            allow_absolute_paths=allow_absolute_paths,
+        )
+        if any(isinstance(tool_id, str) and tool_id.startswith("claw.pc.browser_")
+               for tool_id in ceiling):
+            self._required_action = "browser"
+        elif ceiling & _PC_WRITE_TOOLS or declared_plan in {"files_write", "files_edit"}:
+            self._required_action = "write"
+        else:
+            self._required_action = None
+
+    @staticmethod
+    def _command_failed(output) -> bool:
+        if not isinstance(output, Mapping):
+            return False
+        exit_code = output.get("exit_code")
+        return (output.get("command_failed") is True
+                or (type(exit_code) is int and exit_code != 0))
+
+    def _complete_pc_answer(self, answer: str, observations):
+        from app.pc_action_result_answer import append_pc_action_facts
+        from app.pc_browser_execution import append_browser_facts
+        selected = append_browser_facts(
+            append_pc_action_facts(answer, observations), observations)
+        required = getattr(self, "_required_action", None)
+        if required is None:
+            return AgentStepDecision.complete(selected)
+        if required == "write":
+            return AgentStepDecision.complete(self._verified_write_answer(selected, observations))
+        for observation in reversed(observations):
+            if not isinstance(observation, Mapping):
+                continue
+            tool_id = observation.get("tool_id")
+            if not (isinstance(tool_id, str) and tool_id.startswith("claw.pc.browser_")):
+                continue
+            output = observation.get("output")
+            if self._command_failed(output):
+                raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
+            verification = output.get("action_verification") if isinstance(output, Mapping) else None
+            if (isinstance(output, Mapping) and output.get("execution_confirmed") is True
+                    and isinstance(verification, Mapping)
+                    and verification.get("status") == "verified"):
+                return AgentStepDecision.complete(selected)
+            return AgentStepDecision.complete(selected)
+        return AgentStepDecision.complete(_PC_FAILURE_TEXTS["browser"])
+
+    def _verified_write_answer(self, answer: str, observations) -> str:
+        for observation in reversed(observations):
+            if not isinstance(observation, Mapping):
+                continue
+            tool_id = observation.get("tool_id")
+            if tool_id not in _PC_MUTATION_NAMES:
+                continue
+            output = observation.get("output")
+            if self._command_failed(output):
+                raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
+            verification = output.get("action_verification") if isinstance(output, Mapping) else None
+            if (not isinstance(verification, Mapping)
+                    or verification.get("status") != "verified"):
+                return _PC_FAILURE_TEXTS["write"]
+            operation = verification.get("operation") or _PC_MUTATION_NAMES[tool_id]
+            path = output.get("target") or verification.get("path")
+            size = verification.get("actual_bytes")
+            if operation == "write" and isinstance(path, str) and path:
+                detail = f"{size}바이트, 다시 읽어 확인했어요" if type(size) is int else "다시 읽어 확인했어요"
+                fact = f"저장한 파일: {path} ({detail})."
+                if fact not in answer:
+                    answer = answer.rstrip() + ("\n\n" if answer.strip() else "") + fact
+            return answer
+        return _PC_FAILURE_TEXTS["write"]
 
     def configure_action_context(self, records) -> None:
         from app.pc_action_harness import PcActionHarness
@@ -2714,8 +2807,7 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 return AgentStepDecision.complete(gateway_answer("confirmation_required", question))
             return selected
         if invocation is None:
-            return AgentStepDecision.complete(append_browser_facts(
-                append_pc_action_facts(selected.answer, observations), observations))
+            return self._complete_pc_answer(selected.answer, observations)
         harness = getattr(self, "_action_harness", None)
         if harness is None:
             # Missing provenance never treats flattened model context as a
@@ -2989,6 +3081,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
             "Stored output head/tail is a preview, never the entire file. Read/search the handle for omitted evidence. A background receipt means pending work, not success.\n"
             + scope_instruction
             + "A pc_scope_denied observation means no tool ran; complete truthfully or stay inside that ceiling. "
+            "For a save/write or browser request, you MUST call the matching tool before completing. "
+            "A completion before any verified tool result is rejected by the server. "
             "Rules: When the user asks what is in a folder or the exact file name is unknown, "
             "call claw.pc.list_files with an approved path: a root label or a pasted absolute "
             "path inside an approved root (\".\" only with one approved root). The listing "

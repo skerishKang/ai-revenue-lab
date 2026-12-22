@@ -27,8 +27,8 @@ PC_DISPATCH_NO_RESULT_TEXT = (
 #: afterwards, so this copy must not claim the PC work never started and must
 #: not ask for a PC check: it names only that the result was not confirmed.
 PC_PRE_DISPATCH_WAIT_TEXT = (
-    "답변 준비가 늦어져 이번 요청은 완료하지 못했습니다. "
-    "PC 작업 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."
+    "답변 준비가 늦어져 이번 요청을 끝내지 못했어요. "
+    "PC 작업 결과를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
 )
 #: The closed reason word the timing line carries when the turn window ended
 #: first. Same shape as the #7857 append reasons: a lower-case word only.
@@ -37,7 +37,7 @@ PC_DISPATCH_WAIT_NONE = "none"
 # A terminal no-dispatch outcome, distinct from a PC that started but is late.
 PC_RESULT_WINDOW_EXPIRED = "pc_result_window_expired"
 PC_RESULT_WAITING_TEXT = (
-    "PC 작업은 계속 진행 중입니다. 결과가 오면 이 대화에서 다시 볼 수 있습니다."
+    "PC 작업은 계속 진행 중이에요. 결과가 오면 이 대화에서 다시 볼 수 있어요."
 )
 PC_DISPATCH_NO_RESULT_TEXTS = {
     "ko": PC_DISPATCH_NO_RESULT_TEXT,

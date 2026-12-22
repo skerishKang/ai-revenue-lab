@@ -58,13 +58,24 @@ class _UnsavedExchange(str):
     """The original conversation id when the exchange could not be saved."""
 
 
+PC_WORK_FAILED_CODE = "pc_work_not_completed"
+PC_WORK_FAILED_TEXTS = {
+    "write": "PC에 저장하지 못했어요. 다시 시도해 주세요.",
+    "browser": "PC에서 브라우저 작업을 하지 못했어요. 다시 시도해 주세요.",
+    "general": "PC 작업을 하지 못했어요. 다시 시도해 주세요.",
+}
+
+
 class ChatPCLaneOutcome(tuple):
     """``(answer, conversation_id)`` with the save failure kept off the answer."""
 
-    def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False):
+    def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False,
+                failed: bool = False, error_code: str | None = None):
         self = super().__new__(cls, (answer, conversation_id))
         self.save_failed = bool(save_failed)
         self.save_notice = SAVE_FAILED_NOTICE if save_failed else None
+        self.failed = bool(failed)
+        self.error_code = error_code if isinstance(error_code, str) and error_code else None
         return self
 
 
@@ -1389,10 +1400,107 @@ async def _save_pair(
         return _UnsavedExchange(conversation_id or "")
 
 
-def _lane_outcome(answer: str, saved_id: str) -> ChatPCLaneOutcome:
+def _lane_outcome(answer: str, saved_id: str | None, *, failed: bool = False,
+                  error_code: str | None = None) -> ChatPCLaneOutcome:
     save_failed = isinstance(saved_id, _UnsavedExchange)
     return ChatPCLaneOutcome(
         answer, str(saved_id) or None, save_failed=save_failed,
+        failed=failed, error_code=error_code,
+    )
+
+
+def _pc_required_action(agent_plan: Mapping[str, Any]) -> str | None:
+    tool_ids = {
+        step.get("tool_id")
+        for step in agent_plan.get("steps", ())
+        if isinstance(step, Mapping)
+    }
+    if tool_ids & {
+        "claw.pc.write_file", "claw.pc.edit_file", "claw.pc.move_file",
+        "claw.pc.delete_file", "claw.pc.mkdir",
+    }:
+        return "write"
+    if any(isinstance(tool_id, str) and tool_id.startswith("claw.pc.browser_")
+           for tool_id in tool_ids):
+        return "browser"
+    return None
+
+
+async def _pc_lane_failure_code(
+    store: Any, *, uid: str, run_id: str, agent_plan: Mapping[str, Any],
+    answer: str | None = None,
+) -> str | None:
+    """Server-side verdict from the real queue records, never model prose."""
+    required = _pc_required_action(agent_plan)
+    if required is None:
+        return None
+    if isinstance(answer, str) and any(marker in answer for marker in (
+        "PC에 저장하지 못했어요", "PC에서 브라우저 작업을 하지 못했어요",
+        "실제 결과를 확인하지 못했습니다", "저장이 실제로는 완료되지 않았습니다",
+        "저장 결과를 확인하지 못했습니다",
+    )):
+        return PC_WORK_FAILED_CODE
+    open_state = getattr(store, "get_oracle_mesh_run_open_state", None)
+    receipt = getattr(store, "get_oracle_mesh_run_correlation", None)
+    if not callable(open_state) or not callable(receipt):
+        return None
+    try:
+        state = await open_state(user_id=uid, run_id=run_id)
+        done = await receipt(user_id=uid, run_id=run_id)
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="lane_verdict", exc=exc)
+        return PC_WORK_FAILED_CODE
+    if isinstance(state, dict) and state.get("failed_dispatch_id"):
+        return PC_WORK_FAILED_CODE
+    if isinstance(state, dict) and state.get("pending_dispatch_id"):
+        return PC_WORK_FAILED_CODE
+    if done:
+        return None
+    return PC_WORK_FAILED_CODE
+
+
+def _pc_failure_answer(agent_plan: Mapping[str, Any]) -> str:
+    action = _pc_required_action(agent_plan) or "general"
+    return PC_WORK_FAILED_TEXTS.get(action, PC_WORK_FAILED_TEXTS["general"])
+
+
+async def _save_pc_failure_answer(
+    request: Request, store: HistoryStore, *, uid: str, run_id: str, answer: str,
+) -> bool:
+    stored = False
+    append_step = getattr(store, "append_step_result_message", None)
+    if callable(append_step):
+        try:
+            stored = bool(await append_step(
+                user_id=uid, run_id=run_id, message_id=run_id + "_answer",
+                content=answer,
+            ))
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="save_failure_answer", exc=exc)
+            stored = False
+    if not stored:
+        stored = await _append_lane_notice(
+            request, store, uid=uid, run_id=run_id, content=answer, status="failed",
+        )
+    update = getattr(store, "update_claw_run_status", None)
+    if callable(update):
+        try:
+            await update(uid, run_id, "failed")
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mark_failure_run", exc=exc)
+    return stored
+
+
+async def _failed_pc_lane_outcome(
+    request: Request, store: HistoryStore, *, uid: str, run_id: str,
+    agent_plan: Mapping[str, Any], conversation_id: str | None,
+) -> ChatPCLaneOutcome:
+    answer = _pc_failure_answer(agent_plan)
+    await _save_pc_failure_answer(
+        request, store, uid=uid, run_id=run_id, answer=answer,
+    )
+    return _lane_outcome(
+        answer, conversation_id, failed=True, error_code=PC_WORK_FAILED_CODE,
     )
 
 
@@ -1689,6 +1797,8 @@ async def _execute_chat_pc_files_lane(
         if isinstance(execution_user_text, str) and execution_user_text.strip()
         else user_text
     )
+    from .conversation_model_options import turn_dispatch_kwargs
+
     try:
         completed, outcome = await await_pc_dispatch(
             bridge.start(
@@ -1706,10 +1816,16 @@ async def _execute_chat_pc_files_lane(
                 pc_action_context=(pc_action_context if pc_action_context is not None else
                                    [{"role": "user", "content": user_text}]),
                 pc_delegation=pc_delegation,
+                **turn_dispatch_kwargs(request),
             ),
             wait_seconds=result_wait_seconds,
         )
     except B62OrchestrationError as exc:
+        if exc.code == PC_WORK_FAILED_CODE:
+            return await _failed_pc_lane_outcome(
+                request, store, uid=uid, run_id=lane_run_id,
+                agent_plan=agent_plan, conversation_id=staged_conversation_id,
+            )
         if exc.code == "pc_phone_unsupported":
             # #9758: the phone answered first with its own refusal; the turn
             # answers with that sentence, not with a PC failure card.
@@ -1729,10 +1845,7 @@ async def _execute_chat_pc_files_lane(
             return PC_PATH_SCOPE_GUIDANCE, staged_conversation_id
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
-            content=(
-                "PC 파일 작업을 완료하지 못했습니다. "
-                "같은 요청을 반복하기 전에 PC 연결 상태를 확인해 주세요."
-            ),
+            content="PC 작업을 끝내지 못했어요. PC 연결 상태를 확인한 뒤 다시 시도해 주세요.",
             status="failed",
         )
         raise ChatPCDriveError(
@@ -1789,13 +1902,18 @@ async def _execute_chat_pc_files_lane(
             run_id=lane_run_id,
         )
     answer = outcome.answer if isinstance(outcome.answer, str) else None
+    if await _pc_lane_failure_code(
+        store, uid=uid, run_id=lane_run_id, agent_plan=agent_plan,
+        answer=answer,
+    ) is not None:
+        return await _failed_pc_lane_outcome(
+            request, store, uid=uid, run_id=lane_run_id,
+            agent_plan=agent_plan, conversation_id=staged_conversation_id,
+        )
     if not answer or not answer.strip():
         await _append_lane_notice(
             request, store, uid=uid, run_id=lane_run_id,
-            content=(
-                "PC 파일 작업을 완료하지 못했습니다. "
-                "같은 요청을 반복하기 전에 PC 연결 상태를 확인해 주세요."
-            ),
+            content="PC 작업을 끝내지 못했어요. PC 연결 상태를 확인한 뒤 다시 시도해 주세요.",
             status="failed",
         )
         raise ChatPCDriveError(
@@ -1821,7 +1939,7 @@ async def _execute_chat_pc_files_lane(
     # answer and the turn's conversation id stand, and a completed PC turn is
     # never reported as a store outage. A provider/store that actually raises
     # is still the unavailable case above.
-    return composed, staged_conversation_id
+    return _lane_outcome(composed, staged_conversation_id)
 
 
 async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | None:
@@ -1967,6 +2085,7 @@ __all__ = [
     "CHAT_PC_TOOL_DEFINITIONS",
     "ChatPCDriveError",
     "ChatPCLaneOutcome",
+    "PC_WORK_FAILED_CODE",
     "SAVE_FAILED_NOTICE",
     "build_chat_pc_agent_plan",
     "lane_save_fields",

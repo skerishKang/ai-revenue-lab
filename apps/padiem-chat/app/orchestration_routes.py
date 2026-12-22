@@ -1069,6 +1069,9 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 # Match normal history-save behavior: a verified answer remains
                 # visible even if optional history projection is unavailable.
                 pass
+            fields["turn_status"] = turn_status_fields(result.answer).get(
+                "turn_status", "complete"
+            )
             notice = await scope_notice()
             if notice is not None:
                 fields["scope_notice"] = notice
@@ -1547,7 +1550,14 @@ async def _model_first_json(
         timing.mark("engine")
         timing.mark("save")
         pending = result_still_pending()
-        lane_failed = reason == PC_DISPATCH_NO_RESULT_CODE and not pending
+        verdict_failed = bool(getattr(outcome, "failed", False))
+        lane_failed = verdict_failed or (
+            reason == PC_DISPATCH_NO_RESULT_CODE and not pending
+        )
+        error_code = (
+            getattr(outcome, "error_code", None)
+            or (PC_DISPATCH_NO_RESULT_CODE if lane_failed else None)
+        )
         return JSONResponse(
             _model_first_payload(
                 answer, saved_id, grounding_notice, grounded_evidence,
@@ -1556,9 +1566,9 @@ async def _model_first_json(
                     "failed" if lane_failed
                     else "in_progress" if pending else "complete"
                 ),
-                error_code=PC_DISPATCH_NO_RESULT_CODE if lane_failed else None,
-                pc_pending=pending,
-                run_id=pending_run_id() if pending else None,
+                error_code=error_code,
+                pc_pending=pending and not lane_failed,
+                run_id=pending_run_id() if pending and not lane_failed else None,
             )
         )
 
@@ -1783,16 +1793,24 @@ async def _model_first_ndjson(
             timing.mark("engine")
             timing.mark("save")
             pending = result_still_pending()
-            if reason == PC_DISPATCH_NO_RESULT_CODE and not pending:
-                # The lane ended the window without a result: the tool did
-                # not complete, whatever the notice text says. PR1.1 (나):
-                # no dispatch visible at the check may still register late,
-                # so the card row says the result was not confirmed instead
-                # of claiming the PC work never started.
+            verdict_failed = bool(getattr(outcome, "failed", False))
+            failed_lane = verdict_failed or (
+                reason == PC_DISPATCH_NO_RESULT_CODE and not pending
+            )
+            error_code = (
+                getattr(outcome, "error_code", None)
+                or (PC_DISPATCH_NO_RESULT_CODE if failed_lane else None)
+            )
+            if failed_lane:
+                # The server's verdict owns the card and the turn state, not
+                # the model's prose. PR1.1 (나): no dispatch visible at the
+                # check may still register late, so the card names only that
+                # the result was not confirmed.
                 failed = progress.frame(
                     "tool_failed", tool_name=tool_call.name,
                     label=("PC 작업 결과를 확인하지 못했어요"
-                           if last_dispatch_state() == "none" else None),
+                           if reason == PC_DISPATCH_NO_RESULT_CODE
+                           and last_dispatch_state() == "none" else None),
                 )
                 if failed is not None:
                     yield line(failed)
@@ -1805,7 +1823,28 @@ async def _model_first_ndjson(
                             saved_id, grounding_notice, grounded_evidence,
                             save_notice=save_notice,
                             turn_status="failed",
-                            error_code=PC_DISPATCH_NO_RESULT_CODE,
+                            error_code=error_code,
+                        ),
+                    }
+                )
+                return
+            if pending:
+                # Still working on the PC: the card stays open and the turn
+                # state matches the waiting answer. Never mark the tool done.
+                started_answer = _answer_started_frame()
+                if started_answer is not None:
+                    yield line(started_answer)
+                yield line({"type": "delta", "text": answer})
+                yield line(
+                    {
+                        "type": "done",
+                        "done": True,
+                        "pc_pending": True,
+                        "run_id": pending_run_id(),
+                        **_model_first_done_fields(
+                            saved_id, grounding_notice, grounded_evidence,
+                            save_notice=save_notice,
+                            turn_status="in_progress",
                         ),
                     }
                 )
@@ -1813,21 +1852,18 @@ async def _model_first_ndjson(
             completed = progress.frame("tool_completed", tool_name=tool_call.name)
             if completed is not None:
                 yield line(completed)
-            if not pending:
-                started_answer = _answer_started_frame()
-                if started_answer is not None:
-                    yield line(started_answer)
+            started_answer = _answer_started_frame()
+            if started_answer is not None:
+                yield line(started_answer)
             yield line({"type": "delta", "text": answer})
             yield line(
                 {
                     "type": "done",
                     "done": True,
-                    **({"pc_pending": True, "run_id": pending_run_id()}
-                       if pending else {}),
                     **_model_first_done_fields(
                         saved_id, grounding_notice, grounded_evidence,
                         save_notice=save_notice,
-                        turn_status="in_progress" if pending else "complete",
+                        turn_status="complete",
                     ),
                 }
             )

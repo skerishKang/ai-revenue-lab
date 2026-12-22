@@ -93,6 +93,7 @@ def _confirm_response(*, conversation_id: str | None, answer: str) -> Any:
         "orchestration": {"events": [], "approval_pause": None,
                           "continuation_ref": None},
         "decision_status": CONFIRM_DECISION,
+        "turn_status": "needs_confirmation",
     }
     if conversation_id is not None:
         payload["conversation_id"] = conversation_id
@@ -231,6 +232,7 @@ def _pending_response(*, run_id: str, conversation_id: str | None) -> Any:
         "orchestration": {"events": [], "approval_pause": None,
                           "continuation_ref": None},
         "decision_status": PENDING_DECISION,
+        "turn_status": "in_progress",
         "pc_pending": True,
         "run_id": run_id,
         "pc_run_id": run_id,

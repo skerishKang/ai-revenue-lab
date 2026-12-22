@@ -385,6 +385,7 @@ _ENGINE_ERROR_MESSAGES: dict[str, str] = {
     "upstream_response_too_large": "답변이 너무 커서 안전하게 표시할 수 없습니다.",
     "tier_not_available": "현재 이용 등급 이하의 AI 등급을 선택해 주세요.",
     "pc_scope_denied": "선택한 PC에 접근할 수 없습니다. 연결을 확인해 주세요.",
+    "pc_work_not_completed": "PC 작업을 하지 못했어요. 다시 시도해 주세요.",
     "continuation_identity_mismatch": "이전 작업과 현재 확인 요청이 일치하지 않습니다.",
     "continuation_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",
     "approval_decision_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",

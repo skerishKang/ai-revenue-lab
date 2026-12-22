@@ -962,6 +962,11 @@ class OrchestrationEngineService:
             # call, so it cannot fall through the file callback or file prompt.
             # configure_request_scope still intersects the server authorization.
             declared_plan = "browser"
+        if ceiling in {"files_write", "files_edit"} and declared_plan is None:
+            # The canonical write plan already fixed the owner's requested
+            # scope. Declaring it server-side keeps the model on the write
+            # tool instead of asking it to re-classify the turn.
+            declared_plan = ceiling
         if pc_gateway is not None and ceiling is not None and declared_plan is None:
             # An external MCP request names its tool id rather than declaring a
             # model plan, and its continuation carries only the job id it

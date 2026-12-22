@@ -1043,7 +1043,7 @@ class StructuredPCQueryStepDriver:
                 try:
                     return self._decision(repaired, observations)
                 except PCQueryStepError:
-                    return AgentStepDecision.complete("요청 범위와 허용 권한 안에서 PC 작업을 완료하지 못했습니다. 파일 내용은 추가로 읽지 않았습니다.")
+                    return AgentStepDecision.complete("PC 작업을 하지 못했어요. 다시 시도해 주세요.")
         return self._decision(decision, observations)
 
     def _decision(self, decision, observations) -> AgentStepDecision:
