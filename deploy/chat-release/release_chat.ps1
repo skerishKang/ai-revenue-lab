@@ -794,7 +794,7 @@ function Get-FrontTransportProbe {
 function Invoke-FrontTransportVerify {
     # chat-transport.js is served byte-for-byte. Right after the new Worker
     # version deploys the public host can answer with the previous release's
-    # file for a short window — the same switch window index.html follows.
+    # file for a short window - the same switch window index.html follows.
     # Re-check ONLY while the served bytes equal the previous release's file
     # (taken from the previous deployed SHA in git); an unknown previous SHA,
     # any other bytes or a failed fetch fails at once. Attempt count and
@@ -1465,7 +1465,7 @@ git -C "$OPS" cat-file -e "$SHA^{commit}"
 # commit being released, taken from the git object.
 #
 # The extracted script runs as root, so it lives in a fresh 0700 directory
-# under /run made by mktemp — not in the world-writable /tmp. The unit removes
+# under /run made by mktemp - not in the world-writable /tmp. The unit removes
 # that directory on exit (success or failure); the extract must succeed and
 # be non-empty before the unit is started.
 LAUNCH_DIR_BASE="${PADIEM_COM2_LAUNCHER_DIR:-/run}"
