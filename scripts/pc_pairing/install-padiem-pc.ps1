@@ -417,9 +417,10 @@ function Read-PadiemReleaseText {
 function Get-PadiemInstalledHelperPair {
   param([string] $Url)
   # The installed record when the helper on this PC is a strictly newer release and
-  # every file the record names is intact and pairs up; $null otherwise. Read only
-  # after a running helper was ended and what does not belong was cleared away, so
-  # the record and the files are this installer's own.
+  # every file the record names is intact and pairs up; $null otherwise. Read twice:
+  # before anything is stopped only as a read-only reference for whether an ordinary
+  # fetch is needed, and after the running helper was ended and what does not belong
+  # was cleared away as the judgement that alone decides keeping.
   try {
     $offered = ""
     if ([string] $Url -match '^https://downloads\.padiem\.net/pc-helper/([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-rc[0-9]{1,5})?)/padiem-user-helper\.exe$') { $offered = $Matches[1] }
@@ -427,8 +428,8 @@ function Get-PadiemInstalledHelperPair {
     if (-not $PadiemUserHelperStatus -or -not (Test-Path -LiteralPath $PadiemUserHelperStatus -PathType Leaf)) { return $null }
     $record = ConvertFrom-Json (Read-PadiemReleaseText -Path $PadiemUserHelperStatus)
     if (-not $record) { return $null }
-    $installed = [string] $record.status
-    if ($installed -cne "installed") { return $null }
+    # The record's status word is not a condition: a failed install leaves the intact newer
+    # files on the disk, and the next run keeps them on the version and file checks alone.
     $installed = [string] $record.version
     if (-not (Get-PadiemReleaseVersion -Value $installed)) { return $null }
     if ((Compare-PadiemReleaseVersion -Left $installed -Right $offered) -ne 1) { return $null }
@@ -460,6 +461,28 @@ function Get-PadiemInstalledHelperPair {
       return $null
     }
     return $record
+  } catch {
+    return $null
+  }
+}
+
+function Get-PadiemHelperPairFields {
+  param([string] $Path)
+  # The file pair values the install record names right now, or $null when there is no
+  # readable record. Read only for the failure record, so a failed install does not erase
+  # the pair the helper still on the disk is. The next run clears the folder and checks
+  # every hash and descriptor again before it keeps anything.
+  try {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $record = ConvertFrom-Json (Read-PadiemReleaseText -Path $Path)
+    if (-not $record) { return $null }
+    $fields = @{}
+    foreach ($name in @("version", "sha256", "parser_sha256", "release_manifest_sha256")) {
+      $entry = $record.PSObject.Properties[$name]
+      if ($entry -and [string] $entry.Value) { $fields[$name] = [string] $entry.Value }
+    }
+    if ($fields.Count -eq 0) { return $null }
+    return $fields
   } catch {
     return $null
   }
@@ -819,7 +842,9 @@ function Install-PadiemUserHelper {
   $userSid = $null
   $stopped = $false
   $verified = $false
-  $keptStatus = $null
+  $pairFields = $null
+  $fetched = $false
+  $expected = $Sha256.ToLowerInvariant()
   try {
     $lookupReason = ""
     $consoleUser = Get-PadiemConsoleUser -Reason ([ref] $lookupReason)
@@ -838,53 +863,75 @@ function Install-PadiemUserHelper {
       Write-PadiemHelperFailure -Status $status -UserSid $userSid
       return $false
     }
-    # Every install first ends a running helper and clears what does not belong.
-    # Only after that are the folder's own record and files trusted enough to read.
+    # What the record names right now, read once for the failure record, and a read-only
+    # reference judgement: it only decides whether the offered release is fetched before the
+    # helper is ended. Neither is the decision.
+    $pairFields = Get-PadiemHelperPairFields -Path $PadiemUserHelperStatus
+    $hint = Get-PadiemInstalledHelperPair -Url $Url
+    if (-not $hint) {
+      # As an ordinary install always did: fetch and verify first. A failure here leaves the
+      # running helper, its secret, its task and its program exactly as they are.
+      $temp = Join-Path $env:TEMP ("padiem-user-helper-" + [guid]::NewGuid().ToString("N") + ".exe")
+      Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 180
+      $actual = Get-PadiemSha256 -Path $temp
+      if ($actual -ne $expected) {
+        $status.reason = "sha256_mismatch"
+        Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
+        return $false
+      }
+      $fetched = $true
+    }
+    # End the running helper and clear what does not belong; the final judgement is made
+    # only after that, on the folder this installer cleared.
     if (-not (Stop-PadiemUserHelper -HelperExe $PadiemUserHelperExe)) {
       $status.reason = "helper_still_running"
-      Write-PadiemHelperFailure -Status $status -UserSid $userSid
+      Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
       return $false
     }
     $stopped = $true
     if (-not (Move-PadiemHelperForeignContent -StateDir $PadiemUserHelperStateDir)) {
       $status.reason = "state_dir_foreign_content"
-      Write-PadiemHelperFailure -Status $status -UserSid $userSid
+      Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
       return $false
     }
     # A newer helper already on this PC is never lowered by re-running the install file.
     # Only the download and the program replacement are skipped for it; every other step
-    # below runs as it always has. Its record keeps the file pair values and takes this
-    # run's identity fields.
+    # below runs as it always has. Only this final judgement decides. Its record keeps the
+    # file pair values and takes this run's identity fields.
     $keptRecord = Get-PadiemInstalledHelperPair -Url $Url
     if ($keptRecord) {
-      $keptStatus = @{}
-      foreach ($property in $keptRecord.PSObject.Properties) { $keptStatus[$property.Name] = $property.Value }
-      $keptStatus["status"] = "not_installed"
-      $keptStatus["task"] = $PadiemUserHelperTaskName
-      $keptStatus["device_id"] = $DeviceId
-      $keptStatus["user"] = $consoleUser
+      $status = @{}
+      foreach ($property in $keptRecord.PSObject.Properties) { $status[$property.Name] = $property.Value }
+      $status["status"] = "not_installed"
+      $status["task"] = $PadiemUserHelperTaskName
+      $status["device_id"] = $DeviceId
+      $status["user"] = $consoleUser
       foreach ($field in @("reason", "error", "update_result", "update_registration_error")) {
-        if ($keptStatus.ContainsKey($field)) { $keptStatus.Remove($field) }
+        if ($status.ContainsKey($field)) { $status.Remove($field) }
       }
-      if ($lookupReason) { $keptStatus["reason"] = $lookupReason }
-      $status = $keptStatus
+      if ($lookupReason) { $status["reason"] = $lookupReason }
     }
     $kept = $false
     $attempts = if ($keptRecord) { @("kept", "offered") } else { @("offered") }
     foreach ($mode in $attempts) {
-      $expected = $Sha256.ToLowerInvariant()
       if ($mode -eq "offered") {
-        $temp = Join-Path $env:TEMP ("padiem-user-helper-" + [guid]::NewGuid().ToString("N") + ".exe")
-        Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 180
-        $actual = Get-PadiemSha256 -Path $temp
-        if ($actual -ne $expected) {
-          $status.reason = "sha256_mismatch"
-          Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $keptStatus
-          return $false
+        # The offered release is used from here: the old pair values stop going into
+        # failure records, since the program on the disk is about to be another one.
+        $pairFields = $null
+        if (-not $fetched) {
+          $temp = Join-Path $env:TEMP ("padiem-user-helper-" + [guid]::NewGuid().ToString("N") + ".exe")
+          Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 180
+          $actual = Get-PadiemSha256 -Path $temp
+          if ($actual -ne $expected) {
+            $status.reason = "sha256_mismatch"
+            Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
+            return $false
+          }
         }
+        $fetched = $false
         if (-not (Copy-PadiemHelperProgram -Source $temp -Target $PadiemUserHelperExe -Sha256 $expected -UserSid $userSid)) {
           $status.reason = "sha256_mismatch"
-          Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $keptStatus
+          Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
           return $false
         }
       }
@@ -897,17 +944,18 @@ function Install-PadiemUserHelper {
       }
       if ($mode -eq "offered") {
         $status.reason = $fault
-        Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $keptStatus
+        Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
         return $false
       }
       # The newer pair did not read back as this installer's own: forget it and
       # install the offered release the way this file always has.
+      $pairFields = $null
       $status = @{ status = "not_installed"; task = $PadiemUserHelperTaskName; device_id = $DeviceId }
     }
     $verified = $true
     if (-not (Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe -SecretPath $PadiemUserHelperSecret -DeviceId $DeviceId -ConsoleUser $consoleUser)) {
       $status.reason = "task_registration_failed"
-      Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $keptStatus
+      Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
       return $false
     }
     if ($kept) {
@@ -944,7 +992,7 @@ function Install-PadiemUserHelper {
     $status.status = "not_installed"
     $status.reason = "provision_failed"
     $status.error = $_.Exception.GetType().Name
-    Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $keptStatus
+    Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields
     return $false
   } finally {
     if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }

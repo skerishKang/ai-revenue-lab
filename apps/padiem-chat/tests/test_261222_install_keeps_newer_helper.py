@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 WRAPPER = REPO / "scripts" / "pc_pairing" / "install-padiem-pc.ps1"
 PROGRAM = REPO / "scripts" / "pc_pairing" / "connect-exe" / "PadiemPcConnect.cs"
 KEPT_LINE = "이미 더 새 버전이 있어 그대로 두었습니다"
-PROGRAM_SHA256 = "ab8f9a0ed47496213af7ebc89748e9e4a048bf42f16be7d03fa9a03dbb6d7c28"
+PROGRAM_SHA256 = "53330e2bbce4a17819ab81f0b7f7be6cd6f3ccce9ccec96b556c4b5d6febbc98"
 
 TAG = "pd-1234abcd"
 AGENT_URL = "https://mesh.example.padiem.net/meshagents?id=4&meshid=c9yfFkUpi38"
@@ -71,12 +71,25 @@ def test_the_wrapper_names_the_kept_newer_line_and_prints_it() -> None:
 def test_the_block_ends_and_clears_before_deciding_and_shares_one_flow() -> None:
     install = _ps_install()
     lock = install.index("$refusal = Protect-PadiemHelperStateDir")
+    fields = install.index("$pairFields = Get-PadiemHelperPairFields -Path $PadiemUserHelperStatus")
+    pairs = [
+        match.start()
+        for match in __import__("re").finditer(r"Get-PadiemInstalledHelperPair -Url \$Url", install)
+    ]
+    assert len(pairs) == 2
+    hint, decide = pairs
+    downloads = [
+        match.start()
+        for match in __import__("re").finditer(r"Invoke-WebRequest -Uri \$Url -OutFile \$temp", install)
+    ]
+    assert len(downloads) == 2
+    download, fallback = downloads
+    verify = install.index("$actual = Get-PadiemSha256 -Path $temp")
+    mismatch = install.index('$status.reason = "sha256_mismatch"')
     stop = install.index("Stop-PadiemUserHelper -HelperExe $PadiemUserHelperExe")
     clear = install.index("Move-PadiemHelperForeignContent -StateDir $PadiemUserHelperStateDir")
-    decide = install.index("$keptRecord = Get-PadiemInstalledHelperPair -Url $Url")
     loop = install.index("foreach ($mode in $attempts) {")
     offered = install.index('if ($mode -eq "offered") {')
-    download = install.index("Invoke-WebRequest -Uri $Url -OutFile $temp")
     place = install.index("Copy-PadiemHelperProgram -Source $temp -Target $PadiemUserHelperExe")
     secret = install.index("New-PadiemHelperSecret -Path $PadiemUserHelperSecret")
     fault = install.index("$fault = Get-PadiemHelperInstallFault -UserSid $userSid -Paired:$paired")
@@ -84,21 +97,28 @@ def test_the_block_ends_and_clears_before_deciding_and_shares_one_flow() -> None
     task = install.index("Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe")
     kept_flag = install.index("$script:PadiemHelperKeptNewer = $true")
     updater = install.index("Register-PadiemHelperUpdater")
-    assert lock < stop < clear < decide < loop < offered < download < place
+    # Ordinary install: fetch and verify before anything is stopped or cleared.
+    assert lock < fields < hint < download < verify < mismatch < stop < clear
+    # The final judgement sits on the cleared folder and alone opens the keep path;
+    # the offered side fetches again only when the hint said keep and the decision did not.
+    assert clear < decide < loop < offered < fallback < place
     assert place < secret < fault < ticket_end < task < kept_flag < updater
     # The download and the placement are the only steps on the offered side of the flow;
     # the secret, the read-back, the ticket, the task and the updater run for both.
     assert install.count("New-PadiemHelperSecret -Path $PadiemUserHelperSecret") == 1
     assert install.count("$fault = Get-PadiemHelperInstallFault") == 1
-    assert install.count("Get-PadiemInstalledHelperPair -Url $Url") == 1
     assert install.count("Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe") == 1
+    assert install.count("Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields") == 8
+    assert "$keptStatus" not in install
     offered_branch = install[offered:install.index("\n      }\n", offered)]
     assert "Invoke-WebRequest" in offered_branch and "Copy-PadiemHelperProgram" in offered_branch
     assert "New-PadiemHelperSecret" not in offered_branch
+    assert "$pairFields = $null" in offered_branch
     # The kept record takes this run's identity and leaves the file pair values alone.
-    assert '$keptStatus["device_id"] = $DeviceId' in install
-    assert '$keptStatus["user"] = $consoleUser' in install
-    assert '$keptStatus["task"] = $PadiemUserHelperTaskName' in install
+    assert '$status["device_id"] = $DeviceId' in install
+    assert '$status["user"] = $consoleUser' in install
+    assert '$status["task"] = $PadiemUserHelperTaskName' in install
+    assert "foreach ($property in $keptRecord.PSObject.Properties) { $status[$property.Name] = $property.Value }" in install
     assert install.count('$status.version = $Matches[1]') == 1
     assert kept_flag < install.index('$status.version = $Matches[1]')
     assert 'ContainsKey("parser_sha256")' in install and 'ContainsKey("release_manifest_sha256")' in install
@@ -146,22 +166,68 @@ def test_the_program_runs_the_same_flow_and_only_skips_the_replacement() -> None
     assert stop < clear < decide < place < secret < fault < ticket < verified
     assert files.count("WriteHelperSecret(secret, userSid, accounts)") == 1
     assert files.count("WriteInstallTicket(") == 1
-    assert "if (!keep && !PlaceHelperProgram(" in files
-    assert "return keep ? HelperKeptNotPossible : fault;" in files
+    assert "keep = !HelperKeepRefused && keepVersion != null && keepVersion.Length > 0" in files
+    assert "if (!keep && !PlaceHelperProgram(" not in files
+    assert "if (sourceExe == null)\n                    {\n                        return HelperKeptNotPossible;" in files
+    assert "return keep ? HelperKeptNotPossible : fault;" not in files
+    assert "HelperKeepRefused = true;" in files and "HelperStatusKeepsOldPair = false;" in files
+    assert 'return keep ? "kept" : "";' in files
     provision = _cs_method(source, "static string ProvisionUserHelper(")
     protect = provision.index("ProtectHelperDirectory(directory, userSid, accounts)")
-    first = provision.index("InstallHelperFiles(directory, null, sha, userSid, accounts, kit.TaskPath,")
-    download = provision.index("Download(url, temp)")
+    hint = provision.index("InstalledHelperIsNewerVersion(release, directory)")
+    fetch = provision.index("kit.Fetch(url, temp)")
     check = provision.index("Sha256Hex(temp)")
-    second = provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts, kit.TaskPath,")
+    first = provision.index("InstallHelperFiles(directory, fetched ? temp : null, sha, userSid, accounts,")
+    second = provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts, taskPath,")
     register = provision.index("kit.RegisterTask(")
-    assert protect < first < download < check < second < register
+    assert protect < hint < fetch < check < first < second < register
     assert provision.count("InstallHelperFiles(") == 2 and provision.count("kit.RegisterTask(") == 1
+    assert provision.count("kit.Fetch(url, temp)") == 2
+    assert "if (reason == \"kept\")" in provision and "else if (reason == HelperKeptNotPossible)" in provision
+    kit = source[source.index("internal sealed class HelperInstallKit"):]
+    kit = kit[:kit.index("\n        }\n")]
+    assert "public Func<string, string, bool> Fetch;" in kit
+    assert "Fetch = delegate(string address, string target) { return Download(address, target) > 0; }," in source
+    newer = _cs_method(source, "static bool InstalledHelperIsNewerVersion(string offered, string directory)")
+    assert '"status"' not in newer
+    assert "internal static List<KeyValuePair<string, string>> HelperPairFields(string record)" in source
+    assert "internal static byte[] UserHelperFailureStatusPayload(" in source
+    assert "static void WriteFailureUserHelperStatus(" in source
     install = source[source.index("internal static bool InstallUserHelperIn("):]
     install = install[:install.index("\n        }\n")]
     assert "WriteKeptUserHelperStatus(kit," in install
-    assert "WriteUserHelperStatus(" in install
+    assert "WriteFailureUserHelperStatus(kit," in install
+    assert "HelperStatusKeepsOldPair" in install
+    assert "WriteOfferedUserHelperStatus(kit," in install
     assert "kit.RegisterUpdater" in install
     assert 'Say(UserHelperKeptNewer\n                        ? "' + KEPT_LINE + '."' in source
     assert "int rank = match.Groups[4].Success" in source and ": 100000;" in source
     assert PC_PAIRING_CONNECT_EXE_SHA256 == PROGRAM_SHA256
+
+
+def test_the_pair_record_no_longer_needs_a_status_word_and_keeps_its_values_on_failure() -> None:
+    block = render_user_helper_install_block()
+    start = block.index("function Get-PadiemInstalledHelperPair {")
+    pair = block[start:block.index("\nfunction ", start + 1)]
+    assert '-cne "installed"' not in pair and "record.status" not in pair
+    assert "Compare-PadiemReleaseVersion -Left $installed -Right $offered" in pair
+    fields = block[block.index("function Get-PadiemHelperPairFields {"):]
+    fields = fields[:fields.index("\nfunction ")]
+    assert '@("version", "sha256", "parser_sha256", "release_manifest_sha256")' in fields
+    assert "status" not in fields
+    install = _ps_install()
+    # Read before the stop for the failure record and the hint, once; the final
+    # judgement reads the pair again after the clear.
+    # Set at the start, and cleared before the offered release is used and before the
+    # fallback after a failed keep read-back.
+    assert install.count("$pairFields = $null") == 3
+    assert "$keptStatus" not in install
+    reset = install.index('$pairFields = $null\n      $status = @{ status = "not_installed"; task = $PadiemUserHelperTaskName; device_id = $DeviceId }')
+    after = install[reset:]
+    assert after.index('$pairFields = $null') < after.index('Write-PadiemHelperFailure -Status $status -UserSid $userSid -Pair $pairFields')
+    source = PROGRAM.read_text(encoding="utf-8")
+    newer = _cs_method(source, "static bool InstalledHelperIsNewerVersion(string offered, string directory)")
+    assert '"status"' not in newer and "JsonValue(record, \"status\")" not in newer
+    payload = _cs_method(source, "internal static byte[] UserHelperFailureStatusPayload(")
+    assert "HelperPairFields(previousRecord)" in payload
+    assert "FlatJsonFields(fresh)" in payload

@@ -111,7 +111,7 @@ def test_the_rendered_file_installs_the_agent_then_the_helper() -> None:
     )
     status = script.index('$status["status"] = "installed"')
     assert (
-        lock < stop < clear < download < verify < mismatch < place < secret
+        lock < download < verify < mismatch < stop < clear < place < secret
         < read_back < task < status
     )
 
@@ -299,7 +299,7 @@ def test_the_double_click_program_runs_the_helper_after_the_agent() -> None:
     assert "static bool InstallUserHelper(string tag)" in source
     # One status write for every outcome; each failure is its own fixed reason.
     assert (
-        'WriteUserHelperStatus(reason.Length == 0 ? "installed" : "not_installed",'
+        'WriteOfferedUserHelperStatus(kit, reason.Length == 0 ? "installed" : "not_installed",'
         in source
     )
     assert 'return "sha256_mismatch";' in source

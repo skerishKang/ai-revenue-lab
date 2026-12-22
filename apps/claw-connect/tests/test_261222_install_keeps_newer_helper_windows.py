@@ -5,19 +5,30 @@ handoff names. A PC that already runs a strictly newer helper (adopted later, or
 release candidate chosen for that PC) must not be put back to the older release by
 a second run of the install file. The rule is narrow:
 
-* only a strictly newer *installed* version is kept, compared with the rc number
-  counted (rc9 < rc15 < the plain release of the same numbers);
+* only a strictly newer version is kept, compared with the rc number counted
+  (rc9 < rc15 < the plain release of the same numbers); the record's status word is
+  not a condition, so an intact newer pair left by a failed install is kept too;
 * only when every file the install record names is intact and pairs up: the helper
   EXE matches its recorded digest, and when the record names a document parser pair
   the parser and the release manifest match their digests and the manifest names
   exactly these two files and digests;
 * anything unreadable, damaged or unpaired installs afresh exactly as before;
-* keeping skips only the download and the replacement of the helper, parser and
-  manifest. Every other step of an install runs in the same order: end the running
-  helper, clear what does not belong, decide, write a new secret, read the install
-  back (the parser pair's descriptors too), place the install ticket, register and
-  start the logon task with the new device id, write the record with this run's
-  identity and the kept file pair values, register the updater.
+* an ordinary install fetches and verifies the offered release before the running
+  helper is ended: a download or digest failure leaves the running helper, its
+  secret, its task and its program untouched. A read-only reference look at the
+  folder's record only decides whether that first fetch is needed;
+* only the final judgement, made after the helper was ended and foreign content
+  cleared, decides keeping. Keeping skips only the download and the replacement of
+  the helper, parser and manifest, and discards a release fetched beforehand. If
+  the reference look said keep but the final judgement does not, the offered
+  release is fetched and placed after the stop;
+* every other step of an install runs in the same order: write a new secret, read
+  the install back (the parser pair's descriptors too), place the install ticket,
+  register and start the logon task with the new device id, write the record with
+  this run's identity and the kept file pair values, register the updater. A
+  failure before the offered files were placed keeps the old pair values in the
+  failure record; once the offered program was placed the old pair values are not
+  written.
 
 These tests run the shipped code itself against sandbox folders: the PowerShell block
 cut out of ``scripts/pc_pairing/install-padiem-pc.ps1`` (and the block with a ticket
@@ -206,7 +217,7 @@ def test_block_compares_versions_with_the_rc_number_counted(tmp_path, block, sta
                       record=_with("sha256", _text("newer-helper"))), "install"),
     (lambda f: _state(f, drop=(HELPER,)), "install"),
     (lambda f: _state(f, record=lambda row: {**row, "sha256": "f" * 64}), "install"),
-    (lambda f: _state(f, record=lambda row: {**row, "status": "not_installed"}), "install"),
+    (lambda f: _state(f, record=lambda row: {**row, "status": "not_installed"}), "kept"),
     (lambda f: _state(f, record=_without("version")), "install"),
     (lambda f: _state(f, record=_with("version", "0.3.0-rc")), "install"),
     (lambda f: _state(f, record=_without("sha256")), "install"),
@@ -233,7 +244,7 @@ def test_block_compares_versions_with_the_rc_number_counted(tmp_path, block, sta
                                             shas=("e" * 64, _text("newer-parser")))), "install"),
     (lambda f: _state(f, paired=False, record=_with("parser_sha256", "e" * 64)), "install"),
 ], ids=["helper-bytes-tampered", "helper-missing", "recorded-helper-digest-wrong",
-        "record-not-installed", "record-without-version", "record-version-unreadable", "record-without-digest",
+        "record-not-installed-is-kept", "record-without-version", "record-version-unreadable", "record-without-digest",
         "record-missing", "record-not-json", "record-without-parser-digest", "record-without-manifest-digest",
         "parser-digest-wrong", "manifest-digest-wrong", "parser-bytes-tampered", "manifest-bytes-tampered",
         "parser-missing", "manifest-missing",
@@ -478,8 +489,10 @@ def test_block_abandons_keeping_when_the_pair_does_not_read_back_and_installs_af
     assert not (folder / SECRET).exists()
     record = _record(folder)
     assert record["status"] == "not_installed" and record["reason"] == "provision_failed"
-    for name in PAIR_FIELDS:                                   # the pair record is not lost
-        assert record[name] == record_before[name], name
+    # Once the flow fell back to the offered release, the stale newer pair values are
+    # not carried into the failure record.
+    for name in PAIR_FIELDS:
+        assert name not in record, name
 
 
 def test_block_mid_failure_writes_the_reason_and_keeps_the_pair_record(tmp_path, block, stand):
@@ -578,7 +591,7 @@ namespace Padiem.Connect
             if (args[0] == "install")
             {
                 // install <dir> <url> <sha> <deviceId> <user> <userSid> <accounts> <ticket>
-                //         <updaterError|-> <taskOk 1|0> <taskPath>
+                //         <updaterError|-> <taskOk 1|0> <taskPath> <fetchSource|-> <skipAclCsv>
                 string directory = args[1];
                 string url = args[2];
                 string sha = args[3];
@@ -590,23 +603,36 @@ namespace Padiem.Connect
                 string updaterError = args[9] == "-" ? "" : args[9];
                 bool taskOk = args[10] == "1";
                 string taskPath = args[11];
+                string fetchSource = args[12];
+                string[] skipAcl = args[13].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
                 string parent = Path.GetDirectoryName(directory);
+                string fetchLog = Path.Combine(parent, "fetch.log");
                 string registered = Path.Combine(parent, "registered.log");
                 string updaterLog = Path.Combine(parent, "updater.log");
                 string sayLog = Path.Combine(parent, "say.log");
                 // The descriptors the updater leaves on a paired install.
                 PadiemPcConnect.ProtectHelperDirectory(directory, userSid, accounts);
-                ApplyAcl(Path.Combine(directory, "padiem-user-helper.exe"), "program", userSid, accounts);
-                ApplyAcl(Path.Combine(directory, "padiem-document-parser.exe"), "program", userSid, accounts);
-                ApplyAcl(Path.Combine(directory, "pc-helper-manifest.json"), "program", userSid, accounts);
-                ApplyAcl(Path.Combine(directory, "helper-status.json"), "data", userSid, accounts);
-                ApplyAcl(Path.Combine(directory, "helper.secret"), "data", userSid, accounts);
+                foreach (string entry in new[] {
+                    "padiem-user-helper.exe|program", "padiem-document-parser.exe|program",
+                    "pc-helper-manifest.json|program", "helper-status.json|data", "helper.secret|data" })
+                {
+                    string[] parts = entry.Split('|');
+                    if (Array.IndexOf(skipAcl, parts[0]) >= 0) continue;
+                    ApplyAcl(Path.Combine(directory, parts[0]), parts[1], userSid, accounts);
+                }
                 PadiemPcConnect.HelperInstallKit kit = new PadiemPcConnect.HelperInstallKit
                 {
                     Directory = directory,
                     TaskPath = taskPath,
                     Accounts = accounts,
                     Ticket = ticket,
+                    Fetch = delegate(string address, string target)
+                    {
+                        File.AppendAllText(fetchLog, address + "\n");
+                        if (fetchSource == "-" || !File.Exists(fetchSource)) return false;
+                        File.Copy(fetchSource, target, true);
+                        return true;
+                    },
                     RegisterTask = delegate(string helperExe, string secretPath, string device, string who)
                     {
                         File.AppendAllText(registered, helperExe + "|" + secretPath + "|" + device + "|"
@@ -663,12 +689,17 @@ def _program_decides(harness: Path, folder: Path, url: str = OFFERED_URL) -> boo
 
 
 def _program_installs(harness: Path, stand_fixture, folder: Path, *, ticket: str = "",
-                      updater_error: str = "-", task_ok: bool = True) -> tuple[dict[str, str], str]:
+                      updater_error: str = "-", task_ok: bool = True,
+                      fetch_source: str = "-", sha: str = "",
+                      skip: tuple[str, ...] = ()) -> tuple[dict[str, str], str]:
     ticket_arg = ticket if ticket else "-"
+    if not sha:
+        sha = _sha256(Path(fetch_source)) if fetch_source != "-" else "b" * 64
     done = _run([
-        harness, "install", folder, OFFERED_URL, "b" * 64, NEW_DEVICE, "PADIEMTEST\\console",
+        harness, "install", folder, OFFERED_URL, sha, NEW_DEVICE, "PADIEMTEST\\console",
         CONSOLE_USER, _accounts(stand_fixture), ticket_arg, updater_error,
-        "1" if task_ok else "0", "\\Padiem\\PadiemTest10273NoSuchTask",
+        "1" if task_ok else "0", "\\Padiem\\PadiemTest10273NoSuchTask", fetch_source,
+        ",".join(skip),
     ])
     assert done.returncode == 0, done.stdout + done.stderr
     return _values(done.stdout), done.stdout
@@ -701,7 +732,7 @@ def test_program_compares_versions_with_the_rc_number_counted(program_harness, l
                       record=_with("sha256", _text("newer-helper"))), False),
     (lambda f: _state(f, drop=(HELPER,)), False),
     (lambda f: _state(f, record=lambda row: {**row, "sha256": "f" * 64}), False),
-    (lambda f: _state(f, record=lambda row: {**row, "status": "not_installed"}), False),
+    (lambda f: _state(f, record=lambda row: {**row, "status": "not_installed"}), True),
     (lambda f: _state(f, record=_without("version")), False),
     (lambda f: _state(f, drop=(RECORD,)), False),
     (lambda f: (f.mkdir(parents=True, exist_ok=True), (f / RECORD).write_text("{not json", encoding="utf-8")), False),
@@ -723,7 +754,7 @@ def test_program_compares_versions_with_the_rc_number_counted(program_harness, l
     (lambda f: _state(f, manifest=_manifest(NEWER, _text("newer-helper"), _text("newer-parser"),
                                             shas=("e" * 64, _text("newer-parser")))), False),
 ], ids=["intact-pair", "intact-helper-only", "installed-older", "same-version", "installed-release",
-        "helper-tampered", "helper-missing", "recorded-helper-digest-wrong", "record-not-installed",
+        "helper-tampered", "helper-missing", "recorded-helper-digest-wrong", "record-not-installed-is-kept",
         "record-without-version", "record-missing", "record-not-json", "record-without-parser-digest",
         "record-without-manifest-digest", "recorded-parser-digest-wrong", "recorded-manifest-digest-wrong",
         "parser-bytes-tampered", "manifest-bytes-tampered", "parser-missing", "manifest-missing",
@@ -752,7 +783,7 @@ def test_program_keep_step_clears_a_stray_folder_and_keeps_the_pair(tmp_path, pr
     (folder / "sub").mkdir()
     (folder / "sub" / "inner.txt").write_bytes(b"x")
     values, output = _program_files_keep(program_harness, stand, folder)
-    assert values["CODE"] == "", output
+    assert values["CODE"] == "kept", output
     quarantine = _quarantine_of(folder)
     assert "sub" in [child.name for child in quarantine.iterdir()]
     assert {name: (folder / name).read_bytes() for name in before} == before
@@ -799,7 +830,7 @@ def test_program_keep_makes_a_secret_on_a_pc_that_had_none(tmp_path, program_har
     folder = _state(tmp_path / "ProgramData" / "Padiem")
     assert not (folder / SECRET).exists()
     values, output = _program_files_keep(program_harness, stand, folder)
-    assert values["CODE"] == "", output
+    assert values["CODE"] == "kept", output
     secret = (folder / SECRET).read_text(encoding="ascii")
     assert secret.endswith("\n") and len(secret.strip()) == 64
 

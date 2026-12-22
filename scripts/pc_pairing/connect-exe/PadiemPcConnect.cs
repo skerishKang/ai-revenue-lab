@@ -1070,20 +1070,28 @@ namespace Padiem.Connect
         //: the caller downloads the offered release and runs this same flow again.
         internal const string HelperKeptNotPossible = "newer_helper_not_kept";
 
+        //: True while a failure record still carries the file pair values the old record
+        //: named; cleared as soon as the offered release is used instead.
+        internal static bool HelperStatusKeepsOldPair;
+        //: The kept pair did not read back: the same run's next call must place the offered
+        //: release instead of judging the kept pair a second time.
+        static bool HelperKeepRefused;
+
         internal static string InstallHelperFiles(string directory, string sourceExe,
             string sha256, string userSid, HelperAccounts accounts, string taskPath,
             string deviceId = null, string keepVersion = null, string ticket = null)
         {
             // What happens between "the folder is this install's own" and "register
-            // the task": end a running helper, clear what does not belong, place the
-            // program (or, with no downloaded bytes and a newer intact pair, keep the
-            // one that is there), write a new secret, read it all back, place the
-            // install ticket. "" when the folder is ready to be served from.
+            // the task": end a running helper, clear what does not belong, judge the
+            // newer intact pair on the cleared folder (keeping it skips the placement),
+            // otherwise place the program, write a new secret, read it all back, place
+            // the install ticket. "kept" when the newer pair was kept, "" when the
+            // program was placed, HelperKeptNotPossible when nothing was given to place.
             string program = Path.Combine(directory, UserHelperFileName);
             string secret = Path.Combine(directory, UserHelperSecretName);
             bool stopped = false;
             bool verified = false;
-            bool keep = sourceExe == null;
+            bool keep = false;
             try
             {
                 if (!StopUserHelper(program, taskPath))
@@ -1104,27 +1112,42 @@ namespace Padiem.Connect
                 {
                     return "state_dir_foreign_content";
                 }
-                if (keep && (keepVersion == null || keepVersion.Length == 0
-                        || !InstalledHelperIsNewerVersion(keepVersion, directory)))
+                // The final judgement is made here, on the cleared folder, and it alone
+                // decides. A copy fetched beforehand is not used when the pair is kept.
+                keep = !HelperKeepRefused && keepVersion != null && keepVersion.Length > 0
+                    && InstalledHelperIsNewerVersion(keepVersion, directory);
+                if (!keep)
                 {
-                    return HelperKeptNotPossible;
-                }
-                if (!keep && !PlaceHelperProgram(sourceExe, program, sha256, userSid, accounts))
-                {
-                    return "sha256_mismatch";
+                    HelperStatusKeepsOldPair = false;
+                    if (sourceExe == null)
+                    {
+                        return HelperKeptNotPossible;
+                    }
+                    if (!PlaceHelperProgram(sourceExe, program, sha256, userSid, accounts))
+                    {
+                        return "sha256_mismatch";
+                    }
                 }
                 WriteHelperSecret(secret, userSid, accounts);
                 string fault = HelperInstallFault(directory, userSid, accounts, keep);
                 if (fault.Length > 0)
                 {
-                    return keep ? HelperKeptNotPossible : fault;
+                    if (!keep)
+                    {
+                        return fault;
+                    }
+                    // The kept pair did not read back as this installer's own: the caller
+                    // fetches the offered release and calls this flow again for it.
+                    HelperStatusKeepsOldPair = false;
+                    HelperKeepRefused = true;
+                    return HelperKeptNotPossible;
                 }
                 if (!WriteInstallTicket(directory, userSid, accounts, deviceId, ticket))
                 {
                     return "ticket_acl_failed";
                 }
                 verified = true;
-                return "";
+                return keep ? "kept" : "";
             }
             finally
             {
@@ -1407,6 +1430,132 @@ namespace Padiem.Connect
                     && FolderAdoptionRefusal(directory, accounts).Length == 0)
                 {
                     WriteLockedFile(path, "data", payload, userSid, accounts);
+                }
+                else
+                {
+                    try
+                    {
+                        string fallback = Path.Combine(Path.GetTempPath(),
+                            "padiem-helper-status.json");
+                        File.WriteAllBytes(fallback, payload);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static readonly string[] PairFieldNames =
+        {
+            "version", "sha256", "parser_sha256", "release_manifest_sha256",
+        };
+
+        internal static List<KeyValuePair<string, string>> HelperPairFields(string record)
+        {
+            // The file pair values a record names, as raw JSON key/value pairs; nothing
+            // when the record has none. Used only for the failure record, so a failed
+            // install does not erase what the helper still on the disk is.
+            List<KeyValuePair<string, string>> found = new List<KeyValuePair<string, string>>();
+            foreach (KeyValuePair<string, string> field in FlatJsonFields(record))
+            {
+                if (Array.IndexOf(PairFieldNames, field.Key) >= 0)
+                {
+                    found.Add(field);
+                }
+            }
+            return found;
+        }
+
+        internal static byte[] UserHelperFailureStatusPayload(string previousRecord, string status,
+            string reason, string deviceId, string sha256, string user, string release,
+            string updateRegistrationError)
+        {
+            List<KeyValuePair<string, string>> pair = HelperPairFields(previousRecord);
+            if (pair.Count == 0)
+            {
+                return UserHelperStatusPayload(status, reason, deviceId, sha256, user, release,
+                    updateRegistrationError);
+            }
+            string fresh = Encoding.UTF8.GetString(UserHelperStatusPayload(status, reason, deviceId,
+                sha256, user, release, updateRegistrationError)).Trim();
+            StringBuilder json = new StringBuilder();
+            json.Append("{");
+            foreach (KeyValuePair<string, string> field in pair)
+            {
+                if (json.Length > 1) json.Append(",");
+                json.Append("\"").Append(JsonEscape(field.Key)).Append("\":").Append(field.Value);
+            }
+            foreach (KeyValuePair<string, string> field in FlatJsonFields(fresh))
+            {
+                if (Array.IndexOf(PairFieldNames, field.Key) >= 0) continue;
+                if (json.Length > 1) json.Append(",");
+                json.Append("\"").Append(JsonEscape(field.Key)).Append("\":").Append(field.Value);
+            }
+            json.Append("}\n");
+            return new UTF8Encoding(false).GetBytes(json.ToString());
+        }
+
+        static string ExistingHelperRecord(string directory)
+        {
+            try
+            {
+                string path = Path.Combine(directory, UserHelperStatusName);
+                if (File.Exists(path)) return File.ReadAllText(path, Encoding.UTF8);
+            }
+            catch (Exception) { }
+            return "";
+        }
+
+        static void WriteOfferedUserHelperStatus(HelperInstallKit kit, string status, string reason,
+            string deviceId, string sha256, string user, string userSid, string release,
+            string updateRegistrationError = "")
+        {
+            // The offered release's record: its own fields only, never file pair values left
+            // by an earlier record. Written into the folder the install adopted.
+            try
+            {
+                string directory = kit.Directory;
+                HelperAccounts accounts = kit.Accounts;
+                byte[] payload = UserHelperStatusPayload(status, reason, deviceId, sha256, user,
+                    release, updateRegistrationError);
+                if (Directory.Exists(directory)
+                    && FolderAdoptionRefusal(directory, accounts).Length == 0)
+                {
+                    WriteLockedFile(Path.Combine(directory, UserHelperStatusName), "data", payload,
+                        userSid, accounts);
+                }
+                else
+                {
+                    try
+                    {
+                        string fallback = Path.Combine(Path.GetTempPath(),
+                            "padiem-helper-status.json");
+                        File.WriteAllBytes(fallback, payload);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static void WriteFailureUserHelperStatus(HelperInstallKit kit, string reason,
+            string deviceId, string sha256, string user, string userSid, string release,
+            string updateRegistrationError = "")
+        {
+            // A failure before the offered files were placed: the record still names the
+            // helper that is on the disk, so the file pair values it carried are kept.
+            try
+            {
+                string directory = kit.Directory;
+                HelperAccounts accounts = kit.Accounts;
+                byte[] payload = UserHelperFailureStatusPayload(ExistingHelperRecord(directory),
+                    "not_installed", reason, deviceId, sha256, user, release,
+                    updateRegistrationError);
+                if (Directory.Exists(directory)
+                    && FolderAdoptionRefusal(directory, accounts).Length == 0)
+                {
+                    WriteLockedFile(Path.Combine(directory, UserHelperStatusName), "data", payload,
+                        userSid, accounts);
                 }
                 else
                 {
@@ -1725,10 +1874,9 @@ namespace Padiem.Connect
                     return false;
                 }
                 string record = File.ReadAllText(statusPath, Encoding.UTF8);
-                if (JsonValue(record, "status") != "installed")
-                {
-                    return false;
-                }
+                // The record's status word is not a condition: a failed install leaves the
+                // intact newer files on the disk, and the next run keeps them on the version
+                // and file checks alone.
                 string installed = JsonValue(record, "version");
                 if (CompareReleaseVersion(installed, offered) != 1)
                 {
@@ -1814,6 +1962,7 @@ namespace Padiem.Connect
             public string TaskPath;
             public HelperAccounts Accounts;
             public string Ticket;
+            public Func<string, string, bool> Fetch;
             public Func<string, string, string, string, bool> RegisterTask;
             public Func<string> RegisterUpdater;
             public Action<string> Say;
@@ -1821,11 +1970,13 @@ namespace Padiem.Connect
 
         static bool InstallUserHelper(string tag)
         {
-            // Lock the folder, end a running helper, clear what does not belong,
-            // download, verify, place (or keep the newer one), new secret, read
-            // the install back, ticket, logon task, status, updater: the same
-            // order as the PowerShell lanes. Every failure is recorded, said and
-            // returns false; the agent connection that already came up stands.
+            // Lock the folder, fetch and verify the offered release first (unless
+            // the record looks newer), end a running helper, clear what does not
+            // belong, judge the cleared folder and keep the newer pair or place
+            // the offered program, new secret, read the install back, ticket,
+            // logon task, status, updater: the same order as the PowerShell
+            // lanes. Every failure is recorded, said and returns false; the
+            // agent connection that already came up stands.
             UserHelperKeptNewer = false;
             string url = CleanHttps(Value(KeyHelperUrl));
             string sha = (Value(KeyHelperSha256) ?? "").Trim().ToLowerInvariant();
@@ -1844,6 +1995,7 @@ namespace Padiem.Connect
                 TaskPath = UserHelperTaskFolder + UserHelperTaskName,
                 Accounts = ShippedHelperAccounts(),
                 Ticket = Value(KeyInstallTicket),
+                Fetch = delegate(string address, string target) { return Download(address, target) > 0; },
                 RegisterTask = RegisterUserHelperTask,
                 RegisterUpdater = RegisterHelperUpdater,
                 Say = Say,
@@ -1875,7 +2027,8 @@ namespace Padiem.Connect
                 reason = "provision_failed";
             }
             bool kept = UserHelperKeptNewer;
-            bool installed = FinishUserHelperInstall(reason, HelperReleaseVersion(url),
+            string release = HelperReleaseVersion(url);
+            bool installed = FinishUserHelperInstall(reason, release,
                 kit.RegisterUpdater,
                 delegate(string registrationError)
                 {
@@ -1887,11 +2040,18 @@ namespace Padiem.Connect
                             reason.Length == 0 ? lookupReason : reason, deviceId, user, userSid,
                             registrationError);
                     }
+                    else if (reason.Length != 0 && HelperStatusKeepsOldPair)
+                    {
+                        // Failed before the offered files were placed: the helper on the disk
+                        // is still the old one, so the failure record keeps its file pair values.
+                        WriteFailureUserHelperStatus(kit, reason.Length == 0 ? lookupReason : reason,
+                            deviceId, sha, user, userSid, release, registrationError);
+                    }
                     else
                     {
-                        WriteUserHelperStatus(reason.Length == 0 ? "installed" : "not_installed",
+                        WriteOfferedUserHelperStatus(kit, reason.Length == 0 ? "installed" : "not_installed",
                             reason.Length == 0 ? lookupReason : reason, deviceId, sha, user, userSid,
-                            registrationError);
+                            release, registrationError);
                     }
                 },
                 delegate(string helperReason) { SayHelperStopped(helperReason, kit); },
@@ -1916,21 +2076,25 @@ namespace Padiem.Connect
             {
                 return refusal;
             }
-            // First the steps every install does: end the running helper and clear
-            // what does not belong. Only then is the folder's record trusted enough
-            // to tell a strictly newer intact pair from a fresh install. With no
-            // downloadable bytes only that keep path is open; everything else in it
-            // is the same flow, with just the replacement skipped.
-            string reason = InstallHelperFiles(directory, null, sha, userSid, accounts, kit.TaskPath,
-                deviceId, HelperReleaseVersion(url), kit.Ticket);
-            bool kept = reason.Length == 0;
-            if (!kept && reason == HelperKeptNotPossible)
+            HelperStatusKeepsOldPair = true;
+            HelperKeepRefused = false;
+            string release = HelperReleaseVersion(url);
+            string taskPath = kit.TaskPath;
+            // A read-only reference judgement, made before anything is stopped: whether a
+            // newer intact pair seems to be there. It only decides whether the offered
+            // release is fetched first, as an ordinary install does.
+            bool hintKept = release.Length > 0 && InstalledHelperIsNewerVersion(release, directory);
+            string temp = null;
+            try
             {
-                string temp = Path.Combine(Path.GetTempPath(),
-                    "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");
-                try
+                bool fetched = false;
+                if (!hintKept)
                 {
-                    if (Download(url, temp) <= 0)
+                    // Fetch and verify first: a failure here leaves the running helper, its
+                    // secret, its task and its program exactly as they are.
+                    temp = Path.Combine(Path.GetTempPath(),
+                        "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");
+                    if (!kit.Fetch(url, temp))
                     {
                         return "download_failed";
                     }
@@ -1938,26 +2102,59 @@ namespace Padiem.Connect
                     {
                         return "sha256_mismatch";
                     }
-                    reason = InstallHelperFiles(directory, temp, sha, userSid, accounts, kit.TaskPath,
-                        deviceId, null, kit.Ticket);
+                    fetched = true;
                 }
-                finally
+                // End the running helper and clear what does not belong, then judge the
+                // cleared folder: that final judgement alone decides whether the newer pair
+                // is kept. Everything else in it is the one install flow.
+                string reason = InstallHelperFiles(directory, fetched ? temp : null, sha, userSid, accounts,
+                    taskPath, deviceId, release, kit.Ticket);
+                if (reason == "kept")
                 {
-                    try { if (File.Exists(temp)) { File.Delete(temp); } }
-                    catch (Exception) { }
+                    UserHelperKeptNewer = true;
                 }
+                else if (reason == HelperKeptNotPossible)
+                {
+                    // The helper is already stopped: fetch now (the hint said keep but the
+                    // final judgement did not, or the kept pair did not read back) and place
+                    // the offered release in the same flow.
+                    if (temp == null)
+                    {
+                        temp = Path.Combine(Path.GetTempPath(),
+                            "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");
+                        if (!kit.Fetch(url, temp))
+                        {
+                            return "download_failed";
+                        }
+                        if (!string.Equals(Sha256Hex(temp), sha, StringComparison.Ordinal))
+                        {
+                            return "sha256_mismatch";
+                        }
+                    }
+                    HelperKeepRefused = true;
+                    reason = InstallHelperFiles(directory, temp, sha, userSid, accounts, taskPath,
+                        deviceId, release, kit.Ticket);
+                    if (reason.Length > 0)
+                    {
+                        return reason == "kept" || reason == HelperKeptNotPossible ? "provision_failed" : reason;
+                    }
+                }
+                else if (reason.Length > 0)
+                {
+                    return reason;
+                }
+                if (!kit.RegisterTask(Path.Combine(directory, UserHelperFileName),
+                        Path.Combine(directory, UserHelperSecretName), deviceId, user))
+                {
+                    return "task_registration_failed";
+                }
+                return "";
             }
-            if (reason.Length > 0)
+            finally
             {
-                return reason;
+                try { if (temp != null && File.Exists(temp)) { File.Delete(temp); } }
+                catch (Exception) { }
             }
-            UserHelperKeptNewer = kept;
-            if (!kit.RegisterTask(Path.Combine(directory, UserHelperFileName),
-                    Path.Combine(directory, UserHelperSecretName), deviceId, user))
-            {
-                return "task_registration_failed";
-            }
-            return "";
         }
 
         static string InstalledConnectExePath()

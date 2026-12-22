@@ -213,7 +213,7 @@ def test_nothing_is_downloaded_stopped_or_written_before_the_folder_is_adopted()
     stop = install.index("Stop-PadiemUserHelper -HelperExe $PadiemUserHelperExe")
     clear = install.index("Move-PadiemHelperForeignContent -StateDir $PadiemUserHelperStateDir")
     download = install.index("Invoke-WebRequest -Uri $Url -OutFile $temp")
-    assert lock < refused < leaves < stop < clear < download
+    assert lock < refused < leaves < download < stop < clear
     # The console user is resolved to a SID first; without one nothing starts.
     assert install.index("$userSid = Get-PadiemAccountSid -Account $consoleUser") < lock
 
@@ -293,10 +293,11 @@ def test_the_program_walks_the_same_order() -> None:
     provision = _method(source, "static string ProvisionUserHelper(")
     order = [
         provision.index("ProtectHelperDirectory(directory, userSid, accounts)"),
-        provision.index("InstallHelperFiles(directory, null, sha, userSid, accounts, kit.TaskPath,"),
-        provision.index("Download(url, temp)"),
+        provision.index("InstalledHelperIsNewerVersion(release, directory)"),
+        provision.index("kit.Fetch(url, temp)"),
         provision.index("Sha256Hex(temp)"),
-        provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts, kit.TaskPath,"),
+        provision.index("InstallHelperFiles(directory, fetched ? temp : null, sha, userSid, accounts,"),
+        provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts, taskPath,"),
         provision.index("kit.RegisterTask("),
     ]
     assert order == sorted(order)
