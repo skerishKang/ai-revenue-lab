@@ -120,6 +120,7 @@ from kagent.pc_query_adapter import (
 )
 
 from app.pc_mcp_response import accepted_mcp_dispatch, bounded_mcp_response
+from app.pc_skipped_folders_note import SKIPPED_FOLDERS_KEY, skipped_folders_note
 from app.tool_projection import EngineToolBinding, TrustedToolAuthority
 
 CLAW_ENGINE_PC_FILES_URL = "https://padiem-chat.internal/internal/claw/engine-pc-files"
@@ -1474,6 +1475,14 @@ async def _project_pc_file_result(
         common["truncated"] = truncated
         common["entry_count"] = len(items)
         common["items"] = items
+        # #10273: a helper's page says how many folders below the start it may not open and left
+        # out. The command's page never carries the field, so only the helper's answer gains it.
+        skipped = _pc_skipped_folders(parsed)
+        if skipped is not None:
+            common[SKIPPED_FOLDERS_KEY] = skipped
+            note = skipped_folders_note(skipped)
+            if note:
+                common["skipped_note"] = note
         emit_progress("result")
         return common
     common["content"] = output
@@ -1807,6 +1816,22 @@ def _pc_search_query(arguments) -> tuple[str, str, str | None, int | None]:
     return query.strip(), path, arguments.get("cursor"), arguments.get("page_size")
 
 
+def _pc_skipped_folders(parsed) -> int | None:
+    """How many folders the helper left out because it may not open them, or None when absent.
+
+    Only a helper that reads the request itself reports the count; the PowerShell command's
+    answers have no such field. An answer that carries the field in any other shape is refused.
+    """
+    if not isinstance(parsed, Mapping) or SKIPPED_FOLDERS_KEY not in parsed:
+        return None
+    skipped = parsed[SKIPPED_FOLDERS_KEY]
+    if type(skipped) is not int or skipped < 0:
+        raise ToolHandlerError(
+            "pc_search_output_invalid", "PC search paging shape is invalid",
+        )
+    return skipped
+
+
 def _pc_search_projection(output: str, *, query: str, mode: str) -> dict[str, Any]:
     try:
         parsed = json.loads(output)
@@ -1964,6 +1989,14 @@ def _pc_search_fields(parsed, *, query: str, mode: str) -> dict[str, Any]:
         search_id = parsed.get("search_id")
         if isinstance(search_id, str) and SEARCH_CURSOR.fullmatch(search_id):
             result["search_id"] = search_id
+    skipped = _pc_skipped_folders(parsed)
+    if skipped is not None:
+        result[SKIPPED_FOLDERS_KEY] = skipped
+        note = skipped_folders_note(skipped)
+        if note:
+            # #10273: a page that left folders out must be told as such. The one
+            # sentence the final answer has to pass on rides beside the count.
+            result["skipped_note"] = note
     if mode == "name" and engine == "list":
         # Measured fallback: a full folder walk without Everything. The model
         # may relay this one line; nothing else about the PC changes.

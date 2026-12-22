@@ -30,6 +30,7 @@ from .history_store_conversations import read_conversation_options, save_convers
 from . import member_grade_access
 from .member_grade_access import selected_admin_denial, selected_grade_denial, verified_member_grade
 from .b14_model_ops_source import MAX_REQUEST_BYTES
+from . import tier_order_runtime
 from .model_policy import ADMIN_B14_MODEL_ID
 from .platform_model_authority import is_model_admin
 from .swallowed_failure_log import log_swallowed_failure
@@ -241,7 +242,10 @@ async def load_grade_options(request, user_id: str, grade: str, route=None) -> G
         models, toggles, rosters = catalog
         verified_admin = await is_model_admin(request, user_id) is True
         if grade == "admin":
-            default_model, fallback = ADMIN_B14_MODEL_ID, None
+            # #10261: the administrator grade follows the model server's order.
+            await tier_order_runtime.refresh_from_request(request)
+            default_model, fallback = (
+                tier_order_runtime.cached_primary("admin") or ADMIN_B14_MODEL_ID, None)
         else:
             route = route or await resolve_chat_tier_route(request, grade)
             if not route.ok:

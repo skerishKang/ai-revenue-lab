@@ -18,6 +18,7 @@ Environment=CRON_PROFILE=@PROFILE@
 Environment=CRON_EXPECTED_DATA_ROOT=@DATA_ROOT@
 Environment=CRON_EXPECTED_QUEUE_ORIGIN=@QUEUE_ORIGIN@
 Environment=CRON_LOCK_FILE=/run/padiem-chat-cron/@PROFILE@.lock
+Environment=CRON_START_TIMEOUT=@START_TIMEOUT@
 RuntimeDirectory=padiem-chat-cron
 RuntimeDirectoryMode=0750
 ExecCondition=@APP_ROOT@/venv/bin/python @APP_ROOT@/check_config_cron.py

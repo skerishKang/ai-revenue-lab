@@ -211,6 +211,12 @@ class Com2DeploySummaryVerdict(unittest.TestCase):
             "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP file-lane:PASS",
             "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
             "tools_serialization:ERROR queue_presence:PASS ai:PASS file-lane:INSTALL_PENDING",
+            # The COM2 scheduled timer was running and could not be started
+            # again after the deploy: a warning, never a reason to stop here.
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS cron_timer:ERROR",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS cron_timer:SKIP",
         ):
             with self.subTest(summary=summary):
                 self.assertIn("NO_THROW", self._verdict(summary))
@@ -239,12 +245,28 @@ class Com2DeploySummaryVerdict(unittest.TestCase):
             "chat:PASS p01:PASS b14:PASS queue:PASS file-lane:PASS",
             "chat:PASS p01:PASS b14:PASS queue:WEIRD_STATE executor:SKIP "
             "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+            # Any other value for the timer word is not a warning: it stops.
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS cron_timer:FAIL",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS cron_timer:WEIRD",
         ):
             with self.subTest(summary=summary):
                 lines = self._verdict(summary)
                 self.assertTrue(
                     any(line.startswith("THREW=STEP2_FAIL") for line in lines), lines
                 )
+
+
+class CronTimerWarningIsCarried(unittest.TestCase):
+    def test_a_timer_warning_is_named_in_the_release_summary_with_its_command(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('"cron_timer" = @("PASS", "SKIP", "ERROR")', source)
+        self.assertRegex(
+            source,
+            re.compile(r"cron_timer:ERROR.*\n.*CRON_TIMER_WARNING="),
+        )
+        self.assertIn("CRON_TIMER_ACTION=systemctl start padiem-chat-cron-com2.timer", source)
 
 
 class PollLoopWiring(unittest.TestCase):

@@ -1122,6 +1122,9 @@ def install_auth_client_state(
     # slots) take the same lane as the slot board. Absent means every write
     # route answers "unconfigured" instead of pretending the write landed.
     app.state.b14_model_ops_source = None
+    # The grade order Chat follows is read from the model server over the same
+    # lane (#10261). Absent means Chat answers the registry order.
+    app.state.b14_tier_order_source = None
     # Public, non-secret browser render origin. Unset means B66 account runtime
     # stays fully hidden/off; Production activation is a separate env/deploy gate.
     # Explicit trusted product policy only. No public API, environment bool,

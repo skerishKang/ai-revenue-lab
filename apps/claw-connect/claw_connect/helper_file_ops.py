@@ -1,12 +1,14 @@
-"""#9124 files - the helper's own file reads (first slice): one folder page, one text byte range.
+"""#9124 files - the helper's own file reads : folder pages, name searches, text ranges.
 
 A job that carries ``file_op`` is a read the server also built as a PowerShell command. This helper
 never runs that command: it does what the operation says with plain file calls, in this user's own
 session, and prints the same JSON the command prints, so everything after the print (report, final,
 result, the Engine's reading) is the path every other job already takes.
 
-* Only two operations, both reads: ``list`` (one page of one folder) and ``read_chunk`` (one byte
-  range of one text file). Anything else, or a job that is not a read-only command, is refused.
+* Only reads: ``list`` (one page of one folder) and ``read_chunk`` (one byte range of one text file)
+  here, ``list_named``, ``list_deep`` and ``read_lines`` in helper_file_more, ``walk`` and
+  ``search_page`` in helper_file_walk. Anything else, or a job that is not a read-only command, is
+  refused.
 * Confined to the approved folder the operation names, checked here again and not trusted from the
   server: a local drive path, a relative path with no empty, dot, dot-dot, colon or wildcard segment,
   no segment Windows would trim to another name, no symbolic link or junction (reparse point) on the
@@ -17,8 +19,7 @@ result, the Engine's reading) is the path every other job already takes.
 * Bounded: a read is one range, never the whole file (the file is sought, not slurped), a listing is
   one page. A stop signal or the deadline ends it between steps; nothing is left half written because
   nothing is written.
-* The wire rules are a copy of padiem_ai_core.pc_file_op_wire (the EXE cannot import it); a parity
-  test holds them equal.
+* The wire rules are helper_file_wire, a copy of the server's; a parity test holds them equal.
 """
 from __future__ import annotations
 
@@ -27,7 +28,6 @@ import functools
 import json
 import logging
 import os
-import re
 import stat
 import sys
 import time
@@ -35,18 +35,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .helper_file_wire import OP_LIST, OP_READ_CHUNK, OP_SEARCH_PAGE, OP_WALK, checked_op
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
-OP_LIST = "list"
-OP_READ_CHUNK = "read_chunk"
-#: Copies of the server's limits (see the module text); they bound what an operation may ask.
-LIST_PAGE_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 목록 명령의 쪽 크기와 같은 값
-READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 범위 크기와 같은 값
-OFFSET_MAX = 1 << 40  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 위치 상한과 같은 값
-PATH_CHARS_MAX = 2048  # tier-limit-keep: 1 security: 서버 경로 검사와 같은 길이 상한
-ROOT_CHARS_MAX = 32000  # tier-limit-keep: 1 security: 서버 읽기 명령의 승인 폴더 길이 상한과 같은 값
 FILE_OP_DEADLINE_SECONDS = 60  # tier-limit-keep: 3 받는 쪽 한계 - 도우미 파일 읽기 한 건이 쓸 수 있는 시간
 _CHECK_EVERY = 256  # tier-limit-keep: 3 받는 쪽 한계 - 목록 중 중지·시간 확인 간격(항목 수)
 _UTF8_BOM = b"\xef\xbb\xbf"
@@ -56,12 +49,6 @@ _NORM_IGNORECASE = 1  # Windows string-compare flag: ignore case
 _CSTR_EQUAL = 2  # Windows string-compare answer: the two are equal (1 less, 3 greater)
 _UTF8_TAIL = 3  # tier-limit-keep: 4 UTF-8 한 글자에서 첫 바이트 뒤에 이어지는 바이트의 최대 수(부호 폭, 옛 명령과 같은 값)
 
-_KEYS = {
-    OP_LIST: frozenset({"v", "op", "root", "relative", "offset", "page_size"}),
-    OP_READ_CHUNK: frozenset({"v", "op", "root", "relative", "offset", "length"}),
-}
-_DRIVE = re.compile(r"[A-Za-z]:")
-_SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
 LINK_MESSAGE_LIST = "이 위치는 바로가기 폴더를 거쳐서 볼 수 없습니다."
 LINK_MESSAGE_READ = "이 위치는 바로가기 폴더를 거쳐서 읽을 수 없습니다."
 UTF16_MESSAGE = "UTF-16 파일은 짝수 바이트 위치에서만 나눠 읽습니다."
@@ -75,52 +62,7 @@ class FileOpRefused(Exception):
         self.code = code
 
 
-# -- the operation (copy of the server's wire rules) ---------------------------------------
-def _plain(value: Any, *, limit: int) -> bool:
-    return (isinstance(value, str) and len(value) <= limit
-            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
-
-
-def _segment_ok(segment: str) -> bool:
-    return (bool(segment) and segment not in (".", "..") and segment == segment.rstrip(". ")
-            and _SEGMENT_BAD.search(segment) is None)
-
-
-def _valid_root(value: Any) -> bool:
-    if not _plain(value, limit=ROOT_CHARS_MAX) or _DRIVE.match(value) is None:
-        return False
-    rest = value[2:].replace("\\", "/")
-    return rest == "" or (rest.startswith("/") and all(_segment_ok(p) for p in rest[1:].split("/")))
-
-
-def _valid_relative(value: Any, *, allow_empty: bool) -> bool:
-    if not _plain(value, limit=PATH_CHARS_MAX):
-        return False
-    return allow_empty if value == "" else all(_segment_ok(part) for part in value.split("/"))
-
-
-def _int(value: Any, low: int, high: int) -> bool:
-    return type(value) is int and low <= value <= high
-
-
-def checked_op(value: Any) -> dict[str, Any] | None:
-    """A copy of one well-formed operation, or None."""
-    if not isinstance(value, dict) or type(value.get("v")) is not int or value["v"] != 1:
-        return None
-    op = value.get("op")
-    keys = _KEYS.get(op) if isinstance(op, str) else None
-    if keys is None or set(value) != keys:
-        return None
-    if not _valid_root(value["root"]) or not _valid_relative(
-            value["relative"], allow_empty=op == OP_LIST):
-        return None
-    if not _int(value["offset"], 0, OFFSET_MAX):
-        return None
-    ok = (_int(value["page_size"], 1, LIST_PAGE_ROWS_MAX) if op == OP_LIST
-          else _int(value["length"], 1, READ_LENGTH_MAX))
-    return dict(value) if ok else None
-
-
+# -- the operation -------------------------------------------------------------------------
 def file_request(job: Any) -> dict[str, Any] | None:
     """The checked operation of a taken job that is a read-only command, else None."""
     if not isinstance(job, dict) or job.get("kind") != "command" or job.get("read_only") is not True:
@@ -170,7 +112,11 @@ def _target(op: Mapping[str, Any]) -> tuple[Path, bool]:
 
 
 def _jdump(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:  # a name with half a surrogate pair, which Windows allows
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
 
 
 def _ticks(status: os.stat_result) -> str:
@@ -356,6 +302,20 @@ def _read(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         return _utf8(handle, size, offset, length, bom3)
 
 
+def _runner(name: str) -> Callable[..., bytes]:
+    if name == OP_LIST:
+        return _list
+    if name == OP_READ_CHUNK:
+        return _read
+    if name in (OP_WALK, OP_SEARCH_PAGE):
+        from . import helper_file_walk
+
+        return helper_file_walk.RUNNERS[name]
+    from . import helper_file_more
+
+    return helper_file_more.RUNNERS[name]
+
+
 # -- entry points ----------------------------------------------------------------------------
 def run_file_op(op: Mapping[str, Any], *, stop: Any = None,
                 clock: Callable[[], float] = time.monotonic,
@@ -375,7 +335,7 @@ def run_file_op(op: Mapping[str, Any], *, stop: Any = None,
             raise FileOpRefused("file_op_timed_out")
 
     try:
-        return (_list if checked["op"] == OP_LIST else _read)(checked, tick=tick)
+        return _runner(checked["op"])(checked, tick=tick)
     except PermissionError:
         raise FileOpRefused("access_denied") from None
     except OSError:

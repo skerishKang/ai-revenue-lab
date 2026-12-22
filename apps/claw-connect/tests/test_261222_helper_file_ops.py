@@ -24,6 +24,7 @@ for _path in (str(APP), str(ROOT / "packages" / "padiem-ai-core")):
 
 from claw_connect import helper_direct_jobs as direct  # noqa: E402
 from claw_connect import helper_file_ops as ops  # noqa: E402
+from claw_connect import helper_file_wire as mine  # noqa: E402
 from claw_connect.helper_door_client import DoorAnswer  # noqa: E402
 from padiem_ai_core import pc_file_op_wire as wire  # noqa: E402
 
@@ -304,7 +305,7 @@ def test_the_helper_and_the_server_judge_every_operation_the_same_way(operation)
 
 def test_the_helper_and_the_server_hold_the_same_limits():
     for name in ("LIST_PAGE_ROWS_MAX", "READ_LENGTH_MAX", "OFFSET_MAX", "PATH_CHARS_MAX", "ROOT_CHARS_MAX"):
-        assert getattr(ops, name) == getattr(wire, name), name
+        assert getattr(mine, name) == getattr(wire, name), name
 
 
 def test_the_helper_runs_what_the_server_header_carries(tree):

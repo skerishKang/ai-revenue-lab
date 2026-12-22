@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from starlette.requests import Request
 
-from app import chat_routes, claw_general_run_history, pc_work_context
+from app import chat_routes, claw_general_run_history, model_policy, pc_work_context
 from app.app_factory import create_app
 from app.config import Settings
 
@@ -243,9 +243,9 @@ def _install(monkeypatch, opts, app, events):
         def supports(model_id, capability):
             if capability != "image":
                 return False
-            if model_id == chat_routes.FREE_B14_MODEL_ID:
+            if model_id == model_policy.FREE_B14_MODEL_ID:
                 return caps["free"]
-            if model_id == chat_routes.FREE_FALLBACK_B14_MODEL_ID:
+            if model_id == model_policy.FREE_FALLBACK_B14_MODEL_ID:
                 return caps["fallback"]
             return False
 
