@@ -426,8 +426,8 @@ function Assert-Com2DeploySummary([string]$Summary) {
     #                                           was online before the deploy)
     #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
     #                                           harness mismatch is a warning)
-    #   ai                                      PASS, SKIP or DEGRADED (warn mode)
-    # Any ":FAIL" anywhere still stops the release, as it always did.
+    # Any ":FAIL" anywhere (the ai word included) still stops the release, as it
+    # always did; the ai word has no other rule here.
     if (-not $Summary) {
         throw "STEP2_FAIL: COM2 deploy summary is empty ($Summary)"
     }
@@ -439,7 +439,6 @@ function Assert-Com2DeploySummary([string]$Summary) {
         "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP", "INSTALL_PENDING")
         "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
         "tools_serialization" = @("PASS", "SKIP", "ERROR")
-        "ai" = @("PASS", "SKIP", "DEGRADED")
     }
     foreach ($token in ($Summary -split "\s+")) {
         if ($token -notmatch "^([A-Za-z0-9_-]+):(.*)$") { continue }

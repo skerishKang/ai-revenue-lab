@@ -67,8 +67,6 @@ class _QueueHost(_HARNESS.DeployHarness):
         super().setUp()
         self.env["TMPDIR"] = str(self.tmp / "tmpdir")
         (self.tmp / "tmpdir").mkdir()
-        self.env["PADIEM_COM2_QUEUE_PRESENCE_WAIT"] = "3"
-        self.env["PADIEM_COM2_QUEUE_PRESENCE_POLL"] = "1"
         self.queue_db = self.tmp / "queue-data" / "queue.sqlite3"
         self.queue_db.parent.mkdir()
 

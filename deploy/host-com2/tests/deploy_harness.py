@@ -472,6 +472,8 @@ class DeployHarness(unittest.TestCase):
             "PADIEM_COM2_PORT_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_STOP_WAIT_TIMEOUT": "2",
             "PADIEM_COM2_WAIT_POLL_INTERVAL": "0",
+            "PADIEM_COM2_QUEUE_PRESENCE_WAIT": "3",
+            "PADIEM_COM2_QUEUE_PRESENCE_POLL": "1",
             "PADIEM_COM2_DEPLOY_LOCK": str(self.state / "deploy.lock"),  # #9894 fixture lock
             "PADIEM_COM2_DEPLOY_LOCK_WAIT": "0",
             # The script's release switches and drift proofs read through real
@@ -557,6 +559,14 @@ sys.exit(0 if code == "none" else 1)
             con.commit()
         finally:
             con.close()
+
+    def _quiet_queue_env(self) -> str:
+        """queue.env text naming a readable queue database no PC has beaten into."""
+        path = self.tmp / "keep.sqlite3"
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE IF NOT EXISTS mesh_device_presence (received_at TEXT)")
+        con.close()
+        return f"MESH_QUEUE_DB_PATH={path}\n"
 
     def _head(self) -> str:
         return self._git(str(self.ops), "rev-parse", "HEAD")

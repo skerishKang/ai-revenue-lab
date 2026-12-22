@@ -206,6 +206,11 @@ class Com2DeploySummaryVerdict(unittest.TestCase):
             "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS",
             "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP "
             "tools_serialization:SKIP queue_presence:UNVERIFIABLE ai:SKIP file-lane:SKIP",
+            # Healthy today, so healthy after this check: the summary of a run
+            # that selected nothing, a harness warning and a pending file lane.
+            "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:ERROR queue_presence:PASS ai:PASS file-lane:INSTALL_PENDING",
         ):
             with self.subTest(summary=summary):
                 self.assertIn("NO_THROW", self._verdict(summary))
@@ -228,6 +233,10 @@ class Com2DeploySummaryVerdict(unittest.TestCase):
             "tools_serialization:PASS queue_presence:PASS ai:PASS halt:queue",
             "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
             "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:FAIL",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:FAIL error_code=empty_answer file-lane:PASS",
+            "chat:PASS p01:ROLLBACK_REQUIRED b14:HELD queue:PASS executor:PASS file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:PASS file-lane:PASS",
             "chat:PASS p01:PASS b14:PASS queue:WEIRD_STATE executor:SKIP "
             "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
         ):
