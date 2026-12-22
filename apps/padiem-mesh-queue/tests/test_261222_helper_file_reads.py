@@ -281,11 +281,11 @@ def test_a_row_is_assigned_once_and_a_cancelled_row_never(rig):
         link = rig.link()
         rig.asked(link)
         dispatch_id = await rig.stage(led(LIST_OP))
-        assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, root=FOLDER))["outcome"] == "unknown"
+        assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER]))["outcome"] == "unknown"
         other = await rig.stage(led(LIST_OP))
         rig.db.execute("DELETE FROM queue_helper_jobs WHERE dispatch_id=?", (other,))
         rig.db.execute("UPDATE oracle_mesh_dispatch SET termination='cancelled' WHERE dispatch_id=?", (other,))
-        assert (await rig.jobs.assign_file_job(dispatch_id=other, root=FOLDER))["outcome"] == "unknown"
+        assert (await rig.jobs.assign_file_job(dispatch_id=other, roots=[FOLDER]))["outcome"] == "unknown"
         assert rig.helper_row(other) is None
     _run(run())
 
@@ -345,6 +345,150 @@ def test_the_insert_alone_refuses_another_accounts_row_a_write_and_a_user_mode_c
         rig.asked(rig.link())
         dispatch_id = await rig.stage(led(LIST_OP), **staged)
         assert rig.helper_row(dispatch_id) is None
-        answer = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, root=FOLDER)
+        answer = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER])
         assert answer["outcome"] == "unknown" and rig.helper_row(dispatch_id) is None
     _run(run())
+
+
+# -- the second slice: only a helper that says its level is given those reads -------------------------
+BINDING = "b" * 64
+LINES_OP = {"v": 1, "op": "read_lines", "root": FOLDER, "relative": "하위/가나다.txt", "start_line": 1, "line_count": 9}
+DEEP_OP = {"v": 1, "op": "list_deep", "root": FOLDER, "relative": "", "depth": 2, "max_rows": 200}
+NAMED_OP = {"v": 1, "op": "list_named", "root": FOLDER, "relative": "", "offset": 0, "page_size": 50, "term": "가"}
+PAGE_OP = {"v": 1, "op": "search_page", "root": FOLDER, "relative": "", "query": "가", "page_size": 50,
+           "cursor": None, "cancel": False, "binding": BINDING, "page_scan_cap": 4000, "total_scan_cap": 50_000,
+           "max_results": 2000, "page_ms": 60_000, "session_ms": 600_000}
+
+
+def walk_op(*roots, mode="name"):
+    return {"v": 1, "op": "walk", "mode": mode, "query": "가" if mode == "name" else "",
+            "depth": 1 if mode == "name" else 3, "page_size": 50, "cursor": None, "cancel": False,
+            "roots": [{"label": "문서", "root": root, "relative": ""} for root in roots or (FOLDER,)],
+            "binding": BINDING, "slice_ms": 20_000, "max_results": None, "total_scan_cap": None, "session_ms": None}
+
+
+def job_operation(word):
+    more = {"read_chunk": {"selectors": {"start_line": 1, "line_count": 9}}, "search": {"search_query": "가"}}
+    return {"op": word, "path": ".", **more.get(word, {})}
+
+
+#: Every read of the second slice with the word the file lane's job record uses for it.
+SECOND = {"lines": (LINES_OP, "read_chunk"), "deep": (DEEP_OP, "list"), "named": (NAMED_OP, "list"),
+          "page": (PAGE_OP, "search"), "walk": (walk_op(), "search"), "walk-list": (walk_op(mode="list"), "list")}
+
+
+def second(test):
+    return pytest.mark.parametrize("name", sorted(SECOND))(test)
+
+
+async def _take_at(rig, level, node=NODE):
+    more = {} if level is None else {"files_level": level}
+    return await rig.jobs.take_pc_helper_job(
+        node=node, body_sha256="a" * 64, device_proof={"source_sha256": "b" * 64},
+        cancel_opt_in=True, files_opt_in=True, **more)
+
+
+@second
+def test_a_second_slice_read_goes_to_a_helper_that_says_it_runs_them(rig, name):
+    operation, word = SECOND[name]
+
+    async def run():
+        rig.asked(rig.link(), files=2)
+        dispatch_id = await rig.stage(led(operation), operation=job_operation(word))
+        assert rig.helper_row(dispatch_id) == ("assigned", 0)
+        assert (await _take_at(rig, 2))["job"]["file_op"] == operation
+    _run(run())
+
+
+@second
+def test_a_helper_of_the_first_slice_is_never_given_a_second_slice_read(rig, name):
+    operation, _ = SECOND[name]
+
+    async def run():
+        rig.asked(rig.link(), files=1)
+        dispatch_id = await rig.stage(led(operation))
+        assert rig.helper_row(dispatch_id) is None
+        assert (await _take_at(rig, None))["outcome"] == "empty"
+        assert await rig.executor_can_claim(dispatch_id)
+        first = await rig.stage(led(LIST_OP))                       # and it still gets the first slice's
+        assert rig.helper_row(first) == ("assigned", 0)
+    _run(run())
+
+
+def test_a_waiting_second_slice_read_goes_back_when_the_helper_says_the_first_level_only(rig):
+    async def run():
+        rig.asked(rig.link(), files=2)
+        second_slice, first_slice = await rig.stage(led(PAGE_OP)), await rig.stage(led(LIST_OP))
+        answer = await _take_at(rig, None)
+        assert answer["job"]["dispatch_id"] == first_slice
+        assert rig.helper_row(second_slice) == ("ended", 0)
+        assert await rig.executor_can_claim(second_slice)
+    _run(run())
+
+
+def test_a_taken_read_whose_lease_ran_out_is_not_given_again_to_an_older_helper(rig):
+    async def run():
+        rig.asked(rig.link(), files=2)
+        dispatch_id = await rig.stage(led(PAGE_OP))
+        assert (await _take_at(rig, 2))["outcome"] == "taken"
+        past = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+        rig.db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        rig.db.execute("UPDATE queue_helper_jobs SET lease_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        assert (await _take_at(rig, None))["outcome"] == "empty"
+        again = (await _take_at(rig, 2))["job"]
+        assert again["dispatch_id"] == dispatch_id and again["attempt"] == 2 and again["file_op"] == PAGE_OP
+    _run(run())
+
+
+def test_an_older_helper_may_leave_it_to_the_executor(rig):
+    async def run():
+        rig.asked(rig.link(), files=2)
+        dispatch_id = await rig.stage(led(PAGE_OP))
+        assert (await _take_at(rig, 2))["outcome"] == "taken"
+        past = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+        rig.db.execute("UPDATE oracle_mesh_dispatch SET claimed_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        rig.db.execute("UPDATE queue_helper_jobs SET lease_until=? WHERE dispatch_id=?", (past, dispatch_id))
+        assert (await _take_at(rig, 1))["outcome"] == "empty"
+        assert await rig.executor_can_claim(dispatch_id)
+    _run(run())
+
+
+@pytest.mark.parametrize("level", [0, -1, True, "2", None])
+def test_a_level_that_is_not_a_number_is_no_take(rig, level):
+    async def run():
+        rig.link()
+        answer = await rig.jobs.take_pc_helper_job(
+            node=NODE, body_sha256="a" * 64, device_proof={"source_sha256": "b" * 64}, cancel_opt_in=True,
+            files_opt_in=True, files_level=level)
+        assert answer == {"outcome": "unknown"}
+    _run(run())
+
+
+@pytest.mark.parametrize("approved,asked,handed", [
+    ((FOLDER, "E:/사진"), (FOLDER, "E:/사진"), True), ((FOLDER, "E:/사진"), ("e:/사진", FOLDER), True),
+    ((FOLDER,), (FOLDER, "E:/사진"), False), ((FOLDER,), ("E:/사진", FOLDER), False), (("E:/사진",), (FOLDER,), False),
+])
+def test_a_search_over_several_folders_needs_every_one_of_them_approved(rig, approved, asked, handed):
+    async def run():
+        rig.asked(rig.link(roots=approved), files=2)
+        dispatch_id = await rig.stage(led(walk_op(*asked)))
+        assert rig.helper_row(dispatch_id) == (("assigned", 0) if handed else None)
+    _run(run())
+
+
+def test_the_insert_alone_refuses_a_folder_that_is_not_approved_and_an_empty_list(rig):
+    async def run():
+        dispatch_id = await rig.stage(led(walk_op()))
+        rig.link()
+        for roots in (["E:/사진"], [FOLDER, "E:/사진"], [], FOLDER, [None]):
+            assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=roots))["outcome"] == "unknown"
+        assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER]))["outcome"] == "assigned"
+    _run(run())
+
+
+@second
+def test_the_job_record_must_name_the_same_kind_of_read(name):
+    operation, word = SECOND[name]
+    arguments = {"kind": "command", "user_mode": False, "read_only": True, "command_text": led(operation)}
+    assert file_read_job(arguments, {"op": word}) == operation
+    assert file_read_job(arguments, {"op": "write"}) is None

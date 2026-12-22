@@ -1,6 +1,6 @@
-"""The queue's part of direct file reads on the helper (#9124, files: first slice).
+"""The queue's part of direct file reads on the helper (#9124, files).
 
-The file lane's reads (one folder page, one text byte range) are staged as the PowerShell command
+The file lane's reads (listings, name searches, text ranges) are staged as the PowerShell command
 the server has always built, now optionally led by a header that says the same thing in the
 helper's terms (padiem_ai_core.pc_file_op_wire). This module decides whether a freshly staged
 read is also handed to its PC's helper. It adds no table and no way in for a result: the helper's
@@ -13,11 +13,13 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
   move or a delete never carries one, and a read-only row without one is not looked at.
 * Which PC. The same live link the other helper commands need (an account's own active link with a
   device key, not paused, marked managed - that mark is not changed here), and the header's folder
-  must be one of that very link's active approved folders, compared in the one spelling
-  ``root_key`` gives. The server already checked the owner and the folder before the row existed;
+  must be one of that very link's active approved folders (every one of them, when a search names
+  several), compared in the one spelling ``root_key`` gives. The server already checked the owner and the folder before the row existed;
   this is the second look, in SQL, at the row itself.
 * Which helper. One that asked its jobs door within one lease and said at that ask that it runs
-  file reads and takes the per-job stop read. Any other ask hands a read that is still waiting
+  file reads and takes the per-job stop read, and whose level is at least the read's own
+  (``op_level``: a helper of the first slice says nothing about a level and is given the first
+  slice's two reads only). Any other ask hands a read that is still waiting
   back to the executor untouched, so a read the helper does not take is read exactly as today.
 * Assignment is one conditional INSERT (``ON CONFLICT DO NOTHING``), so a row has one owner: the
   executor's poll skips an assigned row, and a taken row is claimed by one conditional UPDATE.
@@ -26,14 +28,15 @@ job, its reports and its final use #9533, #9292 and the finals route unchanged.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from padiem_ai_core.pc_file_op_wire import decode_file_op, root_key
+from padiem_ai_core.pc_file_op_wire import decode_file_op, op_job, op_level, root_key
 
 from app.history import _changed_rows, _now_iso
 
 #: One file read. The row must still be unclaimed and not cancelled; the link must be live, and the
-#: header's folder must be one of its active approved folders (spelled by root_key).
+#: header's folders must each be one of its active approved folders (spelled by root_key).
 _ASSIGN_FILE = """
     INSERT INTO queue_helper_jobs(dispatch_id, link_id, mesh_node_id, state, attempt, assigned_at)
     SELECT d.dispatch_id, l.link_id, l.mesh_node_id, 'assigned', 0, ?
@@ -45,19 +48,27 @@ _ASSIGN_FILE = """
       AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=1
       AND COALESCE(d.termination,'')<>'cancelled'
       AND l.state='active' AND l.paused_at IS NULL AND l.device_keys_disabled=0
-      AND EXISTS (SELECT 1 FROM json_each(l.roots_json) AS r
-                  WHERE json_extract(r.value,'$.state')='active'
-                    AND lower(rtrim(replace(json_extract(r.value,'$.path'), char(92), '/'), '/'))=?)
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) AS asked
+        WHERE NOT EXISTS (SELECT 1 FROM json_each(l.roots_json) AS r
+                          WHERE json_extract(r.value,'$.state')='active'
+                            AND lower(rtrim(replace(json_extract(r.value,'$.path'), char(92), '/'), '/'))
+                                =asked.value))
     LIMIT 1
     ON CONFLICT(dispatch_id) DO NOTHING RETURNING link_id
 """
 
 #: File reads still waiting for a helper. Only file reads are read-only console-mode rows here.
 _WAITING_FILE = """
-    SELECT h.dispatch_id, h.link_id, d.node_ref FROM queue_helper_jobs AS h
+    SELECT h.dispatch_id, h.link_id, d.node_ref, d.command_text FROM queue_helper_jobs AS h
     JOIN oracle_mesh_dispatch AS d ON d.dispatch_id=h.dispatch_id
     WHERE h.state='assigned' AND COALESCE(d.user_mode,0)=0
       AND COALESCE(d.read_only, CASE WHEN d.kind='read' THEN 1 ELSE 0 END)=1
+"""
+
+_COMMAND = """
+    SELECT command_text FROM oracle_mesh_dispatch WHERE dispatch_id=? AND COALESCE(user_mode,0)=0
+      AND COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END)=1
 """
 
 _AUDIT_HEAD = "pc_helper_job action=assign"
@@ -71,7 +82,7 @@ def file_read_job(arguments, job_operation) -> dict[str, Any] | None:
     operation = decode_file_op(arguments.get("command_text"))
     if operation is None:
         return None
-    if job_operation is not None and job_operation.get("op") != operation["op"]:
+    if job_operation is not None and job_operation.get("op") != op_job(operation):
         return None
     return operation
 
@@ -83,12 +94,31 @@ def file_op_of_row(row) -> dict[str, Any] | None:
     return decode_file_op(row["command_text"])
 
 
-async def assign_file_job(jobs, *, dispatch_id, root) -> dict[str, str]:
+def level_of(command_text) -> int:
+    """The level a helper must say for this staged read; a text without a header needs the first."""
+    operation = decode_file_op(command_text)
+    return 1 if operation is None else op_level(operation)
+
+
+async def helper_may_take(jobs, *, dispatch_id, link_id) -> bool:
+    """Whether the helper that is asking runs this row's read (any row that is no file read: yes).
+
+    A read whose lease ran out is offered again, and the helper that asks now may be an older one
+    than the helper that took it first. A read above its level is left for the executor.
+    """
+    row = await jobs.db.prepare(_COMMAND).bind(dispatch_id).first()
+    if row is None or decode_file_op(row["command_text"]) is None:
+        return True
+    return jobs.present(link_id, files=level_of(row["command_text"]))
+
+
+async def assign_file_job(jobs, *, dispatch_id, roots) -> dict[str, str]:
     """Give one never-claimed file read to the helper path (not an RPC name)."""
-    if not isinstance(dispatch_id, str) or not dispatch_id or not isinstance(root, str):
+    if (not isinstance(dispatch_id, str) or not dispatch_id or not isinstance(roots, list) or not roots
+            or not all(isinstance(root, str) for root in roots)):
         return {"outcome": "unknown"}
     written = await jobs.db.prepare(_ASSIGN_FILE).bind(
-        _now_iso(), dispatch_id, root_key(root)).first()
+        _now_iso(), dispatch_id, json.dumps([root_key(root) for root in roots])).first()
     node = await jobs._node_of(dispatch_id)
     if written is not None:
         jobs.door._audit("assigned", "file", node, "", head=_AUDIT_HEAD, tail=" attempt=0")
@@ -100,7 +130,7 @@ async def assign_file_job(jobs, *, dispatch_id, root) -> dict[str, str]:
 async def sweep_waiting_files(jobs) -> None:
     """A file read still waiting goes back to the executor, untouched, once its helper stops saying it runs them."""
     for row in await jobs.db.prepare(_WAITING_FILE).all():
-        if jobs.present(row["link_id"], files=True):
+        if jobs.present(row["link_id"], files=level_of(row["command_text"])):
             continue
         written = await jobs.db.prepare(
             "UPDATE queue_helper_jobs SET state='ended' "

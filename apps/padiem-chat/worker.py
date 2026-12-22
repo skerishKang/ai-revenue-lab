@@ -1633,6 +1633,12 @@ class Default(WorkerEntrypoint):
             worker_app.state.b14_model_ops_source = ServiceBindingModelOpsSource(
                 b14_binding, b14_proof_secret,
             )
+            # The grade order Chat follows comes from the model server (#10261).
+            from app.b14_tier_order_source import ServiceBindingTierOrderSource
+
+            worker_app.state.b14_tier_order_source = ServiceBindingTierOrderSource(
+                b14_binding, b14_proof_secret,
+            )
         worker_app.state.identity_authority_service_bound = identity_binding is not None
         worker_app.state.google_oauth_workspace_truth = google_oauth_workspace_truth
         worker_app.state.google_oauth_service_bound = google_oauth_binding is not None

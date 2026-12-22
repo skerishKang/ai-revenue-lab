@@ -55,7 +55,7 @@ from starlette.responses import JSONResponse, Response
 
 from .feature_usage import CLAW_RUN, ERROR_HTTP_5XX, record_for_request
 from .member_grade_access import claw_execution_tier_denial
-from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
+from .model_policy import resolve_claw_execution_grade
 from types import SimpleNamespace
 from padiem_ai_core.pc_device_identity import is_pc_device_id
 

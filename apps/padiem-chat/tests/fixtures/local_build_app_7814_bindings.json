@@ -417,6 +417,25 @@
    ]
   ],
   [
+   "/api/admin/model-admin/model-order",
+   [
+    "GET",
+    "HEAD"
+   ]
+  ],
+  [
+   "/api/admin/model-admin/model-order",
+   [
+    "POST"
+   ]
+  ],
+  [
+   "/api/admin/model-admin/model-order/revert",
+   [
+    "POST"
+   ]
+  ],
+  [
    "/api/admin/model-admin/provider-register",
    [
     "POST"
@@ -2666,6 +2685,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -2820,6 +2840,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -2974,6 +2995,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3128,6 +3150,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3282,6 +3305,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",
@@ -3437,6 +3461,7 @@
    "b14_client",
    "b14_model_ops_source",
    "b14_slot_status_source",
+   "b14_tier_order_source",
    "b66_ai_conversation_store",
    "b66_certified_preview_store",
    "b66_certified_quote_bundle_store",

@@ -24,7 +24,7 @@ import base64
 from typing import Any
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
-from .pc_file_direct import read_chunk_header
+from .pc_file_direct import read_chunk_header, read_lines_header
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
 #: explicit length from its own setting; this is the transport ceiling.
@@ -201,6 +201,7 @@ def pc_read_chunk_command(
         lines.extend(selector_lines)
     elif line_mode:
         lines.extend(pc_read_line_lines())
+        header = read_lines_header(root=root, relative=relative, start_line=start_line, line_count=line_count)
     elif office:
         lines.extend(pc_office_text_lines(
             name=file_name, media_type=office_media_type(file_name) or "",
