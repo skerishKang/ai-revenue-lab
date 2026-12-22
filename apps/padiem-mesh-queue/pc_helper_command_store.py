@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 
+from padiem_ai_core.pc_file_op_wire import op_level, op_roots
 from padiem_ai_core.pc_gateway import is_pc_shell_job_operation
 
 from app.claw_pc_browser_command import browser_step_op
@@ -141,11 +142,11 @@ class PcHelperCommandStore:
         link = await self.db.prepare(_LINK).bind(
             arguments.get("user_id"), arguments.get("node_ref")).first()
         if link is None or not self.jobs.present(
-                link["link_id"], browser=browser, files=file_op is not None):
+                link["link_id"], browser=browser, files=op_level(file_op) if file_op else 0):
             return False
         if file_op is not None:
             answer = await self.jobs.assign_file_job(
-                dispatch_id=row["dispatch_id"], root=file_op["root"])
+                dispatch_id=row["dispatch_id"], roots=op_roots(file_op))
         else:
             answer = await assign(dispatch_id=row["dispatch_id"])
         return answer.get("outcome") == "assigned"
