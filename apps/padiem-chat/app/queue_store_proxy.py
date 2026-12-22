@@ -96,6 +96,12 @@ QUEUE_DISPATCH_METHODS = frozenset({
     "oracle_mesh_owner_in_flight",
 })
 
+#: 막힌 PC 표를 쓰지만 큐가 스스로 부르는 메서드(큐의 문에도 없다). Chat 이 부르면
+#: Chat DB 로 내려가지 않고 확인 실패로 끝난다.
+QUEUE_INTERNAL_DISPATCH_METHODS = frozenset({
+    "settle_unredeliverable_oracle_mesh_claims",
+})
+
 QUEUE_PAIRING_METHODS = frozenset({
     "adopt_link",
     "approve_root",
@@ -186,6 +192,7 @@ PC_OUTPUT_PARTS_PER_CALL = 8  # tier-limit-keep: 3 one call's body stays inside 
 __all__ = [
     "INTERNAL_STORE_PATH", "build_queue_client", "QUEUE_BACKEND_COM2", "QUEUE_BACKEND_D1",
     "QUEUE_DESKTOP_TEXT_METHODS", "QUEUE_DISPATCH_METHODS", "QUEUE_DRIVE_METHODS",
+    "QUEUE_INTERNAL_DISPATCH_METHODS",
     "QUEUE_PAIRING_METHODS", "QUEUE_PRESENCE_METHODS",
     "QUEUE_SERVICE_SECRET_HEADER", "QueueForwardingHistoryStore", "QueueStoreClient",
     "QueueUnavailable", "queue_backend",
@@ -805,4 +812,10 @@ class QueueForwardingHistoryStore:
                 return _tagged(row) if isinstance(row, dict) else row
 
             return read
+        if name in QUEUE_INTERNAL_DISPATCH_METHODS:
+            async def refused(**_arguments):
+                from .pc_store_guard import refuse_pc_method
+                refuse_pc_method(name)
+
+            return refused
         return getattr(self._inner, name)
