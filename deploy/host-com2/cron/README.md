@@ -13,15 +13,90 @@ never starts the timer.
 
 | Piece | Source |
 | --- | --- |
-| The tick itself | `python -m app.local_cron --once` (`apps/padiem-chat/app/local_cron.py`) |
+| The tick itself | `python -m app.local_cron --once` (`apps/padiem-chat/app/local_cron.py`), started by `run-cron.sh` with the instant the script started in `CHAT_CRON_STARTED_AT` |
 | Entry gate | `PADIEM_CHAT_CPYTHON_HOST=1` (opened by #6356: the host mode no longer needs `PADIEM_LOCAL_DEV`) |
 | Automation switch | `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` — the same gate `worker.py` reads |
 | Config validation | `check_config_cron.py` mirrors `deploy/host-com2/chat/check_config*.py` (booleans only) |
 | Injection seam | the `automation_store` / `identity_authority` / `discovery` keywords of `run_scheduled_automation_source` (#6213); the COM2 host will pass its own stores when the P01 transport lands |
 
-The tick currently reports its honest state instead of pretending to run:
-`CHAT_LOCAL_CRON=NOT_CONFIGURED reason=p01_engine_transport_unbound`. The timer is still worth
-preparing: it is the only moving part of step ⑥ that does not depend on the engine bridge.
+The tick reports its honest state instead of pretending to run:
+
+- With the automation switch off: `CHAT_LOCAL_CRON=SKIPPED reason=automation_scheduler_disabled`
+  (the same line as before; nothing is opened or called).
+- Switch on, no enabled rule: `CHAT_LOCAL_CRON=IDLE reason=no_enabled_rules`; the identity,
+  engine, history and push services are not called.
+- Switch on, rules due at the observed minute: the existing
+  `compose_scheduled_automation_execution` chain runs (same discovery, claim, occurrence_key
+  dedup, P01 adapter, history and push) and the line adds only counts:
+  `CHAT_LOCAL_CRON=RAN 실행 n·건너뜀 n·실패 n`. No rule id, account or content appears in the
+  line or the logs; skipped reasons are logged as bounded code counts only.
+- The observed minute is the instant `run-cron.sh` started the tick (`CHAT_CRON_STARTED_AT`,
+  truncated to the minute), not the moment Python finished starting. A timer that fires at
+  `09:00:58` and a Python process that is ready at `09:01:05` still evaluate the `09:00` rule.
+  Missing, empty or malformed values fall back to the wall clock at tick time.
+- Minutes the host was down are never replayed: the first observed minute is the tick's own
+  start minute. Minutes that pass while the *same* process is still working are queued after the
+  round that ran long finishes and evaluated in order, one round per minute; the existing
+  `occurrence_key` still decides whether a run already exists (`occurrence_already_exists`).
+  The service's `TimeoutStartSec` (`START_TIMEOUT` per profile) bounds the whole process: when it
+  expires systemd sends SIGTERM to the unit's control group (then SIGKILL after `TimeoutStopSec`)
+  and the oneshot fails, so the minutes not reached yet are not replayed by this tick.
+- Enabled rules that are not due at an observed minute are not skips: they are only logged as
+  `not_due_at_observed_minute`. With nothing to execute the tick prints
+  `CHAT_LOCAL_CRON=IDLE reason=nothing_due`; `RAN` appears only when a rule was due.
+- Skip reasons and counts are logged at INFO as `local_automation_tick reasons=<code>=<count> ...`
+  on the child's stderr, so the journal shows why a tick skipped (the CLI entry configures that
+  level). No rule id, account or content is logged.
+- The tick never applies migrations. If the local ledger is behind the migrations directory it
+  changes nothing and prints `CHAT_LOCAL_CRON=NOT_CONFIGURED reason=migrations_pending`; the
+  connection uses the same `sqlite_settings` writer policy (lock wait included) as the server.
+- A revoked owner or withdrawn membership is skipped as `owner_membership_inactive`; a failed
+  owner verification is skipped as `owner_verification_failed`; only a rule that itself has no
+  owner reference is recorded as `owner_reference_missing` (never recorded as "no owner").
+- Without a local data directory (dev/tests) the historical probe is unchanged:
+  `CHAT_LOCAL_CRON=NOT_CONFIGURED reason=p01_engine_transport_unbound` or
+  `CHAT_LOCAL_CRON=P01_ENGINE_CONNECTED transport=loopback_http`.
+
+## Enabling the scheduled execution (COM2)
+
+Names only — the values stay in the host env file (`/opt/padiem/chat-com2/.env`).
+
+Required for the switch, entry and existing execution chain:
+
+- `PADIEM_CHAT_CPYTHON_HOST`
+- `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` (keep it off until the checks below pass)
+- `PADIEM_CHAT_LOCAL_DATA_DIR`
+- `PADIEM_CHAT_PUBLIC_BASE_URL`
+- `PADIEM_CHAT_SESSION_SECRET`
+- `PC_QUEUE_ORIGIN`
+- `PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN`, `PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET`
+- `PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN`, `PADIEM_CHAT_LOCAL_P01_CALLER_ID`,
+  `PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL`
+
+Optional device notifications keep the existing `not_configured` behavior when absent:
+`PADIEM_PUSH_VAPID_PRIVATE_KEY`, `PADIEM_PUSH_VAPID_PUBLIC_KEY`, `PADIEM_PUSH_VAPID_SUBJECT`.
+
+Order:
+
+1. Keep the switch off and run `check_config_cron.py`; it prints a stable boolean reason, and any
+   missing required scheduler setting is named exactly after `reason=missing:` (comma-separated
+   variable names, never values). Fix every named setting; while the switch is still off the next
+   expected refusal is `reason=automation_scheduler_disabled`.
+2. Apply the reviewed package with `install-cron.sh` (see Install above). Installing never starts
+   or enables the timer.
+3. Turn `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` on in the host env file, then run one tick
+   manually as a one-shot service — no timer needs to be enabled:
+   `sudo systemctl start padiem-chat-cron-com2.service` (oneshot; it runs `check_config_cron.py`
+   first, uses the same env file and lock). A direct equivalent is
+   `cd /opt/padiem/chat-com2 && venv/bin/python -m app.local_cron --once` (a direct call carries no
+   `CHAT_CRON_STARTED_AT`, so its observed minute is the wall clock when the tick starts).
+   Confirm the journal shows the expected `CHAT_LOCAL_CRON=` line and exit status 0.
+4. Start the timer (`sudo systemctl start padiem-chat-cron-com2.timer`).
+
+To turn it off again, stop the timer first (`sudo systemctl stop padiem-chat-cron-com2.timer`),
+and turn `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` off in the host env file. With the switch off,
+`run_once` returns the unchanged `SKIPPED reason=automation_scheduler_disabled` line and makes no
+store, identity, engine or push call.
 
 ## Files
 
@@ -29,7 +104,7 @@ preparing: it is the only moving part of step ⑥ that does not depend on the en
 | --- | --- |
 | `profiles/staging.conf`, `profiles/production.conf` | the only difference between the two hosts: app/data root, env file, queue port, unit name |
 | `padiem-chat-cron.service.template`, `padiem-chat-cron.timer.template` | systemd templates, rendered by the installer |
-| `run-cron.sh` | one tick with an overlap lock (`flock -n`) and START/END journal markers |
+| `run-cron.sh` | one tick with an overlap lock (`flock -n`), START/END journal markers and the start instant it hands the tick as `CHAT_CRON_STARTED_AT` |
 | `check_config_cron.py` | `ExecCondition`: fails closed when the profile or env shape is wrong |
 | `install-cron.sh` | dry-run by default; `--apply` writes units and copies the scripts. Never starts or enables |
 | `status-cron.sh` | read-only timer/service/last-tick status |
@@ -71,7 +146,7 @@ Two different overlaps exist and only one is prevented locally:
 
 | Overlap | Prevention |
 | --- | --- |
-| A COM2 tick still running when the next one fires | `run-cron.sh` takes `flock -n` on `/run/padiem-chat-cron/<profile>.lock` and exits 0 with `CHAT_CRON_RUN=SKIPPED reason=previous_run_active`. `Type=oneshot` is the second guard: systemd will not start the same unit twice |
+| A COM2 tick still running when the next one fires | `run-cron.sh` takes `flock -n` on `/run/padiem-chat-cron/<profile>.lock` and exits 0 with `CHAT_CRON_RUN=SKIPPED reason=previous_run_active`. `Type=oneshot` is the second guard: systemd will not start the same unit twice. The minutes the running process passed through are picked up inside that same process after its current round finishes, so the skipped timer fire does not drop them |
 | A Cloudflare tick running while the COM2 timer ticks | **not preventable by this package.** Order of operations below is the only guarantee |
 
 ## Cutover order (no double tick)
@@ -134,6 +209,7 @@ target list and the install order.
 
 - No install, no start, no enable on any host.
 - No Cloudflare change (the trigger and the Worker flag are read-only facts for this package).
-- No engine bridge: the tick keeps reporting `NOT_CONFIGURED` until the P01 transport exists.
+- No new engine, table or migration: the tick reuses `compose_scheduled_automation_execution`,
+  the existing P01 engine transport and the existing history/push stores.
 - No new scheduler logic: the timer only calls the existing `app.local_cron` entry.
 - The expired_purge timer is not enabled either: the job is packaged for the COM2 lane to install.
