@@ -329,41 +329,6 @@ def _read_usable(registered: dict[str, frozenset[str]], path: Path | None = None
             "previous": _previous_grades(history, registered)}
 
 
-def _previous_grades(history: list[dict], registered: dict[str, frozenset[str]]) -> dict[str, GradeOrder]:
-    """The immediately previous version's order per grade (history tail)."""
-    if not history:
-        return {}
-    previous: dict[str, GradeOrder] = {}
-    for grade, raw in history[-1]["grades"].items():
-        try:
-            grade_order, _skipped = _filter_grade(grade, raw, registered)
-        except TierOrderError:
-            grade_order = None
-        if grade_order is not None and grade_order.effective():
-            previous[grade] = grade_order
-    return previous
-
-
-def _read_usable(registered: dict[str, frozenset[str]], path: Path | None = None):
-    """Parse the file once; a bad file logs once and answers ``None``."""
-    document, code = _load_document(path)
-    if code is not None:
-        _log_once(code)
-        return None
-    if document is None:
-        return None
-    try:
-        version, updated_at, grades, history, skipped = _parse_stored_document(document, registered)
-    except TierOrderError as exc:
-        _log_once(exc.code)
-        return None
-    _clear_log_once()
-    _log_skipped(skipped)
-    return {"version": version, "updated_at": updated_at, "grades": grades,
-            "history": history, "skipped": skipped,
-            "previous": _previous_grades(history, registered)}
-
-
 def stored_grades(registered: dict[str, frozenset[str]], *, path: Path | None = None) -> dict[str, GradeOrder]:
     """The stored order per grade, or ``{}`` when absent or unusable.
 

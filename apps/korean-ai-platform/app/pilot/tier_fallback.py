@@ -18,9 +18,6 @@ from contextvars import ContextVar
 import logging
 
 _LOG = logging.getLogger(__name__)
-import logging
-
-_LOG = logging.getLogger(__name__)
 
 #: Empty declarations, kept as names for the importers (#7241 3단계). The
 #: effective answers below always come from the private registry document: a
