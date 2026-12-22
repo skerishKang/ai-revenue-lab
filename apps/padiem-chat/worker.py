@@ -128,6 +128,7 @@ from app.orchestration_stream import orchestration_stream_enabled, orchestration
 from app.project_files import D1ProjectFileStore
 from app.saved_outputs import D1SavedOutputStore
 from app.usage_gate import D1UsageCounterStore, UsageGate
+from app.claw_automation_scheduler_state import automation_scheduler_enabled
 from app.swallowed_failure_log import log_swallowed_failure
 from app.worker_config import (
     B14_SERVICE_BINDING_NAME,
@@ -190,10 +191,9 @@ PRODUCTION_MUTATION = False
 
 
 def _automation_source_enabled(env: Any) -> bool:
-    value = getattr(env, _AUTOMATION_SCHEDULER_ENABLED_ENV, False)
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    return value is True
+    # #10253: the one scheduler-state module answers this for the Worker, the
+    # CPython local_cron entry and the HTTP surfaces alike.
+    return automation_scheduler_enabled(env)
 
 
 class ScheduledLookupDeferred(LookupError):
