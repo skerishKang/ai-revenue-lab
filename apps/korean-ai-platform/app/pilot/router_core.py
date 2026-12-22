@@ -9,10 +9,11 @@ Manual:
   - The owner-selected free-tier primary with a trusted product grade
     receives exactly one preselected grade fallback (tier_fallback);
     no other route offers catalog substitutions (#2085 no-auto policy).
-  - Fallback on: timeout, transport failure, HTTP 429, HTTP 5xx
-  - No fallback on: HTTP 400/401/403/404/409/422/any other 4xx,
-    malformed request, malformed upstream response, missing key,
-    unsupported feature, oversize response, unknown exceptions
+  - Fallback on: every failure that belongs to the candidate that produced
+    it (timeout, transport failure, any upstream HTTP status answer, an
+    unusable/empty/oversize answer, a candidate's own provisioning problem)
+  - No fallback on: a rejection of the request itself before dispatch and
+    unknown internal exceptions (fail closed)
 
 Resolve endpoint does NOT make upstream calls.
 """
@@ -408,24 +409,24 @@ _FALLBACK_ALLOWED_CODES = frozenset({
     "unsupported_model",
 })
 
-#: HTTP statuses that mean "this candidate cannot serve" rather than "this
-#: request is invalid". They travel as UpstreamClientError reasons.
+#: The adapter classifies every upstream HTTP status it can see as a
+#: ``upstream_http_<status>`` reason (``platform._raise_upstream_error``).
 # #10054: 402 and an upstream body declaring insufficient_quota mean this
 #: provider's account cannot serve now, so the walk moves to the next
 #: candidate. The public error code (502 upstream_client_error) is unchanged.
-# Owner decision 2026-12-22: a request-content 4xx (400/409/413/422) is also
-#: that candidate's failure — repeating it against the next-ranked candidate
-#: is exactly what the walk now does — so every status reason advances.
+# Owner decision 2026-12-22: a candidate that answered with *any* upstream
+#: status is that candidate's failure — the status NUMBER never decides the
+#: walk — so every ``upstream_http_<n>`` advances, 405/408/410/415/451 and
+#: 3xx included. Listing statuses one by one is what stopped the walk on the
+#: numbers nobody had listed yet.
+_UPSTREAM_HTTP_REASON_PREFIX = "upstream_http_"
+
+#: The one code those numbered reasons travel on (``UpstreamClientError``).
+_UPSTREAM_CLIENT_ERROR_CODE = "upstream_client_error"
+
+#: Status-shaped reasons that are not numbered: a quota refusal and an
+#: unclassifiable upstream answer both still name that candidate's failure.
 _FALLBACK_ALLOWED_STATUS_REASONS = frozenset({
-    "upstream_http_400",
-    "upstream_http_401",
-    "upstream_http_402",
-    "upstream_http_403",
-    "upstream_http_404",
-    "upstream_http_409",
-    "upstream_http_413",
-    "upstream_http_422",
-    "upstream_http_429",
     "upstream_insufficient_quota",
     # Owner decision 2026-12-22: any other unclassifiable upstream status is
     # still an answer that candidate gave, so it advances too.
@@ -447,13 +448,23 @@ def is_error_fallback_allowed(code: str, *, reason: str | None = None) -> bool:
     """Return True if an error code permits fallback to another candidate.
 
     Owner decision 2026-12-22: every candidate-attributable failure advances,
-    so the allow-list carries the request-content 4xx statuses and the
-    candidate-provisioning codes. Anything not explicitly allowed is still
-    prohibited (fail closed): the request itself rejected before dispatch and
-    unknown internal exceptions stay terminal.
+    so the allow-list carries the candidate-provisioning codes and any
+    ``upstream_http_<status>`` reason advances whatever the number is. Anything
+    not explicitly allowed is still prohibited (fail closed): the request
+    itself rejected before dispatch, unknown internal exceptions and unknown
+    codes stay terminal.
     """
+    if code in _FALLBACK_PROHIBITED_CODES:
+        return False
     if code in _FALLBACK_ALLOWED_CODES:
         return True
     if reason in _FALLBACK_ALLOWED_STATUS_REASONS:
+        return True
+    # An upstream status answer: the number is never the decision, so every
+    # ``upstream_http_<n>`` advances. An unknown code stays terminal either way
+    # — the reason lifts only the status code the adapter raises it on.
+    if code == _UPSTREAM_CLIENT_ERROR_CODE and isinstance(reason, str) and reason.startswith(
+        _UPSTREAM_HTTP_REASON_PREFIX
+    ):
         return True
     return False

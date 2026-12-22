@@ -101,10 +101,13 @@ _STREAM_PREVIEW_PATH = "/v1/chat/completions/stream-preview"
 
 #: #9632: pre-answer thought fragments are buffered without committing the
 #: response to this attempt, so a stall after thinking but before any answer
-#: text can still fall back to the next candidate. Past this many buffered
-#: thought characters the attempt commits and streams as before; the cap
-#: bounds how long a thinking-only attempt can delay the response.
-_PRE_VISIBLE_THOUGHT_CHAR_LIMIT = 8192  # tier-limit-keep: 3 buffered pre-answer thought cap, not a usage grade
+#: text can still fall back to the next candidate.
+# #10256: thought fragments alone NEVER commit the attempt. A thinking-only
+#: attempt that then fails — a provider answering HTTP 200 and sending only
+#: a {"error": ...} envelope, or an idle stall — has put no answer text or
+#: tool call in front of the caller yet, so it advances to the next-ranked
+#: candidate exactly like any other pre-answer failure. There is no buffered
+#: thought size that turns thinking into an answer start.
 
 
 def _request_id() -> str:
@@ -1129,14 +1132,13 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                 if partial := body["business14"].get("continuation"):
                     iterator = continuation.trim_stream(iterator, partial)
                 initial_events: list[StreamEvent] = []
-                thought_chars = 0
                 priming_ttft_ms: int | None = None
                 try:
                     # Buffer only pre-visible events. A recoverable provider failure
-                    # before the first nonblank token may retry this same route once,
-                    # then try the next owner-tier candidate. Once a visible token is
-                    # selected, this route is final. #9632: thought fragments alone
-                    # do not select the route (see the cap below).
+                    # before the first nonblank token advances to the next
+                    # owner-tier candidate. Once a visible token is selected,
+                    # this route is final. #9632/#10256: thought fragments alone
+                    # never select the route, however many of them arrived.
                     dispatched = True
                     try:
                         async with _first_token_attempt_scope(
@@ -1169,18 +1171,14 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                                     and bool(event.delta_content.strip())
                                 ):
                                     break
-                                # #9632: a thinking-summary fragment is a first
-                                # byte at the transport layer (the idle bound
-                                # applies from here), but it is not answer text.
-                                # Buffer it without committing: if this attempt
-                                # then stalls or fails, no answer text has been
-                                # sent yet, so the chain can still fall back.
-                                # Past the cap the attempt commits and the
-                                # buffered thought streams out as before.
-                                if isinstance(event.delta_thought, str) and event.delta_thought:
-                                    thought_chars += len(event.delta_thought)
-                                    if thought_chars >= _PRE_VISIBLE_THOUGHT_CHAR_LIMIT:
-                                        break
+                                # #9632/#10256: a thinking-summary fragment is a
+                                # first byte at the transport layer (the idle
+                                # bound applies from here), but it is not answer
+                                # text and never commits the attempt. Buffer it
+                                # and keep reading: if this attempt then stalls or
+                                # fails, no answer text has been sent yet, so the
+                                # chain still advances. Buffered thought streams
+                                # out as soon as the visible answer does.
                     except TimeoutError as exc:
                         timeout_reason = (
                             "first_byte" if is_final_candidate
