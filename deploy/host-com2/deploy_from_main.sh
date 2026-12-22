@@ -1084,12 +1084,31 @@ deploy_chat() {
   fi
 }
 
+# The rollback snapshot THIS run's installer took, and the release the app link
+# named before it (see rollback_p01). Empty until deploy_p01 runs.
+p01_run_snapshot=''
+p01_live_before=''
+
+p01_snapshots() { ls -1d "$p01_root"/rollback/p01.* 2>/dev/null || true; }
+
 deploy_p01() {
-  local before_active=0
+  local before_active=0 snapshots_before install_rc=0 candidate
   if unit_running_or_restarting "$P01_UNIT"; then before_active=1; fi
+  snapshots_before=$(p01_snapshots)
+  p01_live_before=$(readlink -f -- "$p01_root/app" 2>/dev/null || true)
+  p01_run_snapshot=''
   with_service_stopped "$P01_UNIT" P01 "$p01_port" || return 1
   bash "$staged/deploy/host-com2/p01/install.sh" \
-    --apply --source-root "$staged" || return 1
+    --apply --source-root "$staged" || install_rc=$?
+  # Even a failed install may have snapshotted the app before it switched it.
+  while IFS= read -r candidate; do
+    [[ -n $candidate ]] || continue
+    grep -Fxq -- "$candidate" <<<"$snapshots_before" && continue
+    p01_run_snapshot=$candidate
+    break
+  done < <(ls -1dt "$p01_root"/rollback/p01.* 2>/dev/null || true)
+  say "P01_RUN_SNAPSHOT=${p01_run_snapshot:-NONE}"
+  (( install_rc == 0 )) || return 1
   local live
   live=$(readlink -f -- "$p01_root/app") || return 1
   assert_service_readable P01_LIVE "$live" padiem-p01 || return 1
@@ -1220,9 +1239,25 @@ rollback_chat() {
 # P01's own installer snapshots the replaced app (#6442); rollback re-points the
 # release link at that snapshot, exactly as deploy/host-com2/p01/README.md says.
 rollback_p01() {
-  local snapshot
-  snapshot=$(ls -1dt "$p01_root"/rollback/p01.* 2>/dev/null | head -1 || true)
-  [[ -n $snapshot ]] || { say 'P01_ROLLBACK=NO_SNAPSHOT'; return 1; }
+  # Only the snapshot this run's installer took is the release this run replaced.
+  # The newest snapshot on disk may be one from an older run: re-pointing the app
+  # at it would put an even older engine live. No snapshot from this run is a
+  # failed rollback for a person to look at.
+  local snapshot=$p01_run_snapshot
+  if [[ -z $snapshot || ! -d $snapshot ]]; then
+    say 'P01_ROLLBACK=NO_SNAPSHOT_FROM_THIS_RUN'
+    if [[ -n $p01_live_before ]] \
+       && [[ $(readlink -f -- "$p01_root/app" 2>/dev/null || true) == "$p01_live_before" ]]; then
+      # The installer stopped before it switched the app: the previous release is
+      # still the live one, so only the unit needs to come back. Still reported
+      # as a failed rollback — no snapshot of this run proves what it runs.
+      say 'P01_ROLLBACK_APP_UNCHANGED=YES'
+      "$systemctl_bin" start "$P01_UNIT" || return 1
+      wait_service_ready P01_ROLLBACK "$P01_UNIT" "$p01_port" "$python_bin" \
+        "$staged/deploy/host-com2/p01/health.py" --url "$p01_health_url" || true
+    fi
+    return 1
+  fi
   with_service_stopped "$P01_UNIT" P01_ROLLBACK "$p01_port" || return 1
   # A snapshot taken before this existed may still be 0600; a rollback that
   # cannot be read is no rollback at all, so fix it and then prove it.
@@ -1716,9 +1751,15 @@ rollback_executor() {
 # The queue keeps its database, environment, venv and secrets on the host; only its
 # code comes from the mirror, with the excludes its own installer uses.
 stage_queue_code() {
-  local source=$1
+  # $1 the queue tree to mirror, $2 the root the shared-module links point into.
+  # Forward deploys link the NEW release; a rollback links the tree it is
+  # putting back (12-22 06:44 incident: the rollback staged the old queue tree
+  # but left the links on the new release, so the old code imported the new
+  # shared modules and the service died — see queue_rollback_source).
+  local source=$1 link_root=${2:-$staged}
   [[ -d $source ]] || { say "QUEUE_SOURCE_MISSING PATH=$source"; return 1; }
   [[ -d $queue_root ]] || { say "QUEUE_ROOT_MISSING PATH=$queue_root"; return 1; }
+  queue_link_targets_present "$link_root" || { say "QUEUE_LINK_ROOT_MISSING PATH=$link_root"; return 1; }
   command -v -- rsync >/dev/null 2>&1 || { say 'QUEUE_RSYNC_MISSING'; return 1; }
     # The installer owns backup.sh, health_check.sh and provision_service_secret.sh
     # at the queue root (deploy/ in the tree). Excluding them keeps a code mirror
@@ -1734,14 +1775,14 @@ stage_queue_code() {
   install -m 0755 "$queue_root/deploy/health_check.sh" "$queue_root/health_check.sh" || return 1
   # The rules the queue shares with Chat have one implementation: the modules are
   # linked into the mirror, never copied, exactly as the queue's installer does.
-  ln -sfn "$staged/apps/padiem-chat/app" "$queue_root/app" || return 1
-  ln -sfn "$staged/packages/padiem-ai-core/padiem_ai_core" "$queue_root/padiem_ai_core" || return 1
-  ln -sfn "$staged/packages/padiem-control-plane/padiem_control_plane" \
+  ln -sfn "$link_root/apps/padiem-chat/app" "$queue_root/app" || return 1
+  ln -sfn "$link_root/packages/padiem-ai-core/padiem_ai_core" "$queue_root/padiem_ai_core" || return 1
+  ln -sfn "$link_root/packages/padiem-control-plane/padiem_control_plane" \
     "$queue_root/padiem_control_plane" || return 1
   if [[ ${EUID} -eq 0 ]]; then
     chown -R -- "$queue_account" "$queue_root" 2>/dev/null || true
   fi
-  say "QUEUE_STAGED=$source"
+  say "QUEUE_STAGED=$source LINK_ROOT=$link_root"
 }
 
 # install.sh owns four files the code mirror never writes: the queue's main unit,
@@ -1844,13 +1885,250 @@ queue_rollback_source() {
   return 1
 }
 
+# The three shared-module links the queue tree carries, relative to a release
+# root. Forward and back they must name the same tree the queue code came from.
+QUEUE_LINKS=(
+  "app:apps/padiem-chat/app"
+  "padiem_ai_core:packages/padiem-ai-core/padiem_ai_core"
+  "padiem_control_plane:packages/padiem-control-plane/padiem_control_plane"
+)
+
+# $1 a release root. True when every shared-module link target exists there.
+queue_link_targets_present() {
+  local root=$1 entry
+  for entry in "${QUEUE_LINKS[@]}"; do
+    [[ -d $root/${entry#*:} ]] || { say "QUEUE_LINK_TARGET_MISSING PATH=$root/${entry#*:}"; return 1; }
+  done
+}
+
+# 12-22 06:44: a queue tree that could not import took the PC lane down. The
+# proof imports the NEW tree the way the unit will run it, before the live
+# service is touched:
+#   * a throwaway directory gets a copy of the new queue tree and the three
+#     shared-module links, in the same shape stage_queue_code gives the root;
+#   * the unit's environment is read from queue.env (parsed, never executed and
+#     never printed), and only THEN PYTHONPATH is set to the throwaway tree —
+#     queue.env carries PYTHONPATH=<queue root>, which would otherwise put the
+#     running (old) code first and prove nothing;
+#   * the import runs as the unit's account, from the throwaway tree, with the
+#     unit's venv; service.__file__ must resolve inside the throwaway tree;
+#   * importing opens no database and binds no port (service.py only does that
+#     under __main__), and nothing outside the throwaway tree is written.
+# Only the throwaway tree is removed afterwards.
+# A host without the queue installed yet (no venv, no queue.env) has nothing to
+# protect: the proof reports that and the deploy proceeds, exactly like the other
+# queue legs that only act on an installed service.
+queue_import_proof() {
+  # $1 the staged queue tree, $2 the shared-module link root.
+  local source=$1 link_root=$2 probe status=0 entry run_as=()
+  local venv_python="$queue_root/venv/bin/python" env_file="$queue_root/queue.env"
+  if [[ ! -x $venv_python || ! -f $env_file ]]; then
+    say 'QUEUE_IMPORT_PROOF=SKIPPED reason=QUEUE_NOT_INSTALLED'
+    return 0
+  fi
+  [[ -d $source ]] || { say 'QUEUE_IMPORT_PROOF=FAIL reason=SOURCE_MISSING'; return 1; }
+  queue_link_targets_present "$link_root" \
+    || { say 'QUEUE_IMPORT_PROOF=FAIL reason=LINK_TARGET_MISSING'; return 1; }
+  probe=$(mktemp -d "${TMPDIR:-/tmp}/padiem-queue-import-proof.XXXXXX") \
+    || { say 'QUEUE_IMPORT_PROOF=FAIL reason=NO_TMPDIR'; return 1; }
+  chmod 0755 "$probe" || status=1
+  (( status )) || mkdir -m 0755 "$probe/tree" || status=1
+  (( status )) || cp -a -- "$source/." "$probe/tree/" || status=1
+  if (( ! status )); then
+    for entry in "${QUEUE_LINKS[@]}"; do
+      rm -rf -- "$probe/tree/${entry%%:*}"
+      ln -s -- "$link_root/${entry#*:}" "$probe/tree/${entry%%:*}" || status=1
+    done
+    chmod -R a+rX "$probe/tree" || status=1
+  fi
+  if (( status )); then
+    say 'QUEUE_IMPORT_PROOF=FAIL reason=PROBE_TREE'
+    rm -rf -- "$probe"
+    return 1
+  fi
+  if [[ ${EUID} -eq 0 ]] && getent passwd -- "$queue_account" >/dev/null 2>&1; then
+    # Absolute: the launcher runs with the unit's PATH, which has no sbin.
+    run_as=("$(command -v runuser)" -u "$queue_account" --)
+  fi
+  "$python_bin" - "$env_file" "$probe/tree" "$venv_python" "${run_as[@]}" \
+    >"$probe/out.log" 2>&1 <<'PROOF_PY' || status=$?
+import os
+import subprocess
+import sys
+
+env_file, tree, venv_python, *run_as = sys.argv[1:]
+env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/", "LANG": "C.UTF-8"}
+# systemd EnvironmentFile shape: KEY=VALUE, optional quotes, # comments.
+with open(env_file, encoding="utf-8") as handle:
+    for raw in handle:
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")) or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        env[key] = value
+# After the environment file, never before: its PYTHONPATH names the live root.
+env["PYTHONPATH"] = tree
+env["PYTHONDONTWRITEBYTECODE"] = "1"
+check = (
+    "import os, sys\n"
+    "import service\n"
+    "tree = os.path.realpath(sys.argv[1])\n"
+    "where = os.path.realpath(os.path.dirname(service.__file__))\n"
+    "if where != tree:\n"
+    "    print('QUEUE_IMPORT_PROOF_WRONG_TREE')\n"
+    "    raise SystemExit(4)\n"
+    "app = sys.modules.get('app')\n"
+    "if app is not None and getattr(app, '__file__', None):\n"
+    "    expected = os.path.realpath(os.path.join(tree, 'app'))\n"
+    "    if os.path.realpath(os.path.dirname(app.__file__)) != expected:\n"
+    "        print('QUEUE_IMPORT_PROOF_WRONG_APP')\n"
+    "        raise SystemExit(5)\n"
+    "print('QUEUE_IMPORT_PROOF_IMPORTED')\n"
+)
+result = subprocess.run(
+    [*run_as, venv_python, "-c", check, tree], cwd=tree, env=env, timeout=120, check=False
+)
+raise SystemExit(result.returncode)
+PROOF_PY
+  if (( status == 0 )) && grep -qx 'QUEUE_IMPORT_PROOF_IMPORTED' "$probe/out.log"; then
+    say "QUEUE_IMPORT_PROOF=PASS TREE=$source ACCOUNT=${run_as[2]:-current}"
+    rm -rf -- "$probe"
+    return 0
+  fi
+  say "QUEUE_IMPORT_PROOF=FAIL TREE=$source rc=$status"
+  [[ -s $probe/out.log ]] && tail -c 2000 "$probe/out.log" >&2
+  rm -rf -- "$probe"
+  return 1
+}
+
+# 12-22 06:44 after-action: a queue restart that comes back "healthy" is not the
+# contract. The contract the CTO confirmed: a PC's mesh presence beat
+# (mesh_device_presence.received_at, UTC ISO) newer than the moment the queue
+# restarted, within 300 s (measured 110 s). The beat lives in the QUEUE database
+# (queue.env MESH_QUEUE_DB_PATH): the Chat database carries an empty table of the
+# same name, which is why reading it always ended "unverifiable".
+# Read-only: the database opens mode=ro; the SQL selects only MAX(received_at),
+# never a device id, and nothing is printed but one word and a reason.
+QUEUE_PRESENCE_WAIT=${PADIEM_COM2_QUEUE_PRESENCE_WAIT:-300}
+QUEUE_PRESENCE_BEFORE=${PADIEM_COM2_QUEUE_PRESENCE_BEFORE:-180}
+QUEUE_PRESENCE_POLL=${PADIEM_COM2_QUEUE_PRESENCE_POLL:-10}
+
+# $1 the epoch second the queue restarted, $2 the epoch second the deploy began
+# to stop it. One line on stdout, "<WORD> reason=<reason>":
+#   PASS reason=beat_after_restart
+#   UNVERIFIABLE reason=queue_not_restarted|queue_env_missing|no_beat_before_deploy
+#       nothing can be proven (no PC beat in the 180 s before the deploy)
+#   FAIL reason=no_beat_after_restart   PCs were there before, none came back
+#   FAIL reason=queue_db_unreadable|presence_table_missing|queue_db_path_missing
+#       the queue's own database could not be read for the whole wait
+queue_presence_check() {
+  local restarted_at=$1 before_at=${2:-$1} state reason deadline
+  if [[ ! $restarted_at =~ ^[1-9][0-9]*$ ]]; then
+    printf 'UNVERIFIABLE reason=queue_not_restarted'; return 0
+  fi
+  [[ $before_at =~ ^[1-9][0-9]*$ ]] || before_at=$restarted_at
+  if [[ ! -f $queue_root/queue.env ]]; then
+    printf 'UNVERIFIABLE reason=queue_env_missing'; return 0
+  fi
+  deadline=$((SECONDS + QUEUE_PRESENCE_WAIT))
+  while :; do
+    state=$("$python_bin" - "$queue_root/queue.env" "$queue_root/queue.sqlite3" \
+      "$restarted_at" "$before_at" "$QUEUE_PRESENCE_BEFORE" 2>/dev/null <<'PRESENCE_PY'
+import datetime as dt
+import sqlite3
+import sys
+import urllib.parse
+
+env_file, default_db = sys.argv[1], sys.argv[2]
+restarted_at, before_at, before = int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+db = default_db  # the service's own default when queue.env names none
+try:
+    with open(env_file, encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if line.startswith("MESH_QUEUE_DB_PATH="):
+                db = line.split("=", 1)[1].strip().strip("'\"")
+except OSError:
+    print("DB_UNREADABLE")
+    raise SystemExit(0)
+if not db:
+    print("DB_PATH_MISSING")
+    raise SystemExit(0)
+try:
+    con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(db), uri=True)
+    try:
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        try:
+            row = con.execute("SELECT MAX(received_at) FROM mesh_device_presence").fetchone()
+        except sqlite3.OperationalError as error:
+            if "no such table" not in str(error):
+                raise
+            print("TABLE_MISSING")
+            raise SystemExit(0)
+    finally:
+        con.close()
+except sqlite3.Error:
+    print("DB_UNREADABLE")
+    raise SystemExit(0)
+newest = row[0] if row else None
+if not isinstance(newest, str) or not newest:
+    print("NO_BEAT_BEFORE")
+    raise SystemExit(0)
+try:
+    newest_ts = dt.datetime.fromisoformat(newest.replace("Z", "+00:00"))
+except ValueError:
+    print("NO_BEAT_BEFORE")
+    raise SystemExit(0)
+if newest_ts.tzinfo is None:
+    newest_ts = newest_ts.replace(tzinfo=dt.timezone.utc)
+def moment(second):
+    return dt.datetime.fromtimestamp(second, dt.timezone.utc)
+if newest_ts >= moment(restarted_at):
+    print("PASS")
+elif newest_ts >= moment(before_at - before):
+    print("WAITING")  # PCs were talking just before the deploy: the wait decides
+else:
+    print("NO_BEAT_BEFORE")
+PRESENCE_PY
+    ) || state=DB_UNREADABLE
+    case $state in
+      PASS) printf 'PASS reason=beat_after_restart'; return 0 ;;
+      NO_BEAT_BEFORE) printf 'UNVERIFIABLE reason=no_beat_before_deploy'; return 0 ;;
+      WAITING) reason=no_beat_after_restart ;;
+      TABLE_MISSING) reason=presence_table_missing ;;
+      DB_PATH_MISSING) reason=queue_db_path_missing ;;
+      *) reason=queue_db_unreadable ;;
+    esac
+    if (( SECONDS >= deadline )); then
+      printf 'FAIL reason=%s' "$reason"
+      return 0
+    fi
+    sleep "$QUEUE_PRESENCE_POLL"
+  done
+}
+
 deploy_queue() {
   local before_active=0
   if unit_running_or_restarting "$QUEUE_UNIT"; then before_active=1; fi
+  # The import proof runs BEFORE the service is stopped (it touches no service,
+  # no database, no port): a tree that cannot import must never take the live
+  # queue down. The proof is the same venv + PYTHONPATH the unit uses, against
+  # the staged tree with the link root it would get.
+  queue_import_proof "$staged/apps/padiem-mesh-queue" "$staged" \
+    || { say 'QUEUE_PRECHECK=FAILED SERVICE_UNTOUCHED=YES'; return "$deploy_untouched_rc"; }
+  say 'QUEUE_PRECHECK=PASS'
+  # The presence check's "before" window ends here, when the live queue is stopped.
+  queue_stopped_at=$(date +%s)
   with_service_stopped "$QUEUE_UNIT" QUEUE || return 1
   assert_service_readable QUEUE_SOURCE "$staged/apps/padiem-mesh-queue" "$queue_account" \
     || return 1
-  stage_queue_code "$staged/apps/padiem-mesh-queue" || return 1
+  stage_queue_code "$staged/apps/padiem-mesh-queue" "$staged" || return 1
   # The units and the secret provisioner install.sh installs follow the same
   # commit as the code; only what differs is copied, and only a changed unit
   # reloads systemd.
@@ -1861,6 +2139,8 @@ deploy_queue() {
   # just landed, right after the queue's own tree is staged.
   bash "$staged/deploy/host-com2/mesh-queue-backup/install.sh" --apply || return 1
   if (( before_active )); then
+    # The presence beat is judged against the moment the new process came up.
+    queue_restarted_at=$(date +%s)
     "$systemctl_bin" start "$QUEUE_UNIT" || return 1
     wait_for_health QUEUE queue_health_ok bash "$queue_root/deploy/health_check.sh"
   else
@@ -1869,20 +2149,39 @@ deploy_queue() {
 }
 
 rollback_queue() {
-  local source
+  local source='' link_root
   if source=$(queue_rollback_source); then
+    # The sibling release root the queue tree came from: the rollback's shared
+    # module links must point there, not at $staged (12-22 06:44: the old queue
+    # code died importing the new shared modules).
+    link_root=${source%/apps/padiem-mesh-queue}
+    if ! queue_link_targets_present "$link_root"; then
+      # Old queue code under new shared modules is the 06:44 failure itself.
+      say "QUEUE_ROLLBACK=PREVIOUS_TREE_INCOMPLETE ROOT=$link_root"
+      source=''
+    fi
+  else
+    source=''
+  fi
+  if [[ -n $source ]]; then
     with_service_stopped "$QUEUE_UNIT" QUEUE_ROLLBACK || return 1
-    stage_queue_code "$source" || return 1
+    stage_queue_code "$source" "$link_root" || return 1
   else
     printf 'COM2_DEPLOY_QUEUE_ROLLBACK=MANUAL PREVIOUS=%s\n' "$previous_dir/$old" >&2
   fi
   # The forward run replaced the installer-owned files; put them back before the
   # unit starts on the previous code.
   restore_queue_installer_files "$resolved" || return 1
-  if [[ -n $source ]]; then
+  if [[ -z $source ]]; then
+    # Nothing this script owns can put the code back. A stopped unit is not a
+    # rollback either, so bring it up on whatever the root holds — but the run
+    # must never read this as ROLLBACK: the old tree is absent and the service
+    # now runs the new code. Fail the step and ask for a person.
     "$systemctl_bin" start "$QUEUE_UNIT" || return 1
-    wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh"
-    return
+    wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh" \
+      || return 1
+    say 'QUEUE_ROLLBACK=NO_PREVIOUS_SOURCE RAN_NEW_CODE=YES'
+    return 1
   fi
   "$systemctl_bin" start "$QUEUE_UNIT" || return 1
   wait_for_health QUEUE_ROLLBACK queue_health_ok bash "$queue_root/deploy/health_check.sh"
@@ -2197,6 +2496,7 @@ run_deploy() {
   local chat_mismatch=0 chat_code=0 b14_mismatch=0 b14_code=0
   local queue_mismatch=0 queue_code=0
   local deploy_script_changed=0 file_lane_changed=0
+  local queue_presence=SKIP queue_presence_word='' queue_restarted_at='' queue_stopped_at=''
   declare -A wanted=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A reason_files=([chat]=0 [p01]=0 [b14]=0 [queue]=0 [executor]=0)
   declare -A result=([chat]=SKIP [p01]=SKIP [b14]=SKIP [queue]=SKIP [executor]=SKIP)
@@ -2565,6 +2865,30 @@ run_deploy() {
     say_journal "HALT=$halt_service result=${result[$halt_service]} stage=deploy not_attempted=${not_attempted:-none}"
   fi
 
+  # 12-22 06:44 after-action (contract in queue_presence_check): after a queue
+  # restart, a PC presence beat must reach the queue database. A missing beat is a
+  # FAILED CHECK, not a failed rollback: nothing is rolled back here (the queue
+  # answered its health check and may be perfectly fine; putting it back could
+  # break a working lane), queue stays PASS, the summary carries
+  # queue_presence:FAIL and the run stops before every later step, so the release
+  # side goes no further.
+  queue_presence=SKIP
+  if [[ ${result[queue]} == PASS ]]; then
+    queue_presence_word=$(queue_presence_check "$queue_restarted_at" "$queue_stopped_at")
+    say "QUEUE_PRESENCE=$queue_presence_word"
+    case $queue_presence_word in
+      PASS\ *) queue_presence=PASS ;;
+      UNVERIFIABLE\ *) queue_presence=UNVERIFIABLE ;;
+      *) queue_presence=FAIL ;;
+    esac
+    if [[ $queue_presence == FAIL ]]; then
+      failed=1
+      # An executor that already ended the run keeps its own halt token.
+      halt_service=${halt_service:-queue}
+      say_journal "HALT=queue result=${result[queue]} stage=presence check=queue_presence:FAIL ${queue_presence_word#FAIL }"
+    fi
+  fi
+
   tools_serialization=SKIP
   if (( ! failed )) && [[ ${result[chat]} == PASS ]] && [[ -x "$chat_venv_python" ]]; then
     # The service's exact runtime: installed app root + its EnvironmentFile,
@@ -2657,7 +2981,7 @@ run_deploy() {
   fi
   if (( failed )); then say_journal "$(final_state_line)"; else say "$(final_state_line)"; fi
   local file_lane_word; file_lane_word=$(file_lane_summary_word)
-  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization $ai_word $file_lane_word${halt_service:+ halt:$halt_service}"
+  say "SUMMARY=chat:${result[chat]} p01:${result[p01]} b14:${result[b14]} queue:${result[queue]} executor:${result[executor]} tools_serialization:$tools_serialization queue_presence:$queue_presence $ai_word $file_lane_word${halt_service:+ halt:$halt_service}"
   if [[ $file_lane_word == file-lane:FAIL ]] && (( file_lane_changed )); then failed=1; fi
   if (( extended_smoke )); then
     "$python_bin" "$staged/deploy/host-com2/post_deploy_smoke.py" \

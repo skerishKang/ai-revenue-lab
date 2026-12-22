@@ -202,11 +202,49 @@ class Com2DeploySummaryVerdict(unittest.TestCase):
 
     def test_pass_and_skip_stay_accepted(self):
         for summary in (
-            "chat:PASS p01:PASS b14:PASS",
-            "chat:SKIP p01:SKIP",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:PASS",
+            "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP "
+            "tools_serialization:SKIP queue_presence:UNVERIFIABLE ai:SKIP file-lane:SKIP",
+            # Healthy today, so healthy after this check: the summary of a run
+            # that selected nothing, a harness warning and a pending file lane.
+            "chat:SKIP p01:SKIP b14:SKIP queue:SKIP executor:SKIP file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:ERROR queue_presence:PASS ai:PASS file-lane:INSTALL_PENDING",
         ):
             with self.subTest(summary=summary):
                 self.assertIn("NO_THROW", self._verdict(summary))
+
+    def test_every_known_bad_verdict_aborts(self):
+        # 2026-12-22 06:44: queue:ROLLBACK_FAILED passed the old check, which
+        # only looked at :FAIL and chat. Each of these must stop the release.
+        for summary in (
+            "chat:PASS p01:PASS b14:PASS queue:ROLLBACK_FAILED executor:SKIP "
+            "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+            "chat:PASS p01:PASS b14:PASS queue:ROLLBACK executor:ROLLBACK "
+            "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+            "chat:PASS p01:PASS b14:PASS queue:PREPARE_FAILED executor:SKIP "
+            "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+            "chat:PASS p01:PASS b14:PASS queue:NOT_ATTEMPTED executor:NOT_ATTEMPTED "
+            "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:FAIL ai:PASS file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS halt:queue",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:PASS file-lane:FAIL",
+            "chat:PASS p01:PASS b14:PASS queue:PASS executor:PASS "
+            "tools_serialization:PASS queue_presence:PASS ai:FAIL error_code=empty_answer file-lane:PASS",
+            "chat:PASS p01:ROLLBACK_REQUIRED b14:HELD queue:PASS executor:PASS file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:PASS file-lane:PASS",
+            "chat:PASS p01:PASS b14:PASS queue:WEIRD_STATE executor:SKIP "
+            "tools_serialization:SKIP queue_presence:SKIP ai:SKIP file-lane:SKIP",
+        ):
+            with self.subTest(summary=summary):
+                lines = self._verdict(summary)
+                self.assertTrue(
+                    any(line.startswith("THREW=STEP2_FAIL") for line in lines), lines
+                )
 
 
 class PollLoopWiring(unittest.TestCase):
