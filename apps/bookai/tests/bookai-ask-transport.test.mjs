@@ -123,6 +123,52 @@ test('a broken persona-key cookie is refused instead of downgraded to guest', as
   } finally { activeFetch = null; }
 });
 
+test('a key check that cannot be completed answers 503 auth_unavailable and never falls back to guest', async () => {
+  const {privateKey} = generateKeyPairSync('ec', {namedCurve: 'P-256'});
+  const personaEnv = {...env, BOOKAI_AUTH_CLIENT_PRIVATE_JWK: JSON.stringify(privateKey.export({format: 'jwk'}))};
+  let askCalls = 0, checkMode = 'down';
+  activeFetch = async request => {
+    const url = typeof request === 'string' ? request : request.url;
+    if (url.endsWith('/api/bookai/persona-key/login')) {
+      return Response.json({ok: true, subject: 'sub_persona_fixture', key_id: 'pkey_' + 'a'.repeat(32), display_name: '시험 고객'});
+    }
+    if (url.endsWith('/api/bookai/persona-key/check')) {
+      if (checkMode === 'down') throw new Error('network down');
+      if (checkMode === '500') return Response.json({error: {code: 'auth_storage_error'}}, {status: 500});
+      if (checkMode === 'revoked') return Response.json({live: false});
+      if (checkMode === 'odd') return new Response('<html>gateway</html>', {status: 200, headers: {'content-type': 'text/html'}});
+      return Response.json({live: true});
+    }
+    if (url === BOOKAI_ASK_URL) { askCalls += 1; return ok(); }
+    throw new Error('unexpected upstream ' + url);
+  };
+  try {
+    const login = await worker.fetch(new Request(BASE + '/api/auth/persona-key', {method: 'POST',
+      headers: {'content-type': 'application/json', origin: BASE},
+      body: JSON.stringify({key: 'pak_' + 'k'.repeat(40)})}), personaEnv);
+    assert.equal(login.status, 200);
+    const cookie = login.headers.getSetCookie().map(v => v.split(';')[0])
+      .find(v => v.startsWith('__Host_bookai_persona='));
+    assert.ok(cookie);
+    for (const mode of ['down', '500', 'odd']) {
+      checkMode = mode;
+      const response = await worker.fetch(askRequest({}, {cookie}), personaEnv);
+      assert.equal(response.status, 503, mode);
+      assert.deepEqual(await response.json(), {ok: false, error: 'auth_unavailable', retryable: true});
+    }
+    assert.equal(askCalls, 0, 'a question is not sent to Chat while the key cannot be checked');
+    checkMode = 'revoked';
+    const revoked = await worker.fetch(askRequest({}, {cookie}), personaEnv);
+    assert.equal(revoked.status, 401);
+    assert.equal((await revoked.json()).error, 'persona_key_invalid');
+    assert.equal(askCalls, 0);
+    checkMode = 'live';
+    const live = await worker.fetch(askRequest({}, {cookie}), personaEnv);
+    assert.equal(live.status, 200);
+    assert.equal(askCalls, 1);
+  } finally { activeFetch = null; }
+});
+
 test('the Chat daily limit reaches the browser with its tier label and no model name', async () => {
   activeFetch = async () => Response.json({
     ok: false, error: {code: 'bookai_ask_limit_reached', retryable: false},
