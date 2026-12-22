@@ -14,7 +14,7 @@ RUNTIME = sheets.runtime()
 
 # #9124: the installer writes the ticket but omits it from the uninstall copy.
 # Pin the digest from the two matching builds in scripts/pc_pairing/build-connect-exe.ps1.
-REBUILT_SHA256 = "874f13fe77e1725517bffe9bbbfa558fd24be5ce799b168fe5ee89ec0bdcfa77"
+REBUILT_SHA256 = "53330e2bbce4a17819ab81f0b7f7be6cd6f3ccce9ccec96b556c4b5d6febbc98"
 
 
 def test_the_installer_registers_the_windows_app_list_entry():
