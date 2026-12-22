@@ -27,7 +27,7 @@ _SPEC = importlib.util.spec_from_file_location("_harness_for_cron_pause", HERE /
 _HARNESS = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_HARNESS)
 
-TIMEOUT = 240  # tier-limit-keep: 4 시험 한 번이 끝나는 조건(제한 시간)
+TIMEOUT = 240
 TIMER = "padiem-chat-cron-com2.timer"
 SERVICE = "padiem-chat-cron-com2.service"
 CHAT_UNIT = "padiem-chat-com2.service"
@@ -68,7 +68,8 @@ class CronTimerOnTest(_HARNESS.DeployHarness):
         pause = _index(calls, f"systemctl stop {TIMER}")
         first_service_stop = _index(calls, f"systemctl stop {CHAT_UNIT}")
         last_service_start = max(
-            i for i, line in enumerate(calls) if line.startswith("systemctl start padiem-chat")
+            i for i, line in enumerate(calls)
+            if line == f"systemctl start {CHAT_UNIT}"
         )
         restore = _index(calls, f"systemctl start {TIMER}")
         self.assertGreaterEqual(pause, 0, calls)
@@ -136,13 +137,39 @@ class CronTimerOnTest(_HARNESS.DeployHarness):
         self.assertIn("cron_timer:PASS", result.stdout)
         self.assertEqual((self.fakes / f"state_{TIMER}").read_text().strip(), "1")
 
-    def test_a_failed_restore_is_named_in_the_summary_and_fails_the_run(self) -> None:
+    def test_a_failed_restore_is_a_warning_with_its_command_not_a_failed_run(self) -> None:
         (self.fakes / f"fail_start_{TIMER}").write_text("1\n", encoding="utf-8")
         result = self._run_apply(timeout=TIMEOUT)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("CRON_TIMER_RESTORE=FAIL", result.stdout + result.stderr)
-        self.assertIn("cron_timer:FAIL", result.stdout)
+        out = result.stdout + result.stderr
+        # The services are on the new release: a timer that could not be started
+        # again must not fail the run or stop the release side.
+        self.assertEqual(result.returncode, 0, out)
+        self.assertNotIn("cron_timer:FAIL", out)
+        self.assertIn("cron_timer:ERROR", result.stdout)
+        self.assertIn("CRON_TIMER_RESTORE=ERROR", out)
         self.assertIn("chat:PASS", result.stdout)
+        self.assertIn("WARNING=cron_timer_not_restarted", out)
+        self.assertIn(f"CRON_TIMER_ACTION=systemctl start {TIMER}", out)
+
+    def test_the_wait_bound_is_the_units_own_start_timeout(self) -> None:
+        (self.fakes / f"busy_polls_{SERVICE}").write_text("100000\n", encoding="utf-8")
+        (self.fakes / f"timeout_start_{SERVICE}").write_text("2s\n", encoding="utf-8")
+        self.env["PADIEM_COM2_UNIT_WAIT_TIMEOUT"] = "30"
+        result = self._run_apply(timeout=TIMEOUT)
+        out = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, out)
+        self.assertIn("waiting=service", out)
+        self.assertIn(f"unit={SERVICE} limit=2s", out)
+        self.assertIn("COM2_DEPLOY_REASON=CRON_RUN_STILL_ACTIVE", out)
+
+    def test_an_unreadable_unit_timeout_falls_back_to_the_unit_wait(self) -> None:
+        (self.fakes / f"busy_polls_{SERVICE}").write_text("100000\n", encoding="utf-8")
+        self.env["PADIEM_COM2_UNIT_WAIT_TIMEOUT"] = "2"
+        result = self._run_apply(timeout=TIMEOUT)
+        out = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, out)
+        self.assertIn(f"unit={SERVICE} limit=2s", out)
+        self.assertIn("COM2_DEPLOY_REASON=CRON_RUN_STILL_ACTIVE", out)
 
 
 if __name__ == "__main__":

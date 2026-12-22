@@ -124,6 +124,13 @@ case "$1" in
       LoadState)
         if [[ -f "$FAKE_ROOT/not_loaded_${unit}" ]]; then echo not-found; else echo loaded; fi
         ;;
+      TimeoutStartUSec)
+        # The scheduler unit's own start bound, as systemd reports it. No file
+        # means the fake answers nothing and the deploy keeps its fallback.
+        if [[ -f "$FAKE_ROOT/timeout_start_${unit}" ]]; then
+          cat "$FAKE_ROOT/timeout_start_${unit}"
+        fi
+        ;;
     esac
     exit 0
     ;;
