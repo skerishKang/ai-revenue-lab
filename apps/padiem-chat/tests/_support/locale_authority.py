@@ -24,7 +24,9 @@ URL_AUTHORITY = (
 URL_FORBIDDEN = (
     'apply("ko")', "sessionStorage", "document.cookie",
     "localStorage.clear", "localStorage.removeItem",
+    "localStorage.setItem(LOCALE_STORAGE_KEY, lang)",
 )
+STORAGE_WRITE_VALUES = ("en", "ko")
 PROJECTION = ('document.documentElement.lang = locale', "padiem:localechange")
 PROJECTION_FORBIDDEN = ("conversationState.reset", "location.reload", "window.location.assign")
 GLASS_TOKENS = (
@@ -77,8 +79,14 @@ def facts() -> dict:
         "storage_keys": tuple(re.findall(
             r'const LOCALE_STORAGE_KEY = "([^"]+)"', locale)),
         "storage_reads": locale.count("window.localStorage.getItem(LOCALE_STORAGE_KEY)"),
-        "storage_writes": locale.count(
-            "window.localStorage.setItem(LOCALE_STORAGE_KEY, lang)"),
+        "storage_writes": (
+            locale.count('window.localStorage.setItem(LOCALE_STORAGE_KEY, "en")')
+            + locale.count('window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko")')
+        ),
+        "storage_write_values": tuple(sorted(set(re.findall(
+            r'window\.localStorage\.setItem\(LOCALE_STORAGE_KEY,\s*"([^"]*)"\)',
+            locale,
+        )))),
         "projection": _present(PROJECTION, locale),
         "projection_forbidden": _present(PROJECTION_FORBIDDEN, locale),
         "glass_tokens": _present(GLASS_TOKENS, locale),

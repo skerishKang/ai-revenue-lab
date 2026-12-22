@@ -8,6 +8,7 @@ from _support.locale_authority import (
     LOCALE_STORAGE_KEY,
     LOCALE_SWITCH,
     PROJECTION,
+    STORAGE_WRITE_VALUES,
     REQUIRED_LOCALE_PAIRS,
     URL_AUTHORITY,
     facts,
@@ -22,13 +23,15 @@ def test_locale_prefers_url_then_the_explicitly_remembered_choice():
     assert result["url_forbidden"] == ()
     assert result["storage_keys"] == (LOCALE_STORAGE_KEY,)
     assert result["storage_reads"] == 1
-    assert result["storage_writes"] == 1
+    assert result["storage_writes"] == 2
+    assert result["storage_write_values"] == STORAGE_WRITE_VALUES
 
 
 def test_only_one_language_value_is_written_to_browser_storage():
     result = facts()
     assert result["storage_keys"] == ("padiem.chat.locale",)
-    assert result["storage_writes"] == 1
+    assert result["storage_writes"] == 2
+    assert result["storage_write_values"] == STORAGE_WRITE_VALUES
 
 
 def test_locale_change_is_projection_only_and_does_not_reset_chat_state():

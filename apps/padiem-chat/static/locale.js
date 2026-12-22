@@ -59,7 +59,8 @@
 
   function writeStoredLocale(lang) {
     try {
-      window.localStorage.setItem(LOCALE_STORAGE_KEY, lang);
+      if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+      else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");
     } catch (_) {}
   }
 

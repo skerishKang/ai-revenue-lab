@@ -96,7 +96,12 @@ def test_explicit_locale_preference_uses_url_and_remembers_only_a_pick():
     assert 'chosenLocale = preferredLocale();' in locale
     assert 'apply(chosenLocale || "ko", false);' in locale
     assert 'const LOCALE_STORAGE_KEY = "padiem.chat.locale";' in locale
-    assert 'window.localStorage.setItem(LOCALE_STORAGE_KEY, lang);' in locale
+    assert 'if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");' in locale
+    assert 'else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");' in locale
+    assert 'window.localStorage.setItem(LOCALE_STORAGE_KEY, lang);' not in locale
+    writes = re.findall(
+        r'window\.localStorage\.setItem\(LOCALE_STORAGE_KEY,\s*"([^"]*)"\)', locale)
+    assert writes == ["en", "ko"]
     assert "sessionStorage" not in locale
     assert "document.cookie" not in locale
     # URL ?lang= is page-only: the storage write sits only in the picker's
