@@ -55,6 +55,7 @@ def test_write_plan_completion_without_any_tool_is_a_failure():
     decision = _step(driver)
     assert "저장하지 못했어요" in decision.answer
     assert "했습니다" not in decision.answer
+    assert driver.pc_outcome == "failed"
 
 
 def test_write_failure_observation_is_not_reported_as_saved():
@@ -170,3 +171,95 @@ def test_browser_verified_observation_stays_completed():
     )
     assert decision.kind.value == "complete"
     assert "페이지를 열었습니다." in decision.answer
+
+
+def test_model_question_completion_is_needs_info_and_keeps_the_question():
+    driver = _driver(
+        tools=PC_REQUEST_SCOPE_TOOLS["files_write"],
+        model_answer="어느 폴더에 저장할까요?", declared="files_write",
+    )
+    decision = _step(driver)
+    assert decision.answer == "어느 폴더에 저장할까요?"
+    assert driver.pc_outcome == "needs_info"
+
+
+def test_write_confirmation_question_is_preserved_and_yes_executes():
+    question = "위임 설정을 확인하지 못했습니다. `notes.txt` 파일을 저장할까요?"
+    records = [{"role": "user", "content": "PC에 notes.txt 저장해줘"}]
+
+    async def select_tool(**kwargs):
+        return {
+            "action": "tool", "tool_id": "claw.pc.write_file",
+            "arguments": {"path": "notes.txt", "content": "hello"},
+        }
+
+    driver = ActionGuardedPCQueryStepDriver(select_step=select_tool)
+    driver.configure_request_scope(
+        _auth(PC_REQUEST_SCOPE_TOOLS["files_write"]),
+        ceiling_tool_ids=frozenset(PC_REQUEST_SCOPE_TOOLS["files_write"]),
+        declared_plan="files_write",
+    )
+    driver.configure_action_context(records)
+    driver.configure_delegation({"version": 1, "available": False, "rules": []})
+    context = AgentStepContext.with_results(
+        run_id="run_pc_confirm", step_index=1, input_text="PC에 notes.txt 저장해줘", results=(),
+    )
+    first = asyncio.run(driver.next_step(context, object()))
+    assert first.invocation is None
+    assert first.answer == question
+    assert driver.pc_outcome == "needs_confirmation"
+
+    confirmed_records = records + [
+        {"role": "assistant", "content": question},
+        {"role": "user", "content": "네"},
+    ]
+    driver.configure_action_context(confirmed_records)
+    context = AgentStepContext.with_results(
+        run_id="run_pc_confirm", step_index=1, input_text="네", results=(),
+    )
+    second = asyncio.run(driver.next_step(context, object()))
+    assert second.invocation is not None
+    assert second.invocation.tool_id == "claw.pc.write_file"
+
+
+def test_browser_confirmation_question_is_preserved_and_yes_executes():
+    from app.pc_browser_execution import browser_step_question
+
+    async def select_tool(**kwargs):
+        return {
+            "action": "tool", "tool_id": "claw.pc.browser_act",
+            "arguments": {"action": "click", "name": "Send"},
+        }
+
+    records = [{"role": "user", "content": "PC 브라우저에서 Send 눌러줘"}]
+    driver = ActionGuardedPCQueryStepDriver(select_step=select_tool)
+    driver.configure_request_scope(
+        _auth(PC_REQUEST_SCOPE_TOOLS["browser"]),
+        ceiling_tool_ids=frozenset(PC_REQUEST_SCOPE_TOOLS["browser"]),
+        declared_plan="browser",
+    )
+    driver.scope_state["browser_url"] = "https://example.com/"
+    driver.configure_action_context(records)
+    context = AgentStepContext.with_results(
+        run_id="run_pc_browser", step_index=1, input_text="PC 브라우저에서 Send 눌러줘", results=(),
+    )
+    first = asyncio.run(driver.next_step(context, object()))
+    assert first.invocation is None
+    assert "?" in first.answer
+    assert driver.pc_outcome == "needs_confirmation"
+    assert first.answer == browser_step_question(
+        "claw.pc.browser_act", {"action": "click", "name": "Send"},
+        records=records, state=driver.scope_state,
+    )
+
+    confirmed = records + [
+        {"role": "assistant", "content": first.answer},
+        {"role": "user", "content": "네"},
+    ]
+    driver.configure_action_context(confirmed)
+    context = AgentStepContext.with_results(
+        run_id="run_pc_browser", step_index=1, input_text="네", results=(),
+    )
+    second = asyncio.run(driver.next_step(context, object()))
+    assert second.invocation is not None
+    assert second.invocation.tool_id == "claw.pc.browser_act"

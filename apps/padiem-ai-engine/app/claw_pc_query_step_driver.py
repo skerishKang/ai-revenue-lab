@@ -2633,6 +2633,20 @@ _PC_FAILURE_TEXTS = {
     "write": "PC에 저장하지 못했어요. 다시 시도해 주세요.",
     "browser": "PC에서 브라우저 작업을 하지 못했어요. 다시 시도해 주세요.",
 }
+_PC_FORBIDDEN_TEXTS = {
+    "write": "허용된 폴더 밖이라 저장할 권한이 없어요. 허용된 폴더를 확인해 주세요.",
+    "browser": "이 PC에서 브라우저 작업을 할 권한이 없어요. PC 연결 권한을 확인해 주세요.",
+}
+_PC_BROWSER_UNVERIFIED_TEXT = "브라우저 작업의 실제 결과를 확인하지 못했습니다. 다시 시도해 주세요."
+_PC_FORBIDDEN_STAGES = frozenset({
+    "pc_files_path_invalid", "oracle_mesh_file_path_invalid", "pc_file_arguments_invalid",
+    "pc_path_not_found", "pc_files_root_unavailable", "pc_files_search_invalid",
+    "pc_chunk_arguments_invalid", "pc_files_denied", "pc_scope_denied",
+    "pc_path_outside_registered_roots", "authorization_denied",
+    "missing_approval_authorization", "capability_missing",
+    "pc_browser_scope_required", "pc_browser_unconfigured",
+    "oracle_mesh_command_unverified",
+})
 _PC_WRITE_TOOLS = frozenset({
     PC_WRITE_FILE_TOOL_ID, PC_EDIT_FILE_TOOL_ID, PC_MOVE_FILE_TOOL_ID,
     PC_DELETE_FILE_TOOL_ID, PC_MKDIR_TOOL_ID,
@@ -2677,6 +2691,47 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
         return (output.get("command_failed") is True
                 or (type(exit_code) is int and exit_code != 0))
 
+    @staticmethod
+    def _is_question_answer(answer) -> bool:
+        if not isinstance(answer, str):
+            return False
+        first = next((line.strip() for line in answer.splitlines() if line.strip()), "")
+        return first.endswith("?") or first.endswith("？")
+
+    @classmethod
+    def _forbidden_output(cls, output) -> bool:
+        if not isinstance(output, Mapping):
+            return False
+        if output.get("event") == "pc_scope_denied":
+            return True
+        stage = output.get("stage")
+        if isinstance(stage, str) and stage in _PC_FORBIDDEN_STAGES:
+            return True
+        verification = output.get("action_verification")
+        if isinstance(verification, Mapping):
+            reason = verification.get("reason") or verification.get("diagnostic_code")
+            if isinstance(reason, str) and reason in _PC_FORBIDDEN_STAGES:
+                return True
+        code = output.get("code")
+        return isinstance(code, str) and code in _PC_FORBIDDEN_STAGES
+
+    @staticmethod
+    def _browser_question_outcome(tool_id, arguments, state) -> str:
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        if tool_id == "claw.pc.browser_open":
+            return "needs_info" if not arguments.get("url") else "needs_confirmation"
+        if tool_id == "claw.pc.browser_act":
+            if not (arguments.get("name") or arguments.get("text")):
+                return "needs_info"
+            if arguments.get("action") not in {"click", "type"}:
+                return "needs_info"
+            if arguments.get("action") == "type" and not arguments.get("value"):
+                return "needs_info"
+            if not state.get("browser_url"):
+                return "needs_info"
+            return "needs_confirmation"
+        return "needs_confirmation"
+
     def _complete_pc_answer(self, answer: str, observations):
         from app.pc_action_result_answer import append_pc_action_facts
         from app.pc_browser_execution import append_browser_facts
@@ -2684,50 +2739,66 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             append_pc_action_facts(answer, observations), observations)
         required = getattr(self, "_required_action", None)
         if required is None:
-            return AgentStepDecision.complete(selected)
+            if not observations and self._is_question_answer(answer):
+                return self._finish(answer, "needs_info")
+            return self._finish(selected, "completed")
         if required == "write":
-            return AgentStepDecision.complete(self._verified_write_answer(selected, observations))
-        for observation in reversed(observations):
-            if not isinstance(observation, Mapping):
-                continue
-            tool_id = observation.get("tool_id")
-            if not (isinstance(tool_id, str) and tool_id.startswith("claw.pc.browser_")):
-                continue
-            output = observation.get("output")
-            if self._command_failed(output):
-                raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
-            verification = output.get("action_verification") if isinstance(output, Mapping) else None
-            if (isinstance(output, Mapping) and output.get("execution_confirmed") is True
-                    and isinstance(verification, Mapping)
-                    and verification.get("status") == "verified"):
-                return AgentStepDecision.complete(selected)
-            return AgentStepDecision.complete(selected)
-        return AgentStepDecision.complete(_PC_FAILURE_TEXTS["browser"])
+            return self._verified_write_answer(answer, selected, observations)
+        return self._completed_browser_answer(answer, selected, observations)
 
-    def _verified_write_answer(self, answer: str, observations) -> str:
-        for observation in reversed(observations):
-            if not isinstance(observation, Mapping):
-                continue
-            tool_id = observation.get("tool_id")
-            if tool_id not in _PC_MUTATION_NAMES:
-                continue
-            output = observation.get("output")
-            if self._command_failed(output):
-                raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
-            verification = output.get("action_verification") if isinstance(output, Mapping) else None
-            if (not isinstance(verification, Mapping)
-                    or verification.get("status") != "verified"):
-                return _PC_FAILURE_TEXTS["write"]
-            operation = verification.get("operation") or _PC_MUTATION_NAMES[tool_id]
-            path = output.get("target") or verification.get("path")
-            size = verification.get("actual_bytes")
-            if operation == "write" and isinstance(path, str) and path:
-                detail = f"{size}바이트, 다시 읽어 확인했어요" if type(size) is int else "다시 읽어 확인했어요"
-                fact = f"저장한 파일: {path} ({detail})."
-                if fact not in answer:
-                    answer = answer.rstrip() + ("\n\n" if answer.strip() else "") + fact
-            return answer
-        return _PC_FAILURE_TEXTS["write"]
+    def _completed_browser_answer(self, answer: str, selected: str, observations):
+        browser_obs = [
+            row for row in observations
+            if isinstance(row, Mapping)
+            and isinstance(row.get("tool_id"), str)
+            and row["tool_id"].startswith("claw.pc.browser_")
+        ]
+        if not browser_obs:
+            if self._is_question_answer(answer):
+                return self._finish(answer, "needs_info")
+            return self._finish(_PC_FAILURE_TEXTS["browser"], "failed")
+        observation = browser_obs[-1]
+        output = observation.get("output")
+        if self._command_failed(output):
+            raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
+        if self._forbidden_output(output):
+            return self._finish(_PC_FORBIDDEN_TEXTS["browser"], "forbidden")
+        verification = output.get("action_verification") if isinstance(output, Mapping) else None
+        if (isinstance(output, Mapping) and output.get("execution_confirmed") is True
+                and isinstance(verification, Mapping)
+                and verification.get("status") == "verified"):
+            return self._finish(selected, "completed")
+        return self._finish(_PC_BROWSER_UNVERIFIED_TEXT, "failed")
+
+    def _verified_write_answer(self, answer: str, selected: str, observations):
+        write_obs = [
+            row for row in observations
+            if isinstance(row, Mapping) and row.get("tool_id") in _PC_MUTATION_NAMES
+        ]
+        if not write_obs:
+            if self._is_question_answer(answer):
+                return self._finish(answer, "needs_info")
+            return self._finish(_PC_FAILURE_TEXTS["write"], "failed")
+        observation = write_obs[-1]
+        tool_id = observation.get("tool_id")
+        output = observation.get("output")
+        if self._command_failed(output):
+            raise AgentRuntimeError(PC_WORK_FAILED_CODE, "PC work was not verified.")
+        if self._forbidden_output(output):
+            return self._finish(_PC_FORBIDDEN_TEXTS["write"], "forbidden")
+        verification = output.get("action_verification") if isinstance(output, Mapping) else None
+        if (not isinstance(verification, Mapping)
+                or verification.get("status") != "verified"):
+            return self._finish(_PC_FAILURE_TEXTS["write"], "failed")
+        operation = verification.get("operation") or _PC_MUTATION_NAMES[tool_id]
+        path = output.get("target") or verification.get("path")
+        size = verification.get("actual_bytes")
+        if operation == "write" and isinstance(path, str) and path:
+            detail = f"{size}바이트, 다시 읽어 확인했어요" if type(size) is int else "다시 읽어 확인했어요"
+            fact = f"저장한 파일: {path} ({detail})."
+            if fact not in selected:
+                selected = selected.rstrip() + ("\n\n" if selected.strip() else "") + fact
+        return self._finish(selected, "completed")
 
     def configure_action_context(self, records) -> None:
         from app.pc_action_harness import PcActionHarness
@@ -2771,7 +2842,7 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                               if row.get("tool_id") in BROWSER_TOOL_IDS)
                 status = "confirmation_required" if latest.get("state") == "needs_confirmation" else "unavailable"
                 pending = gateway_answer(status, pending)
-            return AgentStepDecision.complete(pending)
+            return self._finish(pending, "needs_confirmation")
 
         selected = super()._decision(decision, observations)
         invocation = selected.invocation
@@ -2788,7 +2859,10 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 if gateway is not None:
                     from app.pc_gateway_action import gateway_answer
                     question = gateway_answer("confirmation_required", question)
-                return AgentStepDecision.complete(question)
+                outcome = self._browser_question_outcome(
+                    invocation.tool_id, invocation.arguments, self.scope_state,
+                )
+                return self._finish(question, outcome)
             if gateway is None:
                 # Browser work is predelegated. It never asks for a filesystem
                 # folder grant and still passes Core's existing tool authority.
@@ -2804,7 +2878,7 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
                 context=getattr(self, "_delegation_context", None))
             if question:
                 from app.pc_gateway_action import gateway_answer
-                return AgentStepDecision.complete(gateway_answer("confirmation_required", question))
+                return self._finish(gateway_answer("confirmation_required", question), "needs_confirmation")
             return selected
         if invocation is None:
             return self._complete_pc_answer(selected.answer, observations)
@@ -2847,7 +2921,10 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
             metrics = current_pc_work_metrics()
             if metrics is not None:
                 metrics.mark_confirmation_required()
-            return AgentStepDecision.complete(append_pc_action_facts(question, observations))
+            first = question.lstrip().splitlines()[0]
+            outcome = ("needs_info" if first.startswith("어떤 파일을")
+                       or first.startswith("어디로") else "needs_confirmation")
+            return self._finish(append_pc_action_facts(question, observations), outcome)
         if invocation.tool_id in REMOTE_TOOL_IDS:
             from app.pc_remote_tools import record_remote_admission
             record_remote_admission(self, invocation.tool_id, invocation.arguments)

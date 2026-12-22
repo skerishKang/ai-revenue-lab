@@ -908,6 +908,11 @@ class StructuredPCQueryStepDriver:
         self.request_context = ""
         self.declared_plan: str | None = None
         self._allow_absolute_paths = False
+        self.pc_outcome: str | None = None
+
+    def _finish(self, answer: str, outcome: str = "completed") -> AgentStepDecision:
+        self.pc_outcome = outcome
+        return AgentStepDecision.complete(answer)
 
     def configure_request_scope(self, authorization: ToolAuthorizationContext, *, ceiling_tool_ids=None, request_context=None, declared_plan=None, allow_absolute_paths=False) -> None:
         """Engine-only: intersect the trusted plan with actual server grants."""
@@ -1043,7 +1048,7 @@ class StructuredPCQueryStepDriver:
                 try:
                     return self._decision(repaired, observations)
                 except PCQueryStepError:
-                    return AgentStepDecision.complete("PC 작업을 하지 못했어요. 다시 시도해 주세요.")
+                    return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
         return self._decision(decision, observations)
 
     def _decision(self, decision, observations) -> AgentStepDecision:
@@ -1052,7 +1057,7 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                return AgentStepDecision.complete(answer)
+                return self._finish(answer, "completed")
             # A completion with a missing or non-text answer is its own refusal,
             # not an unauthorized tool selection.
             raise PCQueryStepError(

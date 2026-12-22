@@ -292,6 +292,17 @@ class PreparedOrchestrationStream:
     pc_progress: bool = False
     pc_turn: bool = False
     pc_metrics_state: dict[str, bool] | None = None
+    pc_driver: Any = None
+
+
+_PC_OUTCOMES = frozenset({
+    "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+})
+
+
+def _pc_outcome_of(driver: Any) -> str | None:
+    value = getattr(driver, "pc_outcome", None)
+    return value if isinstance(value, str) and value in _PC_OUTCOMES else None
 
 
 PC_STREAM_HEARTBEAT_SECONDS = 10.0
@@ -1181,8 +1192,11 @@ class OrchestrationEngineService:
         *,
         app_id: str,
         request_fingerprint_value: str | None = None,
+        pc_outcome: str | None = None,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
+        if pc_outcome in _PC_OUTCOMES:
+            body["pc_outcome"] = pc_outcome
         # #1745: Core's OrchestrationResult.to_public_dict evidence block is
         # forwarded unmodified. Orchestration reuses the same canonical Evidence
         # model (Core citation authority behind app.evidence_projection) and the
@@ -1620,6 +1634,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fingerprint_value,
+                pc_outcome=_pc_outcome_of(getattr(orch_req, "agent_step_driver", None)),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -1934,6 +1949,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fp,
+                pc_outcome=_pc_outcome_of(getattr(resume_req, "agent_step_driver", None)),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -2278,6 +2294,7 @@ class OrchestrationEngineService:
                 pc_progress=pc_stream,
                 pc_turn=pc_turn,
                 pc_metrics_state=pc_metrics_state,
+                pc_driver=getattr(orch_req, "agent_step_driver", None),
             )
         if task in done:
             if first_event_task not in done:
@@ -2301,6 +2318,7 @@ class OrchestrationEngineService:
                     pc_progress=pc_stream,
                     pc_turn=pc_turn,
                     pc_metrics_state=pc_metrics_state,
+                    pc_driver=getattr(orch_req, "agent_step_driver", None),
                 )
             try:
                 await task
@@ -2333,6 +2351,7 @@ class OrchestrationEngineService:
             pc_progress=pc_stream,
             pc_turn=pc_turn,
             pc_metrics_state=pc_metrics_state,
+            pc_driver=getattr(orch_req, "agent_step_driver", None),
         )
 
     async def iter_ndjson(self, prepared: PreparedOrchestrationStream) -> AsyncIterator[str]:
@@ -2418,6 +2437,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=prepared.app_id,
                 request_fingerprint_value=prepared.request_fingerprint_value,
+                pc_outcome=_pc_outcome_of(prepared.pc_driver),
             )
             yield _stream_result_line(orchestration_body)
         except asyncio.CancelledError as exc:

@@ -54,8 +54,19 @@ async def run_open_state(store: Any, *, user_id: str, run_id: str) -> dict:
                     "pc_result_unconfirmed" if single.get("nonce_sha256")
                     else "pc_dispatch_expired"
                 )
+    rows = []
+    all_reader = getattr(store, "_all", None)
+    if callable(all_reader):
+        loaded = await all_reader(
+            "SELECT dispatch_id, state, termination, exit_code, kind, tool_request_ref, "
+            "COALESCE(read_only, CASE WHEN kind='read' THEN 1 ELSE 0 END) AS read_only, "
+            "created_at FROM oracle_mesh_dispatch WHERE user_id=? AND run_id=? ORDER BY rowid",
+            user_id, run_id,
+        )
+        rows = [dict(row) for row in loaded if isinstance(row, dict)]
     return {
         "pending_dispatch_id": (pending or {}).get("dispatch_id"),
         "failed_dispatch_id": (failed or {}).get("dispatch_id"),
         "result_unconfirmed_reason": reason,
+        "dispatches": rows,
     }

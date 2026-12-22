@@ -27,6 +27,9 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _CONTINUATION_RE = re.compile(r"^cont_[A-Za-z0-9_-]{8,123}$")
 _ALLOWED_EVENT_KINDS = frozenset(item.value for item in OrchestrationEventKind)
 _TERMINAL_EVENT_KINDS = frozenset({"run_completed", "run_failed", "run_cancelled"})
+_PC_OUTCOMES = frozenset({
+    "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+})
 
 
 class B62OrchestrationError(RuntimeError):
@@ -355,6 +358,9 @@ def project_public_orchestration(raw: Any) -> dict[str, Any]:
         public["answer"] = answer.strip()
     if latest in _TERMINAL_EVENT_KINDS and public["approval_pause"] is not None:
         raise B62OrchestrationError("invalid_engine_response", "AI 작업 상태가 서로 충돌합니다.", status_code=502)
+    outcome = raw.get("pc_outcome")
+    if isinstance(outcome, str) and outcome in _PC_OUTCOMES:
+        public["pc_outcome"] = outcome
     return public
 
 

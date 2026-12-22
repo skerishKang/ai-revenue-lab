@@ -57,6 +57,7 @@ from .orchestration_bridge import (
 from .chat_pc_drive import pc_task_intent
 from .orchestration_timing import OrchestrationTiming
 from .harness_tool_rules import turn_status_fields
+from .chat_pc_turn_state import model_first_turn_state, orchestration_turn_status
 from .pc_dispatch_wait_window import (
     PC_DISPATCH_NO_RESULT_CODE,
     PC_DISPATCH_WAIT_NONE,
@@ -712,6 +713,20 @@ async def _answer_orchestration_intake(
     # The server verification chooses only whether PC tools may be offered.
     # Model interpretation stays inside the same Engine turn.
     from .chat_pc_drive import resolve_chat_pc_stream_context
+    from .chat_pc_drive import confirmation_followup
+    stored_messages = (existing.get("messages") if isinstance(existing, Mapping)
+                      else getattr(existing, "messages", None))
+    confirmation_text = (
+        confirmation_followup(messages, user_text)
+        or confirmation_followup(stored_messages, user_text)
+    )
+    request.state.pc_confirmation_text = confirmation_text
+    from .chat_attachment_pc_save import pending_attachment_response
+    confirmed_attachment = await pending_attachment_response(
+        request, uid=uid, user_text=user_text, conversation_id=conversation_id,
+    )
+    if confirmed_attachment is not None:
+        return confirmed_attachment, {}
     pc_context = await resolve_chat_pc_stream_context(
         request, uid=uid, requested_device_id=raw.get("device_id"),
         user_text=user_text,
@@ -735,6 +750,7 @@ async def _answer_orchestration_intake(
         "existing": existing,
         "pc_context": pc_context,
         "user_text": user_text,
+        "confirmation_text": confirmation_text,
         "model_first_on": model_first_on,
     }
 
@@ -860,7 +876,6 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
             resolve_confirmed_pc_command,
             stage_pc_command_confirmation,
         )
-
         store = request.app.state.history_store
         if store is None:
             return _error("history_unavailable", "대화 기록을 현재 사용할 수 없습니다.", 503)
@@ -991,6 +1006,7 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 _stream_on_for(request, uid)
                 and wants_ndjson(raw, request.headers.get("accept"))
             ),
+            confirmation_text=bundle.get("confirmation_text"),
         )
         if model_first_response is not None:
             return model_first_response
@@ -1069,11 +1085,8 @@ async def _answer_orchestration(request: Request, timing: OrchestrationTiming) -
                 # Match normal history-save behavior: a verified answer remains
                 # visible even if optional history projection is unavailable.
                 pass
-            fields["turn_status"] = turn_status_fields(result.answer).get(
-                "turn_status", "complete"
-            )
-            notice = await scope_notice()
-            if notice is not None:
+            fields["turn_status"] = orchestration_turn_status(getattr(result, "orchestration", None), result.answer)
+            if (notice := await scope_notice()) is not None:
                 fields["scope_notice"] = notice
             return fields
         completion_fields = dict(grounding_notice)
@@ -1205,7 +1218,26 @@ def _model_first_done_fields(
     return fields
 
 
-def _model_first_error_response(
+def _model_first_done_frame(
+    saved_id: str | None,
+    grounding_notice: dict[str, Any],
+    grounded_evidence: list[dict[str, Any]],
+    *,
+    save_notice: str | None = None,
+    turn_status: str = "complete",
+    error_code: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "type": "done",
+        "done": True,
+        **_model_first_done_fields(
+            saved_id, grounding_notice, grounded_evidence,
+            save_notice=save_notice, turn_status=turn_status, error_code=error_code,
+        ),
+    }
+
+
+def _answer_model_first(
     exc: BaseException, *, extra_fields: Mapping[str, str] | None = None,
 ):
     from .chat_pc_drive import ChatPCDriveError
@@ -1315,6 +1347,7 @@ async def _answer_model_first(
     user_text: str,
     store: HistoryStore | None,
     wants_stream: bool,
+    confirmation_text: str | None = None,
 ):
     if pc_context is not None:
         if not model_supports_pc_tools(policy.model_id):
@@ -1328,7 +1361,9 @@ async def _answer_model_first(
     # #7841: a reason belongs to this turn only; a reused context must not
     # inherit the previous turn's word.
     reset_wait_reason()
-    tools = pc_tools_for_context(pc_context, user_text)
+    tools = pc_tools_for_context(
+        pc_context, user_text, confirmation_text=confirmation_text,
+    )
     # #7841: the count this turn actually handed the model. A number, not a list:
     # tool names, the device and the account stay out of the timing line.
     timing.set_pc_tools_offered(len(tools))
@@ -1338,8 +1373,9 @@ async def _answer_model_first(
     tool_choice = "auto"
     # The browser sends no device id on an ordinary turn, so an id in the body is
     # the turn naming a device; every other turn has to earn it with its words.
-    if tools and pc_task_intent(
-        user_text, requested_device=bool(raw.get("device_id")),
+    if tools and (
+        confirmation_text is not None
+        or pc_task_intent(user_text, requested_device=bool(raw.get("device_id")))
     ):
         tool_choice = "required"
         timing.set_forced(FORCED_REQUIRED)
@@ -1549,26 +1585,22 @@ async def _model_first_json(
         save_notice = getattr(outcome, "save_notice", None)
         timing.mark("engine")
         timing.mark("save")
-        pending = result_still_pending()
-        verdict_failed = bool(getattr(outcome, "failed", False))
-        lane_failed = verdict_failed or (
-            reason == PC_DISPATCH_NO_RESULT_CODE and not pending
+        pending, needs_confirmation, lane_failed, error_code, turn_status = (
+            model_first_turn_state(
+                outcome, reason,
+                still_pending=result_still_pending(),
+                no_result_code=PC_DISPATCH_NO_RESULT_CODE,
+            )
         )
-        error_code = (
-            getattr(outcome, "error_code", None)
-            or (PC_DISPATCH_NO_RESULT_CODE if lane_failed else None)
-        )
+        waiting = pending and not lane_failed and not needs_confirmation
         return JSONResponse(
             _model_first_payload(
                 answer, saved_id, grounding_notice, grounded_evidence,
                 save_notice=save_notice,
-                turn_status=(
-                    "failed" if lane_failed
-                    else "in_progress" if pending else "complete"
-                ),
+                turn_status=turn_status,
                 error_code=error_code,
-                pc_pending=pending and not lane_failed,
-                run_id=pending_run_id() if pending and not lane_failed else None,
+                pc_pending=waiting,
+                run_id=pending_run_id() if waiting else None,
             )
         )
 
@@ -1792,15 +1824,15 @@ async def _model_first_ndjson(
             save_notice = getattr(outcome, "save_notice", None)
             timing.mark("engine")
             timing.mark("save")
-            pending = result_still_pending()
-            verdict_failed = bool(getattr(outcome, "failed", False))
-            failed_lane = verdict_failed or (
-                reason == PC_DISPATCH_NO_RESULT_CODE and not pending
-            )
-            error_code = (
-                getattr(outcome, "error_code", None)
-                or (PC_DISPATCH_NO_RESULT_CODE if failed_lane else None)
-            )
+            pending, needs_confirmation, failed_lane, error_code, _ = model_first_turn_state(outcome, reason,
+                still_pending=result_still_pending(), no_result_code=PC_DISPATCH_NO_RESULT_CODE)
+            if needs_confirmation and not failed_lane:
+                if (started_answer := _answer_started_frame()) is not None:
+                    yield line(started_answer)
+                yield line({"type": "delta", "text": answer})
+                yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
+                    save_notice=save_notice, turn_status="needs_confirmation"))
+                return
             if failed_lane:
                 # The server's verdict owns the card and the turn state, not
                 # the model's prose. PR1.1 (나): no dispatch visible at the
@@ -1815,18 +1847,8 @@ async def _model_first_ndjson(
                 if failed is not None:
                     yield line(failed)
                 yield line({"type": "delta", "text": answer})
-                yield line(
-                    {
-                        "type": "done",
-                        "done": True,
-                        **_model_first_done_fields(
-                            saved_id, grounding_notice, grounded_evidence,
-                            save_notice=save_notice,
-                            turn_status="failed",
-                            error_code=error_code,
-                        ),
-                    }
-                )
+                yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
+                    save_notice=save_notice, turn_status="failed", error_code=error_code))
                 return
             if pending:
                 # Still working on the PC: the card stays open and the turn
@@ -1835,19 +1857,10 @@ async def _model_first_ndjson(
                 if started_answer is not None:
                     yield line(started_answer)
                 yield line({"type": "delta", "text": answer})
-                yield line(
-                    {
-                        "type": "done",
-                        "done": True,
-                        "pc_pending": True,
-                        "run_id": pending_run_id(),
-                        **_model_first_done_fields(
-                            saved_id, grounding_notice, grounded_evidence,
-                            save_notice=save_notice,
-                            turn_status="in_progress",
-                        ),
-                    }
-                )
+                yield line({"type": "done", "done": True, "pc_pending": True,
+                    "run_id": pending_run_id(), **_model_first_done_frame(saved_id,
+                        grounding_notice, grounded_evidence, save_notice=save_notice,
+                        turn_status="in_progress")})
                 return
             completed = progress.frame("tool_completed", tool_name=tool_call.name)
             if completed is not None:
@@ -1856,17 +1869,8 @@ async def _model_first_ndjson(
             if started_answer is not None:
                 yield line(started_answer)
             yield line({"type": "delta", "text": answer})
-            yield line(
-                {
-                    "type": "done",
-                    "done": True,
-                    **_model_first_done_fields(
-                        saved_id, grounding_notice, grounded_evidence,
-                        save_notice=save_notice,
-                        turn_status="complete",
-                    ),
-                }
-            )
+            yield line(_model_first_done_frame(saved_id, grounding_notice, grounded_evidence,
+                save_notice=save_notice, turn_status="complete"))
             return
 
         timing.set_path(PATH_DIRECT)

@@ -229,17 +229,10 @@ async def _dispatch(request, *, command, run_id, device_id, trusted_owner, targe
     }, None
 
 
-async def _queue_attachment_transfer(
-    request, *, uid, device_id, token_id, session, workspace_id, arguments,
-    loaded, target, new_run_id,
+async def queue_attachment_commands(
+    request, *, run_id, device_id, trusted_owner, loaded, target, attachment_id, path,
 ):
-    run_id, _conversation_id, failure = await _stage_run(
-        request, uid=uid, workspace_id=workspace_id, token_id=token_id,
-        new_run_id=new_run_id,
-    )
-    if failure is not None:
-        return failure
-    trusted_owner = (session, uid, workspace_id)
+    """Queue the shared chunk + commit commands for one attachment transfer."""
     token = new_attachment_transfer_token()
     root = target["root"]
     target_path = target["target_path"]
@@ -260,8 +253,8 @@ async def _queue_attachment_transfer(
             trusted_owner=trusted_owner, target=target["target"],
             call_ref=_call_ref(run_id, token, str(offset)),
         )
-        if failure is not None:
-            return {**failure, "run_id": run_id}
+        if failure is not None or dispatched is None:
+            return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
     commit = attachment_commit_command(
         root=root,
         target=target_path,
@@ -274,10 +267,10 @@ async def _queue_attachment_transfer(
     operation = {
         "op": "write",
         "mode": "attachment",
-        "attachment_id": arguments["chat_attachment_id"],
+        "attachment_id": attachment_id,
         "expected_bytes": loaded["size"],
         "expected_sha256": loaded["sha256"],
-        "path": arguments["path"],
+        "path": path,
     }
     dispatched, failure = await _dispatch(
         request, command=commit, run_id=run_id, device_id=device_id,
@@ -285,16 +278,37 @@ async def _queue_attachment_transfer(
         call_ref=_call_ref(run_id, token, "commit"),
         job_operation=operation,
     )
+    if failure is not None or dispatched is None:
+        return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
+    return {"dispatch_id": dispatched["dispatch_id"], "chunks": len(chunks)}, None
+
+
+async def _queue_attachment_transfer(
+    request, *, uid, device_id, token_id, session, workspace_id, arguments,
+    loaded, target, new_run_id,
+):
+    run_id, _conversation_id, failure = await _stage_run(
+        request, uid=uid, workspace_id=workspace_id, token_id=token_id,
+        new_run_id=new_run_id,
+    )
+    if failure is not None:
+        return failure
+    queued, failure = await queue_attachment_commands(
+        request, run_id=run_id, device_id=device_id,
+        trusted_owner=(session, uid, workspace_id), loaded=loaded, target=target,
+        attachment_id=arguments["chat_attachment_id"], path=arguments["path"],
+    )
     if failure is not None:
         return {**failure, "run_id": run_id}
-    job_id = dispatched["dispatch_id"]
+    job_id = queued["dispatch_id"]
+    chunks = queued["chunks"]
     return {
         "status": "queued",
         "job_id": job_id,
         "_job_receipt": job_id,
         "run_id": run_id,
         "answer": (
-            f"대화 첨부를 PC로 보내기 시작했습니다({len(chunks)}조각, {loaded['size']}바이트). "
+            f"대화 첨부를 PC로 보내기 시작했습니다({chunks}조각, {loaded['size']}바이트). "
             "같은 도구에 job_id를 넣어 결과를 확인하세요."
         ),
     }
@@ -455,6 +469,31 @@ async def _write_confirmation_required(request, uid: str) -> bool:
     return bool(limits.confirm_writes)
 
 
+async def write_confirmation_required(request, uid: str) -> bool:
+    """The shared member/admin write-confirmation rule."""
+    return await _write_confirmation_required(request, uid)
+
+
+async def load_owner_attachment(request, uid: str, attachment_id: str):
+    return await _load_attachment(request, uid, attachment_id)
+
+
+def pick_attachment_root(roots, path):
+    return _pc_files_pick_root(roots, path)
+
+
+async def resolve_attachment_target(request, *, session, uid: str, device_id: str, path):
+    return await _resolve_target(request, session=session, uid=uid, device_id=device_id, path=path)
+
+
+async def read_pc_dispatch_output(request, *, uid: str, private_row: dict):
+    return await _dispatch_output(request, uid=uid, private_row=private_row)
+
+
+def parse_pc_write_account(text: str):
+    return _account_from_output(text)
+
+
 async def execute_pc_write_attachment(
     request, *, uid: str, device_id: str, token_id: str, session, subject_id: str,
     workspace_id: str, arguments: Mapping, approval_id: str | None,
@@ -467,7 +506,7 @@ async def execute_pc_write_attachment(
             request, uid=uid, device_id=device_id, token_id=token_id,
             job_id=arguments.get("job_id"), append_notice=append_notice,
         )
-    if approval_id is None and await _write_confirmation_required(request, uid):
+    if approval_id is None and await write_confirmation_required(request, uid):
         return {
             "status": "confirmation_required",
             "answer": "이 첨부를 PC에 저장하려면 PADIEM 설정의 외부 AI 연결에서 승인한 뒤 같은 도구와 인자로 다시 요청해 주세요.",
@@ -491,4 +530,11 @@ __all__ = [
     "ATTACHMENT_CHUNK_BYTES",
     "PC_WRITE_ATTACHMENT_TOOL_NAME",
     "execute_pc_write_attachment",
+    "load_owner_attachment",
+    "parse_pc_write_account",
+    "pick_attachment_root",
+    "queue_attachment_commands",
+    "read_pc_dispatch_output",
+    "resolve_attachment_target",
+    "write_confirmation_required",
 ]

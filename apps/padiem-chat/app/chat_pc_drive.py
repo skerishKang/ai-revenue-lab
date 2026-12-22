@@ -70,12 +70,15 @@ class ChatPCLaneOutcome(tuple):
     """``(answer, conversation_id)`` with the save failure kept off the answer."""
 
     def __new__(cls, answer: str, conversation_id: str | None, *, save_failed: bool = False,
-                failed: bool = False, error_code: str | None = None):
+                failed: bool = False, error_code: str | None = None,
+                turn_status: str | None = None, pc_outcome: str | None = None):
         self = super().__new__(cls, (answer, conversation_id))
         self.save_failed = bool(save_failed)
         self.save_notice = SAVE_FAILED_NOTICE if save_failed else None
         self.failed = bool(failed)
         self.error_code = error_code if isinstance(error_code, str) and error_code else None
+        self.turn_status = turn_status if isinstance(turn_status, str) else None
+        self.pc_outcome = pc_outcome if isinstance(pc_outcome, str) else None
         return self
 
 
@@ -572,6 +575,31 @@ def _write_word_denied(user_text: str, match: "re.Match[str]") -> bool:
     if _PC_WRITE_DENIAL_EN_AFTER.match(user_text[match.end():]):
         return True
     return bool(_PC_WRITE_DENIAL_EN_BEFORE.search(user_text[:match.start()]))
+
+
+_PC_CONFIRM_QUESTION = re.compile(
+    r"(저장할까요|옮길까요|지울까요|만들까요|바꿀까요|실행할까요|열까요|확인할까요|열 주소)"
+)
+
+
+def confirmation_followup(messages: Any, user_text: Any) -> str | None:
+    """The prior PC confirmation question a bare affirmative reply answers."""
+    from .pc_command_confirmation import is_affirmative_reply
+
+    if not is_affirmative_reply(user_text):
+        return None
+    if not isinstance(messages, (list, tuple)):
+        return None
+    for item in reversed(messages):
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("role") != "assistant":
+            continue
+        content = item.get("content")
+        if isinstance(content, str) and content.strip() and _PC_CONFIRM_QUESTION.search(content):
+            return content
+        return None
+    return None
 
 
 def pc_task_intent(
@@ -1174,6 +1202,7 @@ async def resolve_chat_pc_stream_context(
         linked_pc_targets, read_saved_device_selection, resolve_pc_work_context,
     )
     from .pc_device_pairing_store import link_named_in
+    confirmation_text = getattr(getattr(request, "state", None), "pc_confirmation_text", None)
     try:
         session, subject_id, workspace_id = await _resolve_chat_owner(request, uid)
         if session is None or not subject_id:
@@ -1197,7 +1226,7 @@ async def resolve_chat_pc_stream_context(
             user_text,
             named_device=named_device_id is not None,
             requested_device=requested_device_id is not None,
-        ):
+        ) and not confirmation_text:
             return _close_pc_lane(request, PC_LANE_TURN_NAMES_NO_PC)
         if named_device_id is not None:
             selected = named_device_id
@@ -1248,7 +1277,7 @@ async def resolve_chat_pc_stream_context(
             scopes.extend(["files_list", "files"])
             # The owner asked to change something: the same turn may write,
             # move or delete, and each step's command backs up first.
-            if pc_write_intent(user_text):
+            if pc_write_intent(user_text) or (confirmation_text and pc_write_intent(confirmation_text)):
                 scopes.append("files_write")
         return {"pc_tools": {"device_id": device_id, "allowed_scopes": scopes},
                 "subject_id": subject_id, "workspace_id": workspace_id}
@@ -1401,11 +1430,13 @@ async def _save_pair(
 
 
 def _lane_outcome(answer: str, saved_id: str | None, *, failed: bool = False,
-                  error_code: str | None = None) -> ChatPCLaneOutcome:
+                  error_code: str | None = None, turn_status: str | None = None,
+                  pc_outcome: str | None = None) -> ChatPCLaneOutcome:
     save_failed = isinstance(saved_id, _UnsavedExchange)
     return ChatPCLaneOutcome(
         answer, str(saved_id) or None, save_failed=save_failed,
         failed=failed, error_code=error_code,
+        turn_status=turn_status, pc_outcome=pc_outcome,
     )
 
 
@@ -1426,37 +1457,106 @@ def _pc_required_action(agent_plan: Mapping[str, Any]) -> str | None:
     return None
 
 
-async def _pc_lane_failure_code(
+_PC_ACTIVE_STATES = frozenset({"pending", "received", "store_failed"})
+
+
+def _dispatch_ref(row: Mapping[str, Any]) -> str:
+    ref = row.get("tool_request_ref")
+    return ref if isinstance(ref, str) else ""
+
+
+def _row_is_write(row: Mapping[str, Any]) -> bool:
+    ref = _dispatch_ref(row)
+    if ":attachment:" in ref:
+        return True
+    return any(f":{name}:" in ref for name in (
+        "write_file", "edit_file", "move_file", "delete_file", "mkdir",
+    ))
+
+
+def _row_is_browser(row: Mapping[str, Any]) -> bool:
+    ref = _dispatch_ref(row)
+    return ref.startswith("pc_browser:")
+
+
+def _row_is_read_only(row: Mapping[str, Any]) -> bool:
+    value = row.get("read_only")
+    if value in (0, False):
+        return False
+    if value in (1, True):
+        return True
+    kind = row.get("kind")
+    return kind == "read"
+
+
+def _dispatch_result(row: Mapping[str, Any]) -> str:
+    state = row.get("state")
+    if state in _PC_ACTIVE_STATES:
+        return "in_progress"
+    if state != "done":
+        return "failed"
+    exit_code = row.get("exit_code")
+    if type(exit_code) is int and exit_code != 0:
+        return "failed"
+    return "completed"
+
+
+async def _pc_lane_verdict(
     store: Any, *, uid: str, run_id: str, agent_plan: Mapping[str, Any],
-    answer: str | None = None,
-) -> str | None:
-    """Server-side verdict from the real queue records, never model prose."""
+    pc_outcome: str | None,
+) -> str:
+    """Structured Engine outcome plus the dispatch table, never answer text."""
+    if pc_outcome in {"needs_confirmation", "needs_info"}:
+        return pc_outcome
+    if pc_outcome == "forbidden":
+        return "forbidden"
+    if pc_outcome == "failed":
+        return "failed"
     required = _pc_required_action(agent_plan)
     if required is None:
-        return None
-    if isinstance(answer, str) and any(marker in answer for marker in (
-        "PC에 저장하지 못했어요", "PC에서 브라우저 작업을 하지 못했어요",
-        "실제 결과를 확인하지 못했습니다", "저장이 실제로는 완료되지 않았습니다",
-        "저장 결과를 확인하지 못했습니다",
-    )):
-        return PC_WORK_FAILED_CODE
+        return "completed"
     open_state = getattr(store, "get_oracle_mesh_run_open_state", None)
     receipt = getattr(store, "get_oracle_mesh_run_correlation", None)
     if not callable(open_state) or not callable(receipt):
-        return None
+        return "failed"
     try:
         state = await open_state(user_id=uid, run_id=run_id)
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="lane_verdict_state", exc=exc)
+        return "failed"
+    rows: list[dict[str, Any]] | None = None
+    if isinstance(state, Mapping) and isinstance(state.get("dispatches"), list):
+        rows = [dict(row) for row in state["dispatches"] if isinstance(row, Mapping)]
+    reader = getattr(store, "get_oracle_mesh_run_dispatches", None)
+    if rows is None and callable(reader):
+        try:
+            loaded = await reader(user_id=uid, run_id=run_id)
+            rows = [dict(row) for row in loaded if isinstance(row, Mapping)]
+        except Exception as exc:
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="lane_verdict", exc=exc)
+            return "failed"
+    if rows:
+        if any(row.get("state") in _PC_ACTIVE_STATES for row in rows):
+            return "in_progress"
+        match = _row_is_write if required == "write" else _row_is_browser
+        relevant = [row for row in rows if match(row)]
+        if not relevant:
+            # A newer helper job may not carry the file-tool reference prefix;
+            # the last write command is still the last non-read dispatch row.
+            relevant = [row for row in rows if not _row_is_read_only(row)]
+        if not relevant:
+            return "failed"
+        return _dispatch_result(relevant[-1])
+    try:
         done = await receipt(user_id=uid, run_id=run_id)
     except Exception as exc:
-        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="lane_verdict", exc=exc)
-        return PC_WORK_FAILED_CODE
-    if isinstance(state, dict) and state.get("failed_dispatch_id"):
-        return PC_WORK_FAILED_CODE
+        log_swallowed_failure(_LOG, event="chat_pc_drive", stage="lane_verdict_fallback", exc=exc)
+        return "failed"
     if isinstance(state, dict) and state.get("pending_dispatch_id"):
-        return PC_WORK_FAILED_CODE
-    if done:
-        return None
-    return PC_WORK_FAILED_CODE
+        return "in_progress"
+    if isinstance(state, dict) and state.get("failed_dispatch_id"):
+        return "failed"
+    return "completed" if done else "failed"
 
 
 def _pc_failure_answer(agent_plan: Mapping[str, Any]) -> str:
@@ -1464,8 +1564,9 @@ def _pc_failure_answer(agent_plan: Mapping[str, Any]) -> str:
     return PC_WORK_FAILED_TEXTS.get(action, PC_WORK_FAILED_TEXTS["general"])
 
 
-async def _save_pc_failure_answer(
+async def _save_pc_followup_answer(
     request: Request, store: HistoryStore, *, uid: str, run_id: str, answer: str,
+    run_status: str | None = None,
 ) -> bool:
     stored = False
     append_step = getattr(store, "append_step_result_message", None)
@@ -1476,31 +1577,35 @@ async def _save_pc_failure_answer(
                 content=answer,
             ))
         except Exception as exc:
-            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="save_failure_answer", exc=exc)
+            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="save_followup_answer", exc=exc)
             stored = False
     if not stored:
         stored = await _append_lane_notice(
-            request, store, uid=uid, run_id=run_id, content=answer, status="failed",
+            request, store, uid=uid, run_id=run_id, content=answer,
+            status=run_status or "failed",
         )
-    update = getattr(store, "update_claw_run_status", None)
-    if callable(update):
-        try:
-            await update(uid, run_id, "failed")
-        except Exception as exc:
-            log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mark_failure_run", exc=exc)
+    if run_status is not None:
+        update = getattr(store, "update_claw_run_status", None)
+        if callable(update):
+            try:
+                await update(uid, run_id, run_status)
+            except Exception as exc:
+                log_swallowed_failure(_LOG, event="chat_pc_drive", stage="mark_run_status", exc=exc)
     return stored
 
 
 async def _failed_pc_lane_outcome(
     request: Request, store: HistoryStore, *, uid: str, run_id: str,
     agent_plan: Mapping[str, Any], conversation_id: str | None,
+    answer: str | None = None,
 ) -> ChatPCLaneOutcome:
-    answer = _pc_failure_answer(agent_plan)
-    await _save_pc_failure_answer(
-        request, store, uid=uid, run_id=run_id, answer=answer,
+    answer = answer.strip() if isinstance(answer, str) and answer.strip() else _pc_failure_answer(agent_plan)
+    await _save_pc_followup_answer(
+        request, store, uid=uid, run_id=run_id, answer=answer, run_status="failed",
     )
     return _lane_outcome(
         answer, conversation_id, failed=True, error_code=PC_WORK_FAILED_CODE,
+        turn_status="failed",
     )
 
 
@@ -1875,7 +1980,10 @@ async def _execute_chat_pc_files_lane(
             # run open and hand the original run id to the browser's result
             # poll so that late verified result can still land here.
             note_result_still_pending(lane_run_id)
-            return pc_wait_text("waiting", request), staged_conversation_id
+            return _lane_outcome(
+                pc_wait_text("waiting", request), staged_conversation_id,
+                turn_status="in_progress", pc_outcome="in_progress",
+            )
         # Terminal window expiry. A failed dispatch was registered and the PC
         # never answered; no dispatch visible at this check may still be
         # registered afterwards, so the copy names only that the result was
@@ -1902,10 +2010,42 @@ async def _execute_chat_pc_files_lane(
             run_id=lane_run_id,
         )
     answer = outcome.answer if isinstance(outcome.answer, str) else None
-    if await _pc_lane_failure_code(
+    pc_outcome = None
+    if isinstance(orchestration_payload, Mapping):
+        value = orchestration_payload.get("pc_outcome")
+        if isinstance(value, str):
+            pc_outcome = value
+    verdict = await _pc_lane_verdict(
         store, uid=uid, run_id=lane_run_id, agent_plan=agent_plan,
-        answer=answer,
-    ) is not None:
+        pc_outcome=pc_outcome,
+    )
+    if verdict in {"needs_confirmation", "needs_info"}:
+        if answer and answer.strip():
+            composed = answer.strip()
+            await _save_pc_followup_answer(
+                request, store, uid=uid, run_id=lane_run_id,
+                answer=composed, run_status="waiting_approval",
+            )
+            return _lane_outcome(
+                composed, staged_conversation_id,
+                turn_status="needs_confirmation", pc_outcome=verdict,
+            )
+        verdict = "failed"
+    if verdict == "forbidden":
+        return await _failed_pc_lane_outcome(
+            request, store, uid=uid, run_id=lane_run_id,
+            agent_plan=agent_plan, conversation_id=staged_conversation_id,
+            answer=answer,
+        )
+    if verdict == "in_progress":
+        from .pc_dispatch_wait_window import note_result_still_pending, pc_wait_text
+
+        note_result_still_pending(lane_run_id)
+        return _lane_outcome(
+            pc_wait_text("waiting", request), staged_conversation_id,
+            turn_status="in_progress", pc_outcome="in_progress",
+        )
+    if verdict != "completed":
         return await _failed_pc_lane_outcome(
             request, store, uid=uid, run_id=lane_run_id,
             agent_plan=agent_plan, conversation_id=staged_conversation_id,
@@ -1939,7 +2079,10 @@ async def _execute_chat_pc_files_lane(
     # answer and the turn's conversation id stand, and a completed PC turn is
     # never reported as a store outage. A provider/store that actually raises
     # is still the unavailable case above.
-    return _lane_outcome(composed, staged_conversation_id)
+    return _lane_outcome(
+        composed, staged_conversation_id,
+        turn_status="complete", pc_outcome=pc_outcome or "completed",
+    )
 
 
 async def pc_scope_notice_for_run(request: Request, *, run_id: object) -> str | None:
