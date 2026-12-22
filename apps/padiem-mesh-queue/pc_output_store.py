@@ -42,12 +42,14 @@ class PcOutputStore:
     def __init__(self, directory, *, history_store=None):
         self.directory = Path(directory)
         self.store = OutputStore(
-            self.directory / "outputs", retention_seconds=configured_retention_seconds())
+            self.directory / "outputs", retention_seconds=configured_retention_seconds(),
+            auto_cleanup=False)
         self.history = history_store
         self.index_directory = self.directory / "account-index"
         self.deleted_directory = self.directory / "deleted-accounts"
         self.lock_directory = self.directory / ".account-locks"
         self._last_cleanup = 0.0
+        self._cleanup_task: asyncio.Task | None = None
         self._receipt_tasks = set()
 
     @staticmethod
@@ -82,26 +84,64 @@ class PcOutputStore:
             marker.touch(mode=0o600, exist_ok=False)
         return scope_hash
 
-    def _directory(self, owner, *, user_id):
+    def _directory(self, owner, *, user_id, cleanup=True):
         scope_hash = self._index_owner(user_id, owner)
         root = self.directory / "uploads"
-        now = time.time()
-        if now - self._last_cleanup >= 60:
-            # Include abandoned runs: they may never issue another owner-scoped read.
-            self._last_cleanup = now
-            cutoff = now - self.store.retention_seconds
-            for pattern in ("*/*.part", "*/*.done", "*/*.ref", "*/*.tmp"):
-                for path in root.glob(pattern):
-                    try:
-                        if path.stat().st_mtime <= cutoff:
-                            path.unlink(missing_ok=True)
-                            if path.suffix == ".part":
-                                path.with_suffix(".json").unlink(missing_ok=True)
-                    except FileNotFoundError:
-                        pass
+        if cleanup:
+            self._cleanup_uploads(root, time.time() - self.store.retention_seconds)
         directory = root / scope_hash
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         return directory
+
+    def _schedule_cleanup(self):
+        now = time.time()
+        if now - self._last_cleanup < 60:
+            return
+        if self._cleanup_task is not None and not self._cleanup_task.done():
+            return
+        self._last_cleanup = now
+        task = asyncio.create_task(asyncio.to_thread(self._cleanup_expired))
+        self._cleanup_task = task
+        task.add_done_callback(self._cleanup_finished)
+
+    @staticmethod
+    def _cleanup_finished(task):
+        if task.cancelled():
+            return
+        exception = task.exception()
+        if exception is not None:
+            print("pc_output_cleanup outcome=error exception=%s" % (
+                type(exception).__name__,), flush=True)
+
+    @staticmethod
+    def _remove_old(path, cutoff):
+        try:
+            if path.stat().st_mtime <= cutoff:
+                path.unlink(missing_ok=True)
+                return path.suffix == ".part"
+        except FileNotFoundError:
+            pass
+        return False
+
+    def _cleanup_uploads(self, root, cutoff):
+        for pattern in ("*/*.part", "*/*.done", "*/*.ref", "*/*.tmp"):
+            for path in root.glob(pattern):
+                try:
+                    if self._remove_old(path, cutoff):
+                        path.with_suffix(".json").unlink(missing_ok=True)
+                except FileNotFoundError:
+                    pass
+
+    def _cleanup_expired(self):
+        self._cleanup_uploads(self.directory / "uploads",
+                              time.time() - self.store.retention_seconds)
+        self.store.cleanup()
+
+    def _log_begin(self, timings):
+        print("pc_output_begin index_ms=%d completed_ms=%d disk_ms=%d total_ms=%d" % (
+            round(timings.get("index_ms", 0.0)), round(timings.get("completed_ms", 0.0)),
+            round(timings.get("disk_ms", 0.0)), round(timings.get("total_ms", 0.0))),
+            flush=True)
 
     def _account_io(self, user_id, operation, *args, **kwargs):
         with self._account_guard(user_id):
@@ -142,6 +182,7 @@ class PcOutputStore:
     async def begin_pc_output(self, *, user_id, subject_id, run_id, device_id,
                               source, size, sha256, dispatch_id=""):
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         if (not isinstance(source, str) or not source or len(source) > 1024
                 or type(size) is not int or size < 0
                 or not isinstance(sha256, str) or not _ID.fullmatch(sha256)):
@@ -160,21 +201,29 @@ class PcOutputStore:
             self._account_io, user_id, self._begin, user_id, owner, source, size, sha256, dispatch_id)
 
     def _begin(self, user_id, owner, source, size, sha256, dispatch_id):
-        directory = self._directory(owner, user_id=user_id)
+        timings: dict[str, float] = {}
+        started = time.perf_counter()
+        directory = self._directory(owner, user_id=user_id, cleanup=False)
+        timings["index_ms"] = (time.perf_counter() - started) * 1000.0
+        check_started = time.perf_counter()
         upload_id = hashlib.sha256(
             json.dumps([source, dispatch_id, sha256], separators=(",", ":")).encode()
         ).hexdigest()
         ref = self._completed_ref(directory / (upload_id + ".ref"), owner)
         if ref is None:
             ref = self._completed_ref(directory / (upload_id + ".done"), owner)
+        timings["completed_ms"] = (time.perf_counter() - check_started) * 1000.0
         if ref is not None:
             if ref["size"] != size:
                 raise ValueError("upload size mismatch")
+            timings["total_ms"] = (time.perf_counter() - started) * 1000.0
+            self._log_begin(timings)
             return {"output_ref": ref}
 
         path = directory / (upload_id + ".part")
         checkpoint = path.with_suffix(".json")
         expected = {"source": source, "size": size, "sha256": sha256, "cache_key": upload_id}
+        disk_started = time.perf_counter()
         if checkpoint.exists():
             meta = json.loads(checkpoint.read_text(encoding="utf-8"))
             if any(meta.get(key) != value for key, value in expected.items()):
@@ -187,11 +236,15 @@ class PcOutputStore:
             path.touch(mode=0o600, exist_ok=True)
             write_output_state(checkpoint, {**expected, "offset": 0})
             offset = 0
+        timings["disk_ms"] = (time.perf_counter() - disk_started) * 1000.0
+        timings["total_ms"] = (time.perf_counter() - started) * 1000.0
+        self._log_begin(timings)
         return {"upload_id": upload_id, "offset": offset}
 
     async def append_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                upload_id, offset, data):
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         if (not isinstance(upload_id, str) or not _ID.fullmatch(upload_id)
                 or type(offset) is not int or offset < 0 or not isinstance(data, str)):
             raise ValueError("invalid upload part")
@@ -211,6 +264,7 @@ class PcOutputStore:
         the door's request size is what bounds a call.
         """
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         if (not isinstance(upload_id, str) or not _ID.fullmatch(upload_id)
                 or type(offset) is not int or offset < 0 or not isinstance(data, list)
                 or not all(isinstance(part, str) for part in data)):
@@ -220,7 +274,7 @@ class PcOutputStore:
             self._account_io, user_id, self._append, user_id, owner, upload_id, offset, raw)
 
     def _append(self, user_id, owner, upload_id, offset, raw):
-        directory = self._directory(owner, user_id=user_id)
+        directory = self._directory(owner, user_id=user_id, cleanup=False)
         end = offset + len(raw)
         ref = self._completed_ref(directory / (upload_id + ".done"), owner)
         if ref is not None:
@@ -260,6 +314,7 @@ class PcOutputStore:
 
     async def finish_pc_output(self, *, user_id, subject_id, run_id, device_id, upload_id):
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         if not isinstance(upload_id, str) or not _ID.fullmatch(upload_id):
             raise ValueError("invalid upload reference")
         ref, directory, meta = await asyncio.to_thread(
@@ -269,7 +324,7 @@ class PcOutputStore:
         return ref
 
     def _finish(self, user_id, owner, upload_id):
-        directory = self._directory(owner, user_id=user_id)
+        directory = self._directory(owner, user_id=user_id, cleanup=False)
         receipt = directory / (upload_id + ".done")
         ref = self._completed_ref(receipt, owner)
         if ref is not None:
@@ -330,6 +385,7 @@ class PcOutputStore:
     async def read_pc_output(self, *, user_id, subject_id, run_id, device_id,
                              handle, offset, length):
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         if type(length) is not int or length < 0:
             raise ValueError("invalid output read length")
         # The transfer window bounds this page. The cursor covers larger reads.
@@ -342,6 +398,7 @@ class PcOutputStore:
     async def search_pc_output(self, *, user_id, subject_id, run_id, device_id,
                                handle, query):
         owner = self._owner(user_id, subject_id, run_id, device_id)
+        self._schedule_cleanup()
         hits = await asyncio.to_thread(
             self._account_io, user_id, self.store.search, handle, owner=owner, pattern=query, max_hits=20)
         # Offsets still refer to the full immutable output.
