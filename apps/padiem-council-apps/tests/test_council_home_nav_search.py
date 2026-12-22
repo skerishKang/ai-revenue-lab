@@ -84,10 +84,13 @@ def test_the_menu_and_search_behave_through_the_shipped_module():
 def test_the_gate_stays_closed_on_the_new_paths():
     seen = run("nav_search")
     off = seen["signedOut"]
-    assert off["panelHidden"] is False, "a signed-out menu entry opens the in-page login gate"
-    assert off["navSns"]["forms"] == 1, "only the login form may exist while signed out"
+    # #10280: a signed-out menu/search entry no longer opens an in-page login; it
+    # leaves for the shared login. The gate is still shut: no builder, no form.
+    assert off["panelHidden"] is True
+    assert off["navSns"]["forms"] == 0, "no tool builder may attach while signed out"
     assert off["navSns"]["openBodies"] == []
-    assert off["searchSns"]["forms"] == 1, "the search path is fail-closed too"
+    assert off["searchSns"]["forms"] == 0, "the search path is fail-closed too"
+    assert off["searchSns"]["openBodies"] == []
 
 
 def test_the_workspace_head_inherits_the_cards_cinematic_face():

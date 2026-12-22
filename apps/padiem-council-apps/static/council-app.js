@@ -21,12 +21,16 @@
  *   - session:     cookie credentials on every call ("include"), signed-in
  *     state read from GET /api/auth/status (fail-closed gate like
  *     the retired councillor screen: tools stay locked until authenticated === true).
- *     A signed-out visit logs in INSIDE this page through the existing
- *     POST /api/auth/password/login credential contract (#5942); the visitor is
- *     never sent to the Chat home page, and the Google route is a plain link
- *     that returns to this entry through the server's signed state.
+ *     #10280: this page holds NO password field. A signed-out visitor who picks
+ *     a tool or 로그인 remembers the tool and goes (same tab) to the shared
+ *     login entry /auth/shared/start?return_to=%2Fapps%2Fcouncil%2F, which
+ *     returns here; the remembered tool opens. When the session lapses mid-use
+ *     nothing moves: a dialog offers the shared login in a NEW tab, and the tab
+ *     checks /api/auth/status once on return (same account resumes in place,
+ *     another account blocks saving and asks for copy + refresh). A status the
+ *     server could not answer never navigates.
  *
- * Nothing here calls /api/b66*, /api/claw*, /auth/* POST routes or any other
+ * Nothing here POSTs to /auth/* or calls /api/b66*, /api/claw* or any other
  * path, and no second authority, store or model lane is introduced. The
  * three tools never reference each other, so each can ship as its own
  * product later; the entry page merely hosts all three.
@@ -274,6 +278,8 @@
     return {
       get() { return currentPid; },
       ensure() {
+        // #10280: 다른 계정으로 로그인된 화면에서는 이어 쓰지 않는다 — 저장·목록 요청을 내지 않는다.
+        if (session.otherAccount) { showOtherAccountPanel(); return Promise.resolve(null); }
         if (currentPid) return Promise.resolve(currentPid);
         // One shared promise for all three tools: opening two panels must not
         // race two GETs (or two creates) for the same project.
@@ -3859,6 +3865,15 @@
 
   // ── independent entry wiring: auth gate, then build all three tools ──────
 
+  // 계정 구분: /api/auth/status 의 user.email(없으면 name). 세션이 끝난 뒤 돌아온 사람이 같은
+  // 계정인지 다른 계정인지 가리는 데만 쓴다 — 화면에 띄우거나 저장·권한의 근거로 쓰지 않는다.
+  function accountKeyOf(user) {
+    const email = user && typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+    if (email) return email;
+    const name = user && typeof user.name === "string" ? user.name.trim() : "";
+    return name || "";
+  }
+
   async function readAuthStatusOnce() {
     const res = await fetch("/api/auth/status", {
       credentials: "include",
@@ -3872,7 +3887,7 @@
       // untouched. 401/403 IS such a verdict about the visitor, so it is returned
       // quietly and never re-asked.
       if (res.status >= 500) throw new Error("auth status unavailable");
-      return { signedIn: false, methods: null, memberGrade: null, unavailable: false };
+      return { signedIn: false, methods: null, memberGrade: null, account: null, unavailable: false };
     }
     const data = await res.json().catch(() => null);
     if (!data) throw new Error("auth status unavailable");
@@ -3882,6 +3897,7 @@
       // The server-verified grade (auth_routes member_grade); a presentation
       // hint only — every request is re-checked by the model gates.
       memberGrade: data && typeof data.member_grade === "string" ? data.member_grade : null,
+      account: accountKeyOf(data && data.user),
       unavailable: false,
     };
   }
@@ -3903,7 +3919,7 @@
     // fail-closed gate, unchanged from the retired councillor screen: nothing is attached unless
     // the server itself says this cookie is authenticated, and an unanswered read
     // is not permission.
-    return outcome || { signedIn: false, methods: null, memberGrade: null, unavailable: true };
+    return outcome || { signedIn: false, methods: null, memberGrade: null, account: null, unavailable: true };
   }
 
   // ── session and selection state (this page's UI state, never an authority) ──
@@ -3912,8 +3928,16 @@
   // the tool it had picked. No new endpoint, store, token or account system.
   const TOOLS = Object.freeze(["speech", "sns", "meeting"]);
   const LABELS = Object.freeze({ speech: "축사·인사말", sns: "SNS 홍보", meeting: "회의정리·활동집" });
+  // #10280: 로그인은 공통 로그인 화면 하나다. 서버의 return_to 허용 목록은 이 앱 주소 하나만
+  // 정확히 받으므로 #/sns 같은 조각을 붙이지 않는다(고른 도구는 저장소에 적어 둔다).
+  const SHARED_LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";
+  const AUTH_CHECK_FAILED_MESSAGE = "로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.";
+  const SESSION_EXPIRED_MESSAGE = "세션이 만료되었습니다. 다시 로그인하면 이 화면에서 이어나갑니다.";
+  const NEW_TAB_LOGIN_HINT = "로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다.";
+  const OTHER_ACCOUNT_MESSAGE = "다른 계정으로 로그인했습니다. 쓰던 글을 복사해 둔 뒤 새로고침해 주세요.";
   const session = { signedIn: false, built: false, bound: false, selected: null, pending: null,
-                     unavailable: false, themeBound: false };
+                     unavailable: false, themeBound: false, lost: false, otherAccount: false,
+                     accountKey: null, leaving: false, returnBound: false, authCheckBusy: false };
   let bodies = {};
 
   function host(id) { return document.getElementById(id); }
@@ -3958,13 +3982,25 @@
     action.textContent = session.signedIn ? "내 계정" : "로그인";
     action.setAttribute("aria-expanded", menu && !menu.hidden ? "true" : "false");
   }
+  function setAuthLink(visible) {
+    const link = host("councilAuthLoginLink");
+    if (link) link.hidden = !visible;
+  }
+  function setNewTabHint(visible) {
+    const hint = host("councilAuthNewTabHint");
+    if (hint) hint.hidden = !visible;
+  }
   function showAuthPanel(message, badge) {
     hideAccountMenu();
     const panel = host("councilAuthPanel");
     if (panel) panel.hidden = false;
     syncAuthAction();
     setBadge(badge || "로그인 필요");
-    if (message) setStatus(message);
+    setStatus(message || "");
+    // 초점은 창 안으로: 보이는 로그인 단추, 없으면 닫기 단추.
+    const link = host("councilAuthLoginLink");
+    const target = link && !link.hidden ? link : host("councilAuthClose");
+    if (target && typeof target.focus === "function") target.focus();
   }
   function hideAuthPanel() {
     const panel = host("councilAuthPanel");
@@ -4058,20 +4094,41 @@
     return session.selected;
   }
 
-  function openLoginHere(tool, message) {
-    if (tool) session.pending = tool;
-    // #6127: "로그인이 필요합니다"는 서버가 답하지 못했을 때 잘못된 지시입니다.
-    // 게이트는 그대로 닫혀 있습니다.
-    if (session.unavailable && !message) {
-      showAuthPanel("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.", "로그인 확인 실패");
-      return;
-    }
-    showAuthPanel(message || (!session.signedIn && session.pending
-      ? "로그인이 필요합니다. 선택한 업무(" + LABELS[session.pending] + ")는 로그인 후 이 화면에서 바로 이어집니다."
-      : ""));
-    const form = host("councilLoginForm");
-    const field = form ? form.querySelector("[name=identifier]") : null;
-    if (field && typeof field.focus === "function") field.focus();
+  /** #10280: 로그인 전 방문자는 고른 도구를 적어 두고 같은 탭으로 공통 로그인에 간다.
+   *  두 번 눌러도 한 번만 옮긴다. */
+  function goToSharedLogin(tool) {
+    if (session.leaving) return false;
+    if (TOOLS.indexOf(tool) >= 0) { session.pending = tool; rememberTool(tool); }
+    const loc = window.location;
+    if (!loc || typeof loc.assign !== "function") return false;
+    session.leaving = true;
+    loc.assign(SHARED_LOGIN_URL);
+    return true;
+  }
+  function showAuthUnavailablePanel() {
+    setAuthLink(false);
+    setNewTabHint(false);
+    showAuthPanel(AUTH_CHECK_FAILED_MESSAGE, "로그인 확인 실패");
+  }
+  function showOtherAccountPanel() {
+    setAuthLink(false);
+    setNewTabHint(false);
+    showAuthPanel(OTHER_ACCOUNT_MESSAGE, "로그인 필요");
+  }
+  function showSessionLostPanel() {
+    if (session.otherAccount) { showOtherAccountPanel(); return; }
+    setAuthLink(true);
+    setNewTabHint(true);
+    showAuthPanel(SESSION_EXPIRED_MESSAGE, "로그인 필요");
+  }
+  /** 로그인이 필요한 동작(카드·메뉴·검색·로그인 단추·공개 openLogin) 한 곳. */
+  function openLoginHere(tool) {
+    if (TOOLS.indexOf(tool) >= 0) session.pending = tool;
+    // 쓰는 중 세션이 끝난 화면이면 이동하지 않는다: 쓰던 글이 날아간다.
+    if (session.lost || session.otherAccount) { showSessionLostPanel(); return false; }
+    // #6127: 서버가 상태를 답하지 못했을 때는 옮기지 않고 창에 알린다(게이트는 그대로 닫혀 있다).
+    if (session.unavailable) { showAuthUnavailablePanel(); return false; }
+    return goToSharedLogin(tool);
   }
 
   function bindCards() {
@@ -4107,64 +4164,36 @@
         syncAuthAction();
         return;
       }
-      const panel = host("councilAuthPanel");
-      if (panel && !panel.hidden) closeAuthPanel();
-      else openLoginHere(session.selected);
+      if (session.lost || session.otherAccount) { showSessionLostPanel(); return; }
+      // #10280 2: 상태를 답하지 못했을 때 '로그인'을 다시 누르면 한 번 더 확인한다.
+      if (session.unavailable) { void retryAuthStatus(); return; }
+      openLoginHere(session.selected);
     });
   }
 
-  function offerGoogle(methods) {
-    const row = host("councilGoogleRow");
-    if (row) row.hidden = !(methods && methods.google === true);
+  // #10280 2: 서버가 로그인 상태를 답하지 못한 뒤 다시 눌렀을 때의 한 번의 재확인.
+  async function retryAuthStatus() {
+    if (session.authCheckBusy) return;
+    session.authCheckBusy = true;
+    let auth = null;
+    try { auth = await checkSignedIn(); } catch (_) { auth = null; } finally { session.authCheckBusy = false; }
+    if (!auth) return;
+    session.unavailable = !!auth.unavailable;
+    if (auth.unavailable) { showAuthUnavailablePanel(); return; }
+    if (auth.signedIn) { await enterSignedIn(auth); return; }
+    // 이제 서버가 '로그인 전'이라고 답했다: 적어 둔 도구를 가지고 공통 로그인으로 간다.
+    session.leaving = false;
+    openLoginHere(session.pending);
   }
 
-  async function loginWithPassword(form) {
-    const identifier = form.querySelector("[name=identifier]");
-    const password = form.querySelector("[name=password]");
-    const submit = form.querySelector(".council-login");
-    setStatus("로그인 중…");
-    if (submit) submit.disabled = true;
-    let outcome = { ok: false, message: "로그인하지 못했습니다. 다시 시도해 주세요." };
-    try {
-      // The EXISTING PADIEM credential contract: same-origin JSON, host-only
-      // session cookie, one non-disclosing failure projection.
-      const res = await fetch("/api/auth/password/login", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          identifier: identifier ? identifier.value : "",
-          password: password ? password.value : "",
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok && res.status === 409 && data && data.error &&
-          data.error.code === "email_login_moved" && typeof data.login_url === "string") {
-        setStatus("로그인 방식이 바뀌었어요. 공통 로그인으로 이동합니다");
-        window.location.assign(data.login_url);
-        return false;
-      }
-      const message = data && data.error && typeof data.error.message === "string" ? data.error.message : "";
-      outcome = { ok: res.ok, message: res.ok ? "" : (message || "이메일 또는 비밀번호가 올바르지 않습니다.") };
-    } catch (_) {
-      outcome = { ok: false, message: "로그인하지 못했습니다. 네트워크를 확인해 주세요." };
-    }
-    if (submit) submit.disabled = false;
-    if (!outcome.ok) {
-      setStatus(outcome.message);
-      if (password) password.value = "";
-      return false;
-    }
-    if (password) password.value = "";
-    await enterSignedIn();
-    return true;
-  }
-
-  async function enterSignedIn() {
-    const auth = await checkSignedIn();
+  async function enterSignedIn(prechecked) {
+    const auth = prechecked || await checkSignedIn();
     session.signedIn = auth.signedIn;
     session.unavailable = !!auth.unavailable;
-    if (!session.signedIn) { showAuthPanel("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요."); return false; }
+    if (!session.signedIn) { showAuthUnavailablePanel(); return false; }
+    session.lost = false;
+    session.otherAccount = false;
+    session.accountKey = auth.account || session.accountKey;
     setBadge("로그인됨");
     hideAuthPanel();
     syncCountrySelect();
@@ -4191,17 +4220,15 @@
   }
 
   function bindAuthForm() {
-    const form = host("councilLoginForm");
-    if (!form || form.dataset.councilBound === "1") return;
-    form.dataset.councilBound = "1";
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      await loginWithPassword(form);
-    });
     const close = host("councilAuthClose");
-    if (close) close.addEventListener("click", closeAuthPanel);
+    if (close && close.dataset.councilCloseBound !== "1") {
+      close.dataset.councilCloseBound = "1";
+      close.addEventListener("click", closeAuthPanel);
+    }
     const logout = host("councilAccountLogout");
-    if (logout) logout.addEventListener("click", async (event) => {
+    if (logout && logout.dataset.councilLogoutBound !== "1") {
+      logout.dataset.councilLogoutBound = "1";
+      logout.addEventListener("click", async (event) => {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       hideAccountMenu();
       syncAuthAction();
@@ -4213,7 +4240,10 @@
           window.location.reload();
         }
       } catch (_) { /* Keep the current session if logout did not succeed. */ }
-    });
+      });
+    }
+    if (session.authPanelBound) return;
+    session.authPanelBound = true;
     document.addEventListener("pointerdown", (event) => {
       const panel = host("councilAuthPanel");
       if (panel && !panel.hidden && typeof panel.contains === "function"
@@ -4233,10 +4263,47 @@
   function markSessionLost() {
     if (!session.signedIn) return false;
     session.signedIn = false;
+    session.lost = true;
     hideAccountMenu();
     hideTierSelect();
-    openLoginHere(session.selected, "세션이 만료되었습니다. 다시 로그인하면 이 화면에서 이어나갑니다.");
+    showSessionLostPanel();
     return true;
+  }
+
+  // #10280 3: 원래 탭이 다시 보이거나 초점을 받으면 상태를 한 번 확인한다(겹쳐 부르지 않게).
+  function watchReturnForLogin() {
+    if (session.returnBound) return;
+    session.returnBound = true;
+    if (document && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (typeof document.hidden === "boolean" && document.hidden) return;
+        void recheckSessionAfterReturn();
+      });
+    }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("focus", () => { void recheckSessionAfterReturn(); });
+    }
+  }
+  async function recheckSessionAfterReturn() {
+    if (!session.lost || session.otherAccount || session.signedIn || session.authCheckBusy) return;
+    session.authCheckBusy = true;
+    let auth = null;
+    try { auth = await checkSignedIn(); } catch (_) { auth = null; } finally { session.authCheckBusy = false; }
+    if (!auth || !session.lost || session.otherAccount || session.signedIn) return;
+    if (auth.unavailable || !auth.signedIn) return;  // 아직 로그인 전·서버 무응답: 창 그대로
+    if (session.accountKey && auth.account && auth.account !== session.accountKey) {
+      session.otherAccount = true;
+      showOtherAccountPanel();
+      return;
+    }
+    // 같은 계정: 창만 닫는다. 도구를 다시 만들거나 화면을 옮기지 않는다.
+    session.signedIn = true;
+    session.lost = false;
+    session.unavailable = false;
+    if (auth.account) session.accountKey = auth.account;
+    hideAuthPanel();
+    renderTierSelect();
+    setBadge("로그인됨");
   }
 
   // ── 디자인 축: 국가 4 · 스타일 5 ───────────────────────────────────────
@@ -4525,6 +4592,7 @@
     bindCards();
     bindAuthForm();
     bindTierSelect();
+    watchReturnForLogin();
     // The design axes belong to the page, not to the session: a signed-out visitor sees
     // the cinematic home and may change country and style before logging in.
     wireTheme();
@@ -4536,19 +4604,17 @@
     session.bound = true;
     const auth = await checkSignedIn();
     session.signedIn = auth.signedIn;
-    offerGoogle(auth.methods);
+    session.accountKey = auth.account || null;
     if (!session.signedIn) {
       // fail-closed: the tool builders are not attached while signed out. The
-      // cards stay readable as descriptions, and choosing one opens the in-page
-      // login instead of sending the visitor to Chat.
+      // cards stay readable as descriptions. #10280: choosing one remembers it
+      // and goes straight to the shared login (same tab) instead of a panel here.
       // #6127: when the server could not answer at all, say so. The gate stays
       // closed either way; only the report to the user differs, so a runtime
       // fault is not presented as "you are not signed in".
-      // Keep the first visit focused on the cinematic home and tool cards.
-      // The existing login form opens only after the visitor chooses a tool.
       hideAuthPanel();
       setBadge(auth.unavailable ? "로그인 확인 실패" : "로그인 필요");
-      if (auth.unavailable) setStatus("로그인 상태 확인에 실패했습니다. 다시 시도해 주세요.");
+      if (auth.unavailable) setStatus(AUTH_CHECK_FAILED_MESSAGE);
       session.unavailable = !!auth.unavailable;
       return { signedIn: false, tools: null, selected: null, unavailable: !!auth.unavailable };
     }
@@ -4577,6 +4643,9 @@
       bound: session.bound,
       selected: session.selected,
       pending: session.pending,
+      unavailable: session.unavailable,
+      lost: session.lost,
+      otherAccount: session.otherAccount,
     }),
     select: (tool, moveFocus) => applySelection(tool, moveFocus),
     theme: () => ({ country: theme.country, style: theme.style, open: theme.open,

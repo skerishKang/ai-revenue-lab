@@ -164,22 +164,15 @@ body.council-body {
 }
 .council-auth[hidden] { display: none; }
 .council-auth > h2 { margin: 0; font-size: clamp(17px, 1.39vw, 20px); font-weight: 700; letter-spacing: -0.02em; word-break: keep-all; }
-.council-auth-lead { margin: 0; color: var(--council-muted); font-size: 14px; max-width: 62ch; word-break: keep-all; }
-.council-auth-form { gap: 10px; }
-.council-auth-alt { margin: 0; }
-.council-google {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 9px 16px;
-  border: 1px solid var(--council-border);
-  border-radius: 999px;
-  color: var(--council-text);
-  text-decoration: none;
-  font-weight: 600;
+/* #10280: 새 탭 로그인 안내 — 세션이 끝났을 때 문구 아래 한 줄. */
+.council-auth-newtab {
+  margin: 0;
+  color: var(--council-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: keep-all;
 }
-.council-google:hover { border-color: var(--council-accent); background: var(--council-accent-soft); }
+.council-auth-newtab[hidden] { display: none; }
 .council-auth-status {
   margin: 0;
   padding: 10px 12px;
@@ -905,7 +898,6 @@ body.council-body {
   .council-card,
   .council-auth { padding: 14px; }
   .council-card-select,
-  .council-google,
   .council-login,
   .council-generate,
   .council-save { width: 100%; }
@@ -2435,8 +2427,14 @@ html.council-in-workspace .council-workspace-bar::after {
 }
 
 /* ── #7575 1차 수리 ─────────────────────────────────────────────────────── */
-.council-auth-signup { margin: 0; font-size: 14px; }
-.council-auth-signup a { color: var(--council-accent); font-weight: 700; text-underline-offset: 3px; }
+/* #10280: 로그인 단추는 공통 로그인으로 가는 링크다(같은 탭 창 / 새 탭). */
+.council-auth .council-login {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  text-decoration: none;
+}
 /* 로그인 창은 페이지 맨 아래가 아니라 화면 가운데에 뜬다. */
 .council-auth:not([hidden]) {
   position: fixed;
@@ -2669,7 +2667,6 @@ html.council-in-workspace .council-card.active { padding: 16px; }
   cursor: pointer;
 }
 .council-auth-close:hover { border-color: var(--council-accent); }
-.council-auth-form .council-auth-status { margin: 0; }
 .council-save-choice-text { flex: 1 0 100%; min-width: 0; }
 .council-save-file-name {
   display: inline-block;
@@ -3284,14 +3281,6 @@ html[data-style="minimal"] .council-workspace-bar {
 }
 .council-country-badge { min-height: 44px; justify-content: center; }
 
-/* #8778 3차 H: account signup link needs readable text on all theme papers. */
-.council-auth-signup a {
-  color: var(--text);
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 /* #8778 F: minimal's explicit box-shadow:none must not mute the hover cue. */
 html[data-style="minimal"] .council-card:not(.active):hover,
 html[data-style="minimal"] .council-card:not(.active):focus-within {
@@ -3337,16 +3326,13 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   }
 }
 
-/* #8778 4차 / #8784: login secondary controls need visible 3:1 outlines. */
-.council-auth .council-google,
+/* #8778 4차 / #8784: the close control needs a visible 3:1 outline. */
 .council-auth .council-auth-close {
   min-height: 44px;
   border-color: color-mix(in srgb, var(--text) 75%, transparent);
   background: color-mix(in srgb, var(--text) 8%, var(--council-surface) 92%);
   color: var(--text);
 }
-.council-auth .council-google:hover,
-.council-auth .council-google:focus-visible,
 .council-auth .council-auth-close:hover,
 .council-auth .council-auth-close:focus-visible {
   border-color: color-mix(in srgb, var(--text) 75%, transparent);
@@ -3667,8 +3653,5 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
 
   .council-auth:not([hidden]) {
     width: min(calc(100% - 40px), 460px);
-  }
-  .council-auth-form .council-login {
-    width: 100%;
   }
 }

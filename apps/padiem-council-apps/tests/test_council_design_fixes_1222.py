@@ -570,32 +570,32 @@ def test_login_panel_is_narrow_with_full_width_button_on_wide_screens(url):
         browser = pw.chromium.launch(headless=True)
         try:
             for width in (390, 1024, 1280, 1440):
-                ctx, page = _open(browser, url, width=width, signed=False)
+                # #10280: the dialog is the session-lost dialog (a visitor leaves for the
+                # shared login). Its login link is now the only control in the box.
+                ctx, page = _open(browser, url, width=width)
                 try:
-                    page.locator("#councilAuthAction").click()
+                    page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
                     page.locator("#councilAuthPanel").wait_for(state="visible")
                     page.wait_for_timeout(150)
                     m = _rects(page, [
-                        "#councilAuthPanel", "#councilLoginForm [name=identifier]",
-                        "#councilLoginForm [name=password]", "#councilLoginForm button[type=submit]",
+                        "#councilAuthPanel", "#councilAuthLoginLink", "#councilAuthNewTabHint",
                     ])
                     panel = m["#councilAuthPanel"]
-                    ident = m["#councilLoginForm [name=identifier]"]
-                    pw_ = m["#councilLoginForm [name=password]"]
-                    btn = m["#councilLoginForm button[type=submit]"]
+                    btn = m["#councilAuthLoginLink"]
+                    hint = m["#councilAuthNewTabHint"]
                     assert m["vw"] == width and m["scrollWidth"] <= width, (width, m["scrollWidth"])
-                    assert abs(ident["width"] - pw_["width"]) <= 0.5, (width, ident, pw_)
-                    assert abs(ident["width"] - btn["width"]) <= 0.5, (width, ident, btn)
-                    assert abs(ident["left"] - btn["left"]) <= 0.5, (width, ident, btn)
+                    assert abs(btn["width"] - hint["width"]) <= 1.5, (width, btn, hint)
+                    assert abs(btn["left"] - hint["left"]) <= 1, (width, btn, hint)
                     assert panel["left"] >= 0 and panel["right"] <= width + 0.5, (width, panel)
                     assert abs((panel["left"] + panel["right"]) / 2 - width / 2) <= 1.5, (width, panel)
                     if width >= 1024:
                         assert 440 <= panel["width"] <= 480, (width, panel)
                         assert btn["width"] > 300, (width, btn)
                     else:
-                        # 390 은 기존 그대로: 350px 상자, 입력칸과 같은 단추 폭.
+                        # 390: 350px 상자, 안쪽 폭을 채우는 로그인 단추.
                         assert abs(panel["width"] - 350) <= 1, (width, panel)
                         assert btn["width"] < 330, (width, btn)
+                    assert btn["height"] >= 44, (width, btn)
                 finally:
                     ctx.close()
         finally:
