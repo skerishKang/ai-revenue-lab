@@ -32,6 +32,7 @@ from typing import Any
 from starlette.requests import Request
 
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 from padiem_ai_core.tool_channel import ToolDefinition
 
 from .auth_routes import auth_ready, current_user_id
@@ -2010,8 +2011,9 @@ async def _execute_chat_pc_files_lane(
             run_id=lane_run_id,
         )
     answer = outcome.answer if isinstance(outcome.answer, str) else None
-    pc_outcome = None
+    pc_outcome = failure_reason = None
     if isinstance(orchestration_payload, Mapping):
+        failure_reason = orchestration_payload.get("pc_failure_reason")
         value = orchestration_payload.get("pc_outcome")
         if isinstance(value, str):
             pc_outcome = value
@@ -2046,9 +2048,11 @@ async def _execute_chat_pc_files_lane(
             turn_status="in_progress", pc_outcome="in_progress",
         )
     if verdict != "completed":
+        # Only the closed reason code selects the sentence, never the model text.
         return await _failed_pc_lane_outcome(
             request, store, uid=uid, run_id=lane_run_id,
             agent_plan=agent_plan, conversation_id=staged_conversation_id,
+            answer=pc_work_failure_answer(failure_reason),
         )
     if not answer or not answer.strip():
         await _append_lane_notice(

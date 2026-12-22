@@ -22,9 +22,10 @@ def _auth(tools):
     )
 
 
-def _driver(*, tools, model_answer="저장하도록 요청을 처리했습니다", declared=None):
+def _driver(*, tools, model_answer="저장하도록 요청을 처리했습니다", declared=None, needs_info=None):
     async def select_step(**kwargs):
-        return {"action": "complete", "answer": model_answer}
+        step = {"action": "complete", "answer": model_answer}
+        return step if needs_info is None else {**step, "needs_info": needs_info}
 
     driver = ActionGuardedPCQueryStepDriver(select_step=select_step)
     driver.configure_request_scope(
@@ -176,7 +177,7 @@ def test_browser_verified_observation_stays_completed():
 def test_model_question_completion_is_needs_info_and_keeps_the_question():
     driver = _driver(
         tools=PC_REQUEST_SCOPE_TOOLS["files_write"],
-        model_answer="어느 폴더에 저장할까요?", declared="files_write",
+        model_answer="어느 폴더에 저장할까요?", declared="files_write", needs_info=True,
     )
     decision = _step(driver)
     assert decision.answer == "어느 폴더에 저장할까요?"

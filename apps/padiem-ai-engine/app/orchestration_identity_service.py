@@ -36,6 +36,7 @@ from app.orchestration_service import (
     _parse_approval_decision_submission,
     _parse_continuation_ref,
     _parse_recovery_policy,
+    _pc_outcome_fields,
     _pc_tool_arguments_gate,
     _validated_pc_declared_plan,
     _validated_pc_action_context,
@@ -111,6 +112,7 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
         request: OrchestrationRequest,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
+        body.update(_pc_outcome_fields(getattr(request, "agent_step_driver", None)))
         pause = result.approval_pause
         if pause is None:
             return body

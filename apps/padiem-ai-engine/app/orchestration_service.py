@@ -50,6 +50,7 @@ from padiem_ai_core.agent_approval import tool_invocation_digest
 from padiem_ai_core.contracts import ErrorClass
 from padiem_ai_core.execution_runtime import ExecutionRuntimeError
 from padiem_ai_core.pc_device_identity import is_pc_device_id
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 from padiem_ai_core.tool_runtime import ToolInvocation
 
 from app.execution_context_wire import parse_execution_context
@@ -300,9 +301,14 @@ _PC_OUTCOMES = frozenset({
 })
 
 
-def _pc_outcome_of(driver: Any) -> str | None:
-    value = getattr(driver, "pc_outcome", None)
-    return value if isinstance(value, str) and value in _PC_OUTCOMES else None
+def _pc_outcome_fields(driver: Any) -> dict[str, str]:
+    outcome = getattr(driver, "pc_outcome", None)
+    if not isinstance(outcome, str) or outcome not in _PC_OUTCOMES:
+        return {}
+    reason = getattr(driver, "pc_failure_reason", None)
+    if outcome == "failed" and pc_work_failure_answer(reason) is not None:
+        return {"pc_outcome": outcome, "pc_failure_reason": reason}
+    return {"pc_outcome": outcome}
 
 
 PC_STREAM_HEARTBEAT_SECONDS = 10.0
@@ -1192,11 +1198,10 @@ class OrchestrationEngineService:
         *,
         app_id: str,
         request_fingerprint_value: str | None = None,
-        pc_outcome: str | None = None,
+        pc_driver: Any = None,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
-        if pc_outcome in _PC_OUTCOMES:
-            body["pc_outcome"] = pc_outcome
+        body.update(_pc_outcome_fields(pc_driver))
         # #1745: Core's OrchestrationResult.to_public_dict evidence block is
         # forwarded unmodified. Orchestration reuses the same canonical Evidence
         # model (Core citation authority behind app.evidence_projection) and the
@@ -1634,7 +1639,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fingerprint_value,
-                pc_outcome=_pc_outcome_of(getattr(orch_req, "agent_step_driver", None)),
+                pc_driver=getattr(orch_req, "agent_step_driver", None),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -1949,7 +1954,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fp,
-                pc_outcome=_pc_outcome_of(getattr(resume_req, "agent_step_driver", None)),
+                pc_driver=getattr(resume_req, "agent_step_driver", None),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
@@ -2437,7 +2442,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=prepared.app_id,
                 request_fingerprint_value=prepared.request_fingerprint_value,
-                pc_outcome=_pc_outcome_of(prepared.pc_driver),
+                pc_driver=prepared.pc_driver,
             )
             yield _stream_result_line(orchestration_body)
         except asyncio.CancelledError as exc:

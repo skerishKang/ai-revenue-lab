@@ -20,6 +20,7 @@ import uuid
 
 from padiem_ai_engine_client import PadiemAiEngineClient, PadiemAiEngineClientError
 from padiem_ai_core.orchestration_events import OrchestrationEventKind
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 
 from .local_engine_transport import LocalEngineTransportError
 
@@ -361,6 +362,8 @@ def project_public_orchestration(raw: Any) -> dict[str, Any]:
     outcome = raw.get("pc_outcome")
     if isinstance(outcome, str) and outcome in _PC_OUTCOMES:
         public["pc_outcome"] = outcome
+        if outcome == "failed" and pc_work_failure_answer(raw.get("pc_failure_reason")) is not None:
+            public["pc_failure_reason"] = raw["pc_failure_reason"]
     return public
 
 

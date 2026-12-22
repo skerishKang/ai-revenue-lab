@@ -145,7 +145,7 @@ def _is_tool_envelope(value: object) -> bool:
         if (isinstance(tool_id, str) and tool_id.startswith("claw.pc.")
                 and "output" in keys):
             return True
-        if keys == {"action", "answer"} and value.get("action") == "complete":
+        if keys - {"needs_info"} == {"action", "answer"} and value.get("action") == "complete":
             return isinstance(value.get("answer"), str)
         if _CHUNK_REQUIRED <= keys <= _CHUNK_KEYS:
             return True

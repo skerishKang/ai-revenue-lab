@@ -353,6 +353,17 @@ def test_forbidden_outcome_keeps_the_easy_reason(monkeypatch):
     assert history.status_updates[-1][1] == "failed"
 
 
+def test_failed_outcome_shows_the_closed_reason_not_the_model_text(monkeypatch):
+    history = _History(dispatches=[])
+    bridge = _Bridge(result=SimpleNamespace(
+        answer="저장했습니다", orchestration={"pc_failure_reason": "path_not_found"},
+    ), pc_outcome="failed")
+    outcome = _run_lane(monkeypatch, plan=WRITE_PLAN, bridge=bridge, history=history)
+    assert outcome.failed is True
+    assert outcome[0].startswith("그 경로를 찾지 못했어요.")
+    assert "권한" not in outcome[0] and "저장했습니다" not in outcome[0]
+
+
 def test_engine_work_failure_is_a_saved_failure_not_a_model_claim(monkeypatch):
     history = _History()
     bridge = _Bridge(error=B62OrchestrationError(
