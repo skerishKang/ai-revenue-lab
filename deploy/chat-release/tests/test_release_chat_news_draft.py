@@ -34,13 +34,23 @@ def _function(text: str, name: str) -> str:
     return body[:end]
 
 
-def _driver(tmp: Path, code: str, env: dict[str, str] | None = None) -> tuple[int, str]:
+# The step falls back to the Windows user-scope variable. A machine that really
+# has it set would leak its own folder into these tests, so the driver replaces
+# that one lookup with the value the test names (unset by default).
+USER_SCOPE_LOOKUP = '[Environment]::GetEnvironmentVariable("PADIEM_CHAT_NEWS_DRAFT_DIR", "User")'
+
+
+def _driver(tmp: Path, code: str, env: dict[str, str] | None = None,
+            user_dir: str = "") -> tuple[int, str]:
     text = SCRIPT.read_text(encoding="utf-8")
+    step = _function(text, "Write-NewsDraftCandidates")
+    assert step.count(USER_SCOPE_LOOKUP) == 1, "user-scope lookup moved: update USER_SCOPE_LOOKUP"
+    step = step.replace(USER_SCOPE_LOOKUP, "'" + user_dir.replace("'", "''") + "'")
     driver = tmp / "driver.ps1"
     driver.write_text(
         "$ErrorActionPreference = \"Stop\"\n"
         + _function(text, "Write-Info") + "\n"
-        + _function(text, "Write-NewsDraftCandidates") + "\n"
+        + step + "\n"
         + code,
         encoding="utf-8-sig",
     )
@@ -176,6 +186,15 @@ class NewsDraftStepRuntimeContracts(unittest.TestCase):
             self.assertIn("NEWS_DRAFT=" + str(drafts) + "/draft.md", output)
             self.assertNotIn("news_draft_skipped", output)
             self.assertNotIn("no_out_dir", output)
+
+    def test_user_scope_dir_is_used_when_the_process_has_none(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self._prepare(tmp)
+            drafts = tmp / "user-drafts"
+            code, output = _driver(tmp, self.SUCCESS_CODE, user_dir=str(drafts))
+            self.assertEqual(code, 0, output)
+            self.assertIn("NEWS_DRAFT=" + str(drafts) + "/draft.md", output)
 
     def test_written_path_is_printed(self):
         with tempfile.TemporaryDirectory() as tmpdir:

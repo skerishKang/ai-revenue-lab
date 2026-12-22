@@ -79,6 +79,13 @@ def refuse_pc_tables(sql: str) -> None:
     raise PcStoreMisrouted(table, operation)
 
 
+def refuse_pc_method(name: str) -> None:
+    """큐 안에서만 도는 저장소 메서드를 Chat 쪽에서 부르면 SQL 전에 멈춘다."""
+    table = "oracle_mesh_dispatch"
+    _LOG.warning("pc_store_misrouted table=%s operation=%s", table, name)
+    raise PcStoreMisrouted(table, name)
+
+
 def install_pc_store_guard(db: Any, environ: Mapping[str, Any]) -> bool:
     """운영 구성이면 이 DB 에 가드를 건다. 건 경우에만 True."""
     if db is None or not production_host(environ):
@@ -88,7 +95,12 @@ def install_pc_store_guard(db: Any, environ: Mapping[str, Any]) -> bool:
     return True
 
 
+def pc_tables_live_in_queue(db: Any) -> bool:
+    """이 DB 에 가드가 걸려 있으면 PC 표의 원본은 큐다. 묻기 전에 다른 길로 가야 한다."""
+    return getattr(db, "statement_guard", None) is refuse_pc_tables
+
+
 __all__ = [
     "PC_QUEUE_TABLES", "PcStoreMisrouted", "install_pc_store_guard",
-    "production_host", "refuse_pc_tables",
+    "pc_tables_live_in_queue", "production_host", "refuse_pc_method", "refuse_pc_tables",
 ]

@@ -1441,7 +1441,7 @@ const SCENARIOS = {
         savedListLabels, refSelected: styleAfterRef,
         refSelectedMatchesSaved: styleAfterRef.includes("생성된 초안 본문입니다."),
         refPromptCarriesSample },
-      sns: { prompt: snsPrompt, output: snsOutput, title: text(find(session, "councilSnsTitle")),
+      sns: { prompt: snsPrompt, output: snsOutput, title: text(find(session, "councilSnsResultTitle")),
         photoCountText, roster },
       meeting: { prompt: meetingPrompt, output: meetingOutput, reopened },
       book: { prompt: bookPrompt, output: bookOutput },
@@ -1538,7 +1538,7 @@ const SCENARIOS = {
       && thumbsB[1] === expectedDataUrl("bytes-front")
       && thumbsB[2] === expectedDataUrl("bytes-end");
     const draftB = find(B, "councilSnsOutput").value;
-    const titleB = text(find(B, "councilSnsTitle"));
+    const titleB = text(find(B, "councilSnsResultTitle"));
     const resultHiddenB = find(B, "councilSnsResult").hidden;
     const previewShownB = !find(B, "councilSnsPreview").hidden;
 
@@ -1575,7 +1575,7 @@ const SCENARIOS = {
     await sleep(60);
     const countC = text(find(C, "councilSnsPhotoCount"));
     const namesC = Array.from(find(C, "councilSnsPhotoList").querySelectorAll(".council-photo-name")).map((n) => text(n));
-    const titleC = text(find(C, "councilSnsTitle"));
+    const titleC = text(find(C, "councilSnsResultTitle"));
     const draftC = find(C, "councilSnsOutput").value;
 
      return {

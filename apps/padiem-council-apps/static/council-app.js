@@ -828,6 +828,91 @@
     });
   }
 
+  // #10262 3: 빈 필수 칸을 비우고 생성을 누르면 브라우저 말풍선 대신 그 칸
+  // 바로 아래에 '행사명을 적어 주세요.' 같은 안내를 보인다. 첫 빈 칸으로
+  // 초점을 옮기고 aria-invalid·aria-describedby 로 잇는다. 글을 쓰면 사라진다.
+  function owningForm(node) {
+    let cur = node;
+    while (cur && cur.tagName !== "FORM") cur = cur.parentNode;
+    return cur || null;
+  }
+  function requiredHintId(input) {
+    const form = owningForm(input);
+    const owner = (form && form.id) || "council";
+    return owner + "-" + (input.name || "required") + "-required-hint";
+  }
+  function koreanObjectParticle(word) {
+    const value = String(word || "").trim();
+    const code = value ? value.charCodeAt(value.length - 1) : 0;
+    if (code >= 0xAC00 && code <= 0xD7A3) return (code - 0xAC00) % 28 ? "을" : "를";
+    return "을";
+  }
+  function requiredFieldLabel(input) {
+    let node = input;
+    while (node && node.tagName !== "LABEL") node = node.parentNode;
+    if (!node) return "";
+    const words = node.querySelector(".council-label-text");
+    const raw = words ? words.textContent : node.textContent;
+    return String(raw || "").replace(/\(필수\)/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function setRequiredHint(input) {
+    if (!owningForm(input)) return;
+    const id = requiredHintId(input);
+    let hint = document.getElementById(id);
+    if (!hint) {
+      const name = requiredFieldLabel(input) || "내용";
+      hint = el("span", "council-required-hint", name + koreanObjectParticle(name) + " 적어 주세요.");
+      hint.id = id;
+      let label = input;
+      while (label && label.tagName !== "LABEL") label = label.parentNode;
+      if (label && typeof label.appendChild === "function") label.appendChild(hint);
+      else if (input.parentNode) input.parentNode.appendChild(hint);
+    }
+    input.setAttribute("aria-invalid", "true");
+    const ids = String(input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (ids.indexOf(id) < 0) ids.push(id);
+    input.setAttribute("aria-describedby", ids.join(" "));
+  }
+  function clearRequiredHint(input) {
+    const id = requiredHintId(input);
+    const hint = document.getElementById(id);
+    if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+    if (typeof input.removeAttribute === "function") input.removeAttribute("aria-invalid");
+    else input.setAttribute("aria-invalid", "false");
+    const ids = String(input.getAttribute("aria-describedby") || "").split(/\s+/).filter((x) => x && x !== id);
+    if (ids.length) input.setAttribute("aria-describedby", ids.join(" "));
+    else if (typeof input.removeAttribute === "function") input.removeAttribute("aria-describedby");
+    else input.setAttribute("aria-describedby", "");
+  }
+  /** 폼 하나에 안내를 붙이고, 제출 전에 부를 검사 함수를 돌려준다. */
+  function attachRequiredGuidance(form) {
+    form.setAttribute("novalidate", "");
+    form.addEventListener("input", (event) => {
+      const field = event && event.target;
+      if (!field || !field.getAttribute) return;
+      if (field.getAttribute("aria-invalid") !== "true") return;
+      if (String(field.value || "").trim()) clearRequiredHint(field);
+    });
+    return function checkRequiredFields() {
+      const fields = Array.from(form.querySelectorAll("[required]"));
+      const missing = [];
+      fields.forEach((field) => {
+        const marked = field.getAttribute("aria-invalid") === "true";
+        if (String(field.value || "").trim()) {
+          if (marked) clearRequiredHint(field);
+        } else {
+          missing.push(field);
+        }
+      });
+      missing.forEach((field) => setRequiredHint(field));
+      if (missing.length) {
+        if (typeof missing[0].focus === "function") missing[0].focus();
+        return false;
+      }
+      return true;
+    };
+  }
+
   function autoGrowResult(field) {
     if (!field || typeof field.style === "undefined") return;
     const grow = () => {
@@ -1033,6 +1118,13 @@
   }
   function speechFileName(form) {
     return speechBaseName(form) + ".txt";
+  }
+  /** #10262 1: 목록에서 다시 연 원고의 문서 제목은 저장된 파일 이름에서 온다.
+   *  축사_<행사명>_<날짜>.txt → 행사명. 그 꼴이 아니면 확장자를 뺀 이름. */
+  function speechTitleFromStoredName(name) {
+    const stem = stripFileExtension(String(name || ""));
+    const match = /^축사_(.+)_\d{4}-\d{2}-\d{2}(?: \(\d+\))?$/.exec(stem);
+    return String(match ? match[1] : stem).trim();
   }
 
   // #5728: the browser does the shrinking (static/photo-resize.js in THIS app
@@ -1929,12 +2021,28 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       function speechDownloadBase() {
         return reopenedName ? stripFileExtension(reopenedName) : speechBaseName(form);
+      }
+      // #10262 1: 다시 연 원고는 폼의 행사명 칸이 비어 있어도 저장된 파일
+      // 이름에서 문서 제목을 가져온다. 새로 만들면 지금처럼 폼 값이다.
+      function speechDocTitle() {
+        if (reopenedName) return fileNamePart(speechTitleFromStoredName(reopenedName)) || "행사";
+        const event = form.querySelector("[name=event]");
+        return fileNamePart(event ? event.value : "") || "행사";
+      }
+      function speechPcBaseName() {
+        const event = form.querySelector("[name=event]");
+        const part = reopenedName
+          ? fileNamePart(speechTitleFromStoredName(reopenedName))
+          : fileNamePart(event ? event.value : "");
+        return "축사_" + (part || "행사");
       }
       wireCopy(copyBtn, output);
       dlBtn.addEventListener("click", () => {
@@ -1944,25 +2052,13 @@
       wireResultDownloads({
         hwpxBtn: dlHwpxBtn, docxBtn: dlDocxBtn, kind: "speech",
         baseName: () => speechDownloadBase(),
-        title: () => {
-          const event = form.querySelector("[name=event]");
-          return fileNamePart(event ? event.value : "") || "행사";
-        },
+        title: speechDocTitle,
         text: () => String(output.value || "").trim(),
       });
-      wirePcSave(pcSaveBtn, output, notice, () => {
-        const event = form.querySelector("[name=event]");
-        return "축사_" + (fileNamePart(event ? event.value : "") || "행사");
-      }, {
+      wirePcSave(pcSaveBtn, output, notice, speechPcBaseName, {
         kind: "speech",
-        baseName: () => {
-          const event = form.querySelector("[name=event]");
-          return "축사_" + (fileNamePart(event ? event.value : "") || "행사");
-        },
-        title: () => {
-          const event = form.querySelector("[name=event]");
-          return fileNamePart(event ? event.value : "") || "행사";
-        },
+        baseName: speechPcBaseName,
+        title: speechDocTitle,
       });
       saveBtn.addEventListener("click", async () => {
         const text = output.value;
@@ -2107,7 +2203,9 @@
 
       // 플랫폼 이름은 결과 제목과 다운로드 파일 이름이 함께 읽는다.
       const title = el("h3", null, "블로그 게시글");
-      title.id = "councilSnsTitle";
+      // #10262 4: 홈 카드 제목(#councilSnsTitle)과 같은 id 를 쓰면 한 문서에
+      // 같은 id 가 둘이 된다. 결과 제목은 자기 id 를 따로 가진다.
+      title.id = "councilSnsResultTitle";
 
       const tabDiv = el("div", "council-sns-tabs");
       const tabNames = { blog: "블로그", facebook: "페이스북", instagram: "인스타그램" };
@@ -2749,8 +2847,10 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       wireCopy(copyB, output);
@@ -2862,11 +2962,13 @@
     let prompt = "다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.\n\n";
     prompt += contents.join("\n\n") + "\n\n";
     prompt += "위 기록을 바탕으로 다음을 생성해 주세요:\n";
-    prompt += "1. 책/활동집 제목 후보 3개\n";
+    // #10262 2: 제목은 하나만 첫 줄에. 제목 후보 목록과 작성 설명이 본문에 남지 않게 한다.
+    prompt += "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)\n";
     prompt += "2. 목차 (5-8장)\n";
     prompt += "3. 각 장별 원고 초안 (200-400자)\n";
     prompt += "4. 마무리 인사\n\n";
-    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요.\n\n";
+    prompt += "목차, 월별 활동, 주요 발언, 성과 요약을 각각 포함하세요. 발언과 성과는 기록에 근거가 있을 때만 작성하세요.\n";
+    prompt += "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요.\n\n";
     prompt += "주의: 원본 기록에 없는 사건, 날짜, 발언을 사실처럼 추가하지 마세요. 근거가 있는 내용과 제안/해석을 구분하세요. 각 장 끝에 근거가 된 기록 파일명을 표시하세요.\n";
     prompt += "선택한 기록에 있는 사실만 쓸 것. '검토·예정'은 '검토·예정'으로 그대로 쓸 것. 기간·횟수·성과를 부풀리지 말 것.";
     return prompt;
@@ -2993,8 +3095,10 @@
           refreshSave();
         }
       }
+      const checkRequired = attachRequiredGuidance(form);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!checkRequired()) return;
         void runGeneration();
       });
       function meetingDownloadBase() {
