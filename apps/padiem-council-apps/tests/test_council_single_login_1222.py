@@ -454,3 +454,58 @@ def test_unavailable_state_panel_hides_login_link_and_retries_on_press(browser, 
         assert seen["password"] == 0
     finally:
         ctx.close()
+
+
+@pytest.mark.parametrize("width", (390, 1280))
+def test_coming_back_from_the_shared_login_lets_the_visitor_press_login_again(browser, url, width):
+    """'뒤로'로 되살아난 화면(pageshow)에서 '로그인'이 다시 눌린다. 그 전에는 한 번만 옮긴다."""
+    ctx, page, _status, seen = _open(browser, url, width, {"mode": "signed_out"})
+    try:
+        page.goto(url, wait_until="networkidle")
+        # 이동을 204로 받아 화면이 떠나지 않게 한다: 되살아난 화면과 같은 JS 상태가 남는다.
+        def stay(route):
+            seen["navigations"].append(route.request.url)
+            route.fulfill(status=204, body="")
+        page.route("**/auth/shared/start*", stay)
+        press = "() => document.querySelector('#councilAuthAction').click()"
+        page.evaluate(press)
+        page.evaluate(press)
+        page.wait_for_timeout(300)
+        assert len(seen["navigations"]) == 1, seen["navigations"]
+        page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+        page.evaluate(press)
+        page.wait_for_timeout(300)
+        assert len(seen["navigations"]) == 2, seen["navigations"]
+    finally:
+        ctx.close()
+
+
+CONTRAST_JS = """(sel) => {
+  const c = getComputedStyle(document.querySelector(sel));
+  const rgb = (s) => { const x = document.createElement('canvas').getContext('2d');
+    x.fillStyle = s; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const lum = (a) => { const v = a.map((n) => { n /= 255;
+    return n <= .03928 ? n / 12.92 : Math.pow((n + .055) / 1.055, 2.4); });
+    return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+  const a = lum(rgb(c.color)), b = lum(rgb(c.backgroundColor));
+  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+}"""
+
+
+# 화면에서 고를 수 있는 국가는 kr 하나다. 나머지 국가는 고친 modern 만 함께 본다
+# (us·fr 의 classic 은 고를 수 없는 조합이고 아직 4.5:1 에 못 미친다).
+@pytest.mark.parametrize("country,style", [("kr", s) for s in ("classic", "modern", "light", "dark", "minimal")]
+                         + [(c, "modern") for c in ("us", "uk", "fr")])
+def test_filled_primary_buttons_are_readable_in_every_style(browser, url, style, country):
+    """채운 주 단추의 글자가 바탕과 겹치지 않는다(modern 은 1.02:1 이었다)."""
+    ctx, page, _status, _seen = _open(browser, url, 1280, {"mode": "signed_in"})
+    try:
+        page.goto(url, wait_until="networkidle")
+        page.evaluate("([c, s]) => PadiemCouncilApps.setTheme(c, s)", [country, style])
+        _open_sns(page)
+        page.wait_for_timeout(300)
+        for selector in ("#councilSnsGenerate", "#council-sns .council-card-select"):
+            ratio = page.evaluate(CONTRAST_JS, selector)
+            assert ratio >= 4.5, (country, style, selector, ratio)
+    finally:
+        ctx.close()

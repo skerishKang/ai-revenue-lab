@@ -2519,6 +2519,7 @@ html[data-style="modern"] {
   --font-display: "Pretendard", "Noto Sans KR", Inter, sans-serif;
   --panel: var(--tone-8);
   --council-accent: var(--tone-1);
+  --council-accent-ink: var(--tone-8);
   --ink: var(--tone-1);
 }
 html[data-style="modern"] .council-card {

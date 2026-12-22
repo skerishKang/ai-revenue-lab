@@ -4282,6 +4282,9 @@
     }
     if (typeof window.addEventListener === "function") {
       window.addEventListener("focus", () => { void recheckSessionAfterReturn(); });
+      // 공통 로그인에서 '뒤로'로 오면 브라우저가 이 화면을 떠나던 상태 그대로 되살린다.
+      // 이동 중 표시를 풀지 않으면 '로그인'이 다시는 눌리지 않는다.
+      window.addEventListener("pageshow", () => { session.leaving = false; });
     }
   }
   async function recheckSessionAfterReturn() {
