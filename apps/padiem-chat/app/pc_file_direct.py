@@ -79,7 +79,7 @@ def _approved_part(path: str, approved: Iterable[Any]) -> tuple[str, str] | None
         base = root.rstrip("/")
         if path in (root, base):
             return root, ""
-        if path.startswith(base + "/") and (best is None or len(root) > len(best[0])):
+        if path.startswith(base + "/") and (best is None or len(root) > len(best[0])):  # tier-limit-keep: 1 security: 가장 가까운 승인 폴더 고르기
             best = root, path[len(base) + 1:]
     return best
 

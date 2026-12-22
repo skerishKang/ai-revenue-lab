@@ -70,13 +70,13 @@ class Place(NamedTuple):
 
 def cursor_of(place: Place, binding: str) -> str:
     return "%08x%04xf%08x%02x%s%s" % (place.visited, min(place.rows, _ROWS_COUNTED), place.started,
-                                      place.page_size, place.check, binding[:5])
+                                      place.page_size, place.check, binding[:5])  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
 
 def place_of(cursor: str) -> Place:
     digits = cursor[-32:]
-    return Place(int(digits[:8], 16), int(digits[8:12], 16), int(digits[13:21], 16),
-                 int(digits[21:23], 16), digits[23:27])
+    return Place(int(digits[:8], 16), int(digits[8:12], 16), int(digits[13:21], 16),  # tier-limit-keep: 3 표식의 칸 자리(형식)
+                 int(digits[21:23], 16), digits[23:27])  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
 
 # -- the walk itself ------------------------------------------------------------------------
@@ -189,7 +189,7 @@ class _Trail:
     def check(self) -> str:
         """Four digits that differ when a folder on the way, or the place in it, is another one."""
         told = [self.root, [[frame.relative, frame.index, frame.stamp] for frame in self.frames]]
-        return hashlib.sha256(json.dumps(told).encode("ascii")).hexdigest()[:4]
+        return hashlib.sha256(json.dumps(told).encode("ascii")).hexdigest()[:4]  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
     def resume(self, place: Place, kept: tuple[int, tuple[tuple[str, str, int, int], ...]] | None) -> None:
         """Go back to a cursor's place: from this process's memory, else by visiting again."""
@@ -373,7 +373,8 @@ def _walk_row(op: Mapping[str, Any], visit: Visit) -> dict[str, Any] | None:
             unicodedata.normalize("NFC", visit.name), op["query"]):
         return None
     label = op["roots"][visit.root]["label"]
-    return {"path": label + "/" + visit.relative if len(op["roots"]) > 1 else visit.relative,
+    several = len(op["roots"]) > 1  # tier-limit-keep: 3 옛 명령과 같은 모양: 폴더가 여럿이면 이름표를 붙임
+    return {"path": label + "/" + visit.relative if several else visit.relative,
             "size_bytes": size, "modified_utc": _ticks(visit.status),
             "content_state": "not_downloaded" if visit.attributes & _NOT_DOWNLOADED else "name_only",
             "line": None, "snippet": "", "reason": ""}
@@ -457,7 +458,8 @@ def _search_may_open(path: str, _folder: str) -> bool:
 def _search_row(op: Mapping[str, Any], visit: Visit) -> dict[str, Any] | None:
     if visit.attributes & HIDDEN_SYSTEM_LINK or not holds(visit.name, op["query"]):
         return None
-    return {"path": visit.relative, "size_bytes": 0 if visit.folder else visit.status.st_size,
+    return {"path": visit.relative,
+            "size_bytes": 0 if visit.folder else visit.status.st_size,  # tier-limit-keep: 3 옛 답의 칸 이름(상한 아님)
             "modified_utc": _ticks(visit.status), "content_state": "name_only", "line": None,
             "snippet": ""}
 

@@ -93,7 +93,7 @@ def helper_cursor(cursor: Any, binding: Any) -> bool:
             or not isinstance(binding, str) or _BINDING.fullmatch(binding) is None):
         return False
     digits = cursor[-32:]
-    return digits[12] == "f" and digits.endswith(binding[:5])
+    return digits[12] == "f" and digits.endswith(binding[:5])  # tier-limit-keep: 3 표식의 칸 자리(형식)
 
 
 def _page_ok(value: dict[str, Any], prefix: str) -> bool:
@@ -114,7 +114,7 @@ def _query_ok(value: Any) -> bool:
 
 def _walk_ok(value: dict[str, Any]) -> bool:
     roots = value["roots"]
-    if not isinstance(roots, list) or not 1 <= len(roots) <= WALK_ROOTS_MAX:
+    if not isinstance(roots, list) or not 1 <= len(roots) <= WALK_ROOTS_MAX:  # tier-limit-keep: 1 security: 폴더 수 상한 검사
         return False
     for entry in roots:
         if (not isinstance(entry, dict) or set(entry) != {"label", "root", "relative"}
