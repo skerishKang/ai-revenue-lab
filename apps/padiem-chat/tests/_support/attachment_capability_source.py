@@ -147,7 +147,9 @@ def locale_facts() -> dict:
         "uses_document_formats": _has(source, "capabilityCopy.documentFormats"),
         "zero_width_join": _has(source, 'formats.split("·").join(" · \\u200b")'),
         "input_accept_assignment": _has(source, "attachmentInput.accept = attachmentCapabilities.accept"),
-        "tooltip_label": _has(source, "window.PadiemSharedTooltip?.label?.(attachmentButton, capabilityCopy.fileButtonTitle)"),
+        # #10292: the hover hint repeats the accessible name of the attach button.
+        "tooltip_label": _has(source, "window.PadiemSharedTooltip?.label?.(attachmentButton, attachLabel)"),
+        "aria_label_matches_tooltip": _has(source, "attachmentButton.setAttribute(\"aria-label\", attachLabel)"),
         "title_assignment": _has(source, "attachmentButton.title = capabilityCopy.fileButtonTitle"),
         "forbidden_tokens": [
             token for token in (

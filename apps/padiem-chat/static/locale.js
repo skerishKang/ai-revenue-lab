@@ -267,8 +267,14 @@
     }
     const attachmentInput = document.getElementById("attachmentFileInput");
     if (attachmentInput) attachmentInput.accept = attachmentCapabilities.accept;
+    // #10292: the attach button's hover hint says the same words as its
+    // accessible name. The picker input keeps the full format title.
     const attachmentButton = document.getElementById("attachmentButton");
-    if (attachmentButton) window.PadiemSharedTooltip?.label?.(attachmentButton, capabilityCopy.fileButtonTitle);
+    if (attachmentButton) {
+      const attachLabel = text("attachment-button-label", lang);
+      attachmentButton.setAttribute("aria-label", attachLabel);
+      window.PadiemSharedTooltip?.label?.(attachmentButton, attachLabel);
+    }
   }
 
   window.addEventListener("padiem:file-lane-capability", () => syncAttachmentCapabilityCopy(getCurrent()));

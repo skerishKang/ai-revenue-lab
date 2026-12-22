@@ -31,7 +31,7 @@
       "glass-theme": "Padiem Glass",
       "home-link": "Padiem Home",
       "glass-motion-speed": "모션 속도",
-      "nav-claw-hint": "업무·파일",
+      "nav-claw-hint": "내 PC로 일하기",
       "nav-claw": "Claw",
       "nav-connectors": "앱 연결",
       "nav-files": "라이브러리",
@@ -123,6 +123,9 @@
       "document-upload-title": "파일 업로드",
       "document-upload-copy": "파일을 붙여 질문하기",
       "document-formats": "지원 형식",
+      "pc-connect-purpose": "내 PC 파일 찾고 정리하기",
+      "attachment-button-label": "파일 붙이기",
+      "tier-my-grade": "{name} 등급이에요. 쓸 수 있는 양이 정해진 요금 등급이에요.",
       "composer-empty-message": "메시지를 입력하세요",
       "model-requires-login": "AI 대화를 사용하려면 로그인이 필요합니다.",
       "guest-login-hint": "로그인하면 AI 대화를 바로 시작할 수 있어요.",
@@ -1380,7 +1383,7 @@
       "glass-theme": "Padiem Glass",
       "home-link": "Padiem Home",
       "glass-motion-speed": "Motion speed",
-      "nav-claw-hint": "Work & files",
+      "nav-claw-hint": "Work on my PC",
       "nav-claw": "Claw",
       "nav-connectors": "Connected apps",
       "nav-files": "Library",
@@ -1472,6 +1475,9 @@
       "document-upload-title": "File upload",
       "document-upload-copy": "Attach a file and ask",
       "document-formats": "Supported formats",
+      "pc-connect-purpose": "Find and organize files on my PC",
+      "attachment-button-label": "Attach a file",
+      "tier-my-grade": "{name} is your grade. It is the plan grade that sets how much you can use.",
       "composer-empty-message": "Enter a message",
       "model-requires-login": "Sign in to use AI chat.",
       "guest-login-hint": "Log in to start AI chat right away.",
@@ -2962,8 +2968,14 @@
     }
     const attachmentInput = document.getElementById("attachmentFileInput");
     if (attachmentInput) attachmentInput.accept = attachmentCapabilities.accept;
+    // #10292: the attach button's hover hint says the same words as its
+    // accessible name. The picker input keeps the full format title.
     const attachmentButton = document.getElementById("attachmentButton");
-    if (attachmentButton) window.PadiemSharedTooltip?.label?.(attachmentButton, capabilityCopy.fileButtonTitle);
+    if (attachmentButton) {
+      const attachLabel = text("attachment-button-label", lang);
+      attachmentButton.setAttribute("aria-label", attachLabel);
+      window.PadiemSharedTooltip?.label?.(attachmentButton, attachLabel);
+    }
   }
 
   window.addEventListener("padiem:file-lane-capability", () => syncAttachmentCapabilityCopy(getCurrent()));
