@@ -125,8 +125,11 @@ function requestLanguage(request, url) {
   };
 }
 function storedLanguage(language, stored) {
+  // A valid ?lang or language cookie for this request already wins over a
+  // language saved earlier in the flow.
+  if (language.source === 'query' || language.source === 'cookie') return language;
   const locale = normalizeLang(stored);
-  if (!locale || language.source === 'query') return language;
+  if (!locale) return language;
   return { ...language, locale, text: displayLang(locale), source: 'flow', carry: true, modern: true };
 }
 function carryLang(href, language) {
@@ -585,10 +588,10 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
   // facts travel encrypted, so the page source never holds the full address and
   // the form cannot name another account. It expires with the mail it offers.
   const RESEND_HANDLE_AAD = encoder.encode('padiem-auth:signup-confirmation-resend:v1');
-  async function confirmationResendHandle({ fingerprint, epoch, email, userId, lang, client, theme, continueHref, redirectUri, current }) {
+  async function confirmationResendHandle({ fingerprint, epoch, email, userId, lang, langCarry, client, theme, continueHref, redirectUri, current }) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: RESEND_HANDLE_AAD }, refreshKey,
-      encoder.encode(JSON.stringify({ v: 1, fingerprint, epoch, email, userId, lang, client, theme, continueHref, redirectUri, exp: current + EMAIL_CONFIRMATION_TTL_SECONDS })));
+      encoder.encode(JSON.stringify({ v: 1, fingerprint, epoch, email, userId, lang, langCarry: langCarry === true, client, theme, continueHref, redirectUri, exp: current + EMAIL_CONFIRMATION_TTL_SECONDS })));
     return `${b64(iv)}.${b64(new Uint8Array(cipher))}`;
   }
   async function readConfirmationResend(value, current) {
@@ -609,6 +612,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
         !/^usr_[A-Za-z0-9_-]{1,79}$/.test(data.userId ?? '') ||
         !Object.hasOwn(clients, data.client ?? '') ||
         !AUTH_LANGS.includes(data.lang ?? '') ||
+        (data.langCarry !== undefined && typeof data.langCarry !== 'boolean') ||
         typeof data.theme !== 'string' ||
         typeof data.continueHref !== 'string' || !secureHref ||
         !(data.redirectUri === null || (typeof data.redirectUri === 'string' && /^https:\/\//.test(data.redirectUri)))) return null;
@@ -689,7 +693,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       ...payload, stateKey,
       client: pending.client, redirect: pending.redirect,
       serviceState: pending.service_state, serviceChallenge: pending.service_challenge,
-      ltTheme: pending.lt_theme || null, ltLang: l.locale,
+      ltTheme: pending.lt_theme || null, ltLang: l.carry ? l.locale : null,
     };
     await diagnosed('age_confirm_store_failed', async () => stateFor('google-age-confirmation').createAgeConfirmation({
       handleDigest: await digest(handle), browserDigest: await digest(browser),
@@ -875,7 +879,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
     const leave = { 'set-cookie': cookieHeader('', 0), 'referrer-policy': 'no-referrer' };
     if (register) {
       const resend = confirmationReserved ? await confirmationResendHandle({
-        fingerprint, epoch: credentialEpoch, email, userId, lang: locale, client: pending.client,
+        fingerprint, epoch: credentialEpoch, email, userId, lang: locale, langCarry: flowLanguage.carry, client: pending.client,
         theme, continueHref: target.href, redirectUri: emailConfirmationRedirectFor(clients[pending.client]), current,
       }) : '';
       return htmlPage(200, signupCompletePage({ brand, theme, lang: locale, language: flowLanguage, email, continueHref: target.href, mailNotice: confirmationReserved, resend }), leave);
@@ -998,7 +1002,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
           sent = await sendEmailConfirmation({ registry, fingerprint: context.fingerprint, epoch: context.epoch, email: context.email, userId: context.userId, lang: context.lang, current, redirectUri: context.redirectUri });
         } catch { console.error(JSON.stringify({ auth_stage: 'email_confirmation_unavailable' })); }
       }
-      const contextLanguage = storedLanguage(language, context.lang);
+      const contextLanguage = storedLanguage(language, context.langCarry === true ? context.lang : null);
       const brand = resolveBrand(context.client);
       const theme = resolveTheme(brand, context.theme);
       const text = signupCompleteText(contextLanguage.locale);
@@ -1280,7 +1284,7 @@ export function createApp({ clients, googleClientId, googleClientSecret, identit
       const lang = loginLanguage.locale;
       const fields = profileClaimAllowlist(client);
       const object = random(), stateSecret = random(), browser = random(), nonce = random(), verifier = random();
-      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme'), ltLang: loginLanguage.modern ? loginLanguage.locale : null });
+      await stateFor(object).createLogin({ stateDigest: await digest(stateSecret), browserDigest: await digest(browser), client: id, redirect: returnTo, serviceState, serviceChallenge: challenge, googleNonce: nonce, googleVerifier: verifier, expires: current + 600, ltTheme: one(url.searchParams, 'lt_theme'), ltLang: loginLanguage.carry ? loginLanguage.locale : null });
       const cookieSet = cookieHeader(browser, 600);
       // The email choice/signup screens create exactly the same login state and
       // browser cookie as the Google redirect does; the email form POST later
