@@ -560,7 +560,7 @@
     const counts = node("p", null, "ops-member-detail-meta");
     counts.append(node("strong", `의견 ${member.feedback_count}`, "ops-count"),
       node("strong", `대화 ${member.conversation_count}`, "ops-count"),
-      node("strong", `PC 연결 ${member.pc_link_count}`, "ops-count"));
+      node("strong", `PC 연결 ${member.pc_link_count ?? "확인 실패"}`, "ops-count"));
     card.append(counts);
     const listTitle = node("p", "이 회원의 의견", "ops-member-detail-label");
     card.append(listTitle);

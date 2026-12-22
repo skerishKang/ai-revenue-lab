@@ -67,6 +67,7 @@ from typing import Any, Mapping
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from .claw_automation_scheduler_state import scheduled_execution_state
 from .control_plane_identity import IdentityBridgeError
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -337,6 +338,17 @@ def _output_enum():
     return ClawAutomationOutputType
 
 
+def _scheduler_env(request: Request) -> Any | None:
+    """The Worker's own bindings when this process is the Worker, else None.
+
+    #10253: on the CPython host there is no env binding object and the switch is
+    the process environment; passing None makes the one scheduler-state module
+    read it there. Nothing here invents a second value.
+    """
+
+    return getattr(request.app.state, "claw_automation_execution_target_authority", None)
+
+
 def _automation_store(request: Request) -> Any | None:
     """The existing canonical store, or None. Never constructed here."""
 
@@ -377,7 +389,15 @@ async def claw_automation_rules(request: Request) -> JSONResponse:
             continue
     projected.sort(key=lambda item: item["rule_id"])
     return JSONResponse(
-        {"ok": True, "rules": projected, "truncated": len(rules) > MAX_RULES_PER_RESPONSE},
+        {
+            "ok": True,
+            "rules": projected,
+            "truncated": len(rules) > MAX_RULES_PER_RESPONSE,
+            # #10253: additive. The browser says out loud that saved rules do not
+            # run at their own time while this is off; nothing is refused or saved
+            # differently because of it.
+            "scheduled_execution": scheduled_execution_state(_scheduler_env(request)),
+        },
         status_code=200,
         headers=_NO_STORE_HEADERS,
     )

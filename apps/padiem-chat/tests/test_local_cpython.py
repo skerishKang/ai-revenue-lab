@@ -573,6 +573,12 @@ def test_host_missing_routes_are_owner_scoped_and_use_existing_stores(staging_ho
         assert registration.status_code == 200, registration.text
         for path in paths:
             response = client.get(path)
+            if path == "/api/pc/pairings":
+                # 2단계: 큐 없이 뜬 호스트는 Chat DB 의 PC 연결 표를 읽지 않는다.
+                # "연결 없음(0건)" 대신 확인 실패로 답한다.
+                assert response.status_code == 503, (path, response.text)
+                assert response.json()["error"]["code"] == "pc_pairing_unavailable"
+                continue
             assert response.status_code == 200, (path, response.status_code, response.text)
         assert calls
 
