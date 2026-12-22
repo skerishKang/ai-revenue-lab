@@ -247,8 +247,7 @@ def test_invalid_model_answer_after_chunks_gives_plain_progress():
     class ProseModel:
         async def execute(self, _request):
             return SimpleNamespace(answer=(
-                '여기까지 첫 조각 사실 FACT-ALPHA-9421을 확인했습니다.\n'
-                '{"tool_id":"claw.pc.read_file_chunk","output_ref":"abc"}'
+                '여기까지 첫 조각 사실 FACT-ALPHA-9421을 확인했습니다.'
             ))
 
     pc_driver = build_live_pc_query_driver(
@@ -284,6 +283,11 @@ def test_checkpoint_and_user_answer_are_plain_unless_code_is_requested():
                            "offset": 0, "next_offset": 10, "eof": True,
                            "text": "print('hi')\n"}, ensure_ascii=False)
     assert plain_user_answer(raw_json, user_text="파일 내용을 보여줘").strip() == "print('hi')"
+    link_line = "자세한 내용은 [package.json](https://example.invalid/package.json) 참고"
+    assert plain_user_answer(link_line) == link_line
+    file_json = json.dumps({"action": "build", "unit": "ms", "json": True,
+                            "next_offset": 3, "items": [1, 2]}, ensure_ascii=False)
+    assert plain_user_answer(file_json, user_text="파일 내용을 보여줘") == file_json
     code_answer = "def f():\n    return {'tool_id': 'sample'}"
     assert plain_user_answer(code_answer, user_text="코드를 그대로 보여줘") == code_answer
     assert plain_user_answer(code_answer, user_text="파일을 설명해줘") == code_answer

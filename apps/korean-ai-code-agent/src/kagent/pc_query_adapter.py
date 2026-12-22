@@ -893,9 +893,13 @@ class StructuredPCQueryStepDriver:
         static_arguments: Mapping[str, Any] | None = None,
         allowed_tool_ids: frozenset[str] | None = None,
         record_scope: Callable[..., Awaitable[None]] | None = None,
+        answer_presenter: Callable[..., str] | None = None,
+        checkpoint_answer: Callable[..., str] | None = None,
     ):
         self._select_step = select_step
         self._record_scope = record_scope
+        self._answer_presenter = answer_presenter
+        self._checkpoint_answer = checkpoint_answer
         # Supplied by the trusted plan, never by the model step. The model may
         # choose the tool id; it may not choose or widen the execution target.
         self._static_arguments = dict(static_arguments or {})
@@ -1044,26 +1048,16 @@ class StructuredPCQueryStepDriver:
                 try:
                     return self._decision(repaired, observations)
                 except PCQueryStepError:
-                    if observations:
-                        try:
-                            from app.pc_context_continuation import checkpoint_answer
-                        except ImportError:
-                            checkpoint_answer = None
-                        if checkpoint_answer is not None:
-                            return AgentStepDecision.complete(checkpoint_answer(
-                                observations, reason="model_step_invalid"))
+                    if observations and callable(self._checkpoint_answer):
+                        return AgentStepDecision.complete(self._checkpoint_answer(
+                            observations, reason="model_step_invalid"))
                     return AgentStepDecision.complete("요청 범위와 허용 권한 안에서 PC 작업을 완료하지 못했습니다. 파일 내용은 추가로 읽지 않았습니다.")
         try:
             return self._decision(decision, observations)
         except PCQueryStepError:
-            if observations:
-                try:
-                    from app.pc_context_continuation import checkpoint_answer
-                except ImportError:
-                    checkpoint_answer = None
-                if checkpoint_answer is not None:
-                    return AgentStepDecision.complete(checkpoint_answer(
-                        observations, reason="model_step_invalid"))
+            if observations and callable(self._checkpoint_answer):
+                return AgentStepDecision.complete(self._checkpoint_answer(
+                    observations, reason="model_step_invalid"))
             raise
 
     def _decision(self, decision, observations) -> AgentStepDecision:
@@ -1072,14 +1066,9 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                if getattr(self, "_pc_gateway", None) is None:
-                    try:
-                        from app.pc_context_continuation import plain_user_answer
-                    except ImportError:
-                        plain_user_answer = None
-                    if plain_user_answer is not None:
-                        answer = plain_user_answer(
-                            answer, user_text=getattr(self, "_last_user_text", ""))
+                if getattr(self, "_pc_gateway", None) is None and callable(self._answer_presenter):
+                    answer = self._answer_presenter(
+                        answer, user_text=getattr(self, "_last_user_text", ""))
                 if answer.strip():
                     return AgentStepDecision.complete(answer)
             # A completion with a missing or non-text answer is its own refusal,

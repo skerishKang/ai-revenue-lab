@@ -2778,6 +2778,7 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
     allowed_tool_ids = _scope_allowed_tool_ids(tool_arguments)
     context_cache: dict[str, Any] = {}
     from app.pc_context_compaction import PCContextCompactor, PCContextCompactionError
+    from app.pc_context_continuation import checkpoint_answer, plain_user_answer
     compactor = PCContextCompactor(store=compaction_store, store_factory=compaction_store_factory)
     budget_cache = {"resolved": compaction_token_budget is not None, "value": compaction_token_budget}
 
@@ -3153,6 +3154,8 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         select_step=select_step, static_arguments=static_arguments,
         allowed_tool_ids=allowed_tool_ids,
         record_scope=record_scope,
+        answer_presenter=plain_user_answer,
+        checkpoint_answer=checkpoint_answer,
     )
     driver.configure_messages = lambda messages: compactor.configure_messages(messages)
     driver.prepare_native_messages = prepare_native_messages

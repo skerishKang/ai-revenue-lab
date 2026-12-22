@@ -31,17 +31,10 @@ async def _engine_pc_public_output(history_store: Any, *, payload: dict, uid: st
         device_id = await _output_device(history_store, uid=uid, dispatch=dispatch, device_id=device_id,
                                          run_id=payload["run_id"])
         last_progress = None
-        retried = False
         while True:
-            try:
-                ref = await store(user_id=uid, subject_id=payload["subject_id"],
-                                  run_id=payload["run_id"], device_id=device_id,
-                                  dispatch_id=dispatch["dispatch_id"], content=output)
-            except Exception:
-                if retried:
-                    return None, _error(503, "pc_output_store_unavailable")
-                retried = True
-                continue
+            ref = await store(user_id=uid, subject_id=payload["subject_id"],
+                              run_id=payload["run_id"], device_id=device_id,
+                              dispatch_id=dispatch["dispatch_id"], content=output)
             if not isinstance(ref, dict) or ref.get("pending") is not True:
                 preview = _output_preview(ref)
                 return {"output": preview, "output_ref": ref}, None

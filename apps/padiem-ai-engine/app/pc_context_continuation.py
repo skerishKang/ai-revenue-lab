@@ -115,36 +115,58 @@ def _is_code_request(text: object) -> bool:
     ) is not None
 
 
-_INTERNAL_TOKEN = re.compile(
-    r"claw\.pc\.[a-z_]+|pc_shell_read|pc_files_[a-z_]+|pc_output_[a-z_]+|"
-    r"output_ref|dispatch_id|tool_call_id|tool_id|next_offset|\bjson\b",
-    re.IGNORECASE,
+_TOOL_NAME = re.compile(r"claw\.pc\.[a-z_]+|pc_shell_read|pc_(?:files|output)_[a-z_]+")
+_CODE_LIKE = re.compile(
+    r"(?m)^\s*(?:def|class|function|import|from|const|let|var|return|#include|package)"
 )
-
-
-_ENVELOPE_KEYS = frozenset({
-    "tool_id", "dispatch_id", "output_ref", "next_offset", "size_bytes",
-    "action", "tool_calls", "unit",
+_CHUNK_KEYS = frozenset({
+    "ok", "unit", "size_bytes", "offset", "next_offset", "eof", "text",
+    "partial", "text_chars", "encoding", "truncated", "truncation_reason",
+    "has_more", "next_cursor", "source_complete",
+})
+_CHUNK_REQUIRED = frozenset({
+    "ok", "unit", "size_bytes", "offset", "next_offset", "eof", "text",
+})
+_LINE_KEYS = frozenset({
+    "ok", "unit", "size_bytes", "start_line", "line_count", "text", "eof",
+    "partial", "truncated", "truncation_reason", "has_more", "next_cursor",
+    "source_complete",
+})
+_LINE_REQUIRED = frozenset({
+    "ok", "unit", "size_bytes", "start_line", "line_count", "text", "eof",
+    "truncated", "source_complete",
 })
 
 
 def _is_tool_envelope(value: object) -> bool:
     if isinstance(value, dict):
-        if set(value) & _ENVELOPE_KEYS:
+        keys = set(value)
+        tool_id = value.get("tool_id")
+        if (isinstance(tool_id, str) and tool_id.startswith("claw.pc.")
+                and "output" in keys):
             return True
-        return any(_is_tool_envelope(item) for item in value.values())
+        if keys == {"action", "answer"} and value.get("action") == "complete":
+            return isinstance(value.get("answer"), str)
+        if _CHUNK_REQUIRED <= keys <= _CHUNK_KEYS:
+            return True
+        if _LINE_REQUIRED <= keys <= _LINE_KEYS:
+            return True
+        return False
     if isinstance(value, list):
-        return any(_is_tool_envelope(item) for item in value)
+        return bool(value) and all(_is_tool_envelope(item) for item in value)
     return False
 
 
 def _unwrap(value: object) -> str:
     if isinstance(value, dict):
+        tool_id = value.get("tool_id")
+        if isinstance(tool_id, str) and tool_id.startswith("claw.pc."):
+            return _unwrap(value.get("output"))
         for key in ("answer", "text", "content", "message", "output"):
             inner = value.get(key)
             if isinstance(inner, str):
                 stripped = inner.strip()
-                if stripped.startswith("{") or stripped.startswith("["):
+                if stripped.startswith(("{", "[")):
                     try:
                         nested = _unwrap(json.loads(stripped))
                     except (TypeError, ValueError):
@@ -166,45 +188,25 @@ def _unwrap(value: object) -> str:
 
 
 def plain_user_answer(text: object, *, user_text: object = "") -> str:
-    """Present a PC answer as plain Korean unless code was requested."""
+    """Unwrap only a definite tool envelope; keep file content and code intact."""
     if not isinstance(text, str):
         return ""
     raw = text.strip()
-    if not raw or _is_code_request(user_text):
+    if not raw:
         return raw
-    if raw[:1] in "[{":
+    if raw.startswith(("{", "[")):
         try:
             parsed_raw = json.loads(raw)
         except (TypeError, ValueError):
             parsed_raw = None
         if _is_tool_envelope(parsed_raw):
             unwrapped = _unwrap(parsed_raw)
-            if unwrapped:
-                raw = unwrapped.strip()
-    code_like = re.search(
-        r"(?m)^\s*(?:def|class|function|import|from|const|let|var|return|#include|package)\b",
-        raw,
-    ) is not None
-    if code_like and "claw.pc." not in raw:
+            if unwrapped.strip():
+                return unwrapped.strip()
         return raw
-    lines = []
-    blocked = False
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if (stripped.startswith("{") or stripped.startswith("[")) and _INTERNAL_TOKEN.search(line):
-            blocked = True
-            continue
-        lines.append(line)
-    if blocked and not any(line.strip() for line in lines):
-        return ""
-    cleaned = "\n".join(lines).strip()
-    if not cleaned:
-        return "" if blocked else raw
-    cleaned = cleaned.replace("pc_shell_read", "보관된 출력")
-    cleaned = re.sub(r"claw\.pc\.[a-z_]+", "PC 작업", cleaned)
-    cleaned = re.sub(r"pc_(?:files|output)_[a-z_]+", "PC 작업", cleaned)
-    return cleaned
-
+    if _is_code_request(user_text) or _CODE_LIKE.search(raw):
+        return raw
+    return _TOOL_NAME.sub("PC 작업", raw)
 
 def _status_of(observation: Mapping) -> str:
     output = observation.get("output")
