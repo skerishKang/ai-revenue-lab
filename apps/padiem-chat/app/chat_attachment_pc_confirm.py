@@ -25,6 +25,7 @@ from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS
 from .pc_command_confirmation import (
     ACTION_PC_COMMAND,
     STATUS_AWAITING_CONFIRMATION,
+    STATUS_EXPIRED,
     binds_row_to_turn,
     is_affirmative_reply,
     select_pending_command_row,
@@ -48,6 +49,12 @@ ATTACHMENT_SAVE_PC_REFUSED = (
 ATTACHMENT_SAVE_CARD_CHANGED = (
     "물어본 저장 내용을 그대로 다시 확인하지 못해 저장하지 않았어요. "
     "파일을 다시 첨부해 요청해 주세요."
+)
+ATTACHMENT_SAVE_CARD_EXPIRED = (
+    "확인할 수 있는 시간이 지나 저장하지 않았어요. 파일을 다시 첨부해 요청해 주세요."
+)
+ATTACHMENT_SAVE_SEND_KEPT_ONLY = (
+    "저장할 수 있는 첨부만 이름과 함께 따로 보내 주세요."
 )
 
 
@@ -112,7 +119,7 @@ def _failed(answer: str, conversation_id: str | None = None) -> dict[str, Any]:
 
 async def ask_attachment_save(
     request: Any, store: Any, *, uid: str, workspace_id: str, device_id: str,
-    user_text: str, entries: list[dict[str, Any]], conversation_id: str | None,
+    roots: Any, user_text: str, entries: list[dict[str, Any]], conversation_id: str | None,
 ) -> dict[str, Any]:
     """Store the question with the PC it is about; nothing is sent to the PC."""
     kept = [entry for entry in entries
@@ -127,6 +134,15 @@ async def ask_attachment_save(
         notes.append(NOT_KEPT_PREFIX + ", ".join(not_kept))
     if not kept:
         return _failed("\n".join([ATTACHMENT_SAVE_ANSWER_FAILED, *notes]))
+    if notes:
+        # "네" plans the paths again from the kept files alone. A name written
+        # for a file that is not kept must not move to one that is.
+        again, _unclear = plan_attachment_paths(
+            roots, user_text, [entry["name"] for entry in kept],
+        )
+        if again != [entry["path"] for entry in kept]:
+            return _failed("\n".join([
+                ATTACHMENT_SAVE_ANSWER_FAILED, *notes, ATTACHMENT_SAVE_SEND_KEPT_ONLY]))
     question = secrets.token_hex(4)
     cards = [_pending_summary({
         **entry, "device_id": device_id, "question": question,
@@ -158,19 +174,27 @@ async def ask_attachment_save(
         )
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="question", exc=exc)
-    return {"answer": answer, "turn_status": "needs_confirmation", "conversation_id": cid}
+    return {"answer": answer, "turn_status": "needs_confirmation",
+            "conversation_id": cid, "recorded": True}
 
 
 async def _question_cards(
     store: Any, uid: str, conversation_id: str,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str] | None:
-    """The cards of the one question this turn answers, and its stored text."""
+    """The cards of the one question this turn answers, and its stored text.
+
+    No cards means the question is this turn's, but its window has closed.
+    """
     rows = await store.list_recent_claw_runs(uid, conversation_id=conversation_id)
     lead = select_pending_command_row(
         rows, conversation_id=conversation_id, now=datetime.now(timezone.utc),
     )
+    if lead is None:
+        # The window closed on this question. It is only told, never run.
+        lead = next((row for row in rows if row.get("action") == ACTION_PC_COMMAND
+                     and row.get("status") == STATUS_EXPIRED), None)
     asked = _parse_pending_summary(lead.get("result_summary")) if lead is not None else None
-    if asked is None:
+    if lead is None or asked is None:
         return None
     context = await store.get_conversation_model_context(
         uid, conversation_id, product_scope=PRODUCT_SCOPE_CHAT,
@@ -184,6 +208,8 @@ async def _question_cards(
     )
     if not isinstance(turn, str) or not binds_row_to_turn(lead, turn):
         return None
+    if lead.get("status") == STATUS_EXPIRED:
+        return [], turn
     cards: dict[int, tuple[str, dict[str, Any]]] = {}
     for row in rows:
         card = _parse_pending_summary(row.get("result_summary"))
@@ -275,6 +301,10 @@ async def resolve_pending_attachment_save(
     if asked is None:
         return None
     cards, turn = asked
+    if not cards:
+        payload = _failed(ATTACHMENT_SAVE_CARD_EXPIRED, conversation_id)
+        await save.record_plain_answer(store, uid, conversation_id, user_text, payload)
+        return payload
     taken = await _take_cards(store, uid, cards)
     if taken is None:
         return None
@@ -289,15 +319,7 @@ async def resolve_pending_attachment_save(
         except Exception as exc:
             log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="run", exc=exc)
             payload = _failed(ATTACHMENT_SAVE_ANSWER_FAILED, conversation_id)
-    if not payload.pop("recorded", False):
-        # Nothing ran, so no run holds this turn: keep it as a plain exchange.
-        try:
-            await store.append_exchange(
-                uid, conversation_id, user_text, payload["answer"],
-                product_scope=PRODUCT_SCOPE_CHAT,
-            )
-        except Exception as exc:
-            log_swallowed_failure(_LOG, event="chat_attachment_pc_confirm", stage="exchange", exc=exc)
+    await save.record_plain_answer(store, uid, conversation_id, user_text, payload)
     return payload
 
 
@@ -316,6 +338,7 @@ async def pending_attachment_response(
 
 __all__ = [
     "ATTACHMENT_SAVE_CARD_CHANGED",
+    "ATTACHMENT_SAVE_CARD_EXPIRED",
     "ATTACHMENT_SAVE_PC_OFFLINE",
     "NOT_KEPT_PREFIX",
     "ask_attachment_save",

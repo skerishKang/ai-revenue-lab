@@ -721,7 +721,7 @@ async def _answer_orchestration_intake(
         or confirmation_followup(stored_messages, user_text)
     )
     request.state.pc_confirmation_text = confirmation_text
-    from .chat_attachment_pc_save import pending_attachment_response
+    from .chat_attachment_pc_confirm import pending_attachment_response
     confirmed_attachment = await pending_attachment_response(
         request, uid=uid, user_text=user_text, conversation_id=conversation_id,
     )
@@ -1361,9 +1361,10 @@ async def _answer_model_first(
     # #7841: a reason belongs to this turn only; a reused context must not
     # inherit the previous turn's word.
     reset_wait_reason()
-    tools = pc_tools_for_context(
-        pc_context, user_text, confirmation_text=confirmation_text,
-    )
+    tools = pc_tools_for_context(pc_context, user_text)
+    if confirmation_text is not None:
+        # "네" to a PC question: the question, not this word, says which work it is.
+        tools = pc_tools_for_context(pc_context, user_text, confirmation_text=confirmation_text)
     # #7841: the count this turn actually handed the model. A number, not a list:
     # tool names, the device and the account stay out of the timing line.
     timing.set_pc_tools_offered(len(tools))
@@ -1373,10 +1374,12 @@ async def _answer_model_first(
     tool_choice = "auto"
     # The browser sends no device id on an ordinary turn, so an id in the body is
     # the turn naming a device; every other turn has to earn it with its words.
-    if tools and (
-        confirmation_text is not None
-        or pc_task_intent(user_text, requested_device=bool(raw.get("device_id")))
+    pressed = confirmation_text is not None
+    if tools and pc_task_intent(
+        user_text, requested_device=bool(raw.get("device_id")),
     ):
+        pressed = True
+    if tools and pressed:
         tool_choice = "required"
         timing.set_forced(FORCED_REQUIRED)
     context = grounding_context

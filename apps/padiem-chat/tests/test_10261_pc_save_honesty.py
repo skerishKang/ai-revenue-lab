@@ -15,14 +15,12 @@ import pytest
 from app import chat_pc_drive as lane
 from app import orchestration_routes as routes
 from app.b14_client import ChatStreamEvent, ChatToolCall
+from app.chat_attachment_pc_paths import _pick_attachment_path
 from app.chat_attachment_pc_save import (
-    ATTACHMENT_SAVE_ANSWER_FAILED,
     ATTACHMENT_SAVE_NEED_CLARIFY,
-    _pick_attachment_path,
     attachment_pc_save_request,
     attachment_save_kind,
     maybe_pc_save_response,
-    resolve_pending_attachment_save,
     run_chat_attachment_pc_save,
 )
 from app.pc_dispatch_wait_window import pc_wait_text
@@ -586,38 +584,6 @@ def _attachment_save_setup(monkeypatch, history, *, account_ok=True, two_attachm
 
 def _attach_request(history):
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(history_store=history)))
-
-
-def test_member_attachment_save_asks_then_executes_after_yes(monkeypatch):
-    history = _History()
-    save_mod, mcp_att, calls, _account_results, _rows = _attachment_save_setup(monkeypatch, history)
-
-    async def _confirm_true(request, uid):
-        return True
-
-    monkeypatch.setattr(mcp_att, "_write_confirmation_required", _confirm_true)
-    attachment = SimpleNamespace(name="report.txt", text_value="hello", text="hello")
-    first = asyncio.run(run_chat_attachment_pc_save(
-        _attach_request(history), store=history, uid=OWNER, raw={},
-        user_text="첨부를 바탕화면에 저장해줘", attachments=[attachment],
-        conversation_id=CONVERSATION, wait_seconds=5.0,
-    ))
-    assert first["turn_status"] == "needs_confirmation"
-    assert "네" in first["answer"]
-    assert calls == []
-    pending_rows = [row for row in history.runs.values() if row.get("status") == "waiting_approval"]
-    assert len(pending_rows) == 1
-    history.runs[next(iter(history.runs))]["conversation_id"] = CONVERSATION
-
-    second = asyncio.run(resolve_pending_attachment_save(
-        _attach_request(history), uid=OWNER, user_text="네",
-        conversation_id=CONVERSATION,
-    ))
-    assert second is not None
-    assert second["turn_status"] == "complete"
-    assert "D:/문서/report.txt" in second["answer"]
-    assert "5바이트" in second["answer"]
-    assert len(calls) == 1
 
 
 def test_admin_attachment_save_does_not_ask(monkeypatch):

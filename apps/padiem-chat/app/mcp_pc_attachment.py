@@ -35,6 +35,8 @@ from .tus_core import max_upload_bytes
 
 _LOG = logging.getLogger(__name__)
 PC_WRITE_ATTACHMENT_TOOL_NAME = "pc_write_attachment"
+#: Marks the commands of a save Chat itself started in their call reference.
+CHAT_SAVE_REF = "chat-"
 _JOB_ID = re.compile(r"dsp_[0-9a-f]{32}\Z")
 _IMAGE_MEDIA = frozenset({"image/png", "image/jpeg", "image/webp"})
 _ATTACHMENT_MEDIA = frozenset(ACCEPTED_MEDIA) | _IMAGE_MEDIA
@@ -231,9 +233,15 @@ async def _dispatch(request, *, command, run_id, device_id, trusted_owner, targe
 
 async def queue_attachment_commands(
     request, *, run_id, device_id, trusted_owner, loaded, target, attachment_id, path,
+    chat_save=None,
 ):
-    """Queue the shared chunk + commit commands for one attachment transfer."""
+    """Queue the shared chunk + commit commands for one attachment transfer.
+
+    ``chat_save`` marks a save Chat itself started: its last command carries what
+    the result route needs to end that run when the PC reports after the turn.
+    """
     token = new_attachment_transfer_token()
+    ref_token = token if chat_save is None else CHAT_SAVE_REF + token
     root = target["root"]
     target_path = target["target_path"]
     relative = target["relative"]
@@ -251,7 +259,7 @@ async def queue_attachment_commands(
         dispatched, failure = await _dispatch(
             request, command=command, run_id=run_id, device_id=device_id,
             trusted_owner=trusted_owner, target=target["target"],
-            call_ref=_call_ref(run_id, token, str(offset)),
+            call_ref=_call_ref(run_id, ref_token, str(offset)),
         )
         if failure is not None or dispatched is None:
             return None, failure or _failure("pc_attachment_dispatch_failed", "PC로 첨부 전송을 준비하지 못했습니다.")
@@ -271,11 +279,12 @@ async def queue_attachment_commands(
         "expected_bytes": loaded["size"],
         "expected_sha256": loaded["sha256"],
         "path": path,
+        **({"chat_save": chat_save} if chat_save is not None else {}),
     }
     dispatched, failure = await _dispatch(
         request, command=commit, run_id=run_id, device_id=device_id,
         trusted_owner=trusted_owner, target=target["target"],
-        call_ref=_call_ref(run_id, token, "commit"),
+        call_ref=_call_ref(run_id, ref_token, "commit"),
         job_operation=operation,
     )
     if failure is not None or dispatched is None:

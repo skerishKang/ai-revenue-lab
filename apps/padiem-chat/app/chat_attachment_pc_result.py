@@ -10,13 +10,14 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .mcp_pc_attachment import parse_pc_write_account
+from .mcp_pc_attachment import CHAT_SAVE_REF, parse_pc_write_account
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
 ATTACHMENT_SAVE_ANSWER_FAILED = "PC에 저장하지 못했어요. 다시 시도해 주세요."
 FAILED_NAMES_PREFIX = "저장하지 못한 첨부: "
+SAVE_TITLE_PREFIX = "PC 파일 저장: "
 UNCONFIRMED_NAMES_PREFIX = "PC에서 저장 결과를 받지 못한 첨부: "
 
 
@@ -67,8 +68,19 @@ async def settle_attachment_save(
         await store.append_step_result_message(
             user_id=uid, run_id=run_id, message_id=message_id, content=answer,
         )
+        await store.update_claw_run_status(uid, run_id, status)
     except Exception as exc:
         log_swallowed_failure(_LOG, event="chat_attachment_pc_result", stage="append_answer", exc=exc)
+
+
+def is_chat_save_part(dispatch: Mapping[str, Any]) -> bool:
+    """One transfer command of a save Chat started.
+
+    Its receipt is kept as the stored original only. The conversation shows the
+    one answer of the save, never a receipt per part.
+    """
+    call = dispatch.get("tool_call_ref")
+    return isinstance(call, str) and ":attachment:" + CHAT_SAVE_REF in call
 
 
 async def settle_attachment_result(
@@ -77,11 +89,9 @@ async def settle_attachment_result(
     """The PC reported the last command of an attachment save.
 
     Called for every stored PC result, so anything that is not that command
-    returns before a read. Only a run Chat itself started carries
-    ``chat_save``; an outside connector's save keeps its own ending.
+    returns before a read. An outside connector's save keeps its own ending.
     """
-    call = dispatch.get("tool_call_ref")
-    if not isinstance(call, str) or ":attachment:" not in call or not call.endswith(":commit"):
+    if not is_chat_save_part(dispatch) or not dispatch["tool_call_ref"].endswith(":commit"):
         return
     try:
         row = await store.get_pc_output_dispatch_for_owner(
@@ -124,6 +134,12 @@ def run_result_reader(store: Any) -> Any:
         )
         if isinstance(row, Mapping) and row.get("content"):
             return {"answer": row["content"], "answer_source": "pc_command_result"}
+        run = await first(
+            "SELECT title FROM claw_run_history WHERE run_id=? AND user_id=? "
+            "AND action='pc_files_query'", run_id, user_id,
+        )
+        if isinstance(run, Mapping) and str(run.get("title") or "").startswith(SAVE_TITLE_PREFIX):
+            return None  # its other messages are transfer receipts, not an answer
         return await base(user_id, run_id, conversation_id)
 
     return read
@@ -132,8 +148,10 @@ def run_result_reader(store: Any) -> Any:
 __all__ = [
     "ATTACHMENT_SAVE_ANSWER_FAILED",
     "FAILED_NAMES_PREFIX",
+    "SAVE_TITLE_PREFIX",
     "UNCONFIRMED_NAMES_PREFIX",
     "failed_answer",
+    "is_chat_save_part",
     "run_result_reader",
     "saved_answer",
     "saved_message_id",

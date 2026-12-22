@@ -27,14 +27,18 @@ async def run_open_state(store: Any, *, user_id: str, run_id: str) -> dict:
         "WHERE user_id=? AND run_id=? AND state='failed' LIMIT 1",
         user_id, run_id,
     )
+    # The command whose end is the run's end: the only one there is, or the
+    # last command of an attachment save, which is sent after all of its parts.
     single = await store._first(
         "SELECT candidate.state, candidate.nonce_sha256, "
         "candidate.expires_at, candidate.termination "
         "FROM oracle_mesh_dispatch AS candidate "
         "WHERE candidate.user_id=? AND candidate.run_id=? "
-        "AND NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS other "
+        "AND (NOT EXISTS (SELECT 1 FROM oracle_mesh_dispatch AS other "
         "WHERE other.user_id=candidate.user_id AND other.run_id=candidate.run_id "
-        "AND other.dispatch_id<>candidate.dispatch_id) LIMIT 1",
+        "AND other.dispatch_id<>candidate.dispatch_id) "
+        "OR (instr(candidate.tool_call_ref, ':attachment:') > 0 "
+        "AND substr(candidate.tool_call_ref, -7) = ':commit')) LIMIT 1",
         user_id, run_id,
     )
     reason = None

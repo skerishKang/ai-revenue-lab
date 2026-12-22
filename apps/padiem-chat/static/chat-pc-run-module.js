@@ -42,10 +42,10 @@
         });
       }
 
-      async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
-        const { run_id: runId, conversation_id: conversationId } = handle;
+      // Reads one accepted run until it ends. `undefined` means this screen moved on,
+      // `null` that the run could not be read.
+      async function followPcRun(article, runId, conversationId, signal, product) {
         const owner = deps.authState.user;
-        if (!runId || !conversationId) return;
         // #7543: the chat_pcq row is promoted by a later signed Engine callback.
         // A poll that lands on another worker before that callback commits can
         // answer 404. Treat a short run of 404s as not-yet-promoted and keep
@@ -85,12 +85,12 @@
               notFoundRounds += 1;
               continue;
             }
-            return;
+            return null;
           }
           notFoundRounds = 0;
           const data = await response.json();
           const result = data?.result;
-          if (!result || result.run_id !== runId || result.conversation_id !== conversationId) return;
+          if (!result || result.run_id !== runId || result.conversation_id !== conversationId) return null;
           if (deps.authState.user !== owner || deps.conversationState.getConversationId?.(product) !== conversationId
               || !article.isConnected || signal.aborted) return;
           showQueueLine(article, runId, result.status === "pending" || result.status === "running"
@@ -106,6 +106,50 @@
             }
             continue;
           }
+          return result;
+        }
+      }
+
+      // Several files of one request are several runs. Every one of them is followed to its
+      // end, and what already ended stays on the screen beside the later results.
+      async function waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product) {
+        const lines = typeof handle.pc_settled_answer === "string" ? [handle.pc_settled_answer] : [];
+        let failed = handle.pc_settled_failed === true;
+        for (const run of runs) {
+          const result = await followPcRun(article, run.run_id, handle.conversation_id, signal, product);
+          if (result === undefined) return;
+          const told = typeof result?.answer === "string" && result.answer_source === "pc_command_result";
+          if (result?.status !== "completed" || !told) failed = true;
+          const line = told ? result.answer : run.no_result;
+          if (typeof line === "string" && line) lines.push(line);
+          resolvedPcRuns.add(run.run_id);
+          const paragraph = document.createElement("p");
+          paragraph.textContent = lines.join("\n");
+          const content = article.querySelector(".assistant-content");
+          content.replaceChildren();
+          content.appendChild(paragraph);
+        }
+        window.PadiemChatLifecycle?.setTaskHint?.(article, null);
+        window.PadiemChatLifecycle?.releasePreparingRuntimeLabel?.(article);
+        deps.showPcRuntimeStatus(article, failed ? "run_failed" : "run_completed");
+        deps.conversationState.setProduct?.(product);
+        deps.conversationState.commitAssistant(outboundMessages, lines.join("\n"));
+        deps.conversationState.setProduct?.(deps.conversationProduct);
+        PadiemChatLifecycle.set(article, failed
+          ? deps.MESSAGE_LIFECYCLE.FAILED : deps.MESSAGE_LIFECYCLE.COMPLETED);
+        if (deps.authState.authenticated) deps.loadRecentConversations();
+      }
+
+      async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
+        const { run_id: runId, conversation_id: conversationId } = handle;
+        if (!runId || !conversationId) return;
+        const runs = Array.isArray(handle.pc_pending_runs)
+          ? handle.pc_pending_runs.filter((run) => typeof run?.run_id === "string" && run.run_id) : [];
+        if (runs.length > 1 || (runs.length === 1 && typeof handle.pc_settled_answer === "string")) {
+          return waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product);
+        }
+        const result = await followPcRun(article, runId, conversationId, signal, product);
+        if (result) {
           if (result.status !== "completed" || typeof result.answer !== "string") {
             window.PadiemChatLifecycle?.setTaskHint?.(article, null);
             if (result.status === "cancelled") {
