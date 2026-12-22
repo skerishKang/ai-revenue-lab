@@ -761,7 +761,7 @@ Object.assign(SCENARIOS, {
       return tab ? tab.dataset.platform : "";
     };
     const snap = () => ({
-      title: text(find(s, "councilSnsTitle")),
+      title: text(find(s, "councilSnsResultTitle")),
       platform: activePlatform(),
       previewHidden: find(s, "councilSnsPreview").hidden,
       outputHidden: find(s, "councilSnsOutput").hidden,

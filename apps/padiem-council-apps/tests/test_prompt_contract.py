@@ -122,7 +122,8 @@ def test_book_prompt_keeps_the_no_fabrication_boundary() -> None:
     prompt = council.meeting.buildBookPrompt(["[기록: 10월 주민 민원 회의.txt]\n본문"])
     assert prompt.startswith("다음은 사용자가 선택한 활동 기록 본문입니다. 각 기록의 이름을 출처로 유지하세요.")
     assert "[기록: 10월 주민 민원 회의.txt]\n본문" in prompt
-    assert "1. 책/활동집 제목 후보 3개" in prompt
+    assert "1. 책/활동집 제목 하나 (첫 줄에 제목만 한 줄로)" in prompt
+    assert "작성 과정·근거 구분을 설명하는 문장은 본문에 쓰지 마세요." in prompt
     assert "2. 목차 (5-8장)" in prompt
     assert "3. 각 장별 원고 초안 (200-400자)" in prompt
     assert "4. 마무리 인사" in prompt

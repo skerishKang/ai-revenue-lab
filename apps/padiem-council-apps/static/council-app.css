@@ -2549,6 +2549,16 @@ html[data-style="minimal"] .council-workspace-bar {
 .council-record-moves .council-record-move { min-width: 44px; min-height: 44px; }
 .council-label-text { white-space: nowrap; }
 .council-required { color: var(--text); font-weight: 700; }
+/* #10262 3: 빈 필수 칸을 비우고 생성하면 그 칸 바로 아래에 붙는 안내. */
+.council-required-hint {
+  display: block;
+  color: var(--council-danger);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.council-form [aria-invalid="true"] { border-color: var(--council-danger); }
 /* #7575 2차 CTO 검토: 좁은 화면에서도 띠에 도구 이름을 남기고, '처음으로'는
    내용 폭만큼만 차지하게 한다(390에서 전체 폭 350px → 내용 폭). */
 @media (max-width: 767px) {
@@ -3602,7 +3612,7 @@ html[data-style="minimal"] .council-card:not(.active):focus-within {
   html.council-in-workspace .council-card-body > .council-form > .council-photos,
   html.council-in-workspace .council-card-body > .council-form > .council-tool-notice,
   html.council-in-workspace .council-card-body > .council-form > .council-form-actions,
-  html.council-in-workspace .council-card-body > .council-form > #councilSnsTitle,
+  html.council-in-workspace .council-card-body > .council-form > #councilSnsResultTitle,
   html.council-in-workspace .council-card-body > .council-form > label:has(textarea) {
     grid-column: 1 / -1;
   }
