@@ -76,6 +76,7 @@ from app.pilot.gateway import (
 )
 from app.pilot.b14_runtime_config import runtime_config
 from app.pilot.b14_timeout_policy import (
+    attempt_wall_seconds,
     final_stream_attempt,
     get_timeout_policy,
 )
@@ -1057,8 +1058,19 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     attempt_timeout = timeout_policy.stream_first_token_seconds
                     chain_limits_attempt = False
                 else:
-                    attempt_timeout = min(timeout_policy.attempt_seconds, remaining_chain)
-                    chain_limits_attempt = remaining_chain <= timeout_policy.attempt_seconds
+                    # While another candidate remains, this attempt keeps one
+                    # first-byte window for every successor instead of holding
+                    # the rest of the chain to its own wall: a thought-only
+                    # candidate used to spend the whole budget and the next
+                    # candidate was never called. The same limit covers a
+                    # candidate that streams only its thinking — the wall
+                    # wraps the pre-answer buffering, whatever bytes arrived.
+                    successors_left = len(attempt_candidates) - 1 - attempt_index
+                    attempt_wall = attempt_wall_seconds(
+                        timeout_policy, remaining_chain, successors_left,
+                    )
+                    attempt_timeout = min(timeout_policy.attempt_seconds, attempt_wall)
+                    chain_limits_attempt = attempt_wall <= attempt_timeout
 
                 if tools_declared:
                     # #4727: a fallback candidate is a different provider wire, so

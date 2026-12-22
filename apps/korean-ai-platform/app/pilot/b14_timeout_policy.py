@@ -176,6 +176,49 @@ def first_byte_bound_is_attempt_total() -> bool:
     return _FINAL_COMPLETED_ATTEMPT.get()
 
 
+def successor_reserve_seconds(
+    policy: B14TimeoutPolicy, remaining_seconds: float, successors: int,
+) -> float:
+    """Chain seconds kept for the candidates still behind the current attempt.
+
+    A candidate with a next-ranked candidate behind it must not spend the time
+    that successor needs: 12-22 production calls timed out on the first
+    candidate's first byte, the second candidate held the rest of the chain to
+    its wall, and the third candidate was never dispatched (chain_budget with
+    ``dispatched=false``) — 5 of 24 calls that day.
+
+    The unit is the configured first-byte window (``first_byte_seconds``),
+    never a new number: the measured later-rank first tokens (3 days, 66 calls)
+    stay under 9 s with a 3.9 s p90, and later-rank completed answers under
+    8 s, so one window covers every observed successor with headroom. A chain
+    that cannot afford one window per successor (a long roster, little time
+    left) splits what remains evenly instead: the reserve never exceeds the
+    equal share, so no candidate is left without a turn.
+    """
+    if successors <= 0:
+        return 0.0
+    fair_share = remaining_seconds / (successors + 1)
+    return min(policy.first_byte_seconds, fair_share)
+
+
+def attempt_wall_seconds(
+    policy: B14TimeoutPolicy, remaining_seconds: float, successors: int,
+) -> float:
+    """The pre-answer wall of one attempt that still has ``successors`` behind it.
+
+    With no successor left the whole remaining chain is returned: the last
+    candidate keeps the generous wait it has today (streaming: the streaming
+    first-token budget; completed: the attempt budget) and nothing here clips
+    it. Otherwise the attempt may use what is left after one reserve per
+    successor, and never less than an equal share of the remaining budget.
+    """
+    if successors <= 0:
+        return remaining_seconds
+    reserve = successor_reserve_seconds(policy, remaining_seconds, successors)
+    fair_share = remaining_seconds / (successors + 1)
+    return max(remaining_seconds - reserve * successors, fair_share)
+
+
 def effective_first_byte_seconds(policy: B14TimeoutPolicy | None = None) -> float:
     """The first-byte limit for the current call (see the final-attempt scopes)."""
     stream_budget = final_stream_first_token_seconds()
