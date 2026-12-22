@@ -274,7 +274,30 @@ def test_a_members_search_that_cannot_start_is_refused_the_same(tree, where):
 
 # -- a folder this user may not open --------------------------------------------------------------
 @pytest.fixture()
-def closed(tmp_path):
+def plain_rights():
+    """This process without its administrator privileges (backup rights open any folder)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel, security = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    security.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    security.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD,
+                                               ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+    token, size, before = wintypes.HANDLE(), wintypes.DWORD(), ctypes.create_string_buffer(4096)
+    assert security.OpenProcessToken(kernel.GetCurrentProcess(), 0x28, ctypes.byref(token))  # adjust, query
+    assert security.AdjustTokenPrivileges(token, True, None, len(before), before, ctypes.byref(size))
+    yield
+    security.AdjustTokenPrivileges(token, False, before, 0, None, None)
+
+
+@pytest.fixture()
+def closed(plain_rights):
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix="padiem-closed-") as place:
+        yield from _closed(Path(place))
+
+
+def _closed(tmp_path):
     root = tmp_path / "섞인 폴더"
     for name in ("가", "나 닫힘", "다"):
         (root / name).mkdir(parents=True)
