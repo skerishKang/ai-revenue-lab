@@ -6,7 +6,6 @@ tools, never file contents or a model-supplied completion claim.
 from __future__ import annotations
 
 from collections.abc import Mapping
-import json
 
 
 _MUTATIONS = {
@@ -113,7 +112,7 @@ def append_pc_action_facts(answer: str, observations) -> str:
             continue
         fact = _fact(operation, status, reason)
         if isinstance(path, str) and path:
-            fact = f"파일 {json.dumps(path, ensure_ascii=False)}: {fact}"
+            fact = f"파일 {path}: {fact}"
         if fact not in answer and fact not in notes:
             notes.append(fact)
     pending_note = "PC 작업은 아직 진행 중입니다. 완료 여부는 작업 상태에서 확인할 수 있습니다."

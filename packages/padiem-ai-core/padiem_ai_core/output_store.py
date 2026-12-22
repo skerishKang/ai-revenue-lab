@@ -435,13 +435,14 @@ def _decode_page_window(data: bytes, *, final: bool) -> tuple[str, int]:
 
 class OutputStore:
     def __init__(self, directory, *, retention_seconds=DEFAULT_RETENTION_SECONDS,
-                 preview_chars=4096, clock=time.time):
+                 preview_chars=4096, clock=time.time, auto_cleanup=True):
         if retention_seconds <= 0 or preview_chars < 2:
             raise ValueError("retention must be positive and preview_chars at least 2")
         self.directory = Path(directory)
         self.retention_seconds = retention_seconds
         self.preview_chars = preview_chars
         self._clock = clock
+        self.auto_cleanup = auto_cleanup
 
     @staticmethod
     def _owner_key(owner):
@@ -482,7 +483,8 @@ class OutputStore:
             raise TypeError("output must be bytes or str")
         if not isinstance(source, str) or not source:
             raise ValueError("source must be a non-empty string")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         raw = output.encode("utf-8") if isinstance(output, str) else output
         handle = secrets.token_hex(32)
         path = self._path(handle, owner)
@@ -511,7 +513,8 @@ class OutputStore:
                       size: int, sha256: str, defer_metadata: bool = False,
                       timings: dict | None = None) -> dict:
         """Verify and durably publish the body before any deferred metadata."""
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         path = self._path(handle, owner)
         published = path.exists()
         started = time.perf_counter()
@@ -540,7 +543,8 @@ class OutputStore:
         """Read raw bytes in the caller's bounded window."""
         if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
             raise ValueError("offset and length must be non-negative integers")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         with self._path(handle, owner).open("rb") as stream:
             stream.seek(offset)
             return stream.read(length)
@@ -562,7 +566,8 @@ class OutputStore:
         """Read an immutable output page and report positions in stored bytes."""
         if type(offset) is not int or type(length) is not int or offset < 0 or length < 0:
             raise ValueError("offset and length must be non-negative integers")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         with self._path(handle, owner).open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             start = min(offset, size)
@@ -599,7 +604,8 @@ class OutputStore:
             raise ValueError("pattern must be a non-empty string")
         if type(max_hits) is not int or max_hits < 0:
             raise ValueError("max_hits must be a non-negative integer")
-        self.cleanup()
+        if self.auto_cleanup:
+            self.cleanup()
         hits = []
         needle = pattern.encode("utf-8")
         with self._path(handle, owner).open("rb") as stream:

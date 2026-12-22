@@ -340,7 +340,7 @@ def pc_response_error_code(data: Any) -> str:
     code = error.get("code") if isinstance(error, dict) else None
     if isinstance(code, str) and len(code) <= 80 and (
         code == "canonical_session_required"
-        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope)_[a-z0-9_]+", code)
+        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope|pc_output)_[a-z0-9_]+", code)
     ):
         return code
     return "unavailable"
@@ -893,9 +893,13 @@ class StructuredPCQueryStepDriver:
         static_arguments: Mapping[str, Any] | None = None,
         allowed_tool_ids: frozenset[str] | None = None,
         record_scope: Callable[..., Awaitable[None]] | None = None,
+        answer_presenter: Callable[..., str] | None = None,
+        checkpoint_answer: Callable[..., str] | None = None,
     ):
         self._select_step = select_step
         self._record_scope = record_scope
+        self._answer_presenter = answer_presenter
+        self._checkpoint_answer = checkpoint_answer
         # Supplied by the trusted plan, never by the model step. The model may
         # choose the tool id; it may not choose or widen the execution target.
         self._static_arguments = dict(static_arguments or {})
@@ -1013,6 +1017,7 @@ class StructuredPCQueryStepDriver:
             await self._record_scope()
 
     async def next_step(self, context: AgentStepContext, compiled_profile: Any) -> AgentStepDecision:
+        self._last_user_text = getattr(context, "input_text", "")
         if self._request_scope_enabled and self.declared_plan is not None and "claim" not in self.scope_state:
             # Consume the caller's interpretation before the first model step.
             # It is intersected with the server grants, never a new grant.
@@ -1048,8 +1053,17 @@ class StructuredPCQueryStepDriver:
                 try:
                     return self._decision(repaired, observations)
                 except PCQueryStepError:
+                    if observations and callable(self._checkpoint_answer):
+                        return self._finish(self._checkpoint_answer(
+                            observations, reason="model_step_invalid"), "completed")
                     return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
-        return self._decision(decision, observations)
+        try:
+            return self._decision(decision, observations)
+        except PCQueryStepError:
+            if observations and callable(self._checkpoint_answer):
+                return self._finish(self._checkpoint_answer(
+                    observations, reason="model_step_invalid"), "completed")
+            raise
 
     def _decision(self, decision, observations) -> AgentStepDecision:
         if not isinstance(decision, Mapping):
@@ -1057,7 +1071,11 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                return self._finish(answer, "completed")
+                if getattr(self, "_pc_gateway", None) is None and callable(self._answer_presenter):
+                    answer = self._answer_presenter(
+                        answer, user_text=getattr(self, "_last_user_text", ""))
+                if answer.strip():
+                    return self._finish(answer, "completed")
             # A completion with a missing or non-text answer is its own refusal,
             # not an unauthorized tool selection.
             raise PCQueryStepError(
