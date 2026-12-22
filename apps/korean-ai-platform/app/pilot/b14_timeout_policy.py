@@ -176,6 +176,33 @@ def first_byte_bound_is_attempt_total() -> bool:
     return _FINAL_COMPLETED_ATTEMPT.get()
 
 
+def stream_attempt_wall_seconds(
+    policy: B14TimeoutPolicy, remaining_seconds: float, successors: int,
+) -> float:
+    """Pre-answer wall of one streamed attempt that has ``successors`` behind it.
+
+    12-22 production calls: the first candidate's first byte timed out at 15 s,
+    the second candidate then held the rest of the 55 s chain to its own wall
+    and the third was recorded ``dispatched=false`` — never called (5 of 24
+    calls that day). While a candidate remains behind this attempt, the wall
+    keeps one configured first-byte window (``first_byte_seconds``, 15 s) for
+    every successor: ``max(first byte, remaining - 15 s x successors)``, capped
+    by what is left. The configured first-byte bound is the floor (a healthy
+    first candidate's answer start is not cut below the bound it always had),
+    and there is no equal-share split: with a long roster the early candidates
+    each get their first-byte window and whatever is left reaches the next one.
+
+    With no successor left (or nothing left in the chain) the remaining chain
+    seconds are returned unchanged: the last candidate keeps its own generous
+    rule, which the callers apply on top of this value.
+    """
+    if successors <= 0:
+        return remaining_seconds
+    per_successor = policy.first_byte_seconds
+    kept_for_successors = max(per_successor, remaining_seconds - per_successor * successors)
+    return min(remaining_seconds, kept_for_successors)
+
+
 def effective_first_byte_seconds(policy: B14TimeoutPolicy | None = None) -> float:
     """The first-byte limit for the current call (see the final-attempt scopes)."""
     stream_budget = final_stream_first_token_seconds()

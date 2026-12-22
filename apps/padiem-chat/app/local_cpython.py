@@ -79,10 +79,6 @@ from .orchestration_routes import install_orchestration_routes
 from .orchestration_stream import orchestration_stream_enabled, orchestration_stream_users
 from .project_files import D1ProjectFileStore
 from .queue_store_proxy import (
-    QueueBackedDriveStore,
-    QueueBackedPairingStore,
-    QueueBackedPresenceStore,
-    QueueForwardingHistoryStore,
     build_queue_client,
 )
 from .saved_outputs import D1SavedOutputStore
@@ -499,6 +495,7 @@ def _install_context_mark_drain(app, queue_client) -> None:
 
 def _install_pc_queue_stores(app: Any):
     """Connect the host to the queue authority and its opt-in device key routes."""
+    from .pc_queue_host_switch import attach_queue_stores, refuse_unswitched_host
     queue_client = build_queue_client(_queue_env())
     # #6460 step 2: the desktop lane deposits a one-shot typed value through
     # this same declared store door, so the value never enters the row.
@@ -518,12 +515,10 @@ def _install_pc_queue_stores(app: Any):
         # The same three replacements worker.py performs when its env selects
         # the queue. Production still defaults to D1; only a deployment that
         # explicitly sets PC_QUEUE_BACKEND=com2 takes this path.
-        app.state.pc_device_pairing_store = QueueBackedPairingStore(queue_client)
-        app.state.mesh_device_presence_store = QueueBackedPresenceStore(queue_client)
-        app.state.mesh_device_drive_store = QueueBackedDriveStore(queue_client)
-        app.state.history_store = QueueForwardingHistoryStore(
-            app.state.history_store, queue_client
-        )
+        attach_queue_stores(app, queue_client)
+    else:
+        # 운영 호스트인데 스위치가 com2 가 아니면 PC 기능만 확인 실패로 둔다.
+        refuse_unswitched_host(app, os.environ)
     return queue_client
 
 
@@ -767,7 +762,9 @@ def _install_local_host_state(
     # queue-backed store replaces pc_device_pairing_store below, but the queue
     # database has no users table; the adoption route and tool use this D1
     # resolver for the account id and the queue store only for the link write.
-    app.state.account_ref_resolver = app.state.pc_device_pairing_store
+    # It exposes that one lookup only, never the Chat D1 PC tables beside it.
+    from .account_ref_resolver import AccountRefResolver
+    app.state.account_ref_resolver = AccountRefResolver(app.state.pc_device_pairing_store)
     app.state.claw_pc_device_selection_store = D1PcDeviceSelectionStore(db)
     app.state.pc_pairing_install_url = (os.getenv("PC_AGENT_INSTALL_URL") or "").strip()
     _install_pc_helper_release_pins(app)
@@ -932,6 +929,13 @@ def _install_local_b14_gate(
             from .b14_model_ops_source import HttpsModelOpsSource
 
             app.state.b14_model_ops_source = HttpsModelOpsSource(
+                settings.b14_base_url,
+                os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
+            )
+            # The grade order Chat follows comes from the model server (#10261).
+            from .b14_tier_order_source import HttpsTierOrderSource
+
+            app.state.b14_tier_order_source = HttpsTierOrderSource(
                 settings.b14_base_url,
                 os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
             )

@@ -136,11 +136,11 @@ def _share_roots_of(roots):
     return share_roots_of(roots)
 
 
-def _list_header(**fields):
+def _list_header(term, **fields):
     # #9124: empty unless the file lane's direct switch is on; read where it is used.
-    from .pc_file_direct import list_header
+    from .pc_file_direct import list_header, list_named_header
 
-    return list_header(**fields)
+    return list_header(**fields) if term is None else list_named_header(term=term, **fields)
 
 #: The read-only status cadence the PC lane already uses: the Engine step driver and
 #: the browser recovery both space their polls by 2 seconds. It spaces GETs and ends
@@ -853,9 +853,9 @@ async def pc_file_exchange_browse(request: Request) -> JSONResponse:
         return run
     answer = await dispatch_oracle_mesh_command_intent(
         request,
-        command=_share_command_prefix([root]) + (_list_header(
-            root=root, relative=relative, offset=offset, page_size=_page_size(),
-        ) if term is None else "") + _pc_files_command(
+        command=_share_command_prefix([root]) + _list_header(
+            term, root=root, relative=relative, offset=offset, page_size=_page_size(),
+        ) + _pc_files_command(
             op="list", root=root, relative=relative,
             offset=offset, page_size=_page_size(), filter_term=term,
             registered_share_roots=_share_roots_of([root]),

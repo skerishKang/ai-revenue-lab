@@ -426,6 +426,11 @@ function Assert-Com2DeploySummary([string]$Summary) {
     #                                           was online before the deploy)
     #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
     #                                           harness mismatch is a warning)
+    #   cron_timer                              PASS, SKIP or ERROR (the COM2
+    #                                           scheduled timer could not be
+    #                                           started again after the deploy:
+    #                                           a warning with its own command,
+    #                                           never a reason to stop here)
     # Any ":FAIL" anywhere (the ai word included) still stops the release, as it
     # always did; the ai word has no other rule here.
     if (-not $Summary) {
@@ -439,6 +444,7 @@ function Assert-Com2DeploySummary([string]$Summary) {
         "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP", "INSTALL_PENDING")
         "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
         "tools_serialization" = @("PASS", "SKIP", "ERROR")
+        "cron_timer" = @("PASS", "SKIP", "ERROR")
     }
     foreach ($token in ($Summary -split "\s+")) {
         if ($token -notmatch "^([A-Za-z0-9_-]+):(.*)$") { continue }
@@ -1387,6 +1393,14 @@ else {
         Write-Info "file-lane source changed: installer needs approval (not run here)"
     }
     Assert-Com2DeploySummary $summaryLine
+    # The COM2 scheduled timer was running and could not be started again after
+    # the deploy. The services already run the new release, so this is a
+    # warning: it stays in the release summary with the command that starts it.
+    if ($summaryLine -match "(^|\s)cron_timer:ERROR(\s|$)") {
+        Add-Summary "CRON_TIMER_WARNING=COM2 scheduled timer not restarted after the deploy"
+        Add-Summary "CRON_TIMER_ACTION=systemctl start padiem-chat-cron-com2.timer (on COM2)"
+        Write-Info "WARNING: the COM2 scheduled timer could not be started again after the deploy; start it with: systemctl start padiem-chat-cron-com2.timer"
+    }
     # 11-24: a provider delay reads as ai:DEGRADED, never ai:FAIL, so the
     # validation above passes it through. Name it in the log as well — the
     # full summary line with its error_code is already in Add-Summary above.

@@ -22,7 +22,7 @@ def test_exe_installer_uses_registration_flow_after_provisioning():
     install = install.split("static string ProvisionUserHelper(", 1)[0]
     assert install.index("ProvisionUserHelper(") < install.index("FinishUserHelperInstall(")
     assert "RegisterHelperUpdater," in install
-    assert "WriteUserHelperStatus(" in install
+    assert "WriteOfferedUserHelperStatus(kit," in install
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows installer and child PowerShell")

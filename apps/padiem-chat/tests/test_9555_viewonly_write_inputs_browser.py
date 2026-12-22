@@ -51,14 +51,14 @@ MODELS_WRITE_IDS = (
     "conversationPolicySupported", "conversationPolicyWire",
     "conversationPolicyDepthDefault", "conversationPolicyInputDefault",
     "conversationPolicyInputMax",
-    "rollbackRevision", "routePrimary", "routeFallback", "routeEnabled",
+    "rollbackRevision",
 )
 MODELS_WRITE_GROUPS = (
     'input[name="modelVisibleTier"]', "input[data-policy-depth]",
     "input[data-budget-for]", 'input[name="action"]',
 )
 MODELS_READ_IDS = ("modelSearch", "catalogGrade", "tierSelect",
-                   "conversationPolicyGrade", "routeProduct", "routeTier")
+                   "conversationPolicyGrade")
 
 CATALOG = {
     "ok": True, "mode": "read_only", "write_enabled": False,

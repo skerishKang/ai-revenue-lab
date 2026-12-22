@@ -159,3 +159,73 @@ def test_member_list_still_denies_the_admin_depth_and_resume_cursor():
     with pytest.raises(driver.ToolHandlerError) as refused:
         driver._validate_pc_step_arguments("list", {"path": "docs", "depth": 3, "cursor": CURSOR})
     assert refused.value.code == "pc_list_cursor_invalid"
+
+
+# -- folders the helper may not open and left out (#10273) -----------------------------------------
+def _name_page(**extra):
+    row = {"path": "문서\견적서.xlsx", "size_bytes": 10,
+           "modified_utc": "2026-12-22T00:00:00.0000000Z", "content_state": "name_only",
+           "line": None, "snippet": "", "reason": ""}
+    return {"ok": True, "status": "completed", "truncation_reason": "none", "mode": "name",
+            "query": "견적", "engine": "bounded-stream", "office": "none", "search_id": CURSOR,
+            "next_cursor": None, "continuation_allowed": False, "has_more": False, "truncated": False,
+            "scan_truncated": False, "time_truncated": False, "count": 1, "entries": [row], **extra}
+
+
+def test_a_name_search_that_left_folders_out_says_so_in_its_answer(monkeypatch):
+    tool = driver.PC_SEARCH_FILES_TOOL_ID
+    cb = _Callback(_name_page(skipped_folders=2))
+    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    handler = driver._make_pc_search_handler(
+        tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
+    )
+    args = {"path": "."}
+    answer = asyncio.run(_invoke(_gateway(tool, args, "견적"), handler, {**args, "query": "견적"}))
+    assert "열 수 없어 건너뛴 폴더 2개" in answer["answer"]
+    assert answer["output"]["skipped_folders"] == 2
+    assert "열 수 없어 건너뛴 폴더 2개" in answer["output"]["skipped_note"]
+    assert "전부 찾아본 것처럼 말하지 마세요" in answer["output"]["skipped_note"]
+
+    # The PowerShell command's own page carries no such count and gains nothing.
+    cb.output = _name_page()
+    plain = asyncio.run(_invoke(_gateway(tool, args, "견적"), handler, {**args, "query": "견적"}))
+    assert "건너뛴 폴더" not in plain["answer"]
+    assert "skipped_folders" not in plain["output"] and "skipped_note" not in plain["output"]
+
+
+def test_a_stopped_search_that_left_folders_out_still_says_so(monkeypatch):
+    tool = driver.PC_SEARCH_FILES_TOOL_ID
+    cb = _Callback(_name_page(status="cancelled", skipped_folders=1, truncation_reason="cancelled"))
+    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    handler = driver._make_pc_search_handler(
+        tool_id=tool, search_mode="name", service=None, request_factory=None, secret="",
+    )
+    args = {"path": "."}
+    answer = asyncio.run(_invoke(_gateway(tool, args, "견적"), handler, {**args, "query": "견적"}))
+    assert "검색을 중지했습니다" in answer["answer"]
+    assert "열 수 없어 건너뛴 폴더 1개" in answer["answer"]
+    assert answer["output"]["skipped_folders"] == 1
+
+
+def test_a_deep_listing_page_that_left_folders_out_says_so(monkeypatch):
+    tool = driver.PC_LIST_FILES_TOOL_ID
+    args = {"path": "docs", "depth": 4}
+    row = {"Name": "note.txt", "Length": 12, "relative_path": "a\b\note.txt", "depth": 4}
+    cb = _Callback({"ok": True, "offset": 3, "has_more": False, "next_cursor": None, "truncated": False,
+                    "skipped_folders": 1, "items": [row]})
+    monkeypatch.setattr(driver, "_signed_files_call", cb)
+    handler = driver._make_pc_file_handler(
+        tool_id=tool, op="list", service=None, request_factory=None, secret="",
+    )
+    answer = asyncio.run(_invoke(_gateway(tool, args), handler, args))
+    assert answer["output"]["skipped_folders"] == 1
+    assert "열 수 없어 건너뛴 폴더 1개" in answer["answer"]
+    assert "열 수 없어 건너뛴 폴더 1개" in answer["output"]["skipped_note"]
+
+
+@pytest.mark.parametrize("bad", ["2", -1, True, 1.5])
+def test_a_skipped_folder_count_that_is_not_a_count_is_refused(bad):
+    with pytest.raises(driver.ToolHandlerError):
+        driver._pc_search_projection(json.dumps(_name_page(skipped_folders=bad)), query="견적", mode="name")
+    with pytest.raises(driver.ToolHandlerError):
+        driver._pc_skipped_folders({"skipped_folders": bad})

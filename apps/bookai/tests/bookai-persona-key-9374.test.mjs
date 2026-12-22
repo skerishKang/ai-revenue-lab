@@ -89,12 +89,13 @@ assert.deepEqual(await (await get('/auth/session',session)).json(),{authenticate
 assert.equal((await get('/api/bookai/records?since=0&limit=500',session)).status,401);
 assert.ok(!calls.some(c=>c.url.includes('/api/bookai/records')),'no records call for a revoked key');
 assert.equal((await post('/auth/refresh',{},{cookie:session})).status,401);
-// 확인이 안 되면(컴2 오류·시간 초과) 열어 두지 않는다.
-reset();checkStatus=503;
-assert.equal((await get('/auth/session',session)).status,200);
-assert.equal((await (await get('/auth/session',session)).json()).authenticated,false);
-reset();checkStatus='throw';
-assert.equal((await get('/api/bookai/records',session)).status,401);
+// 확인이 안 되면(컴2 5xx·429·네트워크 오류) 인증으로도 끊김으로도 보지 않고 503 auth_unavailable 로 닫는다.
+for(const status of [500,502,503,429,'throw']){reset();checkStatus=status;
+ const s=await get('/auth/session',session);assert.equal(s.status,503,status);assert.deepEqual(await s.json(),{error:'auth_unavailable'});
+ const r=await get('/api/bookai/records?since=0&limit=500',session);assert.equal(r.status,503,status);assert.deepEqual(await r.json(),{error:'auth_unavailable'});
+ const f=await post('/auth/refresh',{},{cookie:session});assert.equal(f.status,503,status);assert.deepEqual(await f.json(),{error:'auth_unavailable'});
+ assert.ok(!calls.some(c=>c.url.includes('/api/bookai/records')),'no records call while the key check is unavailable');
+}
 
 // 4. 살아 있는 키 세션의 새로 고침은 그대로 통과한다.
 reset();
