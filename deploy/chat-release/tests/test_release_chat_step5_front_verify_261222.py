@@ -25,6 +25,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "release_chat.ps1"
+REPO = HERE.resolve().parents[2]
 
 VERSION = "ab12cd34"
 PINNED = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -204,7 +205,7 @@ class StampVersions(unittest.TestCase):
 
 
 class Step5Wiring(unittest.TestCase):
-    def test_front_index_uses_the_bounded_recheck_and_records_attempts(self):
+    def test_front_surface_checks_index_first_then_transport_with_rechecks(self):
         text = SCRIPT.read_text(encoding="utf-8")
         # The two numbers are the Pages alias ones; nothing new is introduced.
         self.assertIn("$Script:PagesAliasAttempts = 6", text)
@@ -215,30 +216,216 @@ class Step5Wiring(unittest.TestCase):
         self.assertIn("$Script:PagesAliasAttempts", fn)
         self.assertIn("$Script:PagesAliasRetrySeconds", fn)
         self.assertIn("Test-PagesAliasRetryNeeded", fn)
-        # STEP 5 front check calls it for index.html and records the attempts.
+        # Transport re-check uses the previous release's file from git.
+        self.assertIn("Get-PreviousTransportHash $PreviousSha", fn)
+        self.assertIn("apps/padiem-chat/static/chat-transport.js", fn)
+        # The surface runs index.html first and stops before the transport
+        # file when index.html did not match.
+        surface = fn[fn.index("function Invoke-FrontSurfaceVerify"):]
+        self.assertLess(surface.index("Invoke-FrontIndexVerify"),
+                        surface.index("Invoke-FrontTransportVerify"))
+        self.assertIn("if (-not [bool]$index.Matched) { return $out }", surface)
+        # STEP 5 front check calls the surface check and records the attempts.
         step5 = text.split("5/6 verify the release surfaces", 1)[1].split("6/6 report", 1)[0]
-        self.assertIn("Invoke-FrontIndexVerify -Pinned $pinned -Version $assetVersion", step5)
-        self.assertIn("attempts=$($frontIndex.Attempts)", step5)
-        self.assertIn("($($frontIndex.Failure) after $($frontIndex.Attempts) attempt(s))", step5)
-        self.assertIn("if (-not $ok) {", step5)
-        # The front plan line names the re-check in the dry run.
-        self.assertIn("front index re-check: only while an older ?v= answers", text)
+        self.assertIn("-PinnedIndex $pinnedIndex -PinnedTransport $pinnedTransport -PreviousSha $Script:PreviousReleaseSha -Version $assetVersion", step5)
+        self.assertIn("attempts=$($check.Attempts)", step5)
+        self.assertIn("($($check.Failure) after $($check.Attempts) attempt(s))", step5)
+        # The dry-run plan names the order and both re-checks.
+        plan = text.split("[DRYRUN] would verify:", 1)[1].split("check: workers/domains", 1)[0]
+        self.assertLess(plan.index("/index.html (expect sha256"), plan.index("/chat-transport.js (expect sha256"))
+        self.assertIn("re-check while an older ?v= answers, up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)", plan)
+        self.assertIn("re-check while the previous release's file answers", plan)
+
+
+class FrontTransportRetryDecision(unittest.TestCase):
+    """chat-transport.js is re-checked only against the previous release's file."""
+
+    PREV_SHA = "ff6672e8b912c79b82551a655f2c0f52511aa427"
+    PINNED_TRANSPORT = "1111111111111111111111111111111111111111111111111111111111111111"
+
+    def _prev_hash(self):
+        import hashlib
+        r = subprocess.run(
+            ["git", "-C", str(REPO), "show",
+             self.PREV_SHA + ":apps/padiem-chat/static/chat-transport.js"],
+            capture_output=True, timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return hashlib.sha256(r.stdout).hexdigest()
+
+    def _run_cases(self):
+        exe = _powershell_exe()
+        if exe is None:
+            self.skipTest("no PowerShell runtime on this runner")
+        prev_hash = self._prev_hash()
+        functions = _extract_functions(
+            "Get-GitBlobSha256Hex", "Get-PreviousTransportHash", "Invoke-FrontTransportVerify")
+        repo = str(REPO).replace("'", "''")
+
+        def case(name, setup, probe_body, previous=self.PREV_SHA, pinned=self.PINNED_TRANSPORT):
+            return (
+                f"{setup}\n"
+                "$probe = { " + probe_body + " }\n"
+                f"$r = Invoke-FrontTransportVerify -Pinned '{pinned}' -PreviousSha '{previous}' -Probe $probe\n"
+                "Write-Output (\"CASE=" + name +
+                ";Matched={0};Attempts={1};Failure={2}\" -f $r.Matched, $r.Attempts, $r.Failure)\n"
+            )
+
+        def seq(items):
+            return "$script:seq = @(" + ",".join(items) + ");\n$script:idx = 0\n"
+
+        def take():
+            return "$p = $script:seq[$script:idx]; $script:idx = $script:idx + 1; $p"
+
+        def page(h):
+            return f"[pscustomobject]@{{Fetched=$true;Hash='{h}'}}"
+
+        old_file = page(prev_hash)
+        new_file = page(self.PINNED_TRANSPORT)
+        other = page("2222222222222222222222222222222222222222222222222222222222222222")
+        body = "\n".join([
+            f"$Script:RepoRoot = '{repo}'\n",
+            functions,
+            "$Script:PagesAliasAttempts = 6\n",
+            "$Script:PagesAliasRetrySeconds = 0\n",
+            case("previous_then_new", seq([old_file, new_file]), take()),
+            case("previous_then_other", seq([old_file, other]), take()),
+            case("permanent_previous", "", old_file),
+            case("neither", "", other),
+            case("new_bytes", "", new_file),
+            case("fetch_error", "", "[pscustomobject]@{Fetched=$false;Hash=''}"),
+            case("previous_unknown", "", old_file, previous=""),
+            case("previous_commit_unknown", "", old_file, previous="0" * 40),
+        ])
+        lines = _run_ps(exe, body)
+        cases = {}
+        for line in lines:
+            if not line.startswith("CASE="):
+                continue
+            fields = dict(part.split("=", 1) for part in line.split(";"))
+            cases[fields["CASE"]] = fields
+        return cases
+
+    def test_the_previous_release_file_is_read_again_and_the_new_one_matches(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["previous_then_new"]["Matched"], "True")
+        self.assertEqual(cases["previous_then_new"]["Attempts"], "2")
+        self.assertEqual(cases["previous_then_new"]["Failure"], "")
+        self.assertEqual(cases["new_bytes"]["Matched"], "True")
+        self.assertEqual(cases["new_bytes"]["Attempts"], "1")
+
+    def test_any_other_bytes_or_a_failed_fetch_fails_at_once(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["neither"]["Matched"], "False")
+        self.assertEqual(cases["neither"]["Attempts"], "1")
+        self.assertEqual(cases["neither"]["Failure"], "mismatch")
+        self.assertEqual(cases["fetch_error"]["Matched"], "False")
+        self.assertEqual(cases["fetch_error"]["Attempts"], "1")
+        self.assertEqual(cases["fetch_error"]["Failure"], "fetch_error")
+        self.assertEqual(cases["previous_then_other"]["Matched"], "False")
+        self.assertEqual(cases["previous_then_other"]["Attempts"], "2")
+        self.assertEqual(cases["previous_then_other"]["Failure"], "mismatch")
+
+    def test_an_unknown_previous_release_fails_at_once(self):
+        cases = self._run_cases()
+        for name in ("previous_unknown", "previous_commit_unknown"):
+            with self.subTest(case=name):
+                self.assertEqual(cases[name]["Matched"], "False")
+                self.assertEqual(cases[name]["Attempts"], "1")
+                self.assertEqual(cases[name]["Failure"], "mismatch")
+
+    def test_exhaustion_keeps_failing(self):
+        cases = self._run_cases()
+        self.assertEqual(cases["permanent_previous"]["Matched"], "False")
+        self.assertEqual(cases["permanent_previous"]["Attempts"], "6")
+        self.assertEqual(cases["permanent_previous"]["Failure"], "retry_exhausted")
+
+
+class FrontSurfaceOrder(unittest.TestCase):
+    """index.html is checked first; a failure there never reads the transport file."""
+
+    def _run_case(self, name, index_body, transport_body):
+        exe = _powershell_exe()
+        if exe is None:
+            self.skipTest("no PowerShell runtime on this runner")
+        repo = str(REPO).replace("'", "''")
+        functions = _extract_functions(
+            "Test-PagesAliasRetryNeeded", "Invoke-FrontIndexVerify",
+            "Get-GitBlobSha256Hex", "Get-PreviousTransportHash", "Invoke-FrontTransportVerify",
+            "Invoke-FrontSurfaceVerify")
+        prev_sha = "ff6672e8b912c79b82551a655f2c0f52511aa427"
+        body = "\n".join([
+            f"$Script:RepoRoot = '{repo}'\n",
+            functions,
+            "$Script:PagesAliasAttempts = 6\n",
+            "$Script:PagesAliasRetrySeconds = 0\n",
+            "$script:i_calls = 0; $script:t_calls = 0\n",
+            "$idxProbe = { $script:i_calls = $script:i_calls + 1; " + index_body + " }\n",
+            "$tProbe = { $script:t_calls = $script:t_calls + 1; " + transport_body + " }\n",
+            f"$res = @(Invoke-FrontSurfaceVerify -PinnedIndex '3333333333333333333333333333333333333333333333333333333333333333' "
+            f"-PinnedTransport '1111111111111111111111111111111111111111111111111111111111111111' "
+            f"-PreviousSha '{prev_sha}' -Version 'ab12cd34' -IndexProbe $idxProbe -TransportProbe $tProbe)\n",
+            "Write-Output (\"CASE=" + name +
+            ";Count={0};First={1};FirstMatched={2};Second={3};IndexCalls={4};TransportCalls={5}\" -f "
+            "$res.Count, $res[0].Asset, $res[0].Matched, $(if ($res.Count -gt 1) { $res[1].Asset } else { '' }), "
+            "$script:i_calls, $script:t_calls)\n",
+        ])
+        lines = _run_ps(exe, body)
+        for line in lines:
+            if line.startswith("CASE="):
+                return dict(part.split("=", 1) for part in line.split(";"))
+        self.fail(f"no case line in {lines}")
+
+    def test_index_then_transport_when_both_match(self):
+        c = self._run_case(
+            "both",
+            "[pscustomobject]@{Fetched=$true;Hash='3333333333333333333333333333333333333333333333333333333333333333';Stamp='ab12cd34';Mixed=$false}",
+            "[pscustomobject]@{Fetched=$true;Hash='1111111111111111111111111111111111111111111111111111111111111111'}",
+        )
+        self.assertEqual(c["Count"], "2")
+        self.assertEqual(c["First"], "index.html")
+        self.assertEqual(c["FirstMatched"], "True")
+        self.assertEqual(c["Second"], "chat-transport.js")
+        self.assertEqual(c["TransportCalls"], "1")
+
+    def test_an_index_failure_never_reads_the_transport_file(self):
+        c = self._run_case(
+            "index_fails",
+            "[pscustomobject]@{Fetched=$true;Hash='other';Stamp='ab12cd34';Mixed=$false}",
+            "[pscustomobject]@{Fetched=$true;Hash='1111111111111111111111111111111111111111111111111111111111111111'}",
+        )
+        self.assertEqual(c["Count"], "1")
+        self.assertEqual(c["First"], "index.html")
+        self.assertEqual(c["FirstMatched"], "False")
+        self.assertEqual(c["TransportCalls"], "0")
+
+    def test_an_exhausted_index_recheck_never_reads_the_transport_file(self):
+        c = self._run_case(
+            "index_exhausted",
+            "[pscustomobject]@{Fetched=$true;Hash='old';Stamp='aaaaaaaa';Mixed=$false}",
+            "[pscustomobject]@{Fetched=$true;Hash='1111111111111111111111111111111111111111111111111111111111111111'}",
+        )
+        self.assertEqual(c["Count"], "1")
+        self.assertEqual(c["FirstMatched"], "False")
+        self.assertEqual(c["IndexCalls"], "6")
+        self.assertEqual(c["TransportCalls"], "0")
 
 
 class LauncherRunsTheReleasedScript(unittest.TestCase):
-    """The launcher must run the deploy script of the commit being released.
+    """The launcher runs the deploy script of the commit being released, from a
+    root-only directory, and cleans it up whatever the unit's result is."""
 
-    The ops working tree is still on the previous release when the launcher
-    runs (the deploy script moves that checkout to the target SHA inside its
-    own run, and reads its own HEAD as the previous release), so running the
-    worktree copy always runs the previous release's script.
-    """
-
-    def test_launcher_extracts_the_script_from_the_released_commit(self):
+    def test_launcher_extracts_the_script_into_a_private_run_directory(self):
         text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('LAUNCH_DIR_BASE="${PADIEM_COM2_LAUNCHER_DIR:-/run}"', text)
+        self.assertIn('RUN_DIR=$(mktemp -d "$LAUNCH_DIR_BASE/padiem-deploy.XXXXXX")', text)
+        self.assertIn('SCRIPT="$RUN_DIR/deploy_from_main.sh"', text)
         self.assertIn('git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT"', text)
+        self.assertIn('[ ! -s "$SCRIPT" ]', text)
+        self.assertIn("COM2_LAUNCHER_FAILED reason=script_extract_failed", text)
+        self.assertIn("trap 'rm -rf -- $RUN_DIR' EXIT", text)
         self.assertIn("bash $SCRIPT $SHA --apply --ops-checkout $OPS", text)
-        self.assertIn("rm -f -- $SCRIPT", text)
+        self.assertNotIn("/tmp/padiem-deploy-", text)
         self.assertNotIn("bash $OPS/deploy/host-com2/deploy_from_main.sh", text)
 
 

@@ -742,6 +742,114 @@ function Invoke-FrontIndexVerify {
     return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Stamp = $result.Stamp; Hash = $result.Hash; Failure = "retry_exhausted" }
 }
 
+function Get-GitBlobSha256Hex([string]$Sha, [string]$BlobPath) {
+    # Bytes of one file at a commit, straight from git, hashed in memory.
+    # Returns "" when the commit or the file cannot be read (callers treat that
+    # as "unknown", never as a match).
+    if (-not $Sha -or -not $BlobPath) { return "" }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $psi.Arguments = '-C "' + $Script:RepoRoot + '" show "' + $Sha + ':' + $BlobPath + '"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $ms = New-Object System.IO.MemoryStream
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) { return "" }
+        try {
+            $proc.StandardOutput.BaseStream.CopyTo($ms)
+            $proc.WaitForExit()
+            if ($proc.ExitCode -ne 0 -or $ms.Length -eq 0) { return "" }
+        }
+        finally {
+            try { $proc.Dispose() } catch { }
+        }
+    }
+    catch { return "" }
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($hasher.ComputeHash($ms.ToArray()))).Replace("-", "").ToLowerInvariant()
+    }
+    finally {
+        $hasher.Dispose()
+    }
+}
+
+function Get-PreviousTransportHash([string]$PreviousSha) {
+    # The previous release's chat-transport.js, as the previous deployed SHA
+    # has it in git. Unknown SHA or unreadable blob answers "" (no re-check).
+    if (-not $PreviousSha) { return "" }
+    return (Get-GitBlobSha256Hex $PreviousSha "apps/padiem-chat/static/chat-transport.js")
+}
+
+function Get-FrontTransportProbe {
+    # One public-host read of chat-transport.js: the served bytes hash.
+    try { $bytes = Get-HttpBytes ($Script:PublicHost + "/chat-transport.js") }
+    catch { return [pscustomobject]@{ Fetched = $false; Hash = "" } }
+    return [pscustomobject]@{ Fetched = $true; Hash = (Get-BytesSha256Hex $bytes) }
+}
+
+function Invoke-FrontTransportVerify {
+    # chat-transport.js is served byte-for-byte. Right after the new Worker
+    # version deploys the public host can answer with the previous release's
+    # file for a short window — the same switch window index.html follows.
+    # Re-check ONLY while the served bytes equal the previous release's file
+    # (taken from the previous deployed SHA in git); an unknown previous SHA,
+    # any other bytes or a failed fetch fails at once. Attempt count and
+    # interval are the Pages alias values; no new numbers.
+    param([string]$Pinned, [string]$PreviousSha, [scriptblock]$Probe = { Get-FrontTransportProbe })
+    $max = [int]$Script:PagesAliasAttempts
+    if ($max -lt 1) { $max = 1 }
+    $previousHash = Get-PreviousTransportHash $PreviousSha
+    # The loop variable must not be named $probe (the -Probe parameter).
+    $attempts = 0
+    $result = $null
+    while ($attempts -lt $max) {
+        $attempts += 1
+        $result = & $Probe
+        if (-not [bool]$result.Fetched) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = ""; Failure = "fetch_error" }
+        }
+        if ($result.Hash -eq $Pinned) {
+            return [pscustomobject]@{ Matched = $true; Attempts = $attempts; Hash = $result.Hash; Failure = "" }
+        }
+        if (-not $previousHash -or ($result.Hash -ne $previousHash)) {
+            return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = $result.Hash; Failure = "mismatch" }
+        }
+        if ($attempts -lt $max) { Start-Sleep -Seconds $Script:PagesAliasRetrySeconds }
+    }
+    return [pscustomobject]@{ Matched = $false; Attempts = $attempts; Hash = $result.Hash; Failure = "retry_exhausted" }
+}
+
+function Invoke-FrontSurfaceVerify {
+    # The public host surface, in order: index.html first (its own re-check),
+    # then chat-transport.js (re-check only against the previous release's
+    # file). An index.html failure stops here and the transport file is never
+    # read. Returns one entry per asset that was checked.
+    param(
+        [string]$PinnedIndex,
+        [string]$PinnedTransport,
+        [string]$PreviousSha,
+        [string]$Version,
+        [scriptblock]$IndexProbe = { Get-FrontIndexProbe },
+        [scriptblock]$TransportProbe = { Get-FrontTransportProbe }
+    )
+    $index = Invoke-FrontIndexVerify -Pinned $PinnedIndex -Version $Version -Probe $IndexProbe
+    $out = @([pscustomobject]@{
+        Asset = "index.html"; Matched = [bool]$index.Matched; Attempts = $index.Attempts
+        Hash = $index.Hash; Failure = $index.Failure
+    })
+    if (-not [bool]$index.Matched) { return $out }
+    $transport = Invoke-FrontTransportVerify -Pinned $PinnedTransport -PreviousSha $PreviousSha -Probe $TransportProbe
+    $out += [pscustomobject]@{
+        Asset = "chat-transport.js"; Matched = [bool]$transport.Matched; Attempts = $transport.Attempts
+        Hash = $transport.Hash; Failure = $transport.Failure
+    }
+    return $out
+}
+
 function Use-WranglerLoginForReadOnlyApi {
     # The domains check needs a bearer token. When none is in the environment,
     # reuse wrangler's own stored login (the account that just deployed) for
@@ -1354,13 +1462,29 @@ git -C "$OPS" cat-file -e "$SHA^{commit}"
 # HEAD as the previous release. Running the worktree copy therefore always
 # runs the previous release's script (release 680: the new cron_timer word and
 # its timer pause were missing from the summary). Run the script of the
-# commit being released, taken from the git object, and remove it when the
-# unit ends.
-SCRIPT="/tmp/padiem-deploy-$UNIT.sh"
-git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT"
+# commit being released, taken from the git object.
+#
+# The extracted script runs as root, so it lives in a fresh 0700 directory
+# under /run made by mktemp — not in the world-writable /tmp. The unit removes
+# that directory on exit (success or failure); the extract must succeed and
+# be non-empty before the unit is started.
+LAUNCH_DIR_BASE="${PADIEM_COM2_LAUNCHER_DIR:-/run}"
+RUN_DIR=$(mktemp -d "$LAUNCH_DIR_BASE/padiem-deploy.XXXXXX")
+SCRIPT="$RUN_DIR/deploy_from_main.sh"
+if ! git -C "$OPS" show "$SHA:deploy/host-com2/deploy_from_main.sh" > "$SCRIPT" || [ ! -s "$SCRIPT" ]; then
+  echo "COM2_LAUNCHER_FAILED reason=script_extract_failed unit=$UNIT"
+  rm -rf -- "$RUN_DIR"
+  rm -f -- "$0"
+  exit 1
+fi
 chmod 0700 "$SCRIPT"
-systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
-  /bin/bash -c "bash $SCRIPT $SHA --apply --ops-checkout $OPS; rc=\$?; rm -f -- $SCRIPT; exit \$rc"
+if ! systemd-run --unit="$UNIT" --collect --quiet -p "WorkingDirectory=$OPS" \
+  /bin/bash -c "trap 'rm -rf -- $RUN_DIR' EXIT; bash $SCRIPT $SHA --apply --ops-checkout $OPS"; then
+  echo "COM2_LAUNCHER_FAILED reason=unit_start_failed unit=$UNIT"
+  rm -rf -- "$RUN_DIR"
+  rm -f -- "$0"
+  exit 1
+fi
 rm -f -- "$0"
 '@
 $remoteSh = $remoteShTemplate.Replace("__SHA__", $shaCommit).Replace("__UNIT__", $unitName)
@@ -1712,11 +1836,9 @@ try {
         Write-Info "[DRYRUN] would verify:"
         foreach ($pair in $frontStatusPairs) { Write-Info "  GET $($pair[1]) (expect 200)" }
         foreach ($pair in $frontAssetHosts) {
-            foreach ($asset in @("chat-transport.js", "index.html")) {
-                Write-Info "  GET $($pair[1])/$asset (expect sha256 == the pinned SHA static)"
-            }
+            Write-Info "  GET $($pair[1])/index.html (expect sha256 == the pinned SHA static; re-check while an older ?v= answers, up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)"
+            Write-Info "  GET $($pair[1])/chat-transport.js (expect sha256 == the pinned SHA static; re-check while the previous release's file answers, up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart; only after index.html passes)"
         }
-        Write-Info "  front index re-check: only while an older ?v= answers (up to $Script:PagesAliasAttempts attempts, $Script:PagesAliasRetrySeconds s apart)"
         Write-Info "  check: workers/domains chat.padiem.net -> $Script:FrontWorker"
         foreach ($pair in $pagesStatusPairs) { Write-Info "  GET $($pair[1]) (expect 200)" }
         foreach ($pair in $pagesAssetHosts) {
@@ -1736,30 +1858,24 @@ try {
         }
 
         foreach ($pair in $frontAssetHosts) {
-            foreach ($asset in @("chat-transport.js", "index.html")) {
-                # index.html is compared against the STAMPED copy (the bytes
-                # both surfaces must serve); every other asset in the stamped
-                # tree is byte-identical to the pinned SHA blob.
-                $pinned = Get-FileSha256Hex (Join-Path $stampStaticDir $asset)
-                if ($asset -like "*.html") {
-                    # Public host: bounded re-check while the outgoing Worker's
-                    # older ?v= page still answers, the same rule the pages
-                    # alias follows. The attempt count goes into the verify line.
-                    $frontIndex = Invoke-FrontIndexVerify -Pinned $pinned -Version $assetVersion
-                    $ok = [bool]$frontIndex.Matched
-                    $verifyLine = "$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' }) attempts=$($frontIndex.Attempts)"
-                    $verify.Add($verifyLine) | Out-Null
-                    if (-not $ok) {
-                        Write-Info $verifyLine
-                        throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $($frontIndex.Hash) vs sha $pinned) ($($frontIndex.Failure) after $($frontIndex.Attempts) attempt(s))"
-                    }
-                    continue
-                }
-                $liveHash = Get-LiveAssetSha256 ($pair[1] + "/" + $asset) $asset
-                $ok = $liveHash -eq $pinned
-                $verify.Add("$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' })") | Out-Null
+            # Public host surface: index.html first, then chat-transport.js.
+            # index.html is compared against the STAMPED copy (the bytes both
+            # surfaces must serve); chat-transport.js against its pinned blob.
+            # Both re-check only while the previous deployment still answers;
+            # an index.html failure stops before the transport file is read.
+            $pinnedIndex = Get-FileSha256Hex (Join-Path $stampStaticDir "index.html")
+            $pinnedTransport = Get-FileSha256Hex (Join-Path $stampStaticDir "chat-transport.js")
+            $frontChecks = @(Invoke-FrontSurfaceVerify -PinnedIndex $pinnedIndex -PinnedTransport $pinnedTransport -PreviousSha $Script:PreviousReleaseSha -Version $assetVersion)
+            foreach ($check in $frontChecks) {
+                $asset = [string]$check.Asset
+                $pinned = $pinnedTransport
+                if ($asset -like "*.html") { $pinned = $pinnedIndex }
+                $ok = [bool]$check.Matched
+                $verifyLine = "$($pair[0])/$asset sha256=$(if ($ok) { 'match' } else { 'MISMATCH' }) attempts=$($check.Attempts)"
+                $verify.Add($verifyLine) | Out-Null
                 if (-not $ok) {
-                    throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $liveHash vs sha $pinned)"
+                    Write-Info $verifyLine
+                    throw "STEP5_FAIL: $($pair[0])/$asset sha256 mismatch (live $($check.Hash) vs sha $pinned) ($($check.Failure) after $($check.Attempts) attempt(s))"
                 }
             }
         }
