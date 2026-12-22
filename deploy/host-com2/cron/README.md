@@ -13,7 +13,7 @@ never starts the timer.
 
 | Piece | Source |
 | --- | --- |
-| The tick itself | `python -m app.local_cron --once` (`apps/padiem-chat/app/local_cron.py`) |
+| The tick itself | `python -m app.local_cron --once` (`apps/padiem-chat/app/local_cron.py`), started by `run-cron.sh` with the instant the script started in `CHAT_CRON_STARTED_AT` |
 | Entry gate | `PADIEM_CHAT_CPYTHON_HOST=1` (opened by #6356: the host mode no longer needs `PADIEM_LOCAL_DEV`) |
 | Automation switch | `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` — the same gate `worker.py` reads |
 | Config validation | `check_config_cron.py` mirrors `deploy/host-com2/chat/check_config*.py` (booleans only) |
@@ -30,10 +30,29 @@ The tick reports its honest state instead of pretending to run:
   dedup, P01 adapter, history and push) and the line adds only counts:
   `CHAT_LOCAL_CRON=RAN 실행 n·건너뜀 n·실패 n`. No rule id, account or content appears in the
   line or the logs; skipped reasons are logged as bounded code counts only.
-- A late tick evaluates only its observed minute (truncated to the minute). It never catches up:
-  an enabled rule that is not due is recorded as `not_due_at_observed_minute`. A revoked owner or
-  withdrawn membership is skipped as `owner_membership_inactive`; a failed owner verification is
-  skipped as `owner_verification_failed` (never recorded as "no owner").
+- The observed minute is the instant `run-cron.sh` started the tick (`CHAT_CRON_STARTED_AT`,
+  truncated to the minute), not the moment Python finished starting. A timer that fires at
+  `09:00:58` and a Python process that is ready at `09:01:05` still evaluate the `09:00` rule.
+  Missing, empty or malformed values fall back to the wall clock at tick time.
+- Minutes the host was down are never replayed: the first observed minute is the tick's own
+  start minute. Minutes that pass while the *same* process is still working are queued after the
+  round that ran long finishes and evaluated in order, one round per minute; the existing
+  `occurrence_key` still decides whether a run already exists (`occurrence_already_exists`).
+  The service's `TimeoutStartSec` (`START_TIMEOUT` per profile) bounds the whole process: when it
+  expires systemd sends SIGTERM to the unit's control group (then SIGKILL after `TimeoutStopSec`)
+  and the oneshot fails, so the minutes not reached yet are not replayed by this tick.
+- Enabled rules that are not due at an observed minute are not skips: they are only logged as
+  `not_due_at_observed_minute`. With nothing to execute the tick prints
+  `CHAT_LOCAL_CRON=IDLE reason=nothing_due`; `RAN` appears only when a rule was due.
+- Skip reasons and counts are logged at INFO as `local_automation_tick reasons=<code>=<count> ...`
+  on the child's stderr, so the journal shows why a tick skipped (the CLI entry configures that
+  level). No rule id, account or content is logged.
+- The tick never applies migrations. If the local ledger is behind the migrations directory it
+  changes nothing and prints `CHAT_LOCAL_CRON=NOT_CONFIGURED reason=migrations_pending`; the
+  connection uses the same `sqlite_settings` writer policy (lock wait included) as the server.
+- A revoked owner or withdrawn membership is skipped as `owner_membership_inactive`; a failed
+  owner verification is skipped as `owner_verification_failed`; only a rule that itself has no
+  owner reference is recorded as `owner_reference_missing` (never recorded as "no owner").
 - Without a local data directory (dev/tests) the historical probe is unchanged:
   `CHAT_LOCAL_CRON=NOT_CONFIGURED reason=p01_engine_transport_unbound` or
   `CHAT_LOCAL_CRON=P01_ENGINE_CONNECTED transport=loopback_http`.
@@ -69,7 +88,8 @@ Order:
    manually as a one-shot service — no timer needs to be enabled:
    `sudo systemctl start padiem-chat-cron-com2.service` (oneshot; it runs `check_config_cron.py`
    first, uses the same env file and lock). A direct equivalent is
-   `cd /opt/padiem/chat-com2 && venv/bin/python -m app.local_cron --once`.
+   `cd /opt/padiem/chat-com2 && venv/bin/python -m app.local_cron --once` (a direct call carries no
+   `CHAT_CRON_STARTED_AT`, so its observed minute is the wall clock when the tick starts).
    Confirm the journal shows the expected `CHAT_LOCAL_CRON=` line and exit status 0.
 4. Start the timer (`sudo systemctl start padiem-chat-cron-com2.timer`).
 
@@ -84,7 +104,7 @@ store, identity, engine or push call.
 | --- | --- |
 | `profiles/staging.conf`, `profiles/production.conf` | the only difference between the two hosts: app/data root, env file, queue port, unit name |
 | `padiem-chat-cron.service.template`, `padiem-chat-cron.timer.template` | systemd templates, rendered by the installer |
-| `run-cron.sh` | one tick with an overlap lock (`flock -n`) and START/END journal markers |
+| `run-cron.sh` | one tick with an overlap lock (`flock -n`), START/END journal markers and the start instant it hands the tick as `CHAT_CRON_STARTED_AT` |
 | `check_config_cron.py` | `ExecCondition`: fails closed when the profile or env shape is wrong |
 | `install-cron.sh` | dry-run by default; `--apply` writes units and copies the scripts. Never starts or enables |
 | `status-cron.sh` | read-only timer/service/last-tick status |
@@ -126,7 +146,7 @@ Two different overlaps exist and only one is prevented locally:
 
 | Overlap | Prevention |
 | --- | --- |
-| A COM2 tick still running when the next one fires | `run-cron.sh` takes `flock -n` on `/run/padiem-chat-cron/<profile>.lock` and exits 0 with `CHAT_CRON_RUN=SKIPPED reason=previous_run_active`. `Type=oneshot` is the second guard: systemd will not start the same unit twice |
+| A COM2 tick still running when the next one fires | `run-cron.sh` takes `flock -n` on `/run/padiem-chat-cron/<profile>.lock` and exits 0 with `CHAT_CRON_RUN=SKIPPED reason=previous_run_active`. `Type=oneshot` is the second guard: systemd will not start the same unit twice. The minutes the running process passed through are picked up inside that same process after its current round finishes, so the skipped timer fire does not drop them |
 | A Cloudflare tick running while the COM2 timer ticks | **not preventable by this package.** Order of operations below is the only guarantee |
 
 ## Cutover order (no double tick)
