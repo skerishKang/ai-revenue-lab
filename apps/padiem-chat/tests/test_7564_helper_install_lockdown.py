@@ -210,9 +210,10 @@ def test_nothing_is_downloaded_stopped_or_written_before_the_folder_is_adopted()
     )
     refused = install.index("if ($refusal) {", lock)
     leaves = install.index("return $false", refused)
-    download = install.index("Invoke-WebRequest -Uri $Url -OutFile $temp")
     stop = install.index("Stop-PadiemUserHelper -HelperExe $PadiemUserHelperExe")
-    assert lock < refused < leaves < download < stop
+    clear = install.index("Move-PadiemHelperForeignContent -StateDir $PadiemUserHelperStateDir")
+    download = install.index("Invoke-WebRequest -Uri $Url -OutFile $temp")
+    assert lock < refused < leaves < download < stop < clear
     # The console user is resolved to a SID first; without one nothing starts.
     assert install.index("$userSid = Get-PadiemAccountSid -Account $consoleUser") < lock
 
@@ -274,9 +275,10 @@ def test_the_program_names_the_same_accounts_and_builds_the_same_descriptors() -
     assert "IsInRole(WindowsBuiltInRole.Administrator)" in shipped
     # The install has one place that makes the accounts, and it is that one.
     assert source.count("new HelperAccounts(") == 1
-    # ... and the two places that use accounts (the install, the status) both
-    # take them from it.
-    assert source.count("HelperAccounts accounts = ShippedHelperAccounts();") == 2
+    # ... and the two places that use accounts (the install kit, the status)
+    # both take them from it.
+    assert source.count("HelperAccounts accounts = ShippedHelperAccounts();") == 1
+    assert source.count("Accounts = ShippedHelperAccounts(),") == 1
 
     sddl = _method(source, "internal static string HelperSddl(")
     assert '"D:PAI(A;"' in sddl and sddl.count("(A;") == 3
@@ -291,10 +293,12 @@ def test_the_program_walks_the_same_order() -> None:
     provision = _method(source, "static string ProvisionUserHelper(")
     order = [
         provision.index("ProtectHelperDirectory(directory, userSid, accounts)"),
-        provision.index("Download(url, temp)"),
+        provision.index("InstalledHelperIsNewerVersion(release, directory)"),
+        provision.index("kit.Fetch(url, temp)"),
         provision.index("Sha256Hex(temp)"),
-        provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts,"),
-        provision.index("RegisterUserHelperTask("),
+        provision.index("InstallHelperFiles(directory, fetched ? temp : null, sha, userSid, accounts,"),
+        provision.index("InstallHelperFiles(directory, temp, sha, userSid, accounts, taskPath,"),
+        provision.index("kit.RegisterTask("),
     ]
     assert order == sorted(order)
 
@@ -304,7 +308,7 @@ def test_the_program_walks_the_same_order() -> None:
         files.index("QuarantineForeignContent(directory, accounts,"),
         files.index("PlaceHelperProgram(sourceExe, program, sha256, userSid, accounts)"),
         files.index("WriteHelperSecret(secret, userSid, accounts)"),
-        files.index("HelperInstallFault(directory, userSid, accounts)"),
+        files.index("HelperInstallFault(directory, userSid, accounts, keep)"),
         files.index("verified = true;"),
         files.index("if (stopped && !verified)"),
         files.index("File.Delete(secret)"),
