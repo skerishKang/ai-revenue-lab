@@ -73,23 +73,22 @@ def test_filename_date_is_not_repeated_but_title_is_complete(url,tool,kind):
         finally:ctx.close();browser.close()
 
 
-def test_login_google_and_close_borders_five_styles(url):
-    """#8784 CTO D6: both modal controls have 3:1 non-text border contrast."""
+def test_session_lost_dialog_close_border_five_styles(url):
+    """#8784 CTO D6 -> #10280: the dialog's close control keeps a 3:1 border contrast.
+    The Google link went away with the in-app credential form; the close control stays."""
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
         for style in STYLES:
-            ctx,page=open_case(browser,url,width=1440,authenticated=False,
-                               methods={"password":True,"google":True})
+            ctx,page=open_case(browser,url,width=1440)
             try:
                 set_style(page,style)
-                page.locator("#councilAuthAction").click()
+                page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
                 panel=page.locator("#councilAuthPanel")
                 panel.wait_for(state="visible")
-                assert page.locator("#councilGoogleRow").is_visible()
                 measurements=panel.evaluate("""p=>{
                   const sheet=getComputedStyle(p);
                   return {surface:sheet.backgroundColor,body:getComputedStyle(document.body).backgroundColor,
-                    actions:['#councilGoogleLogin','#councilAuthClose'].map(s=>{
+                    actions:['#councilAuthClose'].map(s=>{
                       const e=p.querySelector(s),cs=getComputedStyle(e),b=e.getBoundingClientRect();
                       return {selector:s,foreground:cs.color,background:cs.backgroundColor,
                         border:cs.borderTopColor,borderWidth:cs.borderTopWidth,
@@ -107,34 +106,25 @@ def test_login_google_and_close_borders_five_styles(url):
         browser.close()
 
 
-def test_invalid_login_keeps_visible_modal_and_inline_error_at_390_dark(url):
-    """#8784 CTO: mock 401 must leave the dialog open and show its real failure text."""
+def test_session_lost_dialog_keeps_its_notice_at_390_dark(url):
+    """#8784 CTO -> #10280: the dialog stays open at 390 dark with its notice visible
+    inside the panel, clear of the viewport edge (no credential submit any more)."""
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True)
-        ctx,page=open_case(browser,url,width=390,authenticated=False)
+        ctx,page=open_case(browser,url,width=390)
         try:
             set_style(page,"dark")
-            calls=[]
-            def fail(route):
-                calls.append(route.request.method)
-                route.fulfill(status=401,content_type='application/json',body=json.dumps(
-                    {'error':{'message':'이메일 또는 비밀번호가 올바르지 않습니다.'}},ensure_ascii=False))
-            ctx.route("**/api/auth/password/login",fail)
-            page.locator("#councilAuthAction").click()
+            page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
             panel=page.locator("#councilAuthPanel")
             panel.wait_for(state="visible")
-            panel.locator('[name=identifier]').fill("test@example.invalid")
-            panel.locator('[name=password]').fill("invalid-local-simulation")
-            panel.locator('button[type=submit]').click()
             page.wait_for_function("""()=>{
                 const p=document.querySelector('#councilAuthPanel');
                 const e=document.querySelector('#councilAuthStatus');
-                return p && !p.hidden && e && !e.hidden &&
-                  e.textContent.trim()==='이메일 또는 비밀번호가 올바르지 않습니다.';
+                return p && !p.hidden && e && !e.hidden && e.textContent.trim().length>0;
             }""",timeout=6000)
-            assert calls==["POST"],calls
             assert panel.is_visible()
             assert page.locator("#councilAuthStatus").is_visible()
+            assert page.locator("#councilAuthNewTabHint").is_visible()
             rect=panel.bounding_box()
             error=page.locator("#councilAuthStatus").bounding_box()
             assert rect and error and rect['height']>180,(rect,error)
@@ -234,7 +224,7 @@ def test_all_nonprimary_outline_buttons_five_styles(url):
     cases={
         # #8976: filled card CTAs are primary controls and deliberately excluded.
         "home":["#councilAuthAction","#councilThemeTrigger"],
-        "login":["#councilGoogleLogin","#councilAuthClose"],
+        "login":["#councilAuthClose"],
         "style":["#councilStyleGroup button:not([aria-checked=true])"],
         "speech":["#councilSpeechSaved .council-saved-more",
                   "#councilSpeechSaved .council-speech-use-ref",
@@ -276,9 +266,9 @@ def test_all_nonprimary_outline_buttons_five_styles(url):
         browser=pw.chromium.launch(headless=True)
         try:
             for style in STYLES:
-                # Anonymous home, login dialog and style chooser.
-                ctx,page=open_case(browser,url,width=1440,authenticated=False,
-                                   methods={"password":True,"google":True})
+                # #10280: signed in here — home controls, the session-lost dialog
+                # (sessionLost needs a session) and the style chooser.
+                ctx,page=open_case(browser,url,width=1440)
                 try:
                     set_style(page,style)
                     groups=[("home",cases["home"])]
@@ -293,7 +283,11 @@ def test_all_nonprimary_outline_buttons_five_styles(url):
                             unique.add((stage,x['selector']))
                             if value<3.0 or float(x['stroke'].replace('px',''))<1:
                                 failed.append((style,stage,x['selector'],x['label'],round(value,2)))
-                    page.locator("#councilAuthAction").click()
+                    # #10280: the dialog belongs to the session-lost state, so open it
+                    # through that state instead of a signed-out '로그인' click (which now
+                    # leaves for the shared login).
+                    page.evaluate("() => window.PadiemCouncilApps.sessionLost()")
+                    page.locator("#councilAuthPanel").wait_for(state="visible")
                     for x in page.evaluate(js,cases['login']):
                         inspected+=1;unique.add(("login",x['selector']))
                         surface=composite(rgba(x['surface']),[1,1,1])

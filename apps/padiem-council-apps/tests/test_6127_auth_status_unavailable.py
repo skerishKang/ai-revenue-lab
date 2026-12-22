@@ -77,7 +77,10 @@ def test_the_fault_wording_reuses_the_message_the_login_path_already_uses() -> N
     # so the app can never tell one user two different stories.
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "static" / "council-app.js").read_text(encoding="utf-8")
-    assert js.count(FAILURE_MESSAGE) == 3, "post-login read + initial read + tool-pick read"
+    # #10280: the sentence now lives once as AUTH_CHECK_FAILED_MESSAGE and is used
+    # by the unavailable panel and the initial read.
+    assert js.count(FAILURE_MESSAGE) == 1, "one constant, one wording"
+    assert js.count("AUTH_CHECK_FAILED_MESSAGE") >= 3, "constant + panel + initial read"
 
 
 def test_a_verdict_is_never_re_asked_but_a_fault_is() -> None:

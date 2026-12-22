@@ -487,7 +487,7 @@
   const P = window.PadiemModelOrderPanels;
   function renderConfirm() {
     P.renderConfirm($("modelOrderConfirm"), state.pending, {
-      modelLabel, hasDraft, isLocked,
+      modelInfo, models: state.models, hasDraft, isLocked,
       busy: () => state.busy,
       normalizeGrade, sameGrade,
     });
@@ -495,8 +495,8 @@
 
   function renderHistory() {
     P.renderHistory($("modelOrderHistoryBody"), {
-      history: state.history, busy: state.busy, locked: isLocked(),
-    }, modelLabel);
+      history: state.history, busy: state.busy, locked: isLocked(), current: state.initial,
+    }, { modelInfo, models: state.models, normalizeGrade, sameGrade });
   }
 
   function renderStatus() {

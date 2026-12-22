@@ -501,4 +501,127 @@ Object.assign(SCENARIOS, {
     chatResponseOverride = null;
     return { ...out, alerts, pageErrors };
   },
+  async single_login_1222() {
+    // #10280: 로그인 전에는 창 없이 공통 로그인으로 바로 이동한다 — 단추·카드·메뉴·검색
+    // 어느 길로 들어와도 주소는 하나이고, 고른 도구를 적어 둔다. 두 번 눌러도 한 번만
+    // 옮겨 가고, 비밀번호 요청은 나가지 않는다. 서버가 상태를 답하지 못하면 옮기지 않고
+    // 창에 알리며 로그인 단추를 숨긴다. 다시 누르면 상태를 한 번 더 확인한다.
+    const LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";
+    authState = { authenticated: false, methods: { password: true, google: true }, session_state: "guest" };
+    loginOutcome = null; authStatusQueue = null; authStatusOutcome = null; fetchRejects = null;
+    storedFiles.length = 0; requests.length = 0; loginAttempts.length = 0;
+    alerts.length = 0; pageErrors.length = 0;
+    const fresh = () => {
+      const moves = []; const bag = {};
+      const s = spawnSession({
+        location: { hash: "", assign: (url) => moves.push(url) },
+        localStorage: { getItem: (k) => (k in bag ? bag[k] : null), setItem: (k, v) => { bag[k] = String(v); } },
+      });
+      return { s, moves, bag };
+    };
+    const out = { loginUrl: LOGIN_URL };
+    // 1) '로그인' 단추 — 두 번 눌러도 한 번만 옮긴다.
+    {
+      const { s, moves, bag } = fresh();
+      await s.ctx.window.PadiemCouncilApps.init();
+      await sleep(20);
+      await find(s, "councilAuthAction").dispatch("click");
+      await sleep(20);
+      await find(s, "councilAuthAction").dispatch("click");
+      await sleep(20);
+      out.loginButton = { moves: moves.slice(), remembered: bag["padiem-council-tool"] || "",
+        panelHidden: find(s, "councilAuthPanel").hidden };
+    }
+    // 2) 카드 단추(회의정리)
+    {
+      const { s, moves, bag } = fresh();
+      const api = s.ctx.window.PadiemCouncilApps;
+      await api.init();
+      await sleep(20);
+      const button = s.root.querySelectorAll(".council-card-select").find((b) => b.dataset.tool === "meeting");
+      await button.dispatch("click");
+      await sleep(20);
+      await button.dispatch("click");
+      await sleep(20);
+      out.cardButton = { moves: moves.slice(), remembered: bag["padiem-council-tool"] || "",
+        pending: api.state().pending, anyToolBuilt: Boolean(s.root._descendants().find((n) => n.id === "councilMeetingForm")),
+        panelHidden: find(s, "councilAuthPanel").hidden };
+    }
+    // 3) 상단 메뉴(SNS)
+    {
+      const { s, moves, bag } = fresh();
+      await s.ctx.window.PadiemCouncilApps.init();
+      await sleep(20);
+      const item = s.root.querySelectorAll("[data-nav]").find((n) => n.getAttribute("data-nav") === "sns");
+      await item.dispatch("click");
+      await sleep(20);
+      out.topMenu = { moves: moves.slice(), remembered: bag["padiem-council-tool"] || "",
+        panelHidden: find(s, "councilAuthPanel").hidden };
+    }
+    // 4) 검색(축사)
+    {
+      const { s, moves, bag } = fresh();
+      await s.ctx.window.PadiemCouncilApps.init();
+      await sleep(20);
+      find(s, "councilSearch").value = "축사";
+      await find(s, "councilSearchForm").dispatch("submit");
+      await sleep(20);
+      out.search = { moves: moves.slice(), remembered: bag["padiem-council-tool"] || "",
+        panelHidden: find(s, "councilAuthPanel").hidden };
+    }
+    out.loginAttempts = loginAttempts.length;
+    authState = { authenticated: true, user: { name: "테스트 사용자", email: "council@example.test" } };
+    return { ...out, endpoints: endpointSet(), alerts, pageErrors };
+  },
+  async single_login_unavailable_1222() {
+    // #10280 2: 서버가 로그인 상태를 답하지 못하면 옮기지 않고 창에 알리며 로그인 단추를
+    // 숨긴다. '로그인'을 다시 누르면 상태를 한 번 더 확인하고, 서버가 답하면 그대로 진행한다.
+    const LOGIN_URL = "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F";
+    const fault = () => ({ ok: false, status: 500, json: async () => { throw new Error("HTML, not JSON"); } });
+    const signedOut = () => json({ authenticated: false, session_state: "guest", methods: { password: true } });
+    authState = { authenticated: false, methods: { password: true }, session_state: "guest" };
+    loginOutcome = null; authStatusQueue = null; fetchRejects = null;
+    authStatusOutcome = fault();
+    storedFiles.length = 0; requests.length = 0; loginAttempts.length = 0;
+    alerts.length = 0; pageErrors.length = 0;
+    const moves = []; const bag = {};
+    const s = spawnSession({
+      location: { hash: "", assign: (url) => moves.push(url) },
+      localStorage: { getItem: (k) => (k in bag ? bag[k] : null), setItem: (k, v) => { bag[k] = String(v); } },
+    });
+    const api = s.ctx.window.PadiemCouncilApps;
+    const first = await api.init();
+    await sleep(20);
+    const readsAfterInit = statusReads;
+    await s.root.querySelectorAll(".council-card-select").find((b) => b.dataset.tool === "sns").dispatch("click");
+    await sleep(20);
+    const blocked = {
+      initUnavailable: Boolean(first.unavailable), unavailable: api.state().unavailable === true,
+      moves: moves.slice(), panelHidden: find(s, "councilAuthPanel").hidden,
+      status: text(find(s, "councilAuthStatus")),
+      linkHidden: find(s, "councilAuthLoginLink").hidden,
+      hintHidden: find(s, "councilAuthNewTabHint").hidden,
+      readsAfterInit, readsAfterPick: statusReads,
+      anyToolBuilt: Boolean(s.root._descendants().find((n) => n.id === "councilSnsForm")),
+    };
+    // 다시 눌러도 아직 서버가 답하지 못하면 그대로 알림, 이동은 없다.
+    await find(s, "councilAuthAction").dispatch("click");
+    await sleep(30);
+    const still = {
+      moves: moves.slice(), panelHidden: find(s, "councilAuthPanel").hidden,
+      status: text(find(s, "councilAuthStatus")), linkHidden: find(s, "councilAuthLoginLink").hidden,
+      reads: statusReads,
+    };
+    // 이번에는 서버가 '로그인 전'이라고 답한다 — 고른 도구를 적어 두고 공통 로그인으로 간다.
+    authStatusOutcome = signedOut();
+    await find(s, "councilAuthAction").dispatch("click");
+    await sleep(40);
+    const proceeded = {
+      moves: moves.slice(), remembered: bag["padiem-council-tool"] || "",
+      reads: statusReads, panelHidden: find(s, "councilAuthPanel").hidden,
+      loginUrl: LOGIN_URL,
+    };
+    authStatusQueue = null; authStatusOutcome = null;
+    return { blocked, still, proceeded, loginAttempts: loginAttempts.length, alerts, pageErrors };
+  },
 });
