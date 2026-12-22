@@ -30,10 +30,25 @@ async def _engine_pc_public_output(history_store: Any, *, payload: dict, uid: st
     try:
         device_id = await _output_device(history_store, uid=uid, dispatch=dispatch, device_id=device_id,
                                          run_id=payload["run_id"])
-        ref = await store(user_id=uid, subject_id=payload["subject_id"], run_id=payload["run_id"],
-                          device_id=device_id, dispatch_id=dispatch["dispatch_id"], content=output)
-        preview = _output_preview(ref)
-        return {"output": preview, "output_ref": ref}, None
+        last_progress = None
+        retried = False
+        while True:
+            try:
+                ref = await store(user_id=uid, subject_id=payload["subject_id"],
+                                  run_id=payload["run_id"], device_id=device_id,
+                                  dispatch_id=dispatch["dispatch_id"], content=output)
+            except Exception:
+                if retried:
+                    return None, _error(503, "pc_output_store_unavailable")
+                retried = True
+                continue
+            if not isinstance(ref, dict) or ref.get("pending") is not True:
+                preview = _output_preview(ref)
+                return {"output": preview, "output_ref": ref}, None
+            progress = ref.get("offset") if type(ref.get("offset")) is int else None
+            if progress is None or (last_progress is not None and progress <= last_progress):
+                return None, _error(503, "pc_output_store_unavailable")
+            last_progress = progress
     except Exception:
         return None, _error(503, "pc_output_store_unavailable")
 

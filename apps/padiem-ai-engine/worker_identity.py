@@ -1304,7 +1304,7 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
             )
         except (ValueError, TypeError):
             web_xlsx_owner_grant = None
-    pc_catalog = CatalogToolCapabilities(binding, Request)
+    pc_catalog = CatalogToolCapabilities(binding, Request, proof_secret=proof_secret)
     # #6460 5-1: archived context originals live on the Engine's existing
     # ENGINE_CONTINUATION D1 surface. No new binding or store location.
     compaction_db = legacy_worker._binding_value(env, ENGINE_CONTINUATION_BINDING_NAME)

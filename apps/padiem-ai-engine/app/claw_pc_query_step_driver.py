@@ -1737,13 +1737,20 @@ def _make_pc_file_handler(*, tool_id: str, op: str, service, request_factory, se
                     "PC executor reported failure",
                 )
             if row.get("state") == "done":
-                final = await _final_result()
-                return await _project_pc_file_result(
-                    op=op, path=path, final=final, dispatch_id=dispatch_id, granted=granted,
-                    service=service, request_factory=request_factory, secret=secret, owner=owner,
-                    emit_progress=emit_progress, first_chunk=first_chunk,
-                    first_chunk_fallback=_first_chunk_fallback,
-                )
+                try:
+                    final = await _final_result()
+                    return await _project_pc_file_result(
+                        op=op, path=path, final=final, dispatch_id=dispatch_id, granted=granted,
+                        service=service, request_factory=request_factory, secret=secret, owner=owner,
+                        emit_progress=emit_progress, first_chunk=first_chunk,
+                        first_chunk_fallback=_first_chunk_fallback,
+                    )
+                except ToolHandlerError as exc:
+                    if (op == "read" and first_chunk is not None
+                            and exc.code == "pc_files_output_missing"):
+                        emit_progress("result")
+                        return await _first_chunk_fallback(False)
+                    raise
             if row.get("state") not in ("pending", "received", "store_failed"):
                 raise ToolHandlerError(
                     "pc_files_result_unknown",
@@ -3119,9 +3126,23 @@ def build_live_pc_query_driver(*, b14_client, model_id, model_policy=None, task_
         answer = await call_model(({"role": "user", "content": prompt},), observed_for_metrics)
         try:
             decision = _model_step_payload(answer)
+            if (observations
+                    and not (isinstance(decision, Mapping)
+                             and decision.get("action") in {"complete", "tool"})):
+                from app.pc_context_continuation import unreadable_step_answer
+                return {"action": "complete", "answer": unreadable_step_answer(
+                    observations, answer, user_text=context.input_text,
+                    reason="model_step_not_object",
+                )}
             compactor.record_decision(decision)
             return decision
         except ValueError as exc:
+            if observations:
+                from app.pc_context_continuation import unreadable_step_answer
+                return {"action": "complete", "answer": unreadable_step_answer(
+                    observations, answer, user_text=context.input_text,
+                    reason="model_response_not_json",
+                )}
             raise PCQueryStepError(
                 "model response is not valid JSON", detail="model_response_not_json",
             ) from exc

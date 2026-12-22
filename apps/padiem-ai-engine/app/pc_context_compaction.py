@@ -124,6 +124,8 @@ class PCContextCompactor:
         self._handle: str | None = None
         self._archived_ids: list[str] = []
         self._originals: tuple[dict[str, Any], ...] = ()
+        self._last_tokens: int | None = None
+        self._reduced = False
 
     def configure_messages(self, messages: Sequence[Mapping[str, Any]]) -> None:
         self._originals = tuple(json.loads(_json(dict(m))) for m in messages)
@@ -265,20 +267,44 @@ class PCContextCompactor:
         token_budget: int | None, render: Callable[[list[dict[str, Any]]], str],
         summarize: Callable[[tuple[dict[str, str], ...]], Awaitable[str]],
     ) -> dict[str, Any]:
+        previous_tokens = self._last_tokens
         self._sources(input_text=input_text, observations=observations)
         tokens_before = estimate_tokens(render(self._messages))
-        if not isinstance(token_budget, int) or isinstance(token_budget, bool) or token_budget <= 0:
-            return {"prompt": render(self._messages), "status": "budget_unknown", "handle": self._handle,
+        budget_valid = (isinstance(token_budget, int)
+                        and not isinstance(token_budget, bool) and token_budget > 0)
+        over_budget = (
+            needs_compaction([{"role": "user", "content": render(self._messages)}], token_budget)
+            if budget_valid else False
+        )
+        large_tools = sum(
+            1 for message in self._messages
+            if message.get("role") in {"tool", "tool_result"}
+            and isinstance(message.get("content"), str)
+            and len(message["content"]) > TOOL_PREVIEW_CHARS
+        )
+        grew = previous_tokens is not None and tokens_before > previous_tokens
+        growth_trigger = large_tools >= 2 or (grew and large_tools >= 1)
+        if not budget_valid and not growth_trigger:
+            self._last_tokens = tokens_before
+            status = "shrunk" if self._reduced else "budget_unknown"
+            return {"prompt": render(self._messages), "status": status, "handle": self._handle,
                     "tokens_before": tokens_before, "tokens_after": tokens_before,
                     "tokens_saved": 0,
                     "tool_results": [m for m in self._messages if m.get("role") == "tool_result"],
                     "messages": copy.deepcopy(self._messages)}
-        if not needs_compaction([{"role": "user", "content": render(self._messages)}], token_budget):
+        if budget_valid and not over_budget and not growth_trigger:
+            self._last_tokens = tokens_before
             return {"prompt": render(self._messages), "status": "unchanged", "handle": self._handle,
                     "tokens_before": tokens_before, "tokens_after": tokens_before,
                     "tokens_saved": 0,
                     "tool_results": [m for m in self._messages if m.get("role") == "tool_result"],
                     "messages": copy.deepcopy(self._messages)}
+        # Even with a wide model window, a growing run of large tool results
+        # compacts: one old chunk is summarized instead of being re-sent whole
+        # on every model call. Without a declared window the current size is
+        # used as this pass's ceiling, so reduction still runs and stops when
+        # the prompt actually got smaller.
+        effective_budget = token_budget if budget_valid else tokens_before
         owner = _owner(owner_scope)
         if self._scope is not None and self._scope != owner:
             raise PCContextCompactionError("context_source_unavailable")
@@ -292,12 +318,13 @@ class PCContextCompactor:
             # before spending a summary model call.
             raise PCContextCompactionError("context_archive_unavailable") from None
         self._scope = owner
-        keep = DEFAULT_KEEP_RECENT
+        keep = 1 if growth_trigger and not over_budget else DEFAULT_KEEP_RECENT
         compactions = 0
+        needs_reduction = True
         # A static prefix larger than the threshold can never be satisfied by
         # dropping messages. Bound the passes so the caller gets one checkpoint
         # instead of an unbounded summary loop.
-        while needs_compaction([{"role": "user", "content": render(self._messages)}], token_budget):
+        while needs_reduction:
             if compactions >= 6:
                 raise PCContextCompactionError("context_compaction_cycle")
             # Original system/developer instructions retain both bytes and role.
@@ -323,7 +350,7 @@ class PCContextCompactor:
                     keep = 0
                     continue
                 raise PCContextCompactionError("context_preserved_input_exceeds_budget")
-            summary = await self._summarize(older, budget=token_budget, call=summarize)
+            summary = await self._summarize(older, budget=effective_budget, call=summarize)
             try:
                 preloaded = await self._preload(store, older, owner=owner)
             except PCContextCompactionError:
@@ -369,7 +396,11 @@ class PCContextCompactor:
             # the next prompt; older references stay immutable in the archive.
             summary_message["archive_handle"] = handle
             keep = 0
+            needs_reduction = needs_compaction(
+                [{"role": "user", "content": render(self._messages)}], effective_budget)
         tokens_after = estimate_tokens(render(self._messages))
+        self._last_tokens = tokens_after
+        self._reduced = True
         return {"prompt": render(self._messages), "status": "compacted", "handle": self._handle,
                 "compactions": compactions,
                 "tokens_before": tokens_before,
@@ -389,10 +420,11 @@ class PCContextCompactor:
         ledger/output store; user/system/developer messages are never altered.
         Returns None when even this reduction cannot meet the budget.
         """
-        if not isinstance(token_budget, int) or isinstance(token_budget, bool) or token_budget <= 0:
-            return None
+        budget_valid = (isinstance(token_budget, int)
+                        and not isinstance(token_budget, bool) and token_budget > 0)
         tokens_before = estimate_tokens(render(self._messages))
-        if not needs_compaction([{"role": "user", "content": render(self._messages)}], token_budget):
+        if budget_valid and not needs_compaction(
+                [{"role": "user", "content": render(self._messages)}], token_budget):
             return {"prompt": render(self._messages), "status": "unchanged",
                     "messages": copy.deepcopy(self._messages),
                     "tool_results": [m for m in self._messages if m.get("role") == "tool_result"],
@@ -419,10 +451,12 @@ class PCContextCompactor:
         if not changed:
             return None
         prompt = render(candidate)
-        if needs_compaction([{"role": "user", "content": prompt}], token_budget):
+        if budget_valid and needs_compaction([{"role": "user", "content": prompt}], token_budget):
             return None
         self._messages = candidate
         tokens_after = estimate_tokens(prompt)
+        self._last_tokens = tokens_after
+        self._reduced = True
         return {"prompt": prompt, "status": "shrunk", "messages": copy.deepcopy(candidate),
                 "tool_results": [m for m in candidate if m.get("role") == "tool_result"],
                 "tokens_before": tokens_before, "tokens_after": tokens_after}

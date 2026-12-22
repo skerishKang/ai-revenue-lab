@@ -340,7 +340,7 @@ def pc_response_error_code(data: Any) -> str:
     code = error.get("code") if isinstance(error, dict) else None
     if isinstance(code, str) and len(code) <= 80 and (
         code == "canonical_session_required"
-        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope)_[a-z0-9_]+", code)
+        or re.fullmatch(r"(?:oracle_mesh|claw_engine|pc_scope|pc_output)_[a-z0-9_]+", code)
     ):
         return code
     return "unavailable"
@@ -1008,6 +1008,7 @@ class StructuredPCQueryStepDriver:
             await self._record_scope()
 
     async def next_step(self, context: AgentStepContext, compiled_profile: Any) -> AgentStepDecision:
+        self._last_user_text = getattr(context, "input_text", "")
         if self._request_scope_enabled and self.declared_plan is not None and "claim" not in self.scope_state:
             # Consume the caller's interpretation before the first model step.
             # It is intersected with the server grants, never a new grant.
@@ -1043,8 +1044,27 @@ class StructuredPCQueryStepDriver:
                 try:
                     return self._decision(repaired, observations)
                 except PCQueryStepError:
+                    if observations:
+                        try:
+                            from app.pc_context_continuation import checkpoint_answer
+                        except ImportError:
+                            checkpoint_answer = None
+                        if checkpoint_answer is not None:
+                            return AgentStepDecision.complete(checkpoint_answer(
+                                observations, reason="model_step_invalid"))
                     return AgentStepDecision.complete("요청 범위와 허용 권한 안에서 PC 작업을 완료하지 못했습니다. 파일 내용은 추가로 읽지 않았습니다.")
-        return self._decision(decision, observations)
+        try:
+            return self._decision(decision, observations)
+        except PCQueryStepError:
+            if observations:
+                try:
+                    from app.pc_context_continuation import checkpoint_answer
+                except ImportError:
+                    checkpoint_answer = None
+                if checkpoint_answer is not None:
+                    return AgentStepDecision.complete(checkpoint_answer(
+                        observations, reason="model_step_invalid"))
+            raise
 
     def _decision(self, decision, observations) -> AgentStepDecision:
         if not isinstance(decision, Mapping):
@@ -1052,7 +1072,16 @@ class StructuredPCQueryStepDriver:
         if decision.get("action") == "complete":
             answer = decision.get("answer")
             if isinstance(answer, str) and answer.strip():
-                return AgentStepDecision.complete(answer)
+                if getattr(self, "_pc_gateway", None) is None:
+                    try:
+                        from app.pc_context_continuation import plain_user_answer
+                    except ImportError:
+                        plain_user_answer = None
+                    if plain_user_answer is not None:
+                        answer = plain_user_answer(
+                            answer, user_text=getattr(self, "_last_user_text", ""))
+                if answer.strip():
+                    return AgentStepDecision.complete(answer)
             # A completion with a missing or non-text answer is its own refusal,
             # not an unauthorized tool selection.
             raise PCQueryStepError(
