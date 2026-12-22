@@ -9,8 +9,10 @@ that one refusal branch only, an authenticated owner joins the shared read
 (PadiemPcConnectFlow.read) and the card maps the account's own links:
 
   0 active links            -> unregistered + the #7964 guide dialog opens
-  link observed online      -> CONNECTED row
-  link without observation  -> ACTION_REQUIRED row (never a fake 'connected')
+  linked PC row             -> the server connection_state word from the
+                               one display table (ready -> 연결됨, offline ->
+                               현재 연결 끊김); the PC stays selectable as the
+                               work-PC target (never a fake 'connected')
 
 A configured directory keeps the existing determination untouched, a guest
 keeps the #8011 zero-/api/pc contract, and tampering the card's guard away
@@ -260,7 +262,13 @@ def test_unconfigured_signed_in_no_links_shows_unregistered_and_opens_guide():
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
 def test_unconfigured_signed_in_online_link_renders_connected():
-    """링크 있음·online -> a CONNECTED row the owner can pick; no guide."""
+    """링크 있음·online -> 서버 ready/연결됨 행, 작업 대상으로 선택 가능; 안내 없음.
+
+    #10240 moved every PC surface to the server's six-state display table
+    (pc-connection-display.js). The row still renders the work-PC pick button
+    because selecting a linked active PC is the #10240 target-selection
+    contract, not a connection badge.
+    """
     server = _StaticServer()
     try:
         with sync_playwright() as pw:
@@ -294,14 +302,20 @@ def test_unconfigured_signed_in_online_link_renders_connected():
         server.shutdown()
     assert chip["state"] == "ready", chip
     assert chip["label"] == "연결됨", chip
-    assert chip["pickPresent"] is False, chip
+    assert chip["pickPresent"] is True, chip
+    assert chip["pickDisabled"] is False, chip
     assert guide == {"open": False, "marker": ""}, guide
     assert not page_errors, page_errors[:3]
 
 
 @pytest.mark.skipif(sync_playwright is None, reason="playwright is not installed")
 def test_unconfigured_signed_in_unseen_link_renders_action_required():
-    """링크 있음·관측 없음 -> ACTION_REQUIRED, never a fake 'connected'."""
+    """링크 있음·관측 없음 -> 서버 offline/현재 연결 끊김, never a fake 'connected'.
+
+    #10240 keeps the active linked PC selectable as the work-PC target even
+    while its server connection state is offline; the state chip and the pick
+    button are separate contracts.
+    """
     server = _StaticServer()
     try:
         with sync_playwright() as pw:
@@ -335,7 +349,8 @@ def test_unconfigured_signed_in_unseen_link_renders_action_required():
         server.shutdown()
     assert chip["state"] == "offline", chip
     assert chip["label"] == "현재 연결 끊김", chip
-    assert chip["pickPresent"] is False, chip
+    assert chip["pickPresent"] is True, chip
+    assert chip["pickDisabled"] is False, chip
     assert guide == {"open": False, "marker": ""}, guide
     assert not page_errors, page_errors[:3]
 

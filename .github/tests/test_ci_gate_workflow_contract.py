@@ -34,6 +34,9 @@ def normalize(value):
 # b62-ui-contract-tests refreshed for #10057: the app's phone device-list test
 # raised the reviewed UI contract module bound in the workflow and script from
 # 800 to 900; its `if` is unchanged.
+# b62-full-suite refreshed for #10258: CTO approved raising only the
+# nightly/manual full-regression cap from 16 to 40 minutes; its `if` is
+# unchanged.
 BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'e089934552a340b6dc9f71a9223c7f6056126a5d9129c8ef0271360c7ba8fe75',
                             'b62-static-ui': '348283e56ef4405dab3081fbfcd201988f90558d171c00a220ad0bc3c625689d',
                             'b62-registry-contract': 'c3520a8e85229eda3a2139a752c722f2231aa5c2480328aeb25f79b61efe16ca',
@@ -47,7 +50,7 @@ BASE_JOBS = {'b62-padiem-chat-ci.yml': {'registry-ci-plan': 'e089934552a340b6dc9
                             'chat-merge-gate': 'be495b13338ebd020fe964f0701c40d424e459f934ee446daf61e9f21e274fca',
                             'b62-core-parser-focused': '9f04297abfd8b8709f039b7720c3dee851df8b7dcadb5c176cae61f763e9d4e7',
                             'b62-b14-attempt-focused': 'f0742e3eccaaa7ebb18b7811b4ccbfb525c9dc1c2685fe7bd835438c21efb811',
-                            'b62-full-suite': 'bc56dcddd3e5e5e49a6a600d335e06a36489b38deb4a9ab523b594fd3502027e',
+                            'b62-full-suite': 'a7f2dee80f9e05cb3c0eaa8b72be3e8f3ca854473fad06e711c96722e51b1b6e',
                             'b62-worker-suite': '944c898b73ec9a3c55577f5684a323817760383161482332e127b4cfdfd7ef77',
                             'b14-multimodal-test': '82f8e609d4c2bfd860c311211c48b1c7fa796be92a781494f1f09a6273158bcc',
                             'engine-full-regression': 'a5658823e436947a6ef35924aee24492333e88c6f68e466498f6286a97db210a',

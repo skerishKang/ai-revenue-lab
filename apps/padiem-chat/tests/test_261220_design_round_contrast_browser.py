@@ -64,9 +64,14 @@ def _screenshot_without_text(page):
     return image
 
 
-def _text_contrast(page, locator):
-    info = locator.evaluate(
-        """el => {
+def _text_contrast(page, selector):
+    # Query the live DOM inside one evaluation. The saved-answers list repaints
+    # when its tab opens, so a locator handle resolved just before that repaint
+    # can be detached and report no text box even though the row is on screen.
+    info = page.evaluate(
+        """selector => {
+          const el = document.querySelector(selector);
+          if (!el) return null;
           const cs = getComputedStyle(el);
           const range = document.createRange();
           range.selectNodeContents(el);
@@ -77,7 +82,8 @@ def _text_contrast(page, locator):
             Math.max(...rects.map(r => r.right)), Math.max(...rects.map(r => r.bottom)),
           ];
           return {color: cs.color, opacity: parseFloat(cs.opacity || "1"), box};
-        }"""
+        }""",
+        selector,
     )
     assert info, "no rendered text box"
     image = _screenshot_without_text(page)
@@ -175,9 +181,24 @@ def _measure_search_and_library(page):
     page.locator("#filesNavButton").click()
     page.wait_for_timeout(350)
     page.locator("#libraryOutputsTab").click()
+    # Opening the tab starts its own /api/outputs reload while the boot-time
+    # read may also be settling. Wait for that network work and its painted
+    # text box before measuring, rather than reading a row mid-repaint.
+    page.wait_for_load_state("networkidle")
     saved = page.locator("#librarySavedList .library-item").first
     saved.wait_for(state="visible", timeout=5000)
-    library = _text_contrast(page, saved)
+    page.wait_for_function(
+        """() => {
+          const row = document.querySelector('#librarySavedList .library-item');
+          if (!row) return false;
+          const range = document.createRange();
+          range.selectNodeContents(row);
+          return Array.from(range.getClientRects())
+            .some(rect => rect.width > 0 && rect.height > 0);
+        }""",
+        timeout=5000,
+    )
+    library = _text_contrast(page, "#librarySavedList .library-item")
     return placeholder, library
 
 
@@ -197,7 +218,7 @@ def _measure_danger(page):
             disabled,
         )
         page.wait_for_timeout(120)
-        text = _text_contrast(page, danger)
+        text = _text_contrast(page, "#accountDeleteOpen")
         edge = _edge_contrast(page, danger, offset=8)
         opacity = float(danger.evaluate("el => getComputedStyle(el).opacity"))
         results.append((text, edge, opacity))
