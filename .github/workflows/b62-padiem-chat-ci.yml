@@ -931,11 +931,11 @@ jobs:
     # main run, not a PR gate and not another main-push cost.
     if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.registry-ci-plan.result == 'success' }}
     runs-on: ubuntu-latest
-    # 11-20 dispatch runs hit this cap at 734-736s (12.3 min) while the Chat
-    # pytest step was still running; earlier completing runs took 570-649s.
-    # Measured worst 736s + 30% headroom = 957s (~16 min). The overlap script
-    # now reports --durations=20 so the slow tests can be trimmed separately.
-    timeout-minutes: 16
+    # 2026-12-13: the full Chat pytest took 863.46s (14m23s) and the job
+    # took 15m03s. The 2026-12-14..22 nightly runs were still running when
+    # this 16-minute cap cancelled them, so no result was produced. CTO
+    # approved raising only this nightly/manual full-suite cap to 40 minutes.
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: apps/padiem-chat
