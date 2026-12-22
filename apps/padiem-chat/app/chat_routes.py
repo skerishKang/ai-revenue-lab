@@ -1507,13 +1507,11 @@ async def _api_chat_intake(request: Request):
         and any(isinstance(item, ImageAttachment) for item in attachments)
         and not model_supports(selected_model, "image")
     ):
-        # #10261: the image fallback comes from the free grade's current order
-        # (stored order first, registry fallback when none was fetched).
-        fallback = next(
-            (model_id for model_id in current_free_order()[1:] if model_supports(model_id, "image")),
-            None,
-        )
-        if fallback:
+        # #10261: the first fallback comes from the free grade's current order
+        # (stored order first, the registry fallback when none was fetched);
+        # the swap itself keeps main's rule (only when that fallback reads images).
+        fallback = next(iter(current_free_order()[1:]), None)
+        if fallback and model_supports(fallback, "image"):
             selected_model = fallback
     if settings.runtime_mode == "b14" and any(isinstance(item, ImageAttachment) for item in attachments):
         # Owner decision 2026-12-17: B14 moves an image turn to the grade's own

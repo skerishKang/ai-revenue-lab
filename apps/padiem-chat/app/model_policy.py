@@ -486,26 +486,8 @@ def _user_selected_model() -> bool:
     return bool(turn is not None and turn.model_override)
 
 
-def _registry_capabilities(model_id: str) -> frozenset[str]:
-    """Capabilities of a registered model outside the import-time table."""
-    try:
-        from padiem_control_plane.product_tier_routes_private import private_registry
-        registry = private_registry()
-    except Exception:
-        return frozenset()
-    if registry is None:
-        return frozenset()
-    for row in registry.models:
-        if row.get("id") == model_id:
-            return frozenset(row.get("capabilities") or ())
-    return frozenset()
-
-
 def model_supports(model_id: str, capability: str) -> bool:
-    caps = MODEL_CAPABILITIES.get(model_id)
-    if caps is not None:
-        return capability in caps
-    return capability in _registry_capabilities(model_id)
+    return capability in MODEL_CAPABILITIES.get(model_id, frozenset())
 
 
 def current_free_order() -> tuple[str, ...]:
@@ -516,7 +498,7 @@ def current_free_order() -> tuple[str, ...]:
     if order:
         return order
     return tuple(
-        model_id for model_id in (current_free_model_id(), free_fallback_model_id())
+        model_id for model_id in (current_free_model_id(), FREE_FALLBACK_B14_MODEL_ID)
         if model_id
     )
 
@@ -563,7 +545,7 @@ def model_policy_is_executable(model_id: str) -> bool:
     orders = current_grade_orders()
     if orders:
         for entry in orders.values():
-            if model_id in entry.order:
+            if entry.order and model_id == entry.order[0]:
                 return True
     return False
 

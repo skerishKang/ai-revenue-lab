@@ -294,6 +294,76 @@ def _parse_stored_document(document: dict, registered: dict[str, frozenset[str]]
     return version, updated_at, grades, history, skipped
 
 
+def _previous_grades(history: list[dict], registered: dict[str, frozenset[str]]) -> dict[str, GradeOrder]:
+    """The immediately previous version's order per grade (history tail)."""
+    if not history:
+        return {}
+    previous: dict[str, GradeOrder] = {}
+    for grade, raw in history[-1]["grades"].items():
+        try:
+            grade_order, _skipped = _filter_grade(grade, raw, registered)
+        except TierOrderError:
+            grade_order = None
+        if grade_order is not None and grade_order.effective():
+            previous[grade] = grade_order
+    return previous
+
+
+def _read_usable(registered: dict[str, frozenset[str]], path: Path | None = None):
+    """Parse the file once; a bad file logs once and answers ``None``."""
+    document, code = _load_document(path)
+    if code is not None:
+        _log_once(code)
+        return None
+    if document is None:
+        return None
+    try:
+        version, updated_at, grades, history, skipped = _parse_stored_document(document, registered)
+    except TierOrderError as exc:
+        _log_once(exc.code)
+        return None
+    _clear_log_once()
+    _log_skipped(skipped)
+    return {"version": version, "updated_at": updated_at, "grades": grades,
+            "history": history, "skipped": skipped,
+            "previous": _previous_grades(history, registered)}
+
+
+def _previous_grades(history: list[dict], registered: dict[str, frozenset[str]]) -> dict[str, GradeOrder]:
+    """The immediately previous version's order per grade (history tail)."""
+    if not history:
+        return {}
+    previous: dict[str, GradeOrder] = {}
+    for grade, raw in history[-1]["grades"].items():
+        try:
+            grade_order, _skipped = _filter_grade(grade, raw, registered)
+        except TierOrderError:
+            grade_order = None
+        if grade_order is not None and grade_order.effective():
+            previous[grade] = grade_order
+    return previous
+
+
+def _read_usable(registered: dict[str, frozenset[str]], path: Path | None = None):
+    """Parse the file once; a bad file logs once and answers ``None``."""
+    document, code = _load_document(path)
+    if code is not None:
+        _log_once(code)
+        return None
+    if document is None:
+        return None
+    try:
+        version, updated_at, grades, history, skipped = _parse_stored_document(document, registered)
+    except TierOrderError as exc:
+        _log_once(exc.code)
+        return None
+    _clear_log_once()
+    _log_skipped(skipped)
+    return {"version": version, "updated_at": updated_at, "grades": grades,
+            "history": history, "skipped": skipped,
+            "previous": _previous_grades(history, registered)}
+
+
 def stored_grades(registered: dict[str, frozenset[str]], *, path: Path | None = None) -> dict[str, GradeOrder]:
     """The stored order per grade, or ``{}`` when absent or unusable.
 
@@ -302,20 +372,20 @@ def stored_grades(registered: dict[str, frozenset[str]], *, path: Path | None = 
     model inside an otherwise usable file is skipped and logged; the rest of
     the order and the other grades stay in effect.
     """
-    document, code = _load_document(path)
-    if code is not None:
-        _log_once(code)
-        return {}
-    if document is None:
-        return {}
-    try:
-        _version, _updated_at, grades, _history, skipped = _parse_stored_document(document, registered)
-    except TierOrderError as exc:
-        _log_once(exc.code)
-        return {}
-    _clear_log_once()
-    _log_skipped(skipped)
-    return grades
+    state = _read_usable(registered, path)
+    return state["grades"] if state is not None else {}
+
+
+def stored_table(registered: dict[str, frozenset[str]], *, path: Path | None = None):
+    """``(current grades, previous version grades)`` from one file read.
+
+    The previous version is the tail of the stored history; its absence (the
+    first save) is an empty mapping, which callers read as the registry order.
+    """
+    state = _read_usable(registered, path)
+    if state is None:
+        return {}, {}
+    return state["grades"], state["previous"]
 
 
 def read_state(registered: dict[str, frozenset[str]], *, path: Path | None = None) -> dict:

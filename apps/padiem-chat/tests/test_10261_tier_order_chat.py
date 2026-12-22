@@ -228,6 +228,24 @@ def test_one_user_request_reads_the_order_once():
     assert source.calls == 1
 
 
+def test_only_a_grade_primary_joins_the_executable_set_from_a_runtime_order():
+    effective = {
+        "free": {"order": [ALPHA, BETA], "image_order": []},
+        "plus": {"order": [GAMMA], "image_order": []},
+        "pro": {"order": [GAMMA], "image_order": []},
+        "max": {"order": [GAMMA], "image_order": []},
+        "admin": {"order": [DELTA], "image_order": []},
+    }
+    source = FakeOrderSource(effective)
+    assert _run_policy(_request(source), "free") == ALPHA
+    from app import model_policy
+    assert model_policy.model_policy_is_executable(ALPHA) is True
+    # A fallback member of the order stays out, as in main.
+    assert model_policy.model_policy_is_executable(BETA) is False
+    # Capabilities outside the import-time table stay as main had them.
+    assert model_policy.model_supports(GAMMA, "image") is False
+
+
 def test_a_new_primary_from_the_stored_order_passes_the_chat_gate_but_only_admin_gets_the_admin_exemption():
     source = FakeOrderSource(_effective(
         free={"order": [BETA, ALPHA], "image_order": []},
@@ -425,11 +443,14 @@ def test_http_admin_grade_follows_the_order():
 
 
 def test_http_app_without_a_registered_connection_keeps_the_registry_model():
+    from app.model_policy import FREE_B14_MODEL_ID
+
     app, client = _mock_app(None)
     assert app.state.b14_tier_order_source is None
     response = asyncio.run(_post_stream(app, {"messages": MESSAGES}))
     assert response.status_code == 200, response.text
-    assert client.models[-1][0] == ALPHA
+    # No fetched order: main's own import-time registry answer, nothing else.
+    assert client.models[-1][0] == FREE_B14_MODEL_ID
 
 
 def test_http_no_stored_order_answers_the_registry_model():

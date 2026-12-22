@@ -211,7 +211,7 @@ async def ensure_route_secrets(
     Preparing the actual candidate set retains that fail-closed contract and
     prevents unrelated Provider bindings from being fetched for one model.
     """
-    from .tier_fallback import effective_tier_fallback, tier_full_order, tier_image_order
+    from .tier_fallback import effective_tier_fallback, route_fallback_decision, tier_image_order
     if image_input:
         # Owner decision 2026-12-17: an image request walks its grade's image
         # order, so those are the candidates whose keys this request may read.
@@ -221,22 +221,16 @@ async def ensure_route_secrets(
             await _load_candidate_secrets(candidates)
             return
         # No image order assigned: the request keeps the route it always had.
-    full_order = tier_full_order(product_tier)
-    tier_primary = full_order[0] if full_order else ""
-    tier_rosters = effective_tier_fallback()
-    # The router attaches a grade's roster whenever the selected model is
-    # that grade's own primary, for every grade alike. Loading must prepare
-    # the same candidate set: inside a Worker request an unloaded binding
-    # reads empty, so a paid roster whose keys were never loaded would be
-    # filtered to the primary alone and never walk.
-    if tier_primary and model_id == tier_primary:
-        if product_tier not in tier_rosters:
+    # The router's one shared judgment decides the candidate order; loading
+    # must prepare exactly that set: inside a Worker request an unloaded
+    # binding reads empty, so a paid roster whose keys were never loaded would
+    # be filtered to the primary alone and never walk.
+    decision_kind, continuation = route_fallback_decision(model_id, product_tier)
+    if decision_kind:
+        if product_tier not in effective_tier_fallback():
             from .errors import InvalidRequest
             raise InvalidRequest("Unsupported product tier.")
-        candidates = [model_id, *tier_rosters[product_tier]]
-    elif full_order and model_id in full_order:
-        # #10261: the caller started on an order this grade held a moment ago.
-        candidates = list(full_order)
+        candidates = [model_id, *continuation]
     else:
         candidates = [model_id]
     await _load_candidate_secrets(candidates)

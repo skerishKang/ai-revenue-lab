@@ -43,13 +43,13 @@ from padiem_control_plane.product_tier_routes import (
 from padiem_control_plane.product_tier_routes_private import (
     effective_active_route_for,
     free_fallback_model_id,
-    free_primary_model_id,
     tier_fallback_rosters,
 )
 
 from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from . import tier_order_runtime
 from .model_policy import (
+    FREE_B14_MODEL_ID,
     ModelPolicyError,
     request_tier_context,
 )
@@ -271,14 +271,14 @@ async def resolve_tier_route(
 
 def _static_grade_route(tier_id: str) -> tuple[str | None, str | None]:
     # #10261: the model server's stored grade order, once fetched, replaces the
-    # registry order for Chat and Claw. No fetched order keeps the registry
-    # order (read fresh, never the import-time constant).
+    # registry order for Chat and Claw. No fetched order keeps main's registry
+    # answer exactly as it was.
     order = tier_order_runtime.cached_order(tier_id)
     if order is not None:
         first, *rest = order
         return first, (rest[0] if rest else None)
     if tier_id == "free":
-        return free_primary_model_id(), free_fallback_model_id()
+        return FREE_B14_MODEL_ID, free_fallback_model_id()
     label = _LABEL_BY_ID[tier_id]
     try:
         route = effective_active_route_for(label)

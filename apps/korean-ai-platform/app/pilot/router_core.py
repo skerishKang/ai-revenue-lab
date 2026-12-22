@@ -239,27 +239,21 @@ def resolve_manual_route(
                                       cred_status=cred_status, cred_source=cred_source,
                                       plat_pid=plat_pid)
 
-    from .tier_fallback import effective_tier_fallback, tier_full_order
-    full_order = tier_full_order(product_tier)
-    tier_primary = full_order[0] if full_order else ""
-    owner_tier_pair = bool(tier_primary) and model_id == tier_primary
-    # #10261: the caller may have resolved the grade's primary from the order
-    # it held a moment before a change; a model still in the grade's current
-    # full order keeps the grade's remaining candidates as its fallback.
-    roster_member = (not owner_tier_pair and bool(full_order) and model_id in full_order)
+    from .tier_fallback import effective_tier_fallback, route_fallback_decision
+    # #10261: one shared judgment decides whether this model continues a grade
+    # order: the current primary (main behavior), or the immediately previous
+    # version's primary when a stored order exists. A manually chosen model
+    # keeps no fallback candidates, exactly as before.
+    decision_kind, candidates = route_fallback_decision(model_id, product_tier)
+    owner_tier_pair = decision_kind == "primary"
     fallback_candidates: list[dict[str, str]] = []
-    if owner_tier_pair or roster_member:
+    if decision_kind:
         tier_rosters = effective_tier_fallback()
         if product_tier not in tier_rosters:
             raise NoSafeRoute(reason_code="invalid_product_tier", message="Unsupported product tier.", upstream_called=False)
-        candidates = full_order if roster_member else tier_rosters[product_tier]
         for candidate_id in candidates:
-            # Paid rosters keep the primary at the head, and the selected
-            # model is already the first candidate: never repeat it as its
-            # own fallback. The filters below ban specific models in every
-            # grade, so paid candidates take the same filter as free ones.
-            if candidate_id == model_id:
-                continue
+            # The shared judgment never repeats the selected model as its own
+            # fallback. The filters below ban specific models in every grade.
             target = get_catalog_by_id(candidate_id)
             if target is not None and target.enabled and not excluded_from_owner_customer_selection(target.model_id) and not free_candidate_excluded_from_execution(target.model_id) and _platform_secret_present(target):
                 fallback_candidates.append({
@@ -274,7 +268,7 @@ def resolve_manual_route(
     reason_codes = ["manual_selection"]
     if owner_tier_pair:
         reason_codes.append("owner_selected_tier_fallback:" + product_tier)
-    elif roster_member:
+    elif decision_kind == "previous_primary":
         reason_codes.append("grade_roster_continuation:" + product_tier)
 
     return RouteDecision(

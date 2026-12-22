@@ -353,13 +353,13 @@ def test_effective_read_has_only_the_grade_orders(client, registry):
 def test_one_request_reads_the_stored_order_once(client, registry, monkeypatch):
     post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([BETA, ALPHA])}})
     calls = []
-    original = store.stored_grades
+    original = store.stored_table
 
     def counting(*args, **kwargs):
         calls.append(1)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(store, "stored_grades", counting)
+    monkeypatch.setattr(store, "stored_table", counting)
     calls.clear()
 
     from app.pilot import platform
@@ -405,7 +405,7 @@ def test_a_primary_resolved_before_a_change_still_gets_the_remaining_order(clien
 
     monkeypatch.setattr(platform_secrets, "_load_candidate_secrets", record)
     asyncio.run(platform_secrets.ensure_route_secrets(ALPHA, product_tier="free"))
-    assert loaded == [BETA, ALPHA]
+    assert loaded == [ALPHA, BETA]
 
 
 # --- 5. history and revert ---------------------------------------------------
@@ -518,6 +518,176 @@ def test_a_started_request_finishes_on_the_order_it_started_with(client, registr
     # The request after the change starts from the new order.
     fresh = router_core.resolve_manual_route(BETA, product_tier="free")
     assert [row["model_id"] for row in fresh.eligible_fallback] == [ALPHA]
+
+
+def _prepared_and_called(monkeypatch, model_id, grade):
+    import asyncio
+
+    from app.pilot import platform_secrets
+
+    prepared = []
+
+    async def record(candidates):
+        prepared.extend(candidates)
+
+    monkeypatch.setattr(platform_secrets, "_load_candidate_secrets", record)
+    asyncio.run(platform_secrets.ensure_route_secrets(model_id, product_tier=grade))
+    decision = router_core.resolve_manual_route(model_id, product_tier=grade)
+    called = [decision.selected_model, *[row["model_id"] for row in decision.eligible_fallback]]
+    return prepared, called, decision
+
+
+def test_no_stored_order_second_model_direct_choice_has_no_fallback(client, registry, monkeypatch):
+    """a. Without a stored order a directly chosen 2nd model stays pinned (main)."""
+    decision = router_core.resolve_manual_route(BETA, product_tier="free")
+    assert decision.eligible_fallback == []
+    assert decision.reason_codes == ["manual_selection"]
+    prepared, called, _decision = _prepared_and_called(monkeypatch, BETA, "free")
+    assert prepared == called == [BETA]
+
+
+def test_with_a_stored_order_a_manually_chosen_other_model_has_no_fallback(client, registry, monkeypatch):
+    """b. Even with a stored order, a manually chosen other model stays pinned."""
+    post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([ALPHA, BETA, GAMMA]),
+    }})
+    decision = router_core.resolve_manual_route(BETA, product_tier="free")
+    assert decision.eligible_fallback == []
+    assert decision.reason_codes == ["manual_selection"]
+    prepared, called, _decision = _prepared_and_called(monkeypatch, BETA, "free")
+    assert prepared == called == [BETA]
+    # After a change the previous primary is ALPHA; the third model still has none.
+    post(client, ORDER, {"expected_version": 1, "grades": {
+        "free": _grade([BETA, ALPHA, GAMMA]),
+    }})
+    third = router_core.resolve_manual_route(GAMMA, product_tier="free")
+    assert third.eligible_fallback == []
+    assert third.reason_codes == ["manual_selection"]
+    prepared, called, _decision = _prepared_and_called(monkeypatch, GAMMA, "free")
+    assert prepared == called == [GAMMA]
+
+
+def test_previous_primary_gets_the_new_order_candidates(client, registry, monkeypatch):
+    """c. After a change (including the first save) the old primary continues."""
+    # First save: the previous version is the registry order (ALPHA primary).
+    first = post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([BETA, ALPHA]),
+    }})
+    assert first.status_code == 200
+    decision = router_core.resolve_manual_route(ALPHA, product_tier="free")
+    assert [row["model_id"] for row in decision.eligible_fallback] == [BETA]
+    assert "grade_roster_continuation:free" in decision.reason_codes
+    prepared, called, _decision = _prepared_and_called(monkeypatch, ALPHA, "free")
+    assert prepared == called == [ALPHA, BETA]
+
+    # A later save: the immediately previous primary BETA gets the new order.
+    second = post(client, ORDER, {"expected_version": 1, "grades": {
+        "free": _grade([GAMMA, BETA, ALPHA]),
+    }})
+    assert second.status_code == 200
+    changed = router_core.resolve_manual_route(BETA, product_tier="free")
+    assert [row["model_id"] for row in changed.eligible_fallback] == [GAMMA, ALPHA]
+    assert "grade_roster_continuation:free" in changed.reason_codes
+    prepared, called, _decision = _prepared_and_called(monkeypatch, BETA, "free")
+    assert prepared == called == [BETA, GAMMA, ALPHA]
+
+
+def test_previous_grade_absent_from_the_previous_version_uses_the_registry_order(client, registry):
+    """c-2. A grade that did not exist in the previous version compares to the registry."""
+    post(client, ORDER, {"expected_version": 0, "grades": {"plus": _grade([BETA, GAMMA])}})
+    second = post(client, ORDER, {"expected_version": 1, "grades": {
+        "free": _grade([BETA, ALPHA]),
+    }})
+    assert second.status_code == 200
+    decision = router_core.resolve_manual_route(ALPHA, product_tier="free")
+    assert [row["model_id"] for row in decision.eligible_fallback] == [BETA]
+    assert "grade_roster_continuation:free" in decision.reason_codes
+
+
+def test_primary_two_versions_ago_gets_no_fallback(client, registry, monkeypatch):
+    """d. Only the immediately previous version's primary continues."""
+    post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([ALPHA, BETA])}})
+    post(client, ORDER, {"expected_version": 1, "grades": {"free": _grade([BETA, ALPHA])}})
+    third = post(client, ORDER, {"expected_version": 2, "grades": {
+        "free": _grade([GAMMA, BETA]),
+    }})
+    assert third.status_code == 200
+    old = router_core.resolve_manual_route(ALPHA, product_tier="free")
+    assert old.eligible_fallback == []
+    assert old.reason_codes == ["manual_selection"]
+    prepared, called, _decision = _prepared_and_called(monkeypatch, ALPHA, "free")
+    assert prepared == called == [ALPHA]
+    # The immediately previous primary (BETA) still continues with the new order.
+    previous = router_core.resolve_manual_route(BETA, product_tier="free")
+    assert [row["model_id"] for row in previous.eligible_fallback] == [GAMMA]
+    prepared, called, _decision = _prepared_and_called(monkeypatch, BETA, "free")
+    assert prepared == called == [BETA, GAMMA]
+
+
+def test_prepared_secret_candidates_equal_the_called_candidates(client, registry, monkeypatch):
+    """e. The router's own candidates and the prepared secret candidates agree."""
+    # Current primary with no stored order.
+    prepared, called, _decision = _prepared_and_called(monkeypatch, ALPHA, "free")
+    assert prepared == called == [ALPHA, BETA]
+    # Stored order owner primary.
+    post(client, ORDER, {"expected_version": 0, "grades": {"plus": _grade([BETA, ALPHA, GAMMA])}})
+    prepared, called, _decision = _prepared_and_called(monkeypatch, BETA, "plus")
+    assert prepared == called == [BETA, ALPHA, GAMMA]
+
+
+@pytest.mark.parametrize("failing", ["stored_table", "registered"])
+def test_order_read_exception_keeps_health_200_and_registry_order(
+    client, registry, monkeypatch, caplog, failing,
+):
+    """3. A read failure never takes health down; routes fall back to the registry."""
+    post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([BETA, ALPHA])}})
+    from app.pilot import platform, tier_fallback
+    from app.pilot.b14_runtime_config import runtime_config
+    from app.pilot.errors import UpstreamClientError
+    from _pilot_lane_paths import chat_surface
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated read failure")
+
+    if failing == "stored_table":
+        monkeypatch.setattr(store, "stored_table", boom)
+    else:
+        monkeypatch.setattr(tier_fallback, "_registered_capabilities", boom)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="app.pilot.tier_fallback"):
+        health = client.get(PREFIX + "/health")
+    assert health.status_code == 200, health.text
+    assert any("model_order_scope_failed" in r.getMessage() for r in caplog.records)
+
+    monkeypatch.setattr(runtime_config, "provider_mode", "live")
+    calls = []
+
+    async def fake_provider(*, model_id, upstream_model, **kwargs):
+        calls.append(model_id)
+        raise UpstreamClientError(404)
+
+    monkeypatch.setattr(platform, "call_platform_chat_completions", fake_provider)
+    raw = json.dumps({
+        "model": BETA, "messages": [{"role": "user", "content": "hi"}],
+        "business14": {"product_tier": "free"},
+    }).encode("utf-8")
+    response = client.post(chat_surface(), content=raw,
+                           headers={"content-type": "application/json", **_proof(raw)})
+    # Registry order: BETA is the free fallback, not the primary -> no continuation.
+    assert response.status_code != 200
+    assert calls == [BETA]
+
+
+def test_registry_unavailable_matches_main_without_fallbacks(client, registry, monkeypatch):
+    """3-2. When the registry itself is unusable the answer is main's fail-closed one."""
+    from app.pilot import tier_fallback
+
+    monkeypatch.setattr(tier_fallback, "_private_registry", lambda: None)
+    health = client.get(PREFIX + "/health")
+    assert health.status_code == 200
+    decision = router_core.resolve_manual_route(ALPHA, product_tier="free")
+    assert decision.eligible_fallback == []
+    assert decision.reason_codes == ["manual_selection"]
 
 
 # --- 8. the route uses the existing caller proof -----------------------------
