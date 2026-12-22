@@ -51,6 +51,7 @@ from typing import Any
 
 from .conversation_purge import retention_days_from_env as conversation_retention_days_from_env
 from .local_cron import _entry_mode
+from .pc_store_guard import PC_QUEUE_TABLES, install_pc_store_guard, pc_tables_live_in_queue
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -192,6 +193,10 @@ async def purge_expired_rows(
     cutoffs = _cutoff_values(now or datetime.now(timezone.utc), grace_days)
     result: dict[str, int] = {}
     for target in PURGE_TARGETS:
+        if target.table in PC_QUEUE_TABLES and pc_tables_live_in_queue(binding):
+            # 운영에서 이 표의 원본은 큐 DB 다. Chat DB 의 빈 표는 건드리지 않는다.
+            result[target.table] = 0
+            continue
         if not await _table_exists(binding, target.table):
             result[target.table] = 0
             continue
@@ -328,6 +333,7 @@ async def _run_once_async(environ: dict[str, str], *, dry_run: bool) -> str:
     connection = connect(str(data_dir / "chat.sqlite3"))
     try:
         binding = SqliteD1(connection)
+        install_pc_store_guard(binding, environ)
         counts = await purge_expired_rows(
             binding,
             grace_days=grace_days,

@@ -95,7 +95,12 @@ def install_pc_store_guard(db: Any, environ: Mapping[str, Any]) -> bool:
     return True
 
 
+def pc_tables_live_in_queue(db: Any) -> bool:
+    """이 DB 에 가드가 걸려 있으면 PC 표의 원본은 큐다. 묻기 전에 다른 길로 가야 한다."""
+    return getattr(db, "statement_guard", None) is refuse_pc_tables
+
+
 __all__ = [
     "PC_QUEUE_TABLES", "PcStoreMisrouted", "install_pc_store_guard",
-    "production_host", "refuse_pc_method", "refuse_pc_tables",
+    "pc_tables_live_in_queue", "production_host", "refuse_pc_method", "refuse_pc_tables",
 ]

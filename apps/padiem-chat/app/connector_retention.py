@@ -71,6 +71,7 @@ from .history_conversation_page import TOOL_CONVERSATION_PREFIXES
 from .history_ids import validate_conversation_id
 from .history_mesh_in_flight import IN_FLIGHT_METHOD, owner_in_flight
 from .local_cron import _entry_mode
+from .pc_store_guard import install_pc_store_guard, production_host
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -749,6 +750,7 @@ async def purge_under_lock(connection: sqlite3.Connection, **arguments: Any) -> 
     from .local_bootstrap import connector_retention_lock
 
     binding = SqliteD1(connection)
+    install_pc_store_guard(binding, os.environ)
     if arguments.get("dry_run"):
         return await purge_connector_retention(binding, **arguments)
     lock = connector_retention_lock(connection)
@@ -773,8 +775,6 @@ def _host_in_flight_reader(binding: Any) -> tuple[InFlightReader | None, Any]:
             _LOG, event="connector_retention", stage="host_in_flight_reader", exc=exc)
         return None, None
     if client is None:
-        from .pc_store_guard import production_host
-
         if production_host(os.environ):
             # 운영의 PC 작업 기록은 큐에만 있다. Chat DB 의 빈 표를 읽으면 "진행 중 없음"
             # 이 되어 끝나지 않은 대화를 지우므로, 모른다고 답해 실행 기록이 정하게 한다.

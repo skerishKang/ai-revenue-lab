@@ -17,8 +17,9 @@ from _support.pc_table_reach import dispatch_names, pc_table_methods, reachable 
 from app import pc_store_guard as guard  # noqa: E402
 from app import queue_store_proxy as proxy  # noqa: E402
 from app.account_ref_resolver import AccountRefResolver  # noqa: E402
-from app.d1_sqlite import SqliteD1  # noqa: E402
+from app.d1_sqlite import SqliteD1, connect  # noqa: E402
 from app.history import D1HistoryStore  # noqa: E402
+from app.history_constants import PRODUCT_SCOPE_CHAT  # noqa: E402
 from app.pc_device_pairing_store import D1PcPairingStore, PcPairingError  # noqa: E402
 from app.pc_queue_host_switch import UnconfiguredQueueClient, refuse_unswitched_host  # noqa: E402
 
@@ -236,7 +237,7 @@ def test_conversation_and_login_pages_still_answer_on_that_host(host):
     from app.local_cpython import build_app
     _set(host, None)
     app = build_app()
-    conversations = run(app.state.history_store.list_conversations("user_1", product_scope="chat"))
+    conversations = run(app.state.history_store.list_conversations("user_1", product_scope=PRODUCT_SCOPE_CHAT))
     assert conversations == []
     client = TestClient(app)
     assert client.get("/").status_code == 200
@@ -277,3 +278,82 @@ def test_daily_retention_reads_its_own_table_in_local_config(host):
     host.setenv("PADIEM_LOCAL_DEV", "1")
     reader, client = connector_retention._host_in_flight_reader(object())
     assert callable(reader) and client is None
+
+
+# --- 4. 운영 구성으로 도는 길에 pc_store_misrouted 가 0건 ------------------------------------
+
+def _migrated(path, environ):
+    from _support.migrated_db_template import apply_copied_migrations
+    connection = connect(str(path))
+    apply_copied_migrations(connection)
+    connection.commit()
+    db = SqliteD1(connection)
+    guard.install_pc_store_guard(db, environ)
+    return db, connection
+
+
+MEMBER = "usr_" + "a" * 32
+
+
+def _member_db(tmp_path, environ):
+    db, connection = _migrated(tmp_path / "chat.sqlite3", environ)
+    connection.execute(
+        "INSERT INTO users(id, auth_provider, provider_subject, email, display_name,"
+        " created_at, updated_at) VALUES(?, 'google', 's', 'member@example.invalid', 'm',"
+        " '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        (MEMBER,))
+    connection.commit()
+    return db
+
+
+def test_opening_a_member_never_asks_the_chat_pc_table_in_production(tmp_path, caplog):
+    from app.ops_member_store import D1OpsMemberStore
+    db = _member_db(tmp_path, {"PADIEM_CHAT_CPYTHON_HOST": "1"})
+    member = run(D1OpsMemberStore(db).get_member(MEMBER))
+    assert member["pc_link_count"] is None  # 모름: 라우트가 큐에서 센다
+    assert "pc_store_misrouted" not in caplog.text
+
+
+def test_opening_a_member_still_counts_links_in_local_config(tmp_path):
+    from app.ops_member_store import D1OpsMemberStore
+    assert run(D1OpsMemberStore(_member_db(tmp_path, {})).get_member(MEMBER))["pc_link_count"] == 0
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_the_daily_expiry_run_touches_no_pc_table_in_production(host, tmp_path, caplog, dry_run):
+    from app import expired_purge
+    _, connection = _migrated(tmp_path / "chat.sqlite3", {})
+    connection.close()
+    seen = []
+    real = guard.refuse_pc_tables
+    host.setattr(guard, "refuse_pc_tables", lambda sql: (seen.append(sql), real(sql))[1])
+    line = run(expired_purge._run_once_async(dict(os.environ), dry_run=dry_run))
+    assert line.startswith(expired_purge.STATUS_PREFIX)
+    assert seen, "가드가 걸린 채로 돌아야 0건이 뜻이 있다"
+    assert "pc_store_misrouted" not in caplog.text
+
+
+def test_the_expiry_run_leaves_pc_rows_alone_only_in_production(tmp_path):
+    from app.expired_purge import purge_expired_rows
+    for environ, left in (({"PADIEM_CHAT_CPYTHON_HOST": "1"}, 1), ({}, 0)):
+        connection = connect(":memory:")
+        connection.execute("CREATE TABLE pc_pairing_codes (code_id TEXT, expires_at TEXT)")
+        connection.execute("INSERT INTO pc_pairing_codes VALUES('c', '2020-01-01T00:00:00Z')")
+        db = SqliteD1(connection)
+        guard.install_pc_store_guard(db, environ)
+        counts = run(purge_expired_rows(db, grace_days=7, batch_size=10, dry_run=False))
+        assert counts["pc_pairing_codes"] == 1 - left
+        assert connection.execute("SELECT COUNT(*) FROM pc_pairing_codes").fetchone()[0] == left
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_the_daily_connector_run_touches_no_pc_table_in_production(host, tmp_path, caplog, dry_run):
+    from app import connector_retention
+    _, connection = _migrated(tmp_path / "chat.sqlite3", {})
+    connection.close()
+    seen = []
+    real = guard.refuse_pc_tables
+    host.setattr(guard, "refuse_pc_tables", lambda sql: (seen.append(sql), real(sql))[1])
+    run(connector_retention._run_once_async(connector_retention.periods_from_env(os.environ), dry_run=dry_run))
+    assert seen, "가드가 걸린 채로 돌아야 0건이 뜻이 있다"
+    assert "pc_store_misrouted" not in caplog.text

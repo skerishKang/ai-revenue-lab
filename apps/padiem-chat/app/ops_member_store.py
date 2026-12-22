@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from .d1_rows import rows_from_result
-from .pc_store_guard import PcStoreMisrouted
+from .pc_store_guard import PcStoreMisrouted, pc_tables_live_in_queue
 
 MEMBER_ID = re.compile(r"usr_[0-9a-f]{32}\Z")
 _QUERY = re.compile(r"[0-9A-Za-z_.@가-힣 -]{1,80}\Z")
@@ -98,14 +98,14 @@ class D1OpsMemberStore:
             user_id, user_id)
         member["conversation_count"] = counts[0]["conversations"]
         member["feedback_count"] = counts[0]["feedback"]
-        try:
+        if pc_tables_live_in_queue(self._db):
+            # 운영 호스트: PC 연결 수의 원본은 큐다. 라우트가 큐에서 센다(못 세면 확인 실패).
+            member["pc_link_count"] = None
+        else:
             links = await self._rows(
                 "SELECT COUNT(*) AS pc_links FROM pc_device_links p WHERE p.user_id = ?"
                 " AND p.state = 'active'", user_id)
             member["pc_link_count"] = links[0]["pc_links"]
-        except PcStoreMisrouted:
-            # 운영 호스트: PC 연결 수의 원본은 큐다. 라우트가 큐에서 센다(못 세면 확인 실패).
-            member["pc_link_count"] = None
         feedback = await self._rows(
             "SELECT id, body, status, created_at FROM product_feedback"
             " WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20",
