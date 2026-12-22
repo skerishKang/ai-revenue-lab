@@ -26,7 +26,7 @@ from typing import Any
 
 from padiem_ai_core.pc_helper_ready import HelperReadyError, validate_helper_ready
 
-from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
+from .mesh_presence_rule import MESH_PRESENCE_MAX_AGE_SECONDS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)

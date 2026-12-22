@@ -2778,6 +2778,7 @@ const SCENARIOS = {
 // storedFiles, trashedFiles and restoreFailureOverride).
 // eslint-disable-next-line no-eval
 eval(fs.readFileSync(require("node:path").join(__dirname, "_council_harness_more.js"), "utf8"));
+eval(fs.readFileSync(require("node:path").join(__dirname, "_council_harness_more2.js"), "utf8"));
 
 function toForm(fields) {
   // A minimal form shim whose querySelector resolves named fields.

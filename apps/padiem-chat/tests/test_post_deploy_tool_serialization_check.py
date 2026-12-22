@@ -16,6 +16,7 @@ Verdict contract (CTO 2026-11-08):
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
 import os
 import subprocess
@@ -120,13 +121,55 @@ def test_the_env_file_restores_the_import(tmp_path):
     assert "TOOLS_SERIALIZATION_ENV_FILE=applied_vars=" in out
 
 
+@contextmanager
+def _app_import_state_preserved():
+    """Restore ``app``/``app.*`` modules and parent package attributes.
+
+    ``check.verdict`` is written for one process: it supplies a temporary
+    ``app`` package and leaves it out of ``sys.modules`` afterwards. Called
+    in-process it would drop the real package while its already-imported
+    children stay cached, so later imports see a new ``app`` without the
+    child attributes. Save both sides and put the exact original state back.
+    """
+
+    saved_modules = {
+        name: module for name, module in sys.modules.items()
+        if name == "app" or name.startswith("app.")
+    }
+    saved_parent_attrs = {}
+    for name, module in saved_modules.items():
+        parent_name, _, child = name.rpartition(".")
+        parent = saved_modules.get(parent_name) if parent_name else None
+        if parent is not None:
+            present = child in vars(parent)
+            saved_parent_attrs[(parent_name, child)] = (
+                present, vars(parent).get(child) if present else None)
+    saved_cwd = os.getcwd()
+    try:
+        yield
+    finally:
+        os.chdir(saved_cwd)
+        for name in list(sys.modules):
+            if (name == "app" or name.startswith("app.")) and name not in saved_modules:
+                del sys.modules[name]
+        sys.modules.update(saved_modules)
+        for (parent_name, child), (present, value) in saved_parent_attrs.items():
+            parent = saved_modules[parent_name]
+            if present:
+                setattr(parent, child, value)
+            elif child in vars(parent):
+                delattr(parent, child)
+
+
 def test_an_empty_declaration_list_is_a_harness_error(tmp_path):
-    verdict_, code = check.verdict(_build_root(tmp_path, EMPTY_TOOLS, [])[0])
+    with _app_import_state_preserved():
+        verdict_, code = check.verdict(_build_root(tmp_path, EMPTY_TOOLS, [])[0])
     assert verdict_ == "ERROR" and code == "no_connector_tools_declared"
 
 
 def test_an_import_failure_in_process_is_an_error(tmp_path):
-    verdict_, code = check.verdict(_build_root(tmp_path, BROKEN_IMPORT, [])[0])
+    with _app_import_state_preserved():
+        verdict_, code = check.verdict(_build_root(tmp_path, BROKEN_IMPORT, [])[0])
     assert verdict_ == "ERROR" and code.startswith("import_failed:")
 
 
