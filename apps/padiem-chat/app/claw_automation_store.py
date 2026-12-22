@@ -179,6 +179,14 @@ _SELECT_RUNS_FOR_WORKSPACE = (
     "SELECT run_id, workspace_id, rule_id, status, scheduled_time, started_at, "
     "completed_at, output, error_message FROM claw_runs WHERE workspace_id = ?"
 )
+#: Bounded read of RUNNING rows only. ``idx_claw_runs_workspace_status`` on
+#: (workspace_id, status) serves it, so the interrupted-run cleanup does not
+#: walk a workspace's whole run history.
+_SELECT_RUNNING_RUNS_FOR_WORKSPACE = (
+    "SELECT run_id, workspace_id, rule_id, status, scheduled_time, started_at, "
+    "completed_at, output, error_message FROM claw_runs "
+    "WHERE workspace_id = ? AND status = ? ORDER BY scheduled_time, run_id LIMIT ?"
+)
 _SELECT_OCCURRENCE_RUN_ID = (
     "SELECT run_id FROM claw_occurrences WHERE occurrence_key = ? AND workspace_id = ?"
 )
@@ -584,6 +592,35 @@ class D1ClawAutomationStore(ClawAutomationStore):
 
     async def list_runs(self, workspace_id: str) -> list[ClawScheduledRun]:
         rows = await self._all(_SELECT_RUNS_FOR_WORKSPACE, workspace_id)
+        return [
+            SqliteClawAutomationStore._run_from_row(_tuple_for(row, _RUN_COLUMNS))
+            for row in rows
+        ]
+
+    async def list_running_runs(
+        self, workspace_id: str, *, limit: int,
+    ) -> list[ClawScheduledRun]:
+        """RUNNING rows of one workspace only, bounded, oldest minute first.
+
+        The scheduler's interrupted-run check reads only rows still RUNNING and
+        only a bounded number of them, through the existing
+        ``idx_claw_runs_workspace_status`` index — never a workspace's whole
+        run history. ``limit`` is mandatory and bounded by the same page bound
+        the discovery scan uses.
+        """
+
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ContractError("limit must be an integer")
+        if limit <= 0 or limit > _MAX_CANDIDATE_WORKSPACE_PAGE_SIZE:
+            raise ContractError(
+                f"limit must be between 1 and {_MAX_CANDIDATE_WORKSPACE_PAGE_SIZE}"
+            )
+        rows = await self._all(
+            _SELECT_RUNNING_RUNS_FOR_WORKSPACE,
+            workspace_id,
+            ClawScheduledRunStatus.RUNNING.value,
+            limit,
+        )
         return [
             SqliteClawAutomationStore._run_from_row(_tuple_for(row, _RUN_COLUMNS))
             for row in rows

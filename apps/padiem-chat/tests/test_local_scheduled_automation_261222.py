@@ -771,7 +771,9 @@ async def test_owner_reference_missing_is_recorded_only_for_its_own_rule(
     )
     caplog.set_level(logging.INFO, logger="app.local_scheduled_automation")
 
-    executed, skipped, failed, reasons = await _summarize_receipt(
+    # The summariser now also returns the deferred count (rows a budget left
+    # PENDING), so the receipt's counts unpack one value longer.
+    executed, skipped, failed, deferred, reasons = await _summarize_receipt(
         receipt,
         _RunStore(),
         pending,
@@ -781,7 +783,7 @@ async def test_owner_reference_missing_is_recorded_only_for_its_own_rule(
     )
     _log_reasons(reasons)
 
-    assert (executed, skipped, failed) == (0, 2, 0)
+    assert (executed, skipped, failed, deferred) == (0, 2, 0, 0)
     assert reasons["owner_reference_missing"] == 1
     assert reasons["owner_verification_failed"] == 1
     assert reasons["unassigned_due_skipped"] == 0

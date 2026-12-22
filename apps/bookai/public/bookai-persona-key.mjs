@@ -13,6 +13,9 @@ const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').re
 const un64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')),c=>c.charCodeAt(0));
 const invalid=(reply)=>reply({error:{code:'persona_key_invalid'}},401);
 const personaError=(reply,code,status)=>reply({error:{code}},status);
+/* 키 확인의 '확인 불가': 컴2 확인 통로에 닿지 못했거나(네트워크 오류·시간 초과) 답을 이해할 수 없을 때
+   (5xx·429·모양이 다른 본문). 키가 끊겼다는 분명한 답과 구분한다 — 부르는 쪽이 이 값이면 503 auth_unavailable 로 닫는다. */
+export const PERSONA_CHECK_UNAVAILABLE=Object.freeze({unavailable:true});
 
 export function createPersonaKeyAuth({fetcher,clock,keyMaterial,reply,cookie,sameOrigin}){
  async function sessionKey(env){
@@ -40,17 +43,23 @@ export function createPersonaKeyAuth({fetcher,clock,keyMaterial,reply,cookie,sam
   const signed=await com2SignedHeaders({method:'POST',path,timestamp:Math.floor(clock()/1000),subject:GATE_SUBJECT,body,secret:env.BOOKAI_COM2_SYNC_SECRET});
   return fetcher(COM2+path,{method:'POST',headers:{...signed,'content-type':'application/json'},body,redirect:'manual'});
  }
- /* 키 세션이면 북AI 신원, 아니면 null. 키가 끊겼거나 확인이 안 되면 null(닫힌 쪽으로 실패한다). */
+ /* 키 세션 확인. 셋 중 하나를 돌려준다.
+    - 신원: 컴2 가 그 키가 살아 있다고 답했다(live:true).
+    - null: 인증 안 됨 — 쿠키 모양·서명·만료가 틀리거나, 컴2 가 키가 끊겼거나 없다고 분명히 답했다(live:false).
+    - PERSONA_CHECK_UNAVAILABLE: 확인 불가 — 통로에 닿지 못했거나 5xx·429·읽을 수 없는 답. 키 상태를 모르니 인증으로도, 끊김으로도 보지 않는다. */
  async function identity(env,token){
   const claims=await read(env,token);
-  if(!claims||typeof env.BOOKAI_COM2_SYNC_SECRET!=='string'||!env.BOOKAI_COM2_SYNC_SECRET)return null;
-  try{
-   const upstream=await com2(env,CHECK_UPSTREAM,{key_id:claims.k});
-   if(upstream.status!==200)return null;
-   const data=await upstream.json();
-   if(data?.live!==true)return null;
-  }catch{return null;}
-  return Object.freeze({subject:claims.k,accountId:claims.a,sessionId:claims.k,expiresAt:claims.e,personaKeyId:claims.k});
+  if(!claims)return null;
+  if(typeof env.BOOKAI_COM2_SYNC_SECRET!=='string'||!env.BOOKAI_COM2_SYNC_SECRET)return PERSONA_CHECK_UNAVAILABLE;
+  let upstream;
+  try{upstream=await com2(env,CHECK_UPSTREAM,{key_id:claims.k});}catch{return PERSONA_CHECK_UNAVAILABLE;}
+  if(upstream.status!==200)return PERSONA_CHECK_UNAVAILABLE;
+  let data=null;
+  try{data=await upstream.json();}catch{return PERSONA_CHECK_UNAVAILABLE;}
+  if(data?.live===true)return Object.freeze({subject:claims.k,accountId:claims.a,sessionId:claims.k,expiresAt:claims.e,personaKeyId:claims.k});
+  /* 컴2 check 는 끊겼거나 없는 키에 {live:false} 를 준다. 그 답만 '인증 안 됨'이다. */
+  if(data?.live===false)return null;
+  return PERSONA_CHECK_UNAVAILABLE;
  }
  async function readBody(request){
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return null;

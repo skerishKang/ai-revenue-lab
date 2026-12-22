@@ -36,8 +36,11 @@ cd "$app_root" 2>/dev/null || {
 status=0
 if [[ -x "$python" ]]; then
   # Hand the tick the instant this script started, so a slow interpreter start
-  # cannot move the observed minute past the one the timer fired for.
-  CHAT_CRON_STARTED_AT="$started" "$python" -m app.local_cron --once
+  # cannot move the observed minute past the one the timer fired for. The lock
+  # is held for this whole process (the child inherits the descriptor), so the
+  # tick may treat a run left RUNNING by an earlier process as interrupted:
+  # holding the lock proves no other tick is alive.
+  CHAT_CRON_STARTED_AT="$started" CHAT_CRON_LOCK_HELD=1 "$python" -m app.local_cron --once
   status=$?
 else
   echo "CHAT_CRON_RUN=FAILED reason=python_missing path=$python" >&2

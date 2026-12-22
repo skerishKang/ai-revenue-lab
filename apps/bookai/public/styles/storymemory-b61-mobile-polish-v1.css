@@ -37,7 +37,7 @@ body.smr-theme-light{
   --night:#f2eee7;--night2:#e6dfd4;--ivory:#26221d;--paper:#fffdf8;--ink:#26221d;--muted:#655c52;--line:rgba(38,34,29,.18);--reader-paper:#fffdf8;
   background:#eee8df;color:#26221d;
   --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,255,255,.92),transparent 38%),linear-gradient(180deg,#f4f0e9 0%,#e9e2d7 58%,#ded5c8 100%);
-  --sm-app-ink:#26221d;--sm-app-muted:#5e554b;--sm-app-soft:#5c5349;--sm-app-note:#655c52;--sm-app-accent:#75543b;
+  --sm-app-ink:#26221d;--sm-app-muted:#544b41;--sm-app-soft:#4d453b;--sm-app-note:#655c52;--sm-app-accent:#75543b;
   --sm-app-line:rgba(76,62,47,.2);--sm-app-ghost:rgba(38,34,29,.24);
   --sm-app-chip-bg:rgba(255,253,248,.92);--sm-app-chip-line:rgba(66,54,42,.22);--sm-app-chip-ink:#302920;
   --sm-app-btn-bg:#302920;--sm-app-btn-ink:#fffdf8;
@@ -71,7 +71,7 @@ body.smr-theme-sepia{
   --night:#f2e8d5;--night2:#e8dcc4;--ivory:#3d3428;--paper:#f6ecd9;--ink:#3d3428;--muted:#7a6a52;--line:rgba(122,106,82,.25);--reader-paper:#f6ecd9;
   background:#e8dcc4;color:#3d3428;
   --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,251,240,.9),transparent 38%),linear-gradient(180deg,#f2e8d5 0%,#eadbc0 58%,#dfcfab 100%);
-  --sm-app-ink:#3d3428;--sm-app-muted:#7a6a52;--sm-app-soft:#6b5c44;--sm-app-note:#7a6a52;--sm-app-accent:#a0682f;
+  --sm-app-ink:#3d3428;--sm-app-muted:#7a6a52;--sm-app-soft:#6b5c44;--sm-app-note:#7a6a52;--sm-app-accent:#7a4d21;
   --sm-app-line:rgba(122,106,82,.25);--sm-app-ghost:rgba(61,52,40,.22);
   --sm-app-chip-bg:rgba(251,244,228,.92);--sm-app-chip-line:rgba(122,106,82,.3);--sm-app-chip-ink:#4a3f30;
   --sm-app-btn-bg:#4a3f30;--sm-app-btn-ink:#f6ecd9;
@@ -256,6 +256,18 @@ body.smr-theme-sepia #library .book-reading-state .brs-top b{
   color:#423126;
 }
 body.smr-theme-sepia #todayEntryCount{color:#241b14}
+/* 세피아 서재: 뒤로 물러난 책 표지 제목은 흰 종이 위에서도 읽히도록
+   포일 색만 밝힌다(제목 크기가 작아지는 좁은 폭에서도 4.5:1 위). */
+body.smr-theme-sepia #library .book-rig:not(.selected) .cover-copy strong{
+  color:color-mix(in srgb,var(--foil) 70%,#fff);
+}
+/* 라이트 서재: 밝은 종이 위로 물러난 책의 작은 글씨(부제·북AI)가 흰 종이 배경에 묻힌다.
+   포일 색은 그대로 두고 밝기만 올려 4.5:1 위로 올린다. */
+body.smr-theme-light #library .book-rig:not(.selected) .cover-copy small{
+  color:color-mix(in srgb,var(--foil) 50%,#fff);
+}
+/* 라이트 서재의 오늘 배지는 칩이 밝아 흰 글씨가 읽히지 않는다 — 세피아와 같은 어두운 글씨. */
+body.smr-theme-light #todayEntryCount{color:#241b14}
 body.smr-theme-sepia #library .cover-copy.cover-iliad small,
 body.smr-theme-sepia #library .cover-copy.cover-iliad .motif span,
 body.smr-theme-sepia #library .cover-copy.cover-odyssey small,
