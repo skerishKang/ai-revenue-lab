@@ -932,6 +932,13 @@ def _install_local_b14_gate(
                 settings.b14_base_url,
                 os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
             )
+            # The grade order Chat follows comes from the model server (#10261).
+            from .b14_tier_order_source import HttpsTierOrderSource
+
+            app.state.b14_tier_order_source = HttpsTierOrderSource(
+                settings.b14_base_url,
+                os.getenv("PADIEM_B14_SERVICE_PROOF_SECRET"),
+            )
 
     edge_required = os.getenv("PADIEM_COM2_EDGE_PROOF_REQUIRED", "").strip().lower() in {"1", "true"}
     connector_enabled = os.getenv("PADIEM_COM2_CONNECTOR_GATEWAY_ENABLED", "").strip().lower() in {"1", "true"}

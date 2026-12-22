@@ -2,8 +2,7 @@
 
 Off, the three places that build a file command give back exactly the command they always did.
 On, each carries one header that says the same thing in the helper's terms and nothing else
-changes; operations the header cannot say (deep walks, documents, line ranges, shares, a name
-filter) never carry one. The jobs door passes a helper's "I run file reads" and a read's
+changes; operations the header cannot say (documents, shares) never carry one. The jobs door passes a helper's "I run file reads" and a read's
 operation on only with its own switch, and drops anything that is not a checked operation.
 """
 from __future__ import annotations
@@ -35,7 +34,8 @@ from app.oracle_mesh_pc_read import _pc_files_command  # noqa: E402
 from app.oracle_mesh_pc_walk import list_pc_page  # noqa: E402
 from app.pc_file_direct import files_switch_on, list_header, read_chunk_header  # noqa: E402
 from app.pc_helper_jobs import (  # noqa: E402
-    BROWSER_OPT_IN_HEADER, FILES_OPT_IN_HEADER, PC_HELPER_JOBS_TAKE_PATH, install_pc_helper_jobs,
+    BROWSER_OPT_IN_HEADER, FILES_LEVEL_HEADER, FILES_OPT_IN_HEADER, PC_HELPER_JOBS_TAKE_PATH,
+    install_pc_helper_jobs,
 )
 from app.pc_helper_update_routes import is_control_command  # noqa: E402
 from app.pc_share_timeout import share_command_prefix  # noqa: E402
@@ -164,15 +164,13 @@ def test_the_header_does_not_change_how_the_server_judges_the_command(on):
 
 
 @pytest.mark.parametrize("make", [
-    lambda: _page(depth=2),                                              # a deep walk
     lambda: _page(root="//server/share", relative=""),                    # a network share
     lambda: _page(root="D:/문서/../x"),                                    # not a clean folder
     lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.docx", offset=0, length=10),
-    lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.txt", start_line=1, line_count=5),
     lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.pdf", page=1, page_count=1),
     lambda: pc_read_chunk_command(root=ROOT_DIR, relative="a.xlsx", xlsx_list=True),
     lambda: pc_read_chunk_command(root="//server/share", relative="a.txt", offset=0, length=10),
-], ids=["deep-walk", "share", "dirty-root", "office", "lines", "pdf", "xlsx-list", "share-read"])
+], ids=["share", "dirty-root", "office", "pdf", "xlsx-list", "share-read"])
 def test_on_what_a_header_cannot_say_stays_a_plain_command(on, make):
     assert not make().startswith(wire.HEADER_OPEN)
 
@@ -204,9 +202,19 @@ def test_on_the_panel_listing_of_a_subfolder_names_it_relative_to_the_approved_f
     assert (operation["root"], operation["relative"], operation["offset"]) == (QUARTERLY, "하위/깊은", 50)
 
 
-def test_on_a_name_filter_or_a_path_outside_the_approved_folder_never_gets_a_header(on, monkeypatch):
-    _, _, filtered = _browse(monkeypatch, {"path": ".", "filter": "견적"})
-    assert not filtered[0]["command"].startswith(wire.HEADER_OPEN)
+def test_on_a_name_filter_says_the_name_it_filters_by(on, monkeypatch):
+    _, _, captured = _browse(monkeypatch, {"path": "하위", "filter": "견적", "cursor": "50"})
+    command = captured[0]["command"]
+    operation = wire.decode_file_op(command)
+    assert operation == {"v": 1, "op": "list_named", "root": QUARTERLY, "relative": "하위", "offset": 50,
+                         "page_size": exchange._page_size(), "term": "견적"}
+    monkeypatch.setenv(SWITCH, "off")
+    _, _, plain = _browse(monkeypatch, {"path": "하위", "filter": "견적", "cursor": "50"})
+    assert command == wire.file_op_header(operation) + plain[0]["command"]
+    assert not plain[0]["command"].startswith(wire.HEADER_OPEN)
+
+
+def test_a_path_outside_the_approved_folder_never_gets_a_header(on, monkeypatch):
     status, answer, captured = _browse(monkeypatch, {"path": "../밖"})
     assert status == 422 and captured == []                                # refused before any command exists
     status, _, captured = _browse(monkeypatch, {"path": "D:/다른폴더"})
@@ -292,3 +300,25 @@ def test_an_operation_the_queue_sends_that_is_not_a_checked_one_is_dropped(bad):
 def test_a_browser_helper_without_the_files_word_gets_no_file_operation():
     status, answer = _take("on", {**CANCEL, BROWSER_OPT_IN_HEADER: "1"}, Queue({"file_op": FILE_OP}))
     assert status == 200 and "file_op" not in answer["job"]
+
+
+# -- the level: a helper of the first slice is told apart from one that runs the second -----------------
+DEEP_OP = {"v": 1, "op": "list_deep", "root": ROOT_DIR, "relative": "", "depth": 2, "max_rows": 200}
+
+
+@pytest.mark.parametrize("said,level,given", [
+    ({FILES_LEVEL_HEADER: "2"}, 2, True), ({}, None, False), ({FILES_LEVEL_HEADER: "1"}, None, False),
+    ({FILES_LEVEL_HEADER: "3"}, None, False), ({FILES_LEVEL_HEADER: "two"}, None, False),
+])
+def test_a_second_slice_read_is_passed_only_to_a_helper_that_says_the_second_level(said, level, given):
+    queue = Queue({"file_op": DEEP_OP})
+    status, answer = _take("on", {**FILES, **said}, queue)
+    assert status == 200 and (answer["job"].get("file_op") == DEEP_OP) is given
+    assert queue.calls[0][1].get("files_level") == level
+
+
+def test_the_level_alone_says_nothing_without_the_files_word_or_the_switch():
+    for switch, headers in (("on", CANCEL), ("off", FILES), (None, FILES)):
+        queue = Queue({"file_op": DEEP_OP})
+        _, answer = _take(switch, {**headers, FILES_LEVEL_HEADER: "2"}, queue)
+        assert "file_op" not in answer["job"] and "files_level" not in queue.calls[0][1]
