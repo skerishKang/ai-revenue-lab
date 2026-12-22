@@ -7,7 +7,7 @@ from typing import Any
 
 from .b14_client import B14Client, ChatRuntimeError, _resolve_b62_policy
 from .model_policy import (
-    ADMIN_B14_MODEL_ID,
+    current_admin_model_id,
     current_request_tier_id,
     model_policy_is_request_executable,
 )
@@ -188,7 +188,7 @@ class DispatchAwareB14Client(B14Client):
         # the pinned admin model is not a product-tier route the quota gate
         # should refund. Every other model keeps the rule unchanged.
         if (
-            policy.model_id == ADMIN_B14_MODEL_ID
+            policy.model_id == current_admin_model_id()
             and current_request_tier_id() == "admin"
         ):
             return

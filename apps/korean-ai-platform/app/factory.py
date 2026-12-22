@@ -130,6 +130,8 @@ def create_app() -> Starlette:
 
     app = Starlette(routes=routes)
     app.state.jinja_env = jinja_env
+    from app.pilot.tier_fallback import TierOrderSnapshotMiddleware
+    app.add_middleware(TierOrderSnapshotMiddleware)
     from app.pilot.deferred_writes import DeferredWritesMiddleware
     app.add_middleware(DeferredWritesMiddleware)
 

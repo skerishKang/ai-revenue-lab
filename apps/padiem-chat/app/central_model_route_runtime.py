@@ -43,14 +43,13 @@ from padiem_control_plane.product_tier_routes import (
 from padiem_control_plane.product_tier_routes_private import (
     effective_active_route_for,
     free_fallback_model_id,
+    free_primary_model_id,
     tier_fallback_rosters,
 )
 
 from .kept_ledger_read import KeptLedgerRead, LedgerUnreadable
 from . import tier_order_runtime
 from .model_policy import (
-    ADMIN_B14_MODEL_ID,
-    FREE_B14_MODEL_ID,
     ModelPolicyError,
     request_tier_context,
 )
@@ -270,14 +269,16 @@ async def resolve_tier_route(
     )
 
 
-def _static_chat_route(tier_id: str) -> tuple[str | None, str | None]:
+def _static_grade_route(tier_id: str) -> tuple[str | None, str | None]:
     # #10261: the model server's stored grade order, once fetched, replaces the
-    # registry order for Chat. No fetched order keeps the registry order.
+    # registry order for Chat and Claw. No fetched order keeps the registry
+    # order (read fresh, never the import-time constant).
     order = tier_order_runtime.cached_order(tier_id)
     if order is not None:
-        return next(iter(order), None), next(iter(order[1:]), None)
+        first, *rest = order
+        return first, (rest[0] if rest else None)
     if tier_id == "free":
-        return FREE_B14_MODEL_ID, free_fallback_model_id()
+        return free_primary_model_id(), free_fallback_model_id()
     label = _LABEL_BY_ID[tier_id]
     try:
         route = effective_active_route_for(label)
@@ -290,6 +291,10 @@ def _static_chat_route(tier_id: str) -> tuple[str | None, str | None]:
         None,
     )
     return primary, fallback
+
+
+def _static_chat_route(tier_id: str) -> tuple[str | None, str | None]:
+    return _static_grade_route(tier_id)
 
 
 async def resolve_chat_tier_route(request: Request, tier_id: str) -> TierRouteResolution:
@@ -361,12 +366,13 @@ async def chat_request_tier_context(request: Request, tier_id: str):
             yield plan.wire.grade, plan.model_id
         return
     if normalized == "admin":
-        # #10261: the administrator grade's primary follows the same stored
-        # order as every other grade instead of the import-time constant.
+        # #10261: refresh the order so the administrator grade's primary comes
+        # from the same stored table as every other grade. The tuple stays
+        # ("admin", None): the administrator lane never carries a member-style
+        # model override (resolve_tier_policy reads current_admin_model_id()).
         await tier_order_runtime.refresh_from_request(request)
-        admin_primary = tier_order_runtime.cached_primary("admin") or ADMIN_B14_MODEL_ID
-        with request_tier_context("admin", model_id=admin_primary):
-            yield ("admin", admin_primary)
+        with request_tier_context("admin"):
+            yield ("admin", None)
         return
     if normalized not in _TIER_BY_ID:
         raise ModelPolicyError("unknown_product_tier", "지원하지 않는 AI 등급입니다.")
@@ -395,15 +401,7 @@ async def resolve_claw_tier_model_view_from_stores(
     label = _LABEL_BY_ID.get(tier_id)
     if label is None:
         raise ValueError("invalid Claw tier")
-    static_primary: str | None = None
-    static_fallback: str | None = None
-    try:
-        route = effective_active_route_for(label)
-        static_primary = route.model_id if route is not None else None
-    except ProductTierRoutesError:
-        static_primary = None
-    if tier_id == "free":
-        static_fallback = free_fallback_model_id()
+    static_primary, static_fallback = _static_grade_route(tier_id)
     return await resolve_tier_route_view_from_stores(
         route_store, policy_store, product="claw", tier=_TIER_BY_ID[tier_id],
         static_primary=static_primary, static_fallback=static_fallback,
@@ -422,6 +420,7 @@ async def resolve_claw_tier_model_from_stores(
 async def resolve_claw_tier_model_view(
     request: Request, tier_id: str,
 ) -> tuple[TierRouteResolution, int]:
+    await tier_order_runtime.refresh_from_request(request)
     return await resolve_claw_tier_model_view_from_stores(
         _store(request),
         getattr(request.app.state, "central_model_policy_store", None),

@@ -6,20 +6,25 @@ model server over the same server-to-server lanes the slot board already uses
 (the ``B14_SERVICE`` binding in the Worker and the configured origin on the
 CPython host), over the same HMAC proof.
 
+Chat reads only each grade's effective order (no history, no defaults). The
+whole read waits at most one second; a slower or unreachable server leaves the
+caller with the last good order it already had.
+
 Every failure is a closed code: an unconfigured origin, an absent proof secret,
 an unreachable server and a refused or malformed answer stay distinguishable.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
+from .b14_model_ops_source import MAX_RESPONSE_BYTES
 from .b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
-from .model_admin_source_limits import current_limits
 
-B14_TIER_ORDER_PATH = "/api/pilot/v1/admin/model-order"
-RESPONSE_BODY_AT_MOST = 512 * 1024
+B14_TIER_ORDER_PATH = "/api/pilot/v1/admin/model-order/effective"
+ORDER_READ_TIMEOUT_SECONDS = 1.0  # tier-limit-keep: 4 순서를 읽지 못하면 1초 뒤 마지막으로 받은 순서로 답한다
 
 UNAVAILABLE = "b14_tier_order_unconfigured"
 PROOF_UNCONFIGURED = "b14_tier_order_proof_unconfigured"
@@ -53,42 +58,61 @@ def _parse(body: bytes) -> dict[str, Any]:
 
 
 class HttpsTierOrderSource:
-    """CPython host: the configured model-server origin over HTTPS."""
+    """CPython host: the configured model-server origin over HTTPS.
+
+    One HTTP client is created lazily and reused for every read, so a chat turn
+    never pays for a new connection setup.
+    """
 
     def __init__(self, origin: str | None, proof_secret: str | None, *, client: Any = None):
         self._origin = str(origin or "").strip().rstrip("/")
         self._secret = proof_secret
         self._client = client
+        self._owned = None
+
+    def _http_client(self):
+        if self._client is not None:
+            return self._client
+        if self._owned is None or self._owned.is_closed:
+            import httpx
+
+            self._owned = httpx.AsyncClient(
+                timeout=ORDER_READ_TIMEOUT_SECONDS, follow_redirects=False,
+            )
+        return self._owned
+
+    async def aclose(self) -> None:
+        if self._owned is not None:
+            await self._owned.aclose()
+            self._owned = None
+
+    async def _fetch_once(self, headers: dict[str, str]) -> dict[str, Any]:
+        client = self._http_client()
+        raw = bytearray()
+        async with client.stream("GET", self._origin + B14_TIER_ORDER_PATH,
+                                 headers=headers) as response:
+            if response.status_code != 200:
+                raise TierOrderUnavailable(REFUSED)
+            async for chunk in response.aiter_bytes():
+                if len(raw) + len(chunk) > MAX_RESPONSE_BYTES:
+                    raise TierOrderUnavailable(INVALID)
+                raw.extend(chunk)
+        return _parse(bytes(raw))
 
     async def fetch(self) -> dict[str, Any]:
         if not self._origin:
             raise TierOrderUnavailable(UNAVAILABLE)
         headers = _proof_headers(self._secret)
-        import httpx
-
-        timeout = current_limits.get().slot_status_seconds
-        owned = self._client is None
-        client = self._client or httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False,
-        )
-        raw = bytearray()
         try:
-            async with client.stream("GET", self._origin + B14_TIER_ORDER_PATH,
-                                     headers=headers) as response:
-                if response.status_code != 200:
-                    raise TierOrderUnavailable(REFUSED)
-                async for chunk in response.aiter_bytes():
-                    if len(raw) + len(chunk) > RESPONSE_BODY_AT_MOST:
-                        raise TierOrderUnavailable(INVALID)
-                    raw.extend(chunk)
+            return await asyncio.wait_for(
+                self._fetch_once(headers), timeout=ORDER_READ_TIMEOUT_SECONDS,
+            )
         except TierOrderUnavailable:
             raise
+        except (asyncio.TimeoutError, TimeoutError):
+            raise TierOrderUnavailable(UNREACHABLE) from None
         except Exception:
             raise TierOrderUnavailable(UNREACHABLE) from None
-        finally:
-            if owned:
-                await client.aclose()
-        return _parse(bytes(raw))
 
 
 class ServiceBindingTierOrderSource:
@@ -99,7 +123,6 @@ class ServiceBindingTierOrderSource:
             raise ValueError("B14 service binding is required")
         self._binding = binding
         self._secret = proof_secret
-
     async def fetch(self) -> dict[str, Any]:
         headers = _proof_headers(self._secret)
         from workers import Request
@@ -110,23 +133,33 @@ class ServiceBindingTierOrderSource:
             read_bounded_service_binding_body,
         )
 
+        async def _call() -> dict[str, Any]:
+            try:
+                request = Request(
+                    "https://b14.internal" + B14_TIER_ORDER_PATH,
+                    method="GET",
+                    headers=headers,
+                )
+                response = await self._binding.fetch(request.js_object)
+            except Exception:
+                raise TierOrderUnavailable(UNREACHABLE) from None
+            if int(getattr(response, "status", 0)) != 200:
+                raise TierOrderUnavailable(REFUSED)
+            try:
+                body = await read_bounded_service_binding_body(
+                    response, max_bytes=MAX_RESPONSE_BYTES,
+                )
+            except ServiceBindingResponseTooLarge:
+                raise TierOrderUnavailable(INVALID) from None
+            except ServiceBindingResponseError:
+                raise TierOrderUnavailable(UNREACHABLE) from None
+            return _parse(body)
+
         try:
-            request = Request(
-                "https://b14.internal" + B14_TIER_ORDER_PATH,
-                method="GET",
-                headers=headers,
-            )
-            response = await self._binding.fetch(request.js_object)
+            return await asyncio.wait_for(_call(), timeout=ORDER_READ_TIMEOUT_SECONDS)
+        except TierOrderUnavailable:
+            raise
+        except (asyncio.TimeoutError, TimeoutError):
+            raise TierOrderUnavailable(UNREACHABLE) from None
         except Exception:
             raise TierOrderUnavailable(UNREACHABLE) from None
-        if int(getattr(response, "status", 0)) != 200:
-            raise TierOrderUnavailable(REFUSED)
-        try:
-            body = await read_bounded_service_binding_body(
-                response, max_bytes=RESPONSE_BODY_AT_MOST,
-            )
-        except ServiceBindingResponseTooLarge:
-            raise TierOrderUnavailable(INVALID) from None
-        except ServiceBindingResponseError:
-            raise TierOrderUnavailable(UNREACHABLE) from None
-        return _parse(body)

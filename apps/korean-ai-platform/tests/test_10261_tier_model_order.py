@@ -21,6 +21,7 @@ from _registry_values import credential_binding_slot, process_catalog_restored
 
 PREFIX = "/api/pilot"
 ORDER = PREFIX + "/v1/admin/model-order"
+EFFECTIVE = PREFIX + "/v1/admin/model-order/effective"
 REVERT = PREFIX + "/v1/admin/model-order/revert"
 PROOF_SECRET = "synthetic-proof-secret-for-10261-000000000000"
 
@@ -274,16 +275,137 @@ def test_corrupt_or_unknown_model_file_falls_back_to_registry_and_logs(client, r
     assert view["status"] == "unreadable" and view["reason"] == "model_order_unreadable"
     assert view["effective"] == view["defaults"]
 
-    store._clear_log_once()
+    store.clear_log_state()
     caplog.clear()
     store.order_path().write_text(json.dumps({
         "schema_version": 1, "version": 4, "updated_at": "2026-12-22T00:00:00+00:00",
-        "grades": {"free": _grade([ALPHA, "example-a/gone"])},
+        "grades": {
+            "free": _grade([ALPHA, "example-a/gone"]),
+            "plus": _grade([BETA, ALPHA]),
+        },
         "history": [],
     }), encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="app.pilot.tier_order_store"):
         assert tier_fallback.tier_primary_for_grade("free") == ALPHA
-        assert any("model_order_unknown_model" in r.getMessage() for r in caplog.records)
+        # The other grade is unaffected and the skipped model is recorded.
+        assert tier_fallback.tier_primary_for_grade("plus") == BETA
+        assert any(
+            "model_order_model_skipped" in r.getMessage() and "example-a/gone" in r.getMessage()
+            for r in caplog.records
+        )
+    view = get(client, ORDER).json()
+    assert view["status"] == "ok" and view["version"] == 4
+    assert view["skipped"] == [
+        {"grade": "free", "model_id": "example-a/gone", "reason": "model_not_registered"},
+    ]
+    assert view["effective"]["plus"]["order"] == [BETA, ALPHA]
+    # A new save still works in that state and drops the skipped model.
+    saved = post(client, ORDER, {"expected_version": 4, "grades": {"pro": _grade([ALPHA, BETA])}})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["skipped"] == []
+    assert "example-a/gone" not in store.order_path().read_text(encoding="utf-8")
+
+
+def test_grade_with_only_retired_models_falls_back_to_registry_alone(client, registry):
+    store.order_path().write_text(json.dumps({
+        "schema_version": 1, "version": 2, "updated_at": "2026-12-22T00:00:00+00:00",
+        "grades": {
+            "free": _grade(["example-a/gone", "example-b/gone"]),
+            "pro": _grade([BETA]),
+        },
+        "history": [],
+    }), encoding="utf-8")
+    assert tier_fallback.effective_tier_fallback()["free"] == (BETA,)
+    assert tier_fallback.tier_primary_for_grade("free") == ALPHA
+    assert tier_fallback.tier_primary_for_grade("pro") == BETA
+    view = get(client, ORDER).json()
+    reasons = {(item["grade"], item["reason"]) for item in view["skipped"]}
+    assert ("free", "grade_has_no_registered_candidate") in reasons
+
+
+def test_corrupt_file_is_recovered_only_with_the_recover_flag_and_kept_beside(client, registry):
+    store.order_path().write_text("{broken", encoding="utf-8")
+    refused = post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([BETA, ALPHA])}})
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "model_order_unreadable"
+    assert store.order_path().read_text(encoding="utf-8") == "{broken"
+    recovered = post(client, ORDER, {
+        "expected_version": 0, "recover": True, "grades": {"free": _grade([BETA, ALPHA])},
+    })
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["version"] == 1 and recovered.json()["status"] == "ok"
+    assert tier_fallback.tier_primary_for_grade("free") == BETA
+    backups = sorted(p.name for p in registry["dir"].iterdir() if ".corrupt-" in p.name)
+    assert len(backups) == 1 and backups[0].startswith("b14_models.tier-order.json.corrupt-")
+    assert (registry["dir"] / backups[0]).read_text(encoding="utf-8") == "{broken"
+
+
+def test_effective_read_has_only_the_grade_orders(client, registry):
+    post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([BETA, ALPHA])}})
+    response = get(client, EFFECTIVE)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True and set(body) == {"ok", "effective"}
+    assert body["effective"]["free"] == {"order": [BETA, ALPHA], "image_order": []}
+    assert "history" not in body and "defaults" not in body and "version" not in body
+
+
+def test_one_request_reads_the_stored_order_once(client, registry, monkeypatch):
+    post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([BETA, ALPHA])}})
+    calls = []
+    original = store.stored_grades
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "stored_grades", counting)
+    calls.clear()
+
+    from app.pilot import platform
+    from app.pilot.b14_runtime_config import runtime_config
+    from _pilot_lane_paths import chat_surface
+
+    monkeypatch.setattr(runtime_config, "provider_mode", "live")
+
+    async def fake_provider(*, model_id, upstream_model, **kwargs):
+        return {"id": "synthetic", "object": "chat.completion", "model": upstream_model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "_live": True, "_requested_upstream_model": upstream_model,
+                "_actual_response_model": upstream_model}
+
+    monkeypatch.setattr(platform, "call_platform_chat_completions", fake_provider)
+    raw = json.dumps({
+        "model": BETA, "messages": [{"role": "user", "content": "hi"}],
+        "business14": {"product_tier": "free"},
+    }).encode("utf-8")
+    response = client.post(chat_surface(), content=raw,
+                           headers={"content-type": "application/json", **_proof(raw)})
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1
+
+
+def test_a_primary_resolved_before_a_change_still_gets_the_remaining_order(client, registry, monkeypatch):
+    post(client, ORDER, {"expected_version": 0, "grades": {"free": _grade([ALPHA, BETA])}})
+    assert tier_fallback.tier_primary_for_grade("free") == ALPHA
+    # The order changes right after Chat read ALPHA as the grade primary.
+    post(client, ORDER, {"expected_version": 1, "grades": {"free": _grade([BETA, ALPHA])}})
+    decision = router_core.resolve_manual_route(ALPHA, product_tier="free")
+    assert [row["model_id"] for row in decision.eligible_fallback] == [BETA]
+    assert "grade_roster_continuation:free" in decision.reason_codes
+    from app.pilot import platform_secrets
+    import asyncio
+
+    loaded = []
+
+    async def record(candidates):
+        loaded.extend(candidates)
+
+    monkeypatch.setattr(platform_secrets, "_load_candidate_secrets", record)
+    asyncio.run(platform_secrets.ensure_route_secrets(ALPHA, product_tier="free"))
+    assert loaded == [BETA, ALPHA]
 
 
 # --- 5. history and revert ---------------------------------------------------

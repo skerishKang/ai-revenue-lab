@@ -13,6 +13,12 @@ never leaves a half-written document behind. Each change keeps the previous
 order in a bounded history, and a revert saves one history entry again as a
 new change. History carries only the time and the order — never an account id
 or an email.
+
+A model retired after the order was stored is skipped on read: the rest of the
+order and every other grade stay in effect, the skip is reported by the admin
+read and logged, and a new save removes it. A corrupt file falls back to the
+registry order and is only replaced by an explicit recovery save, which keeps
+the corrupt file beside the new one under a suffixed name.
 """
 from __future__ import annotations
 
@@ -35,9 +41,10 @@ SCHEMA_VERSION = 1
 _GRADE_KEYS = frozenset({"order", "disabled", "image_order"})
 _DOCUMENT_KEYS = frozenset({"schema_version", "version", "updated_at", "grades", "history"})
 _HISTORY_KEYS = frozenset({"at", "version", "grades"})
-_HISTORY_KEEP = 20
+HISTORY_KEEP = 20  # tier-limit-keep: 3 이력 보관 개수, 받는 쪽 한계
 _WRITE_LOCK = threading.Lock()
 _LOGGED_CODE: str | None = None
+_LOGGED_SKIPPED: tuple | None = None
 
 
 class TierOrderError(ValueError):
@@ -69,6 +76,11 @@ class GradeOrder:
         }
 
 
+def order_file_present(path: Path | None = None) -> bool:
+    """Whether a stored order file exists at all (no content is read)."""
+    return (path or order_path()).is_file()
+
+
 def order_path() -> Path:
     """The order file beside the writable Owner overlay."""
     overlay = model_registry_file.overlay_path()
@@ -97,6 +109,29 @@ def _clear_log_once() -> None:
     _LOGGED_CODE = None
 
 
+def _log_skipped(skipped: list[dict]) -> None:
+    """Record skipped models once per distinct skipped set, not per request."""
+    global _LOGGED_SKIPPED
+    signature = tuple(
+        (item["grade"], item["model_id"], item["reason"]) for item in skipped
+    )
+    if signature == _LOGGED_SKIPPED:
+        return
+    _LOGGED_SKIPPED = signature
+    for item in skipped:
+        _LOG.warning(
+            "model_order_model_skipped grade=%s model_id=%s reason=%s",
+            item["grade"], item["model_id"], item["reason"],
+        )
+
+
+def clear_log_state() -> None:
+    """Forget the once-only log markers (tests and a repaired file)."""
+    global _LOGGED_SKIPPED
+    _clear_log_once()
+    _LOGGED_SKIPPED = None
+
+
 def _id_list(raw: object, label: str) -> tuple[str, ...]:
     if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
         raise TierOrderError("model_order_invalid_shape", f"{label}은(는) 모델 id 목록이어야 합니다.")
@@ -106,7 +141,7 @@ def _id_list(raw: object, label: str) -> tuple[str, ...]:
 
 
 def validate_grade(grade: str, raw: object, registered: dict[str, frozenset[str]]) -> GradeOrder:
-    """Validate one grade's stored order against the registered catalog."""
+    """Validate one grade's new order strictly against the registered catalog."""
     if grade not in GRADES:
         raise TierOrderError("model_order_invalid_grade", f"알 수 없는 등급입니다: {grade}")
     if not isinstance(raw, dict) or set(raw) != _GRADE_KEYS:
@@ -124,7 +159,8 @@ def validate_grade(grade: str, raw: object, registered: dict[str, frozenset[str]
         if model_id not in order:
             raise TierOrderError("model_order_disabled_not_in_order", f"순서에 없는 모델은 잠시 끌 수 없습니다: {model_id}")
     off = frozenset(disabled)
-    if not any(model_id not in off for model_id in order):
+    enabled = [model_id for model_id in order if model_id not in off]
+    if len(enabled) < 1:  # tier-limit-keep: 1 켜진 후보가 하나도 없으면 등급을 비울 수 없다
         raise TierOrderError("model_order_empty_grade", f"{grade} 등급에 켜진 후보가 없습니다. 하나 이상 켜 두어야 합니다.")
     for model_id in image_order:
         if model_id not in registered:
@@ -138,6 +174,43 @@ def _validated_grades(raw: object, registered: dict[str, frozenset[str]]) -> dic
     if not isinstance(raw, dict):
         raise TierOrderError("model_order_invalid_shape", "grades는 등급별 순서표여야 합니다.")
     return {grade: validate_grade(grade, entry, registered) for grade, entry in raw.items()}
+
+
+def _filter_grade(grade: str, raw: object, registered: dict[str, frozenset[str]]):
+    """Read one stored grade, skipping models that are no longer registered.
+
+    Returns ``(GradeOrder | None, skipped)``. The grade answers the registry
+    order (``None``) only when nothing registered or enabled is left in it.
+    """
+    if not isinstance(raw, dict) or set(raw) != _GRADE_KEYS:
+        raise TierOrderError("model_order_invalid_shape", f"{grade} 등급 항목의 모양이 올바르지 않습니다.")
+    raw_order = _id_list(raw["order"], f"{grade} 순서")
+    raw_disabled = _id_list(raw["disabled"], f"{grade} 잠시 끔 목록")
+    raw_image = _id_list(raw["image_order"], f"{grade} 사진용 순서")
+    skipped: list[dict] = []
+    order: list[str] = []
+    for model_id in raw_order:
+        if model_id in registered:
+            order.append(model_id)
+        else:
+            skipped.append({"grade": grade, "model_id": model_id, "reason": "model_not_registered"})
+    off = frozenset(model_id for model_id in raw_disabled if model_id in order)
+    image_order: list[str] = []
+    for model_id in raw_image:
+        if model_id not in registered:
+            skipped.append({"grade": grade, "model_id": model_id, "reason": "model_not_registered"})
+        elif "image" not in registered[model_id]:
+            skipped.append({"grade": grade, "model_id": model_id, "reason": "model_cannot_read_image"})
+        else:
+            image_order.append(model_id)
+    if not order:
+        skipped.append({"grade": grade, "model_id": None, "reason": "grade_has_no_registered_candidate"})
+        return None, skipped
+    grade_order = GradeOrder(order=tuple(order), disabled=off, image_order=tuple(image_order))
+    if not grade_order.effective():
+        skipped.append({"grade": grade, "model_id": None, "reason": "grade_has_no_enabled_candidate"})
+        return None, skipped
+    return grade_order, skipped
 
 
 def _history_grades_shape(raw: object) -> dict[str, dict]:
@@ -191,7 +264,7 @@ def _load_document(path: Path | None = None) -> tuple[dict | None, str | None]:
     return document, None
 
 
-def _parse_document(document: dict, registered: dict[str, frozenset[str]]) -> tuple[int, str, dict[str, GradeOrder], list[dict]]:
+def _parse_header(document: dict) -> tuple[int, str]:
     if set(document) != _DOCUMENT_KEYS:
         raise TierOrderError("model_order_invalid_shape", "순서 파일의 모양이 올바르지 않습니다.")
     if document["schema_version"] != SCHEMA_VERSION:
@@ -199,16 +272,35 @@ def _parse_document(document: dict, registered: dict[str, frozenset[str]]) -> tu
     version, updated_at = document["version"], document["updated_at"]
     if type(version) is not int or version < 1 or not isinstance(updated_at, str) or not updated_at:
         raise TierOrderError("model_order_invalid_shape", "순서 파일의 버전·시각이 올바르지 않습니다.")
-    grades = _validated_grades(document["grades"], registered)
+    return version, updated_at
+
+
+def _parse_stored_document(document: dict, registered: dict[str, frozenset[str]]):
+    """Parse one stored document, skipping models no longer registered."""
+    version, updated_at = _parse_header(document)
+    raw_grades = document["grades"]
+    if not isinstance(raw_grades, dict):
+        raise TierOrderError("model_order_invalid_shape", "grades는 등급별 순서표여야 합니다.")
+    grades: dict[str, GradeOrder] = {}
+    skipped: list[dict] = []
+    for grade, raw in raw_grades.items():
+        if grade not in GRADES:
+            raise TierOrderError("model_order_invalid_shape", "알 수 없는 등급이 순서 파일에 있습니다.")
+        grade_order, grade_skipped = _filter_grade(grade, raw, registered)
+        skipped.extend(grade_skipped)
+        if grade_order is not None:
+            grades[grade] = grade_order
     history = _validated_history(document["history"])
-    return version, updated_at, grades, history
+    return version, updated_at, grades, history, skipped
 
 
 def stored_grades(registered: dict[str, frozenset[str]], *, path: Path | None = None) -> dict[str, GradeOrder]:
     """The stored order per grade, or ``{}`` when absent or unusable.
 
     An unusable file never raises into a request: the answer is the registry
-    order (an empty mapping) and the reason code is logged once.
+    order (an empty mapping) and the reason code is logged once. A retired
+    model inside an otherwise usable file is skipped and logged; the rest of
+    the order and the other grades stay in effect.
     """
     document, code = _load_document(path)
     if code is not None:
@@ -217,11 +309,12 @@ def stored_grades(registered: dict[str, frozenset[str]], *, path: Path | None = 
     if document is None:
         return {}
     try:
-        _version, _updated_at, grades, _history = _parse_document(document, registered)
+        _version, _updated_at, grades, _history, skipped = _parse_stored_document(document, registered)
     except TierOrderError as exc:
         _log_once(exc.code)
         return {}
     _clear_log_once()
+    _log_skipped(skipped)
     return grades
 
 
@@ -231,35 +324,60 @@ def read_state(registered: dict[str, frozenset[str]], *, path: Path | None = Non
     if code is not None:
         _log_once(code)
         return {"status": "unreadable", "reason": code, "version": 0,
-                "updated_at": None, "grades": {}, "history": []}
+                "updated_at": None, "grades": {}, "history": [], "skipped": []}
     if document is None:
         return {"status": "registry", "reason": None, "version": 0,
-                "updated_at": None, "grades": {}, "history": []}
+                "updated_at": None, "grades": {}, "history": [], "skipped": []}
     try:
-        version, updated_at, grades, history = _parse_document(document, registered)
+        version, updated_at, grades, history, skipped = _parse_stored_document(document, registered)
     except TierOrderError as exc:
         _log_once(exc.code)
         return {"status": "unreadable", "reason": exc.code, "version": 0,
-                "updated_at": None, "grades": {}, "history": []}
+                "updated_at": None, "grades": {}, "history": [], "skipped": []}
     _clear_log_once()
+    _log_skipped(skipped)
     return {"status": "ok", "reason": None, "version": version,
             "updated_at": updated_at,
             "grades": {grade: value.to_document() for grade, value in grades.items()},
-            "history": history}
+            "history": history, "skipped": skipped}
 
 
-def _load_for_write(registered: dict[str, frozenset[str]], path: Path | None = None):
-    document, code = _load_document(path)
-    if code is not None:
-        raise TierOrderError(code, "저장된 순서 파일을 읽지 못해 아무것도 바꾸지 않았습니다.")
-    if document is None:
-        return 0, {}, []
+def _preserve_corrupt(target: Path) -> Path:
+    """Keep a corrupt file beside the new one; never delete it."""
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = target.with_name(f"{target.name}.corrupt-{stamp}")
+    suffix = 1
+    while backup.exists():
+        backup = target.with_name(f"{target.name}.corrupt-{stamp}-{suffix}")
+        suffix += 1
     try:
-        version, _updated_at, grades, history = _parse_document(document, registered)
-        return version, grades, history
-    except TierOrderError as exc:
-        raise TierOrderError("model_order_unreadable",
-                             "저장된 순서 파일을 읽지 못해 아무것도 바꾸지 않았습니다.") from exc
+        os.replace(target, backup)
+    except OSError as exc:
+        raise TierOrderError("model_order_write_failed", "깨진 순서 파일을 옆에 남기지 못했습니다.") from exc
+    _LOG.warning("model_order_corrupt_preserved name=%s", backup.name)
+    return backup
+
+
+def _load_for_write(registered: dict[str, frozenset[str]], path: Path | None = None,
+                    *, recover: bool = False):
+    document, code = _load_document(path)
+    if code is None and document is not None:
+        try:
+            version, _updated_at, grades, history, _skipped = _parse_stored_document(document, registered)
+            return version, grades, history
+        except TierOrderError:
+            code = "model_order_unreadable"
+    if code is None:
+        return 0, {}, []
+    target = path or order_path()
+    if recover and target.exists():
+        _preserve_corrupt(target)
+        return 0, {}, []
+    raise TierOrderError(
+        "model_order_unreadable",
+        "저장된 순서 파일을 읽지 못해 아무것도 바꾸지 않았습니다. "
+        "복구 표시와 함께 저장하면 깨진 파일을 옆에 남기고 새로 저장합니다.",
+    )
 
 
 def _atomic_write(target: Path, document: dict) -> None:
@@ -298,24 +416,26 @@ def _document(version: int, grades: dict[str, GradeOrder], history: list[dict], 
         "version": version,
         "updated_at": at,
         "grades": {grade: grades[grade].to_document() for grade in GRADES if grade in grades},
-        "history": history[-_HISTORY_KEEP:],
+        "history": history[-HISTORY_KEEP:],
     }
 
 
 def save_grades(
     payload_grades: object, *, expected_version: object,
     registered: dict[str, frozenset[str]], path: Path | None = None,
+    recover: bool = False,
 ) -> dict:
     """Validate and save the given grades as one new version.
 
     A grade mapped to ``None`` drops its stored entry, so that grade answers
     the registry order again. A stale ``expected_version`` is refused without
-    touching the file.
+    touching the file. A corrupt file is only replaced with ``recover=True``;
+    the corrupt file is preserved beside the new one.
     """
     if not isinstance(payload_grades, dict) or not payload_grades:
         raise TierOrderError("model_order_invalid_shape", "바꿀 등급을 하나 이상 보내야 합니다.")
     with _WRITE_LOCK:
-        version, current, history = _load_for_write(registered, path)
+        version, current, history = _load_for_write(registered, path, recover=recover)
         if type(expected_version) is not int or expected_version != version:
             raise TierOrderError("model_order_version_conflict",
                                  "그사이 순서가 바뀌었습니다. 최신 상태를 다시 읽고 저장해 주세요.")
@@ -333,6 +453,7 @@ def save_grades(
             new_history.append(_snapshot(version, current, at))
         document = _document(version + 1, merged, new_history, at)
         _atomic_write(path or order_path(), document)
+        clear_log_state()
         return document
 
 
@@ -361,4 +482,5 @@ def revert_grades(
         new_history.append(_snapshot(version, current, at))
         document = _document(version + 1, restored, new_history, at)
         _atomic_write(path or order_path(), document)
+        clear_log_state()
         return document

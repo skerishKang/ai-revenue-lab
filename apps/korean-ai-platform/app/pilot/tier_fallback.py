@@ -13,6 +13,9 @@ keeping Gemma as the last. Free inserts Kilo Crouton Alpha as its first
 fallback and OpenRouter Crouton Alpha as its second, ahead of Gemma and
 Gemini 3.5.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 #: Empty declarations, kept as names for the importers (#7241 3단계). The
 #: effective answers below always come from the private registry document: a
 #: host without one serves no tier at all rather than a repository default.
@@ -20,6 +23,44 @@ TIER_DEFAULT_B14_MODEL = ""
 TIER_FALLBACK_B14_MODELS: dict[str, tuple[str, ...]] = {}
 
 _ROSTER_GRADES = ("free", "plus", "pro", "max", "admin")
+_ORDER_UNSET = object()
+_ORDER_SCOPE: ContextVar[object] = ContextVar("b14_tier_order_scope", default=_ORDER_UNSET)
+
+
+@contextmanager
+def tier_order_scope():
+    """One stored-order snapshot for the whole request (#10261).
+
+    The grade primary, its roster and the image order are then read from the
+    same table, so an order change mid-request cannot mix two tables.
+    """
+    registry = _private_registry()
+    stored: dict = {}
+    if registry is not None:
+        from .tier_order_store import order_file_present, stored_grades
+
+        # No stored order file answers the registry order and reads nothing else.
+        if order_file_present():
+            stored = stored_grades(_registered_capabilities(registry))
+    token = _ORDER_SCOPE.set(stored)
+    try:
+        yield
+    finally:
+        _ORDER_SCOPE.reset(token)
+
+
+class TierOrderSnapshotMiddleware:
+    """ASGI middleware: capture the stored order once per HTTP request."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with tier_order_scope():
+            await self.app(scope, receive, send)
 
 
 def _private_registry():
@@ -67,9 +108,39 @@ def _registered_capabilities(registry) -> dict[str, frozenset[str]]:
 
 def _stored_orders(registry) -> dict:
     """The Owner's stored grade order, or ``{}`` when none is usable."""
-    from .tier_order_store import stored_grades
+    scoped = _ORDER_SCOPE.get()
+    if scoped is not _ORDER_UNSET:
+        return scoped
+    from .tier_order_store import order_file_present, stored_grades
 
+    # A host without a stored order file behaves exactly as before: the
+    # registry and overlay are not read for an absent file.
+    if not order_file_present():
+        return {}
     return stored_grades(_registered_capabilities(registry))
+
+
+def tier_full_order(grade: str) -> tuple[str, ...]:
+    """The enabled order of one grade, primary first (stored order or registry)."""
+    registry = _private_registry()
+    if registry is None:
+        return ()
+    stored = _stored_orders(registry)
+    if grade in stored:
+        return stored[grade].effective()
+    tier = registry.tiers.get(grade)
+    if tier is None:
+        return ()
+    from .model_registry_file import _validated_fallback_append, read_overlay
+
+    order = [tier["primary"], *tier["fallback"]]
+    seen = set(order)
+    additions = _validated_fallback_append(read_overlay().get("tier_fallback_append", {}))
+    for model_id in additions.get(grade, ()):
+        if model_id not in seen:
+            order.append(model_id)
+            seen.add(model_id)
+    return tuple(order)
 
 
 def _rosters(registry, stored: dict) -> dict[str, tuple[str, ...]]:

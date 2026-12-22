@@ -239,15 +239,21 @@ def resolve_manual_route(
                                       cred_status=cred_status, cred_source=cred_source,
                                       plat_pid=plat_pid)
 
-    from .tier_fallback import effective_tier_fallback, tier_primary_for_grade
-    tier_primary = tier_primary_for_grade(product_tier)
+    from .tier_fallback import effective_tier_fallback, tier_full_order
+    full_order = tier_full_order(product_tier)
+    tier_primary = full_order[0] if full_order else ""
     owner_tier_pair = bool(tier_primary) and model_id == tier_primary
+    # #10261: the caller may have resolved the grade's primary from the order
+    # it held a moment before a change; a model still in the grade's current
+    # full order keeps the grade's remaining candidates as its fallback.
+    roster_member = (not owner_tier_pair and bool(full_order) and model_id in full_order)
     fallback_candidates: list[dict[str, str]] = []
-    if owner_tier_pair:
+    if owner_tier_pair or roster_member:
         tier_rosters = effective_tier_fallback()
         if product_tier not in tier_rosters:
             raise NoSafeRoute(reason_code="invalid_product_tier", message="Unsupported product tier.", upstream_called=False)
-        for candidate_id in tier_rosters[product_tier]:
+        candidates = full_order if roster_member else tier_rosters[product_tier]
+        for candidate_id in candidates:
             # Paid rosters keep the primary at the head, and the selected
             # model is already the first candidate: never repeat it as its
             # own fallback. The filters below ban specific models in every
@@ -268,6 +274,8 @@ def resolve_manual_route(
     reason_codes = ["manual_selection"]
     if owner_tier_pair:
         reason_codes.append("owner_selected_tier_fallback:" + product_tier)
+    elif roster_member:
+        reason_codes.append("grade_roster_continuation:" + product_tier)
 
     return RouteDecision(
         route_mode=RouteMode.MANUAL.value,

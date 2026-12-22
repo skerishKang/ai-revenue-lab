@@ -16,16 +16,17 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
 from app.pilot import tier_order_store as store
+from app.pilot.model_admin_ops import MAX_BODY_BYTES
 from app.pilot.service_proof import service_proof_denial
 from app.pilot.swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
 
 ORDER_PATH = "/v1/admin/model-order"
+EFFECTIVE_PATH = "/v1/admin/model-order/effective"
 REVERT_PATH = "/v1/admin/model-order/revert"
-_BODY_AT_MOST = 32 * 1024
 _ERROR_MESSAGE = "인증된 서버 간 호출만 사용할 수 있습니다."
-_SAVE_KEYS = frozenset({"expected_version", "grades", "actor_id"})
+_SAVE_KEYS = frozenset({"expected_version", "grades", "actor_id", "recover"})
 _REVERT_KEYS = frozenset({"expected_version", "history_version", "actor_id"})
 
 
@@ -54,7 +55,7 @@ async def _guard(request: Request) -> JSONResponse | None:
 
 async def _json_body(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
     raw = await request.body()
-    if len(raw) > _BODY_AT_MOST:
+    if len(raw) > MAX_BODY_BYTES:
         return None, _error("model_order_body_too_large", "요청 본문이 너무 큽니다.", status=413)
     try:
         payload = json.loads(raw.decode("utf-8"))
@@ -87,7 +88,16 @@ def _view() -> dict:
         "effective": tier_fallback.effective_grade_orders(),
         "defaults": tier_fallback.registry_grade_orders(),
         "history": state["history"],
+        "skipped": state["skipped"],
     }
+
+
+def _fresh_view() -> dict:
+    """Read the view against the file as it is now (not the request-start snapshot)."""
+    from app.pilot import tier_fallback
+
+    with tier_fallback.tier_order_scope():
+        return _view()
 
 
 def _store_error(exc: store.TierOrderError) -> JSONResponse:
@@ -108,7 +118,7 @@ async def model_order_get(request: Request):
     if guard is not None:
         return guard
     try:
-        return _ok(_view())
+        return _ok(_fresh_view())
     except Exception as exc:
         log_swallowed_failure(_LOG, event="tier_order_admin", stage="order_read", exc=exc)
         return _error("model_order_unavailable", "모델 순서를 읽지 못했습니다.", status=503)
@@ -123,17 +133,35 @@ async def model_order_save(request: Request):
         return invalid
     if set(payload) - _SAVE_KEYS or "expected_version" not in payload or "grades" not in payload:
         return _error("model_order_body_invalid", "요청 본문을 확인해 주세요.", status=400)
+    recover = payload.get("recover", False)
+    if type(recover) is not bool:
+        return _error("model_order_body_invalid", "요청 본문을 확인해 주세요.", status=400)
     try:
         store.save_grades(
             payload["grades"], expected_version=payload["expected_version"],
-            registered=_registered(),
+            registered=_registered(), recover=recover,
         )
-        return _ok(_view())
+        return _ok(_fresh_view())
     except store.TierOrderError as exc:
         return _store_error(exc)
     except Exception as exc:
         log_swallowed_failure(_LOG, event="tier_order_admin", stage="order_save", exc=exc)
         return _error("model_order_write_failed", "순서를 저장하지 못했습니다.", status=503)
+
+
+async def model_order_effective(request: Request):
+    """Chat's compact read: only each grade's effective order, no history."""
+    guard = await _guard(request)
+    if guard is not None:
+        return guard
+    try:
+        from app.pilot import tier_fallback
+
+        with tier_fallback.tier_order_scope():
+            return _ok({"effective": tier_fallback.effective_grade_orders()})
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="tier_order_admin", stage="effective_read", exc=exc)
+        return _error("model_order_unavailable", "모델 순서를 읽지 못했습니다.", status=503)
 
 
 async def model_order_revert(request: Request):
@@ -152,7 +180,7 @@ async def model_order_revert(request: Request):
             history_version=payload["history_version"],
             registered=_registered(),
         )
-        return _ok(_view())
+        return _ok(_fresh_view())
     except store.TierOrderError as exc:
         return _store_error(exc)
     except Exception as exc:
@@ -163,6 +191,7 @@ async def model_order_revert(request: Request):
 router = Router(
     routes=[
         Route(ORDER_PATH, model_order_get, methods=["GET"]),
+        Route(EFFECTIVE_PATH, model_order_effective, methods=["GET"]),
         Route(ORDER_PATH, model_order_save, methods=["POST"]),
         Route(REVERT_PATH, model_order_revert, methods=["POST"]),
     ]

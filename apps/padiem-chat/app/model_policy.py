@@ -486,8 +486,39 @@ def _user_selected_model() -> bool:
     return bool(turn is not None and turn.model_override)
 
 
+def _registry_capabilities(model_id: str) -> frozenset[str]:
+    """Capabilities of a registered model outside the import-time table."""
+    try:
+        from padiem_control_plane.product_tier_routes_private import private_registry
+        registry = private_registry()
+    except Exception:
+        return frozenset()
+    if registry is None:
+        return frozenset()
+    for row in registry.models:
+        if row.get("id") == model_id:
+            return frozenset(row.get("capabilities") or ())
+    return frozenset()
+
+
 def model_supports(model_id: str, capability: str) -> bool:
-    return capability in MODEL_CAPABILITIES.get(model_id, frozenset())
+    caps = MODEL_CAPABILITIES.get(model_id)
+    if caps is not None:
+        return capability in caps
+    return capability in _registry_capabilities(model_id)
+
+
+def current_free_order() -> tuple[str, ...]:
+    """The free grade's enabled order (stored order or registry primary/fallback)."""
+    from .tier_order_runtime import cached_order
+
+    order = cached_order("free")
+    if order:
+        return order
+    return tuple(
+        model_id for model_id in (current_free_model_id(), free_fallback_model_id())
+        if model_id
+    )
 
 
 _IMAGE_ORDER_GRADES = frozenset({"free", "plus", "pro", "max", ADMIN_TIER_ID})
@@ -519,8 +550,22 @@ def model_profile_is_assigned(model_id: str) -> bool:
 
 
 def model_policy_is_executable(model_id: str) -> bool:
-    """Return whether B62 may dispatch this exact product-tier route to B14."""
-    return model_id in EXECUTABLE_B14_MODEL_IDS
+    """Return whether B62 may dispatch this exact product-tier route to B14.
+
+    A model the administrator placed on a grade's stored order counts as an
+    owner-chosen route too (#10261), so a newly registered primary is not
+    refused by the import-time set.
+    """
+    if model_id in EXECUTABLE_B14_MODEL_IDS:
+        return True
+    from .tier_order_runtime import current_grade_orders
+
+    orders = current_grade_orders()
+    if orders:
+        for entry in orders.values():
+            if model_id in entry.order:
+                return True
+    return False
 
 
 def model_policy_is_request_executable(model_id: str) -> bool:

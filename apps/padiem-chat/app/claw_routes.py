@@ -83,7 +83,7 @@ from .member_grade_access import claw_execution_tier_denial, verified_pc_tool_li
 from padiem_ai_core.tier_limits import MEMBER_LIMITS, for_pc_limits
 from .pc_run_queue import run_queue_block
 from .model_policy import (
-    ADMIN_B14_MODEL_ID,
+    current_admin_model_id,
     resolve_claw_execution_grade,
 )
 
@@ -1023,11 +1023,14 @@ async def _claw_manual_intake_validate(request: Request) -> tuple[JSONResponse |
     from .central_model_route_runtime import resolve_claw_tier_model
 
     if grade.admin_lane:
-        # The administrator lane selects the one exact administrator model.
-        # It is not a centrally routed member grade.
+        # The administrator lane selects the administrator grade's current
+        # primary (#10261), following the model server's stored order.
+        from . import tier_order_runtime
+
+        await tier_order_runtime.refresh_from_request(request)
         claw_route = SimpleNamespace(
             ok=True,
-            model_id=ADMIN_B14_MODEL_ID,
+            model_id=current_admin_model_id(),
             fallback_model_id=None,
             source="admin",
         )
