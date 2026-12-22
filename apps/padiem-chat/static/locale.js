@@ -2,6 +2,9 @@
   "use strict";
 
   const VALID_LOCALES = ["ko", "en"];
+  // #10265: only the language button writes this one value. A ?lang= value is
+  // for that page only and never enters browser storage.
+  const LOCALE_STORAGE_KEY = "padiem.chat.locale";
   const TRUSTED_AUTH_SESSION_STATES = new Set(["pending", "unavailable", "unreachable", "guest", "signed_in", "expired"]);
   const attachmentCapabilities = window.PadiemAttachmentCapabilities;
   // The language the person picked here (?lang= or the picker); null = never picked.
@@ -44,6 +47,26 @@
     } catch (_) {
       return null;
     }
+  }
+
+  function readStoredLocale() {
+    try {
+      return normalizeLocale(window.localStorage.getItem(LOCALE_STORAGE_KEY));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeStoredLocale(lang) {
+    try {
+      if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+      else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");
+    } catch (_) {}
+  }
+
+  // URL ?lang= for this page, then the language button's remembered choice.
+  function preferredLocale() {
+    return getUrlLocale() || readStoredLocale();
   }
 
   function getCurrent() {
@@ -361,7 +384,11 @@
     const locale = normalizeLocale(lang) || "ko";
     const previous = document.documentElement.lang;
     document.documentElement.lang = locale;
-    if (persist) { chosenLocale = locale; persistLocale(locale); }
+    if (persist) {
+      chosenLocale = locale;
+      writeStoredLocale(locale);
+      persistLocale(locale);
+    }
     applyStaticBindings(locale);
     syncAttachmentCapabilityCopy(locale);
     syncGlassCopy(locale);
@@ -386,7 +413,7 @@
 
   function init() {
     installConfirmLocalization();
-    chosenLocale = getUrlLocale();
+    chosenLocale = preferredLocale();
     apply(chosenLocale || "ko", false);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
@@ -395,7 +422,7 @@
       if (requested) apply(requested, true);
     });
     window.addEventListener("popstate", () => {
-      chosenLocale = getUrlLocale();
+      chosenLocale = preferredLocale();
       apply(chosenLocale || "ko", false);
     });
   }

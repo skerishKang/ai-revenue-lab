@@ -70,7 +70,9 @@ def test_static_korean_copy_uses_declared_or_selector_locale_contract():
     assert '["#attachmentButton span:last-child", "file"]' in locale
     assert '[".starter:nth-child(3) strong", "document-title"]' in locale
     assert '[".starter-grid", "aria-label", "starter-grid"]' in locale
-    assert '[".claw-chips", "aria-label", "claw-actions-aria"]' in locale
+    # The live bootstrap has no stale .claw-chips binding (the removed intake
+    # form); the regenerated fixture must describe the real file.
+    assert '[".claw-chips", "aria-label", "claw-actions-aria"]' not in locale
     assert "#webSearchButton" not in locale
     assert "#deepResearchButton" not in locale
     assert 'id="webSearchButton"' not in html
@@ -87,13 +89,26 @@ def test_runtime_translation_calls_reference_declared_keys():
     assert runtime_keys <= keys
 
 
-def test_explicit_locale_preference_uses_url_without_browser_storage():
+def test_explicit_locale_preference_uses_url_and_remembers_only_a_pick():
     locale = _source_locale()
 
     assert 'url.searchParams.set("lang", lang)' in locale
-    assert 'apply(getUrlLocale() || "ko", false);' in locale
-    assert "localStorage" not in locale
+    assert 'chosenLocale = preferredLocale();' in locale
+    assert 'apply(chosenLocale || "ko", false);' in locale
+    assert 'const LOCALE_STORAGE_KEY = "padiem.chat.locale";' in locale
+    assert 'if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");' in locale
+    assert 'else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");' in locale
+    assert 'window.localStorage.setItem(LOCALE_STORAGE_KEY, lang);' not in locale
+    writes = re.findall(
+        r'window\.localStorage\.setItem\(LOCALE_STORAGE_KEY,\s*"([^"]*)"\)', locale)
+    assert writes == ["en", "ko"]
     assert "sessionStorage" not in locale
+    assert "document.cookie" not in locale
+    # URL ?lang= is page-only: the storage write sits only in the picker's
+    # persist branch after chosenLocale is set.
+    persist = locale.split("if (persist) {", 1)[1].split("}", 1)[0]
+    assert "writeStoredLocale(locale);" in persist
+    assert locale.count("writeStoredLocale(locale);") == 1
 
 
 

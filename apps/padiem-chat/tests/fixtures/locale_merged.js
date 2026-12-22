@@ -2,8 +2,13 @@
   "use strict";
 
   const VALID_LOCALES = ["ko", "en"];
+  // #10265: only the language button writes this one value. A ?lang= value is
+  // for that page only and never enters browser storage.
+  const LOCALE_STORAGE_KEY = "padiem.chat.locale";
   const TRUSTED_AUTH_SESSION_STATES = new Set(["pending", "unavailable", "unreachable", "guest", "signed_in", "expired"]);
   const attachmentCapabilities = window.PadiemAttachmentCapabilities;
+  // The language the person picked here (?lang= or the picker); null = never picked.
+  let chosenLocale = null;
   const nativeConfirm = typeof window.confirm === "function" ? window.confirm.bind(window) : null;
 
   const labels = {
@@ -61,6 +66,7 @@
       "guest": "게스트",
       "glass-background": "Padiem Glass 배경",
       "glass-background-selection": "Padiem Glass 배경 선택",
+      "glass-bg-motion": "배경 움직임",
       "glass-a": "배경 A",
       "glass-b": "배경 B",
       "glass-mask-mode": "가장자리 흐림 효과",
@@ -70,6 +76,10 @@
       "orchestration-thought-summary-label": "생각 요약",
       "orchestration-thinking-label": "생각 중…",
       "orchestration-thinking-done-label": "생각 과정 보기",
+      "chat-waiting-preparing": "답을 준비하고 있어요",
+      "chat-waiting-thinking": "생각하고 있어요",
+      "chat-waiting-longer": "조금 더 걸리고 있어요",
+      "chat-waiting-retry": "다른 모델로 다시 시도하고 있어요",
       "internal-tool-hidden": "[내부 도구]",
       "quote-map-title": "양식 칸 확인",
       "quote-map-confirm": "이 칸이 {role}이 맞나요?",
@@ -174,6 +184,12 @@
       "saved-output-title": "저장한 답변",
       "saved-output-close": "저장한 답변 닫기",
       "saved-output-content": "저장한 답변 내용",
+      "saved-output-delete-title": "저장한 답변을 삭제할까요?",
+      "saved-output-delete-message": "‘{name}’ 답변을 휴지통으로 옮깁니다. 30일 뒤 자동으로 삭제됩니다.",
+      "saved-output-delete-failed": "저장한 답변을 삭제하지 못했습니다.",
+      "saved-output-trashed": "‘{name}’ 답변을 휴지통으로 옮겼습니다.",
+      "saved-output-undo": "되돌리기",
+      "saved-output-trash-failed": "휴지통 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
       "copy-action": "복사",
       "save-title": "제목 저장",
       "answer-preparing": "답변 준비 중",
@@ -226,9 +242,12 @@
       "attachment-photo": "사진",
       "attachment-document": "문서",
       "answer-load-failed": "답변을 불러오지 못했습니다.",
+      "partial-answer-cut": "답이 중간에 끊겼어요",
+      "partial-answer-continue": "이어서 받기",
+      "partial-answer-stopped": "멈췄어요 · 이어서 받기",
       "try-again": "잠시 후 다시 시도해 주세요.",
       "generation-cancelled": "만들기 취소됨",
-      "generation-cancelled-copy": "만들고 있는 답변을 취소했습니다. 받은 부분은 대화에 저장됩니다.",
+      "generation-cancelled-copy": "만들고 있는 답변을 취소했습니다.",
       "attachment-image-note": "선택한 사진은 이 질문과 함께 한 번만 보내집니다.",
       "attachment-document-note": "선택한 문서는 이 질문의 참고 자료로만 사용되며 대화 기록에 파일 내용이 저장되지 않습니다.",
       "attachment-hwpx-note": "HWPX의 글자를 읽습니다. 표와 이미지의 내용은 일부 읽지 못할 수 있습니다.",
@@ -254,6 +273,7 @@
       "conversation-update-failed": "대화를 저장하지 못했습니다.",
       "conversation-delete-title": "대화를 삭제할까요?",
       "conversation-delete-message": "‘{title}’ 대화를 휴지통으로 옮겨요. 30일 뒤 완전히 지워져요.",
+      "conversation-delete-failed": "대화를 삭제하지 못했습니다.",
       "conversation-trashed": "대화를 휴지통으로 옮겼어요.",
       "conversation-undo": "되돌리기",
       "conversation-restored": "대화를 되돌렸어요.",
@@ -271,7 +291,6 @@
       "conversation-permanent-confirm": "완전 삭제",
       "conversation-permanent-done": "대화를 완전히 지웠어요.",
       "conversation-permanent-failed": "대화를 완전히 지우지 못했습니다.",
-      "conversation-delete-failed": "대화를 삭제하지 못했습니다.",
       "conversation-load-failed": "저장된 대화를 불러오지 못했습니다.",
       "conversation-project-load-failed": "이 대화의 프로젝트를 불러오지 못했습니다.",
       "stream-format-invalid": "AI 스트리밍 답 형식을 확인할 수 없습니다.",
@@ -280,6 +299,7 @@
       "stream-done-duplicate": "AI 스트리밍 완료 신호가 중복되었습니다.",
       "stream-incomplete": "AI 스트리밍 답이 완료되지 않았습니다. 다시 시도해 주세요.",
       "answer-cancelled-note": "답변 만들기를 취소했습니다. 받은 부분은 대화에 저장됩니다.",
+      "model-unavailable-retrying": "선택한 AI 모델을 사용할 수 없어 기본 모델로 다시 시도하고 있습니다.",
       "claw-web-work-conversation-opened": "허락된 XLSX 작업 대화를 열었습니다. 수정본의 참조만 확인됐으며, 실제 파일을 다시 읽거나 수정하려면 별도 사용자 허락이 필요합니다.",
       "claw-web-work-conversation-opened-read": "허락된 작업 사본의 대화를 열었습니다. 이 대화에는 아직 등록된 완료 결과만 확인되며, 파일을 다시 읽거나 수정하려면 별도 사용자 허락이 필요합니다.",
       "claw-web-work-conversation-note": "웹 XLSX 작업 대화로 이동했습니다. 파일 읽기·추가 변경은 별도 허락이 필요합니다.",
@@ -455,6 +475,7 @@
       "claw-error-auth-needed": "로그인이 필요합니다. 다시 로그인한 뒤 시도해 주세요.",
       "claw-login-required-note": "로그인한 뒤 다시 시도해 주세요.",
       "claw-error-auth-unavailable": "이 워크스페이스에서는 로그인 상태를 확인할 수 없어 기능을 사용할 수 없습니다. 워크스페이스 설정을 확인해 주세요.",
+    "claw-error-execute-forbidden": "이 계정은 PC 작업을 실행할 권한이 아직 없습니다. 실행 이력이나 PC 연결 상태를 확인해 주세요.",
       "claw-error-storage": "문서를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.",
       "claw-error-generic": "작업 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.",
       "claw-approved-kicker": "Padiem Claw",
@@ -475,7 +496,9 @@
       "claw-memory-cancel": "취소",
       "claw-memory-saved": "저장했습니다.",
       "claw-memory-delete-title": "이 메모리를 지울까요?",
-      "claw-memory-delete-message": "지운 메모리는 되돌릴 수 없고, 목록에서 바로 사라집니다.",
+      "claw-memory-delete-message": "지운 메모리는 휴지통으로 옮겨지며, 30일 안에 되돌릴 수 있습니다.",
+      "claw-memory-trashed": "메모를 휴지통으로 옮겼습니다. 30일 뒤 자동으로 완전히 삭제됩니다.",
+      "claw-memory-undo": "되돌리기",
       "claw-memory-error-invalid-edit": "이름은 1자 이상 120자 이하, 메모는 500자 이하로 적어 주세요.",
       "claw-memory-type": "유형",
       "claw-memory-name": "이름",
@@ -646,6 +669,7 @@
       "mcp-oauth-no-pc-account": "이 계정({account})에는 연결된 PC가 없습니다. 다른 계정으로 로그인하거나 설정에서 PC를 연결하세요.",
       "mcp-oauth-error": "연결 요청을 확인하지 못했습니다. 연결을 다시 시작해 주세요.",
       "mcp-oauth-switch-failed": "다른 계정으로 전환하지 못했습니다. 세션을 정리하지 못했으니 연결을 다시 시작해 주세요.",
+      "mcp-oauth-connected": "연결했습니다. 이 탭은 닫아도 됩니다.",
       "mcp-ai-empty": "연결된 외부 AI가 없어요. 새 연결을 만들면 여기에 표시됩니다.",
       "mcp-ai-loading": "외부 AI 연결 목록을 불러오는 중입니다.",
       "mcp-ai-load-error": "불러오지 못했어요. 목록을 새로 확인해 주세요.",
@@ -1004,6 +1028,13 @@
       "project-trash-confirm-title": "파일 영구 삭제",
       "project-trash-confirm-message": "‘{name}’ 파일을 영구 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
       "project-trash-failed": "휴지통 작업을 완료하지 못했습니다. 다시 시도해 주세요.",
+      "project-trash-permanent-failed": "삭제하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+      "project-trash-projects": "프로젝트",
+      "project-trash-memories": "메모",
+      "project-trash-memory-confirm-title": "메모 영구 삭제",
+      "project-trash-memory-confirm-message": "‘{name}’ 메모를 영구 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+      "project-trash-undo": "되돌리기",
+      "project-trashed-note": "프로젝트를 휴지통으로 옮겼습니다.",
       "project-file-delete-failed": "프로젝트 파일을 삭제하지 못했습니다.",
       "project-name-required": "프로젝트 이름을 입력해 주세요.",
       "project-save-failed": "프로젝트를 저장하지 못했습니다.",
@@ -1136,6 +1167,18 @@
       "pdfmd-history-no-match-detail": "다른 날짜나 파일명으로 검색해 보세요.",
       "pdfmd-retention-note": "올린 원본과 바꾼 결과는 지울 때까지 보관됩니다. 지운 항목은 휴지통에서 30일 동안 되살릴 수 있고, 그 뒤 원본과 바꾼 결과가 함께 지워집니다.",
       "pdfmd-job-delete": "작업 삭제",
+      "pdfmd-trash-confirm-title": "휴지통으로 옮길까요?",
+      "pdfmd-trash-confirm-action": "지우기",
+      "pdfmd-item-trash-confirm": "‘{name}’ 파일을 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요.",
+      "pdfmd-job-trash-confirm": "‘{name}’ 기록과 안의 파일 {count}개를 휴지통으로 옮길까요? 30일 동안 되살릴 수 있어요.",
+      "pdfmd-trash-done": "휴지통으로 옮겼어요",
+      "pdfmd-trash-undo": "되돌리기",
+      "pdfmd-trash-restored": "되돌렸어요",
+      "pdfmd-trash-restore-failed": "되돌리지 못했습니다.",
+      "pdfmd-item-trash-failed": "파일을 지우지 못했어요.",
+      "pdfmd-job-trash-failed": "지난 기록을 지우지 못했어요.",
+      "pdfmd-history-delete": "지우기",
+      "pdfmd-history-delete-aria": "‘{name}’ 지난 기록 지우기",
       "calendar-kicker": "Padiem Calendar",
       "calendar-title": "캘린더",
       "calendar-help": "오늘 예정된 항목과 다가오는 항목을 보여줍니다. 업무 기록과 일정(예약)을 직접 만들 수 있고, 일정 수정·삭제는 아직 지원하지 않습니다.",
@@ -1372,6 +1415,7 @@
       "guest": "Guest",
       "glass-background": "Padiem Glass background",
       "glass-background-selection": "Padiem Glass background selection",
+      "glass-bg-motion": "Background motion",
       "glass-a": "Background A",
       "glass-b": "Background B",
       "glass-mask-mode": "Edge blur effect",
@@ -1381,6 +1425,10 @@
       "orchestration-thought-summary-label": "Thought summary",
       "orchestration-thinking-label": "Thinking…",
       "orchestration-thinking-done-label": "View thought process",
+      "chat-waiting-preparing": "Preparing your answer",
+      "chat-waiting-thinking": "Thinking",
+      "chat-waiting-longer": "Still working on it",
+      "chat-waiting-retry": "Trying another model",
       "internal-tool-hidden": "[internal tool hidden]",
       "quote-map-title": "Review form cells",
       "quote-map-confirm": "Is this the {role} cell?",
@@ -1485,6 +1533,12 @@
       "saved-output-title": "Saved answer",
       "saved-output-close": "Close saved answer",
       "saved-output-content": "Saved answer content",
+      "saved-output-delete-title": "Delete this saved answer?",
+      "saved-output-delete-message": "Move ‘{name}’ to trash? It will be automatically deleted after 30 days.",
+      "saved-output-delete-failed": "Could not delete the saved answer.",
+      "saved-output-trashed": "Moved ‘{name}’ to trash.",
+      "saved-output-undo": "Undo",
+      "saved-output-trash-failed": "Could not complete the trash action. Please try again.",
       "copy-action": "Copy",
       "save-title": "Save title",
       "answer-preparing": "Preparing answer",
@@ -1537,9 +1591,12 @@
       "attachment-photo": "Photo",
       "attachment-document": "Document",
       "answer-load-failed": "We couldn’t load the answer.",
+      "partial-answer-cut": "The answer was cut off",
+      "partial-answer-continue": "Continue receiving",
+      "partial-answer-stopped": "Stopped · Continue receiving",
       "try-again": "Please try again shortly.",
       "generation-cancelled": "Generation cancelled",
-      "generation-cancelled-copy": "Answer generation was cancelled. The part received so far is saved in the conversation.",
+      "generation-cancelled-copy": "Answer generation was cancelled.",
       "attachment-image-note": "The selected photo will be sent once with this question.",
       "attachment-document-note": "The selected document is used only as reference for this question. Its contents are not stored in conversation history.",
       "attachment-hwpx-note": "Reading the HWPX text. Tables and images may only be partially read.",
@@ -1565,6 +1622,7 @@
       "conversation-update-failed": "We couldn’t save the conversation.",
       "conversation-delete-title": "Delete conversation?",
       "conversation-delete-message": "Move conversation ‘{title}’ to trash? It will be permanently deleted in 30 days.",
+      "conversation-delete-failed": "We couldn’t delete the conversation.",
       "conversation-trashed": "Moved the conversation to trash.",
       "conversation-undo": "Undo",
       "conversation-restored": "Conversation restored.",
@@ -1582,7 +1640,6 @@
       "conversation-permanent-confirm": "Delete permanently",
       "conversation-permanent-done": "Conversation permanently deleted.",
       "conversation-permanent-failed": "We couldn’t permanently delete the conversation.",
-      "conversation-delete-failed": "We couldn’t delete the conversation.",
       "conversation-load-failed": "We couldn’t load the saved conversation.",
       "conversation-project-load-failed": "We couldn’t load this conversation’s project.",
       "stream-format-invalid": "We couldn’t read the streaming response format.",
@@ -1591,6 +1648,7 @@
       "stream-done-duplicate": "The streaming completion signal was duplicated.",
       "stream-incomplete": "The streaming answer did not complete. Please try again.",
       "answer-cancelled-note": "Answer generation cancelled. The part received so far is saved in the conversation.",
+      "model-unavailable-retrying": "The selected AI model is unavailable; retrying with the default model.",
       "claw-web-work-conversation-opened": "Opened the approved XLSX work conversation. Only the verified file reference is available; reading or changing the file requires separate user approval.",
       "claw-web-work-conversation-opened-read": "Opened the work conversation for the approved working copy. Only already registered completed results are shown; reading or changing the file requires separate owner approval.",
       "claw-web-work-conversation-note": "Opened the XLSX work conversation. File reads and additional edits require separate approval.",
@@ -1766,6 +1824,7 @@
       "claw-error-auth-needed": "Please sign in again to continue.",
       "claw-login-required-note": "Sign in, then try again.",
       "claw-error-auth-unavailable": "This feature isn't available because the workspace sign-in state can't be verified. Please check the workspace configuration.",
+    "claw-error-execute-forbidden": "This account does not have permission to run a PC task yet. Please check your run history or PC connection status.",
       "claw-error-storage": "Could not save the document. Please try again shortly.",
       "claw-error-generic": "Something went wrong. Please try again shortly.",
       "claw-approved-kicker": "Padiem Claw",
@@ -1786,7 +1845,9 @@
       "claw-memory-cancel": "Cancel",
       "claw-memory-saved": "Saved.",
       "claw-memory-delete-title": "Delete this memory?",
-      "claw-memory-delete-message": "A deleted memory cannot be restored. It disappears from the list right away.",
+      "claw-memory-delete-message": "A deleted memory moves to the trash and can be restored within 30 days.",
+      "claw-memory-trashed": "Memory moved to the trash. It is deleted permanently after 30 days.",
+      "claw-memory-undo": "Undo",
       "claw-memory-error-invalid-edit": "Name must be 1 to 120 characters and note 500 characters or fewer.",
       "claw-memory-type": "Type",
       "claw-memory-name": "Name",
@@ -1957,6 +2018,7 @@
       "mcp-oauth-no-pc-account": "This account ({account}) has no connected PC. Sign in with a different account or connect a PC in settings.",
       "mcp-oauth-error": "Could not verify the connection request. Start the connection again.",
       "mcp-oauth-switch-failed": "Could not switch accounts. The session could not be cleared; start the connection again.",
+      "mcp-oauth-connected": "Connected. You can close this tab.",
       "mcp-ai-empty": "No external AI is connected. New connections appear here.",
       "mcp-ai-loading": "Loading your AI connection list.",
       "mcp-ai-load-error": "Couldn't load. Please refresh the list.",
@@ -2315,6 +2377,13 @@
       "project-trash-confirm-title": "Delete file permanently",
       "project-trash-confirm-message": "Permanently delete ‘{name}’? This cannot be undone.",
       "project-trash-failed": "Could not complete the trash action. Please try again.",
+      "project-trash-permanent-failed": "Could not delete it. Please try again in a moment.",
+      "project-trash-projects": "Projects",
+      "project-trash-memories": "Memories",
+      "project-trash-memory-confirm-title": "Delete memory permanently",
+      "project-trash-memory-confirm-message": "Permanently delete ‘{name}’? This cannot be undone.",
+      "project-trash-undo": "Undo",
+      "project-trashed-note": "Project moved to trash.",
       "project-file-delete-failed": "We couldn’t delete the project file.",
       "project-name-required": "Enter a project name.",
       "project-save-failed": "We couldn’t save the project.",
@@ -2447,6 +2516,18 @@
       "pdfmd-history-no-match-detail": "Try a different date or filename.",
       "pdfmd-retention-note": "Uploaded originals and results are kept until you delete them. Deleted items stay in the trash for 30 days, then the original and result are removed together.",
       "pdfmd-job-delete": "Delete job",
+      "pdfmd-trash-confirm-title": "Move to trash?",
+      "pdfmd-trash-confirm-action": "Move to trash",
+      "pdfmd-item-trash-confirm": "Move ‘{name}’ file to trash? You can restore it for 30 days.",
+      "pdfmd-job-trash-confirm": "Move ‘{name}’ record and its {count} files to trash? You can restore it for 30 days.",
+      "pdfmd-trash-done": "Moved to trash",
+      "pdfmd-trash-undo": "Undo",
+      "pdfmd-trash-restored": "Restored",
+      "pdfmd-trash-restore-failed": "We couldn't restore it.",
+      "pdfmd-item-trash-failed": "We couldn't move the file to trash.",
+      "pdfmd-job-trash-failed": "We couldn't move the record to trash.",
+      "pdfmd-history-delete": "Delete",
+      "pdfmd-history-delete-aria": "Delete past conversion ‘{name}’",
       "calendar-kicker": "Padiem Calendar",
       "calendar-title": "Calendar",
       "calendar-help": "Shows today's and upcoming items. You can add a work record and an appointment yourself; editing or deleting appointments is not supported yet.",
@@ -2663,6 +2744,26 @@
     }
   }
 
+  function readStoredLocale() {
+    try {
+      return normalizeLocale(window.localStorage.getItem(LOCALE_STORAGE_KEY));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeStoredLocale(lang) {
+    try {
+      if (lang === "en") window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+      else window.localStorage.setItem(LOCALE_STORAGE_KEY, "ko");
+    } catch (_) {}
+  }
+
+  // URL ?lang= for this page, then the language button's remembered choice.
+  function preferredLocale() {
+    return getUrlLocale() || readStoredLocale();
+  }
+
   function getCurrent() {
     return document.documentElement.lang === "en" ? "en" : "ko";
   }
@@ -2806,8 +2907,9 @@
     document.querySelectorAll("[data-padiem-tooltip][data-locale-title]").forEach((element) => {
       const key = element.dataset.localeTitle;
       if (!key) return;
-      element.setAttribute("data-padiem-tooltip", text(key, lang));
-      element.removeAttribute("title");
+      const value = text(key, lang);
+      element.setAttribute("data-padiem-tooltip", value);
+      if (element.dataset.localeAriaLabel) element.setAttribute("title", value);
     });
     setCombinedHeading(lang);
     const input = document.getElementById("messageInput");
@@ -2834,7 +2936,7 @@
       ["#themePicker", "aria-label", "theme-picker"], ["#languagePicker", "aria-label", "language-picker"], [".starter-grid", "aria-label", "starter-grid"], [".composer-wrap", "aria-label", "composer"], ["#attachmentThumb", "alt", "attachment-preview-alt"],
       ["#removeAttachment", "aria-label", "attachment-remove"], ["#cancelStreamButton", "aria-label", "cancel-answer"], ["#sendButton", "aria-label", "send"],
       ["#projectDialogClose", "aria-label", "project-close"], ["#savedOutputClose", "aria-label", "saved-output-close"], ["#savedOutputContent", "aria-label", "saved-output-content"],
-      ["#clawManualForm", "aria-label", "claw-form-aria"], [".claw-chips", "aria-label", "claw-actions-aria"], ["#connectorsDialog .capability-grid, #connectorsViewBody .capability-grid", "aria-label", "connectors-grid-aria"]
+      ["#connectorsDialog .capability-grid, #connectorsViewBody .capability-grid", "aria-label", "connectors-grid-aria"]
     ].forEach(([selector, attribute, key]) => setAttribute(selector, attribute, key, lang));
     const messageLabel = document.querySelector("label[for='messageInput']");
     if (messageLabel) messageLabel.textContent = text("message-input-label", lang);
@@ -2868,8 +2970,13 @@
 
   function syncBinaryAttachmentSupport() {
     if (typeof fetch !== "function") return;
-    fetch("/health", { headers: { "Accept": "application/json" }, cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
+    // #9565: /health 읽기는 PadiemHealthRead(health-read.js)와 나눠 쓴다. 없으면 원래 읽기를 쓴다.
+    const shared = window.PadiemHealthRead;
+    const read = shared
+      ? shared.read().then((answer) => (answer.ok ? answer.data : null))
+      : fetch("/health", { headers: { "Accept": "application/json" }, cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null));
+    read
       .then((data) => {
         if (!data || typeof data.binary_document_attachment_ready !== "boolean") return;
         if (typeof attachmentCapabilities.setBinarySupport !== "function") return;
@@ -2972,7 +3079,11 @@
     const locale = normalizeLocale(lang) || "ko";
     const previous = document.documentElement.lang;
     document.documentElement.lang = locale;
-    if (persist) persistLocale(locale);
+    if (persist) {
+      chosenLocale = locale;
+      writeStoredLocale(locale);
+      persistLocale(locale);
+    }
     applyStaticBindings(locale);
     syncAttachmentCapabilityCopy(locale);
     syncGlassCopy(locale);
@@ -2997,19 +3108,41 @@
 
   function init() {
     installConfirmLocalization();
-    apply(getUrlLocale() || "ko", false);
+    chosenLocale = preferredLocale();
+    apply(chosenLocale || "ko", false);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-locale-value]");
       const requested = button ? normalizeLocale(button.dataset.localeValue) : null;
       if (requested) apply(requested, true);
     });
-    window.addEventListener("popstate", () => apply(getUrlLocale() || "ko", false));
+    window.addEventListener("popstate", () => {
+      chosenLocale = preferredLocale();
+      apply(chosenLocale || "ko", false);
+    });
+  }
+
+  // Browser-level network failures keep their English diagnostic text in
+  // error.message ("Failed to fetch", "NetworkError...", "Load failed"). The
+  // screen never shows that raw text; it uses the screen's Korean fallback.
+  const NETWORK_ERROR_PATTERN = /^(?:typeerror:\s*)?(?:failed to fetch|networkerror\b|network request failed|load failed|fetch failed|xmlhttprequest error|net::err_|the network connection was lost|the internet connection appears to be offline|a server with the specified hostname could not be found|could not connect to the server|the request timed out)/i;
+
+  function isNetworkErrorMessage(value) {
+    const message = String(value || "").trim();
+    return Boolean(message) && NETWORK_ERROR_PATTERN.test(message);
+  }
+
+  function errorMessage(error, fallback = "") {
+    const message = error instanceof Error ? error.message
+      : typeof error === "string" ? error : (error && typeof error.message === "string" ? error.message : "");
+    if (!message || isNetworkErrorMessage(message)) return fallback || text("try-again");
+    return message;
   }
 
   window.__padiemLocale = {
-    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale,
+    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale, getChosen: () => chosenLocale,
     text: (key, variables = null) => text(key, getCurrent(), variables),
+    errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
   };
 
