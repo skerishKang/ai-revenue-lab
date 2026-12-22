@@ -30,7 +30,7 @@ from starlette.responses import JSONResponse, Response
 
 from .auth_routes import current_user_id
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
-from .claw_local_access_source import presence_online
+from .mesh_presence_rule import presence_online
 from .pc_connection_state import resolve_pc_connection_state
 from .pc_device_key_wire import WRAP_PUBLIC_FIELD, hex_32_bytes, source_digest, valid_key_envelope
 from .pc_device_pairing_store import (

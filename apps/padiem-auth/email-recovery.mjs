@@ -47,34 +47,35 @@ const findStrings = {
     refused: 'Sign-up could not be completed. Please sign in or use Forgot your password.',
   },
 };
-export const recoveryStrings = (lang, find = false) => (find ? findStrings : strings)[lang === 'en' ? 'en' : 'ko'];
+export const recoveryStrings = (lang, find = false) => (find ? findStrings : strings)[lang === 'ko' ? 'ko' : 'en'];
 export const emailRecoveryEnabled = value => value === true || String(value ?? '').trim().toLowerCase() === 'true';
 export const validRecoveryToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
 export const validRecoveryEmail = value => typeof value === 'string' && value.length <= 255 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
-export function addRecoveryLink(html, lang, find = false) {
+export function addRecoveryLink(html, lang, find = false, langSuffix = '') {
   const text = recoveryStrings(lang, find);
-  return html.replace('</main>', `<a class="link alt-link" href="/password/recovery">${esc(find ? text.entry : text.title)}</a></main>`);
+  return html.replace('</main>', `<a class="link alt-link" href="/password/recovery${esc(langSuffix)}">${esc(find ? text.entry : text.title)}</a></main>`);
 }
 
-export function recoveryPage(kind, lang, find = false) {
+export function recoveryPage(kind, lang, find = false, langSuffix = '') {
   const text = recoveryStrings(lang, find);
+  const htmlLang = lang === 'ko' ? 'ko' : 'en';
   // The same two lines for every visitor: nothing here depends on an account.
   const guide = find && kind === 'request' ? `<p>${esc(text.intro)}</p>` : '';
   const hint = find && kind !== 'confirm' ? `<p class="hint">${esc(text.google)}</p>` : '';
   const form = kind === 'request'
-    ? `${guide}<form method="post" action="/password/recovery/request"><label for="email">${esc(text.email)}</label><input id="email" name="email" type="email" required maxlength="255" autocomplete="email"><button type="submit">${esc(text.request)}</button></form>${hint}`
+    ? `${guide}<form method="post" action="/password/recovery/request${esc(langSuffix)}"><label for="email">${esc(text.email)}</label><input id="email" name="email" type="email" required maxlength="255" autocomplete="email"><button type="submit">${esc(text.request)}</button></form>${hint}`
     : kind === 'confirm'
-      ? `<form id="recovery" method="post" action="/password/recovery/confirm"><label for="new-password">${esc(text.password)}</label><input id="new-password" name="new_password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button type="submit">${esc(text.submit)}</button></form><p id="result" role="status"></p><script>${recoveryClient(text)}</script>`
+      ? `<form id="recovery" method="post" action="/password/recovery/confirm${esc(langSuffix)}"><label for="new-password">${esc(text.password)}</label><input id="new-password" name="new_password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button type="submit">${esc(text.submit)}</button></form><p id="result" role="status"></p><script>${recoveryClient(text, langSuffix)}</script>`
       : `<p role="status">${esc(text.requested)}</p>${hint}`;
-  return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>${CHAT_GLASS_PAGE_CSS}</style></head><body><main><h1>${esc(text.title)}</h1>${form}</main></body></html>`;
+  return `<!doctype html><html lang="${htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${esc(text.title)}</title><style>${CHAT_GLASS_PAGE_CSS}</style></head><body><main><h1>${esc(text.title)}</h1>${form}</main></body></html>`;
 }
 
-function recoveryClient(text) {
+function recoveryClient(text, langSuffix = '') {
   // A URL fragment is never sent in the initial HTTP request or Referer. Clear
   // it before any network activity; only the confirming POST sends the proof.
-  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('recovery'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/password/recovery/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,new_password:form.elements.new_password.value})});const data=await response.json();result.className=data.ok===true?'ok':'error';result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok){form.reset();form.hidden=true;}}catch{result.className='error';result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
+  return `(()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token')||'';history.replaceState(null,'',location.pathname);const form=document.getElementById('recovery'),result=document.getElementById('result');form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button');button.disabled=true;try{const response=await fetch('/password/recovery/confirm${langSuffix}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,new_password:form.elements.new_password.value})});const data=await response.json();result.className=data.ok===true?'ok':'error';result.textContent=data.message||${JSON.stringify(text.unavailable)};if(data.ok){form.reset();form.hidden=true;}}catch{result.className='error';result.textContent=${JSON.stringify(text.unavailable)};}finally{button.disabled=false;}});})();`;
 }
 
 export async function recoveryBody(request) {

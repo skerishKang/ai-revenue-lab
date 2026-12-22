@@ -801,7 +801,7 @@ async def _mesh_presence_probe(
         return None, None, LOAD_FAILED
     if not isinstance(receipt, Mapping) or receipt.get("device_id") != device_id:
         return None, receipt, LOAD_OK
-    from .claw_local_access_source import presence_online
+    from .mesh_presence_rule import presence_online
 
     reference = _freshness_reference(receipt, requested=now, read_at=datetime.now(timezone.utc))
     return presence_online(receipt, device_id=device_id, now=reference), receipt, LOAD_OK

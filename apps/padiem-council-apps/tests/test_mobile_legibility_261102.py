@@ -317,6 +317,10 @@ def _archive_rows(url, width, height):
         try:
             page.goto(url, wait_until="domcontentloaded")
             page.wait_for_selector("#councilHeroTitle")
+            # 로그인 확인·도구 패널 만들기가 끝나기 전에 카드를 누르면 로그인 창이
+            # 열려 보관함이 영영 숨겨진 채로 남는다. 준비된 뒤에 연다.
+            page.wait_for_function(
+                "() => window.PadiemCouncilApps && window.PadiemCouncilApps.state().signedIn === true")
             page.evaluate(
                 "() => document.querySelector('#council-meeting .council-card-select').click()")
             page.wait_for_selector(".council-archive-item", timeout=15000)
