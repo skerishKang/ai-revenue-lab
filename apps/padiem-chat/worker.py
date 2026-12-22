@@ -196,6 +196,38 @@ def _automation_source_enabled(env: Any) -> bool:
     return value is True
 
 
+class ScheduledLookupDeferred(LookupError):
+    """#10034: this tick deferred workspaces whose rule/membership lookup failed.
+
+    Never leaves this module and is never a failure answer: it exists so the
+    existing swallowed-failure line can name the reason. It carries a count
+    only -- never a workspace id, a rule id or a subject.
+    """
+
+
+def _log_scheduled_lookup_deferrals(receipt: Any) -> None:
+    """Say how many workspaces this tick deferred because a lookup failed twice.
+
+    The receipt from ``compose_scheduled_automation_execution`` used to be
+    dropped here, so a deferred workspace left no trace at all. The record is
+    count and reason only: which workspace it was stays in the receipt.
+    """
+    discovery = getattr(receipt, "discovery", None)
+    deferred = getattr(discovery, "lookup_failed_workspaces", None)
+    try:
+        count = len(deferred)
+    except TypeError:
+        return
+    if count <= 0:
+        return
+    try:
+        raise ScheduledLookupDeferred("scheduled workspace lookup failed twice")
+    except ScheduledLookupDeferred as exc:
+        log_swallowed_failure(
+            _LOG, event="chat_worker",
+            stage="scheduled_automation_lookup_deferred", exc=exc, count=count)
+
+
 _PUSH_SCOPE_ORIGIN_ENV = "PADIEM_CHAT_PUBLIC_BASE_URL"
 
 
@@ -335,7 +367,7 @@ async def run_scheduled_automation_source(
                 for value in (adapter, owner_resolver, history_store)
             ):
                 return None
-        return await compose_scheduled_automation_execution(
+        receipt = await compose_scheduled_automation_execution(
             discovery=due_discovery,
             boundary=boundary,
             store=store,
@@ -348,6 +380,8 @@ async def run_scheduled_automation_source(
             central_route_model_id=central_route_model_id,
             now=now or datetime.now(timezone.utc),
         )
+        _log_scheduled_lookup_deferrals(receipt)
+        return receipt
     except Exception as exc:
         # #10034: the tick still ends with no receipt. A pass that failed is logged so
         # it no longer looks like a pass that had nothing to do.

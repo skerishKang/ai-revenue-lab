@@ -7,7 +7,9 @@ from padiem_ai_core.pc_walk_arguments import SEARCH_PAGE_ROWS, WALK_CURSOR, vali
 from .claw_pc_search_command import pc_search_roots
 from .claw_pc_search_pager import pc_search_cancel_command, pc_search_page_command, search_identity
 from .claw_pc_walk import pc_walk_command
+from .oracle_mesh_pc_paths import PC_FILES_LIST_PAGE_SIZE
 from .oracle_mesh_pc_read import _pc_files_command, _pc_files_windows_folder
+from .pc_file_direct import list_header
 from .pc_share_timeout import share_command_prefix, share_roots_of
 
 
@@ -88,7 +90,11 @@ def list_pc_page(
             cursor=payload.get("cursor"), depth=depth,
             registered_share_roots=share_roots_of([root]),
         )
-    return share_command_prefix([root]) + _pc_files_command(
-        op="list", root=root, relative=relative, depth=depth, offset=payload.get("offset", 0),
+    offset = payload.get("offset", 0)
+    # #9124: one page of one folder may also say what it asks for, so a helper can do it itself.
+    header = list_header(root=root, relative=relative, offset=offset,
+                         page_size=PC_FILES_LIST_PAGE_SIZE) if depth == 1 else ""
+    return share_command_prefix([root]) + header + _pc_files_command(
+        op="list", root=root, relative=relative, depth=depth, offset=offset,
         limits=limits,
     )

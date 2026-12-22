@@ -74,6 +74,33 @@ async def _close_failed_lease(ledger: Any, lease: AgentRunLease) -> None:
         stage="failed_lease_finish", exc=last)
 
 
+async def _release_resume_claim(
+    coordinator: Any, *, app_id: str, continuation_ref: str, claim_token: str
+) -> None:
+    """Give a resume claim back, once retried, and record a release that still fails.
+
+    #10034: a claim left in ``claimed`` blocks every later resume of that
+    continuation (409 ``continuation_claimed``) until something releases it, so
+    the release is retried once and a second failure is logged. The caller's
+    answer does not change: 503, 500 or the re-raised cancellation.
+    """
+    last: BaseException | None = None
+    for _ in range(2):
+        try:
+            await coordinator._store_call(
+                "release",
+                app_id=app_id,
+                continuation_ref=continuation_ref,
+                claim_token=claim_token,
+            )
+            return
+        except ServiceContractError as exc:
+            last = exc
+    log_swallowed_failure(
+        _LOG, event="agent_skill_continuation_service",
+        stage="resume_claim_release", exc=last)
+
+
 class AgentSkillContinuationCoordinator:
     def __init__(
         self,
@@ -451,13 +478,12 @@ class AgentSkillContinuationCoordinator:
                     ):
                         raise AgentDurableLeaseError("denied Agent approval lease unavailable")
             except (AgentDurableLeaseError, TypeError, ValueError):
-                try:
-                    await self._store_call(
-                        "release", app_id=app_id,
-                        continuation_ref=continuation_ref, claim_token=claim_token,
-                    )
-                except ServiceContractError:
-                    pass
+                await _release_resume_claim(
+                    self,
+                    app_id=app_id,
+                    continuation_ref=continuation_ref,
+                    claim_token=claim_token,
+                )
                 return _service_error(
                     "agent_run_lease_unavailable",
                     "Trusted Agent run storage is unavailable.", status_code=503,
@@ -485,26 +511,14 @@ class AgentSkillContinuationCoordinator:
             status = 403 if exc.code in {"missing_approval_authorization", "authorization_denied", "authority_widening_rejected"} else 409 if exc.code in {"approval_denied", "continuation_expired", "continuation_identity_mismatch"} else 422
             return _service_error(exc.code, exc.safe_message, status_code=status)
         except asyncio.CancelledError:
-            try:
-                await self._store_call(
-                    "release",
-                    app_id=app_id,
-                    continuation_ref=continuation_ref,
-                    claim_token=claim_token,
-                )
-            except ServiceContractError:
-                pass
+            await _release_resume_claim(
+                self, app_id=app_id, continuation_ref=continuation_ref,
+                claim_token=claim_token)
             raise
         except Exception:
-            try:
-                await self._store_call(
-                    "release",
-                    app_id=app_id,
-                    continuation_ref=continuation_ref,
-                    claim_token=claim_token,
-                )
-            except ServiceContractError:
-                pass
+            await _release_resume_claim(
+                self, app_id=app_id, continuation_ref=continuation_ref,
+                claim_token=claim_token)
             return _service_error("engine_internal_error", "Agent/Skill resumption failed.", status_code=500)
 
         try:

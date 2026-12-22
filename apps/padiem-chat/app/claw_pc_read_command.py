@@ -24,6 +24,7 @@ import base64
 from typing import Any
 from padiem_ai_core.pc_tool_limits import MEMBER_LIMITS
 from padiem_ai_core.powershell_literal import ps_literal
+from .pc_file_direct import read_chunk_header
 
 #: One answer carries at most this many bytes/characters. The Engine sends an
 #: explicit length from its own setting; this is the transport ceiling.
@@ -192,6 +193,7 @@ def pc_read_chunk_command(
         "}",
         "$size=[int64]$items.Length",
     ]
+    header = ""
     if xlsx_list:
         from .claw_pc_xlsx_sheet_list import xlsx_sheet_list_lines
         lines.extend(xlsx_sheet_list_lines(source_max_bytes))
@@ -206,7 +208,9 @@ def pc_read_chunk_command(
         ))
     else:
         lines.extend(_text_lines())
-    return "\n".join(lines)
+        # #9124: a plain text byte range may also say what it asks for (empty unless switched on).
+        header = read_chunk_header(root=root, relative=relative, offset=offset, length=length)
+    return header + "\n".join(lines)
 
 
 def _text_lines() -> list[str]:

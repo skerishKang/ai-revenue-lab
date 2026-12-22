@@ -37,16 +37,25 @@ def log_swallowed_failure_named(
 def log_swallowed_failure(
     logger: logging.Logger, *, event: str, stage: str, exc: BaseException,
     expected: tuple[type[BaseException], ...] = (),
+    count: int | None = None,
 ) -> None:
     """Log the kind and place of ``exc`` unless it is one of the ``expected`` kinds.
 
     ``expected`` names the failures that belong to the site's normal operation (a stored
     row of the wrong shape, a document that cannot be read). Those stay silent. A site
     with no such failure passes nothing, and every kind is logged.
+
+    ``count`` is how many of the same thing this one line stands for, when a site
+    deferred more than one (#10034, scheduled automation). It is added only when
+    given: an identifier of the thing is never passed, and the record without a
+    count keeps its exact four fields.
     """
     if isinstance(exc, expected):
         return
-    logger.warning(json.dumps({
+    entry = {
         "event": event, "stage": stage,
         "exception": type(exc).__name__, "at": failure_at(exc),
-    }, separators=(",", ":")))
+    }
+    if isinstance(count, int) and not isinstance(count, bool):
+        entry["count"] = count
+    logger.warning(json.dumps(entry, separators=(",", ":")))

@@ -304,6 +304,12 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261203_output_copy_parts_102.py", "output_store"),
     # #10214 (chat swallowed-failure batch 27): the test patches extract_docx_text on this submodule.
     ("apps/padiem-chat/tests/test_10034_chat_remaining_batch27_swallowed_failure.py", "document_normalization"),
+    # #10249: the file lane's direct-path tests read the header rules from pc_file_op_wire.py, a
+    # real module of the package (the helper's copy and the queue are held equal to it).
+    ("apps/padiem-chat/tests/test_261222_pc_file_direct_chat.py", "pc_file_op_wire"),
+    ("apps/padiem-mesh-queue/tests/test_261222_helper_file_reads.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261222_helper_file_ops.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261222_helper_file_ops_powershell_parity.py", "pc_file_op_wire"),
 }
 
 
