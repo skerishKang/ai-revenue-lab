@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 
+from .claw_automation_scheduler_state import flag_enabled
 from .config import ConfigError, Settings
 from .local_p01_engine import LOCAL_P01_UNBOUND_DIAGNOSTIC, build_local_p01_adapter
 from .local_scheduled_automation import (
@@ -29,7 +30,8 @@ STATUS_PREFIX = "CHAT_LOCAL_CRON="
 
 
 def _enabled(raw: str | None) -> bool:
-    return str(raw or "").strip().lower() in {"1", "true", "yes", "on"}
+    # #10253: one parser for the gate, shared with the Worker and the HTTP surfaces.
+    return flag_enabled(raw)
 
 
 def _entry_mode(env) -> str:

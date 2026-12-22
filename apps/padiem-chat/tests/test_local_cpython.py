@@ -510,6 +510,9 @@ def test_shared_login_host_switch_and_real_configuration(staging_host_env, monke
     spec = importlib.util.spec_from_file_location('padiem_auth_verify', Path(__file__).resolve().parents[3] / 'packages/padiem-auth-verify/verify.py')
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     monkeypatch.setitem(sys.modules, 'padiem_auth_verify', module)
+    from app import cpython_shared_login
+    monkeypatch.setattr(cpython_shared_login, 'prewarm_local_token_verifier',
+                        lambda verifier: None)
     app = build_app()
     assert '/auth/shared/start' in [getattr(r, 'path', None) for r in app.routes]
     assert app.state.shared_login_flow.client_id == 'b62-staging'
@@ -573,6 +576,12 @@ def test_host_missing_routes_are_owner_scoped_and_use_existing_stores(staging_ho
         assert registration.status_code == 200, registration.text
         for path in paths:
             response = client.get(path)
+            if path == "/api/pc/pairings":
+                # 2단계: 큐 없이 뜬 호스트는 Chat DB 의 PC 연결 표를 읽지 않는다.
+                # "연결 없음(0건)" 대신 확인 실패로 답한다.
+                assert response.status_code == 503, (path, response.text)
+                assert response.json()["error"]["code"] == "pc_pairing_unavailable"
+                continue
             assert response.status_code == 200, (path, response.status_code, response.text)
         assert calls
 

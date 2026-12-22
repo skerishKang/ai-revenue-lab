@@ -202,6 +202,9 @@ class SqliteD1:
     every read gets a fresh committed snapshot, with no query/result cache.
     """
 
+    #: 운영 호스트에서만 걸리는 문장 검사(``pc_store_guard``). 없으면 지금 그대로.
+    statement_guard = None
+
     def __init__(self, connection: sqlite3.Connection, *, threaded: bool = False, read_workers: int = 0):
         if connection is None:
             raise ValueError("a SQLite connection is required")
@@ -388,6 +391,8 @@ class SqliteD1:
     def prepare(self, sql: str) -> _Statement:
         if not isinstance(sql, str) or not sql.strip():
             raise ValueError("D1 prepare requires statement text")
+        if self.statement_guard is not None:
+            self.statement_guard(sql)
         return _Statement(self, sql)
 
     async def batch(self, statements: list["_Statement"]) -> list[dict[str, Any]]:

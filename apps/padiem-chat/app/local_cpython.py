@@ -1104,6 +1104,9 @@ def build_app(*, outbound_http_client: httpx.AsyncClient | None = None):
         mimetypes.init()
 
     settings, db, r2, connection, host_flag = _compose_local_settings_and_bindings()
+    # 2단계: 운영 호스트는 PC 연결 표를 Chat DB 에서 읽지 않는다(큐가 원본).
+    from .pc_store_guard import install_pc_store_guard
+    install_pc_store_guard(db, os.environ)
 
     (
         identity_binding,

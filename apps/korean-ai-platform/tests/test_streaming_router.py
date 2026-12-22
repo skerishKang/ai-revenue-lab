@@ -8,8 +8,9 @@ from starlette.testclient import TestClient
 
 from app.factory import create_app
 from app.pilot.errors import (
+    InvalidRequest,
     MalformedUpstreamResponse,
-    UpstreamAuthFailed,
+    PilotError,
     UpstreamClientError,
     UpstreamRateLimited,
     UpstreamResponseTooLarge,
@@ -199,10 +200,13 @@ async def test_retryable_precontent_failure_allows_bounded_fallback(error):
 @pytest.mark.parametrize(
     "error",
     [
-        UpstreamAuthFailed(),
-        UpstreamClientError(422),
-        MalformedUpstreamResponse(),
-        UpstreamResponseTooLarge(1024),
+        # Owner decision 2026-12-22: the stream router's own non-advancing
+        # cases are the pre-dispatch rejections only. A bare UpstreamClientError
+        # carries upstream_http_400, which advances now, so the not-a-status
+        # fail-closed case is a code the policy never allows. The full
+        # advancing matrix lives in test_b14_candidate_fallback_any_failure.py.
+        InvalidRequest("요청 형식이 올바르지 않습니다."),
+        PilotError("stream_execution_error", "unknown lane failure", 500),
     ],
 )
 async def test_nonretryable_precontent_failure_never_falls_back(error):
