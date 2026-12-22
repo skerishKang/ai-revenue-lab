@@ -12,9 +12,9 @@ head (#connectorDetailStatus) and the PC list badge below it
 (#pcPairingSection .pc-pairing-state) — and the card's own status line
 (#clawComputerLiveStatus) — with the same expected word.
 
-Covers: slow (3 s) connectors/status, failing or hanging connectors/status,
-PC pairing read failure then retry, PC offline, no PC, a read the page itself
-aborted, and Korean/English screens. All names are synthetic.
+Covers: slow (3 s) connectors/status, failing, dropped or hanging
+connectors/status, PC pairing read failure then retry, PC offline, no PC, a read
+the page itself aborted, and Korean/English screens. All names are synthetic.
 """
 from __future__ import annotations
 
@@ -94,6 +94,7 @@ class ApiState:
         self.pairings_fail = 0         # HTTP status, 0 = answer
         self.pairings_delay = 0.0
         self.connectors_fail = 0
+        self.connectors_drop = False
         self.connectors_delay = 0.0
         self.github_fail = 0
         self.pairings_calls = 0
@@ -138,11 +139,18 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "links": links, "codes": []})
         if path == "/api/connectors/status":
             with API.lock:
-                fail, delay = API.connectors_fail, API.connectors_delay
+                fail, drop, delay = API.connectors_fail, API.connectors_drop, API.connectors_delay
             API.connectors_started.set()
             try:
                 if delay:
                     time.sleep(delay)
+                if drop:
+                    self.close_connection = True
+                    try:
+                        self.connection.close()
+                    except OSError:
+                        pass
+                    return
                 if fail:
                     return self._json(fail, {"error": "down"})
                 return self._json(200, CONNECTORS_OK)
@@ -211,6 +219,7 @@ _READ = """() => {
     rows: [...document.querySelectorAll('#pcPairingSection .pc-pairing-state')]
       .map((n) => ({ text: n.textContent.trim(), state: n.dataset.state || '' })),
     sectionStatus: sectionStatus ? sectionStatus.textContent.trim() : null,
+    sectionState: sectionStatus ? (sectionStatus.dataset.state || null) : null,
     cardStatus: document.getElementById('connectorComputerCard')?.dataset.connectorStatus || null,
   };
 }"""
@@ -305,6 +314,24 @@ def test_failed_connectors_or_github_status_does_not_change_pc_display(browser, 
         ctx.close()
 
 
+@pytest.mark.parametrize("lang", ("ko", "en"))
+def test_dropped_connectors_status_does_not_change_pc_display(browser, site, lang):
+    # "끊김": the status request is cut off without any HTTP answer.
+    API.pc_state = "ready"
+    API.connectors_drop = True
+    ctx, page, errors = _open_detail(browser, site, lang)
+    try:
+        expected = _label("ready", lang)
+        assert API.connectors_finished.wait(timeout=8), "connectors/status did not finish"
+        page.wait_for_timeout(2500)
+        values = _read(page)
+        _assert_both(values, expected, row_state="ready")
+        assert _label("check_failed", lang) not in (values["head"] or ""), values
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 def test_hanging_connectors_status_never_turns_the_pc_display_into_a_failure(browser, site):
     API.pc_state = "ready"
     API.connectors_delay = 20.0
@@ -359,12 +386,17 @@ def test_pc_offline_or_no_pc_shows_the_same_word_above_and_below(browser, site, 
         expected = _label(state, lang)
         values = _wait_head(page, expected)
         assert values["live"] == expected, values
+        connected = _label("ready", lang)
         if state == "offline":
             assert len(values["rows"]) == 1, values
             assert values["rows"][0]["state"] == "offline", values
             assert values["rows"][0]["text"].startswith(expected), values
+            assert not values["rows"][0]["text"].startswith(connected), values
         else:
             assert values["rows"] == [], values
+        # An off or absent PC never carries the connected word anywhere.
+        assert connected not in (values["head"] or ""), values
+        assert connected not in (values["live"] or ""), values
         assert "확인 실패" not in (values["head"] or "")
         assert not errors, errors
     finally:
@@ -399,6 +431,10 @@ def test_a_read_the_page_aborted_stays_checking_not_failed_then_recovers(browser
         values = _read(page)
         assert values["head"] == checking, values
         assert values["live"] == checking, values
+        # The list never shows a failure line for a read the page stopped: it
+        # stays blank or on its checking line until a real answer arrives.
+        assert values["sectionState"] != "error", values
+        assert values["sectionStatus"] in ("", "서버에서 연결 목록을 확인하고 있습니다."), values
         assert "확인 실패" not in json.dumps(values, ensure_ascii=False), values
 
         API.pairings_delay = 0.0

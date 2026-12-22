@@ -281,10 +281,10 @@ async function refresh({force=false}={}){
   const id=ids[index];
   if(error.sessionDenied)set(id,"unknown");
   else if(id==="pc"&&pairingPresent())return;
-  else if(error.selfAborted){
+  else if(error.selfAborted&&!confirmed.has(id)){
    // A request this screen stopped itself is still checking, not failed.
    if(id==="pc"){set("pc","unknown");pcTruth("checking","확인 중…","Checking…");}
-   else if(!confirmed.has(id))set(id,"unknown");
+   else set(id,"unknown");
   }
   else if(id==="pc"&&!confirmed.has(id)){
    set("pc","unknown");

@@ -268,7 +268,6 @@
     if (result.code === "pc_pairing_not_ready") return t.notReady;
     if (result.code === "pc_pairing_install_url_missing") return t.notReady;
     if (result.code === "pc_pairing_unavailable") return t.unavailable;
-    if (result.code === "pc_pairing_aborted") return t.loading;
     return t.failed;
   }
 
@@ -671,12 +670,6 @@
         ? await flow.refresh()
         : await request(PAIRINGS, { method: "GET", headers });
       if (version !== readVersion || (watching && watching !== poll)) return;
-      if (result.code === "pc_pairing_aborted") {
-        // The page stopped its own read (its deadline): keep the list and say
-        // the list is still being checked; a self-cancelled read is no failure.
-        say(false, t.loading);
-        return;
-      }
       if (!result.ok || result.body?.ok === false) {
         view.list.replaceChildren();
         say(false, messageFor(result, t), result.code || undefined);
@@ -981,20 +974,6 @@
       draw();
     }).observe(document.documentElement, {
       attributes: true, attributeFilter: ["lang"],
-    });
-    // The pairing list is the visible form of the shared pairing snapshot.
-    // A retry from another surface (the card's status button or the detail
-    // page's 다시 확인) can bring the answer back after a failed read or an
-    // aborted one; redraw from that settled snapshot instead of leaving an
-    // empty list under a "connected" head.
-    window.addEventListener("padiem:pc-pairing-state", (event) => {
-      const detail = event && event.detail;
-      if (!detail || detail.read !== "ok" || !Array.isArray(detail.links)) return;
-      if (lastLinks.length > 0) return;
-      lastLinks = detail.links.slice();
-      lastCodes = Array.isArray(detail.codes) ? detail.codes.slice() : [];
-      draw();
-      say(true, "");
     });
     if (surfaceOpen()) void load();
     return Object.assign(actions, { reload: () => { if (surfaceOpen()) void load(true); } });

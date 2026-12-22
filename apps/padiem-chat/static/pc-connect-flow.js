@@ -363,12 +363,26 @@
       if (generation !== pairingsGeneration) return result;
       if (options.poll && options.poll !== state.polling) return result;
       if (result.code === "pc_pairing_aborted") {
-        // The page stopped waiting for its own read: not a server failure.
-        // Keep the last confirmed answer; a read that never settled stays
-        // "checking" (확인 중…) instead of flipping to failed.
-        if (state.read !== "ok") state.read = "checking";
+        // The page stopped waiting for its own read: never a server failure.
+        if (state.read === "ok") {
+          // Keep the last confirmed list as the answer of this refresh so no
+          // surface clears its rows or shows a failure for it.
+          return {
+            ok: true, status: 200, code: null, aborted: true, text: "",
+            body: {
+              ok: true, links: state.links.slice(), codes: state.codes.slice(),
+              selectedDeviceId: state.selectedDeviceId,
+            },
+          };
+        }
+        // Nothing was ever confirmed: stay on 확인 중…. The waiters (the
+        // pairing list's own loader and the like) keep their checking line
+        // until a fresh read is asked for; this read stops being "in flight"
+        // so a retry is not handed the abandoned one.
+        state.read = "checking";
         publish();
-        return result;
+        if (pairingsInFlight === shared) pairingsInFlight = null;
+        return new Promise(() => {});
       }
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.
