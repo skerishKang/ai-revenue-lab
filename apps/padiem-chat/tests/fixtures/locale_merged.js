@@ -3170,7 +3170,7 @@
     init();
   }
   initialLocaleCache = preferredLocale();
-  if (initialLocaleCache === "en" && document.body && document.body.children.length > 0) {
+  if (initialLocaleCache === "en" && document.body && document.body.firstElementChild) {
     earlyApplied = true;
     boot();
   } else if (document.readyState === "loading") {
