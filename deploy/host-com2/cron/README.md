@@ -19,9 +19,64 @@ never starts the timer.
 | Config validation | `check_config_cron.py` mirrors `deploy/host-com2/chat/check_config*.py` (booleans only) |
 | Injection seam | the `automation_store` / `identity_authority` / `discovery` keywords of `run_scheduled_automation_source` (#6213); the COM2 host will pass its own stores when the P01 transport lands |
 
-The tick currently reports its honest state instead of pretending to run:
-`CHAT_LOCAL_CRON=NOT_CONFIGURED reason=p01_engine_transport_unbound`. The timer is still worth
-preparing: it is the only moving part of step ⑥ that does not depend on the engine bridge.
+The tick reports its honest state instead of pretending to run:
+
+- With the automation switch off: `CHAT_LOCAL_CRON=SKIPPED reason=automation_scheduler_disabled`
+  (the same line as before; nothing is opened or called).
+- Switch on, no enabled rule: `CHAT_LOCAL_CRON=IDLE reason=no_enabled_rules`; the identity,
+  engine, history and push services are not called.
+- Switch on, rules due at the observed minute: the existing
+  `compose_scheduled_automation_execution` chain runs (same discovery, claim, occurrence_key
+  dedup, P01 adapter, history and push) and the line adds only counts:
+  `CHAT_LOCAL_CRON=RAN 실행 n·건너뜀 n·실패 n`. No rule id, account or content appears in the
+  line or the logs; skipped reasons are logged as bounded code counts only.
+- A late tick evaluates only its observed minute (truncated to the minute). It never catches up:
+  an enabled rule that is not due is recorded as `not_due_at_observed_minute`. A revoked owner or
+  withdrawn membership is skipped as `owner_membership_inactive`; a failed owner verification is
+  skipped as `owner_verification_failed` (never recorded as "no owner").
+- Without a local data directory (dev/tests) the historical probe is unchanged:
+  `CHAT_LOCAL_CRON=NOT_CONFIGURED reason=p01_engine_transport_unbound` or
+  `CHAT_LOCAL_CRON=P01_ENGINE_CONNECTED transport=loopback_http`.
+
+## Enabling the scheduled execution (COM2)
+
+Names only — the values stay in the host env file (`/opt/padiem/chat-com2/.env`).
+
+Required for the switch, entry and existing execution chain:
+
+- `PADIEM_CHAT_CPYTHON_HOST`
+- `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` (keep it off until the checks below pass)
+- `PADIEM_CHAT_LOCAL_DATA_DIR`
+- `PADIEM_CHAT_PUBLIC_BASE_URL`
+- `PADIEM_CHAT_SESSION_SECRET`
+- `PC_QUEUE_ORIGIN`
+- `PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN`, `PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET`
+- `PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN`, `PADIEM_CHAT_LOCAL_P01_CALLER_ID`,
+  `PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL`
+
+Optional device notifications keep the existing `not_configured` behavior when absent:
+`PADIEM_PUSH_VAPID_PRIVATE_KEY`, `PADIEM_PUSH_VAPID_PUBLIC_KEY`, `PADIEM_PUSH_VAPID_SUBJECT`.
+
+Order:
+
+1. Keep the switch off and run `check_config_cron.py`; it prints a stable boolean reason, and any
+   missing required scheduler setting is named exactly after `reason=missing:` (comma-separated
+   variable names, never values). Fix every named setting; while the switch is still off the next
+   expected refusal is `reason=automation_scheduler_disabled`.
+2. Apply the reviewed package with `install-cron.sh` (see Install above). Installing never starts
+   or enables the timer.
+3. Turn `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` on in the host env file, then run one tick
+   manually as a one-shot service — no timer needs to be enabled:
+   `sudo systemctl start padiem-chat-cron-com2.service` (oneshot; it runs `check_config_cron.py`
+   first, uses the same env file and lock). A direct equivalent is
+   `cd /opt/padiem/chat-com2 && venv/bin/python -m app.local_cron --once`.
+   Confirm the journal shows the expected `CHAT_LOCAL_CRON=` line and exit status 0.
+4. Start the timer (`sudo systemctl start padiem-chat-cron-com2.timer`).
+
+To turn it off again, stop the timer first (`sudo systemctl stop padiem-chat-cron-com2.timer`),
+and turn `PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED` off in the host env file. With the switch off,
+`run_once` returns the unchanged `SKIPPED reason=automation_scheduler_disabled` line and makes no
+store, identity, engine or push call.
 
 ## Files
 
@@ -134,6 +189,7 @@ target list and the install order.
 
 - No install, no start, no enable on any host.
 - No Cloudflare change (the trigger and the Worker flag are read-only facts for this package).
-- No engine bridge: the tick keeps reporting `NOT_CONFIGURED` until the P01 transport exists.
+- No new engine, table or migration: the tick reuses `compose_scheduled_automation_execution`,
+  the existing P01 engine transport and the existing history/push stores.
 - No new scheduler logic: the timer only calls the existing `app.local_cron` entry.
 - The expired_purge timer is not enabled either: the job is packaged for the COM2 lane to install.

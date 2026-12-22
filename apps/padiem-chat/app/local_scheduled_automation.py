@@ -1,0 +1,646 @@
+"""COM2 local tick that runs due automation rules through the existing compose.
+
+`app.local_cron` is the timer entry. This module is the small adapter that
+turns one local tick into the *existing* scheduled execution composition:
+`compose_scheduled_automation_execution` → canonical due workspace discovery →
+trigger boundary → background execution → P01 adapter → history/push. It adds
+no engine, no table and no migration.
+
+Two hard boundaries:
+
+* The switch stays in `local_cron`; when it is off this module is not called.
+* With no enabled rule the tick stops before any identity/engine/history
+  service is built or called, and reports `IDLE`.
+
+The observed instant is truncated to the minute (`now`), once for the whole
+tick. A tick that arrives after a wall-clock instant does not replay it: the
+existing scheduler's due computation only selects the instant it is asked
+about. A rule that is not due at the observed minute is recorded as
+`not_due_at_observed_minute` and is never caught up.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+import sqlite3
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from kagent.claw_automation import (
+    ClawAutomationRule,
+    ClawAutomationRuleAuthority,
+    FakeClawScheduler,
+    classify_rule_background_authority,
+)
+from kagent.claw_automation_trigger import (
+    ClawAutomationTickRuntime,
+    ClawAutomationTriggerBoundary,
+)
+
+from .central_model_policy_d1 import D1CentralModelPolicyStore
+from .central_model_route_d1 import D1CentralModelRouteStore
+from .central_model_route_runtime import resolve_claw_tier_model_from_stores
+from .claw_automation_due_workspace_discovery import (
+    _MAX_DISCOVERY_PAGE_SIZE,
+    _MAX_WORKSPACES_PER_PASS,
+    compose_canonical_due_workspace_discovery,
+)
+from .claw_automation_owner_resolution import ClawAutomationOwnerResolver
+from .claw_automation_scheduled_execution import compose_scheduled_automation_execution
+from .claw_automation_store import D1ClawAutomationStore
+from .claw_push_subscriptions import D1ClawPushSubscriptionStore
+from .claw_web_push_sender import VapidAuthority, WebPushSender
+from .config import ConfigError
+from .control_plane_identity import IdentityBridgeError
+from .control_plane_identity_shadow import D1IdentityShadowStore
+from .control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority
+from .d1_sqlite import SqliteD1
+from .history import D1HistoryStore
+from .local_cpython import apply_migrations
+from .local_p01_engine import (
+    LOCAL_P01_UNBOUND_DIAGNOSTIC,
+    local_p01_engine_config_from_env,
+)
+from .local_service_bridge import HttpRpcBinding
+from .push_http_transport import build_host_push_transport
+from .swallowed_failure_log import log_swallowed_failure
+from .worker_config import binding_value
+
+_LOG = logging.getLogger(__name__)
+
+# Status line counts are the only per-tick facts added to stdout. No rule id,
+# account, workspace, subject or content ever appears here or in the logs.
+_NOT_CONFIGURED = "not_configured"
+_IDLE = "idle"
+_RAN = "ran"
+_FAILED = "failed"
+
+# Owner failure reasons are bounded codes, never "owner absent" for a failed
+# verification. Withdrawal / lost permission is kept distinct from a lookup or
+# authority failure.
+_OWNER_WITHDRAWN = "owner_membership_inactive"
+_OWNER_VERIFICATION_FAILED = "owner_verification_failed"
+_OWNER_REFERENCE_MISSING = "owner_reference_missing"
+
+_MEMBERSHIP_WITHDRAWN_CODES = frozenset(
+    {
+        "automation_owner_membership_invalid",
+        "automation_owner_projection_inactive",
+        "automation_owner_mismatch",
+        "automation_owner_workspace_mismatch",
+        "automation_owner_subject_mismatch",
+        "canonical_tenant_membership_not_found",
+        "canonical_tenant_membership_inactive",
+        "canonical_auth_session_not_found",
+        "control_plane_session_inactive",
+        "automation_owner_session_inactive",
+        "canonical_product_identity_link_not_found",
+        "tenant_membership_not_found",
+        "tenant_membership_inactive",
+    }
+)
+
+# Public reasons only: the fixed strings below are safe to log with counts.
+_REASON_LEGACY_RULE = "legacy_rule_quarantined"
+_REASON_ALREADY_EXISTS = "occurrence_already_exists"
+_REASON_NOT_DUE = "not_due_at_observed_minute"
+_REASON_UNASSIGNED_SKIP = "unassigned_due_skipped"
+
+_IDENTITY_RPC_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN"
+_IDENTITY_RPC_SECRET_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET"
+_PUSH_SCOPE_ORIGIN_ENV = "PADIEM_CHAT_PUBLIC_BASE_URL"
+
+
+@dataclass(frozen=True, slots=True)
+class LocalAutomationOutcome:
+    state: str
+    reason: str | None = None
+    executed: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+    @classmethod
+    def not_configured(cls, reason: str) -> "LocalAutomationOutcome":
+        return cls(state=_NOT_CONFIGURED, reason=reason)
+
+    @classmethod
+    def idle(cls, reason: str) -> "LocalAutomationOutcome":
+        return cls(state=_IDLE, reason=reason)
+
+    @classmethod
+    def failed_tick(cls, reason: str) -> "LocalAutomationOutcome":
+        return cls(state=_FAILED, reason=reason)
+
+    def status_line(self) -> str:
+        prefix = "CHAT_LOCAL_CRON="
+        if self.state == _RAN:
+            return (
+                f"{prefix}RAN 실행 {self.executed}·건너뜀 {self.skipped}"
+                f"·실패 {self.failed}"
+            )
+        marker = {
+            _IDLE: "IDLE",
+            _NOT_CONFIGURED: "NOT_CONFIGURED",
+            _FAILED: "FAILED",
+        }.get(self.state, "NOT_CONFIGURED")
+        return f"{prefix}{marker} reason={self.reason}"
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingDueRule:
+    workspace_id: str
+    rule: ClawAutomationRule
+    scheduled_time: datetime
+    occurrence_key: str
+
+
+async def _maybe_await(value: Any) -> Any:
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+def _observed_minute(now: datetime | None) -> datetime:
+    current = now if now is not None else datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current.astimezone(timezone.utc).replace(second=0, microsecond=0)
+
+
+def _owner_failure_reason(exc: BaseException) -> str:
+    if isinstance(exc, IdentityBridgeError):
+        code = str(getattr(exc, "code", "") or "")
+        if code in _MEMBERSHIP_WITHDRAWN_CODES:
+            return _OWNER_WITHDRAWN
+        status = getattr(exc, "status_code", 0)
+        if status in (401, 403):
+            return _OWNER_WITHDRAWN
+        return _OWNER_VERIFICATION_FAILED
+    return _OWNER_VERIFICATION_FAILED
+
+
+class _RecordingIdentityAuthority:
+    """Pass-through proxy that remembers why a workspace lookup failed.
+
+    The canonical discovery already keeps membership-refused and
+    lookup-failed workspaces apart in its receipt. The proxy only adds the
+    bounded reason code per workspace; it never changes an answer.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.workspace_failures: dict[str, str] = {}
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._inner, name)
+        if name != "resolve_active_tenant_membership" or not callable(attribute):
+            return attribute
+
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await _maybe_await(attribute(*args, **kwargs))
+            except Exception as exc:
+                workspace = kwargs.get("tenant_id")
+                if not isinstance(workspace, str):
+                    workspace = kwargs.get("workspace_id")
+                if isinstance(workspace, str):
+                    self.workspace_failures[workspace] = _owner_failure_reason(exc)
+                raise
+
+        return call
+
+
+class _RecordingOwnerResolver:
+    """Pass-through resolver that keeps the bounded failure reason in order."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.failures: list[str] = []
+
+    async def resolve_owner(self, **kwargs: Any) -> Any:
+        try:
+            return await _maybe_await(self._inner.resolve_owner(**kwargs))
+        except Exception as exc:
+            self.failures.append(_owner_failure_reason(exc))
+            raise
+
+    def pop_failure(self, fallback: str) -> str:
+        if self.failures:
+            return self.failures.pop(0)
+        return fallback
+
+
+def local_data_dir_configured(env: Mapping[str, Any]) -> bool:
+    raw = binding_value(env, "PADIEM_CHAT_LOCAL_DATA_DIR")
+    return isinstance(raw, str) and bool(raw.strip())
+
+
+def _open_local_database(data_dir: str) -> sqlite3.Connection:
+    directory = Path(data_dir.strip())
+    if not directory.is_dir():
+        raise ConfigError("local data directory is not available")
+    connection = sqlite3.connect(
+        str(directory / "chat.sqlite3"), isolation_level=None, check_same_thread=False,
+    )
+    connection.row_factory = sqlite3.Row
+    try:
+        apply_migrations(connection)
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
+
+async def _scan_due_candidates(
+    store: Any, now: datetime,
+) -> tuple[list[_PendingDueRule], Counter[str], int, int]:
+    """Read existing rules and keep the ones due at this exact observed minute."""
+
+    workspaces: list[str] = []
+    cursor: str | None = None
+    while len(workspaces) < _MAX_WORKSPACES_PER_PASS:
+        page = await _maybe_await(
+            store.list_candidate_workspace_page(
+                page_size=_MAX_DISCOVERY_PAGE_SIZE,
+                after_workspace_id=cursor,
+            )
+        )
+        if not page:
+            break
+        for workspace_id in page:
+            if workspace_id not in workspaces:
+                workspaces.append(workspace_id)
+            if len(workspaces) >= _MAX_WORKSPACES_PER_PASS:
+                break
+        cursor = page[-1]
+        if len(page) < _MAX_DISCOVERY_PAGE_SIZE:
+            break
+    if not workspaces:
+        return [], Counter(), 0, 0
+
+    pending: list[_PendingDueRule] = []
+    skipped_reasons: Counter[str] = Counter()
+    enabled_count = 0
+    due_count = 0
+    for workspace_id in workspaces:
+        rules = await _maybe_await(store.list_rules(workspace_id))
+        rule_list = list(rules or ())
+        enabled_count += sum(
+            1 for rule in rule_list
+            if isinstance(rule, ClawAutomationRule) and rule.enabled
+        )
+        due = FakeClawScheduler.snapshot_due_candidates(rule_list, now)
+        due_count += len(due)
+        for rule, scheduled_time, key in due:
+            if (
+                classify_rule_background_authority(rule)
+                is not ClawAutomationRuleAuthority.CANONICAL_BACKGROUND_ELIGIBLE
+            ):
+                skipped_reasons[_REASON_LEGACY_RULE] += 1
+                continue
+            existing = await _maybe_await(
+                store.get_run_for_occurrence(
+                    key=key, workspace_id=workspace_id,
+                )
+            )
+            if existing is not None:
+                skipped_reasons[_REASON_ALREADY_EXISTS] += 1
+                continue
+            pending.append(
+                _PendingDueRule(
+                    workspace_id=workspace_id,
+                    rule=rule,
+                    scheduled_time=scheduled_time,
+                    occurrence_key=key,
+                )
+            )
+    if enabled_count > due_count:
+        skipped_reasons[_REASON_NOT_DUE] += enabled_count - due_count
+    return pending, skipped_reasons, enabled_count, due_count
+
+
+def _build_identity(env: Mapping[str, Any]) -> tuple[Any | None, str | None]:
+    origin = binding_value(env, _IDENTITY_RPC_ORIGIN_ENV)
+    secret = binding_value(env, _IDENTITY_RPC_SECRET_ENV)
+    if not isinstance(origin, str) or not origin.strip():
+        return None, "identity_rpc_unbound"
+    if not isinstance(secret, str) or not secret.strip():
+        return None, "identity_rpc_unbound"
+    try:
+        binding = HttpRpcBinding(origin, secret, sign_request_id=True, keepwarm_seconds=0.0)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="identity_rpc_binding", exc=exc,
+        )
+        return None, "identity_rpc_invalid"
+    return CloudflareControlPlaneIdentityAuthority(binding), None
+
+
+def _push_delivery_parts(
+    env: Mapping[str, Any], db: Any,
+) -> tuple[Any | None, Any | None, str]:
+    origin = binding_value(env, _PUSH_SCOPE_ORIGIN_ENV)
+    if not isinstance(origin, str) or not origin.strip():
+        return None, None, ""
+    try:
+        store = D1ClawPushSubscriptionStore(db)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="push_store_build", exc=exc,
+        )
+        return None, None, ""
+    private = str(binding_value(env, "PADIEM_PUSH_VAPID_PRIVATE_KEY") or "").strip()
+    public = str(binding_value(env, "PADIEM_PUSH_VAPID_PUBLIC_KEY") or "").strip()
+    subject = str(binding_value(env, "PADIEM_PUSH_VAPID_SUBJECT") or "").strip()
+    transport = build_host_push_transport()
+    sender = None
+    if private and public and subject and transport is not None:
+        try:
+            sender = WebPushSender(
+                authority=VapidAuthority(
+                    private_key=private, public_key=public, subject=subject,
+                ),
+                transport=transport,
+            )
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_scheduled_automation",
+                stage="push_sender_build", exc=exc,
+            )
+            sender = None
+    return store, sender, origin.strip().rstrip("/") + "/"
+
+
+async def _central_route_model_id(db: Any) -> tuple[bool, str | None]:
+    try:
+        route_store = D1CentralModelRouteStore(db)
+        policy_store = D1CentralModelPolicyStore(db)
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="central_route_stores", exc=exc,
+        )
+        return False, None
+    try:
+        resolution = await resolve_claw_tier_model_from_stores(
+            route_store, policy_store, "plus",
+        )
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="central_route_resolve", exc=exc,
+        )
+        return False, None
+    if not resolution.ok:
+        return False, None
+    model_id = resolution.model_id if resolution.source == "central" else None
+    return True, model_id
+
+
+def _resolve_workspace_owner_reason(
+    workspace_id: str,
+    *,
+    lookup_failed: set[str],
+    identity_recorder: _RecordingIdentityAuthority,
+) -> str:
+    if workspace_id in lookup_failed:
+        return identity_recorder.workspace_failures.get(
+            workspace_id, _OWNER_VERIFICATION_FAILED,
+        )
+    return _OWNER_WITHDRAWN
+
+
+def _log_reasons(reasons: Counter[str]) -> None:
+    if not reasons:
+        return
+    payload: dict[str, int] = {}
+    for reason, count in sorted(reasons.items()):
+        if count > 0:
+            payload[str(reason)] = int(count)
+    if payload:
+        _LOG.info(
+            "local_automation_tick reasons=%s",
+            " ".join(f"{key}={value}" for key, value in payload.items()),
+        )
+
+
+async def _summarize_receipt(
+    receipt: Any,
+    store: Any,
+    pending: list[_PendingDueRule],
+    skipped_reasons: Counter[str],
+    owner_recorder: _RecordingOwnerResolver,
+    identity_recorder: _RecordingIdentityAuthority,
+) -> tuple[int, int, int, Counter[str]]:
+    reasons = Counter(skipped_reasons)
+    executed = 0
+    failed = 0
+    skipped = 0
+
+    discovery = receipt.discovery
+    pending_by_workspace: Counter[str] = Counter()
+    for item in pending:
+        pending_by_workspace[item.workspace_id] += 1
+
+    lookup_failed = set(getattr(discovery, "lookup_failed_workspaces", ()) or ())
+    workspace_skipped = 0
+    skipped_workspaces = set(getattr(discovery, "skipped_workspaces", ()) or ())
+    for workspace_id, count in pending_by_workspace.items():
+        # The discovery receipt names a failed lookup in BOTH lists; the failed
+        # lookup is a verification failure, never an owner withdrawal.
+        if workspace_id in lookup_failed:
+            reasons[_resolve_workspace_owner_reason(
+                workspace_id,
+                lookup_failed=lookup_failed,
+                identity_recorder=identity_recorder,
+            )] += count
+            skipped += count
+            workspace_skipped += count
+        elif workspace_id in skipped_workspaces:
+            reasons[_OWNER_WITHDRAWN] += count
+            skipped += count
+            workspace_skipped += count
+
+    triggers_created = 0
+    for trigger_receipt in getattr(discovery, "triggered_receipts", ()) or ():
+        triggers_created += int(getattr(trigger_receipt, "due_count", 0) or 0)
+
+    for execution in getattr(receipt, "executions", ()) or ():
+        workspace_id = getattr(execution, "workspace_id", "")
+        for run_id in getattr(execution, "execution_claimed_run_ids", ()) or ():
+            row = await _maybe_await(store.get_run(run_id, workspace_id))
+            status = str(getattr(getattr(row, "status", None), "value", getattr(row, "status", "")))
+            if status.upper() == "COMPLETED":
+                executed += 1
+            else:
+                failed += 1
+        for _run_id in getattr(execution, "failed_before_dispatch_run_ids", ()) or ():
+            fallback = (
+                _OWNER_REFERENCE_MISSING
+                if any(item.rule.owner_ref is None for item in pending)
+                else _OWNER_VERIFICATION_FAILED
+            )
+            reasons[owner_recorder.pop_failure(fallback)] += 1
+            skipped += 1
+
+    unassigned = len(pending) - triggers_created - workspace_skipped
+    if unassigned > 0:
+        # A due rule that reached neither a trigger receipt nor a workspace
+        # skip is never silently called an owner withdrawal.
+        reasons[_REASON_UNASSIGNED_SKIP] += unassigned
+        skipped += unassigned
+    return executed, skipped, failed, reasons
+
+
+async def run_scheduled_automation_tick(
+    env: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    adapter: Any | None = None,
+    adapter_factory: Callable[[], tuple[Any | None, str | None]] | None = None,
+    identity_authority: Any | None = None,
+    database: Any | None = None,
+) -> LocalAutomationOutcome:
+    """Run one tick against the local SQLite store and existing composition."""
+
+    observed_at = _observed_minute(now)
+    connection: sqlite3.Connection | None = None
+    if database is None:
+        data_dir = binding_value(env, "PADIEM_CHAT_LOCAL_DATA_DIR")
+        try:
+            connection = _open_local_database(str(data_dir or ""))
+        except Exception as exc:
+            log_swallowed_failure(
+                _LOG, event="local_scheduled_automation",
+                stage="open_local_database", exc=exc,
+            )
+            return LocalAutomationOutcome.not_configured("local_data_unavailable")
+        db = SqliteD1(connection)
+    else:
+        db = database
+
+    try:
+        store = D1ClawAutomationStore(db)
+        pending, skipped_reasons, enabled_count, _due_count = await _scan_due_candidates(
+            store, observed_at,
+        )
+        if enabled_count == 0:
+            return LocalAutomationOutcome.idle("no_enabled_rules")
+        if not pending:
+            skipped = sum(skipped_reasons.values())
+            _log_reasons(skipped_reasons)
+            return LocalAutomationOutcome(
+                state=_RAN, executed=0, skipped=skipped, failed=0,
+            )
+
+        resolved_adapter = adapter
+        if resolved_adapter is None:
+            config, diagnostic = local_p01_engine_config_from_env(dict(env))
+            if config is None:
+                return LocalAutomationOutcome.not_configured(
+                    diagnostic or LOCAL_P01_UNBOUND_DIAGNOSTIC
+                )
+            if adapter_factory is None:
+                return LocalAutomationOutcome.not_configured(
+                    LOCAL_P01_UNBOUND_DIAGNOSTIC
+                )
+            built_adapter, diagnostic = adapter_factory()
+            if built_adapter is None:
+                return LocalAutomationOutcome.not_configured(
+                    diagnostic or LOCAL_P01_UNBOUND_DIAGNOSTIC
+                )
+            resolved_adapter = built_adapter
+
+        resolved_identity = identity_authority
+        if resolved_identity is None:
+            resolved_identity, identity_error = _build_identity(env)
+            if resolved_identity is None:
+                return LocalAutomationOutcome.not_configured(
+                    identity_error or "identity_rpc_unbound"
+                )
+
+        route_ok, central_route_model_id = await _central_route_model_id(db)
+        if not route_ok:
+            _log_reasons(Counter({"central_route_unavailable": len(pending)}))
+            return LocalAutomationOutcome.not_configured("central_route_unavailable")
+
+        identity_recorder = _RecordingIdentityAuthority(resolved_identity)
+        base_resolver = ClawAutomationOwnerResolver(
+            owner_authority=resolved_identity,
+            session_authority=resolved_identity,
+            shadow_store=D1IdentityShadowStore(db),
+            canonical_owner_authority=resolved_identity,
+        )
+        owner_recorder = _RecordingOwnerResolver(base_resolver)
+        boundary = ClawAutomationTriggerBoundary(ClawAutomationTickRuntime(store))
+        discovery = compose_canonical_due_workspace_discovery(
+            automation_store=store,
+            control_plane_identity_authority=identity_recorder,
+            trigger_boundary=boundary,
+        )
+        history_store = D1HistoryStore(db)
+        push_store, push_sender, push_scope = _push_delivery_parts(env, db)
+        receipt = await compose_scheduled_automation_execution(
+            discovery=discovery,
+            boundary=boundary,
+            store=store,
+            adapter=resolved_adapter,
+            owner_resolver=owner_recorder,
+            history_store=history_store,
+            push_store=push_store,
+            push_sender=push_sender,
+            push_scope=push_scope,
+            central_route_model_id=central_route_model_id,
+            now=observed_at,
+        )
+        executed, skipped, failed, reasons = await _summarize_receipt(
+            receipt,
+            store,
+            pending,
+            skipped_reasons,
+            owner_recorder,
+            identity_recorder,
+        )
+        _log_reasons(reasons)
+        return LocalAutomationOutcome(
+            state=_RAN, executed=executed, skipped=skipped, failed=failed,
+        )
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="local_scheduled_automation",
+            stage="run_tick", exc=exc,
+        )
+        return LocalAutomationOutcome.failed_tick("automation_tick_failed")
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def run_scheduled_automation_tick_sync(
+    env: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    adapter_factory: Callable[[], tuple[Any | None, str | None]] | None = None,
+) -> LocalAutomationOutcome:
+    """Timer entry wrapper: one tick on a fresh loop for the synchronous CLI."""
+
+    return asyncio.run(
+        run_scheduled_automation_tick(
+            env, now=now, adapter_factory=adapter_factory,
+        )
+    )
+
+
+__all__ = [
+    "LocalAutomationOutcome",
+    "local_data_dir_configured",
+    "run_scheduled_automation_tick",
+    "run_scheduled_automation_tick_sync",
+]

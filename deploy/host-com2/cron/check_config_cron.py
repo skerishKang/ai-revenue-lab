@@ -26,6 +26,15 @@ PROFILES = {
         "public_prefix": "https://chat.",
     },
 }
+# The existing scheduled execution needs these service bindings. The gate names
+# each missing variable exactly in its reason, never its value.
+REQUIRED_SCHEDULER_ENV = (
+    "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN",
+    "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET",
+    "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN",
+    "PADIEM_CHAT_LOCAL_P01_CALLER_ID",
+    "PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL",
+)
 
 
 def _flag(name, default="false"):
@@ -54,6 +63,9 @@ def ready():
     root = Path(expected["data_root"])
     if not root.is_dir() or not os.access(root, os.W_OK):
         return False, "data_root_unusable"
+    missing = [name for name in REQUIRED_SCHEDULER_ENV if not _text(name)]
+    if missing:
+        return False, "missing:" + ",".join(missing)
     if not _flag("PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED"):
         return False, "automation_scheduler_disabled"
     public = _text("PADIEM_CHAT_PUBLIC_BASE_URL")

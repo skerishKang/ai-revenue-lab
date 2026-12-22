@@ -16,6 +16,10 @@ import sys
 
 from .config import ConfigError, Settings
 from .local_p01_engine import LOCAL_P01_UNBOUND_DIAGNOSTIC, build_local_p01_adapter
+from .local_scheduled_automation import (
+    local_data_dir_configured,
+    run_scheduled_automation_tick_sync,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -76,6 +80,13 @@ def run_once(environ: dict[str, str] | None = None) -> str:
         "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET"
     ):
         return STATUS_PREFIX + "NOT_CONFIGURED reason=identity_rpc_unbound"
+    # A COM2 host with its local data directory runs the existing scheduled
+    # execution composition against that SQLite store. Without the directory
+    # the historical gate probe below is preserved unchanged (dev/tests).
+    if local_data_dir_configured(env):
+        return run_scheduled_automation_tick_sync(
+            env, adapter_factory=lambda: _local_engine_adapter(env),
+        ).status_line()
     # The tick's executor is the P01 engine adapter, which now has a host
     # transport (configured loopback origin, default off). Bounding the gate
     # here keeps the report truthful: the executor is reachable, the run itself
