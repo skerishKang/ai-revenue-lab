@@ -7,8 +7,8 @@ ISSUE=#5573
 CODE_SIGNING=NONE (대표 결정: 무서명으로 진행)
 AGENT_INSTALL_OPTION=-install (measured on the tagged Windows agent, 2026-10-28)
 AGENT_FOLDER=%ProgramFiles%\PADIEM
-CONNECT_EXE_SHA256=c1eded682fba87774d553646f59c3a07debe1c17c83e3c9e705c8201dbe9a72a
-CONNECT_EXE_BYTES=58368
+CONNECT_EXE_SHA256=ab8f9a0ed47496213af7ebc89748e9e4a048bf42f16be7d03fa9a03dbb6d7c28
+CONNECT_EXE_BYTES=61440
 BUILD=scripts/pc_pairing/build-connect-exe.ps1
 ```
 
@@ -154,7 +154,7 @@ Worker로 돌고, 코드와 함께 가는 바이트만이 반드시 서비스된
 
 ```text
 CONNECT_EXE_REPRODUCIBLE=1   # 두 번의 빌드가 같은 바이트
-CONNECT_EXE_SEED=13efa7ab8918e4b0a078ed7aaf72ecf36c019d09919c7edc5662be0a99033fd3
+CONNECT_EXE_SEED=4b1c141f92e2752b9ebe993c8c59354738bc11b87b46c6f631c4e43ad870a6f6
 ```
 
 `SEED`는 `PadiemPcConnect.cs`·`app.manifest`·`win32_reproducible.py` 세 파일의 해시에서

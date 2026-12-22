@@ -878,10 +878,10 @@ namespace Padiem.Connect
         }
 
         static bool WriteInstallTicket(string directory, string userSid, HelperAccounts accounts,
-            string deviceId)
+            string deviceId, string ticket = null)
         {
             string path = Path.Combine(directory, "helper-install.ticket");
-            string activation = Value(KeyInstallTicket);
+            string activation = ticket ?? Value(KeyInstallTicket);
             if (activation.Length == 0)
             {
                 // A subsequent legacy install must not inherit a previous handoff.
@@ -1030,11 +1030,12 @@ namespace Padiem.Connect
         }
 
         internal static string HelperInstallFault(string directory, string userSid,
-            HelperAccounts accounts)
+            HelperAccounts accounts, bool paired = false)
         {
             // Reads the finished install back before the helper is allowed to
             // start from it. "" when the folder, the program and the secret
-            // each carry exactly their own descriptor.
+            // each carry exactly their own descriptor - and, when a document
+            // parser pair is named, the parser and its release manifest too.
             if (!HelperSecurityMatches(directory, "folder", userSid, accounts))
             {
                 return "state_dir_acl_unverified";
@@ -1049,21 +1050,40 @@ namespace Padiem.Connect
             {
                 return "secret_acl_failed";
             }
+            if (paired)
+            {
+                if (!HelperSecurityMatches(Path.Combine(directory, "padiem-document-parser.exe"),
+                        "program", userSid, accounts))
+                {
+                    return "parser_acl_unverified";
+                }
+                if (!HelperSecurityMatches(Path.Combine(directory, "pc-helper-manifest.json"),
+                        "program", userSid, accounts))
+                {
+                    return "manifest_acl_unverified";
+                }
+            }
             return "";
         }
 
+        //: No new bytes were given and the folder holds no newer intact pair to keep:
+        //: the caller downloads the offered release and runs this same flow again.
+        internal const string HelperKeptNotPossible = "newer_helper_not_kept";
+
         internal static string InstallHelperFiles(string directory, string sourceExe,
             string sha256, string userSid, HelperAccounts accounts, string taskPath,
-            string deviceId = null)
+            string deviceId = null, string keepVersion = null, string ticket = null)
         {
-            // What happens between "the downloaded bytes are the reviewed ones"
-            // and "register the task": end a running helper, clear what does
-            // not belong, place the program, write a new secret, read it all
-            // back. "" when the folder is ready to be served from.
+            // What happens between "the folder is this install's own" and "register
+            // the task": end a running helper, clear what does not belong, place the
+            // program (or, with no downloaded bytes and a newer intact pair, keep the
+            // one that is there), write a new secret, read it all back, place the
+            // install ticket. "" when the folder is ready to be served from.
             string program = Path.Combine(directory, UserHelperFileName);
             string secret = Path.Combine(directory, UserHelperSecretName);
             bool stopped = false;
             bool verified = false;
+            bool keep = sourceExe == null;
             try
             {
                 if (!StopUserHelper(program, taskPath))
@@ -1084,17 +1104,22 @@ namespace Padiem.Connect
                 {
                     return "state_dir_foreign_content";
                 }
-                if (!PlaceHelperProgram(sourceExe, program, sha256, userSid, accounts))
+                if (keep && (keepVersion == null || keepVersion.Length == 0
+                        || !InstalledHelperIsNewerVersion(keepVersion, directory)))
+                {
+                    return HelperKeptNotPossible;
+                }
+                if (!keep && !PlaceHelperProgram(sourceExe, program, sha256, userSid, accounts))
                 {
                     return "sha256_mismatch";
                 }
                 WriteHelperSecret(secret, userSid, accounts);
-                string fault = HelperInstallFault(directory, userSid, accounts);
+                string fault = HelperInstallFault(directory, userSid, accounts, keep);
                 if (fault.Length > 0)
                 {
-                    return fault;
+                    return keep ? HelperKeptNotPossible : fault;
                 }
-                if (!WriteInstallTicket(directory, userSid, accounts, deviceId))
+                if (!WriteInstallTicket(directory, userSid, accounts, deviceId, ticket))
                 {
                     return "ticket_acl_failed";
                 }
@@ -1241,17 +1266,173 @@ namespace Padiem.Connect
             catch (Exception) { }
         }
 
-        static void SayHelperStopped(string reason)
+        static void AppendJsonField(StringBuilder json, string key, string value)
+        {
+            if (json.Length > 1) json.Append(",");
+            json.Append("\"").Append(JsonEscape(key)).Append("\":\"").Append(JsonEscape(value)).Append("\"");
+        }
+
+        static int JsonStringEnd(string json, int quote)
+        {
+            for (int index = quote + 1; index < json.Length; index++)
+            {
+                if (json[index] == '\\') { index += 1; continue; }
+                if (json[index] == '"') return index;
+            }
+            return -1;
+        }
+
+        static string JsonUnescape(string text)
+        {
+            StringBuilder value = new StringBuilder();
+            for (int index = 0; index < text.Length; index++)
+            {
+                char character = text[index];
+                if (character == '\\' && index + 1 < text.Length)
+                {
+                    index += 1;
+                    character = text[index];
+                }
+                value.Append(character);
+            }
+            return value.ToString();
+        }
+
+        internal static List<KeyValuePair<string, string>> FlatJsonFields(string json)
+        {
+            // The install record is one flat object of scalar values: each key with its
+            // raw JSON value token, in file order. A kept record carries over every
+            // field this run does not own without rewriting it.
+            List<KeyValuePair<string, string>> fields = new List<KeyValuePair<string, string>>();
+            if (string.IsNullOrEmpty(json)) return fields;
+            int at = json.IndexOf('{');
+            if (at < 0) return fields;
+            at += 1;
+            while (at < json.Length)
+            {
+                while (at < json.Length && (char.IsWhiteSpace(json[at]) || json[at] == ',')) at += 1;
+                if (at >= json.Length || json[at] == '}') break;
+                if (json[at] != '"') break;
+                int end = JsonStringEnd(json, at);
+                if (end < 0) break;
+                string key = JsonUnescape(json.Substring(at + 1, end - at - 1));
+                at = end + 1;
+                while (at < json.Length && char.IsWhiteSpace(json[at])) at += 1;
+                if (at >= json.Length || json[at] != ':') break;
+                at += 1;
+                while (at < json.Length && char.IsWhiteSpace(json[at])) at += 1;
+                int start = at;
+                if (at < json.Length && json[at] == '"')
+                {
+                    int valueEnd = JsonStringEnd(json, at);
+                    if (valueEnd < 0) break;
+                    at = valueEnd + 1;
+                }
+                else
+                {
+                    int depth = 0;
+                    while (at < json.Length)
+                    {
+                        char c = json[at];
+                        if (c == '{' || c == '[') { depth++; }
+                        else if (c == '}' || c == ']') { if (depth == 0) break; depth--; }
+                        else if (c == ',' && depth == 0) break;
+                        at++;
+                    }
+                }
+                fields.Add(new KeyValuePair<string, string>(key, json.Substring(start, at - start).Trim()));
+            }
+            return fields;
+        }
+
+        internal static byte[] UserHelperStatusKeptPayload(string previousRecord, string status,
+            string reason, string deviceId, string user, string updateRegistrationError)
+        {
+            // A kept helper keeps the file pair values its record names (version, sha256,
+            // parser_sha256, release_manifest_sha256) and every other field the record
+            // already had; only status, task, device_id, user, the reason and the
+            // registration result are this run's.
+            string[] owned =
+            {
+                "status", "task", "device_id", "user", "reason", "error", "update_result",
+                "update_registration_error",
+            };
+            StringBuilder json = new StringBuilder();
+            json.Append("{");
+            foreach (KeyValuePair<string, string> field in FlatJsonFields(previousRecord))
+            {
+                if (Array.IndexOf(owned, field.Key) >= 0) continue;
+                if (json.Length > 1) json.Append(",");
+                json.Append("\"").Append(JsonEscape(field.Key)).Append("\":").Append(field.Value);
+            }
+            AppendJsonField(json, "status", status);
+            AppendJsonField(json, "task", UserHelperTaskName);
+            if (!string.IsNullOrEmpty(deviceId)) AppendJsonField(json, "device_id", deviceId);
+            if (!string.IsNullOrEmpty(user)) AppendJsonField(json, "user", user);
+            if (!string.IsNullOrEmpty(updateRegistrationError))
+            {
+                string registrationReason = "update_registration_failed:" + updateRegistrationError;
+                reason = string.IsNullOrEmpty(reason) ? registrationReason : reason + ";" + registrationReason;
+            }
+            if (!string.IsNullOrEmpty(reason)) AppendJsonField(json, "reason", reason);
+            if (!string.IsNullOrEmpty(updateRegistrationError))
+            {
+                json.Append(",\"update_result\":\"registration_failed\"");
+                AppendJsonField(json, "update_registration_error", updateRegistrationError);
+            }
+            json.Append("}\n");
+            return new UTF8Encoding(false).GetBytes(json.ToString());
+        }
+
+        static void WriteKeptUserHelperStatus(HelperInstallKit kit, string status, string reason,
+            string deviceId, string user, string userSid, string updateRegistrationError = "")
+        {
+            // The kept helper's files and their pair digests stay; the record gets this
+            // run's identity and registration result. Written into a folder this install
+            // would adopt, through a new file that already carries its descriptor.
+            try
+            {
+                string directory = kit.Directory;
+                HelperAccounts accounts = kit.Accounts;
+                string previous = "";
+                string path = Path.Combine(directory, UserHelperStatusName);
+                try
+                {
+                    if (File.Exists(path)) previous = File.ReadAllText(path, Encoding.UTF8);
+                }
+                catch (Exception) { previous = ""; }
+                byte[] payload = UserHelperStatusKeptPayload(previous, status, reason, deviceId, user,
+                    updateRegistrationError);
+                if (Directory.Exists(directory)
+                    && FolderAdoptionRefusal(directory, accounts).Length == 0)
+                {
+                    WriteLockedFile(path, "data", payload, userSid, accounts);
+                }
+                else
+                {
+                    try
+                    {
+                        string fallback = Path.Combine(Path.GetTempPath(),
+                            "padiem-helper-status.json");
+                        File.WriteAllBytes(fallback, payload);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static void SayHelperStopped(string reason, HelperInstallKit kit)
         {
             // An install that stops says why. The reason is a fixed code; no
             // pairing value is ever part of it.
             if (reason == "state_dir_owner_untrusted")
             {
-                Say("도우미 설치 폴더 " + UserHelperStateDirectory()
+                kit.Say("도우미 설치 폴더 " + kit.Directory
                     + " 의 소유자가 관리자나 SYSTEM이 아니어서, 그 폴더를 쓰지 않고 도우미 설치를 멈췄습니다."
                     + " 관리자가 폴더를 확인해 지운 뒤 다시 설치해 주세요.");
             }
-            Say("사용자 세션 도우미 설치를 멈춘 이유: " + reason);
+            kit.Say("사용자 세션 도우미 설치를 멈춘 이유: " + reason);
         }
 
         static string UserHelperTaskXml(string helperExe, string secretPath,
@@ -1523,14 +1704,18 @@ namespace Padiem.Connect
 
         internal static bool InstalledHelperIsNewer(string offeredUrl, string directory)
         {
+            return InstalledHelperIsNewerVersion(HelperReleaseVersion(offeredUrl), directory);
+        }
+
+        internal static bool InstalledHelperIsNewerVersion(string offered, string directory)
+        {
             // True only when this PC already runs a strictly newer helper release and every
             // file it names is intact and pairs up: the helper, the document parser and the
             // release manifest then stay as they are. Anything unreadable, damaged or
             // unpaired answers false and the caller installs afresh as it always did.
             try
             {
-                string offered = HelperReleaseVersion(offeredUrl);
-                if (offered.Length == 0 || ReleaseVersionParts(offered) == null)
+                if (offered == null || ReleaseVersionParts(offered) == null)
                 {
                     return false;
                 }
@@ -1620,13 +1805,27 @@ namespace Padiem.Connect
             }
         }
 
+        //: What one helper install reaches outside its own folder: where it works, the
+        //: task path it ends, the account it registers the task for, and the three steps
+        //: a sandboxed run stands in for. The shipped installer fills it with the real ones.
+        internal sealed class HelperInstallKit
+        {
+            public string Directory;
+            public string TaskPath;
+            public HelperAccounts Accounts;
+            public string Ticket;
+            public Func<string, string, string, string, bool> RegisterTask;
+            public Func<string> RegisterUpdater;
+            public Action<string> Say;
+        }
+
         static bool InstallUserHelper(string tag)
         {
-            // Lock the folder, download, verify, end a running helper, clear
-            // what does not belong, place, new secret, read the install back,
-            // logon task, status: the same order as the PowerShell lanes. Every
-            // failure is recorded, said and returns false; the agent connection
-            // that already came up stands.
+            // Lock the folder, end a running helper, clear what does not belong,
+            // download, verify, place (or keep the newer one), new secret, read
+            // the install back, ticket, logon task, status, updater: the same
+            // order as the PowerShell lanes. Every failure is recorded, said and
+            // returns false; the agent connection that already came up stands.
             UserHelperKeptNewer = false;
             string url = CleanHttps(Value(KeyHelperUrl));
             string sha = (Value(KeyHelperSha256) ?? "").Trim().ToLowerInvariant();
@@ -1639,6 +1838,25 @@ namespace Padiem.Connect
             string lookupReason;
             string user = ConsoleUserName(out lookupReason);
             string userSid = string.IsNullOrEmpty(user) ? null : AccountSid(user);
+            HelperInstallKit kit = new HelperInstallKit
+            {
+                Directory = UserHelperStateDirectory(),
+                TaskPath = UserHelperTaskFolder + UserHelperTaskName,
+                Accounts = ShippedHelperAccounts(),
+                Ticket = Value(KeyInstallTicket),
+                RegisterTask = RegisterUserHelperTask,
+                RegisterUpdater = RegisterHelperUpdater,
+                Say = Say,
+            };
+            return InstallUserHelperIn(url, sha, deviceId, user, userSid, lookupReason, kit);
+        }
+
+        //: The install itself with the machine-side steps in the kit, so the sandboxed
+        //: tests run this exact sequence with recording stand-ins.
+        internal static bool InstallUserHelperIn(string url, string sha, string deviceId, string user,
+            string userSid, string lookupReason, HelperInstallKit kit)
+        {
+            UserHelperKeptNewer = false;
             string reason;
             try
             {
@@ -1649,99 +1867,97 @@ namespace Padiem.Connect
                 }
                 else
                 {
-                    reason = ProvisionUserHelper(url, sha, deviceId, user, userSid);
+                    reason = ProvisionUserHelper(url, sha, deviceId, user, userSid, kit);
                 }
             }
             catch (Exception)
             {
                 reason = "provision_failed";
             }
-            if (UserHelperKeptNewer)
-            {
-                // The installed record names the intact newer pair, so a re-run leaves it
-                // exactly as it is and only registers what every install registers.
-                if (reason.Length != 0)
-                {
-                    Say("사용자 세션 도우미 설치를 멈춘 이유: " + reason);
-                    return false;
-                }
-                if (!RegisterUserHelperTask(UserHelperPath(), UserHelperSecretPath(), deviceId, user))
-                {
-                    Say("사용자 세션 도우미 설치를 멈춘 이유: task_registration_failed");
-                    return false;
-                }
-                string release = HelperReleaseVersion(url);
-                string registrationError = release.Length == 0
-                    ? "version_unavailable" : RegisterHelperUpdater();
-                if (registrationError.Length != 0)
-                {
-                    Say("자동 업데이트 작업 등록 실패: " + registrationError);
-                }
-                return true;
-            }
-            return FinishUserHelperInstall(reason, HelperReleaseVersion(url),
-                RegisterHelperUpdater,
+            bool kept = UserHelperKeptNewer;
+            bool installed = FinishUserHelperInstall(reason, HelperReleaseVersion(url),
+                kit.RegisterUpdater,
                 delegate(string registrationError)
                 {
-                    WriteUserHelperStatus(reason.Length == 0 ? "installed" : "not_installed",
-                        reason.Length == 0 ? lookupReason : reason, deviceId, sha, user, userSid,
-                        registrationError);
+                    if (kept)
+                    {
+                        // The kept record keeps the file pair values and takes this run's
+                        // identity and registration fields.
+                        WriteKeptUserHelperStatus(kit, reason.Length == 0 ? "installed" : "not_installed",
+                            reason.Length == 0 ? lookupReason : reason, deviceId, user, userSid,
+                            registrationError);
+                    }
+                    else
+                    {
+                        WriteUserHelperStatus(reason.Length == 0 ? "installed" : "not_installed",
+                            reason.Length == 0 ? lookupReason : reason, deviceId, sha, user, userSid,
+                            registrationError);
+                    }
                 },
-                SayHelperStopped,
-                delegate(string registrationError) { Say("자동 업데이트 작업 등록 실패: " + registrationError); });
+                delegate(string helperReason) { SayHelperStopped(helperReason, kit); },
+                delegate(string registrationError) { kit.Say("자동 업데이트 작업 등록 실패: " + registrationError); });
+            // The kept-newer word is said only for a completed install; a failed one is
+            // reported as a failure like any other, with the kept pair record still written.
+            UserHelperKeptNewer = kept && installed;
+            return installed;
         }
 
         static string ProvisionUserHelper(string url, string sha, string deviceId,
-            string user, string userSid)
+            string user, string userSid, HelperInstallKit kit)
         {
-            // "" when the helper is installed, otherwise the reason it is not.
+            // "" when the helper is installed or kept, otherwise the reason it is not.
             // Nothing is downloaded, stopped or written until the folder is
             // this install's own: a folder another account made first is
             // refused here, before anything on this PC has changed.
-            HelperAccounts accounts = ShippedHelperAccounts();
-            string directory = UserHelperStateDirectory();
+            HelperAccounts accounts = kit.Accounts;
+            string directory = kit.Directory;
             string refusal = ProtectHelperDirectory(directory, userSid, accounts);
             if (refusal.Length > 0)
             {
                 return refusal;
             }
-            if (InstalledHelperIsNewer(url, directory))
+            // First the steps every install does: end the running helper and clear
+            // what does not belong. Only then is the folder's record trusted enough
+            // to tell a strictly newer intact pair from a fresh install. With no
+            // downloadable bytes only that keep path is open; everything else in it
+            // is the same flow, with just the replacement skipped.
+            string reason = InstallHelperFiles(directory, null, sha, userSid, accounts, kit.TaskPath,
+                deviceId, HelperReleaseVersion(url), kit.Ticket);
+            bool kept = reason.Length == 0;
+            if (!kept && reason == HelperKeptNotPossible)
             {
-                // A newer helper already on this PC is never lowered by re-running the
-                // install file: its helper, document parser and record stay untouched.
-                // The caller still registers the logon task and the updater.
-                UserHelperKeptNewer = true;
-                return "";
+                string temp = Path.Combine(Path.GetTempPath(),
+                    "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");
+                try
+                {
+                    if (Download(url, temp) <= 0)
+                    {
+                        return "download_failed";
+                    }
+                    if (!string.Equals(Sha256Hex(temp), sha, StringComparison.Ordinal))
+                    {
+                        return "sha256_mismatch";
+                    }
+                    reason = InstallHelperFiles(directory, temp, sha, userSid, accounts, kit.TaskPath,
+                        deviceId, null, kit.Ticket);
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) { File.Delete(temp); } }
+                    catch (Exception) { }
+                }
             }
-            string temp = Path.Combine(Path.GetTempPath(),
-                "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");
-            try
+            if (reason.Length > 0)
             {
-                if (Download(url, temp) <= 0)
-                {
-                    return "download_failed";
-                }
-                if (!string.Equals(Sha256Hex(temp), sha, StringComparison.Ordinal))
-                {
-                    return "sha256_mismatch";
-                }
-                string fault = InstallHelperFiles(directory, temp, sha, userSid, accounts,
-                    UserHelperTaskFolder + UserHelperTaskName, deviceId);
-                if (fault.Length > 0)
-                {
-                    return fault;
-                }
-                if (!RegisterUserHelperTask(
-                        UserHelperPath(), UserHelperSecretPath(), deviceId, user))
-                {
-                    return "task_registration_failed";
-                }
-                return "";
+                return reason;
             }
-            finally
+            UserHelperKeptNewer = kept;
+            if (!kit.RegisterTask(Path.Combine(directory, UserHelperFileName),
+                    Path.Combine(directory, UserHelperSecretName), deviceId, user))
             {
-                try { File.Delete(temp); } catch (Exception) { }
+                return "task_registration_failed";
             }
+            return "";
         }
 
         static string InstalledConnectExePath()
