@@ -508,7 +508,9 @@ class SharedLoginFlow(ComparisonFlow):
             if not hmac.compare_digest(mac, parts[1]):
                 return None
             state = json.loads(_un64(parts[0]))
-        except Exception:
+        except Exception as exc:
+            log_swallowed_failure(
+                logger, event="shared_login_flow", stage="state_cookie_language", exc=exc)
             return None
         if not isinstance(state, dict):
             return None
@@ -531,7 +533,6 @@ class SharedLoginFlow(ComparisonFlow):
     async def start_login(self, request, *, provider: str | None = None):
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         payload = {'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600}
-        request_query = getattr(request, 'query_params', None)
         query_params = getattr(request, 'query_params', None)
         read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
         requested_lang = read('lang')
@@ -539,8 +540,7 @@ class SharedLoginFlow(ComparisonFlow):
             payload['lang'] = requested_lang
         data = _encoded(payload)
         cookie = data + '.' + _b64(self._mac(b'shared-login', data.encode('ascii')))
-        requested_return = oauth_return_target(
-            request_query.get('return_to') if hasattr(request_query, 'get') else None)
+        requested_return = oauth_return_target(read('return_to'))
         request_cookies = getattr(request, 'cookies', None)
         existing_return = (request_cookies.get(LOGIN_RETURN_COOKIE)
                            if hasattr(request_cookies, 'get') else None)
