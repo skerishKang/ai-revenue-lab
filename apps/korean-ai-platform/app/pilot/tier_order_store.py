@@ -181,7 +181,7 @@ def validate_grade(grade: str, raw: object, registered: dict[str, frozenset[str]
     for model_id in order:
         if model_id not in registered:
             raise TierOrderError("model_order_unknown_model", f"등록되지 않은 모델입니다: {model_id}")
-        if not model_info(registered[model_id]).enabled and model_id not in off:
+        if not model_info(registered[model_id]).enabled:
             raise TierOrderError(
                 "model_order_model_disabled",
                 f"등록부에서 사용 안 함으로 표시된 모델은 순서에 넣을 수 없습니다: {model_id}",

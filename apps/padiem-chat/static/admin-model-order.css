@@ -50,7 +50,7 @@
 .model-order-actions .btn.primary{width:auto;margin-top:0;background:var(--brand);color:var(--surface);border:1px solid var(--brand)}
 .model-order-actions .btn.primary:disabled{background:var(--brand-soft);color:var(--sub);opacity:1}
 .model-order .btn.primary:not(:disabled):hover{background:var(--brand);opacity:.92}
-.model-order-confirm{border:1px solid var(--brand);border-radius:var(--radius-sm);padding:13px;display:grid;gap:10px;background:var(--surface)}
+.model-order-confirm{border:1px solid var(--brand);border-radius:var(--radius-sm);padding:13px;display:grid;gap:10px;background:var(--surface);scroll-margin-top:12px}
 .model-order-confirm h3{margin:0;font-size:13px;color:var(--ink)}
 .model-order-confirm p{margin:0;font-size:12px;color:var(--sub)}
 .model-order-diff{display:grid;gap:10px}

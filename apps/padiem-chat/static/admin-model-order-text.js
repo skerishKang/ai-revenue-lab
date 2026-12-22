@@ -99,17 +99,59 @@
     return rows;
   }
 
-  function rankedImageLabels(imageOrder, labelFor) {
+  function rankedImageLabels(imageOrder, labelFor, disabledIds) {
     const rows = [];
     const list = Array.isArray(imageOrder) ? imageOrder : [];
-    list.forEach((id, index) => {
-      rows.push({ kind: "rank", rank: index + 1, text: `${index + 1}순위 ${labelFor(id)}` });
-    });
+    const disabled = new Set(Array.isArray(disabledIds) ? disabledIds : []);
+    let rank = 0;
+    for (const id of list) {
+      if (disabled.has(id)) {
+        rows.push({ kind: "off", rank: null, text: `꺼짐 ${labelFor(id)}` });
+      } else {
+        rank += 1;
+        rows.push({ kind: "rank", rank, text: `${rank}순위 ${labelFor(id)}` });
+      }
+    }
     return rows;
+  }
+
+
+  function cloneGrade(value) {
+    const src = value && typeof value === "object" ? value : {};
+    return {
+      order: Array.isArray(src.order) ? src.order.slice() : [],
+      disabled: new Set(Array.isArray(src.disabled) ? src.disabled : []),
+      image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
+    };
+  }
+
+  function plainGrade(value) {
+    return {
+      order: value.order.slice(),
+      disabled: value.order.filter((id) => value.disabled.has(id)),
+      image_order: value.image_order.slice(),
+    };
+  }
+
+  function normalizeGrade(value) {
+    const src = value && typeof value === "object" ? value : {};
+    const order = Array.isArray(src.order) ? src.order.slice() : [];
+    const off = src.disabled instanceof Set ? src.disabled
+      : new Set(Array.isArray(src.disabled) ? src.disabled : []);
+    return {
+      order,
+      disabled: order.filter((id) => off.has(id)),
+      image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
+    };
+  }
+
+  function sameGrade(a, b) {
+    return JSON.stringify(normalizeGrade(a)) === JSON.stringify(normalizeGrade(b));
   }
 
   window.PadiemModelOrderText = Object.freeze({
     GRADES, GRADE_LABEL, UNKNOWN_REASON, modelErrorText, reasonText,
     skipReasonText, kstText, rankedLabels, rankedImageLabels,
+    cloneGrade, plainGrade, normalizeGrade, sameGrade,
   });
 })();

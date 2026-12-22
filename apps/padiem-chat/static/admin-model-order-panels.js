@@ -42,6 +42,7 @@
     col.append(summaryList(gradeState, modelLabel));
     const images = T.rankedImageLabels(
       Array.isArray(gradeState.image_order) ? gradeState.image_order : [], modelLabel,
+      Array.isArray(gradeState.disabled) ? gradeState.disabled : [],
     ).map((row) => row.text);
     col.append(node("p", "사진: " + (images.length ? images.join(" → ") : "없음"),
       "model-order-image-line"));

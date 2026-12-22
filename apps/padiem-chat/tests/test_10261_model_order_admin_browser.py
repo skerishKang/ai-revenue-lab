@@ -569,20 +569,22 @@ def test_view_only_admin_can_see_but_not_change():
 
 def test_ranks_show_on_cards_confirm_and_history_and_disabled_models_are_unnumbered():
     fixture = Fixture()
+    fixture.stored["free"]["image_order"] = [MODEL_A, MODEL_C]
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
             ctx, page = _open(browser, fixture)
             card = _card(page, "free")
             ranks = card.locator(".model-order-rank").all_text_contents()
-            assert ranks[:2] == ["1순위", "2순위"]
-            assert ranks[-1] == "1순위"  # image order
+            assert ranks == ["1순위", "2순위", "1순위", "2순위"]
             first_item = card.locator(".model-order-list li.model-order-item").first
             assert "1순위" in first_item.inner_text()
             assert first_item.locator(".model-order-rank").get_attribute("aria-hidden") is None
             _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").click()
             ranks = _card(page, "free").locator(".model-order-list .model-order-rank").all_text_contents()
             assert ranks == ["꺼짐", "1순위"]
+            image_ranks = _card(page, "free").locator(".model-order-image-list .model-order-rank").all_text_contents()
+            assert image_ranks == ["꺼짐", "1순위"]
             page.locator("#modelOrderSaveBtn").click()
             confirm = page.locator("#modelOrderConfirm")
             confirm.wait_for(state="visible")
@@ -870,9 +872,12 @@ def test_save_reason_text_and_mobile_layout_sticky_controls():
             boxes = page.evaluate("""() => {
               const a = document.getElementById('modelOrderActions').getBoundingClientRect();
               const c = document.getElementById('modelOrderConfirm').getBoundingClientRect();
-              return [a.bottom, c.top, a.top, c.bottom];
+              return {actionsBottom: a.bottom, confirmTop: c.top, confirmLeft: c.left,
+                      confirmRight: c.right, innerWidth: window.innerWidth};
             }""")
-            assert boxes[0] <= boxes[1] or boxes[3] <= boxes[2] or boxes[1] >= boxes[3] - 10000
+            assert 0 <= boxes["confirmTop"] < 1000
+            assert boxes["actionsBottom"] <= boxes["confirmTop"]
+            assert boxes["confirmLeft"] >= 0 and boxes["confirmRight"] <= boxes["innerWidth"]
             page.locator("#modelOrderConfirmCancel").click()
             _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 잠시 끄기").click()
             _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").click()

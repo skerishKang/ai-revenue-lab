@@ -5,6 +5,9 @@
   const $ = (id) => document.getElementById(id);
   const T = window.PadiemModelOrderText;
   const { GRADES, GRADE_LABEL } = T;
+  const { cloneGrade, plainGrade, normalizeGrade, sameGrade } = T;
+  const C = window.PadiemModelOrderCatalog;
+  const { moveItem } = C;
   const ORDER_API = "/api/admin/model-admin/model-order";
   const REVERT_API = "/api/admin/model-admin/model-order/revert";
   const REGISTRY_API = "/api/admin/model-admin/registry";
@@ -82,39 +85,6 @@
   function modelLabel(id) {
     const m = modelInfo(id);
     return m.provider ? `${m.display} (${m.provider}) · ${id}` : `${m.display} · ${id}`;
-  }
-
-  function cloneGrade(value) {
-    const src = value && typeof value === "object" ? value : {};
-    return {
-      order: Array.isArray(src.order) ? src.order.slice() : [],
-      disabled: new Set(Array.isArray(src.disabled) ? src.disabled : []),
-      image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
-    };
-  }
-
-  function plainGrade(value) {
-    return {
-      order: value.order.slice(),
-      disabled: value.order.filter((id) => value.disabled.has(id)),
-      image_order: value.image_order.slice(),
-    };
-  }
-
-  function normalizeGrade(value) {
-    const src = value && typeof value === "object" ? value : {};
-    const order = Array.isArray(src.order) ? src.order.slice() : [];
-    const off = src.disabled instanceof Set ? src.disabled
-      : new Set(Array.isArray(src.disabled) ? src.disabled : []);
-    return {
-      order,
-      disabled: order.filter((id) => off.has(id)),
-      image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
-    };
-  }
-
-  function sameGrade(a, b) {
-    return JSON.stringify(normalizeGrade(a)) === JSON.stringify(normalizeGrade(b));
   }
 
   function initialFor(grade) {
@@ -235,9 +205,7 @@
   }
 
   function legacyFor(grade) {
-    const tier = grade.toUpperCase();
-    return state.legacyRows.filter((row) =>
-      row && row.tier === tier && ["chat", "claw", "b66"].includes(row.product));
+    return C.legacyFor(state.legacyRows, grade);
   }
 
   function addSelect(grade, role, values, label) {
@@ -471,9 +439,14 @@
       images.append(node("summary", "사진용 순서 (" + w.image_order.length + "개)"));
       const imageList = node("ol", null, "model-order-image-list");
       if (!w.image_order.length) imageList.append(node("li", "사진용 순서가 없습니다.", "placeholder"));
+      let imageRank = 0;
       w.image_order.forEach((modelId, index) => {
-        const item = node("li", null, "model-order-item");
-        item.append(node("span", `${index + 1}순위`, "model-order-rank"));
+        const off = w.disabled.has(modelId);
+        let rankText;
+        if (off) rankText = "꺼짐";
+        else { imageRank += 1; rankText = `${imageRank}순위`; }
+        const item = node("li", null, "model-order-item" + (off ? " is-off" : ""));
+        item.append(node("span", rankText, "model-order-rank" + (off ? " is-off" : "")));
         renderName(item, modelId);
         item.append(itemControls(id, modelId, {
           image: true, index, size: w.image_order.length, locked,
@@ -566,14 +539,6 @@
     if (target) { target.focus(); return; }
     const title = card.querySelector("h3");
     if (title) title.focus();
-  }
-
-  function moveItem(list, index, delta) {
-    const next = index + delta;
-    if (index < 0 || next < 0 || next >= list.length) return false;
-    const [item] = list.splice(index, 1);
-    list.splice(next, 0, item);
-    return true;
   }
 
   async function runAction(action, data) {
@@ -699,9 +664,9 @@
     state.notice = null;
     render();
     const root = $("modelOrderConfirm");
-    root.scrollIntoView({ block: "nearest" });
     const apply = $("modelOrderConfirmApply");
-    if (apply && !apply.disabled) apply.focus();
+    if (apply && !apply.disabled) apply.focus({ preventScroll: true });
+    root.scrollIntoView({ block: "start" });
   }
 
   function openSaveConfirm() {
@@ -812,45 +777,12 @@
     }
   }
 
-  function registryModels(data) {
-    const providers = new Map();
-    for (const row of (Array.isArray(data.providers) ? data.providers : [])) {
-      if (row && typeof row.provider_id === "string") providers.set(row.provider_id, row);
-    }
-    const slots = new Map();
-    for (const row of (Array.isArray(data.slot_usage) ? data.slot_usage : [])) {
-      if (row && Number.isSafeInteger(row.slot_number)) slots.set(row.slot_number, row.configured === true);
-    }
-    const slotNumber = (name) => {
-      const match = /^PADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)$/.exec(typeof name === "string" ? name : "");
-      return match ? Number(match[1]) : null;
-    };
-    const rows = Array.isArray(data.models) ? data.models : [];
-    return rows.filter((row) => row && typeof row.id === "string").map((row) => {
-      const provider = providers.get(row.provider_id);
-      const providerEnabled = !provider || provider.enabled !== false;
-      const enabled = row.enabled !== false && providerEnabled;
-      let keyMissing = false;
-      if (enabled && provider && provider.credential_source === "platform_secret") {
-        const number = slotNumber(provider.credential_binding_name);
-        if (number !== null && slots.has(number)) keyMissing = slots.get(number) !== true;
-      }
-      return {
-        id: row.id,
-        display: typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.id,
-        provider: typeof row.provider_name === "string" ? row.provider_name : "",
-        capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
-        enabled, keyMissing,
-      };
-    });
-  }
-
   async function reloadModelsOnly() {
     if (state.busy) return;
     try {
       const registry = await api(REGISTRY_API);
       state.registryError = null;
-      state.models = registryModels(registry);
+      state.models = C.parseRegistry(registry);
       state.modelMap = new Map(state.models.map((row) => [row.id, row]));
       state.notice = { kind: "good", text: "모델 목록을 다시 불러왔습니다." };
     } catch (err) {
@@ -868,15 +800,22 @@
         state.registryError = registry.error.code || "registry_unavailable";
       } else {
         state.registryError = null;
-        state.models = registryModels(registry);
+        state.models = C.parseRegistry(registry);
         state.modelMap = new Map(state.models.map((row) => [row.id, row]));
       }
       const changed = !order.error &&
         (order.version !== state.version || order.status !== state.status);
-      state.notice = changed ? {
-        kind: "warn",
-        text: "모델 목록을 새로 고쳤습니다. 그사이 서버의 순서가 바뀌었습니다. 저장하기 전에 새로 불러와 주세요.",
-      } : { kind: "good", text: "모델 목록을 새로 고쳤습니다. 바꾸던 순서는 그대로 두었습니다." };
+      if (order.error) {
+        state.notice = {
+          kind: "warn",
+          text: "모델 목록을 새로 고쳤습니다. 그사이 서버 순서는 확인하지 못했습니다. 저장하기 전에 새로 불러와 주세요.",
+        };
+      } else {
+        state.notice = changed ? {
+          kind: "warn",
+          text: "모델 목록을 새로 고쳤습니다. 그사이 서버의 순서가 바뀌었습니다. 저장하기 전에 새로 불러와 주세요.",
+        } : { kind: "good", text: "모델 목록을 새로 고쳤습니다. 바꾸던 순서는 그대로 두었습니다." };
+      }
     } catch (_err) {
       state.registryError = "registry_unavailable";
     }
@@ -909,7 +848,7 @@
         state.modelMap = new Map();
       } else {
         state.registryError = null;
-        state.models = registryModels(registry);
+        state.models = C.parseRegistry(registry);
         state.modelMap = new Map(state.models.map((row) => [row.id, row]));
       }
       if (legacy.error) {

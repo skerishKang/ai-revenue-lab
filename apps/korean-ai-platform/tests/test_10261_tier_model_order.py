@@ -700,6 +700,11 @@ def test_saving_a_disabled_registered_model_is_refused(client, registry):
     assert refused.json()["error"]["code"] == "model_order_model_disabled"
     assert "사용 안 함" in refused.json()["error"]["message"]
     assert not store.order_path().exists()
+    off_but_listed = post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([ALPHA, OFF], disabled=[OFF]),
+    }})
+    assert off_but_listed.status_code == 400
+    assert off_but_listed.json()["error"]["code"] == "model_order_model_disabled"
     image = post(client, ORDER, {"expected_version": 0, "grades": {
         "free": _grade([ALPHA], image_order=[OFF]),
     }})
