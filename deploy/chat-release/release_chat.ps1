@@ -412,27 +412,47 @@ function Get-Com2UnitState([string]$UnitName) {
 }
 
 function Assert-Com2DeploySummary([string]$Summary) {
-    # Every service named in the summary must end PASS or SKIP — the only two
-    # healthy verdicts deploy_from_main.sh emits. Anything else (FAIL,
+    # Every service word in the summary must carry one of the verdicts that
+    # deploy_from_main.sh emits for a healthy run. Anything else (FAIL,
     # ROLLBACK_FAILED, ROLLBACK_REQUIRED, PREPARE_FAILED, NOT_ATTEMPTED, HELD,
-    # ROLLBACK, WOULD_DEPLOY, an unknown word, or a missing service token)
-    # stops the release here: 2026-12-22 06:44 the queue rolled back with
-    # ROLLBACK_FAILED and the summary passed as if nothing happened, so the
-    # Worker and front steps ran on top of a PC lane the release had broken.
-    # The mesh maintenance token (deploy-mesh-maintenance) is expected noise
-    # and is matched by its full token, never by a bare ":PASS" fragment.
+    # ROLLBACK, WOULD_DEPLOY, an unknown word, a halt:<service> token or a
+    # missing service token) stops the release here: 2026-12-22 06:44 the queue
+    # rolled back with ROLLBACK_FAILED and the summary passed as if nothing
+    # happened, so the Worker and front steps ran on top of a broken PC lane.
+    #   chat p01 b14 queue executor file-lane   PASS or SKIP
+    #   queue_presence                          PASS, SKIP or UNVERIFIABLE (no PC
+    #                                           was online before the deploy)
+    #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
+    #                                           harness mismatch is a warning)
+    #   ai                                      PASS, SKIP or DEGRADED (warn mode)
+    # Any ":FAIL" anywhere still stops the release, as it always did.
     if (-not $Summary) {
         throw "STEP2_FAIL: COM2 deploy summary is empty ($Summary)"
     }
-    $invalid = [regex]::Match(
-        $Summary,
-        "(?:\b(?:chat|p01|b14|queue|executor|tools_serialization|file-lane|queue_presence):(?!(?:PASS|SKIP|UNVERIFIABLE)(?:\s|$))[^ ]*|halt:[^ ]+)")
-    if ($invalid.Success) {
-        Write-Host "STEP2_FAIL: COM2 deploy summary carries a service that did not end PASS/SKIP: $($invalid.Value)"
-        throw "STEP2_FAIL: COM2 deploy did not end all services PASS/SKIP ($Summary)"
+    if ($Summary -match ":FAIL") {
+        throw "STEP2_FAIL: COM2 deploy summary carries a FAIL ($Summary)"
+    }
+    $allowed = @{
+        "chat" = @("PASS", "SKIP"); "p01" = @("PASS", "SKIP"); "b14" = @("PASS", "SKIP")
+        "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP")
+        "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
+        "tools_serialization" = @("PASS", "SKIP", "ERROR")
+        "ai" = @("PASS", "SKIP", "DEGRADED")
+    }
+    foreach ($token in ($Summary -split "\s+")) {
+        if ($token -notmatch "^([A-Za-z0-9_-]+):(.*)$") { continue }
+        $name = $Matches[1]
+        $word = $Matches[2]
+        if ($name -eq "halt") {
+            throw "STEP2_FAIL: COM2 deploy halted at $word ($Summary)"
+        }
+        if ($allowed.ContainsKey($name) -and ($allowed[$name] -cnotcontains $word)) {
+            Write-Host "STEP2_FAIL: COM2 deploy summary carries $($name):$($word)"
+            throw "STEP2_FAIL: COM2 deploy did not end every service healthy ($Summary)"
+        }
     }
     foreach ($service in @("chat", "p01", "b14", "queue", "executor")) {
-        if ($Summary -notmatch "(^|\s)${service}:(PASS|SKIP)(\s|$)") {
+        if ($Summary -cnotmatch "(^|\s)$([regex]::Escape($service)):(PASS|SKIP)(\s|$)") {
             throw "STEP2_FAIL: COM2 deploy summary is missing the $service verdict ($Summary)"
         }
     }
