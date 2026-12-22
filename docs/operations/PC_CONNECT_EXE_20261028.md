@@ -7,8 +7,8 @@ ISSUE=#5573
 CODE_SIGNING=NONE (대표 결정: 무서명으로 진행)
 AGENT_INSTALL_OPTION=-install (measured on the tagged Windows agent, 2026-10-28)
 AGENT_FOLDER=%ProgramFiles%\PADIEM
-CONNECT_EXE_SHA256=874f13fe77e1725517bffe9bbbfa558fd24be5ce799b168fe5ee89ec0bdcfa77
-CONNECT_EXE_BYTES=55808
+CONNECT_EXE_SHA256=c1eded682fba87774d553646f59c3a07debe1c17c83e3c9e705c8201dbe9a72a
+CONNECT_EXE_BYTES=58368
 BUILD=scripts/pc_pairing/build-connect-exe.ps1
 ```
 
@@ -60,6 +60,9 @@ exe                   →  관리자 권한 요청 (거절하면 아무것도 �
                      →  폴더·프로그램·비밀의 권한을 디스크에서 다시 읽어 확인
                      →  콘솔 로그인 사용자로 \Padiem\PadiemUserSessionHelper (ONLOGON, Limited) 등록·시작
                      →  helper-status.json 기록. 실패해도 위 연결은 성공으로 남는다
+                     →  다시 실행했을 때 PC의 도우미가 기록보다 더 새 버전이고 도우미·문서 해석기·목록 파일이 모두 멀쩡하면
+                        교체를 건너뛰고 "이미 더 새 버전이 있어 그대로 두었습니다"를 남긴다(연결·예약 작업은 그대로 한다).
+                        버전을 읽을 수 없거나 파일이 깨졌거나 짝이 맞지 않으면 지금처럼 새로 설치한다
 서버                  →  관찰된 이름에서 tag와 드라이버를 읽고 링크를 active로 만든다
 ```
 
@@ -151,7 +154,7 @@ Worker로 돌고, 코드와 함께 가는 바이트만이 반드시 서비스된
 
 ```text
 CONNECT_EXE_REPRODUCIBLE=1   # 두 번의 빌드가 같은 바이트
-CONNECT_EXE_SEED=f999a55f50af59bd07d174a077fadc27f90e8d826354d1965b37643f8cf6ba81
+CONNECT_EXE_SEED=13efa7ab8918e4b0a078ed7aaf72ecf36c019d09919c7edc5662be0a99033fd3
 ```
 
 `SEED`는 `PadiemPcConnect.cs`·`app.manifest`·`win32_reproducible.py` 세 파일의 해시에서

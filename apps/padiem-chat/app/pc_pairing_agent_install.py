@@ -393,6 +393,84 @@ function Get-PadiemSha256 {
   } finally { $sha.Dispose() }
 }
 
+function Get-PadiemReleaseVersion {
+  param([string] $Value)
+  # One release version as four ranks; an rc comes before the plain release of the same numbers.
+  if ([string] $Value -notmatch '^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(?:-rc([0-9]{1,5}))?$') { return $null }
+  $rank = if ($Matches[4]) { [int] $Matches[4] } else { 100000 }
+  return @([int] $Matches[1], [int] $Matches[2], [int] $Matches[3], $rank)
+}
+
+function Compare-PadiemReleaseVersion {
+  param([string] $Left, [string] $Right)
+  # 1 when Left is newer, -1 when older, 0 when the same, $null when either cannot be read.
+  $a = Get-PadiemReleaseVersion -Value $Left
+  $b = Get-PadiemReleaseVersion -Value $Right
+  if ($null -eq $a -or $null -eq $b) { return $null }
+  for ($i = 0; $i -lt 4; $i++) {
+    if ($a[$i] -lt $b[$i]) { return -1 }
+    if ($a[$i] -gt $b[$i]) { return 1 }
+  }
+  return 0
+}
+
+function Read-PadiemReleaseText {
+  param([string] $Path)
+  $reader = [System.IO.File]::OpenText($Path)
+  try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+function Get-PadiemInstalledHelperState {
+  param([string] $Url)
+  # "kept" only when the helper on this PC is a strictly newer release and every
+  # file it names is intact and pairs up: then this install leaves the helper and
+  # its document parser as they are. Anything unreadable, damaged or unpaired says
+  # "install", and the caller installs afresh exactly as it always did.
+  try {
+    $offered = ""
+    if ([string] $Url -match '^https://downloads\.padiem\.net/pc-helper/([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-rc[0-9]{1,5})?)/padiem-user-helper\.exe$') { $offered = $Matches[1] }
+    if (-not (Get-PadiemReleaseVersion -Value $offered)) { return "install" }
+    if (-not $PadiemUserHelperStatus -or -not (Test-Path -LiteralPath $PadiemUserHelperStatus -PathType Leaf)) { return "install" }
+    $record = ConvertFrom-Json (Read-PadiemReleaseText -Path $PadiemUserHelperStatus)
+    if (-not $record) { return "install" }
+    $installed = [string] $record.status
+    if ($installed -cne "installed") { return "install" }
+    $installed = [string] $record.version
+    if (-not (Get-PadiemReleaseVersion -Value $installed)) { return "install" }
+    if ((Compare-PadiemReleaseVersion -Left $installed -Right $offered) -ne 1) { return "install" }
+    $helperSha = ([string] $record.sha256).ToLowerInvariant()
+    if ($helperSha -notmatch '^[0-9a-f]{64}$') { return "install" }
+    if (-not $PadiemUserHelperExe -or -not (Test-Path -LiteralPath $PadiemUserHelperExe -PathType Leaf)) { return "install" }
+    if ((Get-PadiemSha256 -Path $PadiemUserHelperExe) -ne $helperSha) { return "install" }
+    $parserPath = Join-Path $PadiemUserHelperStateDir "padiem-document-parser.exe"
+    $manifestPath = Join-Path $PadiemUserHelperStateDir "pc-helper-manifest.json"
+    $parsed = $null -ne $record.PSObject.Properties["parser_sha256"]
+    $mirrored = $null -ne $record.PSObject.Properties["release_manifest_sha256"]
+    if ($parsed -or $mirrored) {
+      if (-not $parsed -or -not $mirrored) { return "install" }
+      $parserSha = ([string] $record.parser_sha256).ToLowerInvariant()
+      $manifestSha = ([string] $record.release_manifest_sha256).ToLowerInvariant()
+      if ($parserSha -notmatch '^[0-9a-f]{64}$' -or $manifestSha -notmatch '^[0-9a-f]{64}$') { return "install" }
+      if (-not (Test-Path -LiteralPath $parserPath -PathType Leaf)) { return "install" }
+      if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return "install" }
+      if ((Get-PadiemSha256 -Path $parserPath) -ne $parserSha) { return "install" }
+      if ((Get-PadiemSha256 -Path $manifestPath) -ne $manifestSha) { return "install" }
+      $pair = ConvertFrom-Json (Read-PadiemReleaseText -Path $manifestPath)
+      if (-not $pair -or $pair.schema -ne 1 -or ([string] $pair.version) -cne $installed) { return "install" }
+      $files = @($pair.artifacts)
+      if ($files.Count -ne 2) { return "install" }
+      if ($files[0].filename -cne "padiem-user-helper.exe" -or $files[1].filename -cne "padiem-document-parser.exe") { return "install" }
+      if (([string] $files[0].sha256) -cne $helperSha -or ([string] $files[1].sha256) -cne $parserSha) { return "install" }
+    } elseif ((Test-Path -LiteralPath $parserPath) -or (Test-Path -LiteralPath $manifestPath)) {
+      # A parser or a manifest the record does not name is not this install's pair.
+      return "install"
+    }
+    return "kept"
+  } catch {
+    return "install"
+  }
+}
+
 function Get-PadiemHelperTrustedOwnerSids {
   # Whose folder this installer will work in: SYSTEM, the Administrators
   # group, and the administrator account running this very install - with
@@ -715,6 +793,7 @@ function Install-PadiemUserHelper {
   # Every failure returns false after saying its reason; nothing here throws
   # into the caller.
   param([string] $Url, [string] $Sha256, [string] $DeviceId)
+  $script:PadiemHelperKeptNewer = $false
   $status = @{ status = "not_installed"; task = $PadiemUserHelperTaskName; device_id = $DeviceId }
   if (-not $Url -or -not $Sha256) { return $false }
   if (-not $PadiemUserHelperStateDir) {
@@ -743,6 +822,28 @@ function Install-PadiemUserHelper {
       $status.reason = $refusal
       Write-PadiemHelperFailure -Status $status -UserSid $userSid
       return $false
+    }
+    # A newer helper already on this PC is never lowered by re-running the install file.
+    # Its helper, document parser and record stay untouched; the logon task and the
+    # updater registration are still made, exactly as an install makes them.
+    if ((Get-PadiemInstalledHelperState -Url $Url) -eq "kept") {
+      $keptHelper = $PadiemUserHelperExe
+      $taskOk = Register-PadiemUserHelperTask -HelperExe $keptHelper -SecretPath $PadiemUserHelperSecret -DeviceId $DeviceId -ConsoleUser $consoleUser
+      if (-not $taskOk) {
+        Write-Host "사용자 세션 도우미 설치를 멈춘 이유: task_registration_failed"
+        return $false
+      }
+      $script:PadiemHelperKeptNewer = $true
+      try {
+        Register-PadiemHelperUpdater
+      } catch {
+        # Report only a bounded code, never an exception containing device data. The
+        # installed record is left as it is: it is what names the pair.
+        $reason = [string] $_.Exception.Message
+        $code = if ($reason -in @("updater_running", "missing_fixed_source", "invalid_install_record", "installed_digest_mismatch", "version_unavailable")) { $reason } else { "task_registration_failed" }
+        Write-Host ("자동 업데이트 작업 등록 실패: " + $code)
+      }
+      return $true
     }
     $temp = Join-Path $env:TEMP ("padiem-user-helper-" + [guid]::NewGuid().ToString("N") + ".exe")
     Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 180

@@ -446,7 +446,9 @@ namespace Padiem.Connect
                 // never turns the connection that just came up into a failure.
                 if (InstallUserHelper(tag))
                 {
-                    Say("사용자 세션 도우미를 설치했습니다.");
+                    Say(UserHelperKeptNewer
+                        ? "이미 더 새 버전이 있어 그대로 두었습니다."
+                        : "사용자 세션 도우미를 설치했습니다.");
                 }
                 else
                 {
@@ -1474,6 +1476,150 @@ namespace Padiem.Connect
             return true;
         }
 
+        // ---- #10273: re-running the install file never lowers a newer helper ----
+        internal static bool UserHelperKeptNewer;
+
+        static int[] ReleaseVersionParts(string value)
+        {
+            // One release version as four ranks; an rc comes before the plain release of the same numbers.
+            if (string.IsNullOrEmpty(value))
+            {
+                return null;
+            }
+            Match match = Regex.Match(value,
+                @"\A([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(?:-rc([0-9]{1,5}))?\z",
+                RegexOptions.CultureInvariant);
+            if (!match.Success)
+            {
+                return null;
+            }
+            int rank = match.Groups[4].Success
+                ? int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture) : 100000;
+            return new[]
+            {
+                int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
+                int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture),
+                rank,
+            };
+        }
+
+        internal static int? CompareReleaseVersion(string left, string right)
+        {
+            // 1 when left is newer, -1 when older, 0 when the same, null when either cannot be read.
+            int[] a = ReleaseVersionParts(left);
+            int[] b = ReleaseVersionParts(right);
+            if (a == null || b == null)
+            {
+                return null;
+            }
+            for (int index = 0; index < 4; index++)
+            {
+                if (a[index] < b[index]) return -1;
+                if (a[index] > b[index]) return 1;
+            }
+            return 0;
+        }
+
+        internal static bool InstalledHelperIsNewer(string offeredUrl, string directory)
+        {
+            // True only when this PC already runs a strictly newer helper release and every
+            // file it names is intact and pairs up: the helper, the document parser and the
+            // release manifest then stay as they are. Anything unreadable, damaged or
+            // unpaired answers false and the caller installs afresh as it always did.
+            try
+            {
+                string offered = HelperReleaseVersion(offeredUrl);
+                if (offered.Length == 0 || ReleaseVersionParts(offered) == null)
+                {
+                    return false;
+                }
+                string statusPath = Path.Combine(directory, UserHelperStatusName);
+                if (!File.Exists(statusPath))
+                {
+                    return false;
+                }
+                string record = File.ReadAllText(statusPath, Encoding.UTF8);
+                if (JsonValue(record, "status") != "installed")
+                {
+                    return false;
+                }
+                string installed = JsonValue(record, "version");
+                if (CompareReleaseVersion(installed, offered) != 1)
+                {
+                    return false;
+                }
+                string helperSha = JsonValue(record, "sha256").ToLowerInvariant();
+                if (!IsSha256(helperSha))
+                {
+                    return false;
+                }
+                string helper = Path.Combine(directory, UserHelperFileName);
+                if (!File.Exists(helper) || Sha256Hex(helper) != helperSha)
+                {
+                    return false;
+                }
+                string parser = Path.Combine(directory, "padiem-document-parser.exe");
+                string manifest = Path.Combine(directory, "pc-helper-manifest.json");
+                bool namesParser = record.IndexOf("\"parser_sha256\"", StringComparison.Ordinal) >= 0;
+                bool namesManifest = record.IndexOf("\"release_manifest_sha256\"", StringComparison.Ordinal) >= 0;
+                if (namesParser || namesManifest)
+                {
+                    if (!namesParser || !namesManifest)
+                    {
+                        return false;
+                    }
+                    string parserSha = JsonValue(record, "parser_sha256").ToLowerInvariant();
+                    string manifestSha = JsonValue(record, "release_manifest_sha256").ToLowerInvariant();
+                    if (!IsSha256(parserSha) || !IsSha256(manifestSha))
+                    {
+                        return false;
+                    }
+                    if (!File.Exists(parser) || !File.Exists(manifest))
+                    {
+                        return false;
+                    }
+                    if (Sha256Hex(parser) != parserSha || Sha256Hex(manifest) != manifestSha)
+                    {
+                        return false;
+                    }
+                    string pair = File.ReadAllText(manifest, Encoding.UTF8);
+                    if (JsonValue(pair, "version") != installed
+                        || !Regex.IsMatch(pair, "\"schema\"\\s*:\\s*1(\\D|\\z)", RegexOptions.CultureInvariant)
+                        || Regex.Matches(pair, "\"filename\"\\s*:").Count != 2)
+                    {
+                        return false;
+                    }
+                    List<string> shas = new List<string>();
+                    foreach (Match found in Regex.Matches(pair,
+                        "\"sha256\"\\s*:\\s*\"([0-9a-fA-F]{64})\""))
+                    {
+                        shas.Add(found.Groups[1].Value.ToLowerInvariant());
+                    }
+                    if (shas.Count != 2 || shas[0] != helperSha || shas[1] != parserSha)
+                    {
+                        return false;
+                    }
+                    int helperAt = pair.IndexOf("\"padiem-user-helper.exe\"", StringComparison.Ordinal);
+                    int parserAt = pair.IndexOf("\"padiem-document-parser.exe\"", StringComparison.Ordinal);
+                    if (helperAt < 0 || parserAt < 0 || helperAt > parserAt)
+                    {
+                        return false;
+                    }
+                }
+                else if (File.Exists(parser) || File.Exists(manifest))
+                {
+                    // A parser or a manifest the record does not name is not this install's pair.
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         static bool InstallUserHelper(string tag)
         {
             // Lock the folder, download, verify, end a running helper, clear
@@ -1481,6 +1627,7 @@ namespace Padiem.Connect
             // logon task, status: the same order as the PowerShell lanes. Every
             // failure is recorded, said and returns false; the agent connection
             // that already came up stands.
+            UserHelperKeptNewer = false;
             string url = CleanHttps(Value(KeyHelperUrl));
             string sha = (Value(KeyHelperSha256) ?? "").Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(url) || !IsSha256(sha))
@@ -1509,6 +1656,29 @@ namespace Padiem.Connect
             {
                 reason = "provision_failed";
             }
+            if (UserHelperKeptNewer)
+            {
+                // The installed record names the intact newer pair, so a re-run leaves it
+                // exactly as it is and only registers what every install registers.
+                if (reason.Length != 0)
+                {
+                    Say("사용자 세션 도우미 설치를 멈춘 이유: " + reason);
+                    return false;
+                }
+                if (!RegisterUserHelperTask(UserHelperPath(), UserHelperSecretPath(), deviceId, user))
+                {
+                    Say("사용자 세션 도우미 설치를 멈춘 이유: task_registration_failed");
+                    return false;
+                }
+                string release = HelperReleaseVersion(url);
+                string registrationError = release.Length == 0
+                    ? "version_unavailable" : RegisterHelperUpdater();
+                if (registrationError.Length != 0)
+                {
+                    Say("자동 업데이트 작업 등록 실패: " + registrationError);
+                }
+                return true;
+            }
             return FinishUserHelperInstall(reason, HelperReleaseVersion(url),
                 RegisterHelperUpdater,
                 delegate(string registrationError)
@@ -1534,6 +1704,14 @@ namespace Padiem.Connect
             if (refusal.Length > 0)
             {
                 return refusal;
+            }
+            if (InstalledHelperIsNewer(url, directory))
+            {
+                // A newer helper already on this PC is never lowered by re-running the
+                // install file: its helper, document parser and record stay untouched.
+                // The caller still registers the logon task and the updater.
+                UserHelperKeptNewer = true;
+                return "";
             }
             string temp = Path.Combine(Path.GetTempPath(),
                 "padiem-user-helper-" + Guid.NewGuid().ToString("N") + ".exe");

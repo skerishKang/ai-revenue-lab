@@ -1061,7 +1061,7 @@ def render_install_script(
                 "  # recorded in helper-status.json and never undoes that connection.\n"
                 "  try {\n"
                 "    if (Install-PadiemUserHelper -Url $PadiemUserHelperUrl -Sha256 $PadiemUserHelperSha256 -DeviceId (Get-PadiemHelperDeviceId -Tag $PairingTag)) {\n"
-                "      Write-Host \"사용자 세션 도우미를 설치했습니다.\"\n"
+                "      if ($script:PadiemHelperKeptNewer) { Write-Host \"이미 더 새 버전이 있어 그대로 두었습니다.\" } else { Write-Host \"사용자 세션 도우미를 설치했습니다.\" }\n"
                 "    } else {\n"
                 "      Write-Host \"사용자 세션 도우미는 설치하지 못했습니다. PC 연결은 계속 진행됩니다.\"\n"
                 "    }\n"
