@@ -18,6 +18,7 @@ from .config import ConfigError, Settings
 from .local_p01_engine import LOCAL_P01_UNBOUND_DIAGNOSTIC, build_local_p01_adapter
 from .local_scheduled_automation import (
     local_data_dir_configured,
+    observed_minute_from_env,
     run_scheduled_automation_tick_sync,
 )
 from .swallowed_failure_log import log_swallowed_failure
@@ -84,8 +85,14 @@ def run_once(environ: dict[str, str] | None = None) -> str:
     # execution composition against that SQLite store. Without the directory
     # the historical gate probe below is preserved unchanged (dev/tests).
     if local_data_dir_configured(env):
+        # The minute the timer's runner started this tick is the observed
+        # minute; the wall clock is only the fallback when the runner did not
+        # carry one. See run_scheduled_automation_tick_series for the minutes
+        # that pass while this process is still running.
         return run_scheduled_automation_tick_sync(
-            env, adapter_factory=lambda: _local_engine_adapter(env),
+            env,
+            now=observed_minute_from_env(env),
+            adapter_factory=lambda: _local_engine_adapter(env),
         ).status_line()
     # The tick's executor is the P01 engine adapter, which now has a host
     # transport (configured loopback origin, default off). Bounding the gate
@@ -110,7 +117,24 @@ def _local_engine_adapter(env) -> tuple[object | None, str | None]:
         return None, "composition_unavailable"
 
 
+def _configure_entry_logging() -> None:
+    """Make the tick's own INFO lines reach stderr (the journal) in the CLI.
+
+    Without a configuration the root logger stays at WARNING, so the bounded
+    skip-reason counts written by ``_log_reasons`` never appeared in the
+    child process the timer starts. Only the CLI entry calls this; importers
+    and tests keep their own logging setup.
+    """
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s %(message)s",
+        stream=sys.stderr,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_entry_logging()
     args = sys.argv[1:] if argv is None else argv
     if args not in ([], ["--once"]):
         print(STATUS_PREFIX + "INVALID_ARGUMENT", flush=True)

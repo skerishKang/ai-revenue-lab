@@ -12,11 +12,17 @@ Two hard boundaries:
 * With no enabled rule the tick stops before any identity/engine/history
   service is built or called, and reports `IDLE`.
 
-The observed instant is truncated to the minute (`now`), once for the whole
-tick. A tick that arrives after a wall-clock instant does not replay it: the
-existing scheduler's due computation only selects the instant it is asked
-about. A rule that is not due at the observed minute is recorded as
-`not_due_at_observed_minute` and is never caught up.
+The observed instant is the minute `run-cron.sh` saw when the tick started
+(`CHAT_CRON_STARTED_AT`, truncated to the minute), not the moment Python
+finished importing. Without that value the wall clock at tick time is used.
+Minutes that pass while the same process is still working are queued in order
+after the round that took long finishes; the time the host was down before the
+process started is never replayed. A rule that is not due at an observed minute
+is logged as `not_due_at_observed_minute`, is not counted as skipped, and a
+tick with nothing due reports `IDLE reason=nothing_due` instead of `RAN`.
+
+This module never applies migrations: a pending migration stops the tick as
+`NOT_CONFIGURED reason=migrations_pending` before anything is read or written.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ import logging
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -55,13 +61,13 @@ from .claw_automation_scheduled_execution import compose_scheduled_automation_ex
 from .claw_automation_store import D1ClawAutomationStore
 from .claw_push_subscriptions import D1ClawPushSubscriptionStore
 from .claw_web_push_sender import VapidAuthority, WebPushSender
-from .config import ConfigError
+from . import sqlite_settings
 from .control_plane_identity import IdentityBridgeError
 from .control_plane_identity_shadow import D1IdentityShadowStore
 from .control_plane_identity_worker import CloudflareControlPlaneIdentityAuthority
 from .d1_sqlite import SqliteD1
 from .history import D1HistoryStore
-from .local_cpython import apply_migrations
+from .local_cpython import LOCAL_LEDGER_TABLE, MIGRATIONS_DIR
 from .local_p01_engine import (
     LOCAL_P01_UNBOUND_DIAGNOSTIC,
     local_p01_engine_config_from_env,
@@ -111,6 +117,9 @@ _REASON_ALREADY_EXISTS = "occurrence_already_exists"
 _REASON_NOT_DUE = "not_due_at_observed_minute"
 _REASON_UNASSIGNED_SKIP = "unassigned_due_skipped"
 
+#: The instant the timer's runner (`run-cron.sh`) started the tick, as UTC
+#: ISO-8601 seconds. Absent or malformed falls back to the tick-time wall clock.
+_STARTED_AT_ENV = "CHAT_CRON_STARTED_AT"
 _IDENTITY_RPC_ORIGIN_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN"
 _IDENTITY_RPC_SECRET_ENV = "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET"
 _PUSH_SCOPE_ORIGIN_ENV = "PADIEM_CHAT_PUBLIC_BASE_URL"
@@ -170,6 +179,23 @@ def _observed_minute(now: datetime | None) -> datetime:
     if current.tzinfo is None or current.utcoffset() is None:
         current = current.replace(tzinfo=timezone.utc)
     return current.astimezone(timezone.utc).replace(second=0, microsecond=0)
+
+
+def observed_minute_from_env(env: Mapping[str, Any]) -> datetime | None:
+    """The timer start instant carried by the runner, truncated to the minute.
+
+    Missing, empty or malformed values return ``None`` so the caller falls back
+    to the wall clock, exactly as before the runner carried the instant.
+    """
+
+    raw = binding_value(env, _STARTED_AT_ENV)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        started = datetime.strptime(raw.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return _observed_minute(started.replace(tzinfo=timezone.utc))
 
 
 def _owner_failure_reason(exc: BaseException) -> str:
@@ -240,20 +266,49 @@ def local_data_dir_configured(env: Mapping[str, Any]) -> bool:
     return isinstance(raw, str) and bool(raw.strip())
 
 
-def _open_local_database(data_dir: str) -> sqlite3.Connection:
+def _pending_migration_names(connection: sqlite3.Connection) -> tuple[str, ...]:
+    """Migrations the local ledger has not recorded, read without writing."""
+
+    names = tuple(path.name for path in sorted(MIGRATIONS_DIR.glob("*.sql")))
+    try:
+        applied = {
+            row[0]
+            for row in connection.execute(f"SELECT name FROM {LOCAL_LEDGER_TABLE}")
+        }
+    except sqlite3.OperationalError:
+        # No ledger table yet: the database has never been migrated here.
+        applied = set()
+    return tuple(name for name in names if name not in applied)
+
+
+def _open_local_database(
+    data_dir: str,
+) -> tuple[sqlite3.Connection | None, str | None]:
+    """Open the tick's connection with the server's own lock-wait stance.
+
+    The same ``sqlite_settings`` writer policy the host uses applies here, so
+    the tick waits for another writer instead of failing on the first busy
+    second. This module never applies a migration: the host start-up owns the
+    schema, and a pending migration ends the tick before any rule is read.
+    """
+
     directory = Path(data_dir.strip())
     if not directory.is_dir():
-        raise ConfigError("local data directory is not available")
+        return None, "local_data_unavailable"
     connection = sqlite3.connect(
         str(directory / "chat.sqlite3"), isolation_level=None, check_same_thread=False,
     )
     connection.row_factory = sqlite3.Row
     try:
-        apply_migrations(connection)
+        sqlite_settings.configure_writer(connection)
+        pending = _pending_migration_names(connection)
     except Exception:
         connection.close()
         raise
-    return connection
+    if pending:
+        connection.close()
+        return None, "migrations_pending"
+    return connection, None
 
 
 async def _scan_due_candidates(
@@ -287,6 +342,8 @@ async def _scan_due_candidates(
     skipped_reasons: Counter[str] = Counter()
     enabled_count = 0
     due_count = 0
+    # Enabled rules that are simply not due yet are not skips: they are counted
+    # apart and only logged.
     for workspace_id in workspaces:
         rules = await _maybe_await(store.list_rules(workspace_id))
         rule_list = list(rules or ())
@@ -319,9 +376,8 @@ async def _scan_due_candidates(
                     occurrence_key=key,
                 )
             )
-    if enabled_count > due_count:
-        skipped_reasons[_REASON_NOT_DUE] += enabled_count - due_count
-    return pending, skipped_reasons, enabled_count, due_count
+    not_due_count = max(enabled_count - due_count, 0)
+    return pending, skipped_reasons, enabled_count, not_due_count
 
 
 def _build_identity(env: Mapping[str, Any]) -> tuple[Any | None, str | None]:
@@ -332,7 +388,7 @@ def _build_identity(env: Mapping[str, Any]) -> tuple[Any | None, str | None]:
     if not isinstance(secret, str) or not secret.strip():
         return None, "identity_rpc_unbound"
     try:
-        binding = HttpRpcBinding(origin, secret, sign_request_id=True, keepwarm_seconds=0.0)
+        binding = HttpRpcBinding(origin, secret)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="local_scheduled_automation",
@@ -417,6 +473,14 @@ def _resolve_workspace_owner_reason(
     return _OWNER_WITHDRAWN
 
 
+def _with_not_due(reasons: Counter[str], not_due_count: int) -> Counter[str]:
+    if not_due_count <= 0:
+        return Counter(reasons)
+    merged = Counter(reasons)
+    merged[_REASON_NOT_DUE] += not_due_count
+    return merged
+
+
 def _log_reasons(reasons: Counter[str]) -> None:
     if not reasons:
         return
@@ -446,8 +510,10 @@ async def _summarize_receipt(
 
     discovery = receipt.discovery
     pending_by_workspace: Counter[str] = Counter()
+    pending_by_rule: dict[tuple[str, str], ClawAutomationRule] = {}
     for item in pending:
         pending_by_workspace[item.workspace_id] += 1
+        pending_by_rule[(item.workspace_id, item.rule.rule_id)] = item.rule
 
     lookup_failed = set(getattr(discovery, "lookup_failed_workspaces", ()) or ())
     workspace_skipped = 0
@@ -481,13 +547,19 @@ async def _summarize_receipt(
                 executed += 1
             else:
                 failed += 1
-        for _run_id in getattr(execution, "failed_before_dispatch_run_ids", ()) or ():
-            fallback = (
-                _OWNER_REFERENCE_MISSING
-                if any(item.rule.owner_ref is None for item in pending)
-                else _OWNER_VERIFICATION_FAILED
+        for run_id in getattr(execution, "failed_before_dispatch_run_ids", ()) or ():
+            # The reason belongs to THIS run's rule: one rule without an owner
+            # reference must never relabel another rule's failed verification.
+            row = await _maybe_await(store.get_run(run_id, workspace_id))
+            run_rule = pending_by_rule.get(
+                (workspace_id, str(getattr(row, "rule_id", "") or "")),
             )
-            reasons[owner_recorder.pop_failure(fallback)] += 1
+            if run_rule is not None and run_rule.owner_ref is None:
+                reasons[_OWNER_REFERENCE_MISSING] += 1
+            else:
+                reasons[
+                    owner_recorder.pop_failure(_OWNER_VERIFICATION_FAILED)
+                ] += 1
             skipped += 1
 
     unassigned = len(pending) - triggers_created - workspace_skipped
@@ -515,30 +587,33 @@ async def run_scheduled_automation_tick(
     if database is None:
         data_dir = binding_value(env, "PADIEM_CHAT_LOCAL_DATA_DIR")
         try:
-            connection = _open_local_database(str(data_dir or ""))
+            connection, open_refusal = _open_local_database(str(data_dir or ""))
         except Exception as exc:
             log_swallowed_failure(
                 _LOG, event="local_scheduled_automation",
                 stage="open_local_database", exc=exc,
             )
             return LocalAutomationOutcome.not_configured("local_data_unavailable")
+        if connection is None:
+            return LocalAutomationOutcome.not_configured(
+                open_refusal or "local_data_unavailable"
+            )
         db = SqliteD1(connection)
     else:
         db = database
 
     try:
         store = D1ClawAutomationStore(db)
-        pending, skipped_reasons, enabled_count, _due_count = await _scan_due_candidates(
-            store, observed_at,
+        pending, skipped_reasons, enabled_count, not_due_count = (
+            await _scan_due_candidates(store, observed_at)
         )
         if enabled_count == 0:
             return LocalAutomationOutcome.idle("no_enabled_rules")
         if not pending:
-            skipped = sum(skipped_reasons.values())
-            _log_reasons(skipped_reasons)
-            return LocalAutomationOutcome(
-                state=_RAN, executed=0, skipped=skipped, failed=0,
-            )
+            # Nothing to execute at this minute: not-due rules are not skips and
+            # the tick never claims RAN without a due rule.
+            _log_reasons(_with_not_due(skipped_reasons, not_due_count))
+            return LocalAutomationOutcome.idle("nothing_due")
 
         resolved_adapter = adapter
         if resolved_adapter is None:
@@ -608,7 +683,7 @@ async def run_scheduled_automation_tick(
             owner_recorder,
             identity_recorder,
         )
-        _log_reasons(reasons)
+        _log_reasons(_with_not_due(reasons, not_due_count))
         return LocalAutomationOutcome(
             state=_RAN, executed=executed, skipped=skipped, failed=failed,
         )
@@ -623,17 +698,97 @@ async def run_scheduled_automation_tick(
             connection.close()
 
 
+def _series_outcome(outcomes: list[LocalAutomationOutcome]) -> LocalAutomationOutcome:
+    """One status line for every minute this process observed."""
+
+    for outcome in outcomes:
+        if outcome.state == _FAILED:
+            return LocalAutomationOutcome.failed_tick(
+                outcome.reason or "automation_tick_failed"
+            )
+    for outcome in outcomes:
+        if outcome.state == _NOT_CONFIGURED:
+            return LocalAutomationOutcome.not_configured(
+                outcome.reason or "not_configured"
+            )
+    ran = [outcome for outcome in outcomes if outcome.state == _RAN]
+    if ran:
+        return LocalAutomationOutcome(
+            state=_RAN,
+            executed=sum(outcome.executed for outcome in ran),
+            skipped=sum(outcome.skipped for outcome in ran),
+            failed=sum(outcome.failed for outcome in ran),
+        )
+    for outcome in outcomes:
+        if outcome.state == _IDLE and outcome.reason == "nothing_due":
+            return LocalAutomationOutcome.idle("nothing_due")
+    if outcomes:
+        return outcomes[-1]
+    return LocalAutomationOutcome.idle("no_enabled_rules")
+
+
+async def run_scheduled_automation_tick_series(
+    env: Mapping[str, Any],
+    *,
+    started_at: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
+    adapter: Any | None = None,
+    adapter_factory: Callable[[], tuple[Any | None, str | None]] | None = None,
+    identity_authority: Any | None = None,
+    database: Any | None = None,
+) -> LocalAutomationOutcome:
+    """Run every minute this process observed while it was running.
+
+    The first observed minute is ``started_at`` (or the clock when the caller
+    did not pass one), truncated to the minute. Minutes before it — the time
+    the host was down — are never replayed. A round that takes minutes does not
+    lose the minutes it ran through: each whole minute after the last observed
+    one is queued in order and evaluated after the round finishes, one round
+    per minute, with the existing occurrence_key dedup still deciding whether a
+    run already exists. The series ends as soon as a round finishes before the
+    next minute; the service's own start timeout bounds how long it may run.
+    """
+
+    active_clock = clock if clock is not None else lambda: datetime.now(timezone.utc)
+    first = _observed_minute(
+        started_at if started_at is not None else active_clock()
+    )
+    minutes: list[datetime] = [first]
+    outcomes: list[LocalAutomationOutcome] = []
+    index = 0
+    while index < len(minutes):
+        minute = minutes[index]
+        index += 1
+        outcomes.append(
+            await run_scheduled_automation_tick(
+                env,
+                now=minute,
+                adapter=adapter,
+                adapter_factory=adapter_factory,
+                identity_authority=identity_authority,
+                database=database,
+            )
+        )
+        current = _observed_minute(active_clock())
+        last = minutes[-1]
+        while last < current:
+            last = last + timedelta(minutes=1)
+            minutes.append(last)
+    return _series_outcome(outcomes)
+
+
 def run_scheduled_automation_tick_sync(
     env: Mapping[str, Any],
     *,
     now: datetime | None = None,
+    clock: Callable[[], datetime] | None = None,
     adapter_factory: Callable[[], tuple[Any | None, str | None]] | None = None,
 ) -> LocalAutomationOutcome:
-    """Timer entry wrapper: one tick on a fresh loop for the synchronous CLI."""
+    """Timer entry wrapper: the observed minutes on a fresh loop for the CLI."""
 
     return asyncio.run(
-        run_scheduled_automation_tick(
-            env, now=now, adapter_factory=adapter_factory,
+        run_scheduled_automation_tick_series(
+            env, started_at=now, clock=clock, adapter_factory=adapter_factory,
         )
     )
 
@@ -641,6 +796,8 @@ def run_scheduled_automation_tick_sync(
 __all__ = [
     "LocalAutomationOutcome",
     "local_data_dir_configured",
+    "observed_minute_from_env",
     "run_scheduled_automation_tick",
+    "run_scheduled_automation_tick_series",
     "run_scheduled_automation_tick_sync",
 ]
