@@ -44,15 +44,51 @@ def effective_tier_default() -> str:
     return tier["primary"] if tier else ""
 
 
-def _snapshot_rosters(registry) -> dict[str, tuple[str, ...]]:
+def _registered_capabilities(registry) -> dict[str, frozenset[str]]:
+    """Registered model ids and their capabilities: the registry plus the overlay.
+
+    An order file may name a model the Owner registered through the overlay;
+    one retired afterwards is no longer registered.
+    """
+    from .model_registry_file import read_overlay
+
+    try:
+        overlay = read_overlay()
+    except Exception:
+        overlay = {}
+    capabilities: dict[str, frozenset[str]] = {}
+    for row in list(registry.models) + list(overlay.get("models") or []):
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            capabilities[row["id"]] = frozenset(row.get("capabilities") or ())
+    for model_id in list(registry.retired_models) + list(overlay.get("retired_models") or []):
+        capabilities.pop(model_id, None)
+    return capabilities
+
+
+def _stored_orders(registry) -> dict:
+    """The Owner's stored grade order, or ``{}`` when none is usable."""
+    from .tier_order_store import stored_grades
+
+    return stored_grades(_registered_capabilities(registry))
+
+
+def _rosters(registry, stored: dict) -> dict[str, tuple[str, ...]]:
     rosters = {}
     for grade in _ROSTER_GRADES:
+        if grade in stored:
+            enabled = stored[grade].effective()
+            rosters[grade] = enabled[1:] if grade == "free" else enabled
+            continue
         tier = registry.tiers.get(grade)
         if tier is None:
             continue
         rosters[grade] = (tuple(tier["fallback"]) if grade == "free"
                           else (tier["primary"], *tier["fallback"]))
     return rosters
+
+
+def _snapshot_rosters(registry) -> dict[str, tuple[str, ...]]:
+    return _rosters(registry, _stored_orders(registry))
 
 
 def selectable_tier_fallback() -> dict[str, tuple[str, ...]]:
@@ -87,9 +123,13 @@ def effective_tier_fallback() -> dict:
         return {}
     from .model_registry_file import _validated_fallback_append, read_overlay
 
+    stored = _stored_orders(registry)
     additions = _validated_fallback_append(read_overlay().get("tier_fallback_append", {}))
-    rosters = _snapshot_rosters(registry)
+    rosters = _rosters(registry, stored)
     for grade, base_roster in rosters.items():
+        if grade in stored:
+            # A stored order is the complete order the Owner set.
+            continue
         tier = registry.tiers[grade]
         roster = list(base_roster)
         seen = {tier["primary"], *roster}
@@ -115,6 +155,10 @@ def tier_primary_for_grade(grade: str) -> str:
     registry = _private_registry()
     if registry is None:
         return ""
+    stored = _stored_orders(registry)
+    if grade in stored:
+        enabled = stored[grade].effective()
+        return enabled[0] if enabled else ""
     tier = registry.tiers.get("admin")
     if tier is None:
         return ""
@@ -133,9 +177,57 @@ def tier_image_order(grade: str) -> tuple[str, ...]:
     registry = _private_registry()
     if registry is None:
         return ()
+    stored = _stored_orders(registry)
+    if grade in stored:
+        return stored[grade].image_order
     from .model_registry_file import _private_module
 
     return tuple(_private_module().tier_image_order(registry, grade))
+
+
+def _registry_full_order(registry, grade: str) -> list[str]:
+    tier = registry.tiers.get(grade)
+    return [tier["primary"], *tier["fallback"]] if tier else []
+
+
+def registry_grade_orders() -> dict[str, dict[str, list[str]]]:
+    """The registry's own order and image order per grade, as a base view."""
+    registry = _private_registry()
+    if registry is None:
+        return {}
+    from .model_registry_file import _private_module
+
+    result: dict[str, dict[str, list[str]]] = {}
+    for grade in _ROSTER_GRADES:
+        if grade not in registry.tiers:
+            continue
+        result[grade] = {
+            "order": _registry_full_order(registry, grade),
+            "image_order": list(_private_module().tier_image_order(registry, grade)),
+        }
+    return result
+
+
+def effective_grade_orders() -> dict[str, dict[str, list[str]]]:
+    """The full enabled order and image order each grade routes on right now."""
+    registry = _private_registry()
+    if registry is None:
+        return {}
+    from .model_registry_file import _private_module
+
+    stored = _stored_orders(registry)
+    result: dict[str, dict[str, list[str]]] = {}
+    for grade in _ROSTER_GRADES:
+        if grade in stored:
+            order = list(stored[grade].effective())
+            image_order = list(stored[grade].image_order)
+        else:
+            if grade not in registry.tiers:
+                continue
+            order = _registry_full_order(registry, grade)
+            image_order = list(_private_module().tier_image_order(registry, grade))
+        result[grade] = {"order": order, "image_order": image_order}
+    return result
 
 
 def effective_tier_primaries() -> dict[str, str]:
@@ -151,8 +243,14 @@ def effective_tier_primaries() -> dict[str, str]:
     registry = _private_registry()
     if registry is None:
         return {}
+    stored = _stored_orders(registry)
     primaries: dict[str, str] = {}
     for grade in ("free", "plus", "pro", "max"):
+        if grade in stored:
+            enabled = stored[grade].effective()
+            if enabled:
+                primaries[grade] = enabled[0]
+            continue
         tier = registry.tiers.get(grade)
         if tier is None:
             continue
