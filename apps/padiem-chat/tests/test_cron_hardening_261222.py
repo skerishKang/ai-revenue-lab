@@ -49,6 +49,8 @@ from _support.claw_automation import (
     WORKSPACE,
     OutcomeAdapter,
     make_rule,
+    approved_member,
+
 )
 
 INTERRUPTED_MESSAGE = "실행 중에 멈춰 결과를 확인하지 못했습니다"
@@ -127,6 +129,8 @@ def _connect(tmp_path: Path) -> sqlite3.Connection:
 async def _seed(tmp_path: Path, *rules) -> None:
     connection = _connect(tmp_path)
     try:
+        # 예약 주인은 승인된 회원이다: 등급은 실행 직전에 이 행에서 정해진다.
+        approved_member(connection)
         store = D1ClawAutomationStore(SqliteD1(connection))
         for rule in rules:
             await store.save_rule(rule)

@@ -149,6 +149,7 @@ _ID_TUPLE_FIELDS = (
     "failed_before_dispatch_run_ids",
     "dispatch_failed_run_ids",
     "deferred_run_ids",
+    "grade_refused_run_ids",
 )
 
 
@@ -238,6 +239,10 @@ class BackgroundExecutionReceipt:
     # remained was too small to finish one rule. They stay claimable by the next
     # tick's PENDING recovery scan; nothing was executed, failed or skipped.
     deferred_run_ids: tuple[str, ...] = ()
+    # Rows refused before the claim because the owner's current execution grade
+    # could not be granted (not approved, unreadable, or no route for the grade).
+    # They are a subset of failed_before_dispatch_run_ids and stay PENDING.
+    grade_refused_run_ids: tuple[str, ...] = ()
     # #2995: True when the trigger receipt was precomputed by the SAME trusted
     # boundary (``ahandle``) and the boundary was therefore NOT re-run here.
     # Pure provenance evidence; it grants nothing and changes no accounting.
@@ -270,6 +275,10 @@ class BackgroundExecutionReceipt:
             raise BackgroundExecutionCompositionError(
                 "a projection-only retry requires a terminal scheduled row"
             )
+        if not set(self.grade_refused_run_ids) <= set(self.failed_before_dispatch_run_ids):
+            raise BackgroundExecutionCompositionError(
+                "a grade refusal requires a row refused before dispatch"
+            )
 
     def safe_dict(self) -> dict[str, Any]:
         return {
@@ -286,6 +295,7 @@ class BackgroundExecutionReceipt:
             "failed_before_dispatch_run_ids": list(self.failed_before_dispatch_run_ids),
             "dispatch_failed_run_ids": list(self.dispatch_failed_run_ids),
             "deferred_run_ids": list(self.deferred_run_ids),
+            "grade_refused_run_ids": list(self.grade_refused_run_ids),
             "trigger_receipt_precomputed": self.trigger_receipt_precomputed,
             # Side-effect locks for this slice. They are constants, not claims: the
             # composition has no path that could raise them.
@@ -667,6 +677,7 @@ async def compose_background_execution(
     clock: Callable[[], datetime] | None = None,
     trigger_receipt: ClawAutomationTriggerReceipt | None = None,
     budget: Callable[[], bool] | None = None,
+    run_grade: Callable[..., Any] | None = None,
 ) -> BackgroundExecutionReceipt:
     """Execute one trusted trigger through the existing chain, safely.
 
@@ -696,6 +707,14 @@ async def compose_background_execution(
     receipt's tick claimed them, so an async discovery pass can compose
     execution without claiming occurrences twice. With ``None`` (the default)
     the behaviour is byte-identical to before.
+
+    ``run_grade`` is the optional per-run execution-grade authority. It is
+    awaited once per candidate with the resolved owner and answers either the
+    binding for THAT row (``product_tier``, ``central_route_model_id``) or a
+    refusal whose bounded ``reason`` leaves the row unclaimed. It replaces the
+    trigger-wide ``product_tier`` / ``central_route_model_id`` scalars for that
+    run only, so two rules of one workspace never share one grade; without it
+    the scalars travel exactly as before.
     """
 
     checked_trigger = _require_trigger(trigger)
@@ -748,6 +767,7 @@ async def compose_background_execution(
     running_unresolved: list[str] = []
     failed_before_dispatch: list[str] = []
     dispatch_failed: list[str] = []
+    grade_refused: list[str] = []
 
     deferred: list[str] = []
     for run in (*candidates, *recovered):
@@ -783,6 +803,19 @@ async def compose_background_execution(
         if owner is None:
             failed_before_dispatch.append(run.run_id)
             continue
+
+        run_product_tier = product_tier
+        run_route_model = central_route_model_id
+        if run_grade is not None:
+            decision = await run_grade(run=run, owner=owner)
+            if getattr(decision, "reason", None) is not None:
+                # The owner's current grade is refused: this row is not claimed and
+                # stays PENDING, and only this row is marked as refused.
+                grade_refused.append(run.run_id)
+                failed_before_dispatch.append(run.run_id)
+                continue
+            run_product_tier = getattr(decision, "product_tier", None)
+            run_route_model = getattr(decision, "central_route_model_id", None)
 
         try:
             claimed = await _call(
@@ -827,11 +860,11 @@ async def compose_background_execution(
         try:
             execution_kwargs: dict[str, Any] = {
                 "rule": rule, "scheduled_run": claimed, "adapter": adapter,
-                "store": store, "lease": lease, "product_tier": product_tier,
+                "store": store, "lease": lease, "product_tier": run_product_tier,
                 "completed_at": completed_at, "clock": clock,
             }
-            if central_route_model_id is not None:
-                execution_kwargs["central_route_model_id"] = central_route_model_id
+            if run_route_model is not None:
+                execution_kwargs["central_route_model_id"] = run_route_model
             projection = await execute_and_project_scheduled_occurrence(
                 **execution_kwargs
             )
@@ -882,5 +915,6 @@ async def compose_background_execution(
         failed_before_dispatch_run_ids=tuple(failed_before_dispatch),
         dispatch_failed_run_ids=tuple(dispatch_failed),
         deferred_run_ids=tuple(deferred),
+        grade_refused_run_ids=tuple(grade_refused),
         trigger_receipt_precomputed=trigger_receipt is not None,
     )
