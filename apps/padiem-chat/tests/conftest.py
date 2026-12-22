@@ -159,6 +159,9 @@ _HOLD_POLICY_MODULES = {
     # (including the administrator exact model), so the synthetic Plus route
     # would erase the contract under test.
     "test_5015_orchestration_tier_model.py",
+    # 예약 실행이 주인의 등급별 실제 등록부 라우트(plus 포함)를 모델 서버 요청에
+    # 싣는지 보는 시험: 합성 Plus 라우트가 그 등급만 바꿔치기하면 안 된다.
+    "test_cron_owner_grade_261222.py",
 }
 
 
