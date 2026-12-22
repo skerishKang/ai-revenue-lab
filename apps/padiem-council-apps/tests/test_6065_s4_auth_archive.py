@@ -49,7 +49,7 @@ def test_the_sign_in_panel_uses_the_field_panel_surface():
     heading = block(".council-auth > h2")
     assert "font-size: clamp(17px, 1.39vw, 20px)" in heading, heading
     assert "letter-spacing: -0.02em" in heading, heading
-    for sel in (".council-auth-lead", ".council-auth-status"):
+    for sel in (".council-auth-newtab", ".council-auth-status"):
         assert "word-break: keep-all" in block(sel), f"{sel} may break a Korean word"
 
 
@@ -76,20 +76,29 @@ def test_the_row_action_is_a_bare_line_and_keeps_the_shared_touch_floor():
     assert ".council-saved-item .council-saved-open" in floor.group(0)
 
 
-def test_the_secondary_links_are_the_designs_hairline_pills():
-    google = block(".council-google")
-    assert "border-radius: 999px" in google, google
-    assert "min-height: 44px" in google and "font-weight: 600" in google, google
-    assert ".council-google" in CSS and ".council-badge-action" in CSS, "pinned selector names"
+def test_the_login_link_is_the_primary_pill_and_the_close_keeps_its_outline():
+    # #10280: the Google/signup rows left with the in-app form. The one login control
+    # is now the link inside the dialog, which shares .council-login with the
+    # generate button (same pill, same 44px floor).
+    primary = block(".council-generate,\n.council-login")
+    assert "border-radius: 999px" in primary, primary
+    assert "min-height: 44px" in primary, primary
+    link = block(".council-auth .council-login")
+    assert "justify-content: center" in link and "text-decoration: none" in link, link
+    close = block(".council-auth .council-auth-close")
+    assert "min-height: 44px" in close, close
+    assert ".council-badge-action" in CSS, "pinned selector names"
 
 
 def test_the_gate_and_the_session_contract_are_still_the_ones_the_app_shipped():
     assert 'data.authenticated === true' in JS and "fail-closed" in JS
-    assert 'href="/auth/google/start?return_to=%2Fapps%2Fcouncil%2F"' in HTML
-    assert 'autocomplete="current-password"' in HTML, "the credential form must stay a credential form"
+    # #10280: the in-app credential form and Google row are gone; the shared login
+    # entry (with return_to) is the one login door and the page posts no password.
+    assert 'href="/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F"' in HTML
+    assert "current-password" not in HTML and 'name="password"' not in HTML
+    assert "/api/auth/password/login" not in JS
     assert "showAuthPanel" in JS and "hideAuthPanel" in JS
-    for endpoint in ('"/api/auth/status"', '"/api/auth/password/login"',
-                     '"/api/chat/stream"', '"/api/pc/pairings"', '"/api/projects"'):
+    for endpoint in ('"/api/auth/status"', '"/api/chat/stream"', '"/api/pc/pairings"', '"/api/projects"'):
         assert endpoint in JS, endpoint
     assert not re.search(r'fetch\("/api/(?!chat|projects|pc/|auth/)', JS), "no new endpoint may appear"
 

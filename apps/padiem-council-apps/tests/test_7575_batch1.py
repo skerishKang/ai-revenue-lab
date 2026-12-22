@@ -88,8 +88,9 @@ def test_5_and_25_empty_selection_uses_an_in_screen_notice():
 
 def test_6_login_button_is_always_visible_and_the_panel_is_centered():
     assert 'id="councilAuthAction">로그인</button>' in HTML
-    assert "councilSignupLink" in HTML
+    assert "councilAuthLoginLink" in HTML
     assert "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F" in HTML
+    assert "councilLoginForm" not in HTML
     assert ".council-auth:not([hidden])" in CSS
     assert "transform: translate(-50%, -50%)" in CSS
 

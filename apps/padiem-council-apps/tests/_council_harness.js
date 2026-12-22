@@ -571,17 +571,12 @@ function spawnSession(windowState = {}) {
   panel.hidden = true;
   const authStatus = mk("p", "councilAuthStatus", "council-auth-status");
   authStatus.hidden = true;
-  const googleRow = mk("p", "councilGoogleRow", "council-auth-alt");
-  googleRow.hidden = true;
-  const loginForm = mk("form", "councilLoginForm", "council-form");
-  const identifier = mk("input", null, null);
-  identifier.name = "identifier";
-  const password = mk("input", null, null);
-  password.name = "password";
-  const submit = mk("button", null, "council-login");
-  submit.type = "submit";
-  loginForm.append(identifier, password, submit);
-  panel.append(loginForm, authStatus, googleRow);
+  const newTabHint = mk("p", "councilAuthNewTabHint", "council-auth-newtab"); newTabHint.hidden = true;
+  newTabHint.textContent = "로그인은 새 탭에서 열립니다. 마친 뒤 이 탭으로 돌아오면 쓰던 글이 그대로 있습니다.";
+  const loginLink = mk("a", "councilAuthLoginLink", "council-login");
+  loginLink.setAttribute("href", "/auth/shared/start?return_to=%2Fapps%2Fcouncil%2F");
+  loginLink.setAttribute("target", "_blank"); loginLink.setAttribute("rel", "noopener");
+  const authClose = mk("button", "councilAuthClose", "council-auth-close"); panel.append(authClose, authStatus, newTabHint, loginLink);
   const action = mk("button", "councilAuthAction", "council-badge-action");
   action.hidden = true;
   // 2026-11-05: the AI tier control the shipped index.html carries in the top bar.
@@ -801,119 +796,123 @@ const SCENARIOS = {
   },
 
   async auth() {
-    // #5942: the whole in-page sign-in path on one real execution of the shipped
-    // module — signed-out visit, choosing a tool, a failed credential, a successful
-    // login that continues into the chosen tool, then a session that lapses mid-use.
+    // #10280: 로그인은 공통 로그인 화면 한 곳이다. 로그인 전 방문자는 고른 도구를 적어
+    // 두고 같은 탭으로 바로 옮겨 가고, 쓰던 중 세션이 끝나면 창을 띄워 새 탭 로그인을
+    // 기다린다. 비밀번호 입력과 POST /api/auth/password/login 은 없다.
     const phases = [];
     const snapshot = () => requests.map((r) => r.method + " " + r.url);
-    const card = (tool) => s0.root.querySelectorAll(".council-card-select")
-      .find((b) => b.dataset.tool === tool);
     const formOf = (root, id) => root._descendants().find((n) => n.id === id) || null;
-
-    authState = {
-      authenticated: false,
-      methods: { google: true, password: true },
-      session_state: "guest",
+    const moves = []; const bag = {};
+    const memory = {
+      location: { hash: "", assign: (url) => moves.push(url) },
+      localStorage: { getItem: (k) => (k in bag ? bag[k] : null), setItem: (k, v) => { bag[k] = String(v); } },
     };
+    const card = (s, tool) => s.root.querySelectorAll(".council-card-select")
+      .find((b) => b.dataset.tool === tool);
     loginOutcome = null;
-    const s0 = spawnSession();
+    authState = { authenticated: false, methods: { google: true, password: true }, session_state: "guest" };
+    const s0 = spawnSession(memory);
     const api = s0.ctx.window.PadiemCouncilApps;
     const first = await api.init();
     await sleep(20);
     phases.push({
-      name: "signed_out",
-      initSignedIn: first.signedIn,
-      state: api.state(),
-      badge: text(find(s0, "councilAuthBadge")),
-      panelHidden: find(s0, "councilAuthPanel").hidden,
+      name: "signed_out", initSignedIn: first.signedIn, state: api.state(),
+      badge: text(find(s0, "councilAuthBadge")), panelHidden: find(s0, "councilAuthPanel").hidden,
       actionHidden: find(s0, "councilAuthAction").hidden,
-      googleHidden: find(s0, "councilGoogleRow").hidden,
-      anyToolBuilt: Boolean(formOf(s0.root, "councilSpeechForm")),
-      requests: snapshot(),
+      loginFormGone: !formOf(s0.root, "councilLoginForm"),
+      anyToolBuilt: Boolean(formOf(s0.root, "councilSpeechForm")), moves: moves.slice(), requests: snapshot(),
     });
-
-    await card("sns").dispatch("click");
+    await card(s0, "sns").dispatch("click");
     await sleep(20);
     phases.push({
-      name: "pick_while_signed_out",
-      state: api.state(),
-      panelHidden: find(s0, "councilAuthPanel").hidden,
-      status: text(find(s0, "councilAuthStatus")),
-      snsBodyHidden: find(s0, "councilSnsBody").hidden,
-      anyToolBuilt: Boolean(formOf(s0.root, "councilSnsForm")),
-      requests: snapshot(),
+      name: "pick_while_signed_out", state: api.state(), panelHidden: find(s0, "councilAuthPanel").hidden,
+      remembered: bag["padiem-council-tool"] || "", anyToolBuilt: Boolean(formOf(s0.root, "councilSnsForm")),
+      moves: moves.slice(), requests: snapshot(),
+    });
+    await card(s0, "sns").dispatch("click");
+    await card(s0, "speech").dispatch("click");
+    await sleep(20);
+    phases.push({ name: "second_pick_once", moves: moves.slice() });
+
+    // 공통 로그인에서 돌아오면 기억해 둔 도구가 열린다.
+    authState = { authenticated: true, user: { name: "테스트 사용자", email: "council@example.test" } };
+    const s1 = spawnSession(memory);
+    const api1 = s1.ctx.window.PadiemCouncilApps;
+    await api1.init();
+    await sleep(20);
+    phases.push({
+      name: "returned_signed_in", state: api1.state(), badge: text(find(s1, "councilAuthBadge")),
+      panelHidden: find(s1, "councilAuthPanel").hidden,
+      toolsBuilt: ["councilSpeechForm", "councilSnsForm", "councilMeetingForm"]
+        .map((id) => (formOf(s1.root, id) ? 1 : 0)).join(""),
+      selectedHidden: find(s1, "councilSnsBody").hidden, otherHidden: find(s1, "councilSpeechBody").hidden,
+      ariaExpanded: card(s1, "sns").getAttribute("aria-expanded"),
+      otherActiveClass: card(s1, "speech").classList.contains("active"),
     });
 
-    const loginForm = find(s0, "councilLoginForm");
-    loginForm.querySelector("[name=identifier]").value = "council@example.test";
-    loginForm.querySelector("[name=password]").value = "wrong-password";
-    loginOutcome = json(
-      { error: { code: "invalid_credentials", message: "이메일 또는 비밀번호가 올바르지 않습니다." } },
-      401,
-    );
-    await loginForm.dispatch("submit");
+    // 쓰는 중 세션 끝남: 이동하지 않고 창, 새 탭 로그인 안내, 쓰던 글 그대로.
+    authState = { authenticated: true, user: { name: "테스트 사용자", email: "council@example.test" } };
+    const s2 = spawnSession(memory); const api2 = s2.ctx.window.PadiemCouncilApps;
+    await api2.init();
+    await sleep(20);
+    formOf(s2.root, "councilSnsOutput").value = "쓰던 글 그대로";
+    formOf(s2.root, "councilSnsResult").hidden = false;
+    const snsFormNode = formOf(s2.root, "councilSnsForm");
+    const movesBeforeLoss = moves.length;
+    api2.sessionLost();
+    await sleep(20);
+    phases.push({
+      name: "session_lapsed", state: api2.state(), panelHidden: find(s2, "councilAuthPanel").hidden,
+      status: text(find(s2, "councilAuthStatus")), hintHidden: find(s2, "councilAuthNewTabHint").hidden,
+      hintText: text(find(s2, "councilAuthNewTabHint")),
+      linkHidden: find(s2, "councilAuthLoginLink").hidden,
+      linkHref: find(s2, "councilAuthLoginLink").getAttribute("href"),
+      linkTarget: find(s2, "councilAuthLoginLink").getAttribute("target"),
+      linkRel: find(s2, "councilAuthLoginLink").getAttribute("rel"),
+      movedOnLoss: moves.length - movesBeforeLoss, draftKept: formOf(s2.root, "councilSnsOutput").value,
+    });
+    // 아직 로그인 전이면 창 그대로.
+    authState = { authenticated: false, methods: { google: true, password: true } };
+    await s2.ctx.document.dispatch("visibilitychange"); await sleep(30);
+    phases.push({
+      name: "return_still_signed_out", panelHidden: find(s2, "councilAuthPanel").hidden,
+      status: text(find(s2, "councilAuthStatus")), state: api2.state(),
+    });
+    // 같은 계정이면 창을 닫고 그대로 이어 쓴다(도구를 다시 만들지 않는다).
+    authState = { authenticated: true, user: { name: "테스트 사용자", email: "council@example.test" } };
+    await s2.ctx.document.dispatch("visibilitychange"); await sleep(40);
+    phases.push({
+      name: "same_account_resume", panelHidden: find(s2, "councilAuthPanel").hidden,
+      state: api2.state(), draftKept: formOf(s2.root, "councilSnsOutput").value,
+      sameFormNode: formOf(s2.root, "councilSnsForm") === snsFormNode,
+      resultHidden: formOf(s2.root, "councilSnsResult").hidden, moved: moves.length - movesBeforeLoss,
+    });
+
+    // 다른 계정: 이어 쓰지 않고 안내, 저장 요청 0회.
+    const s3 = spawnSession(memory); const api3 = s3.ctx.window.PadiemCouncilApps;
+    await api3.init();
+    await sleep(20);
+    formOf(s3.root, "councilSnsForm").querySelector("[name=event]").value = "오곡리 경로잔치";
+    await formOf(s3.root, "councilSnsForm").dispatch("submit");
+    await sleep(120);
+    api3.sessionLost();
+    await sleep(20);
+    authState = { authenticated: true, user: { name: "다른 사람", email: "other@example.test" } };
+    await s3.ctx.document.dispatch("visibilitychange");
+    await sleep(40);
+    const beforeSave = requests.length;
+    await find(s3, "councilSnsSave").dispatch("click");
     await sleep(40);
     phases.push({
-      name: "failed_login",
-      state: api.state(),
-      status: text(find(s0, "councilAuthStatus")),
-      passwordCleared: loginForm.querySelector("[name=password]").value === "",
-      panelHidden: find(s0, "councilAuthPanel").hidden,
-      anyToolBuilt: Boolean(formOf(s0.root, "councilSnsForm")),
-      requests: snapshot(),
+      name: "other_account", panelHidden: find(s3, "councilAuthPanel").hidden,
+      status: text(find(s3, "councilAuthStatus")), linkHidden: find(s3, "councilAuthLoginLink").hidden,
+      state: api3.state(), draftKept: formOf(s3.root, "councilSnsOutput").value,
+      saveEnabled: !find(s3, "councilSnsSave").disabled,
+      saveRequests: requests.slice(beforeSave).map((r) => r.method + " " + r.url),
     });
 
-    loginOutcome = null;
-    authState = { authenticated: true, user: { name: "테스트 사용자" } };
-    loginForm.querySelector("[name=password]").value = "right-password";
-    await loginForm.dispatch("submit");
-    await sleep(60);
-    phases.push({
-      name: "signed_in_continues",
-      state: api.state(),
-      badge: text(find(s0, "councilAuthBadge")),
-      panelHidden: find(s0, "councilAuthPanel").hidden,
-      status: text(find(s0, "councilAuthStatus")),
-      toolsBuilt: ["councilSpeechForm", "councilSnsForm", "councilMeetingForm"]
-        .map((id) => (formOf(s0.root, id) ? 1 : 0)).join(""),
-      selectedHidden: find(s0, "councilSnsBody").hidden,
-      otherHidden: find(s0, "councilSpeechBody").hidden,
-      ariaExpanded: card("sns").getAttribute("aria-expanded"),
-      activeClass: card("sns").classList.contains("active"),
-      otherActiveClass: card("speech").classList.contains("active"),
-      requests: snapshot(),
-    });
-
-    authState = { authenticated: false, methods: { google: true, password: true } };
-    chatResponseOverride = json(
-      { error: { code: "authentication_required", message: "로그인이 필요합니다." } },
-      401,
-    );
-    await formOf(s0.root, "councilSnsForm").dispatch("submit");
-    await sleep(60);
-    chatResponseOverride = null;
-    phases.push({
-      name: "session_lapsed",
-      state: api.state(),
-      badge: text(find(s0, "councilAuthBadge")),
-      panelHidden: find(s0, "councilAuthPanel").hidden,
-      status: text(find(s0, "councilAuthStatus")),
-      draftKept: (formOf(s0.root, "councilSnsOutput") || {}).value || "",
-      notice: text(find(s0, "councilSnsNotice")),
-      noticeTone: find(s0, "councilSnsNotice").dataset.tone || "",
-      saveDisabled: find(s0, "councilSnsSave").disabled,
-      requests: snapshot(),
-    });
-
-    const outcomes = loginAttempts.map((body) => Object.keys(body || {}).sort());
-    authState = { authenticated: true, user: { name: "테스트 사용자" } };
-    return {
-      phases,
-      loginAttemptKeys: outcomes,
-      endpoints: endpointSet(),
-      alerts,
-      pageErrors,
-    };
+    authState = { authenticated: true, user: { name: "테스트 사용자", email: "council@example.test" } };
+    return { phases, loginAttempts: loginAttempts.length, endpoints: endpointSet(), alerts, pageErrors };
   },
   async auth_states() {
     // #6127: five answers from the SAME status read. 200 {authenticated:false} is a
