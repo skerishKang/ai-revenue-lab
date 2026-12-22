@@ -4,6 +4,8 @@
   const VALID_LOCALES = ["ko", "en"];
   const TRUSTED_AUTH_SESSION_STATES = new Set(["pending", "unavailable", "unreachable", "guest", "signed_in", "expired"]);
   const attachmentCapabilities = window.PadiemAttachmentCapabilities;
+  // The language the person picked here (?lang= or the picker); null = never picked.
+  let chosenLocale = null;
   const nativeConfirm = typeof window.confirm === "function" ? window.confirm.bind(window) : null;
 
   const labels = { ko: {}, en: {} };
@@ -359,7 +361,7 @@
     const locale = normalizeLocale(lang) || "ko";
     const previous = document.documentElement.lang;
     document.documentElement.lang = locale;
-    if (persist) persistLocale(locale);
+    if (persist) { chosenLocale = locale; persistLocale(locale); }
     applyStaticBindings(locale);
     syncAttachmentCapabilityCopy(locale);
     syncGlassCopy(locale);
@@ -384,14 +386,18 @@
 
   function init() {
     installConfirmLocalization();
-    apply(getUrlLocale() || "ko", false);
+    chosenLocale = getUrlLocale();
+    apply(chosenLocale || "ko", false);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-locale-value]");
       const requested = button ? normalizeLocale(button.dataset.localeValue) : null;
       if (requested) apply(requested, true);
     });
-    window.addEventListener("popstate", () => apply(getUrlLocale() || "ko", false));
+    window.addEventListener("popstate", () => {
+      chosenLocale = getUrlLocale();
+      apply(chosenLocale || "ko", false);
+    });
   }
 
   // Browser-level network failures keep their English diagnostic text in
@@ -412,7 +418,7 @@
   }
 
   window.__padiemLocale = {
-    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale,
+    VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale, getChosen: () => chosenLocale,
     text: (key, variables = null) => text(key, getCurrent(), variables),
     errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
