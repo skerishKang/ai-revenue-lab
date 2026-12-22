@@ -34,7 +34,8 @@ async def verify_published(candidate, *, transport=None) -> None:
             release = (manifest["schema"], manifest["version"])
         except (ValueError, KeyError, TypeError) as exc:
             raise CandidateMismatch("manifest shape") from exc
-        if release != (1, candidate["version"]) or named != [item[:2] for item in expected]:
+        pair = [(name, digest) for name, digest, _url in expected]
+        if release != (1, candidate["version"]) or named != pair:
             raise CandidateMismatch("manifest pair")
         for (_, _, url), size in zip(expected, sizes, strict=True):
             head = await client.head(url)
