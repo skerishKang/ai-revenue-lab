@@ -390,6 +390,11 @@ def test_com2_queue_cleanup_runs_before_chat_batch_and_skips_pc_tables():
     events = []
 
     class QueueCleanup:
+        async def list_links(self, *, user_id):
+            # 2단계: 탈퇴 정리 대상 기기는 큐가 지우기 전에 큐에서 읽는다.
+            events.append(("queue_links", user_id))
+            return []
+
         async def delete_account_pc_data(self, *, user_id):
             events.append(("queue", user_id))
             return True
@@ -416,7 +421,7 @@ def test_com2_queue_cleanup_runs_before_chat_batch_and_skips_pc_tables():
         origin=BASE,
     )
     assert response.status_code == 200, response.text
-    assert events == [("queue", uid), ("chat_batch", None)]
+    assert events == [("queue_links", uid), ("queue", uid), ("chat_batch", None)]
     # These rows remain in Chat's test DB because the COM2 queue owns them.
     for table in ("pc_pairing_codes", "pc_install_tokens", "pc_device_links"):
         assert db.conn.execute(
@@ -441,6 +446,9 @@ def test_com2_queue_failure_keeps_chat_data_and_returns_queue_unavailable():
         return await original_batch(statements)
 
     class QueueFailure:
+        async def list_links(self, *, user_id):
+            return []
+
         async def delete_account_pc_data(self, *, user_id):
             raise OSError("queue unavailable")
 
@@ -1416,6 +1424,9 @@ def test_internal_account_delete_rpc_com2_queue_cleanup_and_failure_containment(
     fail_queue = True
 
     class QueueCleanup:
+        async def list_links(self, *, user_id):
+            return []
+
         async def delete_account_pc_data(self, *, user_id):
             events.append(("queue", user_id))
             if fail_queue:
