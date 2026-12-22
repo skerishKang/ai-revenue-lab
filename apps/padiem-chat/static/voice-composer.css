@@ -251,7 +251,7 @@
   position: absolute;
   z-index: 30;
   top: 38px;
-  right: 8px;
+  left: 8px;
   width: 210px;
   max-width: 90vw;
   background: var(--starter-panel-bg);

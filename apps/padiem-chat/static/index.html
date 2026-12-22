@@ -238,7 +238,7 @@
           <span class="account-name" id="accountName" hidden></span>
           <span id="loginPending" aria-hidden="true" style="display:inline-block;width:80px;height:36px"></span>
           <button class="login-button" id="loginButton" type="button" disabled aria-disabled="true" data-locale-key="login" data-locale-title="login-title" title="Google 계정으로 로그인" hidden>로그인</button>
-          <button class="profile-guest-menu-button" id="profileGuestMenuButton" type="button" aria-haspopup="menu" aria-controls="profileMenu" aria-expanded="false" data-locale-aria-label="account-profile-toggle" aria-label="계정 메뉴 열기"><span aria-hidden="true">▾</span></button>
+          <button class="profile-guest-menu-button" id="profileGuestMenuButton" type="button" aria-haspopup="menu" aria-controls="profileMenu" aria-expanded="false" data-locale-aria-label="account-profile-toggle" data-locale-title="account-profile-toggle" data-padiem-tooltip="계정 및 설정 열기" aria-label="계정 및 설정 열기"><span aria-hidden="true">▾</span></button>
           <div class="profile-menu" id="profileMenu" role="menu" aria-label="프로필 메뉴" hidden>
             <button class="settings-button" id="settingsButton" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" aria-expanded="false"><span class="side-icon" aria-hidden="true">⚙</span><span id="settingsButtonLabel" data-locale-key="settings">설정</span></button>
             <button class="side-item" id="connectorsNavButton" type="button" aria-current="false" aria-controls="connectorsView"><span class="side-icon" aria-hidden="true">⇄</span><span data-locale-key="nav-connectors">앱 연결</span></button>
@@ -1095,7 +1095,7 @@
             <button type="button" class="empty-login-hint-action" id="guestLoginEntryButton" data-locale-key="guest-login-hint-action">로그인</button>
           </p>
           <div class="starter-grid" aria-label="추천 질문">
-            <button type="button" class="starter" id="pcConnectStarter" aria-haspopup="dialog" aria-expanded="false" data-pc-connect-starter="true"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span><span><strong data-locale-key="pc-connect-title">내 컴퓨터</strong><small data-pc-connect-state aria-live="polite">확인 중…</small></span></button>
+            <button type="button" class="starter" id="pcConnectStarter" aria-haspopup="dialog" aria-expanded="false" data-pc-connect-starter="true"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span><span><strong data-locale-key="pc-connect-title">내 컴퓨터</strong><small class="pc-connect-purpose" data-locale-key="pc-connect-purpose">내 PC 파일 찾고 정리하기</small><small data-pc-connect-state aria-live="polite">확인 중…</small></span></button>
             <button type="button" class="starter" data-prompt="이번 주말 가족과 집 근처에서 할 만한 일을 추천해줘" data-skill="plan"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"></path></svg></span><span><strong data-locale-key="life-title">생활 도움</strong><small data-locale-key="life-copy">일상 질문과 계획 세우기</small></span></button>
             <div class="document-starter-shell">
               <button type="button" class="starter" id="documentStarterButton"><span class="starter-icon" aria-hidden="true"><svg class="starter-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H5V3z"></path><path d="M14 3v6h6M8 13h8M8 17h8"></path></svg></span><span><strong data-locale-key="document-upload-title">파일 업로드</strong><small data-locale-key="document-upload-copy">파일을 붙여 질문하기</small></span></button>
@@ -1471,6 +1471,8 @@
   <script src="./locale-utility.js"></script>
   <script src="./locale-feedback-news.js"></script>
   <script src="./locale.js"></script>
+  <!-- #10292: the supported-formats panel reads the accepted formats from the capability truth. -->
+  <script src="./document-formats-panel.js"></script>
   <script src="./connector-vocabulary.js"></script>
   <script src="./pc-connection-display.js"></script>
   <script src="./connector-pages.js" defer></script>
