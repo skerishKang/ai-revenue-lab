@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
 
-from .auth import SESSION_COOKIE, decode_session_claims
+from .auth import SESSION_COOKIE, decode_session_claims, oauth_return_target
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
@@ -121,14 +121,17 @@ _RESTART_PAGE = (
     '<h1>로그인을 처음부터 다시 시작해 주세요</h1>'
     '<p>이 로그인 요청은 이 주소에서 시작한 로그인과 맞지 않습니다. 로그인 창을 연 지 '
     '10분이 지났거나, 다른 주소에서 시작했거나, 브라우저가 쿠키를 막은 경우입니다.</p>'
-    '<a class="button" href="' + RESTART_LOGIN_PATH + '">다시 로그인</a>'
+    '<a class="button" href="{restart}">다시 로그인</a>'
     '<p><code>{code}</code></p></main></body></html>'
 )
 
 
-def _restart_login_response(code, headers):
+def _restart_login_response(code, headers, request=None):
     """The 400 answer for a mismatched callback: what happened, and the way back in."""
-    return HTMLResponse(_RESTART_PAGE.replace('{code}', code), status_code=400, headers=headers)
+    href = _restart_login_href(request)
+    return HTMLResponse(
+        _RESTART_PAGE.replace('{restart}', href).replace('{code}', code),
+        status_code=400, headers=headers)
 
 
 _RETRY_LATER_STYLE = (
@@ -163,7 +166,7 @@ def _retry_later_page(request) -> str:
             '<meta name="robots" content="noindex"><title>' + title + '</title>'
             '<style>' + _RETRY_LATER_STYLE + '</style></head><body><main>'
             '<h1>' + title + '</h1><p>' + body + '</p>'
-            '<a class="button" href="' + RESTART_LOGIN_PATH + '">' + action + '</a>'
+            '<a class="button" href="' + _restart_login_href(request) + '">' + action + '</a>'
             '</main></body></html>')
 
 
@@ -382,6 +385,16 @@ def login_return_target(request):
     return safe_login_return(request.cookies.get(LOGIN_RETURN_COOKIE))
 
 
+def _restart_login_href(request):
+    """Keep an allowlisted council/admin return across the restart page link."""
+    if request is None:
+        return RESTART_LOGIN_PATH
+    cookies = getattr(request, 'cookies', None)
+    raw = cookies.get(LOGIN_RETURN_COOKIE) if hasattr(cookies, 'get') else None
+    target = oauth_return_target(safe_login_return(raw))
+    return RESTART_LOGIN_PATH + ('?' + urlencode({'return_to': target}) if target else '')
+
+
 def clear_login_return_cookie(response):
     response.delete_cookie(LOGIN_RETURN_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
     return response
@@ -444,6 +457,12 @@ class SharedLoginFlow(ComparisonFlow):
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         data = _encoded({'state': state, 'verifier': verifier, 'exp': int(self.clock()) + 600})
         cookie = data + '.' + _b64(self._mac(b'shared-login', data.encode('ascii')))
+        request_query = getattr(request, 'query_params', None)
+        requested_return = oauth_return_target(
+            request_query.get('return_to') if hasattr(request_query, 'get') else None)
+        request_cookies = getattr(request, 'cookies', None)
+        existing_return = (request_cookies.get(LOGIN_RETURN_COOKIE)
+                           if hasattr(request_cookies, 'get') else None)
         params = {
             'client_id': self.client_id,
             'redirect_uri': self.callback_for(request),
@@ -462,6 +481,13 @@ class SharedLoginFlow(ComparisonFlow):
         response = RedirectResponse(AUTH + '/login?' + query, status_code=302,
                                     headers={'cache-control': 'no-store', 'referrer-policy': 'no-referrer'})
         response.set_cookie(STATE_COOKIE, cookie, secure=True, httponly=True, samesite='lax', path='/', max_age=600)
+        if requested_return is not None:
+            set_login_return_cookie(response, requested_return)
+        elif oauth_return_target(existing_return) is not None:
+            # A Chat login without return_to must not inherit a leftover
+            # council/admin return. The mcp_oauth cookie (/oauth/...) is not
+            # in that allowlist, so this leaves the PC connection flow alone.
+            response.delete_cookie(LOGIN_RETURN_COOKIE, path='/', secure=True, httponly=True, samesite='lax')
         return response
 
     async def finish_login(self, request):
@@ -618,7 +644,7 @@ class SharedLoginFlow(ComparisonFlow):
                   f'{" " + " ".join(detail_fields) if detail_fields else ""}', flush=True)
             if ((stage == 'validate_flow' and code in _FLOW_RESTART_CODES)
                     or (stage == 'exchange' and code in _EXCHANGE_RESTART_CODES)):
-                response = _restart_login_response(code, headers)
+                response = _restart_login_response(code, headers, request)
             else:
                 # #7699: a browser is on this URL. Answer with the retry page,
                 # not raw JSON; the 503 itself stays retryable.
