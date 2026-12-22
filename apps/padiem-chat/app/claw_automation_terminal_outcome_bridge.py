@@ -488,24 +488,13 @@ async def execute_and_project_scheduled_occurrence(
 # before it could record a result. It is the row's own error_message, so the
 # run history the browser reads shows this sentence and never a success.
 INTERRUPTED_RESULT_MESSAGE = "실행 중에 멈춰 결과를 확인하지 못했습니다"
+#: 실행하지 않고 끝낸 두 경우의, 사용자가 이력에서 읽는 이유(고정 문구).
+MEMBERSHIP_REFUSED_RESULT_MESSAGE = "이용 승인이 없어 실행하지 않았습니다"
+STALE_SKIPPED_RESULT_MESSAGE = "제때 실행하지 못해 건너뛰었습니다"
 
 
-async def finalize_interrupted_scheduled_run(
-    *,
-    store: ScheduledOutcomeStore,
-    rule: Any,
-    scheduled_run: Any,
-    completed_at: datetime,
-) -> ScheduledOutcomeProjection:
-    """End one RUNNING scheduled row as FAILED without dispatching it.
-
-    The caller has already proven that the process which claimed the row is
-    gone; this only records the existing terminal state and the plain-language
-    reason through the single projection write call site of this module. A row
-    that is not RUNNING is returned unchanged, so a second caller can never
-    rewrite a terminal result.
-    """
-
+async def _pending_row_for_plan(*, store: ScheduledOutcomeStore, rule: Any, scheduled_run: Any):
+    """이 실행의 지금 행과 계획. 규칙이 사라졌거나 옛 규칙이어도 그 행의 신원으로 읽는다."""
     plan = None
     current = None
     if rule is not None:
@@ -528,6 +517,63 @@ async def finalize_interrupted_scheduled_run(
             run=SimpleNamespace(run_id=scheduled_run.run_id),
         )
         current = scheduled_run
+    return plan, current
+
+
+async def finalize_unexecuted_scheduled_run(
+    *,
+    store: ScheduledOutcomeStore,
+    rule: Any,
+    scheduled_run: Any,
+    message: str,
+    completed_at: datetime,
+) -> ScheduledOutcomeProjection:
+    """End one PENDING scheduled row as FAILED with a plain-language reason.
+
+    Only a row that is still PENDING is ended, and the write goes through this
+    module's one terminal projection call site; a row another caller already
+    claimed or ended is returned unchanged. No dispatch happens here.
+    """
+
+    if not isinstance(message, str) or not message.strip():
+        raise ScheduledOutcomeProjectionError("a refusal needs its plain-language reason")
+    plan, current = await _pending_row_for_plan(
+        store=store, rule=rule, scheduled_run=scheduled_run,
+    )
+    if current.status is not ClawScheduledRunStatus.PENDING:
+        return ScheduledOutcomeProjection(current, None, current.output)
+    projection = _project_status(
+        store=store,
+        plan=plan,
+        current=current,
+        status=ClawScheduledRunStatus.FAILED,
+        completed_at=completed_at,
+        error_message=message,
+        outcome=None,
+        output=None,
+    )
+    return await _await_projection(projection)
+
+
+async def finalize_interrupted_scheduled_run(
+    *,
+    store: ScheduledOutcomeStore,
+    rule: Any,
+    scheduled_run: Any,
+    completed_at: datetime,
+) -> ScheduledOutcomeProjection:
+    """End one RUNNING scheduled row as FAILED without dispatching it.
+
+    The caller has already proven that the process which claimed the row is
+    gone; this only records the existing terminal state and the plain-language
+    reason through the single projection write call site of this module. A row
+    that is not RUNNING is returned unchanged, so a second caller can never
+    rewrite a terminal result.
+    """
+
+    plan, current = await _pending_row_for_plan(
+        store=store, rule=rule, scheduled_run=scheduled_run,
+    )
     if current.status is not ClawScheduledRunStatus.RUNNING:
         return ScheduledOutcomeProjection(current, None, current.output)
     projection = _project_status(
@@ -545,8 +591,11 @@ async def finalize_interrupted_scheduled_run(
 
 __all__ = [
     "INTERRUPTED_RESULT_MESSAGE",
+    "MEMBERSHIP_REFUSED_RESULT_MESSAGE",
+    "STALE_SKIPPED_RESULT_MESSAGE",
     "ScheduledOutcomeProjection",
     "finalize_interrupted_scheduled_run",
+    "finalize_unexecuted_scheduled_run",
     "ScheduledOutcomeProjectionError",
     "execute_and_project_scheduled_occurrence",
     "project_p01_outcome_to_scheduled_run",
