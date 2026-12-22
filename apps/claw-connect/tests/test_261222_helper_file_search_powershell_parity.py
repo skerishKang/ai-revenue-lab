@@ -302,6 +302,8 @@ def _closed(tmp_path):
     for name in ("가", "나 닫힘", "다"):
         (root / name).mkdir(parents=True)
         (root / name / "보고서.txt").write_bytes(b"x")
+    for folder in (*root.iterdir(), root):
+        os.utime(folder)  # a folder's time in its parent's record is otherwise written a moment later
     (tmp_path / "state").mkdir()
     user = os.environ.get("USERNAME", "")
     shut = root / "나 닫힘"
