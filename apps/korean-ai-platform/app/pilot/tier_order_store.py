@@ -57,6 +57,28 @@ class TierOrderError(ValueError):
 
 
 @dataclass(frozen=True)
+class KnownModel:
+    """One registered model row as the order logic sees it."""
+
+    capabilities: frozenset[str]
+    enabled: bool = True
+
+
+def model_info(entry: object) -> KnownModel:
+    """Read a registry entry from a KnownModel, a mapping or a legacy capability set."""
+    if isinstance(entry, KnownModel):
+        return entry
+    if isinstance(entry, dict):
+        capabilities = entry.get("capabilities")
+        return KnownModel(frozenset(capabilities or ()), entry.get("enabled", True) is not False)
+    if (isinstance(entry, (tuple, list)) and len(entry) == 2
+            and isinstance(entry[0], (set, frozenset, list, tuple))
+            and isinstance(entry[1], bool)):
+        return KnownModel(frozenset(entry[0]), entry[1])
+    return KnownModel(frozenset(entry or ()), True)
+
+
+@dataclass(frozen=True)
 class GradeOrder:
     """One grade's stored order: full list, temporarily off, image order."""
 
@@ -152,20 +174,31 @@ def validate_grade(grade: str, raw: object, registered: dict[str, frozenset[str]
     order = _id_list(raw["order"], f"{grade} 순서")
     disabled = _id_list(raw["disabled"], f"{grade} 잠시 끔 목록")
     image_order = _id_list(raw["image_order"], f"{grade} 사진용 순서")
-    for model_id in order:
-        if model_id not in registered:
-            raise TierOrderError("model_order_unknown_model", f"등록되지 않은 모델입니다: {model_id}")
     for model_id in disabled:
         if model_id not in order:
             raise TierOrderError("model_order_disabled_not_in_order", f"순서에 없는 모델은 잠시 끌 수 없습니다: {model_id}")
     off = frozenset(disabled)
+    for model_id in order:
+        if model_id not in registered:
+            raise TierOrderError("model_order_unknown_model", f"등록되지 않은 모델입니다: {model_id}")
+        if not model_info(registered[model_id]).enabled:
+            raise TierOrderError(
+                "model_order_model_disabled",
+                f"등록부에서 사용 안 함으로 표시된 모델은 순서에 넣을 수 없습니다: {model_id}",
+            )
     enabled = [model_id for model_id in order if model_id not in off]
     if len(enabled) < 1:  # tier-limit-keep: 1 켜진 후보가 하나도 없으면 등급을 비울 수 없다
         raise TierOrderError("model_order_empty_grade", f"{grade} 등급에 켜진 후보가 없습니다. 하나 이상 켜 두어야 합니다.")
     for model_id in image_order:
         if model_id not in registered:
             raise TierOrderError("model_order_unknown_model", f"등록되지 않은 모델입니다: {model_id}")
-        if "image" not in registered[model_id]:
+        info = model_info(registered[model_id])
+        if not info.enabled:
+            raise TierOrderError(
+                "model_order_model_disabled",
+                f"등록부에서 사용 안 함으로 표시된 모델은 순서에 넣을 수 없습니다: {model_id}",
+            )
+        if "image" not in info.capabilities:
             raise TierOrderError("model_order_image_capability", f"사진을 읽지 못하는 모델은 사진용 순서에 넣을 수 없습니다: {model_id}")
     return GradeOrder(order=order, disabled=off, image_order=image_order)
 
@@ -190,19 +223,25 @@ def _filter_grade(grade: str, raw: object, registered: dict[str, frozenset[str]]
     skipped: list[dict] = []
     order: list[str] = []
     for model_id in raw_order:
-        if model_id in registered:
-            order.append(model_id)
-        else:
+        if model_id not in registered:
             skipped.append({"grade": grade, "model_id": model_id, "reason": "model_not_registered"})
+        elif not model_info(registered[model_id]).enabled:
+            skipped.append({"grade": grade, "model_id": model_id, "reason": "model_disabled"})
+        else:
+            order.append(model_id)
     off = frozenset(model_id for model_id in raw_disabled if model_id in order)
     image_order: list[str] = []
     for model_id in raw_image:
         if model_id not in registered:
             skipped.append({"grade": grade, "model_id": model_id, "reason": "model_not_registered"})
-        elif "image" not in registered[model_id]:
-            skipped.append({"grade": grade, "model_id": model_id, "reason": "model_cannot_read_image"})
         else:
-            image_order.append(model_id)
+            info = model_info(registered[model_id])
+            if not info.enabled:
+                skipped.append({"grade": grade, "model_id": model_id, "reason": "model_disabled"})
+            elif "image" not in info.capabilities:
+                skipped.append({"grade": grade, "model_id": model_id, "reason": "model_cannot_read_image"})
+            else:
+                image_order.append(model_id)
     if not order:
         skipped.append({"grade": grade, "model_id": None, "reason": "grade_has_no_registered_candidate"})
         return None, skipped

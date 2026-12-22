@@ -29,6 +29,7 @@ ALPHA = "example-a/alpha"
 BETA = "example-a/beta"
 GAMMA = "example-b/gamma"
 DELTA = "example-b/delta"
+OFF = "example-b/off"
 GRADES = ("free", "plus", "pro", "max", "admin")
 
 
@@ -71,6 +72,7 @@ def _document() -> dict:
             _row("example-a", "beta", ["chat"]),
             _row("example-b", "gamma", ["chat", "image"]),
             _row("example-b", "delta", ["chat"]),
+            {**_row("example-b", "off", ["chat", "image"]), "enabled": False},
         ],
         "tiers": {
             "free": {"primary": ALPHA, "fallback": [BETA], "image_order": [GAMMA]},
@@ -688,6 +690,49 @@ def test_registry_unavailable_matches_main_without_fallbacks(client, registry, m
     decision = router_core.resolve_manual_route(ALPHA, product_tier="free")
     assert decision.eligible_fallback == []
     assert decision.reason_codes == ["manual_selection"]
+
+
+def test_saving_a_disabled_registered_model_is_refused(client, registry):
+    refused = post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([ALPHA, OFF]),
+    }})
+    assert refused.status_code == 400
+    assert refused.json()["error"]["code"] == "model_order_model_disabled"
+    assert "사용 안 함" in refused.json()["error"]["message"]
+    assert not store.order_path().exists()
+    off_but_listed = post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([ALPHA, OFF], disabled=[OFF]),
+    }})
+    assert off_but_listed.status_code == 400
+    assert off_but_listed.json()["error"]["code"] == "model_order_model_disabled"
+    image = post(client, ORDER, {"expected_version": 0, "grades": {
+        "free": _grade([ALPHA], image_order=[OFF]),
+    }})
+    assert image.status_code == 400
+    assert image.json()["error"]["code"] == "model_order_model_disabled"
+
+
+def test_a_model_disabled_after_saving_is_skipped_and_reported(client, registry, caplog):
+    store.order_path().write_text(json.dumps({
+        "schema_version": 1, "version": 2, "updated_at": "2026-12-22T00:00:00+00:00",
+        "grades": {
+            "free": _grade([ALPHA, OFF], image_order=[OFF]),
+            "plus": _grade([BETA, ALPHA]),
+        },
+        "history": [],
+    }), encoding="utf-8")
+    store.clear_log_state()
+    with caplog.at_level(logging.WARNING, logger="app.pilot.tier_order_store"):
+        assert tier_fallback.tier_primary_for_grade("free") == ALPHA
+        assert tier_fallback.effective_tier_fallback()["free"] == ()
+        assert tier_fallback.tier_primary_for_grade("plus") == BETA
+        assert any("model_disabled" in r.getMessage() for r in caplog.records)
+    view = get(client, ORDER).json()
+    assert view["status"] == "ok"
+    reasons = {(item["grade"], item["model_id"], item["reason"]) for item in view["skipped"]}
+    assert ("free", OFF, "model_disabled") in reasons
+    assert view["effective"]["plus"]["order"] == [BETA, ALPHA]
+    assert view["effective"]["free"]["order"] == [ALPHA]
 
 
 # --- 8. the route uses the existing caller proof -----------------------------
