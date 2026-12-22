@@ -22,6 +22,10 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
   sequence and body, new nonce, after the same interval.
 * Quiet. One short line per change; never a key, a signature, a nonce, a command, its output or
   a whole PC identity.
+* File reads (#9124 files). On Windows the helper also says at every take that it runs file reads
+  (``X-Padiem-Device-Files: 1``) and accepts a job that carries ``file_op``: one folder page or one
+  text byte range, done by the helper itself in this user session (``helper_file_ops``), never as a
+  shell command. A read may run again after its lease ran out; it changes nothing on the PC.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
   (``browser_op``). Such a job starts only after the strict stop read confirms it is not stopped,
@@ -64,6 +68,7 @@ SEQ_HEADER = "X-Padiem-Report-Seq"
 REPORT_PROOF_HEADER = "X-Padiem-Report-Proof"
 CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
+FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
@@ -77,6 +82,7 @@ _JOB_FIELDS = frozenset({"dispatch_id", "attempt", "lease_until", "kind", "comma
                          "operation", "read_only", "expires_at"})
 _JOB_CANCEL_FIELDS = frozenset({"cancel_poll_url", "cancel_token"})
 _JOB_BROWSER_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"browser_op"}
+_JOB_FILES_FIELDS = _JOB_FIELDS | _JOB_CANCEL_FIELDS | {"file_op"}
 _CANCEL_TOKEN = re.compile(r"[0-9a-f]{64}")  # tier-limit-keep: 3 server capability format
 
 
@@ -108,7 +114,7 @@ class JobsDoor:
     """The two signed requests of the direct path: take a job, report a piece of one."""
 
     def __init__(self, *, door: HelperDoorClient, key: Any, take_post: Post, report_post: Post,
-                 cancel_host: str | None = None, browser: bool = False) -> None:
+                 cancel_host: str | None = None, browser: bool = False, files: bool = False) -> None:
         self.door = door
         self._key = key
         self._take_post = take_post
@@ -116,6 +122,8 @@ class JobsDoor:
         self._cancel_host = cancel_host
         #: #105: this helper runs browser steps, so it says so and takes jobs that name one.
         self._browser = browser is True
+        #: #9124 files: this helper runs file reads, so it says so and takes jobs that carry one.
+        self._files = files is True
 
     def _headers(self, message: Callable[[str, str], bytes]) -> dict[str, str]:
         sent_at, nonce = str(self.door.now()), secrets.token_hex(16)
@@ -134,6 +142,8 @@ class JobsDoor:
         headers[CANCEL_OPT_IN_HEADER] = "1"
         if self._browser:
             headers[BROWSER_OPT_IN_HEADER] = "1"
+        if self._files:
+            headers[FILES_OPT_IN_HEADER] = "1"
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:
@@ -153,7 +163,9 @@ class JobsDoor:
         job = payload.get("job")
         if job is None:
             return "empty", None, None
-        shapes = (_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS) + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
+        shapes = ((_JOB_FIELDS, _JOB_FIELDS | _JOB_CANCEL_FIELDS)
+                  + ((_JOB_BROWSER_FIELDS,) if self._browser else ())
+                  + ((_JOB_FILES_FIELDS,) if self._files else ()))
         if type(job) is not dict or set(job) not in shapes:
             return "refused", None, None
         return "job", job, None
@@ -456,7 +468,8 @@ class DirectHelper:
                  execute: Callable, status_path: Path | None = None,
                  job_wait: Callable[[float], bool] | None = None,
                  phone_execute: Callable | None = None,
-                 browser_execute: Callable | None = None) -> None:
+                 browser_execute: Callable | None = None,
+                 file_execute: Callable | None = None) -> None:
         self.door = door
         self.jobs = jobs
         self._secret = secret
@@ -469,6 +482,8 @@ class DirectHelper:
         self._phone_execute = phone_execute
         #: #105: the browser step runner, on Windows only; without it a browser job is refused.
         self._browser_execute = browser_execute
+        #: #9124 files: the file read runner; without it a job that carries a file operation is refused.
+        self._file_execute = file_execute
         #: Browser steps this helper has started, until their job expires: never run one twice.
         self._browser_started: dict[str, int] = {}
         self._runs: dict[str, JobRun] = {}
@@ -527,6 +542,14 @@ class DirectHelper:
             run = JobRun(job, jobs=self.jobs, execute=self._browser_execute if step else _refuse,
                          request=step, wait=self._job_wait or stop.wait, clock=self.door.now,
                          strict_start=step is not None)
+            self._launch(run)
+            return
+        if "file_op" in job:
+            from .helper_file_ops import file_request
+
+            file_op = file_request(job) if self._file_execute is not None else None
+            run = JobRun(job, jobs=self.jobs, execute=self._file_execute if file_op else _refuse,
+                         request=file_op, wait=self._job_wait or stop.wait, clock=self.door.now)
             self._launch(run)
             return
         request = build_request(job, self._secret)
@@ -652,7 +675,8 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
                         load_key: Callable | None = None, post_factory: Callable | None = None,
                         execute: Callable = _serve, limit: int | None = None,
                         phone_execute: Callable | None = None,
-                        browser_execute: Callable | None = None) -> DirectHandle | None:
+                        browser_execute: Callable | None = None,
+                        file_execute: Callable | None = None) -> DirectHandle | None:
     """Start the direct path when its settings file is there and the key is usable; else nothing."""
     if not secret_file:
         return None
@@ -685,15 +709,22 @@ def start_direct_helper(*, secret_file: str | None, secret: bytes, read_settings
         from .helper_browser_step import serve_browser_step
 
         browser_execute = serve_browser_step
+    if file_execute is None and sys.platform == "win32":
+        # #9124 files: file reads are plain file calls in this user session, on Windows.
+        from .helper_file_ops import serve_file_op
+
+        file_execute = serve_file_op
     make_post = post_factory or https_post
     door_post = make_post(settings.door_host)
     door = HelperDoorClient(key=key, post=door_post)
     jobs = JobsDoor(door=door, key=key, take_post=door_post, report_post=make_post(settings.report_host),
-                    cancel_host=settings.report_host, browser=browser_execute is not None)
+                    cancel_host=settings.report_host, browser=browser_execute is not None,
+                    files=file_execute is not None)
     helper = DirectHelper(door=door, jobs=jobs, secret=secret,
                           limit=processor_limit() if limit is None else limit,
                           execute=execute, status_path=status_path(),
-                          phone_execute=phone_execute, browser_execute=browser_execute)
+                          phone_execute=phone_execute, browser_execute=browser_execute,
+                          file_execute=file_execute)
     stop = threading.Event()
     thread = threading.Thread(target=helper.run, args=(stop,), name="padiem-helper-direct", daemon=True)
     thread.start()
