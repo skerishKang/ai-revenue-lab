@@ -1237,7 +1237,7 @@ def _model_first_done_frame(
     }
 
 
-def _answer_model_first(
+def _model_first_error_response(
     exc: BaseException, *, extra_fields: Mapping[str, str] | None = None,
 ):
     from .chat_pc_drive import ChatPCDriveError
