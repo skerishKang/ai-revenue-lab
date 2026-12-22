@@ -142,7 +142,8 @@ def _scope_devices(raw: Any) -> list[str]:
     return [item for item in parsed if isinstance(item, str) and item]
 
 
-async def _browser_context_keys(db: Any, user_id: str) -> list[str]:
+async def _browser_context_keys(db: Any, user_id: str,
+                                pc_link_devices: list[str] | None = None) -> list[str]:
     """Every browser-continuity object this account can have written.
 
     The object key hashes (owner, token, device); a token may be pointed at
@@ -169,10 +170,14 @@ async def _browser_context_keys(db: Any, user_id: str) -> list[str]:
     for raw in scopes:
         devices.extend(device for device in _scope_devices(raw) if device not in devices)
     # The device id an MCP principal carries is the PC link's mesh node id.
+    # 2단계: 큐가 PC 연결의 원본이면 호출자가 큐에서 읽은 기기를 넘긴다(Chat DB 표는 읽지 않는다).
+    for device in pc_link_devices or ():
+        if isinstance(device, str) and device and device not in devices:
+            devices.append(device)
     for table, column in (
         ("padiem_mcp_audit", "device_id"),
         ("padiem_mcp_approvals", "device_id"),
-        ("pc_device_links", "mesh_node_id"),
+        *((("pc_device_links", "mesh_node_id"),) if pc_link_devices is None else ()),
     ):
         if await _table_exists(db, table):
             for device in await _column_values(
@@ -189,6 +194,7 @@ async def _browser_context_keys(db: Any, user_id: str) -> list[str]:
 
 async def collect_cleanup_targets(
     db: Any, user_id: str, *, google_workspace_ref: str | None = None,
+    pc_link_devices: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Every external item of this account, read before the deletion batch.
 
@@ -224,7 +230,7 @@ async def collect_cleanup_targets(
             segment = _plain_segment(conversation_id)
             if segment is not None:
                 add(KIND_R2_PREFIX, CONTEXT_PREFIX + segment + "/")
-    for key in await _browser_context_keys(db, user_id):
+    for key in await _browser_context_keys(db, user_id, pc_link_devices):
         add(KIND_R2_KEY, key)
     add(KIND_R2_PREFIX, ATTACHMENT_PREFIX + owner + "/")
     add(KIND_R2_PREFIX, PROJECT_PREFIX + owner + "/")

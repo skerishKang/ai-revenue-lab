@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from .d1_rows import rows_from_result
+from .pc_store_guard import PcStoreMisrouted
 
 MEMBER_ID = re.compile(r"usr_[0-9a-f]{32}\Z")
 _QUERY = re.compile(r"[0-9A-Za-z_.@가-힣 -]{1,80}\Z")
@@ -43,6 +44,8 @@ class D1OpsMemberStore:
     async def _rows(self, sql: str, *values):
         try:
             result = await self._db.prepare(sql).bind(*values).run()
+        except PcStoreMisrouted:
+            raise
         except Exception:
             raise OpsMemberUnavailable() from None
         return [dict(row.to_py() if callable(getattr(row, "to_py", None)) else row)
@@ -91,13 +94,18 @@ class D1OpsMemberStore:
         counts = await self._rows(
             "SELECT"
             " (SELECT COUNT(*) FROM product_feedback f WHERE f.user_id = ?) AS feedback,"
-            " (SELECT COUNT(*) FROM conversations c WHERE c.user_id = ? AND c.deleted_at IS NULL) AS conversations,"
-            " (SELECT COUNT(*) FROM pc_device_links p WHERE p.user_id = ?"
-            "   AND p.state = 'active') AS pc_links",
-            user_id, user_id, user_id)
+            " (SELECT COUNT(*) FROM conversations c WHERE c.user_id = ? AND c.deleted_at IS NULL) AS conversations",
+            user_id, user_id)
         member["conversation_count"] = counts[0]["conversations"]
-        member["pc_link_count"] = counts[0]["pc_links"]
         member["feedback_count"] = counts[0]["feedback"]
+        try:
+            links = await self._rows(
+                "SELECT COUNT(*) AS pc_links FROM pc_device_links p WHERE p.user_id = ?"
+                " AND p.state = 'active'", user_id)
+            member["pc_link_count"] = links[0]["pc_links"]
+        except PcStoreMisrouted:
+            # 운영 호스트: PC 연결 수의 원본은 큐다. 라우트가 큐에서 센다(못 세면 확인 실패).
+            member["pc_link_count"] = None
         feedback = await self._rows(
             "SELECT id, body, status, created_at FROM product_feedback"
             " WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20",
