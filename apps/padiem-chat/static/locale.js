@@ -65,7 +65,13 @@
   }
 
   // URL ?lang= for this page, then the language button's remembered choice.
+  let initialLocaleCache = null;
   function preferredLocale() {
+    if (initialLocaleCache !== null) {
+      const value = initialLocaleCache;
+      initialLocaleCache = null;
+      return value;
+    }
     return getUrlLocale() || readStoredLocale();
   }
 
@@ -175,7 +181,7 @@
   function applyStaticBindings(lang) {
     const textBindings = [
       ["#newChatButton span:last-child", "new-chat"], ["#sidebarSearchButton span:last-child", "search"], ["#projectsNavButton span:nth-child(2)", "projects"], ["#outputsNavButton span:nth-child(2)", "saved"],
-      [".empty-copy", "copy"], ["#pcConnectStarter strong", "pc-connect-title"], [".starter:nth-child(2) strong", "life-title"], [".starter:nth-child(2) small", "life-copy"],
+      [".empty-copy", "copy"], ["#pcConnectStarter strong", "pc-connect-title"], ["#pcConnectStarter [data-pc-connect-state]", "claw-home-computer-setup"], [".starter:nth-child(2) strong", "life-title"], [".starter:nth-child(2) small", "life-copy"],
       [".starter:nth-child(3) strong", "document-title"], ["#attachmentButton span:last-child", "file"], [".sidebar-footer span:last-child", "footer"],
       ["#projectsTitle", "projects"], ["#projectsEmpty", "projects-empty"], ["#historyTitle", "history-title"], ["#historyEmpty", "history-empty"], ["#outputsTitle", "saved"], ["#outputsEmpty", "outputs-empty"],
       ["#writingStarterButton strong", "writing-starter-title"], ["#writingStarterButton small", "writing-starter-copy"], [".project-banner-copy > span", "project-banner"], ["#editProjectButton", "project-edit"], ["#exitProjectButton", "project-exit"],
@@ -452,5 +458,18 @@
   };
 
   window.addEventListener("padiem:capabilitychange", syncLoginButtonFromCapability);
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true }); else init();
+  let initialized = false;
+  function boot() {
+    if (initialized) return;
+    initialized = true;
+    init();
+  }
+  initialLocaleCache = preferredLocale();
+  if (initialLocaleCache === "en" && document.body && document.body.children.length > 0) {
+    boot();
+  } else if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
 })();
