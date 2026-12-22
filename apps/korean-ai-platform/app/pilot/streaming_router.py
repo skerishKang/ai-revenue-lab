@@ -5,8 +5,9 @@ already-resolved RouteDecision with the bounded Slice-11 OpenRouter streaming
 primitive.
 
 Safety boundary:
-- before the first non-empty content delta, only existing fallback-eligible
-  errors may advance to the next already-resolved candidate;
+- before the first non-empty content delta, only candidate-attributable
+  failures (the shared fallback policy in router_core) may advance to the
+  next already-resolved candidate;
 - the first non-empty content delta commits the route;
 - after commitment, provider/model fallback is forbidden.
 
@@ -23,15 +24,12 @@ from typing import Any
 
 from app.pilot.errors import (
     PilotError,
-    UpstreamRateLimited,
-    UpstreamServerError,
-    UpstreamTimeout,
 )
 from app.pilot.stream_types import (
     StreamEvent,
     StreamUsage,
 )
-from app.pilot.router_core import RouteDecision
+from app.pilot.router_core import RouteDecision, is_error_fallback_allowed
 
 
 StreamCall = Callable[..., AsyncIterator[StreamEvent]]
@@ -130,7 +128,14 @@ def _decision_candidates(decision: RouteDecision) -> tuple[StreamingRouteCandida
 
 
 def _is_precommit_fallback_error(exc: BaseException) -> bool:
-    return isinstance(exc, (UpstreamRateLimited, UpstreamTimeout, UpstreamServerError))
+    # Owner decision 2026-12-22: the shared policy decides. Every
+    # candidate-attributable failure advances to the next-ranked candidate
+    # before the first visible token; a request rejected before dispatch and
+    # unknown internal exceptions stay terminal.
+    code = getattr(exc, "code", None)
+    if not isinstance(code, str):
+        return False
+    return is_error_fallback_allowed(code, reason=getattr(exc, "reason", None))
 
 
 def _safe_error_code(exc: BaseException) -> str:
@@ -306,6 +311,8 @@ async def stream_routed_chat_completions(
                 and index < len(candidates)
             )
             if can_fallback:
+                # No same-candidate retry and no wait: the walk goes straight
+                # to the next-ranked candidate.
                 continue
 
             yield _router_event(

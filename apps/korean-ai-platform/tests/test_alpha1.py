@@ -465,15 +465,21 @@ class TestFallbackLogic:
     def test_403_falls_back_to_the_next_candidate(self):
         assert is_error_fallback_allowed("upstream_auth_failed") is True
 
-    def test_missing_key_no_fallback(self):
-        assert is_error_fallback_allowed("missing_provider_key") is False
+    def test_missing_key_advances_to_the_next_candidate(self):
+        # Owner decision 2026-12-22: a candidate's own provisioning problem is
+        # that candidate's failure, so it advances. (Old name:
+        # test_missing_key_no_fallback, pinned the pre-decision rule.)
+        assert is_error_fallback_allowed("missing_provider_key") is True
 
     def test_malformed_request_no_fallback(self):
         assert is_error_fallback_allowed("invalid_body") is False
         assert is_error_fallback_allowed("invalid_request") is False
 
-    def test_unsupported_feature_no_fallback(self):
-        assert is_error_fallback_allowed("unsupported_model") is False
+    def test_unsupported_model_advances_to_the_next_candidate(self):
+        # Owner decision 2026-12-22: a model that cannot serve the request is
+        # that candidate's failure, so it advances. (Old name:
+        # test_unsupported_feature_no_fallback, pinned the pre-decision rule.)
+        assert is_error_fallback_allowed("unsupported_model") is True
 
     def test_generic_4xx_no_fallback(self):
         assert is_error_fallback_allowed("invalid_request") is False
@@ -1265,11 +1271,13 @@ class TestCatalogSourceContract:
 class TestFallbackFailClosed:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("status,expected_code,allowed", [
-        (400, "malformed_upstream_response", False),
-        # #7389: 404 means this candidate cannot serve, so it advances; 422 is
-        # a request-content rejection and stays terminal.
+        # Owner decision 2026-12-22: a 400 travels as an upstream_client_error
+        # reason (upstream_http_400) the walk advances on, like the other 4xx.
+        (400, "upstream_client_error", True),
+        # #7389: 404 means this candidate cannot serve, so it advances; the
+        # owner decision 2026-12-22 makes 422 advance too.
         (404, "upstream_client_error", True),
-        (422, "upstream_client_error", False),
+        (422, "upstream_client_error", True),
     ])
     async def test_client_errors_raise_and_policy_matches_status(self, status, expected_code, allowed):
         _set_live()
@@ -1523,7 +1531,9 @@ class TestStreamedResponseLimit:
             ):
                 pass
         assert stream.consumed < len(chunks)
-        assert is_error_fallback_allowed("upstream_response_too_large") is False
+        # Owner decision 2026-12-22: an oversize response is that candidate's
+        # failure, so it advances to the next-ranked candidate.
+        assert is_error_fallback_allowed("upstream_response_too_large") is True
 
 
 class TestOwnerEnvWorkflow:

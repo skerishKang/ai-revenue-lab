@@ -386,7 +386,9 @@ async def test_stream_byte_cap_aborts_before_unbounded_buffering(monkeypatch):
         (429, UpstreamRateLimited),
         (500, UpstreamServerError),
         (503, UpstreamServerError),
-        (400, MalformedUpstreamResponse),
+        # Owner decision 2026-12-22: a 400 is an UpstreamClientError reason
+        # the walk advances on, like the other 4xx statuses.
+        (400, UpstreamClientError),
         (404, UpstreamClientError),
         (422, UpstreamClientError),
     ],

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 
 from app.pilot import router_core
-from app.pilot.errors import UpstreamClientError
 from app.pilot.tier_fallback import effective_tier_default, effective_tier_fallback
 from app.pilot.upstream_answer_contract import UpstreamEmptyAnswer
 
@@ -187,7 +186,9 @@ def test_every_candidate_answering_empty_ends_with_the_bounded_error(client, mon
     assert response.json()["error"]["attempt_count"] == len(expected)
 
 
-def test_the_chain_still_stops_at_the_first_non_recoverable_failure(client, monkeypatch):
+def test_the_chain_still_stops_at_the_first_pre_dispatch_rejection(client, monkeypatch):
+    """Owner decision 2026-12-22: a request-content 4xx advances now; the walk
+    still stops at the first pre-dispatch rejection (input_too_long)."""
     from app.pilot import b14_runtime_config as rcfg
     from app.pilot import platform as plat
 
@@ -201,9 +202,8 @@ def test_the_chain_still_stops_at_the_first_non_recoverable_failure(client, monk
     async def fake(*, model_id, upstream_model, provider, platform_provider_id, messages,
                    temperature=0.2, max_tokens=300, transport=None):
         calls.append({"model_id": model_id})
-        # #7389: 401/403/404/429 now advance; a request-content rejection (422)
-        # is the remaining non-recoverable class this test pins.
-        raise UpstreamClientError(422)
+        from app.pilot.errors import PilotError
+        raise PilotError("input_too_long", "요청이 너무 깁니다.", 422)
 
     plat.call_platform_chat_completions = fake
     try:

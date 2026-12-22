@@ -9,10 +9,11 @@ Manual:
   - The owner-selected free-tier primary with a trusted product grade
     receives exactly one preselected grade fallback (tier_fallback);
     no other route offers catalog substitutions (#2085 no-auto policy).
-  - Fallback on: timeout, transport failure, HTTP 429, HTTP 5xx
-  - No fallback on: HTTP 400/401/403/404/409/422/any other 4xx,
-    malformed request, malformed upstream response, missing key,
-    unsupported feature, oversize response, unknown exceptions
+  - Fallback on: every failure that belongs to the candidate that produced
+    it (timeout, transport failure, any upstream HTTP status answer, an
+    unusable/empty/oversize answer, a candidate's own provisioning problem)
+  - No fallback on: a rejection of the request itself before dispatch and
+    unknown internal exceptions (fail closed)
 
 Resolve endpoint does NOT make upstream calls.
 """
@@ -374,8 +375,18 @@ def resolve_route(
 # #7389 (2026-11-10): an upstream 401/403/404/429 before the first answer byte
 # is a failure of THAT candidate, not of the request. One unverified registry
 # row (or one expired key) must not take down the whole grade chain, so these
-# advance to the next candidate. A request-content rejection
-# (400/409/413/422/...) stays terminal through the reason check below.
+# advance to the next candidate.
+# Owner decision 2026-12-22: the walk advances to the next-ranked candidate on
+# EVERY candidate-attributable failure, with no same-candidate retry and no
+# wait: an upstream 400/409/413/422, any other unclassifiable upstream status
+# (``unexpected_http_status``), an oversize response, and a candidate's own
+# provisioning problem (missing key, rejected placeholder key, unknown or
+# disabled model, model that cannot serve the request) are all failures of
+# THAT candidate. Only a rejection of the request itself before any dispatch
+# (invalid body/request, pilot not configured, no safe route) and an unknown
+# internal exception (fail closed) stay terminal. The public error codes and
+# response shapes are unchanged; the walk still visits each candidate once and
+# returns the last error when the chain is exhausted.
 _FALLBACK_ALLOWED_CODES = frozenset({
     "upstream_timeout",
     "malformed_upstream_response",
@@ -385,35 +396,48 @@ _FALLBACK_ALLOWED_CODES = frozenset({
     "kilo_free_rate_limited",
     "upstream_auth_failed",
     "upstream_empty_answer",
-})
-
-#: HTTP statuses that mean "this candidate cannot serve" rather than "this
-#: request is invalid". They travel as UpstreamClientError reasons so the
-#: 404 case can advance while 409/413/422 cannot.
-# #10054: 402 and an upstream body declaring insufficient_quota mean this
-#: provider's account cannot serve now, so the walk moves to the next
-#: candidate. The public error code (502 upstream_client_error) is unchanged.
-_FALLBACK_ALLOWED_STATUS_REASONS = frozenset({
-    "upstream_http_401",
-    "upstream_http_402",
-    "upstream_http_403",
-    "upstream_http_404",
-    "upstream_http_429",
-    "upstream_insufficient_quota",
-})
-
-# Fallback-prohibited error codes:
-# HTTP 400/409/413/422/any other request-content 4xx, malformed request,
-# oversize response, missing key, unsupported feature, internal errors.
-_FALLBACK_PROHIBITED_CODES = frozenset({
+    # #7156's streamed twin: a completed stream with no visible answer is the
+    # same candidate-side failure on the streaming walk.
+    "empty_stream_answer",
+    # Owner decision 2026-12-22: a candidate's own provisioning problem is a
+    # failure of THAT candidate, not of the request.
     "upstream_response_too_large",
     "missing_provider_key",
     "placeholder_key_rejected",
-    "invalid_body",
-    "invalid_request",
     "model_not_found",
     "model_disabled",
     "unsupported_model",
+})
+
+#: The adapter classifies every upstream HTTP status it can see as a
+#: ``upstream_http_<status>`` reason (``platform._raise_upstream_error``).
+# #10054: 402 and an upstream body declaring insufficient_quota mean this
+#: provider's account cannot serve now, so the walk moves to the next
+#: candidate. The public error code (502 upstream_client_error) is unchanged.
+# Owner decision 2026-12-22: a candidate that answered with *any* upstream
+#: status is that candidate's failure — the status NUMBER never decides the
+#: walk — so every ``upstream_http_<n>`` advances, 405/408/410/415/451 and
+#: 3xx included. Listing statuses one by one is what stopped the walk on the
+#: numbers nobody had listed yet.
+_UPSTREAM_HTTP_REASON_PREFIX = "upstream_http_"
+
+#: The one code those numbered reasons travel on (``UpstreamClientError``).
+_UPSTREAM_CLIENT_ERROR_CODE = "upstream_client_error"
+
+#: Status-shaped reasons that are not numbered: a quota refusal and an
+#: unclassifiable upstream answer both still name that candidate's failure.
+_FALLBACK_ALLOWED_STATUS_REASONS = frozenset({
+    "upstream_insufficient_quota",
+    # Owner decision 2026-12-22: any other unclassifiable upstream status is
+    # still an answer that candidate gave, so it advances too.
+    "unexpected_http_status",
+})
+
+# Fallback-prohibited error codes: a rejection of the request itself before
+# any provider dispatch, and an unknown internal exception (fail closed).
+_FALLBACK_PROHIBITED_CODES = frozenset({
+    "invalid_body",
+    "invalid_request",
     "pilot_not_configured",
     "no_safe_route",
     "internal_error",
@@ -423,14 +447,24 @@ _FALLBACK_PROHIBITED_CODES = frozenset({
 def is_error_fallback_allowed(code: str, *, reason: str | None = None) -> bool:
     """Return True if an error code permits fallback to another candidate.
 
-    Anything not explicitly allowed is prohibited (fail closed).
+    Owner decision 2026-12-22: every candidate-attributable failure advances,
+    so the allow-list carries the candidate-provisioning codes and any
+    ``upstream_http_<status>`` reason advances whatever the number is. Anything
+    not explicitly allowed is still prohibited (fail closed): the request
+    itself rejected before dispatch, unknown internal exceptions and unknown
+    codes stay terminal.
     """
-    # HTTP 400 has a legacy malformed code. Preserve its no-fallback rule
-    # without changing the external error/attempt schema for rejected input.
-    if reason in {"upstream_http_400", "unexpected_http_status"}:
+    if code in _FALLBACK_PROHIBITED_CODES:
         return False
     if code in _FALLBACK_ALLOWED_CODES:
         return True
     if reason in _FALLBACK_ALLOWED_STATUS_REASONS:
+        return True
+    # An upstream status answer: the number is never the decision, so every
+    # ``upstream_http_<n>`` advances. An unknown code stays terminal either way
+    # — the reason lifts only the status code the adapter raises it on.
+    if code == _UPSTREAM_CLIENT_ERROR_CODE and isinstance(reason, str) and reason.startswith(
+        _UPSTREAM_HTTP_REASON_PREFIX
+    ):
         return True
     return False

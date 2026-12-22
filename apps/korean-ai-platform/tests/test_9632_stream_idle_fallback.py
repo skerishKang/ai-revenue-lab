@@ -6,8 +6,8 @@ Pinned here:
   and the buffered thought never reaches the caller;
 * a candidate that already sent answer text keeps the post-start rule: the
   stream ends with an error event and no other candidate is tried;
-* past the pre-visible thought cap the attempt commits, so the same stall is
-  post-start instead;
+* a long thinking summary followed by the same stall still falls back
+  (#10256: no buffered thought size turns thinking into an answer start);
 * a thought followed by answer text on the same attempt still streams both.
 
 No provider is contacted: the platform stream is monkeypatched and the
@@ -210,21 +210,29 @@ def test_answer_text_then_stall_is_terminal_without_fallback(monkeypatch):
     assert records and records[-1].attempts[0].timeout_reason == "attempt_total"
 
 
-async def _thought_cap_then_stall(kwargs):
+async def _long_thought_then_stall(kwargs):
+    # #10256: a thinking summary of any length is still not answer text, so
+    # the attempt never commits on it and the stall falls back as before.
     yield StreamEvent(
-        delta_thought="x" * (stream_gateway._PRE_VISIBLE_THOUGHT_CHAR_LIMIT + 1),
+        delta_thought="x" * 9000,
         model=kwargs["upstream_model"],
     )
     raise UpstreamTimeout(timeout_reason="stream_idle")
 
 
-def test_thought_past_the_cap_commits_and_stall_is_post_start(monkeypatch):
-    response, attempts, _records, _fallback = _run(monkeypatch, _thought_cap_then_stall)
+def test_long_thought_then_stall_still_falls_back(monkeypatch):
+    response, attempts, _records, fallback = _run(
+        monkeypatch, _long_thought_then_stall,
+    )
 
     assert response.status_code == 200, response.text
-    assert "backup token" not in response.text
-    assert "event: error" in response.text
-    assert attempts == [MODEL]
+    frames = _json_data_frames(response.text)
+    assert frames[0]["choices"][0]["delta"]["content"] == "backup token"
+    assert frames[0]["business14"]["selected_model"] == fallback["model_id"]
+    assert frames[0]["business14"]["fallback_used"] is True
+    assert "xxxx" not in response.text
+    assert attempts == [MODEL, fallback["model_id"]]
+    assert "event: error" not in response.text
 
 
 async def _thought_then_answer(kwargs):

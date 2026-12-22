@@ -1422,6 +1422,10 @@ async def _handle_alpha_chat(
                 error = None
 
             if unexpected_internal or succeeded:
+                # Owner decision 2026-12-22: an unknown internal exception
+                # (``unexpected_internal``, recorded as ``internal_error``)
+                # still fails closed with no fallback — it is not attributable
+                # to any candidate, so the walk never advances on it.
                 break
             assert error is not None
 
@@ -1470,6 +1474,10 @@ async def _handle_alpha_chat(
             # The candidate list is the whole budget, so a same-route retry
             # stays inside its own explicit limit and auto candidates advance
             # without a same-route retry.
+            # Owner decision 2026-12-22: the same-route retry is the FINAL
+            # candidate's privilege alone — while a next-ranked candidate
+            # remains, every candidate-attributable failure advances to it
+            # immediately, with no same-candidate retry and no wait.
             # Non-retryable classes (auth, bad request) never reach a retry:
             # they are not in _SAME_ROUTE_RETRYABLE_CODES and the
             # fallback-prohibited check below breaks on the first attempt.
@@ -1486,10 +1494,7 @@ async def _handle_alpha_chat(
                 decision.route_mode != "auto"
                 and retry_allowed
                 and retry_index < same_route_retry_limit
-                # #6724: only the attempt with no successor left is retried.
-                # A candidate that still has an owner-roster candidate behind
-                # it keeps #4317's one-call-per-candidate walk, which is the
-                # grade decision this change does not reopen.
+                # Only the attempt with no successor left is retried.
                 and idx == len(candidates) - 1
             ):
                 backoff = _UPSTREAM_RETRY_BACKOFF_SECONDS[
@@ -1516,6 +1521,10 @@ async def _handle_alpha_chat(
                         await asyncio.sleep(delay)
                         continue
 
+            # Owner decision 2026-12-22: every candidate-attributable failure
+            # advances to the next-ranked candidate; only the pre-dispatch
+            # request rejections and unknown internal exceptions stay terminal
+            # (the policy answers that, fail closed).
             if not rcore.is_error_fallback_allowed(error.code, reason=getattr(error, "reason", None)):
                 break
             if idx >= len(candidates) - 1:
