@@ -105,6 +105,8 @@ _FLOW_RESTART_CODES = frozenset({
 _EXCHANGE_RESTART_CODES = frozenset({'invalid_grant'})
 
 RESTART_LOGIN_PATH = '/auth/shared/start'
+# The languages the Chat language picker offers.
+LOGIN_LANGS = ('ko', 'en')
 
 _RESTART_PAGE = (
     '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
@@ -451,13 +453,15 @@ class SharedLoginFlow(ComparisonFlow):
             'code_challenge': _b64(hashlib.sha256(verifier.encode('ascii')).digest()),
             'code_challenge_method': 'S256',
         }
-        requested_provider = provider
-        if requested_provider is None:
-            query_params = getattr(request, 'query_params', None)
-            if query_params is not None and hasattr(query_params, 'get'):
-                requested_provider = query_params.get('provider')
+        query_params = getattr(request, 'query_params', None)
+        read = query_params.get if hasattr(query_params, 'get') else (lambda name: None)
+        requested_provider = read('provider') if provider is None else provider
         if requested_provider == 'google':
             params['provider'] = 'google'
+        # Chat 에서 직접 고른 언어만 넘긴다. 고르지 않았거나 허용 값 밖이면 예전 주소 그대로다.
+        requested_lang = read('lang')
+        if requested_lang in LOGIN_LANGS:
+            params['lang'] = requested_lang
         query = urlencode(params)
         response = RedirectResponse(AUTH + '/login?' + query, status_code=302,
                                     headers={'cache-control': 'no-store', 'referrer-policy': 'no-referrer'})
