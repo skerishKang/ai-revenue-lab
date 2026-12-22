@@ -1040,6 +1040,51 @@
       if (id !== null && typeof clearInterval === "function") clearInterval(id);
     };
   }
+  // #10262 5: 입력과 무관한 결과 알림 — 생성이 끝난 뒤 결과 글 바로 위에 보인다.
+  // 저장·복사·내려받기는 막지 않고, 알림 문구는 결과 글이나 파일에 들어가지 않는다.
+  // 비교 기준(생성 당시의 입력 낱말)은 생성할 때 고정하고, 화면 글을 고쳐 낱말이
+  // 들어오면 알림을 거둔다.
+  const OFFTOPIC_NOTICE_TEXT = "입력한 내용과 다른 글일 수 있습니다. 확인한 뒤 써 주세요.";
+  function topicWords(value, minLength) {
+    const words = [];
+    String(value || "").split(/\s+/).forEach((word) => {
+      const token = word.replace(/\s+/g, "");
+      if (token.length >= minLength) words.push(token);
+    });
+    return words;
+  }
+  /** 축사·SNS: 행사명 낱말(두 글자 이상). 그런 낱말이 없으면 행사명 전체. */
+  function eventTopicWords(value) {
+    const words = topicWords(value, 2);
+    if (words.length) return Array.from(new Set(words));
+    const whole = String(value || "").replace(/\s+/g, "");
+    return whole ? [whole] : [];
+  }
+  /** 회의정리: 회의명·회의 내용의 낱말(세 글자 이상). 없으면 빈 목록(알리지 않음). */
+  function meetingTopicWords(title, content) {
+    return Array.from(new Set(topicWords(title, 3).concat(topicWords(content, 3))));
+  }
+  function resultMissesTopic(text, words) {
+    const list = Array.isArray(words) ? words.filter(Boolean) : [];
+    if (!list.length) return false;
+    const flat = String(text || "").replace(/\s+/g, "");
+    if (!flat) return false;
+    return !list.some((word) => flat.indexOf(word) >= 0);
+  }
+  function setOfftopicNotice(notice, visible) {
+    if (notice) notice.hidden = !visible;
+  }
+  function createOfftopicWatch(notice, output) {
+    let words = [];
+    const refresh = () => setOfftopicNotice(notice, resultMissesTopic(output.value, words));
+    if (output && typeof output.addEventListener === "function") output.addEventListener("input", refresh);
+    return {
+      snapshot(list) { words = Array.isArray(list) ? list : []; setOfftopicNotice(notice, false); },
+      evaluate() { refresh(); },
+      clear() { words = []; setOfftopicNotice(notice, false); },
+    };
+  }
+
   // 복사(주 버튼)·저장·다운로드는 모두 결과 본문 바로 아래 한 줄이다.
   function resultPanel(options) {
     const result = el("div", "council-result");
@@ -1047,6 +1092,12 @@
     result.hidden = true;
     const heading = options.titleNode || (options.title ? el("h3", null, options.title) : null);
     if (heading) result.appendChild(heading);
+    // 결과 글 바로 위 알림 자리(기본은 숨김). 색만 아니라 문장으로 알린다.
+    const offtopic = el("p", "council-offtopic-notice", OFFTOPIC_NOTICE_TEXT);
+    offtopic.id = options.id + "Offtopic";
+    offtopic.hidden = true;
+    offtopic.setAttribute("role", "status");
+    result.appendChild(offtopic);
     const output = document.createElement("textarea");
     output.id = options.outputId;
     output.rows = Math.min(options.rows || 3, 3);
@@ -1081,7 +1132,7 @@
     actions.append(copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn);
     actions.querySelectorAll("button").forEach((button) => button.classList.add("council-result-action"));
     result.appendChild(actions);
-    return { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, actions };
+    return { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, actions, offtopic };
   }
 
   function wireCopy(button, output) {
@@ -1903,7 +1954,8 @@
         downloadHwpxId: "councilSpeechDownloadHwpx", downloadDocxId: "councilSpeechDownloadDocx",
         pcSaveId: "councilSpeechPcSave",
       });
-      const { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn } = panel;
+      const { result, output, copyBtn, saveBtn, dlHwpxBtn, dlDocxBtn, dlBtn, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
       host.appendChild(result);
 
       // #5731 contract: the stored speech history is listed on tool re-entry
@@ -1953,6 +2005,7 @@
               setResultValue(output, content);
               result.hidden = false;
               failed = false;
+              topicWatch.clear();
               setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
               refreshSave();
             } else {
@@ -1994,6 +2047,8 @@
         if (busy) return;
         busy = true;
         reopenedName = null;
+        const eventField = form.querySelector("[name=event]");
+        topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
@@ -2010,8 +2065,10 @@
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
@@ -2669,7 +2726,8 @@
         downloadHwpxId: "councilSnsDownloadHwpx", downloadDocxId: "councilSnsDownloadDocx",
         pcSaveId: "councilSnsPcSave",
       });
-      const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn } = panel;
+      const { result, output, copyBtn: copyB, saveBtn, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
 
       // 저장한 SNS 글도 다시 열 수 있다 — 축사 목록과 같은 프로젝트 파일 규칙.
       const savedList = el("div", "council-saved-list");
@@ -2710,6 +2768,7 @@
             setResultValue(output, content);
             result.hidden = false;
             failed = false;
+            topicWatch.clear();
             const savedPlatform = snsPlatformFromSavedName(savedName);
             if (savedPlatform) {
               const targetTab = Array.from(tabDiv.querySelectorAll(".council-sns-tab"))
@@ -2815,6 +2874,8 @@
         if (busy) return;
         busy = true;
         reopenedName = null;
+        const eventField = form.querySelector("[name=event]");
+        topicWatch.snapshot(eventTopicWords(eventField ? eventField.value : ""));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
@@ -2833,8 +2894,10 @@
           showSnsView(false);
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) {
             result.hidden = true;
@@ -3009,6 +3072,8 @@
           if (!content) return;
           const current = String(content.value || "").replace(/\s+$/, "");
           content.value = (current ? current + "\n\n" : "") + "[" + entry.name + "]\n" + entry.text;
+          // #10262 후속: 코드로 값을 넣으면 input 이벤트가 없어 필수 안내가 남는다.
+          if (content.getAttribute("aria-invalid") === "true") clearRequiredHint(content);
         },
       });
       refFieldset.appendChild(pcSection.box);
@@ -3055,7 +3120,8 @@
         downloadHwpxId: "councilMeetingDownloadHwpx", downloadDocxId: "councilMeetingDownloadDocx",
         pcSaveId: "councilMeetingPcSave",
       });
-      const { result, output, copyBtn: copyB, saveBtn: formSaveB, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn } = panel;
+      const { result, output, copyBtn: copyB, saveBtn: formSaveB, dlHwpxBtn: dlHwpxB, dlDocxBtn: dlDocxB, dlBtn: dlB, pcSaveBtn, offtopic } = panel;
+      const topicWatch = createOfftopicWatch(offtopic, output);
 
       const archive = el("div", "council-archive");
       archive.id = "councilMeetingArchive";
@@ -3071,6 +3137,11 @@
       async function runGeneration() {
         if (busy) return;
         busy = true;
+        const titleField = form.querySelector("[name=title]");
+        const contentField = form.querySelector("[name=content]");
+        topicWatch.snapshot(meetingTopicWords(
+          titleField ? titleField.value : "", contentField ? contentField.value : "",
+        ));
         const originalSubmitLabel = beginGeneration(submitBtn);
         const stopClock = startGenerationClock(submitBtn, notice);
         failed = false;
@@ -3084,8 +3155,10 @@
           result.hidden = false;
           failed = false;
           finishGeneration(notice, result);
+          topicWatch.evaluate();
         } catch (err) {
           failed = true;
+          topicWatch.clear();
           setNoticeWithRetry(notice, generationFailureText(err), runGeneration);
           if (!String(output.value || "").trim()) result.hidden = true;
         } finally {
@@ -3377,6 +3450,7 @@
                 if (titleField) titleField.value = storedName(f).replace(/\.txt$/i, "");
                 result.hidden = false;
                 failed = false;
+                topicWatch.clear();
                 setNotice(notice, f.name + "를 열었습니다. 같은 이름으로 저장하면 새 이름/덮어쓰기를 묻습니다.", "info");
                 refreshSave();
               } else {
