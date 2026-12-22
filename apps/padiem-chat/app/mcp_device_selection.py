@@ -191,7 +191,7 @@ async def owner_devices(request: Any, *, owner_id: str) -> list[dict[str, Any]]:
             now = datetime.now(timezone.utc)
             # 함수 수입: 워커 임포트 그래프에 이 경로의 PC 계층을 끌어들이지
             # 않기 위해, 실행 시점에만 온라인 판정기를 읽는다.
-            from .claw_local_access_source import mesh_presence_connected
+            from .mesh_presence_rule import mesh_presence_connected
             online = mesh_presence_connected(row, device_id=item["device_id"], now=now)
         from .mesh_presence_diagnostics import log_display_judgement
 

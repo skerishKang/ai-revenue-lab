@@ -76,7 +76,7 @@ async def _connected(state: Any, device_id: str) -> bool:
         return False
     if not isinstance(row, dict) or row.get("device_id") != device_id:
         return True
-    from .claw_local_access_source import mesh_presence_connected
+    from .mesh_presence_rule import mesh_presence_connected
 
     return mesh_presence_connected(row, device_id=device_id, now=datetime.now(timezone.utc))
 

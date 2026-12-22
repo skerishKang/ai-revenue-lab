@@ -29,7 +29,7 @@ import logging
 from typing import Any, Mapping
 
 from .history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS
-from .claw_local_access_source import MESH_PRESENCE_MAX_AGE_SECONDS
+from .mesh_presence_rule import MESH_PRESENCE_MAX_AGE_SECONDS
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
