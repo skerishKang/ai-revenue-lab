@@ -133,40 +133,62 @@ def test_the_adapter_marks_a_balance_refusal_as_skippable(status, body, expected
     assert router_core.is_error_fallback_allowed(exc.code, reason=exc.reason) is True
 
 
-def test_a_request_content_4xx_keeps_its_terminal_reason():
-    with pytest.raises(MalformedUpstreamResponse) as raised_400:
+def test_a_request_content_4xx_now_advances_with_its_reason():
+    """Owner decision 2026-12-22: a request-content 4xx is that candidate's
+    own failure, so its reason now advances instead of staying terminal. The
+    reason itself is unchanged (``upstream_http_400`` / ``upstream_http_422``)."""
+    with pytest.raises(UpstreamClientError) as raised_400:
         plat._raise_upstream_error(400, "example", '{"error":{"type":"invalid_request_error"}}')
+    assert raised_400.value.code == "upstream_client_error"
     assert raised_400.value.reason == "upstream_http_400"
     assert router_core.is_error_fallback_allowed(
-        raised_400.value.code, reason=raised_400.value.reason) is False
+        raised_400.value.code, reason=raised_400.value.reason) is True
 
     with pytest.raises(UpstreamClientError) as raised_422:
         plat._raise_upstream_error(422, "example", '{"error":{"type":"invalid_request_error"}}')
     assert raised_422.value.reason == "upstream_http_422"
     assert router_core.is_error_fallback_allowed(
-        raised_422.value.code, reason=raised_422.value.reason) is False
+        raised_422.value.code, reason=raised_422.value.reason) is True
 
     # 429 keeps its own class and reason (the existing skip path).
     with pytest.raises(UpstreamRateLimited):
         plat._raise_upstream_error(429, "example", "")
 
 
-def test_the_fallback_policy_allows_balance_refusals_only_beside_the_existing_skips():
+def test_the_fallback_policy_allows_every_upstream_status_beside_the_existing_skips():
+    """Owner decision 2026-12-22: every upstream status — request-content 4xx
+    included — advances. The blocked set is now the pre-dispatch rejections and
+    the unknown internal exception only."""
     allowed = [
+        ("upstream_client_error", "upstream_http_400"),
         ("upstream_client_error", "upstream_http_402"),
+        ("upstream_client_error", "upstream_http_409"),
+        ("upstream_client_error", "upstream_http_413"),
+        ("upstream_client_error", "upstream_http_422"),
         ("upstream_client_error", "upstream_insufficient_quota"),
         # #7389 skips stay exactly as they were.
         ("upstream_client_error", "upstream_http_401"),
         ("upstream_client_error", "upstream_http_403"),
         ("upstream_client_error", "upstream_http_404"),
         ("upstream_client_error", "upstream_http_429"),
+        ("malformed_upstream_response", "upstream_http_400"),
+        ("malformed_upstream_response", "unexpected_http_status"),
+        ("upstream_response_too_large", None),
+        ("missing_provider_key", None),
+        ("placeholder_key_rejected", None),
+        ("model_not_found", None),
+        ("model_disabled", None),
+        ("unsupported_model", None),
     ]
     blocked = [
-        ("upstream_client_error", "upstream_http_400"),
-        ("upstream_client_error", "upstream_http_409"),
-        ("upstream_client_error", "upstream_http_413"),
-        ("upstream_client_error", "upstream_http_422"),
-        ("malformed_upstream_response", "upstream_http_400"),
+        # A pre-dispatch rejection of the request itself stays terminal.
+        ("invalid_body", None),
+        ("invalid_request", None),
+        ("pilot_not_configured", None),
+        ("no_safe_route", None),
+        # An unknown internal exception fails closed.
+        ("internal_error", None),
+        ("unknown_future_code", None),
     ]
     for code, reason in allowed:
         assert router_core.is_error_fallback_allowed(code, reason=reason) is True, (code, reason)
@@ -265,9 +287,12 @@ def test_every_candidate_402_keeps_the_existing_error_code(client, monkeypatch):
     (MalformedUpstreamResponse("upstream_http_400"), "malformed_upstream_response"),
     (UpstreamClientError(422), "upstream_client_error"),
 ])
-def test_a_request_content_rejection_stops_at_the_first_candidate(
+def test_a_request_content_rejection_advances_to_the_next_candidate(
     client, monkeypatch, failure, expected_code,
 ):
+    """Owner decision 2026-12-22: a request-content 4xx is that candidate's
+    own failure, so the walk advances to the next-ranked candidate. The old
+    name (…_stops_at_the_first_candidate) pinned the pre-decision rule."""
     _setup(monkeypatch)
     calls: list[str] = []
 
@@ -279,7 +304,7 @@ def test_a_request_content_rejection_stops_at_the_first_candidate(
     monkeypatch.setattr(plat, "call_platform_chat_completions", fake)
     response = _post(client)
 
-    assert calls == [FREE_PRIMARY]
+    assert calls == [FREE_PRIMARY, *FREE_ROSTER]
     assert response.status_code == 502
     assert response.json()["error"]["code"] == expected_code
 
@@ -408,9 +433,12 @@ def test_stream_every_candidate_402_keeps_the_existing_error_code(monkeypatch):
     (MalformedUpstreamResponse("upstream_http_400"), "malformed_upstream_response"),
     (UpstreamClientError(422), "upstream_client_error"),
 ])
-def test_stream_a_request_content_rejection_stops_at_the_first_candidate(
+def test_stream_a_request_content_rejection_advances_to_the_next_candidate(
     monkeypatch, failure, expected_code,
 ):
+    """Owner decision 2026-12-22: a request-content 4xx before the first token
+    is that candidate's own failure, so the streaming walk advances. The old
+    name (…_stops_at_the_first_candidate) pinned the pre-decision rule."""
     _setup(monkeypatch)
     calls: list[str] = []
 
@@ -423,7 +451,7 @@ def test_stream_a_request_content_rejection_stops_at_the_first_candidate(
     with client:
         response = _stream_post(client)
 
-    assert calls == [FREE_PRIMARY]
+    assert calls == [FREE_PRIMARY, *FREE_ROSTER]
     assert response.status_code == 502
     assert response.json()["error"]["code"] == expected_code
 

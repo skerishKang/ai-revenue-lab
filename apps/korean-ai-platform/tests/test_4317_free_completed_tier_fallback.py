@@ -31,7 +31,7 @@ import pytest
 
 from app.pilot import platform_secrets as ps
 from app.pilot import router_core
-from app.pilot.errors import UpstreamClientError, UpstreamServerError
+from app.pilot.errors import UpstreamServerError
 from app.pilot.tier_fallback import effective_tier_default, effective_tier_fallback
 
 from _pilot_lane_paths import chat_surface
@@ -187,18 +187,28 @@ def test_the_owner_roster_never_repeats_a_candidate():
     assert FREE_PRIMARY not in FREE_ROSTER
 
 
-def test_only_recoverable_provider_errors_advance_to_the_next_candidate():
+def test_only_pre_dispatch_rejections_and_internal_errors_do_not_advance():
+    """Owner decision 2026-12-22: every candidate-attributable failure advances
+    (422 included); the non-advancing set is the pre-dispatch request
+    rejections and the unknown internal exception. The old name
+    (…_only_recoverable_provider_errors_…) pinned the pre-decision rule."""
     assert router_core.is_error_fallback_allowed("upstream_server_error") is True
     assert router_core.is_error_fallback_allowed("upstream_rate_limited") is True
     assert router_core.is_error_fallback_allowed("upstream_timeout") is True
-    # #7389: a candidate-level rejection (401/403/404/429) advances; a bare
-    # client error without a status reason stays terminal (fail closed).
+    # #7389: a candidate-level rejection (401/403/404/429) advances.
     assert router_core.is_error_fallback_allowed("upstream_auth_failed") is True
-    assert router_core.is_error_fallback_allowed("upstream_client_error") is False
     assert router_core.is_error_fallback_allowed(
         "upstream_client_error", reason="upstream_http_404") is True
+    # A bare client error without a status reason stays terminal (fail closed).
+    assert router_core.is_error_fallback_allowed("upstream_client_error") is False
+    # Owner decision 2026-12-22: a request-content 4xx advances now.
     assert router_core.is_error_fallback_allowed(
-        "upstream_client_error", reason="upstream_http_422") is False
+        "upstream_client_error", reason="upstream_http_422") is True
+    # The pre-dispatch rejections and the unknown internal exception do not.
+    assert router_core.is_error_fallback_allowed("invalid_request") is False
+    assert router_core.is_error_fallback_allowed("invalid_body") is False
+    assert router_core.is_error_fallback_allowed("pilot_not_configured") is False
+    assert router_core.is_error_fallback_allowed("no_safe_route") is False
     assert router_core.is_error_fallback_allowed("internal_error") is False
 
 
@@ -308,7 +318,10 @@ def test_the_owner_roster_walk_terminates_when_every_candidate_fails(client, mon
     assert response.json()["error"]["attempt_count"] == len(expected)
 
 
-def test_the_gateway_does_not_advance_on_a_non_recoverable_failure(client, monkeypatch):
+def test_a_pre_dispatch_rejection_still_does_not_advance(client, monkeypatch):
+    """Owner decision 2026-12-22: the walk still stops on a pre-dispatch
+    rejection of the request itself. The old case drove a 422 (now advancing);
+    this drives an invalid body the gateway refuses before dispatch."""
     from app.pilot import b14_runtime_config as rcfg
     from app.pilot import platform as plat
 
@@ -322,9 +335,11 @@ def test_the_gateway_does_not_advance_on_a_non_recoverable_failure(client, monke
     async def fake(*, model_id, upstream_model, provider, platform_provider_id, messages,
                    temperature=0.2, max_tokens=300, transport=None):
         calls.append({"model_id": model_id})
-        # #7389: a request-content rejection (422) is not a candidate failure,
-        # so the walk must stop here (401/404 now advance).
-        raise UpstreamClientError(422)
+        # A candidate that answers an invalid body would never happen; the
+        # gateway's own input_too_long refusal is the pre-dispatch shape this
+        # test pins, raised by the adapter seam here.
+        from app.pilot.errors import PilotError
+        raise PilotError("input_too_long", "요청이 너무 깁니다.", 422)
 
     plat.call_platform_chat_completions = fake
     try:
@@ -340,7 +355,7 @@ def test_the_gateway_does_not_advance_on_a_non_recoverable_failure(client, monke
         plat.call_platform_chat_completions = original
 
     assert response.status_code >= 400
-    # Exactly one provider call: no substitution on a non-recoverable error.
+    # Exactly one provider call: no substitution on a pre-dispatch rejection.
     assert len(calls) == 1
     assert calls[0]["model_id"] == FREE_PRIMARY
 

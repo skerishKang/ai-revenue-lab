@@ -210,6 +210,10 @@ class UpstreamClientError(PilotError):
     #10054: 402 and an upstream ``insufficient_quota`` binding carry their own
     reason (``upstream_http_402`` / ``upstream_insufficient_quota``) so the
     policy advances while the public code and status stay unchanged.
+    Owner decision 2026-12-22: every upstream status — a request-content 4xx
+    included — is that candidate's own failure, so the walk advances to the
+    next-ranked candidate on all of them. The public code and status mapping
+    (502 ``upstream_client_error``) is unchanged.
     """
 
     def __init__(self, upstream_status: int = 400, *, reason: str | None = None) -> None:

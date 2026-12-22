@@ -510,6 +510,9 @@ def test_shared_login_host_switch_and_real_configuration(staging_host_env, monke
     spec = importlib.util.spec_from_file_location('padiem_auth_verify', Path(__file__).resolve().parents[3] / 'packages/padiem-auth-verify/verify.py')
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     monkeypatch.setitem(sys.modules, 'padiem_auth_verify', module)
+    from app import cpython_shared_login
+    monkeypatch.setattr(cpython_shared_login, 'prewarm_local_token_verifier',
+                        lambda verifier: None)
     app = build_app()
     assert '/auth/shared/start' in [getattr(r, 'path', None) for r in app.routes]
     assert app.state.shared_login_flow.client_id == 'b62-staging'

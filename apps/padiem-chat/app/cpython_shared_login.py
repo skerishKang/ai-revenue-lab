@@ -22,7 +22,10 @@ from .shared_login_flow import (
     revoke_with_httpx,
 )
 from .shared_login_timing import record_login_timing
-from .session_revocation_guard import LOCAL_VERIFY_LEEWAY_SECONDS
+from .session_revocation_guard import (
+    LOCAL_VERIFY_LEEWAY_SECONDS,
+    prewarm_local_token_verifier,
+)
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -151,8 +154,26 @@ class NativeTokenVerifier:
             kwargs['leeway_seconds'] = leeway_seconds
         self._verifier = Verifier(audience, **kwargs)
 
+    @staticmethod
+    def _key_fetch_failed(exc):
+        # Network/JWKS transport failures surface as OSError (TimeoutError,
+        # URLError, ...); a fetched payload that is not a JWKS document is
+        # ValueError('invalid_jwks'). Token/signature/claim refusals are other
+        # ValueError codes and must never trigger another fetch.
+        if isinstance(exc, OSError):
+            return True
+        return isinstance(exc, ValueError) and bool(exc.args) and exc.args[0] == 'invalid_jwks'
+
+    def _verify_with_retry(self, token):
+        try:
+            return self._verifier.verify(token)
+        except Exception as exc:
+            if not self._key_fetch_failed(exc):
+                raise
+            return self._verifier.verify(token)
+
     async def verify(self, token):
-        return await asyncio.to_thread(self._verifier.verify, token)
+        return await asyncio.to_thread(self._verify_with_retry, token)
 
 
 def _read_secret(env, name):
@@ -225,6 +246,16 @@ def create_host_shared_login_flow(env, authority, public_base_url,
             crypto=crypto, resolve_account=auth.user_id, issue_session=issue,
             revoke_session=revoke_with_httpx, provision_profile=provision)
         flow.auth = auth
+        verifier_for_prewarm = getattr(auth, 'verifier', None)
+        if verifier_for_prewarm is not None:
+            try:
+                # Reuse the existing off-path JWKS prewarm for the verifier the
+                # real login uses (separate from shadow/request-time caches).
+                prewarm_local_token_verifier(verifier_for_prewarm)
+            except Exception as exc:
+                log_swallowed_failure(
+                    _LOG, event="cpython_shared_login", stage="prewarm_login_verifier", exc=exc)
+                print('shared_login_prewarm outcome=fail code=%s' % type(exc).__name__, flush=True)
         return flow
     except Exception as exc:
         log_swallowed_failure(

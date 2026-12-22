@@ -985,7 +985,9 @@ def test_legacy_non_catalog_route_is_rejected_before_network():
         # The Kilo Gateway route reports its own quota code for 429.
         (429, 429, "upstream_rate_limited"),
         (500, 502, "upstream_server_error"),
-        (400, 502, "malformed_upstream_response"),
+        # Owner decision 2026-12-22: a 400 and a 422 are upstream_client_error
+        # reasons the walk advances on; the pre-start mapping stays 502.
+        (400, 502, "upstream_client_error"),
         (422, 502, "upstream_client_error"),
     ],
 )

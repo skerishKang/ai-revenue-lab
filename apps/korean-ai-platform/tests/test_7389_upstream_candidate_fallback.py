@@ -77,6 +77,9 @@ def _post(client):
 
 
 def test_the_fallback_policy_matrix():
+    """Owner decision 2026-12-22: every upstream status advances (the old
+    blocked request-content rows are now allowed rows); the blocked set is the
+    pre-dispatch rejections and the unknown internal exception."""
     allowed = [
         ("upstream_timeout", None),
         ("upstream_server_error", None),
@@ -84,20 +87,31 @@ def test_the_fallback_policy_matrix():
         ("upstream_rate_limited_busy", None),
         ("kilo_free_rate_limited", None),
         ("upstream_auth_failed", None),
+        ("upstream_client_error", "upstream_http_400"),
         ("upstream_client_error", "upstream_http_401"),
         ("upstream_client_error", "upstream_http_403"),
         ("upstream_client_error", "upstream_http_404"),
+        ("upstream_client_error", "upstream_http_409"),
+        ("upstream_client_error", "upstream_http_413"),
+        ("upstream_client_error", "upstream_http_422"),
         ("upstream_client_error", "upstream_http_429"),
+        ("malformed_upstream_response", "upstream_http_400"),
+        ("malformed_upstream_response", "unexpected_http_status"),
+        ("upstream_response_too_large", None),
+        ("missing_provider_key", None),
+        ("placeholder_key_rejected", None),
+        ("model_not_found", None),
+        ("model_disabled", None),
+        ("unsupported_model", None),
     ]
     blocked = [
         # A bare client error carries no status: fail closed.
         ("upstream_client_error", None),
-        ("upstream_client_error", "upstream_http_400"),
-        ("upstream_client_error", "upstream_http_409"),
-        ("upstream_client_error", "upstream_http_413"),
-        ("upstream_client_error", "upstream_http_422"),
-        ("malformed_upstream_response", "upstream_http_400"),
-        ("malformed_upstream_response", "unexpected_http_status"),
+        # A pre-dispatch rejection of the request itself stays terminal.
+        ("invalid_body", None),
+        ("invalid_request", None),
+        ("pilot_not_configured", None),
+        ("no_safe_route", None),
         ("internal_error", None),
         ("unknown_future_code", None),
     ]
@@ -170,7 +184,10 @@ def test_the_last_candidate_keeps_the_final_error_code(client, monkeypatch):
     assert body["error"]["attempt_count"] == len(calls)
 
 
-def test_a_request_content_rejection_still_stops_at_the_first_candidate(client, monkeypatch):
+def test_a_request_content_rejection_advances_to_the_next_candidate(client, monkeypatch):
+    """Owner decision 2026-12-22: a request-content 4xx (422 here) is that
+    candidate's own failure, so the walk advances. The old name
+    (…_still_stops_at_the_first_candidate) pinned the pre-decision rule."""
     _setup(monkeypatch)
     calls: list[str] = []
 
@@ -182,6 +199,6 @@ def test_a_request_content_rejection_still_stops_at_the_first_candidate(client, 
     monkeypatch.setattr(plat, "call_platform_chat_completions", fake)
     response = _post(client)
 
-    assert calls == [FREE_PRIMARY]
+    assert calls == [FREE_PRIMARY, *FREE_ROSTER]
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_client_error"
