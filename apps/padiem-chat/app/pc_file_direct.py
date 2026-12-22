@@ -1,10 +1,13 @@
-"""Chat's half of the file lane's direct path (#9124, first slice): the header a staged read may carry.
+"""Chat's half of the file lane's direct path (#9124): the header a staged read may carry.
 
 Only the part of the file lane that builds its command asks this module for a header. It answers
 an empty text unless MESH_QUEUE_PC_HELPER_FILES=on in the Chat host AND the operation is one the
-header can say (see padiem_ai_core.pc_file_op_wire: one listing page, one text byte range, on a
+header can say (see padiem_ai_core.pc_file_op_wire: listings, name searches and text ranges on a
 local approved drive). An empty text means the command is exactly the command it always was; that
-is the only thing a switch that is off, a share, a deep walk or a document read gets.
+is the only thing a switch that is off, a share, a search inside files or a document read gets.
+
+A search page goes back to the lane its cursor came from: the first page may carry a header, and a
+later one only when its cursor is one a helper gave out for this very search.
 
 The header decides nothing. Who may read what is decided before the command exists (owner scope,
 the account's own active link, its approved folders); whether a helper runs it is the queue's
@@ -12,12 +15,16 @@ decision when the row is staged. A header on a command nobody hands to a helper 
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from padiem_ai_core.pc_file_op_wire import (
-    OP_LIST, OP_READ_CHUNK, SWITCH_ENV, checked_file_op, file_op_header,
+    OP_LIST, OP_LIST_DEEP, OP_LIST_NAMED, OP_READ_CHUNK, OP_READ_LINES, OP_SEARCH_PAGE, OP_WALK,
+    SWITCH_ENV, checked_file_op, file_op_header,
 )
+from padiem_ai_core.pc_tool_limits import PcToolLimits
 
 
 def files_switch_on(env: Mapping[str, str] | None = None) -> bool:
@@ -42,3 +49,83 @@ def read_chunk_header(*, root: Any, relative: Any, offset: Any, length: Any) -> 
     """The header of one text byte range, or an empty text."""
     return _header({"v": 1, "op": OP_READ_CHUNK, "root": root, "relative": relative,
                     "offset": offset, "length": length})
+
+
+def list_named_header(*, root: Any, relative: Any, offset: Any, page_size: Any, term: Any) -> str:
+    """The header of one page of a folder's entries whose name holds ``term``, or an empty text."""
+    return _header({"v": 1, "op": OP_LIST_NAMED, "root": root, "relative": relative,
+                    "offset": offset, "page_size": page_size, "term": term})
+
+
+def list_deep_header(*, root: Any, relative: Any, depth: Any, max_rows: Any) -> str:
+    """The header of one bounded listing a few folders deep, or an empty text."""
+    return _header({"v": 1, "op": OP_LIST_DEEP, "root": root, "relative": relative,
+                    "depth": depth, "max_rows": max_rows})
+
+
+def read_lines_header(*, root: Any, relative: Any, start_line: Any, line_count: Any) -> str:
+    """The header of one range of whole text lines, or an empty text."""
+    return _header({"v": 1, "op": OP_READ_LINES, "root": root, "relative": relative,
+                    "start_line": start_line, "line_count": line_count})
+
+
+def _approved_part(path: str, approved: Iterable[Any]) -> tuple[str, str] | None:
+    """(approved folder, path below it) of a folder the server already resolved, or None."""
+    best: tuple[str, str] | None = None
+    for entry in approved:
+        root = entry.get("path") if isinstance(entry, Mapping) else None
+        if not isinstance(root, str) or not root:
+            continue
+        base = root.rstrip("/")
+        if path in (root, base):
+            return root, ""
+        if path.startswith(base + "/") and (best is None or len(root) > len(best[0])):
+            best = root, path[len(base) + 1:]
+    return best
+
+
+def _binding(*parts: Any) -> str:
+    text = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _ms(seconds: int | None) -> int | None:
+    return None if seconds is None else seconds * 1000
+
+
+def walk_header(*, roots: Iterable[tuple[str, str]], approved: Iterable[Any], mode: str, query: str,
+                depth: int, page_size: int, cursor: str | None, cancel: bool, owner: str, device: str,
+                slice_ms: int, limits: PcToolLimits | None) -> str:
+    """The header of one page of a deep listing or a name search below folders, or an empty text."""
+    if not files_switch_on():
+        return ""
+    approved = list(approved)
+    folders = []
+    for label, path in roots:
+        part = _approved_part(path, approved)
+        if part is None:
+            return ""
+        folders.append({"label": label, "root": part[0], "relative": part[1]})
+    return _header({
+        "v": 1, "op": OP_WALK, "roots": folders, "mode": mode, "query": query, "depth": depth,
+        "page_size": page_size, "cursor": cursor, "cancel": cancel,
+        "binding": _binding(OP_WALK, owner, device, folders, mode, query, depth), "slice_ms": slice_ms,
+        "max_results": None if limits is None else limits.search_max_results,
+        "total_scan_cap": None if limits is None else limits.search_total_scan_cap,
+        "session_ms": None if limits is None else _ms(limits.search_session_seconds)})
+
+
+def search_page_header(*, path: str, approved: Iterable[Any], mode: str, query: str, page_size: int,
+                       cursor: str | None, cancel: bool, owner: str, device: str,
+                       limits: PcToolLimits) -> str:
+    """The header of one page of a name search below one folder, or an empty text."""
+    part = _approved_part(path, approved) if files_switch_on() and mode == "name" else None
+    if part is None:
+        return ""
+    return _header({
+        "v": 1, "op": OP_SEARCH_PAGE, "root": part[0], "relative": part[1], "query": query,
+        "page_size": page_size, "cursor": cursor, "cancel": cancel,
+        "binding": _binding(OP_SEARCH_PAGE, owner, device, part, query),
+        "page_scan_cap": limits.search_page_scan_cap, "total_scan_cap": limits.search_total_scan_cap,
+        "max_results": limits.search_max_results, "page_ms": _ms(limits.search_page_seconds),
+        "session_ms": _ms(limits.search_session_seconds)})

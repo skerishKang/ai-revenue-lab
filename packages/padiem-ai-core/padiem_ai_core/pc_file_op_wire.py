@@ -1,4 +1,4 @@
-"""The file-operation header a staged PC read may carry (#9124, file lane, first slice).
+"""The file-operation header a staged PC read may carry (#9124, file lane, first and second slice).
 
 The file lane still runs as the PowerShell command the server builds. Behind the switch that
 command also carries one block comment at its very start that says, in the helper's own terms,
@@ -13,8 +13,13 @@ helper, which does what the header says in its own user session and runs nothing
 the queue does not hand over is run by the executor, byte for byte as before.
 
 * Off unless MESH_QUEUE_PC_HELPER_FILES=on. Off, no command text changes by one character.
-* Two reads only: one page of one folder (``list``) and one byte range of one text file
-  (``read_chunk``). Writes, moves and deletes never carry this header.
+* Reads only. Level 1: one page of one folder (``list``) and one byte range of one text file
+  (``read_chunk``). Level 2: one page of the names in a folder that hold a fragment (``list_named``),
+  one bounded deep listing (``list_deep``), a range of whole lines (``read_lines``) and one page of a
+  listing or name search below folders (``walk`` and ``search_page``, the two shapes the server's
+  own commands have). Writes, moves and deletes never carry this header.
+* A helper says which level it runs. A reader that does not know an operation reads no header at
+  all, so an older queue leaves the command to the executor.
 * The header is exactly what `file_op_header` builds: the checked values written as compact
   sorted JSON in URL-safe base64. A text that is not that byte for byte is not a header.
 * `root` is one approved folder exactly as the account's link stores it (a local drive path);
@@ -24,6 +29,7 @@ the queue does not hand over is run by the executor, byte for byte as before.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import re
 from typing import Any
@@ -33,7 +39,14 @@ HEADER_OPEN = "<#padiem-file-op:v1:"
 HEADER_CLOSE = "#>"
 OP_LIST = "list"
 OP_READ_CHUNK = "read_chunk"
-FILE_OPS = (OP_LIST, OP_READ_CHUNK)
+OP_LIST_NAMED = "list_named"
+OP_LIST_DEEP = "list_deep"
+OP_READ_LINES = "read_lines"
+OP_WALK = "walk"
+OP_SEARCH_PAGE = "search_page"
+FILE_OPS = (OP_LIST, OP_READ_CHUNK, OP_LIST_NAMED, OP_LIST_DEEP, OP_READ_LINES, OP_WALK, OP_SEARCH_PAGE)
+#: What a helper must say it runs before it is given an operation (1 is the first slice).
+LEVEL_FIRST, LEVEL_SEARCH = 1, 2
 
 #: Copies of the server's own command limits, held equal by a parity test: a listing page is
 #: 1..2000 rows (oracle_mesh_pc_read), a range read is 1..1,000,000 bytes from an offset below
@@ -43,14 +56,31 @@ READ_LENGTH_MAX = 1_000_000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽
 OFFSET_MAX = 1 << 40  # tier-limit-keep: 3 받는 쪽 한계 - 서버 읽기 명령의 위치 상한과 같은 값
 PATH_CHARS_MAX = 2048  # tier-limit-keep: 1 security: 서버 경로 검사(oracle_mesh_pc_paths)와 같은 길이 상한
 ROOT_CHARS_MAX = 32000  # tier-limit-keep: 1 security: 서버 읽기 명령의 승인 폴더 길이 상한과 같은 값
+LINE_COUNT_MAX = 1000  # tier-limit-keep: 3 받는 쪽 한계 - 서버 줄 읽기 명령의 줄 수와 같은 값
+DEEP_ROWS_MAX = 2000  # tier-limit-keep: 3 받는 쪽 한계 - 깊은 목록 한 번의 줄 수(목록 쪽 크기와 같은 값)
+WALK_PAGE_ROWS_MAX = 50  # tier-limit-keep: 3 받는 쪽 한계 - 서버 검색 한 쪽의 줄 수와 같은 값
+WALK_ROOTS_MAX = 64  # tier-limit-keep: 1 security: 머리말 하나가 부를 수 있는 폴더 수(넘으면 옛 길)
+QUERY_CHARS_MAX = 200  # tier-limit-keep: 3 받는 쪽 한계 - 서버 검색어 길이와 같은 값
+LABEL_CHARS_MAX = 120  # tier-limit-keep: 3 받는 쪽 한계 - 서버 폴더 이름표 길이와 같은 값
+COUNT_MAX = 1 << 40  # tier-limit-keep: 3 받는 쪽 한계 - 숫자 칸의 형식 상한(위치 상한과 같은 값)
 TOKEN_CHARS_MAX = 100_000  # tier-limit-keep: 1 security: 머리말 한 덩어리의 글자 수 상한(공격 입력 제한)
 
 _KEYS = {
     OP_LIST: frozenset({"v", "op", "root", "relative", "offset", "page_size"}),
     OP_READ_CHUNK: frozenset({"v", "op", "root", "relative", "offset", "length"}),
+    OP_LIST_NAMED: frozenset({"v", "op", "root", "relative", "offset", "page_size", "term"}),
+    OP_LIST_DEEP: frozenset({"v", "op", "root", "relative", "depth", "max_rows"}),
+    OP_READ_LINES: frozenset({"v", "op", "root", "relative", "start_line", "line_count"}),
+    OP_WALK: frozenset({"v", "op", "roots", "mode", "query", "depth", "page_size", "cursor", "cancel",
+                        "binding", "slice_ms", "max_results", "total_scan_cap", "session_ms"}),
+    OP_SEARCH_PAGE: frozenset({"v", "op", "root", "relative", "query", "page_size", "cursor", "cancel",
+                               "binding", "page_scan_cap", "total_scan_cap", "max_results", "page_ms",
+                               "session_ms"}),
 }
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT_BAD = re.compile(r'[<>:"|?*\x00-\x1f\x7f\\]')
+_BINDING = re.compile(r"[0-9a-f]{64}")
+_CURSOR = re.compile(r"(?:walk_)?[0-9a-f]{32}")
 
 
 def _plain(value: Any, *, limit: int) -> bool:
@@ -86,6 +116,76 @@ def _int(value: Any, low: int, high: int) -> bool:
     return type(value) is int and low <= value <= high
 
 
+def _maybe(value: Any) -> bool:
+    return value is None or _int(value, 1, COUNT_MAX)
+
+
+def helper_cursor(cursor: Any, binding: Any) -> bool:
+    """Whether this page cursor was given out by a helper for exactly this search.
+
+    A helper's cursor holds its own position (helper_file_walk writes it): the marker sits where an
+    id the PowerShell command makes always holds the digit 4, and the last digits are the search's
+    binding. The command's own cursors live in files only that command's account can read, so a
+    cursor always goes back to the lane it came from.
+    """
+    if (not isinstance(cursor, str) or _CURSOR.fullmatch(cursor) is None
+            or not isinstance(binding, str) or _BINDING.fullmatch(binding) is None):
+        return False
+    digits = cursor[-32:]
+    return digits[12] == "f" and digits.endswith(binding[:5])
+
+
+def _page_ok(value: dict[str, Any], prefix: str) -> bool:
+    """The fields the two paged searches share."""
+    cursor, binding, cancel = value["cursor"], value["binding"], value["cancel"]
+    if (not isinstance(binding, str) or _BINDING.fullmatch(binding) is None or type(cancel) is not bool
+            or not _int(value["page_size"], 1, WALK_PAGE_ROWS_MAX)
+            or not all(_maybe(value[key]) for key in ("max_results", "total_scan_cap", "session_ms"))):
+        return False
+    if cursor is None:
+        return not cancel
+    return (helper_cursor(cursor, binding) and cursor.startswith("walk_") == bool(prefix))
+
+
+def _query_ok(value: Any) -> bool:
+    return _plain(value, limit=QUERY_CHARS_MAX) and value != "" and value == value.strip()
+
+
+def _walk_ok(value: dict[str, Any]) -> bool:
+    roots = value["roots"]
+    if not isinstance(roots, list) or not 1 <= len(roots) <= WALK_ROOTS_MAX:
+        return False
+    for entry in roots:
+        if (not isinstance(entry, dict) or set(entry) != {"label", "root", "relative"}
+                or not _plain(entry["label"], limit=LABEL_CHARS_MAX) or not valid_root(entry["root"])
+                or not valid_relative(entry["relative"], allow_empty=True)):
+            return False
+    if value["mode"] == "list":
+        shape = value["query"] == "" and _int(value["depth"], 2, COUNT_MAX) and len(roots) == 1
+    else:
+        shape = value["mode"] == "name" and _query_ok(value["query"]) and value["depth"] == 1
+    return (shape and type(value["depth"]) is int and _int(value["slice_ms"], 1, COUNT_MAX)
+            and _page_ok(value, "walk_"))
+
+
+def _shape_ok(op: str, value: dict[str, Any]) -> bool:
+    """The fields of one operation other than its folder and path."""
+    if op == OP_LIST_DEEP:
+        return _int(value["depth"], 2, COUNT_MAX) and _int(value["max_rows"], 1, DEEP_ROWS_MAX)
+    if op == OP_READ_LINES:
+        return _int(value["start_line"], 1, OFFSET_MAX) and _int(value["line_count"], 1, LINE_COUNT_MAX)
+    if op == OP_SEARCH_PAGE:
+        return (_query_ok(value["query"]) and _maybe(value["page_scan_cap"]) and _maybe(value["page_ms"])
+                and _page_ok(value, ""))
+    if not _int(value["offset"], 0, OFFSET_MAX):
+        return False
+    if op == OP_READ_CHUNK:
+        return _int(value["length"], 1, READ_LENGTH_MAX)
+    if op == OP_LIST_NAMED and (not _plain(value["term"], limit=PATH_CHARS_MAX) or value["term"] == ""):
+        return False
+    return _int(value["page_size"], 1, LIST_PAGE_ROWS_MAX)
+
+
 def checked_file_op(value: Any) -> dict[str, Any] | None:
     """A copy of one well-formed file operation, or None."""
     if not isinstance(value, dict) or type(value.get("v")) is not int or value["v"] != 1:
@@ -94,14 +194,30 @@ def checked_file_op(value: Any) -> dict[str, Any] | None:
     keys = _KEYS.get(op) if isinstance(op, str) else None
     if keys is None or set(value) != keys:
         return None
+    if op == OP_WALK:
+        return copy.deepcopy(value) if _walk_ok(value) else None
     if not valid_root(value["root"]) or not valid_relative(
-            value["relative"], allow_empty=op == OP_LIST):
+            value["relative"], allow_empty=op not in (OP_READ_CHUNK, OP_READ_LINES)):
         return None
-    if not _int(value["offset"], 0, OFFSET_MAX):
-        return None
-    size_ok = (_int(value["page_size"], 1, LIST_PAGE_ROWS_MAX) if op == OP_LIST
-               else _int(value["length"], 1, READ_LENGTH_MAX))
-    return dict(value) if size_ok else None
+    return dict(value) if _shape_ok(op, value) else None
+
+
+def op_level(op: dict[str, Any]) -> int:
+    """What a helper must say it runs before it is given this (checked) operation."""
+    return LEVEL_FIRST if op["op"] in (OP_LIST, OP_READ_CHUNK) else LEVEL_SEARCH
+
+
+def op_roots(op: dict[str, Any]) -> list[str]:
+    """Every approved folder this (checked) operation reads below."""
+    return [entry["root"] for entry in op["roots"]] if op["op"] == OP_WALK else [op["root"]]
+
+
+def op_job(op: dict[str, Any]) -> str:
+    """The word the file lane's own job record uses for this (checked) operation."""
+    if op["op"] in (OP_READ_CHUNK, OP_READ_LINES):
+        return "read_chunk"
+    searching = op["op"] == OP_SEARCH_PAGE or (op["op"] == OP_WALK and op["mode"] != "list")
+    return "search" if searching else "list"
 
 
 def _token(op: dict[str, Any]) -> str:
@@ -146,7 +262,9 @@ def root_key(root: str) -> str:
 
 
 __all__ = [
-    "FILE_OPS", "HEADER_CLOSE", "HEADER_OPEN", "LIST_PAGE_ROWS_MAX", "OFFSET_MAX", "OP_LIST",
-    "OP_READ_CHUNK", "READ_LENGTH_MAX", "SWITCH_ENV", "checked_file_op", "decode_file_op",
-    "file_op_header", "root_key", "valid_relative", "valid_root",
+    "FILE_OPS", "HEADER_CLOSE", "HEADER_OPEN", "LEVEL_FIRST", "LEVEL_SEARCH", "LIST_PAGE_ROWS_MAX",
+    "OFFSET_MAX", "OP_LIST", "OP_LIST_DEEP", "OP_LIST_NAMED", "OP_READ_CHUNK", "OP_READ_LINES",
+    "OP_SEARCH_PAGE", "OP_WALK", "READ_LENGTH_MAX", "SWITCH_ENV", "checked_file_op", "decode_file_op",
+    "file_op_header", "helper_cursor", "op_job", "op_level", "op_roots", "root_key", "valid_relative",
+    "valid_root",
 ]

@@ -281,11 +281,11 @@ def test_a_row_is_assigned_once_and_a_cancelled_row_never(rig):
         link = rig.link()
         rig.asked(link)
         dispatch_id = await rig.stage(led(LIST_OP))
-        assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, root=FOLDER))["outcome"] == "unknown"
+        assert (await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER]))["outcome"] == "unknown"
         other = await rig.stage(led(LIST_OP))
         rig.db.execute("DELETE FROM queue_helper_jobs WHERE dispatch_id=?", (other,))
         rig.db.execute("UPDATE oracle_mesh_dispatch SET termination='cancelled' WHERE dispatch_id=?", (other,))
-        assert (await rig.jobs.assign_file_job(dispatch_id=other, root=FOLDER))["outcome"] == "unknown"
+        assert (await rig.jobs.assign_file_job(dispatch_id=other, roots=[FOLDER]))["outcome"] == "unknown"
         assert rig.helper_row(other) is None
     _run(run())
 
@@ -345,6 +345,6 @@ def test_the_insert_alone_refuses_another_accounts_row_a_write_and_a_user_mode_c
         rig.asked(rig.link())
         dispatch_id = await rig.stage(led(LIST_OP), **staged)
         assert rig.helper_row(dispatch_id) is None
-        answer = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, root=FOLDER)
+        answer = await rig.jobs.assign_file_job(dispatch_id=dispatch_id, roots=[FOLDER])
         assert answer["outcome"] == "unknown" and rig.helper_row(dispatch_id) is None
     _run(run())

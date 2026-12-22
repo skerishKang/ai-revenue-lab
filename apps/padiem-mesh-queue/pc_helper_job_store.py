@@ -41,7 +41,8 @@ dispatch row cannot say: which PC link may take the job, and how many times it d
   conditional INSERT (``assign_file_job``, not an RPC name), only to a link whose last ask within one
   lease said its helper runs file reads; any other ask, or no ask for a lease, hands a read that is
   still waiting back to the executor untouched. A taken read carries ``file_op`` and, being read-only,
-  never holds the PC's console line.
+  never holds the PC's console line. The ask also says which level of reads the helper runs
+  (``files_level``, 1 when it says none); a read above it is neither assigned nor taken.
 
 Audit lines (standard output, like the door): ``pc_helper_job action=<take|assign> result=...``
 with the internal reason, the PC's last six characters, a short source digest and the attempt
@@ -58,7 +59,7 @@ from app.claw_pc_browser_command import browser_step_op
 from app.history import _changed_rows, _now_iso
 from app.history_constants import ORACLE_MESH_CLAIM_LEASE_SECONDS, ORACLE_MESH_FAIR_ORDER_SQL
 from app.mcp_device_selection import device_id6
-from pc_helper_file_jobs import assign_file_job, file_op_of_row, sweep_waiting_files
+from pc_helper_file_jobs import assign_file_job, file_op_of_row, helper_may_take, sweep_waiting_files
 
 HELPER_JOB_METHODS = frozenset({"assign_pc_helper_job", "take_pc_helper_job"})
 TAKES_PER_WINDOW = 60  # tier-limit-keep: 1 a PC's own jobs-door budget; a helper that asks faster is told to wait
@@ -172,8 +173,8 @@ class PcHelperJobStore:
         self._asked: dict[str, int] = {}
         #: #105: the links whose last ask said their helper runs browser steps.
         self._browser: set[str] = set()
-        #: #9124 files: the links whose last ask said their helper runs file reads.
-        self._files: set[str] = set()
+        #: #9124 files: the links whose last ask said their helper runs file reads, and which level.
+        self._files: dict[str, int] = {}
         #: #9124 files: set only while the helper files switch is on (and the stop read with it).
         self.file_jobs = False
         #: #105: set only while the helper browser switch is on (and the stop read with it).
@@ -184,25 +185,26 @@ class PcHelperJobStore:
         self.release_console = False
         self.cancel_fields = None
 
-    def present(self, link_id, *, browser=False, files=False) -> bool:
+    def present(self, link_id, *, browser=False, files=0) -> bool:
         """Whether this link's helper asked its jobs door within one claim lease (and, for a
-        browser step or a file read, said at that ask that it runs them)."""
+        browser step or a file read of level ``files``, said at that ask that it runs them)."""
         asked = self._asked.get(link_id)
         epoch = int(self.door._now().timestamp())
         return (asked is not None and asked > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS
                 and (not browser or link_id in self._browser)
-                and (not files or link_id in self._files))
+                and self._files.get(link_id, 0) >= files)
 
-    def _note_asked(self, link_id, epoch, *, browser=False, files=False) -> None:
+    def _note_asked(self, link_id, epoch, *, browser=False, files=0) -> None:
         self._asked = {link: at for link, at in self._asked.items()
                        if at > epoch - ORACLE_MESH_CLAIM_LEASE_SECONDS}
         self._asked[link_id] = epoch
         self._browser = {link for link in self._browser if link in self._asked and link != link_id}
         if browser:
             self._browser.add(link_id)
-        self._files = {link for link in self._files if link in self._asked and link != link_id}
+        self._files = {link: level for link, level in self._files.items()
+                       if link in self._asked and link != link_id}
         if files:
-            self._files.add(link_id)
+            self._files[link_id] = int(files)
 
     async def sweep(self) -> None:
         """End the rows nobody can take any more; a row that was waiting for a gone link goes back."""
@@ -250,9 +252,9 @@ class PcHelperJobStore:
                          head="pc_helper_job action=assign", tail=" attempt=none")
         return {"outcome": "unknown"}
 
-    async def assign_file_job(self, *, dispatch_id, root):
+    async def assign_file_job(self, *, dispatch_id, roots):
         """Give one never-claimed file read to the helper path (#9124 files; not an RPC name)."""
-        return await assign_file_job(self, dispatch_id=dispatch_id, root=root)
+        return await assign_file_job(self, dispatch_id=dispatch_id, roots=roots)
 
     async def _node_of(self, dispatch_id):
         row = await self.db.prepare(
@@ -283,17 +285,17 @@ class PcHelperJobStore:
         return "no_live_link" if not row["live_link"] else "refused"
 
     async def take_pc_helper_job(self, *, node, body_sha256, device_proof, cancel_opt_in=False,
-                                 browser_opt_in=False, files_opt_in=False):
+                                 browser_opt_in=False, files_opt_in=False, files_level=1):
         """The jobs door's call: a signed request names the PC; the queue answers with its job or none."""
         if (type(cancel_opt_in) is not bool or type(browser_opt_in) is not bool
-                or type(files_opt_in) is not bool):
+                or type(files_opt_in) is not bool or type(files_level) is not int or files_level < 1):
             return {"outcome": "unknown"}
         # #105: a helper runs browser steps only with the confirmed stop read before the send.
         browser = (self.browser_jobs and browser_opt_in and cancel_opt_in
                    and self.cancel_fields is not None)
         # #9124 files: a helper reads files itself only with the stop read, like a browser step.
-        files = (self.file_jobs and files_opt_in and cancel_opt_in
-                 and self.cancel_fields is not None)
+        files = files_level if (self.file_jobs and files_opt_in and cancel_opt_in
+                                and self.cancel_fields is not None) else 0
 
         async def take(link_id, epoch):
             self._note_asked(link_id, epoch, browser=browser, files=files)
@@ -320,6 +322,8 @@ class PcHelperJobStore:
         connection = self.db.connection
         for row in waiting:
             dispatch_id, attempt = row["dispatch_id"], row["attempt"] + 1
+            if not await helper_may_take(self, dispatch_id=dispatch_id, link_id=link_id):
+                continue
             digest = attempt_nonce_sha256(dispatch_id, attempt, link_id)
             # The claim and the row change together or not at all.
             connection.execute("SAVEPOINT queue_helper_take")

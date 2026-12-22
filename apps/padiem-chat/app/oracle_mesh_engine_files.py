@@ -780,7 +780,7 @@ async def _engine_pc_files_call_dispatch(
             try:
                 command = search_pc_page(
                     payload=payload, roots=search_roots, query=query, mode=search_mode,
-                    limits=tool_limits, owner=uid, device=walk_device,
+                    limits=tool_limits, owner=uid, device=walk_device, approved=roots,
                     legacy_device=selected or "", request_ref=tool_call_ref,
                     parser_ready=(await paired_document_parser_ready(
                         getattr(getattr(request, "app", None), "state", None),
