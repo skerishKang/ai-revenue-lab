@@ -106,18 +106,27 @@ def _registered_capabilities(registry) -> dict[str, frozenset[str]]:
     one retired afterwards is no longer registered.
     """
     from .model_registry_file import read_overlay
+    from .tier_order_store import KnownModel
 
     try:
         overlay = read_overlay()
     except Exception:
         overlay = {}
-    capabilities: dict[str, frozenset[str]] = {}
+    disabled_providers: set[str] = set()
+    overlay_providers = overlay.get("providers")
+    if isinstance(overlay_providers, dict):
+        for provider_id, entry in overlay_providers.items():
+            if isinstance(entry, dict) and entry.get("enabled") is False:
+                disabled_providers.add(str(provider_id))
+    known: dict[str, KnownModel] = {}
     for row in list(registry.models) + list(overlay.get("models") or []):
         if isinstance(row, dict) and isinstance(row.get("id"), str):
-            capabilities[row["id"]] = frozenset(row.get("capabilities") or ())
+            enabled = (row.get("enabled", True) is not False
+                       and row.get("provider_id") not in disabled_providers)
+            known[row["id"]] = KnownModel(frozenset(row.get("capabilities") or ()), enabled)
     for model_id in list(registry.retired_models) + list(overlay.get("retired_models") or []):
-        capabilities.pop(model_id, None)
-    return capabilities
+        known.pop(model_id, None)
+    return known
 
 
 def _order_table(registry) -> tuple[dict, dict]:

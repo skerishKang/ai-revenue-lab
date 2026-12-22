@@ -66,13 +66,19 @@ async def _json_body(request: Request) -> tuple[dict[str, Any] | None, JSONRespo
     return payload, None
 
 
-def _registered() -> dict[str, frozenset[str]]:
+def _registered():
     from app.pilot.model_registry_file import read_registry
 
-    return {
-        row["id"]: frozenset(row.get("capabilities") or ())
-        for row in read_registry()["models"]
-    }
+    data = read_registry()
+    providers = data.get("providers") or {}
+    known = {}
+    for row in data["models"]:
+        provider = providers.get(row.get("provider_id"))
+        enabled = (row.get("enabled") is not False
+                   and (not isinstance(provider, dict)
+                        or provider.get("enabled", True) is not False))
+        known[row["id"]] = store.KnownModel(frozenset(row.get("capabilities") or ()), enabled)
+    return known
 
 
 def _view() -> dict:
