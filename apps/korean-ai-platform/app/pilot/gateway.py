@@ -63,7 +63,6 @@ from app.pilot.prestream_retry import (
 from app.pilot.b14_timeout_policy import (
     DEFAULT_CHAIN_BUDGET_SECONDS,
     GATEWAY_WALL_SECONDS,
-    attempt_wall_seconds,
     final_completed_attempt,
     get_timeout_policy,
 )
@@ -1303,18 +1302,8 @@ async def _handle_alpha_chat(
             # covers the asyncio timeout too, where the adapter's coroutine is
             # cancelled and never reports a duration.
             attempt_started = time.perf_counter()
-            # The same starvation rule as the streaming lane: while another
-            # candidate remains, this attempt keeps one first-byte window for
-            # every successor and never drops below an equal share of what is
-            # left. A completed answer's first byte is the whole answer, so
-            # the last candidate keeps the attempt budget it has today (the
-            # whole-answer window of #7156) and is now actually reached.
-            successors_left = len(candidates) - 1 - idx
-            attempt_wall = attempt_wall_seconds(
-                timeout_policy, remaining, successors_left,
-            )
-            attempt_timeout = min(timeout_policy.attempt_seconds, attempt_wall)
-            chain_is_limiting_attempt = attempt_wall <= attempt_timeout
+            attempt_timeout = min(timeout_policy.attempt_seconds, remaining)
+            chain_is_limiting_attempt = remaining <= timeout_policy.attempt_seconds
             try:
                 # #9591 (b): this is the completed (non-streaming) lane — the
                 # whole answer is the first byte, so the streaming first-byte
