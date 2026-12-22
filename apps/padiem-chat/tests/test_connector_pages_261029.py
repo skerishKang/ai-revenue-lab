@@ -48,10 +48,19 @@ def test_the_tile_speaks_only_the_shared_four_state_vocabulary():
         assert state in PAGES
 
 
-def test_only_active_pcs_count_as_connected_and_paused_are_named():
-    assert 'pc-pairing-state[data-state="active"]' in PAGES
-    assert '"대 멈춤"' in PAGES
-    # Zero connected rows fall back to the shared disconnected word.
+def test_the_page_head_uses_the_one_shared_pc_verdict_not_a_row_count():
+    # The head used to count rows by data-state="active", a word the pairing
+    # rows no longer carry (they carry the server connection verdicts). It now
+    # reads the same shared judgement as the rows: the pairing snapshot
+    # classified by the shared state module and worded by the shared display
+    # table, so the head and the list cannot disagree.
+    assert 'pc-pairing-state[data-state="active"]' not in PAGES
+    assert '"대 멈춤"' not in PAGES
+    assert "function computerVerdict(card)" in PAGES
+    assert "classifyPairing(snapshot)" in PAGES
+    assert "function computerLabel(card)" in PAGES
+    assert "PadiemPcConnectionDisplay" in PAGES
+    assert "if (isComputerCard(card)) return computerLabel(card);" in PAGES
     assert "const text = statusText(card);" in PAGES
 
 

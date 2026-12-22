@@ -145,7 +145,11 @@
 
   async function request(url, options) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let ownDeadline = false;
+    const timer = setTimeout(() => {
+      ownDeadline = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
     try {
       let response = await fetch(url, {
         credentials: "same-origin",
@@ -200,6 +204,12 @@
         ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
+      // A read the page itself stopped (its own deadline or the browser
+      // cancelling a request the page no longer waits for) is not a server
+      // refusal: it is reported as aborted so no surface calls it a failure.
+      if (ownDeadline || controller.signal.aborted || networkError?.name === "AbortError") {
+        return { ok: false, code: "pc_pairing_aborted", status: 0, body: null, text: "" };
+      }
       return { ok: false, code: null, status: 0, body: null, text: "" };
     } finally {
       clearTimeout(timer);
@@ -352,6 +362,14 @@
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
       if (generation !== pairingsGeneration) return result;
       if (options.poll && options.poll !== state.polling) return result;
+      if (result.code === "pc_pairing_aborted") {
+        // The page stopped waiting for its own read: not a server failure.
+        // Keep the last confirmed answer; a read that never settled stays
+        // "checking" (확인 중…) instead of flipping to failed.
+        if (state.read !== "ok") state.read = "checking";
+        publish();
+        return result;
+      }
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.
       state.everRead = true;
@@ -931,9 +949,12 @@
       state.links = [];
       state.codes = [];
       state.selectedDeviceId = null;
-      state.read = "unavailable";
+      // The next read has not settled yet: show 확인 중… while it is in
+      // flight, never the failure word for a request that has not answered.
+      state.read = "checking";
       state.everRead = false;
       state.endpointMissing = false;
+      publish();
       if (activeInstall?.helperTicket || view.parts?.install.disabled) closeModal();
       else forgetInstall();
       void readPairings();

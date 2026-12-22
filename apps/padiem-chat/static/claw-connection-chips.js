@@ -141,12 +141,18 @@ const guestHint=()=>{
 const feedback=(ko,en)=>{const el=document.getElementById("clawConnectionFeedback");if(!el)return;el.textContent=message(ko,en);el.hidden=false;};
 async function read(url,method="GET"){
  const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),STATUS_READ_TIMEOUT_MS);
+ let ownDeadline=false;
+ const timer=setTimeout(()=>{ownDeadline=true;controller.abort();},STATUS_READ_TIMEOUT_MS);
  try{
   const r=await fetch(url,{method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
   if(!r.ok){const error=Error("no authority");error.sessionDenied=r.status===401||r.status===403;throw error;}
   const s=await r.text();if(controller.signal.aborted)throw Error("read expired");
   if(s.length>32768)throw Error("oversized");return JSON.parse(s);
+ }catch(error){
+  // The page's own deadline (or the browser cancelling this request) is not
+  // a server refusal: the caller keeps 확인 중… instead of showing failed.
+  if(ownDeadline||controller.signal.aborted||error?.name==="AbortError"){const aborted=Error("read aborted");aborted.selfAborted=true;throw aborted;}
+  throw error;
  }finally{clearTimeout(timer);}
 }
 function checking(id){
@@ -275,6 +281,11 @@ async function refresh({force=false}={}){
   const id=ids[index];
   if(error.sessionDenied)set(id,"unknown");
   else if(id==="pc"&&pairingPresent())return;
+  else if(error.selfAborted){
+   // A request this screen stopped itself is still checking, not failed.
+   if(id==="pc"){set("pc","unknown");pcTruth("checking","확인 중…","Checking…");}
+   else if(!confirmed.has(id))set(id,"unknown");
+  }
   else if(id==="pc"&&!confirmed.has(id)){
    set("pc","unknown");
    const copy=failedCopy();
