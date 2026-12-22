@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="./admin-theme.css">
   <link rel="stylesheet" href="./credential-slots.css">
   <link rel="stylesheet" href="./admin-model-ext.css">
+  <link rel="stylesheet" href="./admin-model-order.css">
   <link rel="stylesheet" href="./admin-model-theme.css">
   <link rel="stylesheet" href="./admin-table-mobile.css">
   <link rel="stylesheet" href="./conversation-model-options.css">
@@ -25,6 +26,7 @@
   <script src="./admin-table-mobile.js" defer></script>
   <script src="./admin-models.js" defer></script>
   <script src="./admin-model-ext.js" defer></script>
+  <script src="./admin-model-order.js" defer></script>
   <script src="./admin-conversation-options.js" defer></script>
 </head>
 <body>
@@ -142,7 +144,7 @@
             </fieldset>
             <label class="ext-check" for="modelDefaultInput"><input type="checkbox" id="modelDefaultInput" aria-describedby="modelDefaultNote" data-admin-write="1">기본 후보로 표시</label>
           </div>
-          <p class="route-note" id="modelDefaultNote">실제 기본 모델은 등급별 실행 경로에서 설정합니다.</p>
+          <p class="route-note" id="modelDefaultNote">실제 기본 모델은 모델·정책 탭의 모델 순서에서 정합니다.</p>
           <div class="ext-actions">
             <button type="button" class="btn" id="modelProbeBtn" data-admin-write="1">시험 호출</button>
             <button type="button" class="btn primary" id="modelApplyBtn" disabled data-admin-write="1">모델 등록</button>
@@ -162,7 +164,7 @@
             <label class="ext-check"><input type="checkbox" id="conversationPolicySelectModel" data-admin-write="1">이 등급에 모델 선택 허용</label>
           </div>
           <div class="ext-actions"><button type="button" class="btn" id="conversationPolicySaveGrade" disabled data-admin-write="1">등급 옵션 저장</button></div>
-          <p class="route-note">등급 기본 모델은 모델·정책 탭의 등급별 실행 경로에서 지정합니다.</p>
+          <p class="route-note">등급 기본 모델은 모델·정책 탭의 모델 순서에서 지정합니다.</p>
           <form id="conversationPolicyForm">
             <div class="ext-form"><label>모델<select id="conversationPolicyModel" data-admin-write="1"><option value="">등록된 모델 선택</option></select></label></div>
             <div id="conversationPolicyDetails" hidden>
@@ -256,30 +258,22 @@
           </section>
         </div>
 
-        <section class="panel route-editor" aria-labelledby="routeEditorHeading">
-          <div class="section-head"><h2 id="routeEditorHeading">등급별 실행 경로</h2><span id="routeStatus" class="tiny-status">확인 중</span></div>
-          <p class="route-note">Chat · Claw · B66이 실제로 호출할 기본 모델과 자동 폴백입니다. 저장하면 다음 요청부터 서버 실행 경로에 적용됩니다.</p>
-          <div class="route-form">
-            <div class="setting-item"><label for="routeProduct">제품</label><select id="routeProduct" aria-label="경로 제품"></select></div>
-            <div class="setting-item"><label for="routeTier">회원 등급</label><select id="routeTier" aria-label="경로 회원 등급">
-              <option value="FREE">Free</option><option value="PLUS">Plus</option>
-              <option value="PRO">Pro</option><option value="MAX">Max</option>
-            </select></div>
-            <div class="setting-item"><label for="routePrimary">기본 모델</label><select id="routePrimary" aria-label="기본 모델" data-admin-write="1"></select></div>
-            <div class="setting-item"><label for="routeFallback">자동 폴백</label><select id="routeFallback" aria-label="자동 폴백 모델" data-admin-write="1"><option value="">없음</option></select></div>
-            <label class="route-toggle"><input type="checkbox" id="routeEnabled" checked data-admin-write="1"> 경로 사용</label>
+        <section class="panel model-order" id="modelOrderPanel" aria-labelledby="modelOrderHeading">
+          <div class="section-head"><h2 id="modelOrderHeading">모델 순서</h2><span id="modelOrderStatus" class="tiny-status">확인 중</span></div>
+          <p class="route-note">등급별로 실제 호출할 모델 순서를 정합니다. 위로·아래로 옮기고 잠시 끄거나 사진용 순서를 바꿀 수 있습니다. 저장하면 다음 질문부터 바로 적용됩니다.</p>
+          <div id="modelOrderNotice" class="model-order-notice" role="status" aria-live="polite" hidden></div>
+          <div id="modelOrderBody" class="model-order-body">
+            <div id="modelOrderGrades" class="model-order-grades"><p class="placeholder">모델 순서를 확인하고 있습니다.</p></div>
+            <div id="modelOrderActions" class="model-order-actions">
+              <button type="button" id="modelOrderSaveBtn" class="btn primary" disabled data-admin-write="1">순서 저장</button>
+              <button type="button" id="modelOrderReloadBtn" class="btn" data-view-only-keep="1">새로고침</button>
+            </div>
+            <section id="modelOrderConfirm" class="model-order-confirm" aria-live="polite" hidden></section>
+            <details class="advanced model-order-history" id="modelOrderHistory">
+              <summary>이전 순서</summary>
+              <div id="modelOrderHistoryBody"></div>
+            </details>
           </div>
-          <div class="route-actions">
-            <button type="button" id="routePreviewBtn" class="btn" data-admin-write="1">변경안 미리보기</button>
-            <button type="button" id="routeResetBtn" class="btn" data-view-only-keep="1">정적 기본값 복원</button>
-          </div>
-          <div id="routePreviewResult" class="preview" aria-live="polite" hidden></div>
-          <button type="button" id="routeApplyBtn" class="btn primary" hidden data-admin-write="1">확인 후 실행 경로 저장</button>
-          <div id="routeTable" class="route-table" aria-live="polite"></div>
-          <details class="route-history" id="routeHistory">
-            <summary>경로 변경 이력</summary>
-            <div id="routeEvents" aria-live="polite"></div>
-          </details>
         </section>
 
         <section class="panel position-panel" aria-labelledby="placementHeading">
@@ -302,10 +296,10 @@
     <div class="help-body" id="helpContent">
       <h3>화면 사용법</h3>
       <p>B14에서 조회 가능한 모델을 선택하고, 변경할 제품·회원 등급·허용 방식을 고른 뒤 변경안을 검토합니다.</p>
-      <h3>등급별 실행 경로</h3>
-      <p>제품·등급별 기본 모델과 자동 폴백을 지정합니다. 저장된 경로는 Chat · Claw · B66의 다음 요청부터 서버 실행 경로에 적용됩니다. 경로를 사용하지 않음으로 저장하면 해당 등급은 모델을 실행하지 않습니다.</p>
+      <h3>모델 순서</h3>
+      <p>등급별로 1순위부터 순서를 정하고, 모델을 잠시 끄거나 사진용 순서를 바꿉니다. 등록된 모델만 넣을 수 있고, 켜진 모델이 하나 이상 있어야 저장됩니다. 저장하면 다음 질문부터 바로 적용되며 이전 순서로 되돌릴 수 있습니다.</p>
       <h3>허용·차단 규칙과의 차이</h3>
-      <p>허용·차단 규칙은 D1 저장 원장이며 아직 제품 실행 경로에 연결되지 않았습니다. 실제 실행 모델은 위의 등급별 실행 경로가 결정합니다.</p>
+      <p>허용·차단 규칙은 별도 원장이며 모델 순서와 따로 저장됩니다. 실제 실행 모델은 위의 모델 순서가 정합니다. 옛 실행 경로 설정이 남아 있으면 그 등급에 옛 설정이 우선한다고 알려 주며, 그 자리에서 해제할 수 있습니다.</p>
       <h3>상태 아이콘</h3>
       <p>● 조회됨: 해당 정책을 확인함. ◌ 미연결: 아직 정보 소스가 연결되지 않음. ⊘ 차단: 실제 조회된 정책이 해당 모델을 차단함.</p>
       <h3>모델 목록 기준</h3>
