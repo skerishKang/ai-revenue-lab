@@ -310,6 +310,9 @@ EXPECTED_ROOT_SUBMODULE_IMPORTS = {
     ("apps/padiem-mesh-queue/tests/test_261222_helper_file_reads.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261222_helper_file_ops.py", "pc_file_op_wire"),
     ("apps/claw-connect/tests/test_261222_helper_file_ops_powershell_parity.py", "pc_file_op_wire"),
+    # #9124: the same rules for the second slice (name searches, deep listings, line reads).
+    ("apps/padiem-chat/tests/test_261222_pc_file_direct_search_chat.py", "pc_file_op_wire"),
+    ("apps/claw-connect/tests/test_261222_helper_file_search.py", "pc_file_op_wire"),
 }
 
 

@@ -18,6 +18,7 @@ from padiem_control_plane.product_tier_routes_private import (
     effective_active_route_for,
     tier_image_order,
 )
+from . import tier_order_runtime
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
@@ -48,6 +49,10 @@ def b66_grade_model_id(tier: object) -> str | None:
     """Return the static grade model for a B66 tier, or ``None`` when unknown."""
     if not isinstance(tier, str):
         return None
+    if tier in B66_GRADES:
+        order = tier_order_runtime.cached_order(tier)
+        if order is not None:
+            return order[0] if order else None
     return B66_GRADE_MODEL_IDS.get(tier)
 
 
@@ -60,6 +65,9 @@ def b66_grade_image_model_ids(tier: object) -> tuple[str, ...]:
     """
     if not isinstance(tier, str) or tier not in B66_GRADES:
         return ()
+    order = tier_order_runtime.cached_image_order(tier)
+    if order is not None:
+        return order
     return tier_image_order(tier)
 
 
@@ -71,7 +79,8 @@ async def b66_grade_model_id_for_request(request: Request, tier: object) -> str 
     """
     if not isinstance(tier, str):
         return None
-    static_model = B66_GRADE_MODEL_IDS.get(tier)
+    await tier_order_runtime.refresh_from_request(request)
+    static_model = b66_grade_model_id(tier)
     if static_model is None:
         return None
     from .central_model_route_runtime import resolve_tier_route

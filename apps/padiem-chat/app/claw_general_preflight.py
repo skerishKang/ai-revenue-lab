@@ -28,7 +28,7 @@ from .claw_general_stage import (
 from .claw_general_conversation import _owner_claw_context
 from .conversation_model_options import prepare_conversation_turn
 from .member_grade_access import claw_execution_tier_denial
-from .model_policy import ADMIN_B14_MODEL_ID, resolve_claw_execution_grade
+from .model_policy import current_admin_model_id, resolve_claw_execution_grade
 from .drive_general_grounding import DriveGroundingError, drive_general_grounding
 from .history import HistoryContextIncomplete
 
@@ -67,8 +67,11 @@ async def _claw_general_route_preflight(request: Request, data: dict, user_text:
     from .central_model_route_runtime import resolve_claw_tier_model
 
     if admin_lane:
+        from . import tier_order_runtime
+
+        await tier_order_runtime.refresh_from_request(request)
         claw_route = SimpleNamespace(
-            ok=True, model_id=ADMIN_B14_MODEL_ID, fallback_model_id=None, source="admin",
+            ok=True, model_id=current_admin_model_id(), fallback_model_id=None, source="admin",
         )
     else:
         try:
