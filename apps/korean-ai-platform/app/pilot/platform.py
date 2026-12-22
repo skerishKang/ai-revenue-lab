@@ -381,8 +381,13 @@ def _raise_upstream_error(
     if status == 402 or quota_declared:
         reason = "upstream_insufficient_quota" if quota_declared else f"upstream_http_{status}"
         raise _carry_retry_after(UpstreamClientError(status, reason=reason), headers)
+    # Owner decision 2026-12-22: a 400 no longer borrows the malformed-reason
+    # lane. It is an answer this upstream gave, so it travels as an
+    # UpstreamClientError reason (``upstream_http_400``) that the walk
+    # advances on, exactly like the other 4xx statuses. The public error code
+    # for the exhausted chain stays 502 upstream_client_error.
     if status == 400:
-        raise _carry_retry_after(malformed("upstream_http_400", provider=provider_id, model=model_id, path="http_status"), headers)
+        raise _carry_retry_after(UpstreamClientError(400), headers)
     if 500 <= status < 600:
         raise _carry_retry_after(UpstreamServerError(), headers)
     if 300 <= status < 500:
@@ -1666,6 +1671,9 @@ async def call_user_credential_chat_completions(
                             "선택한 모델이 이 추론 강도를 받지 않았습니다. 추론 강도를 '기본'으로 바꾸거나 다른 모델을 선택해 주세요.",
                             status_code=400,
                         )
+                    # Owner decision 2026-12-22: a 400 travels as an
+                    # UpstreamClientError reason the walk advances on, so the
+                    # user-credential lane keeps the same 502 status here.
                     _raise_upstream_error(
                         response.status_code, credential.provider_id,
                         error_bytes.decode("utf-8", "replace"), model_id=model_id,

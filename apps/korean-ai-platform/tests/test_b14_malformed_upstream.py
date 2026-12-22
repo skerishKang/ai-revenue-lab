@@ -247,9 +247,15 @@ def test_malformed_35_falls_back_once_to_31_with_unchanged_attempt_code(client, 
         "messages": [{"role": "user", "content": "offline fixture"}],
         "business14": {"product_tier": "plus"}})
     if status == 400:
-        assert result.status_code == 502
-        assert result.json()["error"]["code"] == "malformed_upstream_response"
-        assert calls == [MODEL]  # HTTP rejection must retain its existing rule.
+        # Owner decision 2026-12-22: a 400 is an UpstreamClientError reason
+        # the walk advances on, so the second candidate answers and the
+        # skipped attempt keeps its code.
+        assert result.status_code == 200, result.text
+        assert calls == [MODEL, RECOVERY_MODEL]
+        evidence = result.json()["business14"]["attempt_evidence"]
+        assert evidence[0]["error_code"] == "upstream_client_error"
+        assert evidence[1]["outcome"] == "success"
+        assert result.json()["business14"]["attempt_count"] == 2
         return
     assert result.status_code == 200
     assert calls == [MODEL, RECOVERY_MODEL]

@@ -1229,13 +1229,20 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                     # budget still has to cover the wait.
                     # #9865: Retry-After when the answer carried one, else the
                     # fixed pause, both jittered; the retry only happens while
-                    # the remaining budget covers the pause it will take, and
-                    # otherwise falls through to the next candidate at once.
+                    # the remaining budget covers the pause it will take.
+                    # Owner decision 2026-12-22: the same-route retry is now the
+                    # FINAL candidate's privilege alone — while a next-ranked
+                    # candidate remains, every candidate-attributable failure
+                    # advances to it immediately, with no same-candidate retry
+                    # and no wait. is_prestream_retryable keeps its own class
+                    # contract for callers that opted into it explicitly.
                     delay = (
                         retry_delay_for(exc, PRESTREAM_RETRY_DELAY_SECONDS)
-                        if retry_index < PRESTREAM_RETRY_LIMIT
-                        and is_prestream_retryable(exc)
-                        and attempt_index == len(attempt_candidates) - 1
+                        if (
+                            retry_index < PRESTREAM_RETRY_LIMIT
+                            and is_final_candidate
+                            and is_prestream_retryable(exc)
+                        )
                         else None
                     )
                     if (
@@ -1259,6 +1266,10 @@ async def pilot_stream_preview(request: Request, *, parsed_body: Any | None = No
                             or rcore.is_error_fallback_allowed(exc.code, reason=getattr(exc, "reason", None))
                         )
                     ):
+                        # Owner decision 2026-12-22: advance at once to the
+                        # next-ranked candidate; the policy decides which
+                        # failures are candidate-attributable, and the final
+                        # candidate has no successor to raise into.
                         logger.warning(
                             "stream_preview_pre_start_fallback request_id=%s attempt=%d code=%s",
                             request_id,
