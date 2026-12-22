@@ -2876,7 +2876,7 @@
   function applyStaticBindings(lang) {
     const textBindings = [
       ["#newChatButton span:last-child", "new-chat"], ["#sidebarSearchButton span:last-child", "search"], ["#projectsNavButton span:nth-child(2)", "projects"], ["#outputsNavButton span:nth-child(2)", "saved"],
-      [".empty-copy", "copy"], ["#pcConnectStarter strong", "pc-connect-title"], ["#pcConnectStarter [data-pc-connect-state]", "claw-home-computer-setup"], [".starter:nth-child(2) strong", "life-title"], [".starter:nth-child(2) small", "life-copy"],
+      [".empty-copy", "copy"], ["#pcConnectStarter strong", "pc-connect-title"], [".starter:nth-child(2) strong", "life-title"], [".starter:nth-child(2) small", "life-copy"],
       [".starter:nth-child(3) strong", "document-title"], ["#attachmentButton span:last-child", "file"], [".sidebar-footer span:last-child", "footer"],
       ["#projectsTitle", "projects"], ["#projectsEmpty", "projects-empty"], ["#historyTitle", "history-title"], ["#historyEmpty", "history-empty"], ["#outputsTitle", "saved"], ["#outputsEmpty", "outputs-empty"],
       ["#writingStarterButton strong", "writing-starter-title"], ["#writingStarterButton small", "writing-starter-copy"], [".project-banner-copy > span", "project-banner"], ["#editProjectButton", "project-edit"], ["#exitProjectButton", "project-exit"],
@@ -3112,10 +3112,19 @@
     return locale;
   }
 
+  function initialPcStarterCopy(locale) {
+    if (locale !== "en") return;
+    const line = document.querySelector("#pcConnectStarter [data-pc-connect-state]");
+    if (line && line.textContent.trim() === "확인 중…") {
+      line.textContent = text("claw-home-computer-setup", locale);
+    }
+  }
+
   function init() {
     installConfirmLocalization();
     chosenLocale = preferredLocale();
     apply(chosenLocale || "ko", false);
+    initialPcStarterCopy(chosenLocale);
     syncBinaryAttachmentSupport();
     document.getElementById("languagePicker")?.addEventListener("click", (event) => {
       const button = event.target.closest("[data-locale-value]");
@@ -3154,6 +3163,7 @@
 
   window.addEventListener("padiem:capabilitychange", syncLoginButtonFromCapability);
   let initialized = false;
+  let earlyApplied = false;
   function boot() {
     if (initialized) return;
     initialized = true;
@@ -3161,10 +3171,23 @@
   }
   initialLocaleCache = preferredLocale();
   if (initialLocaleCache === "en" && document.body && document.body.children.length > 0) {
+    earlyApplied = true;
     boot();
   } else if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {
     boot();
+  }
+  let replayed = false;
+  function replayLocalizedParts() {
+    if (replayed || !earlyApplied || !document.body) return;
+    replayed = true;
+    window.dispatchEvent(new CustomEvent("padiem:localechange", {
+      detail: { lang: getCurrent(), replay: true }
+    }));
+  }
+  if (earlyApplied) {
+    if (document.readyState === "complete") replayLocalizedParts();
+    else window.addEventListener("load", replayLocalizedParts, { once: true });
   }
 })();
