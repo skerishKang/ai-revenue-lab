@@ -5,10 +5,17 @@
 
 판정은 새로 만들지 않는다. 웹이 쓰는 두 함수를 그대로 부른다.
 
-* ``b66_quote_routes._member_access`` — 승인·이용 상태 게이트(승인되지 않았거나
-  읽지 못한 회원은 거절);
+* ``b66_quote_routes._member_access`` — 승인·이용 상태 게이트. 웹 앱이 쓰는
+  ``b66_membership_enforced`` 값도 웹과 같은 방법으로 읽는다: Worker 는 같은 이름의
+  바인딩이 ``enabled`` 일 때 켜고, CPython 호스트는 그 바인딩이 없어 꺼짐이다
+  (``app_factory`` 기본값과 같다);
 * ``member_grade_access.verified_member_grade`` — 회원 등급 판정(관리자 계정은
   웹과 같이 ``max`` 로 간다).
+
+게이트가 꺼진 배포에서도 정지·대기 회원은 예약을 실행하지 않는다. 웹에서 그 회원을
+따로 막는 길은 없으므로, 게이트가 읽는 그 회원 기록(``runtime_access``)을 그대로 읽어
+상태가 ``approved`` 가 아닌 회원을 거절한다. 회원 행이 아예 없는 회원은 웹과 같이
+Free 로 간다.
 
 등급 -> 전송 프로필/모델은 틱이 이미 쓰던 등급별 라우트 해석을 등급만 바꿔 쓴다:
 ``central_model_route_runtime.resolve_claw_tier_model_from_stores`` 와 저장된 등급
@@ -51,6 +58,13 @@ REFUSAL_ROUTE_UNAVAILABLE = "owner_grade_route_unavailable"
 
 _APPROVAL_REQUIRED_CODE = "membership_approval_required"
 
+#: 회원 기록을 읽지 못했다는 표식(회원 행이 없다는 것과 구분한다).
+_UNREADABLE = object()
+
+#: 웹 앱이 이 값을 켜는 바인딩 이름과 값(worker.py 와 같은 규칙).
+MEMBERSHIP_ENFORCED_ENV = "B66_MEMBERSHIP_ENFORCED"
+MEMBERSHIP_ENFORCED_VALUE = "enabled"
+
 
 @dataclass(frozen=True, slots=True)
 class OwnerRunGrade:
@@ -63,9 +77,14 @@ class OwnerRunGrade:
 
 @dataclass(frozen=True, slots=True)
 class OwnerRunGradeRefusal:
-    """이 실행을 시작하지 않는 이유."""
+    """이 실행을 시작하지 않는 이유.
+
+    ``terminal`` 이면 이 실행은 다시 시도하지 않고 끝난 상태로 기록한다(승인 없음·
+    정지). 아니면 잠깐 읽지 못한 것이라 그 실행을 PENDING 으로 두고 다음 분에 다시 한다.
+    """
 
     reason: str
+    terminal: bool = False
 
 
 def _denial_code(response: Any) -> str:
@@ -92,36 +111,44 @@ class ScheduledRunGradeAuthority:
         self.refusals: dict[str, str] = {}
 
     async def __call__(self, *, run: Any, owner: Any) -> OwnerRunGrade | OwnerRunGradeRefusal:
-        reason, decision = await self.grade_for(owner.product_user_id)
+        reason, decision, terminal = await self.grade_for(owner.product_user_id)
         if decision is None:
             run_id = getattr(run, "run_id", None)
             if isinstance(run_id, str) and run_id:
                 self.refusals[run_id] = reason
-            return OwnerRunGradeRefusal(reason)
+            return OwnerRunGradeRefusal(reason, terminal=terminal)
         return decision
 
-    async def grade_for(self, user_id: str) -> tuple[str | None, OwnerRunGrade | None]:
-        """(거절 이유, 실행 등급). 둘 중 하나만 값이 있다."""
+    async def grade_for(self, user_id: str) -> tuple[str | None, OwnerRunGrade | None, bool]:
+        """(거절 이유, 실행 등급, 다시 시도하지 않을 거절인지)."""
         try:
             access, denied = await _member_access(self._request, user_id)
         except Exception as exc:  # noqa: BLE001 - 읽지 못한 등급으로 실행하지 않는다
             log_swallowed_failure(
                 _LOG, event="claw_automation_run_grade", stage="member_access", exc=exc)
-            return REFUSAL_GRADE_UNREADABLE, None
+            return REFUSAL_GRADE_UNREADABLE, None, False
         if denied is not None:
             code = _denial_code(denied)
             if code == _APPROVAL_REQUIRED_CODE:
-                return REFUSAL_NOT_APPROVED, None
-            return REFUSAL_GRADE_UNREADABLE, None
+                return REFUSAL_NOT_APPROVED, None, True
+            return REFUSAL_GRADE_UNREADABLE, None, False
+        if access is None:
+            # 웹 게이트가 꺼진 배포: 게이트가 켜졌을 때 읽는 그 회원 기록을 그대로
+            # 읽어, 정지·대기 회원은 어느 쪽이든 실행하지 않는다. 행이 없으면 None.
+            access = await self._member_record(user_id)
+            if access is _UNREADABLE:
+                return REFUSAL_GRADE_UNREADABLE, None, False
+        if isinstance(access, dict) and access.get("status") != "approved":
+            return REFUSAL_NOT_APPROVED, None, True
         try:
             grade = await verified_member_grade(self._request, user_id, access)
         except Exception as exc:  # noqa: BLE001 - 읽지 못한 등급으로 실행하지 않는다
             log_swallowed_failure(
                 _LOG, event="claw_automation_run_grade", stage="member_grade", exc=exc)
-            return REFUSAL_GRADE_UNREADABLE, None
+            return REFUSAL_GRADE_UNREADABLE, None, False
         if not isinstance(grade, str) or grade not in _GRADE_PRODUCT_TIER:
             # verified_member_grade 는 읽기 실패에 503 응답을 돌려준다.
-            return REFUSAL_GRADE_UNREADABLE, None
+            return REFUSAL_GRADE_UNREADABLE, None, False
         try:
             resolution = await resolve_claw_tier_model_from_stores(
                 self._route_store, self._policy_store, grade,
@@ -129,9 +156,9 @@ class ScheduledRunGradeAuthority:
         except Exception as exc:  # noqa: BLE001 - 등급 라우트를 읽지 못하면 시작하지 않는다
             log_swallowed_failure(
                 _LOG, event="claw_automation_run_grade", stage="tier_route", exc=exc)
-            return REFUSAL_ROUTE_UNAVAILABLE, None
+            return REFUSAL_ROUTE_UNAVAILABLE, None, False
         if not resolution.ok:
-            return REFUSAL_ROUTE_UNAVAILABLE, None
+            return REFUSAL_ROUTE_UNAVAILABLE, None, False
         # 지금 틱의 규칙 그대로다: 중앙 라우트가 있으면 그 모델, 없고 저장된 순서가
         # 있으면 그 등급 순서의 첫 모델, 둘 다 없으면 None(그 등급의 등록부 순서).
         model_id = resolution.model_id if resolution.source == "central" else None
@@ -140,7 +167,20 @@ class ScheduledRunGradeAuthority:
         return None, OwnerRunGrade(
             grade=grade, product_tier=_GRADE_PRODUCT_TIER[grade],
             central_route_model_id=model_id,
-        )
+        ), False
+
+    async def _member_record(self, user_id: str):
+        """게이트가 켜졌을 때 읽는 그 회원 기록. 읽지 못하면 _UNREADABLE."""
+        store = getattr(self._request.app.state, "b66_member_admin_store", None)
+        read = getattr(store, "runtime_access", None)
+        if not callable(read):
+            return _UNREADABLE
+        try:
+            return await read(user_id)
+        except Exception as exc:  # noqa: BLE001 - 읽지 못한 회원 기록으로 실행하지 않는다
+            log_swallowed_failure(
+                _LOG, event="claw_automation_run_grade", stage="member_record", exc=exc)
+            return _UNREADABLE
 
 
 def build_run_grade_authority(env: Mapping[str, Any], db: Any) -> ScheduledRunGradeAuthority:
@@ -171,9 +211,12 @@ def build_run_grade_authority(env: Mapping[str, Any], db: Any) -> ScheduledRunGr
     )
     state = SimpleNamespace(
         b66_member_admin_store=member_store,
-        # 예약은 승인되지 않았거나 이용이 멈춘 주인을 실행하지 않는다: 웹이
-        # 회원 이용 제한을 켰을 때 쓰는 그 게이트(_member_access)를 그대로 켠다.
-        b66_membership_enforced=True,
+        # 웹 앱과 같은 값을 같은 방법으로 읽는다: Worker 는 이 바인딩이 enabled 일
+        # 때만 켜고(worker.py), CPython 호스트는 이 바인딩이 없어 꺼짐이다
+        # (app_factory 기본값과 같다). 예약만 따로 켜지 않는다.
+        b66_membership_enforced=(
+            binding_value(env, MEMBERSHIP_ENFORCED_ENV) == MEMBERSHIP_ENFORCED_VALUE
+        ),
         b66_global_model_switch_enforced=False,
         platform_admin_role_store=role_store,
         platform_admin_authority=authority,
@@ -190,6 +233,8 @@ def build_run_grade_authority(env: Mapping[str, Any], db: Any) -> ScheduledRunGr
 
 
 __all__ = [
+    "MEMBERSHIP_ENFORCED_ENV",
+    "MEMBERSHIP_ENFORCED_VALUE",
     "OwnerRunGrade",
     "OwnerRunGradeRefusal",
     "REFUSAL_GRADE_UNREADABLE",

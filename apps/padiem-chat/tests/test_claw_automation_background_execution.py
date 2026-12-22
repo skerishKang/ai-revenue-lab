@@ -21,6 +21,7 @@ of any kind is introduced.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -594,11 +595,20 @@ async def test_duplicate_trigger_produces_no_second_occurrence_or_dispatch():
 # ── 3. recovery of a stranded PENDING row ------------------------------------
 
 
+LATER_SCHEDULE = ClawScheduleExpression(ClawScheduleKind.CRON, "0 10 * * *", "UTC")
+
+
 async def test_stranded_pending_row_is_recovered_and_executed():
     harness = Harness()
-    rule = make_rule()
-    harness.store.save_rule(rule)
-    stranded = scheduled_run(rule=rule, scheduled_time=EARLIER)
+    due_rule = make_rule()
+    harness.store.save_rule(due_rule)
+    # A rule not due at this trigger's instant: its stranded occurrence is still
+    # that rule's newest one, so it is recovered and executed. A stranded row of
+    # the due rule itself would be older than this minute's occurrence and is
+    # ended as missed instead (see test_older_pending_row_is_ended_as_missed).
+    other = replace(make_rule(rule_id="rule_s2f5b_other"), schedule=LATER_SCHEDULE)
+    harness.store.save_rule(other)
+    stranded = scheduled_run(rule=other, scheduled_time=EARLIER)
     harness.store.record_run(stranded)
 
     receipt = await harness.compose(make_trigger())
@@ -960,13 +970,36 @@ async def test_one_poisoned_candidate_does_not_stop_the_others():
     harness = Harness(adapter=RaisingAdapter())
     rule = make_rule()
     harness.store.save_rule(rule)
-    stranded = scheduled_run(rule=rule, scheduled_time=EARLIER)
+    other = replace(make_rule(rule_id="rule_s2f5b_other"), schedule=LATER_SCHEDULE)
+    harness.store.save_rule(other)
+    stranded = scheduled_run(rule=other, scheduled_time=EARLIER)
     harness.store.record_run(stranded)
 
     receipt = await harness.compose(make_trigger())
 
     assert len(receipt.dispatch_failed_run_ids) == 2
     assert set(receipt.dispatch_failed_run_ids) == {stranded.run_id, run_id_for()}
+
+
+async def test_older_pending_row_is_ended_as_missed_not_replayed():
+    harness = Harness()
+    rule = make_rule()
+    harness.store.save_rule(rule)
+    missed = scheduled_run(rule=rule, scheduled_time=EARLIER)
+    harness.store.record_run(missed)
+
+    receipt = await harness.compose(make_trigger())
+
+    # The due rule's own earlier occurrence is older than the occurrence this
+    # trigger claimed: it is ended as missed, never claimed or dispatched.
+    assert receipt.stale_skipped_run_ids == (missed.run_id,)
+    assert missed.run_id not in receipt.execution_claimed_run_ids
+    assert missed.run_id in receipt.terminal_run_ids
+    assert [run.run_id for run in harness.adapter.calls] == [run_id_for()]
+    ended = harness.store.get_run(missed.run_id, WORKSPACE)
+    assert (ended.status, ended.error_message) == (
+        ClawScheduledRunStatus.FAILED, "제때 실행하지 못해 건너뛰었습니다",
+    )
 
 
 # ── 12. input validation -----------------------------------------------------

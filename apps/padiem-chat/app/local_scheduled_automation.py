@@ -67,6 +67,7 @@ from .claw_automation_terminal_outcome_bridge import (
 from .claw_automation_owner_resolution import ClawAutomationOwnerResolver
 from .claw_automation_run_grade import (
     REFUSAL_GRADE_UNREADABLE,
+    REFUSAL_NOT_APPROVED,
     OwnerRunGradeRefusal,
     build_run_grade_authority,
 )
@@ -129,6 +130,8 @@ _REASON_ALREADY_EXISTS = "occurrence_already_exists"
 _REASON_NOT_DUE = "not_due_at_observed_minute"
 _REASON_UNASSIGNED_SKIP = "unassigned_due_skipped"
 _REASON_BUDGET_DEFERRED = "budget_deferred"
+#: A PENDING row older than a later occurrence of the same rule: ended as skipped.
+_REASON_STALE_SKIPPED = "stale_run_skipped"
 
 #: The instant the timer's runner (`run-cron.sh`) started the tick, as UTC
 #: ISO-8601 seconds. Absent or malformed falls back to the tick-time wall clock.
@@ -848,6 +851,16 @@ async def _summarize_receipt(
                     owner_recorder.pop_failure(_OWNER_VERIFICATION_FAILED)
                 ] += 1
             skipped += 1
+        # Rows ended without a dispatch: an unapproved owner is not retried, and a
+        # missed occurrence older than a later run of the same rule is skipped.
+        for run_id in getattr(execution, "membership_refused_run_ids", ()) or ():
+            if run_id in set(getattr(execution, "terminal_run_ids", ()) or ()):
+                reasons[REFUSAL_NOT_APPROVED] += 1
+                skipped += 1
+        for run_id in getattr(execution, "stale_skipped_run_ids", ()) or ():
+            if run_id in set(getattr(execution, "terminal_run_ids", ()) or ()):
+                reasons[_REASON_STALE_SKIPPED] += 1
+                skipped += 1
 
     deferred = 0
     for execution in getattr(receipt, "executions", ()) or ():

@@ -312,19 +312,23 @@ async def test_near_the_limit_a_due_rule_is_not_started_and_the_count_is_recorde
     runs = await _store_call(tmp_path, lambda store: store.list_runs(WORKSPACE))
     assert [run.status for run in runs] == [ClawScheduledRunStatus.PENDING]
 
-    # The next minute where a rule is due (the 5-minute grid) has time in hand:
-    # it recovers the pending row of minute 0 and runs this minute's occurrence
-    # too — the deferred row was executed exactly once, never lost.
+    # The next minute where the rule is due (the 5-minute grid) has time in hand.
+    # The deferred minute 0 is now older than this minute's occurrence of the same
+    # rule, so it is ended as missed instead of replayed; only this minute runs.
     monkeypatch.setattr(lsa, "_utc_now", lambda: started + timedelta(seconds=5))
     second = await lsa.run_scheduled_automation_tick(
         env, now=NOW + timedelta(minutes=5), adapter=adapter,
         identity_authority=_FakeIdentity(),
     )
-    assert (second.executed, second.failed, second.deferred) == (2, 0, 0)
-    assert len(adapter.calls) == 2
+    assert (second.executed, second.skipped, second.failed, second.deferred) == (1, 1, 0, 0)
+    assert len(adapter.calls) == 1
     runs = await _store_call(tmp_path, lambda store: store.list_runs(WORKSPACE))
-    assert sorted(run.scheduled_time for run in runs) == [NOW, NOW + timedelta(minutes=5)]
-    assert all(run.status is ClawScheduledRunStatus.COMPLETED for run in runs)
+    runs = sorted(runs, key=lambda run: run.scheduled_time)
+    assert [(run.scheduled_time, run.status) for run in runs] == [
+        (NOW, ClawScheduledRunStatus.FAILED),
+        (NOW + timedelta(minutes=5), ClawScheduledRunStatus.COMPLETED),
+    ]
+    assert runs[0].error_message == "제때 실행하지 못해 건너뛰었습니다"
 
 
 @pytest.mark.asyncio
