@@ -143,7 +143,7 @@ def test_conversation_methods_still_go_to_the_chat_store():
 # --- 2. 계정 id 해석기 --------------------------------------------------------------
 
 def _accounts():
-    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection = connect(":memory:")
     connection.execute("CREATE TABLE users (id TEXT, email TEXT)")
     connection.execute("INSERT INTO users VALUES ('user_1', 'Person@Example.invalid')")
     return D1PcPairingStore(SqliteD1(connection))
@@ -165,6 +165,8 @@ def test_the_narrow_resolver_answers_exactly_like_the_store(target):
 
 def test_unknown_is_none_and_a_broken_lookup_is_not_swallowed():
     resolver = AccountRefResolver(_accounts())
+    for known in ("user_1", " user_1 ", "person@example.invalid"):
+        assert run(resolver.resolve_account_ref(target=known)) == "user_1"
     assert run(resolver.resolve_account_ref(target="nobody")) is None
     with pytest.raises(PcPairingError):
         run(resolver.resolve_account_ref(target=""))
@@ -354,6 +356,8 @@ def test_the_daily_connector_run_touches_no_pc_table_in_production(host, tmp_pat
     seen = []
     real = guard.refuse_pc_tables
     host.setattr(guard, "refuse_pc_tables", lambda sql: (seen.append(sql), real(sql))[1])
-    run(connector_retention._run_once_async(connector_retention.periods_from_env(os.environ), dry_run=dry_run))
+    periods = connector_retention.Periods(conversations=30, originals=30, call_records=30)
+    line = run(connector_retention._run_once_async(periods, dry_run=dry_run))
+    assert line.startswith(connector_retention.STATUS_PREFIX + ("dry_run" if dry_run else "ok"))
     assert seen, "가드가 걸린 채로 돌아야 0건이 뜻이 있다"
     assert "pc_store_misrouted" not in caplog.text
