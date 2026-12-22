@@ -25,6 +25,7 @@ from padiem_control_plane.product_tier_routes_private import (
     free_primary_model_id,
 )
 
+from . import tier_order_runtime
 from .b66_grade_models import B66_ADMIN_GRADE, B66_GRADES
 
 
@@ -344,7 +345,8 @@ class B66RegisteredModelCompletion:
             if product_tier not in (*B66_GRADES, B66_ADMIN_GRADE):
                 await self._refund_before_dispatch()
                 raise B66ModelRouteError("model_identity_invalid")
-            if product_tier == "free" and model_id != free_primary_model_id():
+            free_primary = tier_order_runtime.cached_primary("free") or free_primary_model_id()
+            if product_tier == "free" and model_id != free_primary:
                 await self._refund_before_dispatch()
                 raise B66ModelRouteError("model_identity_invalid")
         native_parameters = await self._reasoning_parameters(model_id, reasoning_level)
@@ -389,8 +391,10 @@ class B66RegisteredModelCompletion:
         route = result.get("route")
         fallback = None
         if product_tier is not None:
-            from padiem_control_plane.product_tier_routes_private import tier_fallback_rosters
-            fallback = tier_fallback_rosters().get(product_tier)
+            fallback = tier_order_runtime.cached_order(product_tier)
+            if fallback is None:
+                from padiem_control_plane.product_tier_routes_private import tier_fallback_rosters
+                fallback = tier_fallback_rosters().get(product_tier)
         acceptable = {selected.model_id}
         if fallback is not None:
             # The grade roster is the owner-pinned recovery chain: every entry is

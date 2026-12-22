@@ -357,6 +357,47 @@ def test_a_started_request_keeps_its_resolved_order_after_a_change(client, regis
     assert [row["model_id"] for row in fresh.eligible_fallback] == [ALPHA]
 
 
+def test_a_started_request_finishes_on_the_order_it_started_with(client, registry, monkeypatch):
+    """A change made mid-walk does not redirect the request already running."""
+    from app.pilot import platform
+    from app.pilot.b14_runtime_config import runtime_config
+    from app.pilot.errors import UpstreamClientError
+    from _pilot_lane_paths import chat_surface
+
+    monkeypatch.setattr(runtime_config, "provider_mode", "live")
+    registered = {row["id"]: frozenset(row["capabilities"]) for row in _document()["models"]}
+    calls = []
+
+    async def fake_provider(*, model_id, upstream_model, **kwargs):
+        calls.append(model_id)
+        if len(calls) == 1:
+            store.save_grades(
+                {"free": _grade([BETA, ALPHA])},
+                expected_version=0, registered=registered,
+            )
+            raise UpstreamClientError(404)
+        return {"id": "synthetic", "object": "chat.completion", "model": upstream_model,
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "_live": True, "_requested_upstream_model": upstream_model,
+                "_actual_response_model": upstream_model}
+
+    monkeypatch.setattr(platform, "call_platform_chat_completions", fake_provider)
+    raw = json.dumps({
+        "model": ALPHA, "messages": [{"role": "user", "content": "hi"}],
+        "business14": {"product_tier": "free"},
+    }).encode("utf-8")
+    response = client.post(chat_surface(), content=raw,
+                           headers={"content-type": "application/json", **_proof(raw)})
+    assert response.status_code == 200, response.text
+    assert calls == [ALPHA, BETA]
+    assert response.json()["business14"]["selected_model"] == BETA
+    # The request after the change starts from the new order.
+    fresh = router_core.resolve_manual_route(BETA, product_tier="free")
+    assert [row["model_id"] for row in fresh.eligible_fallback] == [ALPHA]
+
+
 # --- 8. the route uses the existing caller proof -----------------------------
 
 def test_order_routes_require_the_caller_proof(registry, monkeypatch):
