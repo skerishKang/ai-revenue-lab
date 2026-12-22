@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .member_grade_access import selected_grade_denial, selected_admin_denial
-from .model_policy import ADMIN_B14_MODEL_ID
+from .model_policy import current_admin_model_id
 import logging
 from .swallowed_failure_log import log_swallowed_failure
 
@@ -206,8 +206,11 @@ async def claw_verified_model_choices(request: Request) -> JSONResponse:
         )
     if admin_lane:
         from types import SimpleNamespace
+        from . import tier_order_runtime
+
+        await tier_order_runtime.refresh_from_request(request)
         route, route_revision = SimpleNamespace(
-            ok=True, model_id=ADMIN_B14_MODEL_ID, fallback_model_id=None, source="admin"
+            ok=True, model_id=current_admin_model_id(), fallback_model_id=None, source="admin"
         ), 0
     else:
         try:

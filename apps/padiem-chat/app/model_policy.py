@@ -62,6 +62,22 @@ DEFAULT_CHAT_PROFILE = "free"
 FREE_B14_MODEL_ID = free_primary_model_id()
 # Kept as a name for the lanes that import it from here; the value is the
 # private registry's answer at import time, never a repository literal.
+
+
+def current_free_model_id() -> str:
+    """#10261: the model server's stored free primary, else the registry one."""
+    from .tier_order_runtime import cached_primary
+
+    return cached_primary("free") or FREE_B14_MODEL_ID
+
+
+def current_admin_model_id() -> str:
+    """#10261: the model server's stored administrator primary, else the registry one."""
+    from .tier_order_runtime import cached_primary
+
+    return cached_primary("admin") or ADMIN_B14_MODEL_ID
+
+
 FREE_FALLBACK_B14_MODEL_ID = free_fallback_model_id()
 PADIEM_FREE = "Padiem Free"
 # Administrator lane model follows the shared Control Plane declaration:
@@ -318,7 +334,7 @@ def resolve_tier_policy(
         # controls are enforced by the actual Chat route before provider dispatch.
         override = _request_route_override("free")
         return ResolvedModelPolicy(
-            model_id=override or FREE_B14_MODEL_ID,
+            model_id=override or current_free_model_id(),
             messages=out,
             profile="free",
             model_selected=selected,
@@ -329,11 +345,11 @@ def resolve_tier_policy(
         # follows the shared Control Plane admin route (#5685 interim: the
         # Free Google route), never routes through any automatic selection, and carries the
         # transport profile that matches the resolved model.
-        model_id = _request_route_override("admin") or ADMIN_B14_MODEL_ID
+        model_id = _request_route_override("admin") or current_admin_model_id()
         return ResolvedModelPolicy(
             model_id=model_id,
             messages=out,
-            profile="free" if model_id == FREE_B14_MODEL_ID else "high",
+            profile="free" if model_id == current_free_model_id() else "high",
             model_selected=selected,
         )
     label = TIER_ID_TO_LABEL.get(normalized)
@@ -474,6 +490,19 @@ def model_supports(model_id: str, capability: str) -> bool:
     return capability in MODEL_CAPABILITIES.get(model_id, frozenset())
 
 
+def current_free_order() -> tuple[str, ...]:
+    """The free grade's enabled order (stored order or registry primary/fallback)."""
+    from .tier_order_runtime import cached_order
+
+    order = cached_order("free")
+    if order:
+        return order
+    return tuple(
+        model_id for model_id in (current_free_model_id(), FREE_FALLBACK_B14_MODEL_ID)
+        if model_id
+    )
+
+
 _IMAGE_ORDER_GRADES = frozenset({"free", "plus", "pro", "max", ADMIN_TIER_ID})
 
 
@@ -489,6 +518,11 @@ def tier_image_model_ids(tier_id: object) -> tuple[str, ...]:
     normalized = tier_id.strip().lower()
     if normalized not in _IMAGE_ORDER_GRADES:
         return ()
+    from .tier_order_runtime import cached_image_order
+
+    order = cached_image_order(normalized)
+    if order is not None:
+        return order
     return tier_image_order(normalized)
 
 
@@ -498,8 +532,22 @@ def model_profile_is_assigned(model_id: str) -> bool:
 
 
 def model_policy_is_executable(model_id: str) -> bool:
-    """Return whether B62 may dispatch this exact product-tier route to B14."""
-    return model_id in EXECUTABLE_B14_MODEL_IDS
+    """Return whether B62 may dispatch this exact product-tier route to B14.
+
+    A model the administrator placed on a grade's stored order counts as an
+    owner-chosen route too (#10261), so a newly registered primary is not
+    refused by the import-time set.
+    """
+    if model_id in EXECUTABLE_B14_MODEL_IDS:
+        return True
+    from .tier_order_runtime import current_grade_orders
+
+    orders = current_grade_orders()
+    if orders:
+        for entry in orders.values():
+            if entry.order and model_id == entry.order[0]:
+                return True
+    return False
 
 
 def model_policy_is_request_executable(model_id: str) -> bool:
