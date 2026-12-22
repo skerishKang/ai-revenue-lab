@@ -7,6 +7,7 @@ nothing is written. Real temporary folders; no server, no PC and no secret is to
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import subprocess
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import tracemalloc
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -345,6 +347,162 @@ def test_the_system_account_runs_none_of_the_new_reads(tree):
         with pytest.raises(ops.FileOpRefused) as refused:
             ops.run_file_op(op, env={"USERNAME": "SYSTEM"})
         assert refused.value.code == "file_op_not_user_session"
+
+
+# -- a folder below the start this account may not open (#10273) ----------------------------------
+@pytest.fixture()
+def plain_rights():
+    """This process without its administrator privileges (backup rights open any folder)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel, security = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    security.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    security.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p,
+                                               wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+    token, size, before = wintypes.HANDLE(), wintypes.DWORD(), ctypes.create_string_buffer(4096)
+    assert security.OpenProcessToken(kernel.GetCurrentProcess(), 0x28, ctypes.byref(token))  # adjust, query
+    assert security.AdjustTokenPrivileges(token, True, None, len(before), before, ctypes.byref(size))
+    yield
+    security.AdjustTokenPrivileges(token, False, before, 0, None, None)
+
+
+@contextmanager
+def _closed_folder(path: Path):
+    """This account may list the folder's own record but not what lies inside it."""
+    user = os.environ.get("USERNAME", "")
+    if not user:
+        pytest.skip("this account has no name to deny")
+    done = subprocess.run(["icacls", str(path), "/deny", user + ":(RD)"], capture_output=True)
+    try:
+        if done.returncode != 0:
+            pytest.skip("this account cannot deny itself a folder")
+        try:
+            os.listdir(path)
+        except PermissionError:
+            yield path
+        else:
+            pytest.skip("this account can open the folder all the same")
+    finally:
+        subprocess.run(["icacls", str(path), "/remove:d", user], capture_output=True)
+
+
+@pytest.fixture()
+def gated(plain_rights):
+    """Three folders at the top: two this account can list, one in the middle it may not open."""
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix="padiem-gated-") as place:
+        root = Path(place) / "승인 폴더"
+        for folder in ("가", "나 닫힘", "다"):
+            (root / folder).mkdir(parents=True)
+            for index in range(4):
+                (root / folder / ("보고서 %d.txt" % index)).write_bytes(b"x")
+            (root / folder / "다른 것.txt").write_bytes(b"x")
+        with _closed_folder(root / "나 닫힘") as shut:
+            walk.forget_places()
+            yield root, shut
+
+
+def _answers(op, between=lambda: None):
+    pages = []
+    while True:
+        page = _run(op)
+        assert page["ok"] is True, page
+        pages.append(page)
+        if page["next_cursor"] is None:
+            return pages
+        between()
+        op = {**op, "cursor": page["next_cursor"]}
+
+
+@KINDS
+def test_a_folder_below_the_start_this_account_may_not_open_is_skipped_and_counted(gated, make):
+    root, _shut = gated
+    pages = _answers(make(root))
+    rows = [row["path"] for page in pages for row in page["entries"]]
+    assert sorted(rows) == sorted("%s\\보고서 %d.txt" % (where, index) for where in ("가", "다") for index in range(4))
+    assert sum(page["skipped_folders"] for page in pages) == 1
+    assert not any("닫힘" in json.dumps(page, ensure_ascii=False) for page in pages)
+    listed = _answers({**_walk_op(root, query=""), "mode": "list", "depth": 2, "page_size": 4})
+    names = [item["relative_path"] for page in listed for item in page["items"]]
+    assert "나 닫힘" in names and not any(name.startswith("나 닫힘\\") for name in names)
+    assert sum(page["skipped_folders"] for page in listed) == 1
+
+
+def test_several_closed_folders_are_skipped_and_each_is_counted(gated):
+    root, _shut = gated
+    other = root / "다 닫힘"
+    other.mkdir()
+    (other / "보고서 9.txt").write_bytes(b"x")
+    with _closed_folder(other):
+        for make in (_walk_op, _search_op):
+            pages = _answers(make(root))
+            rows = [row["path"] for page in pages for row in page["entries"]]
+            assert len(rows) == 8 and not any("닫힘" in row for row in rows)
+            assert sum(page["skipped_folders"] for page in pages) == 2
+            assert all(page["skipped_folders"] in (0, 1) for page in pages)
+
+
+def test_a_closed_folder_at_a_page_boundary_is_counted_on_the_same_page_every_time(gated):
+    root, _shut = gated
+    for path in (root / "가").iterdir():
+        path.unlink()                                               # so the first page ends at the closed folder
+    op = {**_walk_op(root, query=""), "mode": "list", "depth": 2, "page_size": 2}
+    first = _run(op)
+    assert [item["Name"] for item in first["items"]] == ["가", "나 닫힘"]
+    assert first["skipped_folders"] == 1
+    again = _run(op)
+    walk.forget_places()
+    restarted = _run(op)
+    for other in (again, restarted):
+        assert other["items"] == first["items"] and other["skipped_folders"] == first["skipped_folders"]
+        assert other["offset"] == first["offset"] and other["has_more"] == first["has_more"]
+    second = _run({**op, "cursor": first["next_cursor"]})
+    walk.forget_places()
+    second_restarted = _run({**op, "cursor": first["next_cursor"]})
+    assert second == second_restarted and second["skipped_folders"] == 0
+    assert [item["Name"] for item in second["items"]] == ["다", "다른 것.txt"]
+
+
+@KINDS
+def test_a_search_with_a_closed_folder_gives_the_same_rows_and_count_after_a_restart(gated, make):
+    root, _shut = gated
+    straight = _answers(make(root, page_size=3))
+    restarted = _answers(make(root, page_size=3), between=walk.forget_places)
+    shape = lambda pages: [([row["path"] for row in page["entries"]], page["skipped_folders"], page["status"])
+                           for page in pages]
+    assert shape(restarted) == shape(straight) and len(straight) > 2
+    assert sum(page["skipped_folders"] for page in straight) == 1
+
+
+def test_starting_in_a_closed_folder_still_answers_with_the_same_error(gated):
+    root, shut = gated
+    walked = _walk_op(root, query="보고서")
+    walked["roots"][0]["relative"] = shut.name
+    assert _run(walked) == {"ok": False, "error": "walk_read_failed"}
+    searched = _run(_search_op(root, "보고서", relative=shut.name))
+    assert searched["status"] == "truncated" and searched["truncation_reason"] == "directory_changed"
+    assert searched["entries"] == [] and searched["next_cursor"] is None
+
+
+@KINDS
+@pytest.mark.parametrize("failure", [FileNotFoundError, OSError])
+def test_an_error_that_is_not_permission_denied_still_ends_the_read(gated, make, monkeypatch, failure):
+    root, shut = gated
+    real, closed = os.scandir, os.path.normcase(str(shut))
+
+    def scandir(path):
+        if os.path.normcase(str(path)) == closed:
+            raise (FileNotFoundError(errno.ENOENT, "gone") if failure is FileNotFoundError
+                   else OSError(errno.EIO, "disk error"))
+        return real(path)
+
+    monkeypatch.setattr(walk.os, "scandir", scandir)
+    answer = _run(make(root))
+    if make is _walk_op:
+        assert answer == {"ok": False, "error": "walk_read_failed"}
+    else:
+        assert answer["status"] == "truncated" and answer["truncation_reason"] == "directory_changed"
 
 
 # -- memory -----------------------------------------------------------------------------------------

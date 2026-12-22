@@ -15,6 +15,11 @@ same places the server's command ends it.
 * This process also remembers the last few places it stopped, to go on without that second visit.
   Losing that memory changes no answer, only the time.
 * A folder on the way that changed between two pages ends the search with the server's own word.
+* A folder below the start that this account may not open (permission denied) is left out: the walk
+  goes on and the answer says how many folders were skipped, never their names. Every other error
+  (the folder changed or vanished, a disk error) and the start folder itself still end the read as
+  they always did. The helper reads as the signed-in user while the PowerShell command read as
+  SYSTEM, so this reaches folders the command rarely met.
 * A cursor only works for the search it was given for, and never reaches outside the operation's own
   approved folders: it holds numbers, not a path.
 """
@@ -124,8 +129,15 @@ class _Trail:
         self.root = 0
         self.frames: list[_Frame] = []
         self.visited = 0
+        self.skipped = 0  # folders below the start this account may not open, left out of the walk
         self._next: Visit | None = None
         self._again = False
+
+    def _leave(self, frame: _Frame) -> None:
+        frame.close()
+        self.frames.pop()
+        if not self.frames:
+            self.root += 1
 
     def peek(self) -> Visit | None:
         """The entry that comes next, or None after the last one."""
@@ -139,13 +151,20 @@ class _Trail:
                 self.frames.append(_Frame(folder, ""))
             frame = self.frames[-1]
             if frame.scan is None:
-                self._open(frame)
+                try:
+                    self._open(frame)
+                except PermissionError:
+                    # Only permission denied, and only below the folder the read started in: that
+                    # folder alone is left out and counted. The start folder itself, a folder that
+                    # changed or vanished and any other error still end the read.
+                    if not frame.relative:
+                        raise
+                    self.skipped += 1
+                    self._leave(frame)
+                    continue
             found = next(frame.scan, None)
             if found is None:
-                frame.close()
-                self.frames.pop()
-                if not self.frames:
-                    self.root += 1
+                self._leave(frame)
                 continue
             status = found.stat(follow_symlinks=False)
             relative = frame.relative + "\\" + found.name if frame.relative else found.name
@@ -177,7 +196,12 @@ class _Trail:
         self.visited += 1
         if (visit.folder and not visit.attributes & HIDDEN_SYSTEM_LINK
                 and (self._deepest is None or visit.level < self._deepest)):
-            self.frames.append(_Frame(os.path.join(frame.path, visit.name), visit.relative))
+            try:
+                child = _Frame(os.path.join(frame.path, visit.name), visit.relative)
+            except PermissionError:  # its own record cannot be read either: left out like a closed one
+                self.skipped += 1
+                return
+            self.frames.append(child)
 
     def settle(self) -> None:
         """Stand right before the next entry, so one place always looks the same."""
@@ -303,12 +327,21 @@ class _Page:
         self.rows: list[dict[str, Any]] = []
         self.visited = 0
         self._began = time.monotonic()
+        self._skipped = 0
 
     def resume(self) -> None:
         if self.op["cursor"] is not None:
             with _LOCK:
                 kept = _PLACES.get(self.op["cursor"])
             self.trail.resume(self.place, kept)
+        # Skipped before the place this page starts at belong to the pages before it: a helper that
+        # visits the entries again to get here counts them the same way and does not report them.
+        self._skipped = self.trail.skipped
+
+    @property
+    def skipped(self) -> int:
+        """Folders left out while making this page, counted from its own start."""
+        return self.trail.skipped - self._skipped
 
     @property
     def total(self) -> int:
@@ -430,6 +463,7 @@ def _walk(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
             page.resume()
             ending, reason = _walk_rows(page, stopped)
             here = page.cursor()
+            skipped = page.skipped
     except WalkRefused as refused:
         return _fail(refused.code)
     except OSError:  # as the server's command: a folder this user may not open ends the page
@@ -439,7 +473,8 @@ def _walk(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
     more = ending == "more"
     if listing:
         return _jdump({"ok": True, "offset": page.place.visited, "has_more": more, "truncated": False,
-                       "next_cursor": here if more else None, "items": page.rows})
+                       "next_cursor": here if more else None, "skipped_folders": skipped,
+                       "items": page.rows})
     status = {"more": "running", "end": "completed", "budget": "truncated"}.get(ending, ending)
     return _jdump({
         "ok": True, "status": status, "truncation_reason": reason, "mode": op["mode"],
@@ -447,7 +482,8 @@ def _walk(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         "next_cursor": here if more else None, "continuation_allowed": more,
         "has_more": more or ending == "budget", "truncated": ending == "budget",
         "scan_truncated": reason == "scan_total_limit",
-        "time_truncated": reason == "session_time_limit", "count": len(page.rows), "entries": page.rows})
+        "time_truncated": reason == "session_time_limit", "count": len(page.rows),
+        "skipped_folders": skipped, "entries": page.rows})
 
 
 # -- search_page ------------------------------------------------------------------------------
@@ -533,6 +569,7 @@ def _search_page(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
                 return _fail("search_directory_changed")
             status, reason = _search_rows(page, stopped, visible)
             here = page.cursor()
+            skipped = page.skipped
     except WalkRefused as refused:
         return _fail(refused.code)
     finally:
@@ -547,6 +584,7 @@ def _search_page(op: Mapping[str, Any], *, tick: Callable[[], None]) -> bytes:
         "engine": "list", "office": "none", "parser_error": "", "page_size": page.place.page_size,
         "session_time_ms": op["session_ms"], "count": len(page.rows), "total_results": page.total,
         "scanned_page": page.visited, "scanned_total": trail.visited, "deferred_files": 0,
+        "skipped_folders": skipped,
         "expires_utc": _expiry(op, page.place.started), "entries": page.rows})
 
 

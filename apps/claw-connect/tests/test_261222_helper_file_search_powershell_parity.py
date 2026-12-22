@@ -2,10 +2,11 @@
 
 Windows only. The same real folder is asked both ways - the command the server builds, run by Windows
 PowerShell, and the helper's own read - and the parsed JSON must be the same, page by page: the rows and
-their order, where a page ends and why, Korean and decomposed names, link, hidden and closed folders.
-Only what names a page (cursor, search id, expiry) and one process measurement differ by nature. Two
-answers differ on purpose and are pinned here as such: which rows a cut deep listing keeps, and a later
-line of a file that is not UTF-8.
+their order, where a page ends and why, Korean and decomposed names, link and hidden folders.
+Only what names a page (cursor, search id, expiry), one process measurement and the helper's own count
+of folders it could not open differ by nature. Three answers differ on purpose and are pinned here as
+such: which rows a cut deep listing keeps, a later line of a file that is not UTF-8, and a folder
+below the start this account may not open (the helper leaves it out and counts it; the command ends).
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32" or POWERSHELL is None,
                                 reason="the server's own command needs Windows PowerShell")
 BINDING = "c" * 64
 ID = "0" * 32
-BY_NATURE = ("next_cursor", "search_id", "expires_utc", "peak_working_set_bytes", "peak_buffer_chars")
+BY_NATURE = ("next_cursor", "search_id", "expires_utc", "peak_working_set_bytes", "peak_buffer_chars",
+             "skipped_folders")  # 옛 명령에 없는 도우미 칸(건너뛴 폴더 수)
 
 
 def _spell(path) -> str:
@@ -321,16 +323,32 @@ def _closed(tmp_path):
         subprocess.run(["icacls", str(shut), "/remove:d", user], capture_output=True)
 
 
-def test_a_closed_folder_in_the_way_answers_the_same_in_every_read(closed):
+def test_a_closed_folder_below_the_start_is_skipped_on_the_helper_and_stops_the_command(closed):
+    """Deliberate difference (#10273, CTO decision).
+
+    The command runs as SYSTEM and ends the whole read when it meets a folder below the start it may
+    not open: the walk answers walk_read_failed and a member's search answers directory_changed. The
+    helper reads as the signed-in user, so it leaves that folder out, goes on with the rest and says
+    how many folders it could not open - the number only, never the folder's name. A folder that
+    changed or vanished, a disk error and the start folder itself still end both reads the same way.
+    """
     base, root = closed
     legacy = _powershell(pc_walk_command(
         roots=[("", _spell(root))], mode="name", owner="o", device="d", request_ref="r", query="보고서",
         test_state_root=str(base / "state")), base)
-    assert _helper(_walk_op([{"label": "", "root": _spell(root), "relative": ""}], "name", "보고서")) == legacy
+    assert legacy == {"ok": False, "error": "walk_read_failed"}
+    mine = _helper(_walk_op([{"label": "", "root": _spell(root), "relative": ""}], "name", "보고서"))
+    assert mine["ok"] is True and mine["status"] == "completed" and mine["skipped_folders"] == 1
+    assert sorted(row["path"] for row in mine["entries"]) == ["가\\보고서.txt", "다\\보고서.txt"]
+    assert "닫힘" not in json.dumps(mine, ensure_ascii=False)
     legacy = _powershell(_search_command(base, root, "보고서"), base)
+    assert legacy["status"] == "truncated" and legacy["truncation_reason"] == "directory_changed"
+    assert [row["path"] for row in legacy["entries"]] == ["가\\보고서.txt"]
     mine = _helper(_search_op(root, "보고서"))
-    assert _plain(mine) == _plain(legacy) and mine["truncation_reason"] == "directory_changed"
-    legacy, mine = _deep_both(base, root, "", 3, 200)
+    assert mine["status"] == "completed" and mine["skipped_folders"] == 1
+    assert sorted(row["path"] for row in mine["entries"]) == ["가\\보고서.txt", "다\\보고서.txt"]
+    assert "닫힘" not in json.dumps(mine, ensure_ascii=False)
+    legacy, mine = _deep_both(base, root, "", 3, 200)  # the deep listing reads one folder level only
     assert mine == legacy and len(mine["items"]) == 5
 
 
