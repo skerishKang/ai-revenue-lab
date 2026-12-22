@@ -541,6 +541,34 @@ sys.exit(0 if code == "none" else 1)
                     "INSERT OR REPLACE INTO padiem_local_migration_ledger VALUES (?, ?)",
                     (name, "2026-10-31T00:00:00+00:00"),
                 )
+            # The post-deploy queue presence check reads this table read-only.
+            # The fixture PC beat sits in the past by default: a test that needs
+            # a live beat overwrites the stamp (see _presence_beat).
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS mesh_device_presence ("
+                "device_id TEXT PRIMARY KEY, connected INTEGER NOT NULL, "
+                "received_at TEXT NOT NULL, credential_generation INTEGER NOT NULL, "
+                "source TEXT NOT NULL DEFAULT 'broker')"
+            )
+            con.execute(
+                "INSERT OR REPLACE INTO mesh_device_presence VALUES "
+                "('fixture-pc', 1, '2026-01-01T00:00:00Z', 1, 'broker')"
+            )
+            con.commit()
+        finally:
+            con.close()
+
+    def _presence_beat(self, seconds_ago: int) -> None:
+        """Stamp one presence beat `seconds_ago` before now (UTC ISO, Z shape)."""
+        import datetime as dt
+        con = sqlite3.connect(self.db)
+        try:
+            stamp = (dt.datetime.now(dt.timezone.utc)
+                     - dt.timedelta(seconds=seconds_ago)).isoformat().replace("+00:00", "Z")
+            con.execute(
+                "UPDATE mesh_device_presence SET received_at=? WHERE device_id='fixture-pc'",
+                (stamp,),
+            )
             con.commit()
         finally:
             con.close()

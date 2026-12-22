@@ -412,11 +412,29 @@ function Get-Com2UnitState([string]$UnitName) {
 }
 
 function Assert-Com2DeploySummary([string]$Summary) {
-    # chat:SKIP is a valid outcome: deploy_from_main.sh skips the chat unit
-    # when the release changes no chat-runtime path (e.g. a pages/build-only
-    # release). Any :FAIL, or a chat state other than PASS/SKIP, aborts.
-    if (-not $Summary -or $Summary -match ":FAIL" -or $Summary -notmatch "chat:(PASS|SKIP)") {
-        throw "STEP2_FAIL: COM2 deploy did not end chat:PASS/SKIP without FAIL ($Summary)"
+    # Every service named in the summary must end PASS or SKIP — the only two
+    # healthy verdicts deploy_from_main.sh emits. Anything else (FAIL,
+    # ROLLBACK_FAILED, ROLLBACK_REQUIRED, PREPARE_FAILED, NOT_ATTEMPTED, HELD,
+    # ROLLBACK, WOULD_DEPLOY, an unknown word, or a missing service token)
+    # stops the release here: 2026-12-22 06:44 the queue rolled back with
+    # ROLLBACK_FAILED and the summary passed as if nothing happened, so the
+    # Worker and front steps ran on top of a PC lane the release had broken.
+    # The mesh maintenance token (deploy-mesh-maintenance) is expected noise
+    # and is matched by its full token, never by a bare ":PASS" fragment.
+    if (-not $Summary) {
+        throw "STEP2_FAIL: COM2 deploy summary is empty ($Summary)"
+    }
+    $invalid = [regex]::Match(
+        $Summary,
+        "(?:\b(?:chat|p01|b14|queue|executor|tools_serialization|file-lane|queue_presence):(?!(?:PASS|SKIP|UNVERIFIABLE)(?:\s|$))[^ ]*|halt:[^ ]+)")
+    if ($invalid.Success) {
+        Write-Host "STEP2_FAIL: COM2 deploy summary carries a service that did not end PASS/SKIP: $($invalid.Value)"
+        throw "STEP2_FAIL: COM2 deploy did not end all services PASS/SKIP ($Summary)"
+    }
+    foreach ($service in @("chat", "p01", "b14", "queue", "executor")) {
+        if ($Summary -notmatch "(^|\s)${service}:(PASS|SKIP)(\s|$)") {
+            throw "STEP2_FAIL: COM2 deploy summary is missing the $service verdict ($Summary)"
+        }
     }
 }
 
