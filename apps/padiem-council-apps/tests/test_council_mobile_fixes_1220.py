@@ -244,7 +244,11 @@ def test_A_save_choice_shrinks_inside_card_without_overflow_and_cancel_clicks(ur
         browser = pw.chromium.launch(headless=True)
         try:
             for width in (360, 390, 1280):
-                existing = f"축사_{LONG_EVENT}_2026-12-20.txt"
+                # #10246 3: 결과 종이가 800px 로 넓어져 1280 에서도 이름이 넘치도록
+                # 행사 이름을 두 배 길게 넣고, 같은 이름의 기존 파일을 둔다
+                # (말줄임 보호 검사는 그대로 유지).
+                long_event = LONG_EVENT + LONG_EVENT
+                existing = f"축사_{long_event}_2026-12-20.txt"
                 files = [{
                     "id": "s0", "name": existing, "media_type": "text/plain",
                     "doc_kind": "speech", "content_chars": 10,
@@ -254,7 +258,7 @@ def test_A_save_choice_shrinks_inside_card_without_overflow_and_cancel_clicks(ur
                 try:
                     page.locator("#council-speech .council-card-select").click()
                     page.wait_for_timeout(250)
-                    page.locator("#councilSpeechForm [name=event]").fill(LONG_EVENT)
+                    page.locator("#councilSpeechForm [name=event]").fill(long_event)
                     page.evaluate(
                         "document.querySelector('#councilSpeechForm [name=date]').value='2026-12-20'"
                     )

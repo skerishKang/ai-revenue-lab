@@ -921,6 +921,11 @@
       .map((line) => {
         let next = line.replace(/^[ \t]*#{1,6}[ \t]*/, "");
         next = next.replace(/^([ \t]*)[*-][ \t]+/, "$1· ");
+        // #10246 1: 같은 줄 안 홑별표 기울임 *글* 은 별표만 지운다. 곱하기
+        // (3*4*5 처럼 숫자만 사이에 둔 별표)와 짝 없는 별표는 그대로 둔다.
+        next = next.replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g, (whole, inner) => (
+          /^\d[\d.,]*$/.test(inner) ? whole : inner
+        ));
         return next;
       });
     return lines.join("\n");
@@ -3470,7 +3475,9 @@
                 return;
               }
               bookResult.hidden = false;
-              setResultValue(bookOutput, content);
+              // #10246 1: 옛 원고를 열 때도 화면에는 정리된 글을 보여 준다.
+              // 저장된 파일 자체는 건드리지 않는다(다시 저장할 때만 새 파일).
+              setResultValue(bookOutput, cleanBookDraft(content));
               bookFailed = false;
               setNotice(bookNotice, "");
               refreshBookSave();

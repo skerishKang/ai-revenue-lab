@@ -113,20 +113,24 @@ def test_10_entry_width_and_result_columns(url):
             _open(page, "speech")
             before = page.evaluate("""() => {const r=document.getElementById('councilSpeechForm').getBoundingClientRect();
               return {w:Math.round(r.width), left:Math.round(r.left), right:Math.round(r.right), resultHidden:document.getElementById('councilSpeechResult').hidden};}""")
-            assert before["resultHidden"] and 600 <= before["w"] <= 760, before
+            # #10246 3: 넓은 화면의 에디터 열은 최대 약 1000px 로 가운데 정렬한다.
+            assert before["resultHidden"] and 960 <= before["w"] <= 1040, before
+            assert abs(before["left"] - (1440 - before["w"]) / 2) <= 2, before
             page.fill('#councilSpeechForm [name=event]', "넓은 화면 확인")
             page.click("#councilSpeechGenerate")
             page.wait_for_timeout(300)
-            # #8778 B: 2차 확정은 나란히 2단이 아니라 중앙 720px 한 단, 결과는 폼 아래.
+            # #10246 3: 결과 종이는 800px 안쪽으로 가운데 정렬해 본문 한 줄을
+            # 720~800px 로 유지하고, 폼 아래에 선다.
             after = page.evaluate("""() => {const f=document.getElementById('councilSpeechForm').getBoundingClientRect();
               const r=document.getElementById('councilSpeechResult').getBoundingClientRect();
-              return {formLeft:Math.round(f.left), formBottom:Math.round(f.bottom),
+              return {formLeft:Math.round(f.left), formWidth:Math.round(f.width), formBottom:Math.round(f.bottom),
                       resultTop:Math.round(r.top), resultLeft:Math.round(r.left),
                       resultWidth:Math.round(r.width), resultVisible:!document.getElementById('councilSpeechResult').hidden};}""")
             assert after["resultVisible"], after
-            assert abs(after["formLeft"] - after["resultLeft"]) <= 2, after
+            assert abs((after["formLeft"] + after["formWidth"] / 2) - 720) <= 2, after
+            assert abs((after["resultLeft"] + after["resultWidth"] / 2) - 720) <= 2, after
             assert after["resultTop"] >= after["formBottom"] - 2, after
-            assert 600 <= after["resultWidth"] <= 722, after
+            assert 720 <= after["resultWidth"] <= 801, after
         finally:
             page.close()
         browser.close()

@@ -198,7 +198,7 @@ def test_A_busy_success_and_failure_have_distinct_status_and_busy_button(local_u
             browser.close()
 
 
-def test_B_form_notice_result_and_saved_lists_share_one_720px_column(local_url):
+def test_B_form_notice_result_and_saved_lists_share_one_wide_column(local_url):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         for tool in ("speech", "sns", "meeting"):
@@ -218,8 +218,12 @@ def test_B_form_notice_result_and_saved_lists_share_one_720px_column(local_url):
                   const e=document.querySelector(s),r=e.getBoundingClientRect();
                   return [s,r.left,r.width,getComputedStyle(e).display];
                 })""", names)
-                for label, x, w, display in boxes:
-                    assert display != "none" and w <= 722 and abs(x - (1440 - w) / 2) <= 5, (tool, boxes)
+                # #10246 3: 폼·안내·저장 목록은 최대 약 1000px, 결과 종이는 800px
+                # 안쪽으로 각각 가운데 정렬한다.
+                for index, (label, x, w, display) in enumerate(boxes):
+                    low, high = (720, 801) if index == 1 else (960, 1040)
+                    assert display != "none" and low <= w <= high, (tool, boxes)
+                    assert abs(x - (1440 - w) / 2) <= 5, (tool, boxes)
                 assert boxes[1][1] >= boxes[0][1] - 5, boxes
             finally:
                 ctx.close()
