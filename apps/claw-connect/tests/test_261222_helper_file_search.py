@@ -388,19 +388,38 @@ def _closed_folder(path: Path):
         subprocess.run(["icacls", str(path), "/remove:d", user], capture_output=True)
 
 
-@pytest.fixture()
-def gated(plain_rights):
+@contextmanager
+def _gated_tree(*, empty_first: bool = False):
     """Three folders at the top: two this account can list, one in the middle it may not open."""
     with tempfile.TemporaryDirectory(dir=Path.home(), prefix="padiem-gated-") as place:
         root = Path(place) / "승인 폴더"
         for folder in ("가", "나 닫힘", "다"):
             (root / folder).mkdir(parents=True)
+            if empty_first and folder == "가":
+                continue                     # made empty and never written to, so its own time never moves
             for index in range(4):
                 (root / folder / ("보고서 %d.txt" % index)).write_bytes(b"x")
             (root / folder / "다른 것.txt").write_bytes(b"x")
+        # A folder's own time reaches its parent's record a moment after the write; written once more
+        # with one fixed time, the folder and the parent's record say the same thing before any read.
+        for folder in [root, *(path for path in root.iterdir() if path.is_dir())]:
+            os.utime(folder, (1_760_000_000, 1_760_000_000))
         with _closed_folder(root / "나 닫힘") as shut:
             walk.forget_places()
             yield root, shut
+
+
+@pytest.fixture()
+def gated(plain_rights):
+    with _gated_tree() as tree:
+        yield tree
+
+
+@pytest.fixture()
+def gated_empty_first(plain_rights):
+    """The same tree with the first folder empty from the start: nothing is deleted to make it so."""
+    with _gated_tree(empty_first=True) as tree:
+        yield tree
 
 
 def _answers(op, between=lambda: None):
@@ -443,10 +462,8 @@ def test_several_closed_folders_are_skipped_and_each_is_counted(gated):
             assert all(page["skipped_folders"] in (0, 1) for page in pages)
 
 
-def test_a_closed_folder_at_a_page_boundary_is_counted_on_the_same_page_every_time(gated):
-    root, _shut = gated
-    for path in (root / "가").iterdir():
-        path.unlink()                                               # so the first page ends at the closed folder
+def test_a_closed_folder_at_a_page_boundary_is_counted_on_the_same_page_every_time(gated_empty_first):
+    root, _shut = gated_empty_first                   # the first folder is empty, so the first page ends at the closed one
     op = {**_walk_op(root, query=""), "mode": "list", "depth": 2, "page_size": 2}
     first = _run(op)
     assert [item["Name"] for item in first["items"]] == ["가", "나 닫힘"]
