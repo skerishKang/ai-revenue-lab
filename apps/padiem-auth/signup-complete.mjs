@@ -32,7 +32,7 @@ const TEXT = Object.freeze({
 });
 
 export function signupCompleteText(lang) {
-  return TEXT[lang === 'en' ? 'en' : 'ko'];
+  return TEXT[lang === 'ko' ? 'ko' : 'en'];
 }
 
 // Enough of the address to recognise it, not enough to read it off a screen.
@@ -55,8 +55,8 @@ const esc = (value) => String(value)
 export const signupCompleteRefresh = (href) =>
   `<meta http-equiv="refresh" content="${SIGNUP_COMPLETE_DELAY_SECONDS};url=${esc(href)}">`;
 
-export const signupCompleteBody = ({ text, action, email, href, buttonClass, headingId = '', mailNotice = false, resend = '', resendStatus = '' }) =>
-  `<h1${headingId ? ` id="${esc(headingId)}"` : ''}>${esc(text.title)}</h1><p class="done-lead">${esc(text.lead)}</p><p class="done-email">${esc(maskEmail(email))}</p>${mailNotice ? `<p class="done-mail">${esc(text.mailNotice)}</p>` : ''}${resend ? `<form method="post" action="/signup/confirmation/resend"><input type="hidden" name="resend" value="${esc(resend)}"><button class="link" type="submit">${esc(text.resend)}</button></form>` : ''}${resendStatus ? `<p class="done-note" role="status">${esc(resendStatus)}</p>` : ''}<a class="${esc(buttonClass)}" href="${esc(href)}">${esc(action)}</a>${mailNotice ? '' : `<p class="done-note">${esc(text.auto)}</p>`}`;
+export const signupCompleteBody = ({ text, action, email, href, buttonClass, headingId = '', mailNotice = false, resend = '', resendStatus = '', resendAction = '/signup/confirmation/resend' }) =>
+  `<h1${headingId ? ` id="${esc(headingId)}"` : ''}>${esc(text.title)}</h1><p class="done-lead">${esc(text.lead)}</p><p class="done-email">${esc(maskEmail(email))}</p>${mailNotice ? `<p class="done-mail">${esc(text.mailNotice)}</p>` : ''}${resend ? `<form method="post" action="${esc(resendAction)}"><input type="hidden" name="resend" value="${esc(resend)}"><button class="link" type="submit">${esc(text.resend)}</button></form>` : ''}${resendStatus ? `<p class="done-note" role="status">${esc(resendStatus)}</p>` : ''}<a class="${esc(buttonClass)}" href="${esc(href)}">${esc(action)}</a>${mailNotice ? '' : `<p class="done-note">${esc(text.auto)}</p>`}`;
 
 // Only this screen carries these rules, so every other plain screen keeps its
 // bytes.

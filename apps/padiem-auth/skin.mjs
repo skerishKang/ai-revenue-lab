@@ -154,6 +154,21 @@ export function resolveTheme(brand, requested) {
   return value === 'garden' ? 'garden' : brand.defaultTheme;
 }
 
+// Stage 1 common-login language allowlist. The selected locale is kept for
+// persistence, while displayLang maps every locale without translated strings
+// to English (only ko/en translations exist in this stage).
+export const AUTH_LANGS = Object.freeze(['ko', 'en', 'ja', 'es', 'pt', 'th']);
+
+export function normalizeLang(value) {
+  if (typeof value !== 'string') return '';
+  const lower = value.toLowerCase();
+  return AUTH_LANGS.includes(lower) ? lower : '';
+}
+
+export function displayLang(lang) {
+  return lang === 'ko' ? 'ko' : 'en';
+}
+
 export function resolveLang(acceptLanguage) {
   const header = String(acceptLanguage ?? '').toLowerCase();
   if (!header) return 'ko';
@@ -165,14 +180,23 @@ export function resolveLang(acceptLanguage) {
   }).filter((x) => x.tag && x.q > 0).sort((a, b) => b.q - a.q);
   for (const { tag } of ranked) {
     const primary = tag.split('-')[0];
-    if (primary === 'en') return 'en';
-    if (primary === 'ko') return 'ko';
+    if (AUTH_LANGS.includes(primary)) return primary;
   }
   return 'ko';
 }
 
+// One chooser for every common-login route: valid ?lang, then valid cookie,
+// then Accept-Language, then ko. Invalid query/cookie values are ignored.
+export function resolveRequestLang({ query, cookie, acceptLanguage } = {}) {
+  const fromQuery = normalizeLang(query);
+  if (fromQuery) return { locale: fromQuery, source: 'query' };
+  const fromCookie = normalizeLang(cookie);
+  if (fromCookie) return { locale: fromCookie, source: 'cookie' };
+  return { locale: resolveLang(acceptLanguage), source: 'header' };
+}
+
 export function padiemAccountLine(lang) {
-  return ACCOUNT_LINE[lang === 'en' ? 'en' : 'ko'];
+  return ACCOUNT_LINE[displayLang(lang)];
 }
 
 const esc = (value) => String(value)
@@ -357,7 +381,7 @@ const shell = ({ brand, headingId, title, lang, theme, body, head = '' }) => {
   // #9504: the Chat skin carries the small rounded brand mark the Chat app's
   // own header shows; the LoveTree skin keeps its exact bytes.
   const mark = brand.skin === 'chat' ? '<span class="brand-mark" aria-hidden="true">P</span>' : '';
-  return `<!doctype html><html lang="${esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${css}</style>${head}</head><body class="${esc(theme)}"><div class="stage">${images}<p class="brand">${mark}<span>${esc(brand.wordmark)}</span>${suffix}</p><main class="auth-card" aria-labelledby="${esc(headingId)}">${body}</main><p class="foot">${esc(padiemAccountLine(lang))}</p></div></body></html>`;
+  return `<!doctype html><html lang="${esc(displayLang(lang))}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="referrer" content="no-referrer"><style>${css}</style>${head}</head><body class="${esc(theme)}"><div class="stage">${images}<p class="brand">${mark}<span>${esc(brand.wordmark)}</span>${suffix}</p><main class="auth-card" aria-labelledby="${esc(headingId)}">${body}</main><p class="foot">${esc(padiemAccountLine(lang))}</p></div></body></html>`;
 };
 
 const hiddenTheme = (theme) => `<input type="hidden" name="lt_theme" value="${esc(theme)}">`;
@@ -379,7 +403,7 @@ const ageSubmitOnceScript = `<script>(function(){var b=document.getElementById("
 const under14Button = (s) => `<button class="alt-link" type="submit" name="under14" value="1">${esc(s.under14)}</button>`;
 
 export function brandLoginPage({ brand, theme, lang, googleHref, formAction, signupHref, message = '', showGoogle = true }) {
-  const s = brand.strings[lang] || brand.strings.ko;
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
   const google = showGoogle && googleHref
     ? `<a class="btn google" href="${esc(googleHref)}"><img class="g-logo" src="/assets/auth-skin/googleg-standard-color.svg" alt="" width="18" height="18">${esc(s.google)}</a><div class="divider"><span>${esc(s.divider)}</span></div>`
     : '';
@@ -388,7 +412,7 @@ export function brandLoginPage({ brand, theme, lang, googleHref, formAction, sig
 }
 
 export function brandSignupPage({ brand, theme, lang, formAction, loginHref, message = '', carry = '' }) {
-  const s = brand.strings[lang] || brand.strings.ko;
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
   const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="signup-title">${esc(s.signupTitle)}</h1><form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${hiddenBrand(brand)}${hiddenCarry(carry)}<label class="field" for="name">${esc(s.name)} <small>${esc(s.optional)}</small><input id="name" name="name" type="text" maxlength="160" autocomplete="name"></label>${emailField(s)}${passwordField(s, 'new-password')}${ageField(s)}<p class="error" role="alert">${esc(message)}</p><button id="signupSubmit" class="btn primary submit" type="submit">${esc(s.signupSubmit)}</button>${under14Button(s)}</form>${loginHref ? `<a class="alt-link" href="${esc(loginHref)}">${esc(s.signupAlt)}</a>` : ''}${docLinks(s)}${ageGateScript}`;
   return shell({ brand, headingId: 'signup-title', title: `${s.signupTitle} · ${brand.wordmark}`, lang, theme, body });
 }
@@ -415,8 +439,8 @@ export const AGE_CONFIRM_TEXT = Object.freeze({
 // the identity was already verified at the OAuth callback and stays on the
 // server; the form carries only the opaque handle.
 export function brandAgeConfirmPage({ brand, theme, lang, formAction, handle, message = '' }) {
-  const s = brand.strings[lang] || brand.strings.ko;
-  const t = AGE_CONFIRM_TEXT[lang] || AGE_CONFIRM_TEXT.ko;
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
+  const t = AGE_CONFIRM_TEXT[displayLang(lang)] || AGE_CONFIRM_TEXT.en;
   const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="age-confirm-title">${esc(t.title)}</h1><p class="notice">${esc(t.lead)}</p><form method="post" action="${esc(formAction)}">${hiddenTheme(theme)}${hiddenBrand(brand)}<input type="hidden" name="handle" value="${esc(handle)}">${ageField(s, ' age-screen')}<p class="error" role="alert">${esc(message)}</p><button id="signupSubmit" class="btn primary submit" type="submit">${esc(t.submit)}</button>${under14Button(s)}</form>${docLinks(s)}${ageGateScript}${ageSubmitOnceScript}`;
   const ageCss = brand.skin === 'chat' ? AGE_CONFIRM_CHAT_CSS : AGE_CONFIRM_LOVETREE_CSS;
   return shell({ brand, headingId: 'age-confirm-title', title: `${t.title} · ${brand.wordmark}`, lang, theme, body, head: `<style>${ageCss}</style>` });
@@ -425,8 +449,8 @@ export function brandAgeConfirmPage({ brand, theme, lang, formAction, handle, me
 // #7818 PR 2: the under-14 notice shown from the gate. PR 1's brandUnderagePage
 // keeps its signup wording; this one uses the notice title with the same body.
 export function brandAgeNoticePage({ brand, theme, lang }) {
-  const s = brand.strings[lang] || brand.strings.ko;
-  const t = AGE_CONFIRM_TEXT[lang] || AGE_CONFIRM_TEXT.ko;
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
+  const t = AGE_CONFIRM_TEXT[displayLang(lang)] || AGE_CONFIRM_TEXT.en;
   const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="age-notice-title">${esc(t.notice)}</h1><p class="notice" role="alert">${esc(s.under14Notice)}</p>${docLinks(s)}`;
   return shell({ brand, headingId: 'age-notice-title', title: `${t.notice} · ${brand.wordmark}`, lang, theme, body });
 }
@@ -434,7 +458,7 @@ export function brandAgeNoticePage({ brand, theme, lang }) {
 // #7818: shown when the visitor picks "under 14" instead of confirming.
 // No account is created from this screen.
 export function brandUnderagePage({ brand, theme, lang, signupHref }) {
-  const s = brand.strings[lang] || brand.strings.ko;
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
   const body = `<p class="eyebrow">${esc(s.eyebrow)}</p><h1 id="signup-title">${esc(s.signupTitle)}</h1><p class="notice" role="alert">${esc(s.under14Notice)}</p>${signupHref ? `<a class="alt-link" href="${esc(signupHref)}">${esc(s.under14Back)}</a>` : ''}${docLinks(s)}`;
   return shell({ brand, headingId: 'signup-title', title: `${s.signupTitle} · ${brand.wordmark}`, lang, theme, body });
 }
@@ -467,10 +491,10 @@ label{display:block;margin:12px 0 4px;font-size:12px;font-weight:600;color:var(-
 @media (max-width:680px){body{align-items:flex-start}main{margin:16px 12px;max-width:none}}
 `;
 
-export function brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice = false, resend = '', resendStatus = '' }) {
-  const s = brand.strings[lang] || brand.strings.ko;
+export function brandSignupCompletePage({ brand, theme, lang, email, continueHref, mailNotice = false, resend = '', resendStatus = '', resendAction = '/signup/confirmation/resend' }) {
+  const s = brand.strings[displayLang(lang)] || brand.strings.ko;
   const text = signupCompleteText(lang);
-  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice, resend, resendStatus })}`;
+  const body = `<p class="eyebrow">${esc(s.eyebrow)}</p>${signupCompleteBody({ text, action: s.completeAction, email, href: continueHref, buttonClass: 'btn primary', headingId: 'signup-complete-title', mailNotice, resend, resendStatus, resendAction })}`;
   const completeCss = (brand.skin === 'chat' ? AUTH_CHAT_COMPLETE_CSS : AUTH_SKIN_COMPLETE_CSS) + (resend ? SIGNUP_RESEND_CSS : '');
   // While the confirmation mail is named, the person leaves by the primary
   // button; the timed refresh stays on the screens that have no mail notice.
