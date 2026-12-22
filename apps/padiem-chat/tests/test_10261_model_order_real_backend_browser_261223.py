@@ -18,7 +18,14 @@ from urllib.parse import urlsplit
 import pytest
 
 from _support import model_order_browser as browser
-from _support.model_order_real_backend import ALPHA, BETA, GAMMA, ChatAdminApp, PlatformServer
+from _support.model_order_real_backend import (
+    ALPHA,
+    BETA,
+    GAMMA,
+    ChatAdminApp,
+    PlatformServer,
+    expect_status,
+)
 
 try:
     from playwright.sync_api import sync_playwright
@@ -87,7 +94,7 @@ def test_order_screen_reads_saves_and_sees_the_real_conflict(model_backend):
         "expected_version": 0,
         "grades": {"free": _grade([BETA, ALPHA], image_order=[GAMMA])},
     })
-    assert seeded.status_code == 200, seeded.text
+    expect_status(seeded, 200, server, what="Chat admin POST model-order (seed)")
     assert seeded.json()["version"] == 1
 
     fixture = browser.Fixture()
@@ -127,7 +134,8 @@ def test_order_screen_reads_saves_and_sees_the_real_conflict(model_backend):
                 "expected_version": 2,
                 "grades": {"free": _grade([BETA, ALPHA], image_order=[GAMMA])},
             })
-            assert other.status_code == 200 and other.json()["version"] == 3
+            expect_status(other, 200, server, what="Chat admin POST model-order (another window)")
+            assert other.json()["version"] == 3
             browser._item(page, "free", BETA).get_by_role("button", name="모델 베타 켜기").click()
             browser._click_and_confirm(page, "#modelOrderSaveBtn")
             page.wait_for_timeout(400)

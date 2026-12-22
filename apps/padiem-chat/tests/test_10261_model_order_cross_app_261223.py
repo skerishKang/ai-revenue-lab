@@ -27,6 +27,7 @@ from _support.model_order_real_backend import (
     GAMMA,
     ChatAdminApp,
     PlatformServer,
+    expect_status,
     proof_headers,
 )
 
@@ -55,9 +56,9 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
     # 1) read: the Chat answer is the model server's document, field for field
     direct = httpx.get(model_server.base + "/api/pilot/v1/admin/model-order",
                        headers=proof_headers(b""), timeout=10)
-    assert direct.status_code == 200
+    expect_status(direct, 200, model_server, what="model server GET /api/pilot/v1/admin/model-order")
     read = chat.call("GET", ORDER)
-    assert read.status_code == 200, read.text
+    expect_status(read, 200, model_server, what="Chat admin GET model-order")
     body = read.json()
     assert set(body) == VIEW_KEYS
     assert body == direct.json()
@@ -72,7 +73,7 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
         "expected_version": 0,
         "grades": {"free": _grade([BETA, ALPHA], image_order=[GAMMA])},
     })
-    assert saved.status_code == 200, saved.text
+    expect_status(saved, 200, model_server, what="Chat admin POST model-order (save)")
     view = saved.json()
     assert view["version"] == 1 and view["status"] == "ok"
     assert view["stored"]["free"] == _grade([BETA, ALPHA], image_order=[GAMMA])
@@ -81,7 +82,8 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
 
     # 3) re-read after save
     again = chat.call("GET", ORDER)
-    assert again.status_code == 200 and again.json()["version"] == 1
+    expect_status(again, 200, model_server, what="Chat admin GET model-order (re-read)")
+    assert again.json()["version"] == 1
     assert again.json()["stored"]["free"]["order"] == [BETA, ALPHA]
 
     # 4) temporarily disable one model: it leaves the enabled roster, stays stored
@@ -89,7 +91,7 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
         "expected_version": 1,
         "grades": {"free": _grade([BETA, ALPHA], [ALPHA], [GAMMA])},
     })
-    assert disabled.status_code == 200, disabled.text
+    expect_status(disabled, 200, model_server, what="Chat admin POST model-order (disable one)")
     assert disabled.json()["version"] == 2
     assert disabled.json()["effective"]["free"]["order"] == [BETA]
     assert disabled.json()["stored"]["free"]["disabled"] == [ALPHA]
@@ -99,21 +101,22 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
         "expected_version": 1,
         "grades": {"free": _grade([ALPHA, BETA])},
     })
-    assert conflict.status_code == 409, conflict.text
+    expect_status(conflict, 409, model_server, what="Chat admin POST model-order (stale version)")
     assert conflict.json() == {"ok": False, "error": {"code": "model_order_version_conflict"}}
     assert chat.call("GET", ORDER).json()["version"] == 2
 
     # bad body (unknown grade) and missing history keep their 400 / 404 codes
     bad = chat.call("POST", ORDER, {"expected_version": 2,
                                     "grades": {"unknown-grade": _grade([ALPHA])}})
-    assert bad.status_code == 400 and bad.json()["error"]["code"] == "model_order_invalid_grade"
+    expect_status(bad, 400, model_server, what="Chat admin POST model-order (unknown grade)")
+    assert bad.json()["error"]["code"] == "model_order_invalid_grade"
     missing = chat.call("POST", REVERT, {"expected_version": 2, "history_version": 99})
-    assert missing.status_code == 404
+    expect_status(missing, 404, model_server, what="Chat admin POST model-order/revert (missing history)")
     assert missing.json()["error"]["code"] == "model_order_history_missing"
 
     # 6) revert to the version-1 snapshot saved in history
     reverted = chat.call("POST", REVERT, {"expected_version": 2, "history_version": 1})
-    assert reverted.status_code == 200, reverted.text
+    expect_status(reverted, 200, model_server, what="Chat admin POST model-order/revert")
     assert reverted.json()["version"] == 3
     assert reverted.json()["effective"]["free"]["order"] == [BETA, ALPHA]
     assert reverted.json()["stored"]["free"]["disabled"] == []
@@ -136,18 +139,19 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
     # 8) a corrupt order file: read reports it, and only a recovery save replaces it
     model_server.order_file.write_text("{not json", encoding="utf-8")
     broken = chat.call("GET", ORDER)
-    assert broken.status_code == 200
+    expect_status(broken, 200, model_server, what="Chat admin GET model-order (corrupt file)")
     broken_view = broken.json()
     assert broken_view["status"] == "unreadable"
     assert broken_view["reason"] == "model_order_unreadable"
     assert broken_view["version"] == 0 and broken_view["stored"] == {}
     plain = chat.call("POST", ORDER, {"expected_version": 0, "grades": {"free": _grade([ALPHA, BETA])}})
-    assert plain.status_code == 503 and plain.json()["error"]["code"] == "model_order_unreadable"
+    expect_status(plain, 503, model_server, what="Chat admin POST model-order (corrupt file, no recover)")
+    assert plain.json()["error"]["code"] == "model_order_unreadable"
     recovered = chat.call("POST", ORDER, {
         "expected_version": 0, "recover": True,
         "grades": {"free": _grade([ALPHA, BETA], image_order=[GAMMA])},
     })
-    assert recovered.status_code == 200, recovered.text
+    expect_status(recovered, 200, model_server, what="Chat admin POST model-order (recover)")
     assert recovered.json()["status"] == "ok" and recovered.json()["version"] == 1
     assert recovered.json()["effective"]["free"]["order"] == [ALPHA, BETA]
     kept = list(model_server.work_dir.glob("b14_models.tier-order.json.corrupt-*"))
@@ -158,7 +162,7 @@ def test_real_model_server_flow_through_chat_admin_routes(model_server):
         "expected_version": 1,
         "grades": {"free": {"order": ["example-a/" + "x" * 9000] * 5, "disabled": [], "image_order": []}},
     })
-    assert huge.status_code == 413, huge.text
+    expect_status(huge, 413, model_server, what="Chat admin POST model-order (oversized)")
     assert huge.json()["error"]["code"] == "model_order_body_too_large"
     assert chat.call("GET", ORDER).json()["version"] == 1
 
@@ -204,6 +208,20 @@ def test_every_relayed_model_ops_path_exists_on_the_real_model_server(model_serv
         if unknown_route:
             missing.append((method, path, response.status_code))
     assert missing == [], f"Chat calls model-server paths the app does not serve: {missing}"
+
+
+def test_model_server_registry_is_not_readable_by_other_accounts(model_server):
+    """The private registry loader refuses a document others can read on POSIX.
+
+    The temporary synthetic registry must therefore be owner-only (0600) on
+    POSIX; a world-readable temp file made the real model server answer 503
+    for the order read on Linux CI while the Windows run passed.
+    """
+    import os
+    import stat
+
+    mode = stat.S_IMODE(model_server.registry.stat().st_mode)
+    assert os.name != "posix" or (mode & 0o007) == 0, oct(mode)
 
 
 class _RecordingSource:

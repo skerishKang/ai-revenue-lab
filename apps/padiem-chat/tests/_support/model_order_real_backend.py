@@ -171,6 +171,22 @@ def proof_headers(raw_body: bytes) -> dict[str, str]:
     return service_proof_headers(PROOF_SECRET, raw_body)
 
 
+def sanitize(text: str) -> str:
+    """Strip the synthetic proof secret from any diagnostic text."""
+    return text.replace(PROOF_SECRET, "[redacted]") if PROOF_SECRET else text
+
+
+def expect_status(response, expected: int, server: "PlatformServer", *, what: str) -> None:
+    """Assert an HTTP status; a mismatch names the body and the server log end."""
+    if response.status_code == expected:
+        return
+    raise AssertionError(
+        f"{what} answered {response.status_code}, expected {expected}\n"
+        f"response body: {sanitize(response.text[:400])}\n"
+        f"--- model server log tail ---\n{server.log_tail()}"
+    )
+
+
 class PlatformServer:
     """The real model server app on 127.0.0.1 with a temporary registry."""
 
@@ -184,13 +200,28 @@ class PlatformServer:
         self.base = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
 
+    def log_tail(self, limit: int = 2000) -> str:
+        """End of the model server log, never carrying the synthetic secret."""
+        try:
+            text = self.log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return "(no model server log)"
+        return sanitize(text)[-limit:]
+
     def start(self) -> "PlatformServer":
         self.registry.write_text(json.dumps(registry_document()), encoding="utf-8")
+        # The private registry loader refuses a document that other accounts can
+        # read on POSIX (registry_permissions_too_open); the model server's own
+        # order suite also creates its synthetic registry owner-only (0600).
+        self.registry.chmod(0o600)
         launcher = self.work_dir / "launcher.py"
         launcher.write_text(LAUNCHER, encoding="utf-8", newline="\n")
         env = dict(os.environ)
         env.pop("VIRTUAL_ENV", None)
         env.pop("UV_PROJECT_ENVIRONMENT", None)
+        # A leftover from another test must not change which registry this
+        # server reads: the switch names this test's temporary document.
+        env.pop("PADIEM_MODELS_REGISTRY_OVERRIDE", None)
         env["PADIEM_B14_SERVICE_PROOF_SECRET"] = PROOF_SECRET
         env["PADIEM_MODELS_REGISTRY"] = str(self.registry)
         env["B14_REGISTRY_PATH"] = str(self.registry)
@@ -204,18 +235,32 @@ class PlatformServer:
         log_handle = open(self.log, "w", encoding="utf-8")
         self.proc = subprocess.Popen(cmd, env=env, stdout=log_handle, stderr=subprocess.STDOUT, cwd=str(self.work_dir))
         deadline = time.time() + 120
+        last_answer = ""
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                raise AssertionError("model server exited early:\n" + self.log.read_text(encoding="utf-8", errors="replace")[-2000:])
+                raise AssertionError("model server exited early:\n" + self.log_tail())
             try:
                 r = httpx.get(self.base + "/api/pilot/v1/admin/model-order/effective",
                               headers=proof_headers(b""), timeout=2)
                 if r.status_code == 200:
-                    return self
+                    body = r.json()
+                    effective = body.get("effective") if isinstance(body, dict) else None
+                    # A registry the server refused still answers 200 here with an
+                    # empty effective table: that is not ready. Wait for real grades.
+                    if (isinstance(body, dict) and body.get("ok") is True
+                            and isinstance(effective, dict) and effective):
+                        return self
+                    last_answer = sanitize(r.text[:300])
+                else:
+                    last_answer = sanitize(r.text[:300])
             except Exception:
                 pass
             time.sleep(0.5)
-        raise AssertionError("model server did not become ready:\n" + self.log.read_text(encoding="utf-8", errors="replace")[-2000:])
+        raise AssertionError(
+            "model server did not become ready\n"
+            f"last effective answer: {last_answer or '(none)'}\n"
+            f"--- model server log tail ---\n{self.log_tail()}"
+        )
 
     def stop(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
