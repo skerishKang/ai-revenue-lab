@@ -162,6 +162,12 @@ def test_a_page_after_the_old_commands_page_stays_with_the_old_command(on, monke
 
 
 @SEARCHES
+def test_the_old_commands_cursor_is_told_apart_even_when_its_last_digits_happen_to_match(on, roots, limits, prefix):
+    ending = _helper_cursor(_search(roots, limits))[-5:]
+    assert wire.HEADER_OPEN not in _search(roots, limits, cursor=prefix + OLD[:-5] + ending)
+
+
+@SEARCHES
 def test_a_helpers_cursor_of_another_search_or_another_person_gets_no_header(on, roots, limits, prefix):
     cursor = _helper_cursor(_search(roots, limits))
     assert wire.HEADER_OPEN not in _search(roots, limits, query="다른 말", cursor=cursor)

@@ -317,6 +317,29 @@ def test_a_folder_swapped_for_a_junction_between_two_pages_is_not_entered(tree):
         os.rmdir(inside)
 
 
+def test_a_link_in_the_way_is_refused_even_when_it_leads_back_into_the_approved_folder(tree):
+    link = tree / "안쪽 바로가기"
+    if subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tree / "가")], capture_output=True).returncode:
+        pytest.skip("this account cannot make a junction")
+    try:
+        relative = link.name + "/깊은"
+        walked = _walk_op(tree)
+        walked["roots"][0]["relative"] = relative
+        assert _run(walked) == {"ok": False, "error": "walk_directory_changed"}
+        assert _run(_search_op(tree, relative=relative)) == {"ok": False, "error": "search_root_invalid"}
+        assert _run(_lines_op(tree, relative + "/보고서 1.txt"))["error"] == "link_refused"
+    finally:
+        os.rmdir(link)
+
+
+@KINDS
+def test_a_folder_that_was_hidden_between_two_pages_is_not_gone_on_in(tree, make):
+    page = _run(make(tree, page_size=3))                       # hiding a folder leaves its time as it was
+    assert subprocess.run(["attrib", "+h", str(tree / "가")], capture_output=True).returncode == 0
+    answer = _run(make(tree, page_size=3, cursor=page["next_cursor"]))
+    assert answer == {"ok": False, "error": ("walk_" if make is _walk_op else "search_") + "directory_changed"}
+
+
 def test_the_system_account_runs_none_of_the_new_reads(tree):
     for op in (_walk_op(tree), _search_op(tree), _lines_op(tree, "가/보고서 1.txt")):
         with pytest.raises(ops.FileOpRefused) as refused:
