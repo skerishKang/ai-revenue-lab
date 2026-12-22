@@ -251,12 +251,20 @@ def _native_remote_scope(context, tool_id, arguments):
 
 class CatalogToolCapabilities:
     """Read the existing B14 catalog; no provider/model policy is copied here."""
-    def __init__(self, binding, request_factory):
+    def __init__(self, binding, request_factory, *, proof_secret=None):
         self.binding, self.request_factory = binding, request_factory
+        self.proof_secret = proof_secret
 
     async def _model_row(self, model_id):
         try:
-            request = self.request_factory("https://b14.internal/api/pilot/models", method="GET")
+            from app.b14_service_proof import MIN_PROOF_SECRET_LENGTH, service_proof_headers
+            secret = self.proof_secret
+            proven = isinstance(secret, str) and len(secret) >= MIN_PROOF_SECRET_LENGTH
+            path = "/api/pilot/admin/models" if proven else "/api/pilot/models"
+            options = {"method": "GET"}
+            if proven:
+                options["headers"] = service_proof_headers(secret, b"")
+            request = self.request_factory("https://b14.internal" + path, **options)
             response = await self.binding.fetch(request.js_object)
             if int(response.status) != 200:
                 return None
