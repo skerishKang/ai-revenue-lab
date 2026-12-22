@@ -20,14 +20,28 @@
     const clawAutomationEmpty = document.getElementById("clawAutomationEmpty");
     const clawAutomationRetry = document.getElementById("clawAutomationRetry");
     const clawAutomationToggleStatus = document.getElementById("clawAutomationToggleStatus");
+    // #10253: the server's answer about scheduled execution. Only an explicit
+    // "off" from the server shows the notice; a missing field keeps the older
+    // screen exactly as it was.
+    const clawAutomationScheduleNotice = document.getElementById("clawAutomationScheduleNotice");
     const clawAutomationInFlightRules = new Set();
     let automationViewMounted = false;
     // --- #3237 read-only automation rule catalogue -----------------------------
+  function setClawAutomationScheduleNotice(state) {
+    if (!clawAutomationScheduleNotice) return;
+    const off = Boolean(state) && state.enabled === false;
+    clawAutomationScheduleNotice.hidden = !off;
+    clawAutomationScheduleNotice.textContent = off
+      ? deps.uiT("claw-automation-schedule-off")
+      : "";
+  }
+
   function resetClawAutomationState() {
     if (clawAutomationLoading) clawAutomationLoading.hidden = true;
     if (clawAutomationError) clawAutomationError.hidden = true;
     if (clawAutomationForbidden) clawAutomationForbidden.hidden = true;
     if (clawAutomationEmpty) clawAutomationEmpty.hidden = true;
+    setClawAutomationScheduleNotice(null);
     // A retry belongs to a failed load. It is never a permanent control.
     setClawAutomationRetryVisible(false);
   }
@@ -170,6 +184,7 @@
       }
       resetClawAutomationState();
       renderClawAutomationRules(data.rules);
+      setClawAutomationScheduleNotice(data.scheduled_execution);
     } catch (_) {
       setClawAutomationError();
     }
@@ -322,6 +337,7 @@
         renderClawAutomationRules,
         loadClawAutomationRules,
         setClawAutomationToggleStatus,
+        setClawAutomationScheduleNotice,
         findRuleToggleButton,
         focusRuleToggleAfterReload,
         toggleClawAutomationRule,
