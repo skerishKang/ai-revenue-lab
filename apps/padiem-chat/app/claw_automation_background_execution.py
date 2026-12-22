@@ -119,6 +119,7 @@ __all__ = [
     "BackgroundExecutionReceipt",
     "BackgroundExecutionStore",
     "compose_background_execution",
+    "project_ended_scheduled_run",
 ]
 
 # Fail closed on status evolution: only statuses explicitly classified as
@@ -147,6 +148,7 @@ _ID_TUPLE_FIELDS = (
     "running_unresolved_run_ids",
     "failed_before_dispatch_run_ids",
     "dispatch_failed_run_ids",
+    "deferred_run_ids",
 )
 
 
@@ -232,6 +234,10 @@ class BackgroundExecutionReceipt:
     # reported as a successful terminal row; this field is the truthful bucket for
     # it. It stays bounded to ids and counts like every other field.
     dispatch_failed_run_ids: tuple[str, ...]
+    # Rows this trigger left PENDING on purpose because the process budget that
+    # remained was too small to finish one rule. They stay claimable by the next
+    # tick's PENDING recovery scan; nothing was executed, failed or skipped.
+    deferred_run_ids: tuple[str, ...] = ()
     # #2995: True when the trigger receipt was precomputed by the SAME trusted
     # boundary (``ahandle``) and the boundary was therefore NOT re-run here.
     # Pure provenance evidence; it grants nothing and changes no accounting.
@@ -279,6 +285,7 @@ class BackgroundExecutionReceipt:
             "running_unresolved_run_ids": list(self.running_unresolved_run_ids),
             "failed_before_dispatch_run_ids": list(self.failed_before_dispatch_run_ids),
             "dispatch_failed_run_ids": list(self.dispatch_failed_run_ids),
+            "deferred_run_ids": list(self.deferred_run_ids),
             "trigger_receipt_precomputed": self.trigger_receipt_precomputed,
             # Side-effect locks for this slice. They are constants, not claims: the
             # composition has no path that could raise them.
@@ -613,6 +620,34 @@ async def _project_terminal_run(
         )
 
 
+async def project_ended_scheduled_run(
+    *,
+    rule: ClawAutomationRule,
+    scheduled_run: ClawScheduledRun,
+    owner: ResolvedAutomationOwner,
+    history_store: HistoryStore,
+    push_store: Any | None = None,
+    push_sender: Any | None = None,
+    push_scope: str = "",
+) -> None:
+    """Public seam over the existing terminal projections for an ended row.
+
+    Used by the interrupted-run cleanup, which ends a RUNNING row elsewhere and
+    then needs the same run history, result message and notification a failed
+    run gets. It is the same projection the normal failed path calls.
+    """
+
+    await _project_terminal_run(
+        rule=rule,
+        scheduled_run=scheduled_run,
+        owner=owner,
+        history_store=history_store,
+        push_store=push_store,
+        push_sender=push_sender,
+        push_scope=push_scope,
+    )
+
+
 async def compose_background_execution(
     *,
     trigger: ClawAutomationTrigger,
@@ -631,6 +666,7 @@ async def compose_background_execution(
     completed_at: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
     trigger_receipt: ClawAutomationTriggerReceipt | None = None,
+    budget: Callable[[], bool] | None = None,
 ) -> BackgroundExecutionReceipt:
     """Execute one trusted trigger through the existing chain, safely.
 
@@ -713,7 +749,14 @@ async def compose_background_execution(
     failed_before_dispatch: list[str] = []
     dispatch_failed: list[str] = []
 
+    deferred: list[str] = []
     for run in (*candidates, *recovered):
+        if budget is not None and not budget():
+            # The process has too little time left to finish one rule: start
+            # nothing new. The row stays PENDING and the next tick's recovery
+            # scan claims it; this tick only records how many it left.
+            deferred.append(run.run_id)
+            continue
         rule = await _current_enabled_rule(
             store=store, run=run, workspace_id=workspace_id
         )
@@ -838,5 +881,6 @@ async def compose_background_execution(
         running_unresolved_run_ids=tuple(running_unresolved),
         failed_before_dispatch_run_ids=tuple(failed_before_dispatch),
         dispatch_failed_run_ids=tuple(dispatch_failed),
+        deferred_run_ids=tuple(deferred),
         trigger_receipt_precomputed=trigger_receipt is not None,
     )

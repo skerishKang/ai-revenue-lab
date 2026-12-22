@@ -197,21 +197,73 @@ def triggers_on(paths: list[str] | None, probe: str) -> bool:
     return False
 
 
+#: A path pytest is told to leave out: ``--ignore=X``, ``--ignore X``, the same with ``-glob``.
+IGNORE_OPTION = re.compile(
+    r"--ignore(?:-glob)?(?:=|\s+)(?:\"([^\"]+)\"|'([^']+)'|(\S+))"
+)
+
+
+def ignore_patterns(run: str) -> list[str]:
+    """Paths and globs a command tells pytest to leave out."""
+    return [next(group for group in match.groups() if group)
+            for match in IGNORE_OPTION.finditer(run)]
+
+
+def without_ignores(run: str) -> str:
+    """The run text with its ignore arguments cut out, so a left-out file is not read as a run one."""
+    return IGNORE_OPTION.sub(" ", run)
+
+
+def is_ignored(patterns: list[str], rel: str, name: str, wd: str) -> bool:
+    """Whether a command's ignore arguments leave this test file out.
+
+    pytest resolves ``--ignore`` against its working directory, so the spelling of a
+    file there (``tests/x.py``) and the repository spelling (``apps/a/tests/x.py``)
+    are both tried; a directory leaves out everything below it.
+    """
+    folder = wd.strip().strip("/")
+    spellings = {rel, name}
+    if folder and rel.startswith(folder + "/"):
+        spellings.add(rel[len(folder) + 1:])
+    for pattern in patterns:
+        wanted = pattern.replace("\\", "/").strip()
+        while wanted.startswith("./"):
+            wanted = wanted[2:]
+        wanted = wanted.rstrip("/")
+        if not wanted:
+            continue
+        for spelling in spellings:
+            if fnmatch.fnmatchcase(spelling, wanted) or fnmatch.fnmatchcase(spelling, wanted + "/*"):
+                return True
+            if spelling.startswith(wanted + "/"):
+                return True
+    return False
+
+
 def runs_file(workflow: dict, test_file: Path, suite_group: str | None) -> bool:
     rel = str(test_file.relative_to(ROOT)).replace("\\", "/")
     name = test_file.name
-    for wd, run in workflow["commands"]:
-        if rel in run or name in run:
-            return True
+    for wd, command in workflow["commands"]:
+        # A file the command tells pytest to leave out is not run by that command,
+        # even though its path is written in the same command line.
+        if is_ignored(ignore_patterns(command), rel, name, wd):
+            continue
         if suite_group == ".github":
-            for match in re.finditer(r"discover\s+-s\s+\.github/tests\s+-p\s+(\S+)", run):
+            if rel in command or name in command:
+                return True
+            for match in re.finditer(r"discover\s+-s\s+\.github/tests\s+-p\s+(\S+)", command):
                 if fnmatch.fnmatch(name, match.group(1)):
                     return True
-            if re.search(r"pytest[^\n]*\.github/tests(\s|$)", run) and not re.search(
-                r"\.github/tests/[\w.-]+\.py", run
+            if re.search(r"pytest[^\n]*\.github/tests(\s|$)", command) and not re.search(
+                r"\.github/tests/[\w.-]+\.py", command
             ):
                 return True
             continue
+        # For an app suite the ignore arguments are not what the command runs: the
+        # whole tests folder runs, minus those paths, or only the files it names.
+        run = without_ignores(command)
+        if rel in run or name in run:
+            return True
         match = re.search(r"((?:apps|packages)/[A-Za-z0-9._-]+)", wd)
         if not match or match.group(1) != suite_group:
             continue

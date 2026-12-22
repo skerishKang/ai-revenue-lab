@@ -36,6 +36,8 @@ four ops). Off, the header is never passed on and the answer is the one above.
 ``X-Padiem-Device-Files: 1`` beside the stop opt-in says it runs file reads; only then is that said
 to the queue, and a file read it is handed carries ``"file_op"`` (the checked operation, see
 padiem_ai_core.pc_file_op_wire). Off, the header is never passed on and the answer is the one above.
+``X-Padiem-Device-Files-Level: 2`` beside it says the helper also runs the second slice's reads; a
+helper that does not send it is given the first slice's two only.
 """
 from __future__ import annotations
 
@@ -47,7 +49,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from padiem_ai_core.pc_file_op_wire import SWITCH_ENV as HELPER_FILES_ENV, checked_file_op
+from padiem_ai_core.pc_file_op_wire import (
+    LEVEL_FIRST, LEVEL_SEARCH, SWITCH_ENV as HELPER_FILES_ENV, checked_file_op, op_level,
+)
 
 from .claw_pc_browser_command import PC_BROWSER_CLAIMED_OPS
 from .direct_door import door_host
@@ -60,6 +64,7 @@ HELPER_BROWSER_ENV = "MESH_QUEUE_PC_HELPER_BROWSER"
 CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
+FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
 PC_HELPER_JOBS_TAKE_PATH = JOBS_TAKE_PATH
 _JOB_FIELDS = (
     "dispatch_id", "attempt", "lease_until", "kind", "command_text", "operation",
@@ -67,7 +72,7 @@ _JOB_FIELDS = (
 )
 
 __all__ = [
-    "BROWSER_OPT_IN_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
+    "BROWSER_OPT_IN_HEADER", "FILES_LEVEL_HEADER", "FILES_OPT_IN_HEADER", "HELPER_BROWSER_ENV", "HELPER_FILES_ENV",
     "HELPER_JOBS_ENV", "PC_HELPER_JOBS_TAKE_PATH",
     "helper_jobs_requested",
     "install_pc_helper_jobs", "pc_helper_take",
@@ -113,7 +118,7 @@ def _job(value: Any) -> dict[str, Any] | None:
 
 
 def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool = False,
-            files_opt_in: bool = False) -> JSONResponse:
+            files_level: int = 0) -> JSONResponse:
     if not isinstance(outcome, dict):
         return _error(503, "pc_helper_door_unavailable")
     waiting = waiting_answer(outcome)
@@ -133,9 +138,9 @@ def _answer(outcome: Any, *, cancel_opt_in: bool = False, browser_opt_in: bool =
                 job.update(cancel_poll_url=url, cancel_token=token)
         if browser_opt_in and outcome["job"].get("browser_op") in PC_BROWSER_CLAIMED_OPS:
             job["browser_op"] = outcome["job"]["browser_op"]
-        if files_opt_in:
+        if files_level:
             file_op = checked_file_op(outcome["job"].get("file_op"))
-            if file_op is not None:
+            if file_op is not None and op_level(file_op) <= files_level:
                 job["file_op"] = file_op
         return _response({"ok": True, "job": job, "server_time": moment})
     return _error(404, "not_found")
@@ -164,15 +169,21 @@ async def pc_helper_take(request: Request) -> JSONResponse:
                       and getattr(request.app.state, "pc_helper_browser_enabled", False) is True)
     files_opt_in = (cancel_opt_in and request.headers.get(FILES_OPT_IN_HEADER) == "1"
                     and getattr(request.app.state, "pc_helper_files_enabled", False) is True)
+    files_level = 0
+    if files_opt_in:
+        files_level = (LEVEL_SEARCH if request.headers.get(FILES_LEVEL_HEADER) == str(LEVEL_SEARCH)
+                       else LEVEL_FIRST)
     try:
         options = {"cancel_opt_in": True} if cancel_opt_in else {}
         if browser_opt_in:
             options["browser_opt_in"] = True
         if files_opt_in:
             options["files_opt_in"] = True
+        if files_level > LEVEL_FIRST:
+            options["files_level"] = files_level
         outcome = await call("take_pc_helper_job", node=node,
                              body_sha256=hashlib.sha256(raw).hexdigest(), device_proof=proof, **options)
     except Exception:
         return _error(503, "pc_helper_door_unavailable")
     return _answer(outcome, cancel_opt_in=cancel_opt_in, browser_opt_in=browser_opt_in,
-                   files_opt_in=files_opt_in)
+                   files_level=files_level)

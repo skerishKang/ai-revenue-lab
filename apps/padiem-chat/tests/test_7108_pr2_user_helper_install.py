@@ -110,7 +110,7 @@ def test_the_rendered_file_installs_the_agent_then_the_helper() -> None:
     task = script.index(
         "Register-PadiemUserHelperTask -HelperExe $PadiemUserHelperExe"
     )
-    status = script.index('$status.status = "installed"')
+    status = script.index('$status["status"] = "installed"')
     assert (
         lock < download < verify < mismatch < stop < clear < place < secret
         < read_back < task < status
@@ -302,7 +302,7 @@ def test_the_double_click_program_runs_the_helper_after_the_agent() -> None:
     assert "static bool InstallUserHelper(string tag)" in source
     # One status write for every outcome; each failure is its own fixed reason.
     assert (
-        'WriteUserHelperStatus(reason.Length == 0 ? "installed" : "not_installed",'
+        'WriteOfferedUserHelperStatus(kit, reason.Length == 0 ? "installed" : "not_installed",'
         in source
     )
     assert 'return "sha256_mismatch";' in source
@@ -370,8 +370,8 @@ def test_activation_is_written_with_secret_permissions_before_startup():
     assert 'Test-PadiemHelperSecurity -Path $ticketPath -Kind "data"' in script[position:]
     source = helper_install_source.program_source()
     assert source.index("WriteHelperSecret(secret, userSid, accounts)") < source.index(
-        "WriteInstallTicket(directory, userSid, accounts, deviceId)") < source.index("if (!RegisterUserHelperTask(")
-    assert "UserHelperTaskFolder + UserHelperTaskName, deviceId);" in source
+        "WriteInstallTicket(directory, userSid, accounts, deviceId, ticket)") < source.index("kit.RegisterTask(")
+    assert "TaskPath = UserHelperTaskFolder + UserHelperTaskName," in source
     payload = r'Encoding.ASCII.GetBytes(deviceId + "\n" + activation)'
     assert f'WriteLockedFile(path, "data", {payload}, userSid, accounts);' in source
     assert 'HelperSecurityMatches(path, "data", userSid, accounts)' in source

@@ -23,8 +23,8 @@ piece to the report inbox (#9292) under the per-PC key (#9480). The Mesh console
 * Quiet. One short line per change; never a key, a signature, a nonce, a command, its output or
   a whole PC identity.
 * File reads (#9124 files). On Windows the helper also says at every take that it runs file reads
-  (``X-Padiem-Device-Files: 1``) and accepts a job that carries ``file_op``: one folder page or one
-  text byte range, done by the helper itself in this user session (``helper_file_ops``), never as a
+  (``X-Padiem-Device-Files: 1``, and which level of them in ``X-Padiem-Device-Files-Level``) and
+  accepts a job that carries ``file_op``: a listing, a name search page or a text range, done by the helper itself in this user session (``helper_file_ops``), never as a
   shell command. A read may run again after its lease ran out; it changes nothing on the PC.
 * Browser steps (#105). On Windows the helper says at every take that it runs browser steps
   (``X-Padiem-Device-Browser: 1``, beside the stop opt-in) and accepts a job that names one
@@ -52,6 +52,7 @@ from .helper_door_client import (
     CONNECTED, FIRST_WAIT, PROOF_HEADER, PUBLIC_KEY_HEADER, NONCE_HEADER, TIME_HEADER,
     DoorAnswer, HelperDoorClient, Post,
 )
+from .helper_file_wire import FILES_LEVEL
 from .phone_files import build_phone_request
 from .swallowed_failure_log import log_and_return
 
@@ -69,6 +70,7 @@ REPORT_PROOF_HEADER = "X-Padiem-Report-Proof"
 CANCEL_OPT_IN_HEADER = "X-Padiem-Device-Cancel"
 BROWSER_OPT_IN_HEADER = "X-Padiem-Device-Browser"
 FILES_OPT_IN_HEADER = "X-Padiem-Device-Files"
+FILES_LEVEL_HEADER = "X-Padiem-Device-Files-Level"
 REPORT_PIECE_BYTES = 256 * 1024  # tier-limit-keep: 3 one output piece, the inbox's own value; longer output is more pieces, never a cut
 HELPER_SHELLS = frozenset({"powershell", "cmd", "bash"})
 STATUS_NAME = "helper-direct-status.json"
@@ -144,6 +146,8 @@ class JobsDoor:
             headers[BROWSER_OPT_IN_HEADER] = "1"
         if self._files:
             headers[FILES_OPT_IN_HEADER] = "1"
+            # Beside the first slice's word, which an older server still understands on its own.
+            headers[FILES_LEVEL_HEADER] = str(FILES_LEVEL)
         try:
             answer = self._take_post(JOBS_TAKE_PATH, headers, body)
         except Exception:

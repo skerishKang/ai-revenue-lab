@@ -531,8 +531,8 @@ def test_the_write_buttons_carry_the_marker_the_module_locks():
         line = next(line for line in hub.splitlines() if f'id="{marker}"' in line)
         assert 'data-admin-write="1"' in line, marker
     for marker in ("providerApplyBtn", "registerBtn", "modelProbeBtn", "modelApplyBtn",
-                   "previewBtn", "applyBtn", "rollbackPreviewBtn", "routePreviewBtn",
-                   "routeApplyBtn", "conversationPolicySaveGrade", "conversationPolicySave"):
+                   "previewBtn", "applyBtn", "rollbackPreviewBtn", "modelOrderSaveBtn",
+                   "conversationPolicySaveGrade", "conversationPolicySave"):
         line = next(line for line in models.splitlines() if f'id="{marker}"' in line)
         assert 'data-admin-write="1"' in line, marker
     # 지우기·고치기(점수·새 소식)와 답글·메모 저장은 만들어질 때 표식이 붙는다.
@@ -540,7 +540,7 @@ def test_the_write_buttons_carry_the_marker_the_module_locks():
     assert "dataset.adminWrite" in _news_js()
     assert '"ops-reply-send"' in _ops_js()
     # 로컬만 다루는 단추(입력 지우기·화면 이동)는 잠그지 않는다고 표시한다.
-    for marker in ("providerResetBtn", "providerModelBtn", "modelResetBtn", "routeResetBtn"):
+    for marker in ("providerResetBtn", "providerModelBtn", "modelResetBtn", "modelOrderReloadBtn"):
         line = next(line for line in models.splitlines() if f'id="{marker}"' in line)
         assert 'data-view-only-keep="1"' in line, marker
 

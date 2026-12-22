@@ -1,7 +1,7 @@
 import { createVerifier } from './bookai-auth-verify.mjs';
 import { bookaiSignedHeaders } from './bookai-com2-signature.mjs';
 import { ACCOUNT_DELETE_PATH, deleteBookAIAccount } from './bookai-account-delete.mjs';
-import { PERSONA_COOKIE, PERSONA_LOGIN_PATH, createPersonaKeyAuth } from './bookai-persona-key.mjs';
+import { PERSONA_COOKIE, PERSONA_CHECK_UNAVAILABLE, PERSONA_LOGIN_PATH, createPersonaKeyAuth } from './bookai-persona-key.mjs';
 const ORIGIN='https://bookai.padiem.net', AUTH='https://auth.padiem.net', CALLBACK=ORIGIN+'/auth/callback';
 const CLIENT='b61', enc=new TextEncoder(), dec=new TextDecoder();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
@@ -56,8 +56,9 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
  }
  async function exchange(env,fields){const now=Math.floor(clock()/1000);const params=new URLSearchParams({client_id:CLIENT,client_assertion_type:'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',client_assertion:await assertion(env,now),...fields});const response=await fetcher(AUTH+'/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:params,redirect:'manual'});if(!response.ok){const error=Error('exchange_failed');error.status=response.status;throw error;}const data=await response.json();if(typeof data.access_token!=='string'||typeof data.refresh_token!=='string')throw Error('invalid_tokens');await verify(data.access_token);return data;}
  async function centralIdentity(req){const token=cookies(req).__Host_bookai_session;if(!token)return null;try{return await verify(token);}catch{return null;}}
- /* #9374: 공통 로그인 세션이 먼저, 없으면 AI 고객 키 세션(키가 끊겼으면 null). */
- async function identity(req,env){return await centralIdentity(req)||await persona.identity(env,cookies(req)[PERSONA_COOKIE]);}
+ /* #9374: 공통 로그인 세션이 먼저, 없으면 AI 고객 키 세션.
+    키가 끊겼으면 null, 확인 통로가 막혔으면 PERSONA_CHECK_UNAVAILABLE(부르는 쪽이 503 auth_unavailable 로 닫는다). */
+ async function identity(req,env){const member=await centralIdentity(req);if(member)return member;return await persona.identity(env,cookies(req)[PERSONA_COOKIE]);}
  /* AI 질문 통로가 서명 주체를 고르는 데 쓰는 호출자 분류. 서명 쿠키가 있는데
     키가 끊겼거나 확인되지 않으면 손님으로 낮추지 않고 invalid_persona 로 닫는다. */
  async function resolveCaller(req,env){
@@ -69,6 +70,7 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
   const claims=await persona.read(env,token);
   if(!claims)return {kind:'invalid_persona'};
   const who=await persona.identity(env,token);
+  if(who===PERSONA_CHECK_UNAVAILABLE)return {kind:'unavailable'};
   if(!who)return {kind:'invalid_persona'};
   return {kind:'persona',subject:who.accountId,personaKeyId:who.personaKeyId};
  }
@@ -99,11 +101,18 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
     const tokens=await exchange(env,{grant_type:'authorization_code',code:codes[0],redirect_uri:CALLBACK,code_verifier:state.verifier});
     return withCookies(new Response(null,{status:303,headers:{...noStore,location:'/'}}),[...sessionCookies(tokens),cookie('__Host_bookai_state','',0)]);
    }
-   if(path==='/auth/session'&&request.method==='GET'){const who=await identity(request,env);return reply({authenticated:!!who,account_id:who?.accountId||null,...(who?.personaKeyId?{persona_key_id:who.personaKeyId}:{})});}
+   if(path==='/auth/session'&&request.method==='GET'){
+    const who=await identity(request,env);
+    if(who===PERSONA_CHECK_UNAVAILABLE)return reply({error:'auth_unavailable'},503);
+    return reply({authenticated:!!who,account_id:who?.accountId||null,...(who?.personaKeyId?{persona_key_id:who.personaKeyId}:{})});}
    if(path==='/auth/refresh'&&request.method==='POST'){
     if(!sameOrigin(request))return reply({error:'invalid_origin'},403);
     const refresh=cookies(request).__Host_bookai_refresh;
-    if(!refresh)return (await persona.identity(env,cookies(request)[PERSONA_COOKIE]))?reply({ok:true}):reply({error:'not_authenticated'},401);
+    if(!refresh){
+     const who=await persona.identity(env,cookies(request)[PERSONA_COOKIE]);
+     if(who===PERSONA_CHECK_UNAVAILABLE)return reply({error:'auth_unavailable'},503);
+     return who?reply({ok:true}):reply({error:'not_authenticated'},401);
+    }
     const tokens=await exchange(env,{grant_type:'refresh_token',refresh_token:refresh});return withCookies(reply({ok:true}),sessionCookies(tokens));
    }
    if(path==='/auth/logout'&&request.method==='POST'){
@@ -114,7 +123,9 @@ export function createBookAIAuth({fetcher=fetch,clock=()=>Date.now(),clientKids=
    }
    if(path==='/api/bookai/records'&&['GET','POST'].includes(request.method)){
     if(request.method==='POST'&&!sameOrigin(request))return reply({error:'invalid_origin'},403);
-    const who=await identity(request,env);if(!who)return reply({error:'not_authenticated'},401);
+    const who=await identity(request,env);
+    if(who===PERSONA_CHECK_UNAVAILABLE)return reply({error:'auth_unavailable'},503);
+    if(!who)return reply({error:'not_authenticated'},401);
     if(typeof env.BOOKAI_COM2_SYNC_SECRET!=='string'||!env.BOOKAI_COM2_SYNC_SECRET)return reply({error:'sync_unavailable'},503);
     const body=request.method==='POST'?await request.text():'';if(enc.encode(body).length>5*1024*1024)return reply({error:'request_too_large'},413);
     if(who.expiresAt<=Math.floor(clock()/1000))return reply({error:'not_authenticated'},401);

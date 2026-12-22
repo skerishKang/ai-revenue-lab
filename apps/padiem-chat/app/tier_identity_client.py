@@ -8,7 +8,7 @@ from typing import Any
 from .attachments import ImageAttachment
 from .b14_client import B14Client, ChatRuntimeError, ChatStreamEvent
 from .model_policy import (
-    ADMIN_B14_MODEL_ID,
+    current_admin_model_id,
     current_request_tier_id,
     current_verified_member_grade,
     model_policy_is_request_executable,
@@ -64,7 +64,7 @@ def _verified_admin_exact_dispatch(policy_model_id: str) -> bool:
     other model keeps the product-tier executability rule unchanged.
     """
     return (
-        policy_model_id == ADMIN_B14_MODEL_ID
+        policy_model_id == current_admin_model_id()
         and current_request_tier_id() == "admin"
     )
 

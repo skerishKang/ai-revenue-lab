@@ -25,7 +25,7 @@
       key: "b14",
       title: "B14 모델 관리",
       href: "./admin-models",
-      copy: "B14 등록 모델, 중앙 정책, 등급별 실행 경로를 미리보기·저장·롤백합니다.",
+      copy: "B14 등록 모델, 중앙 정책, 등급별 모델 순서를 미리보기·저장·롤백합니다.",
       tag: "모델·정책",
       allowed: (caps) => caps.central_model_admin === true,
     },
@@ -34,7 +34,7 @@
       title: "Chat 관리",
       href: "./admin/chat",
       copy: "Chat 회원 등급별 기본 모델과 자동 폴백 경로를 관리합니다.",
-      tag: "실행 경로",
+      tag: "모델 순서",
       allowed: (caps) => caps.chat_admin === true,
     },
     {
@@ -42,7 +42,7 @@
       title: "Claw 관리",
       href: "./admin/claw",
       copy: "Claw 회원 등급별 기본 모델과 자동 폴백 경로를 관리합니다.",
-      tag: "실행 경로",
+      tag: "모델 순서",
       allowed: (caps) => caps.claw_admin === true,
     },
     {

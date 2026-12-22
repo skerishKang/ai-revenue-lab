@@ -524,6 +524,31 @@
  },
  {
   "type": "Route",
+  "path": "/api/admin/model-admin/model-order",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "model_admin_order"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/model-admin/model-order",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "model_admin_order_save"
+ },
+ {
+  "type": "Route",
+  "path": "/api/admin/model-admin/model-order/revert",
+  "methods": [
+   "POST"
+  ],
+  "endpoint": "model_admin_order_revert"
+ },
+ {
+  "type": "Route",
   "path": "/api/admin/model-admin/provider-register",
   "methods": [
    "POST"
