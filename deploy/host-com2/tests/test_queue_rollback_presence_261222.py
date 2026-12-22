@@ -44,7 +44,7 @@ _HARNESS.CHANGES["queue_imports_ok_261222"] = (
     "apps/padiem-mesh-queue/service.py",
     "import app.chat_marker\nQUEUE = 2\n",
 )
-QUEUE_SERVICE_V1 = "import app.chat_marker\nQUEUE = 1\n"
+QUEUE_SERVICE_V1 = "import app.chat_marker\nQUEUE = 1  # the running release\n"
 
 
 def _stamp(seconds_from_now: float) -> str:
@@ -184,6 +184,27 @@ class ImportProofPassesAGoodTreeTest(_QueueHost):
         # Forward deploy: the links follow the new release.
         self.assertEqual((self.queue / "app").resolve(),
                          (self._stage() / "apps/padiem-chat/app").resolve())
+
+
+_HARNESS.CHANGES["queue_needs_account_261222"] = (
+    "apps/padiem-mesh-queue/service.py",
+    "import os\nimport app.chat_marker\n"
+    "if os.geteuid() == 0:\n    raise RuntimeError('imported as root')\n",
+)
+
+
+@unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "needs root to change account")
+class ImportProofRunsAsTheServiceAccountTest(_QueueHost):
+    scenario = "queue_needs_account_261222"
+
+    def test_the_import_does_not_run_as_root(self) -> None:
+        self._install_queue(venv=True)
+        # The account must reach the staged release, as it does on the host.
+        self.tmp.chmod(0o755)
+        self.env["PADIEM_COM2_MESH_QUEUE_USER"] = "nobody"
+        result = self._run_apply()
+        self.assertIn("COM2_DEPLOY_QUEUE_IMPORT_PROOF=PASS", result.stdout, result.stdout + result.stderr)
+        self.assertIn("ACCOUNT=nobody", result.stdout)
 
 
 # --- rollback links -------------------------------------------------------------

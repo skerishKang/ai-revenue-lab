@@ -419,7 +419,9 @@ function Assert-Com2DeploySummary([string]$Summary) {
     # missing service token) stops the release here: 2026-12-22 06:44 the queue
     # rolled back with ROLLBACK_FAILED and the summary passed as if nothing
     # happened, so the Worker and front steps ran on top of a broken PC lane.
-    #   chat p01 b14 queue executor file-lane   PASS or SKIP
+    #   chat p01 b14 queue executor             PASS or SKIP
+    #   file-lane                               PASS, SKIP or INSTALL_PENDING
+    #                                           (#8010: its installer runs later)
     #   queue_presence                          PASS, SKIP or UNVERIFIABLE (no PC
     #                                           was online before the deploy)
     #   tools_serialization                     PASS, SKIP or ERROR (#7155: a
@@ -434,7 +436,7 @@ function Assert-Com2DeploySummary([string]$Summary) {
     }
     $allowed = @{
         "chat" = @("PASS", "SKIP"); "p01" = @("PASS", "SKIP"); "b14" = @("PASS", "SKIP")
-        "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP")
+        "queue" = @("PASS", "SKIP"); "executor" = @("PASS", "SKIP"); "file-lane" = @("PASS", "SKIP", "INSTALL_PENDING")
         "queue_presence" = @("PASS", "SKIP", "UNVERIFIABLE")
         "tools_serialization" = @("PASS", "SKIP", "ERROR")
         "ai" = @("PASS", "SKIP", "DEGRADED")

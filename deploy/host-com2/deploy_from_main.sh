@@ -1947,7 +1947,8 @@ queue_import_proof() {
     return 1
   fi
   if [[ ${EUID} -eq 0 ]] && getent passwd -- "$queue_account" >/dev/null 2>&1; then
-    run_as=(runuser -u "$queue_account" --)
+    # Absolute: the launcher runs with the unit's PATH, which has no sbin.
+    run_as=("$(command -v runuser)" -u "$queue_account" --)
   fi
   "$python_bin" - "$env_file" "$probe/tree" "$venv_python" "${run_as[@]}" \
     >"$probe/out.log" 2>&1 <<'PROOF_PY' || status=$?
@@ -2882,7 +2883,8 @@ run_deploy() {
     esac
     if [[ $queue_presence == FAIL ]]; then
       failed=1
-      halt_service=queue
+      # An executor that already ended the run keeps its own halt token.
+      halt_service=${halt_service:-queue}
       say_journal "HALT=queue result=${result[queue]} stage=presence check=queue_presence:FAIL ${queue_presence_word#FAIL }"
     fi
   fi
