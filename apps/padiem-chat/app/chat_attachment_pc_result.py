@@ -1,0 +1,143 @@
+"""The one stored result of a Chat attachment save, however late it ends.
+
+Each saved attachment is one run, and each run leaves one assistant message.
+The live turn and the PC's own result report both write it through this module
+under the same id, so the first one stores it and the other changes nothing.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from .mcp_pc_attachment import parse_pc_write_account
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
+
+ATTACHMENT_SAVE_ANSWER_FAILED = "PC에 저장하지 못했어요. 다시 시도해 주세요."
+FAILED_NAMES_PREFIX = "저장하지 못한 첨부: "
+UNCONFIRMED_NAMES_PREFIX = "PC에서 저장 결과를 받지 못한 첨부: "
+
+
+def saved_answer(target_path: Any, size: int) -> str:
+    return f"PC에 저장하고 다시 읽어 확인했어요: {target_path} ({size}바이트)."
+
+
+def failed_answer(name: str) -> str:
+    return ATTACHMENT_SAVE_ANSWER_FAILED + "\n" + FAILED_NAMES_PREFIX + name
+
+
+def saved_message_id(run_id: str) -> str:
+    return run_id + "_saved"
+
+
+def verified_saved_bytes(output: Any, *, expected_bytes: Any, expected_sha256: Any) -> int | None:
+    """The byte size the PC re-read, only when it is the attachment itself."""
+    account = parse_pc_write_account(output or "")
+    verification = account.get("verification") if isinstance(account, Mapping) else None
+    if not isinstance(account, Mapping) or not isinstance(verification, Mapping):
+        return None
+    digest, size = verification.get("target_sha256"), verification.get("target_bytes")
+    if (account.get("ok") is not True or account.get("op") != "write"
+            or verification.get("status") != "observed"
+            or not isinstance(digest, str)
+            or digest.lower() != str(expected_sha256).lower()
+            or type(size) is not int or size != expected_bytes):
+        return None
+    return size
+
+
+async def settle_attachment_save(
+    store: Any, *, uid: str, run_id: str, answer: str, status: str,
+) -> None:
+    """End one save run with its answer; a repeat keeps the first record."""
+    message_id = saved_message_id(run_id)
+    try:
+        await store.seal_run_terminal(
+            user_id=uid, run_id=run_id, message_id=message_id,
+            summary=answer, content=answer, status=status,
+        )
+        return
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_result", stage="seal_run", exc=exc)
+    # The run could not be ended this way (one of its parts was refused). What
+    # was measured on the PC is still told in the conversation.
+    try:
+        await store.append_step_result_message(
+            user_id=uid, run_id=run_id, message_id=message_id, content=answer,
+        )
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_result", stage="append_answer", exc=exc)
+
+
+async def settle_attachment_result(
+    store: Any, dispatch: Mapping[str, Any], *, outcome: str, output: Any,
+) -> None:
+    """The PC reported the last command of an attachment save.
+
+    Called for every stored PC result, so anything that is not that command
+    returns before a read. Only a run Chat itself started carries
+    ``chat_save``; an outside connector's save keeps its own ending.
+    """
+    call = dispatch.get("tool_call_ref")
+    if not isinstance(call, str) or ":attachment:" not in call or not call.endswith(":commit"):
+        return
+    try:
+        row = await store.get_pc_output_dispatch_for_owner(
+            user_id=dispatch["user_id"], dispatch_id=dispatch["dispatch_id"],
+        )
+        operation = row.get("job_operation") if isinstance(row, Mapping) else None
+        chat_save = operation.get("chat_save") if isinstance(operation, Mapping) else None
+        if not isinstance(operation, Mapping) or not isinstance(chat_save, Mapping):
+            return
+        size = None
+        if outcome != "failed":
+            size = verified_saved_bytes(
+                output, expected_bytes=operation.get("expected_bytes"),
+                expected_sha256=operation.get("expected_sha256"),
+            )
+        await settle_attachment_save(
+            store, uid=dispatch["user_id"], run_id=dispatch["run_id"],
+            answer=(failed_answer(str(chat_save.get("name") or "첨부")) if size is None
+                    else saved_answer(chat_save.get("target_path"), size)),
+            status="failed" if size is None else "completed",
+        )
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_result", stage="late_result", exc=exc)
+
+
+def run_result_reader(store: Any) -> Any:
+    """The store's run-result reader, answering an attachment save with its own message."""
+    base = getattr(store, "get_claw_run_result", None)
+    first = getattr(store, "_first", None)
+    if not callable(base) or not callable(first):
+        return base
+
+    async def read(user_id: str, run_id: str, conversation_id: str) -> Any:
+        row = await first(
+            "SELECT m.content FROM messages m JOIN conversations c ON c.id=m.conversation_id "
+            "JOIN claw_run_history r ON r.conversation_id=c.id AND r.user_id=c.user_id "
+            "WHERE m.id=? AND m.role='assistant' AND c.id=? AND c.user_id=? "
+            "AND c.deleted_at IS NULL AND r.run_id=?",
+            saved_message_id(run_id), conversation_id, user_id, run_id,
+        )
+        if isinstance(row, Mapping) and row.get("content"):
+            return {"answer": row["content"], "answer_source": "pc_command_result"}
+        return await base(user_id, run_id, conversation_id)
+
+    return read
+
+
+__all__ = [
+    "ATTACHMENT_SAVE_ANSWER_FAILED",
+    "FAILED_NAMES_PREFIX",
+    "UNCONFIRMED_NAMES_PREFIX",
+    "failed_answer",
+    "run_result_reader",
+    "saved_answer",
+    "saved_message_id",
+    "settle_attachment_result",
+    "settle_attachment_save",
+    "verified_saved_bytes",
+]
