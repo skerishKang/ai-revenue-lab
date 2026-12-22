@@ -13,7 +13,9 @@ const WIDTHS=process.env.BOOKAI_AUDIT_WIDTH?[Number(process.env.BOOKAI_AUDIT_WID
 const STATES=['feedback-open','feedback-sending','feedback-sent','feedback-error',
  'delete-first','delete-confirmed','delete-pending','delete-error',
  'startup-booting','startup-load-failure','startup-offline',
- 'trash-list','trash-toast','trash-confirm','ask-limit'];
+ 'trash-list','trash-toast','trash-confirm','ask-limit',
+ // 세피아 서재만 따로 본다(다른 테마의 서재는 이 행렬의 범위가 아니다).
+ 'library-sepia'];
 const output=process.env.BOOKAI_AUDIT_OUTPUT;
 const baselineFile=path.join(__dirname,'bookai-8804-dialogs-contrast-baseline.json');
 const rgb=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
@@ -129,6 +131,13 @@ async function prepare(page,state){
   await page.waitForTimeout(120);
   return '#bookaiTrashConfirm';
  }
+ if(state==='library-sepia'){
+  // launchPage 가 이미 세피아로 바꿔 두었다. 책장이 자리를 잡고 글꼴이 온 뒤에 잰다.
+  await page.waitForTimeout(600);
+  await page.evaluate(()=>document.fonts.ready);
+  await page.waitForTimeout(400);
+  return '#library';
+ }
  if(state==='ask-limit'){
   await page.waitForFunction(()=>typeof window.appendAIMessage==='function'&&typeof window.showScreen==='function',null,{timeout:20000});
   await page.evaluate(()=>{
@@ -199,7 +208,7 @@ async function sample(page,rootSel,state,theme,width){
    for(const a of r.getClientRects()){
     if(a.width<3||a.height<3)continue;
     out.push({selector:selector(e),text:n.textContent.trim().slice(0,30),
-      color:match.slice(0,3).map(Number),font:parseFloat(c.fontSize),
+      color:color255(c.color),font:parseFloat(c.fontSize),fontWeight:Number(c.fontWeight)||400,
       // A fully opaque own surface is the actual text backdrop. Screenshot
       // pixels on a tiny button label contain antialiasing, not background.
       ownBackground:c.backgroundColor,
@@ -214,6 +223,8 @@ async function sample(page,rootSel,state,theme,width){
     rect:{x:r.left+10,y:r.top+scrollY+10,w:Math.max(4,r.width-20),h:Math.min(24,Math.max(4,r.height-20))}});
   }
   function rgbCSS(c){return (c.match(/[\d.]+/g)||[]).slice(0,3).map(Number)}
+  // color(srgb r g b) 는 0..1 값이다 — 0..255 로 맞춰야 rgb() 색과 같은 잣대로 잰다.
+  function color255(c){const v=rgbCSS(c);return /^color\(/.test(c)?v.map(x=>x<=1?Math.round(x*255):x):v}
   return out;
  },rootSel);
  const screenshot=(await page.screenshot({fullPage:true,animations:'disabled',timeout:60000})).toString('base64');
@@ -251,18 +262,19 @@ async function sample(page,rootSel,state,theme,width){
   const value=ratio(n.color,n.bg),required=n.font>=18?3:4.5;
   const key=[width,theme,state,n.selector].join('|');
   const item={width,theme,state,selector:n.selector,text:n.text,
-   ratio:Number(value.toFixed(2)),required,foreground:n.color,background:n.bg};
+   ratio:Number(value.toFixed(2)),required,font:n.font,fontWeight:n.fontWeight||400,foreground:n.color,background:n.bg};
   const existing=group.get(key);if(!existing||existing.ratio>item.ratio)group.set(key,item);
  }
  return Array.from(group.values());
 }
 
-test('#8804 dialog/startup contrast matrix: 15 states × 5 themes × 2 widths',async()=>{
+test('#8804 dialog/startup contrast matrix: 15 dialog states + sepia library × 5 themes × 2 widths',async()=>{
  const browser=await chromium.launch({headless:true});
  const entries=[],missing=[];
  try{
   for(const width of WIDTHS)for(const theme of THEMES){
    for(const state of STATES){
+    if(state==='library-sepia'&&theme!=='sepia')continue;
     let context,page;
     try{
      ({context,page}=await launchPage(browser,width,theme,state==='startup-booting'));
@@ -292,6 +304,19 @@ test('#8804 dialog/startup contrast matrix: 15 states × 5 themes × 2 widths',a
  if(process.env.BOOKAI_AUDIT_BASELINE_CAPTURE)return;
  const baseline=JSON.parse(fs.readFileSync(process.env.BOOKAI_AUDIT_BASELINE||baselineFile,'utf8'));
  const allowed=new Map(baseline.failures.map(x=>[[x.width,x.theme,x.state,x.selector].join('|'),x]));
+ /* 세피아 서재 글자는 이 행렬의 다른 상태와 달리 기준을 그대로 쓴다:
+    보통 글자 4.5:1, 큰 글자(24px 이상 또는 굵은 18.66px 이상) 3:1.
+    baseline 에 실패를 새로 등록해 통과시키지 않고 여기서 0 건을 요구한다. */
+ const sepiaLibrary=entries.filter(x=>x.state==='library-sepia');
+ if(!process.env.BOOKAI_AUDIT_BASELINE_CAPTURE&&sepiaLibrary.length){
+  const below=sepiaLibrary.filter(x=>{
+   const large=x.font>=24||(x.font>=18.66&&Number(x.fontWeight)>=700);
+   return x.ratio<(large?3:4.5);
+  });
+  console.log('SEPIA_LIBRARY_COUNTS',JSON.stringify({entries:sepiaLibrary.length,below:below.length}));
+  if(below.length)console.log('SEPIA_LIBRARY_LOW',JSON.stringify(below.slice(0,20)));
+  assert.equal(below.length,0,'sepia library text below contrast 4.5/3 '+JSON.stringify(below.slice(0,10)));
+ }
  const newFail=failures.filter(x=>{
   const prior=allowed.get([x.width,x.theme,x.state,x.selector].join('|'));
   return !prior||x.ratio<prior.ratio-.25;

@@ -71,7 +71,7 @@ body.smr-theme-sepia{
   --night:#f2e8d5;--night2:#e8dcc4;--ivory:#3d3428;--paper:#f6ecd9;--ink:#3d3428;--muted:#7a6a52;--line:rgba(122,106,82,.25);--reader-paper:#f6ecd9;
   background:#e8dcc4;color:#3d3428;
   --sm-library-bg:radial-gradient(circle at 50% 12%,rgba(255,251,240,.9),transparent 38%),linear-gradient(180deg,#f2e8d5 0%,#eadbc0 58%,#dfcfab 100%);
-  --sm-app-ink:#3d3428;--sm-app-muted:#7a6a52;--sm-app-soft:#6b5c44;--sm-app-note:#7a6a52;--sm-app-accent:#a0682f;
+  --sm-app-ink:#3d3428;--sm-app-muted:#7a6a52;--sm-app-soft:#6b5c44;--sm-app-note:#7a6a52;--sm-app-accent:#7a4d21;
   --sm-app-line:rgba(122,106,82,.25);--sm-app-ghost:rgba(61,52,40,.22);
   --sm-app-chip-bg:rgba(251,244,228,.92);--sm-app-chip-line:rgba(122,106,82,.3);--sm-app-chip-ink:#4a3f30;
   --sm-app-btn-bg:#4a3f30;--sm-app-btn-ink:#f6ecd9;
@@ -256,6 +256,11 @@ body.smr-theme-sepia #library .book-reading-state .brs-top b{
   color:#423126;
 }
 body.smr-theme-sepia #todayEntryCount{color:#241b14}
+/* 세피아 서재: 뒤로 물러난 책 표지 제목은 흰 종이 위에서도 읽히도록
+   포일 색만 밝힌다(제목 크기가 작아지는 좁은 폭에서도 4.5:1 위). */
+body.smr-theme-sepia #library .book-rig:not(.selected) .cover-copy strong{
+  color:color-mix(in srgb,var(--foil) 70%,#fff);
+}
 body.smr-theme-sepia #library .cover-copy.cover-iliad small,
 body.smr-theme-sepia #library .cover-copy.cover-iliad .motif span,
 body.smr-theme-sepia #library .cover-copy.cover-odyssey small,

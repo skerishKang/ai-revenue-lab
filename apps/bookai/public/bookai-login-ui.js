@@ -64,14 +64,22 @@
       }
     }catch(_){}
   }
+  /* 확인 통로가 잠시 막혔을 때(503 auth_unavailable)는 로그아웃으로 바꾸지 않고 지금 화면을 그대로 둔다.
+     다음 확인 때(동기화의 30초 재시도) 다시 보고, 첫 로딩이면 손님 화면 그대로 있다가 회복한다. */
   async function refreshSession(){
     try {
       let response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
+      if(response.status===503)return authenticated;
       if(!response.ok)throw Error('session_unavailable');
       let data=await response.json();
       if(!data.authenticated){
         const refreshed=await fetch('/auth/refresh',{method:'POST',credentials:'same-origin'});
-        if(refreshed.ok){response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});data=await response.json();}
+        if(refreshed.status===503)return authenticated;
+        if(refreshed.ok){
+          response=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store'});
+          if(response.status===503)return authenticated;
+          data=await response.json();
+        }
       }
       authenticated=data.authenticated===true;
       accountId=authenticated&&/^sub_[A-Za-z0-9_-]+$/.test(data.account_id||'')?data.account_id:null;
