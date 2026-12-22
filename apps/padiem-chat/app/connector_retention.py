@@ -773,6 +773,13 @@ def _host_in_flight_reader(binding: Any) -> tuple[InFlightReader | None, Any]:
             _LOG, event="connector_retention", stage="host_in_flight_reader", exc=exc)
         return None, None
     if client is None:
+        from .pc_store_guard import production_host
+
+        if production_host(os.environ):
+            # 운영의 PC 작업 기록은 큐에만 있다. Chat DB 의 빈 표를 읽으면 "진행 중 없음"
+            # 이 되어 끝나지 않은 대화를 지우므로, 모른다고 답해 실행 기록이 정하게 한다.
+            _LOG.warning("connector_retention pc_queue_not_switched in_flight=unknown")
+            return None, None
         return local_in_flight_reader(binding), None
     return queue_in_flight_reader(client), client
 
