@@ -35,7 +35,9 @@ cd "$app_root" 2>/dev/null || {
 
 status=0
 if [[ -x "$python" ]]; then
-  "$python" -m app.local_cron --once
+  # Hand the tick the instant this script started, so a slow interpreter start
+  # cannot move the observed minute past the one the timer fired for.
+  CHAT_CRON_STARTED_AT="$started" "$python" -m app.local_cron --once
   status=$?
 else
   echo "CHAT_CRON_RUN=FAILED reason=python_missing path=$python" >&2

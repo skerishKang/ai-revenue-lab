@@ -248,6 +248,11 @@ class ConfigGate(unittest.TestCase):
             "PC_QUEUE_ORIGIN": "http://127.0.0.1:8830",
             "CRON_EXPECTED_DATA_ROOT": str(data_root),
             "CRON_EXPECTED_QUEUE_ORIGIN": "http://127.0.0.1:8830",
+            "PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN": "https://identity.example",
+            "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET": "i" * 40,
+            "PADIEM_CHAT_LOCAL_P01_ENGINE_ORIGIN": "http://127.0.0.1:8798",
+            "PADIEM_CHAT_LOCAL_P01_CALLER_ID": "caller_test",
+            "PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL": "e" * 40,
         }
         base.update(overrides)
         return {key: value for key, value in base.items() if value is not None}
@@ -301,6 +306,28 @@ class ConfigGate(unittest.TestCase):
                     ok, reason = self._ready(self._env(tmp, **override), tmp)
                     self.assertFalse(ok)
                     self.assertEqual(reason, expected)
+
+    def test_missing_scheduler_settings_are_named_exactly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = self._env(tmp)
+            env.pop("PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN")
+            env.pop("PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET")
+            env.pop("PADIEM_CHAT_LOCAL_P01_CALLER_ID")
+            env.pop("PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL")
+            ok, reason = self._ready(env, tmp)
+            self.assertFalse(ok)
+            self.assertEqual(
+                reason,
+                "missing:PADIEM_CHAT_LOCAL_IDENTITY_RPC_ORIGIN,"
+                "PADIEM_CHAT_LOCAL_IDENTITY_RPC_SECRET,"
+                "PADIEM_CHAT_LOCAL_P01_CALLER_ID,"
+                "PADIEM_CHAT_LOCAL_P01_ENGINE_CREDENTIAL",
+            )
+            self.assertNotIn("i" * 40, reason)
+            self.assertNotIn("e" * 40, reason)
+            # The names also win while the switch is still off.
+            env["PADIEM_CHAT_AUTOMATION_SCHEDULER_ENABLED"] = "false"
+            self.assertEqual(self._ready(env, tmp), (False, reason))
 
     def test_missing_data_root_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
