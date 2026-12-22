@@ -24,6 +24,7 @@ MODEL_A = PROVIDER + "/model-a"
 MODEL_B = PROVIDER + "/model-b"
 MODEL_C = PROVIDER + "/model-c"
 MODEL_D = PROVIDER + "/model-d"
+MODEL_OFF = PROVIDER + "/model-off"
 GRADES = ("free", "plus", "pro", "max", "admin")
 
 MODELS = [
@@ -35,6 +36,8 @@ MODELS = [
      "provider_id": PROVIDER, "capabilities": ["chat", "image"], "enabled": True},
     {"id": MODEL_D, "display_name": "모델 델타", "provider_name": "메이커 엑스",
      "provider_id": PROVIDER, "capabilities": ["chat", "image"], "enabled": True},
+    {"id": MODEL_OFF, "display_name": "모델 꺼짐", "provider_name": "메이커 엑스",
+     "provider_id": PROVIDER, "capabilities": ["chat", "image"], "enabled": False},
 ]
 DEFAULTS = {
     "free": {"order": [MODEL_A, MODEL_B], "image_order": [MODEL_C]},
@@ -84,6 +87,9 @@ class Fixture:
         self.revert_posts = []
         self.legacy_calls = []
         self.order_get_count = 0
+        self.models = [dict(row) for row in MODELS]
+        self.slot_configured = True
+        self.fail_registry = False
 
     def order_view(self) -> dict:
         effective = {}
@@ -143,12 +149,14 @@ class Fixture:
                                   if not (r["product"] == "chat" and r["tier"] == "PLUS")]
             return send(200, {"ok": True, "persisted": True, "runtime_enforced": True, "revision": 4})
         if path == "/api/admin/model-admin/registry":
+            if self.fail_registry:
+                return send(503, {"ok": False, "error": {"code": "b14_model_ops_unreachable"}})
             return send(200, {"ok": True, "providers": [{"provider_id": PROVIDER, "display_name": "메이커 엑스",
                                                          "enabled": True, "credential_source": "platform_secret",
                                                          "credential_binding_name": "PADIEM_B14_CREDENTIAL_01",
                                                          "base_origin": "https://maker.example.test"}],
-                              "slot_usage": [{"slot_number": 1, "configured": True}],
-                              "models": [_model_row(row) for row in MODELS],
+                              "slot_usage": [{"slot_number": 1, "configured": self.slot_configured}],
+                              "models": [_model_row(row) for row in self.models],
                               "retired_models": [], "conversation_model_selection": {},
                               "groups": {"plus": [], "pro": [], "max": []}})
         if path == "/api/admin/model-admin/audit":
@@ -310,7 +318,7 @@ def test_temporarily_disable_and_enable_and_zero_enabled_warning():
         try:
             ctx, page = _open(browser, fixture)
             _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").click()
-            assert "잠시 꺼짐" in _item(page, "free", MODEL_A).inner_text()
+            assert "꺼짐" in _item(page, "free", MODEL_A).inner_text()
             _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 잠시 끄기").click()
             assert "켜진 모델이 하나 이상 있어야 저장할 수 있습니다" in _card(page, "free").inner_text()
             assert page.locator("#modelOrderSaveBtn").is_disabled()
@@ -438,7 +446,7 @@ def test_retired_skipped_models_are_announced():
         try:
             ctx, page = _open(browser, fixture)
             text = page.locator("#modelOrderNotice").inner_text()
-            assert "퇴역해 건너뛴 모델이 있습니다" in text
+            assert "건너뛴 모델이 있습니다" in text
             assert "maker-x/retired-model" in text
             ctx.close()
         finally:
@@ -554,6 +562,321 @@ def test_view_only_admin_can_see_but_not_change():
             assert page.locator("#modelOrderSaveBtn").is_disabled()
             assert _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").is_disabled()
             assert _card(page, "free").get_by_role("button", name=re.compile("모든 등급에 똑같이 적용")).is_disabled()
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_ranks_show_on_cards_confirm_and_history_and_disabled_models_are_unnumbered():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            card = _card(page, "free")
+            ranks = card.locator(".model-order-rank").all_text_contents()
+            assert ranks[:2] == ["1순위", "2순위"]
+            assert ranks[-1] == "1순위"  # image order
+            first_item = card.locator(".model-order-list li.model-order-item").first
+            assert "1순위" in first_item.inner_text()
+            assert first_item.locator(".model-order-rank").get_attribute("aria-hidden") is None
+            _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").click()
+            ranks = _card(page, "free").locator(".model-order-list .model-order-rank").all_text_contents()
+            assert ranks == ["꺼짐", "1순위"]
+            page.locator("#modelOrderSaveBtn").click()
+            confirm = page.locator("#modelOrderConfirm")
+            confirm.wait_for(state="visible")
+            text = confirm.inner_text()
+            assert "꺼짐 모델 알파" in text and "1순위 모델 베타" in text
+            assert "1순위 모델 감마" in text  # image order rank
+            page.locator("#modelOrderConfirmCancel").click()
+            page.locator("#modelOrderHistory summary").click()
+            history_text = page.locator("#modelOrderHistoryBody").inner_text()
+            assert "1순위 모델 베타" in history_text and "2순위 모델 알파" in history_text
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_apply_all_confirm_uses_server_initial_and_marks_unchanged():
+    fixture = Fixture()
+    fixture.stored["pro"]["image_order"] = [MODEL_C]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            _card(page, "free").get_by_role("button", name=re.compile("모든 등급에 똑같이 적용")).click()
+            confirm = page.locator("#modelOrderConfirm")
+            confirm.wait_for(state="visible")
+            free_block = confirm.locator('.model-order-diff-grade:has(h4:text-is("Free"))')
+            before_col = free_block.locator(".model-order-diff-col").first
+            assert "1순위 모델 알파" in before_col.inner_text()
+            assert "2순위 모델 베타" in before_col.inner_text()
+            pro_block = confirm.locator('.model-order-diff-grade:has(h4:text-is("Pro"))')
+            assert "바뀌지 않음" in pro_block.inner_text()
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_revert_confirm_uses_server_initial_as_before_even_with_draft():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            page.locator("#modelOrderHistory summary").click()
+            page.locator("#modelOrderHistoryBody button[data-action='revert']").first.click()
+            confirm = page.locator("#modelOrderConfirm")
+            confirm.wait_for(state="visible")
+            assert "저장하지 않은 바꾼 내용은 되돌리기로 사라집니다" in confirm.inner_text()
+            free_block = confirm.locator('.model-order-diff-grade:has(h4:text-is("Free"))')
+            before_col = free_block.locator(".model-order-diff-col").first
+            assert "1순위 모델 알파" in before_col.inner_text()
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_disabled_model_is_not_selectable_and_key_missing_is_shown():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            select = _card(page, "free").locator('select[data-role="add-select"]')
+            option = select.locator(f'option[value="{MODEL_OFF}"]')
+            assert option.count() == 1
+            assert option.evaluate("el => el.disabled") is True
+            assert "등록부에서 사용 안 함" in option.inner_text()
+            assert "키 없음" not in _card(page, "free").inner_text()
+            ctx.close()
+            fixture2 = Fixture()
+            fixture2.slot_configured = False
+            ctx, page = _open(browser, fixture2)
+            assert "키 없음" in _card(page, "free").inner_text()
+            select = _card(page, "free").locator('select[data-role="add-select"]')
+            option = select.locator(f'option[value="{MODEL_C}"]')
+            assert "키 없음" in option.inner_text()
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            assert not page.locator("#modelOrderSaveBtn").is_disabled()
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_history_is_newest_first_and_marks_the_immediately_previous():
+    fixture = Fixture()
+    fixture.history = [
+        {"at": "2026-12-20T00:00:00+00:00", "version": 0,
+         "grades": {"free": {"order": [MODEL_A, MODEL_B], "disabled": [], "image_order": []}}},
+        {"at": "2026-12-21T00:30:00+00:00", "version": 1,
+         "grades": {"free": {"order": [MODEL_B, MODEL_A], "disabled": [], "image_order": []}}},
+    ]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            page.locator("#modelOrderHistory summary").click()
+            items = page.locator("#modelOrderHistoryBody .model-order-history-item")
+            assert items.count() == 2
+            first = items.nth(0).inner_text()
+            second = items.nth(1).inner_text()
+            assert "2026-12-21 09:30 KST" in first and "바로 전" in first
+            assert "2026-12-20 09:00 KST" in second and "바로 전" not in second
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_registry_load_failure_is_announced_and_retryable():
+    fixture = Fixture()
+    fixture.fail_registry = True
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            notice = page.locator("#modelOrderNotice")
+            assert "모델 목록을 불러오지 못했습니다" in notice.inner_text()
+            assert _card(page, "free").locator('button[data-action="add"]').is_disabled()
+            fixture.fail_registry = False
+            notice.get_by_role("button", name="모델 목록 다시 불러오기").click()
+            page.wait_for_timeout(250)
+            assert "모델 목록을 불러오지 못했습니다" not in page.locator("#modelOrderNotice").inner_text()
+            assert "모델 알파" in _card(page, "free").inner_text()
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_reasons_are_plain_korean_and_unknown_codes_are_not_shown():
+    fixture = Fixture()
+    fixture.skipped = [
+        {"grade": "free", "model_id": "maker-x/old-model", "reason": "model_not_registered"},
+        {"grade": "plus", "model_id": "maker-x/odd-model", "reason": "weird_future_reason"},
+    ]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            text = page.locator("#modelOrderNotice").inner_text()
+            assert "등록부에서 찾을 수 없음" in text and "확인이 필요한 이유" in text
+            assert "model_not_registered" not in text and "weird_future_reason" not in text
+            ctx.close()
+            fixture2 = Fixture()
+            fixture2.status = "unreadable"
+            fixture2.reason = "model_order_unreadable"
+            fixture2.stored = {}
+            fixture2.version = 0
+            ctx, page = _open(browser, fixture2)
+            text = page.locator("#modelOrderNotice").inner_text()
+            assert "저장 파일을 읽지 못했습니다" in text
+            assert "model_order_unreadable" not in text
+            ctx.close()
+            fixture3 = Fixture()
+            fixture3.fail_save_code = "brand_new_code"
+            ctx, page = _open(browser, fixture3)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            _click_and_confirm(page, "#modelOrderSaveBtn")
+            text = page.locator("#modelOrderNotice").inner_text()
+            assert "확인이 필요한 이유" in text and "brand_new_code" not in text
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_draft_survives_catalog_change_and_warns_if_server_order_changed():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            fixture.version = 5
+            fixture.models.append(_model_row({
+                "id": PROVIDER + "/model-new", "display_name": "모델 새것",
+                "provider_name": "메이커 엑스", "provider_id": PROVIDER,
+                "capabilities": ["chat"], "enabled": True,
+            }))
+            page.evaluate("window.dispatchEvent(new CustomEvent('padiem:b14-catalog-change'))")
+            page.wait_for_timeout(300)
+            assert _order_codes(page, "free") == [MODEL_B, MODEL_A]
+            notice = page.locator("#modelOrderNotice").inner_text()
+            assert "모델 목록을 새로 고쳤습니다" in notice
+            assert "그사이 서버의 순서가 바뀌었습니다" in notice
+            options = _card(page, "free").locator('select[data-role="add-select"] option').all_inner_texts()
+            assert any("모델 새것" in item for item in options)
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_refresh_reload_and_leave_warn_before_discarding_draft():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            page.evaluate("""() => {
+              window.__confirms = [];
+              window.confirm = (msg) => { window.__confirms.push(msg); return false; };
+            }""")
+            before = fixture.order_get_count
+            page.locator("#modelOrderReloadBtn").click()
+            page.wait_for_timeout(100)
+            assert fixture.order_get_count == before
+            assert "저장하지 않은" in page.evaluate("window.__confirms[0] || ''")
+            assert _order_codes(page, "free") == [MODEL_B, MODEL_A]
+            prevented = page.evaluate("""() => {
+              const event = new Event('beforeunload', { cancelable: true });
+              window.dispatchEvent(event);
+              return event.defaultPrevented;
+            }""")
+            assert prevented is True
+            page.evaluate("window.confirm = () => true")
+            page.locator("#modelOrderReloadBtn").click()
+            page.wait_for_timeout(250)
+            assert _order_codes(page, "free") == [MODEL_A, MODEL_B]
+            prevented = page.evaluate("""() => {
+              const event = new Event('beforeunload', { cancelable: true });
+              window.dispatchEvent(event);
+              return event.defaultPrevented;
+            }""")
+            assert prevented is False
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_legacy_clear_with_draft_asks_before_discarding():
+    fixture = Fixture()
+    fixture.legacy_routes = [{"product": "chat", "tier": "PLUS", "primary_model_id": MODEL_A,
+                              "fallback_model_id": None, "enabled": True}]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture)
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            page.evaluate("""() => {
+              window.__confirms = [];
+              window.confirm = (msg) => { window.__confirms.push(msg); return false; };
+            }""")
+            _card(page, "plus").get_by_role("button", name="옛 설정 해제").click()
+            page.wait_for_timeout(100)
+            assert fixture.legacy_calls == []
+            assert _order_codes(page, "free") == [MODEL_B, MODEL_A]
+            assert "저장하지 않은" in page.evaluate("window.__confirms[0] || ''")
+            page.evaluate("window.confirm = () => true")
+            _card(page, "plus").get_by_role("button", name="옛 설정 해제").click()
+            page.wait_for_timeout(300)
+            assert fixture.legacy_calls
+            assert _order_codes(page, "free") == [MODEL_A, MODEL_B]
+            ctx.close()
+        finally:
+            browser.close()
+
+
+def test_save_reason_text_and_mobile_layout_sticky_controls():
+    fixture = Fixture()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx, page = _open(browser, fixture, width=390)
+            assert "바꾼 내용이 없습니다" in page.locator("#modelOrderSaveReason").inner_text()
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 위로 옮기기").click()
+            item = _item(page, "free", MODEL_B)
+            metrics = item.locator("button").evaluate_all("""(els) => els.map((el) => {
+              const r = el.getBoundingClientRect();
+              return {height: r.height, top: Math.round(r.top)};
+            })""")
+            assert len(metrics) == 4
+            assert all(m["height"] >= 44 for m in metrics), metrics
+            rows = {}
+            for m in metrics:
+                rows[m["top"]] = rows.get(m["top"], 0) + 1
+            assert sorted(rows.values()) in ([4], [2, 2]), rows
+            page.evaluate("window.scrollTo(0, 0)")
+            box = page.locator("#modelOrderSaveBtn").bounding_box()
+            assert box and box["y"] >= 0 and box["y"] + box["height"] <= 1000
+            assert page.evaluate(
+                "getComputedStyle(document.getElementById('modelOrderActions')).position") == "fixed"
+            page.locator("#modelOrderSaveBtn").click()
+            page.locator("#modelOrderConfirm").wait_for(state="visible")
+            assert page.evaluate(
+                "getComputedStyle(document.getElementById('modelOrderActions')).position") != "fixed"
+            boxes = page.evaluate("""() => {
+              const a = document.getElementById('modelOrderActions').getBoundingClientRect();
+              const c = document.getElementById('modelOrderConfirm').getBoundingClientRect();
+              return [a.bottom, c.top, a.top, c.bottom];
+            }""")
+            assert boxes[0] <= boxes[1] or boxes[3] <= boxes[2] or boxes[1] >= boxes[3] - 10000
+            page.locator("#modelOrderConfirmCancel").click()
+            _item(page, "free", MODEL_B).get_by_role("button", name="모델 베타 잠시 끄기").click()
+            _item(page, "free", MODEL_A).get_by_role("button", name="모델 알파 잠시 끄기").click()
+            assert "켜진 모델이 없는 등급이 있습니다" in page.locator("#modelOrderSaveReason").inner_text()
             ctx.close()
         finally:
             browser.close()

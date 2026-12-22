@@ -26,6 +26,8 @@
   <script src="./admin-table-mobile.js" defer></script>
   <script src="./admin-models.js" defer></script>
   <script src="./admin-model-ext.js" defer></script>
+  <script src="./admin-model-order-text.js" defer></script>
+  <script src="./admin-model-order-panels.js" defer></script>
   <script src="./admin-model-order.js" defer></script>
   <script src="./admin-conversation-options.js" defer></script>
 </head>
@@ -266,6 +268,7 @@
             <div id="modelOrderGrades" class="model-order-grades"><p class="placeholder">모델 순서를 확인하고 있습니다.</p></div>
             <div id="modelOrderActions" class="model-order-actions">
               <button type="button" id="modelOrderSaveBtn" class="btn primary" disabled data-admin-write="1">순서 저장</button>
+              <span id="modelOrderSaveReason" class="model-order-save-reason" role="status"></span>
               <button type="button" id="modelOrderReloadBtn" class="btn" data-view-only-keep="1">새로고침</button>
             </div>
             <section id="modelOrderConfirm" class="model-order-confirm" aria-live="polite" hidden></section>

@@ -3,55 +3,23 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const GRADES = Object.freeze([
-    { id: "free", label: "Free" }, { id: "plus", label: "Plus" },
-    { id: "pro", label: "Pro" }, { id: "max", label: "Max" },
-    { id: "admin", label: "관리자" },
-  ]);
-  const GRADE_LABEL = new Map(GRADES.map((g) => [g.id, g.label]));
+  const T = window.PadiemModelOrderText;
+  const { GRADES, GRADE_LABEL } = T;
   const ORDER_API = "/api/admin/model-admin/model-order";
   const REVERT_API = "/api/admin/model-admin/model-order/revert";
   const REGISTRY_API = "/api/admin/model-admin/registry";
   const LEGACY_API = "/api/admin/models/routes";
   const LEGACY_PREVIEW_API = "/api/admin/models/route-preview";
   const LEGACY_APPLY_API = "/api/admin/models/route-apply";
-  const ERROR_TEXT = Object.freeze({
-    model_order_version_conflict: "그사이 순서가 바뀌었습니다. 새로 불러온 뒤 다시 바꿔 주세요",
-    model_order_unreadable: "저장된 순서 파일을 읽지 못했습니다. 복구 저장으로 새로 저장할 수 있습니다.",
-    model_order_write_failed: "순서를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.",
-    model_order_invalid_shape: "순서 형식을 확인해 주세요.",
-    model_order_invalid_grade: "알 수 없는 등급이 있습니다.",
-    model_order_duplicate_model: "같은 모델이 두 번 들어 있습니다.",
-    model_order_unknown_model: "등록되지 않은 모델은 넣을 수 없습니다.",
-    model_order_disabled_not_in_order: "순서에 있는 모델만 잠시 끌 수 있습니다.",
-    model_order_empty_grade: "켜진 모델이 하나 이상 있어야 저장할 수 있습니다.",
-    model_order_image_capability: "사진을 읽지 못하는 모델은 사진용 순서에 넣을 수 없습니다.",
-    model_order_history_missing: "되돌릴 이전 순서를 찾지 못했습니다.",
-    model_order_history_unusable: "그 이전 순서는 지금 등록된 모델로 되돌릴 수 없습니다.",
-    model_order_body_invalid: "요청 내용을 확인해 주세요.",
-    model_order_body_too_large: "순서 내용이 너무 큽니다.",
-    b14_model_ops_unreachable: "모델 서버에 닿지 못했습니다. 잠시 후 다시 시도해 주세요.",
-    b14_model_ops_unconfigured: "모델 서버 연결이 구성되지 않았습니다.",
-    b14_model_ops_proof_unconfigured: "서버 간 인증이 구성되지 않았습니다.",
-    b14_model_ops_refused: "모델 서버가 요청을 거부했습니다.",
-    b14_model_ops_invalid_response: "모델 서버 응답을 확인할 수 없습니다.",
-    b14_model_ops_unavailable: "모델 서버 작업을 완료하지 못했습니다.",
-    view_only_admin_forbidden: "보기 전용 계정은 저장할 수 없습니다.",
-    global_model_admin_forbidden: "총관리자만 사용할 수 있습니다.",
-    authentication_required: "로그인이 필요합니다. 다시 로그인해 주세요.",
-    central_admin_not_configured: "관리자 권한이 구성되지 않았습니다.",
-    central_admin_authority_unavailable: "관리자 권한을 확인하지 못했습니다.",
-    network_error: "서버에 닿지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
-    invalid_response: "모델 서버 응답을 확인하지 못했습니다. 잠시 후 새로고침해 주세요.",
-    legacy_reset_failed: "옛 설정을 해제하지 못했습니다.",
-  });
   const state = {
     seq: 0, loading: false, loaded: false, loadFailed: false, busy: false,
     version: 0, status: "", reason: null, skipped: [], history: [],
     defaults: {}, stored: {}, initial: {}, working: {},
-    models: [], modelMap: new Map(), legacyRows: [], legacyError: null,
-    notice: null, conflict: false, pending: null,
+    models: [], modelMap: new Map(), registryError: null,
+    legacyRows: [], legacyError: null, notice: null, conflict: false, pending: null,
+    lastError: null, actionsHome: null, actionsNext: null,
   };
+  let beforeUnloadBound = false;
 
   function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -67,6 +35,8 @@
       if (value === undefined || value === null || value === false) continue;
       if (name === "disabled") { el.disabled = true; continue; }
       if (name === "pressed") { el.setAttribute("aria-pressed", value ? "true" : "false"); continue; }
+      if (name === "ariaLabel") { el.setAttribute("aria-label", String(value)); continue; }
+      if (name === "write") continue;
       el.dataset[name] = String(value);
     }
     if (attrs.write !== false) el.setAttribute("data-admin-write", "1");
@@ -75,14 +45,12 @@
 
   function isLocked() {
     if (document.documentElement.dataset.adminViewOnly === "1") return true;
-    return Boolean(window.PadiemAdminViewOnly && window.PadiemAdminViewOnly.locked && window.PadiemAdminViewOnly.locked());
+    return Boolean(window.PadiemAdminViewOnly && window.PadiemAdminViewOnly.locked &&
+      window.PadiemAdminViewOnly.locked());
   }
 
   function errorText(err) {
-    const code = err && typeof err.code === "string" ? err.code : "";
-    if (ERROR_TEXT[code]) return ERROR_TEXT[code];
-    if (err && err.status === 409) return ERROR_TEXT.model_order_version_conflict;
-    return "요청을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    return T.modelErrorText(err);
   }
 
   async function api(path, options = {}) {
@@ -106,7 +74,9 @@
   }
 
   function modelInfo(id) {
-    return state.modelMap.get(id) || { id, display: id, provider: "", capabilities: [] };
+    return state.modelMap.get(id) || {
+      id, display: id, provider: "", capabilities: [], enabled: true, keyMissing: false,
+    };
   }
 
   function modelLabel(id) {
@@ -129,6 +99,22 @@
       disabled: value.order.filter((id) => value.disabled.has(id)),
       image_order: value.image_order.slice(),
     };
+  }
+
+  function normalizeGrade(value) {
+    const src = value && typeof value === "object" ? value : {};
+    const order = Array.isArray(src.order) ? src.order.slice() : [];
+    const off = src.disabled instanceof Set ? src.disabled
+      : new Set(Array.isArray(src.disabled) ? src.disabled : []);
+    return {
+      order,
+      disabled: order.filter((id) => off.has(id)),
+      image_order: Array.isArray(src.image_order) ? src.image_order.slice() : [],
+    };
+  }
+
+  function sameGrade(a, b) {
+    return JSON.stringify(normalizeGrade(a)) === JSON.stringify(normalizeGrade(b));
   }
 
   function initialFor(grade) {
@@ -156,20 +142,11 @@
     }
   }
 
-  function kstText(iso) {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return String(iso || "");
-    const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${kst.getUTCFullYear()}-${pad(kst.getUTCMonth() + 1)}-${pad(kst.getUTCDate())} ` +
-      `${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())} KST`;
-  }
-
   function gradeProblem(grade) {
     const w = state.working[grade];
     if (!w) return "";
     const enabled = w.order.filter((id) => !w.disabled.has(id));
-    if (enabled.length < 1) return "켜진 모델이 하나 이상 있어야 저장할 수 있습니다.";
+    if (!enabled.length) return "켜진 모델이 하나 이상 있어야 저장할 수 있습니다.";
     return "";
   }
 
@@ -183,22 +160,78 @@
     for (const grade of GRADES) {
       const id = grade.id;
       if (!state.working[id] || !state.initial[id]) continue;
-      const w = plainGrade(state.working[id]);
-      const init = state.initial[id];
-      const before = { order: init.order, disabled: init.order.filter((m) => init.disabled.has(m)), image_order: init.image_order };
-      if (JSON.stringify(w) !== JSON.stringify(before)) dirty.push(id);
+      if (!sameGrade(state.working[id], state.initial[id])) dirty.push(id);
     }
     return dirty;
   }
 
+  function hasDraft() {
+    return state.loaded && !state.loadFailed && Boolean(dirtyGrades().length);
+  }
+
+  function saveBlockedReason() {
+    if (state.loading) return "확인 중";
+    if (state.loadFailed) return "불러오지 못했습니다";
+    if (isLocked()) return "보기 전용 계정은 저장할 수 없습니다";
+    if (allProblems().length) return "켜진 모델이 없는 등급이 있습니다";
+    if (!dirtyGrades().length) {
+      return state.status === "unreadable" ? "복구 저장이 필요합니다" : "바꾼 내용이 없습니다";
+    }
+    return "";
+  }
+
   function updateSaveState() {
     const btn = $("modelOrderSaveBtn");
+    const reason = $("modelOrderSaveReason");
     if (!btn) return;
-    if (!state.loaded) { btn.disabled = true; return; }
-    const dirty = dirtyGrades();
-    const blocked = allProblems().length > 0;
-    btn.disabled = state.loading || state.loadFailed || state.busy || isLocked() || blocked ||
-      (dirty.length === 0 && state.status !== "unreadable");
+    if (!state.loaded) {
+      btn.disabled = true;
+      if (reason) reason.textContent = state.loadFailed ? "불러오지 못했습니다" : "확인 중";
+      return;
+    }
+    const blocked = Boolean(allProblems().length);
+    const noSaveWork = !dirtyGrades().length && state.status !== "unreadable";
+    btn.disabled = state.loading || state.loadFailed || state.busy || isLocked() ||
+      blocked || noSaveWork;
+    if (reason) reason.textContent = saveBlockedReason();
+  }
+
+  function beforeUnloadHandler(event) {
+    event.preventDefault();
+    event.returnValue = "";
+    return "";
+  }
+
+  function updateDraftGuard() {
+    const draft = hasDraft();
+    if (draft && !beforeUnloadBound) {
+      window.addEventListener("beforeunload", beforeUnloadHandler);
+      beforeUnloadBound = true;
+    } else if (!draft && beforeUnloadBound) {
+      window.removeEventListener("beforeunload", beforeUnloadHandler);
+      beforeUnloadBound = false;
+    }
+  }
+
+  function updateStickyActions() {
+    const actions = $("modelOrderActions");
+    const panel = $("modelOrderPanel");
+    if (!actions || !panel) return;
+    const narrow = window.matchMedia("(max-width: 640px)").matches;
+    const sticky = narrow && hasDraft() && !state.pending;
+    actions.classList.toggle("is-draft", sticky);
+    panel.classList.toggle("has-draft", sticky);
+    if (sticky) {
+      if (actions.parentElement !== document.body) {
+        state.actionsHome = actions.parentElement;
+        state.actionsNext = actions.nextSibling;
+        document.body.append(actions);
+      }
+    } else if (state.actionsHome && actions.parentElement === document.body) {
+      state.actionsHome.insertBefore(actions, state.actionsNext || null);
+      state.actionsHome = null;
+      state.actionsNext = null;
+    }
   }
 
   function legacyFor(grade) {
@@ -214,71 +247,76 @@
     select.dataset.role = role;
     select.dataset.adminWrite = "1";
     select.setAttribute("aria-label", `${GRADE_LABEL.get(grade)} ${label}`);
+    let selectable = false;
     if (!values.length) {
       const empty = node("option", "추가할 등록 모델 없음");
       empty.value = "";
       select.append(empty);
       select.disabled = true;
     } else {
-      const empty = node("option", "모델 선택");
-      empty.value = "";
-      select.append(empty);
+      const placeholder = node("option", "모델 선택");
+      placeholder.value = "";
+      select.append(placeholder);
       for (const row of values) {
         const option = node("option", row.optionText);
         option.value = row.id;
+        if (row.disabled) option.disabled = true;
+        else selectable = true;
         select.append(option);
       }
     }
     wrap.append(select);
-    return wrap;
+    return { wrap, selectable };
   }
 
   function itemControls(grade, modelId, opts) {
-    const info = modelInfo(modelId);
-    const name = info.display || modelId;
+    const name = modelInfo(modelId).display || modelId;
     const wrap = node("div", null, "model-order-controls");
     const prefix = opts.image ? "image-" : "";
     const suffix = opts.image ? " 사진용 순서" : "";
-    const pos = opts.index;
-    const size = opts.size;
+    const idAttrs = opts.image ? { imageModelId: modelId } : { modelId };
     const up = button("↑ 위로", "btn", {
-      action: prefix + "up", grade, modelId: opts.image ? null : modelId,
-      imageModelId: opts.image ? modelId : null,
+      action: prefix + "up", grade, ...idAttrs, ariaLabel: `${name}${suffix} 위로 옮기기`,
     });
-    up.setAttribute("aria-label", `${name}${suffix} 위로 옮기기`);
-    up.disabled = pos === 0 || opts.locked;
+    up.disabled = opts.index === 0 || opts.locked;
     const down = button("↓ 아래로", "btn", {
-      action: prefix + "down", grade, modelId: opts.image ? null : modelId,
-      imageModelId: opts.image ? modelId : null,
+      action: prefix + "down", grade, ...idAttrs, ariaLabel: `${name}${suffix} 아래로 옮기기`,
     });
-    down.setAttribute("aria-label", `${name}${suffix} 아래로 옮기기`);
-    down.disabled = pos === size - 1 || opts.locked;
+    down.disabled = opts.index === opts.size - 1 || opts.locked;
     wrap.append(up, down);
     if (!opts.image) {
-      const off = opts.disabled;
-      const toggle = button(off ? "켜기" : "잠시 끄기", "btn", { action: "toggle", grade, modelId });
-      toggle.setAttribute("aria-label", `${name} ${off ? "켜기" : "잠시 끄기"}`);
-      toggle.setAttribute("aria-pressed", off ? "true" : "false");
-      if (opts.locked) toggle.disabled = true;
-      const remove = button("빼기", "btn", { action: "remove", grade, modelId });
-      remove.setAttribute("aria-label", `${name} 빼기`);
-      if (opts.locked) remove.disabled = true;
+      const toggle = button(opts.disabled ? "켜기" : "잠시 끄기", "btn", {
+        action: "toggle", grade, modelId,
+        ariaLabel: `${name} ${opts.disabled ? "켜기" : "잠시 끄기"}`,
+      });
+      toggle.setAttribute("aria-pressed", opts.disabled ? "true" : "false");
+      toggle.disabled = opts.locked;
+      const remove = button("빼기", "btn", {
+        action: "remove", grade, modelId, ariaLabel: `${name} 빼기`,
+      });
+      remove.disabled = opts.locked;
       wrap.append(toggle, remove);
     } else {
-      const remove = button("빼기", "btn", { action: "image-remove", grade, modelId: null, imageModelId: modelId });
-      remove.setAttribute("aria-label", `${name} 사진용 순서 빼기`);
-      if (opts.locked) remove.disabled = true;
+      const remove = button("빼기", "btn", {
+        action: "image-remove", grade, imageModelId: modelId,
+        ariaLabel: `${name} 사진용 순서 빼기`,
+      });
+      remove.disabled = opts.locked;
       wrap.append(remove);
     }
     return wrap;
   }
 
-  function renderGradeName(target, modelId) {
+  function renderName(target, modelId) {
     const info = modelInfo(modelId);
     const wrap = node("div", null, "model-order-name");
     wrap.append(node("strong", info.display || modelId));
     if (info.provider) wrap.append(node("small", info.provider));
     wrap.append(node("code", modelId, "model-order-id"));
+    if (info.enabled === false) wrap.append(node("span", "사용 안 함", "model-order-badge is-off"));
+    if (info.enabled !== false && info.keyMissing) {
+      wrap.append(node("span", "키 없음", "model-order-badge is-warn"));
+    }
     target.append(wrap);
   }
 
@@ -297,13 +335,23 @@
     if (state.loadFailed) {
       add("모델 순서를 불러오지 못했습니다.", "is-error", node("span", errorText(state.lastError)));
     } else if (state.loaded) {
+      if (state.registryError) {
+        const banner = add("모델 목록을 불러오지 못했습니다", "is-error",
+          node("span", "모델 이름과 추가할 모델을 알 수 없습니다."));
+        const actions = node("div", null, "model-order-banner-actions");
+        const retry = button("모델 목록 다시 불러오기", "btn", { action: "reload-models" });
+        retry.setAttribute("data-view-only-keep", "1");
+        retry.disabled = state.busy;
+        actions.append(retry);
+        banner.append(actions);
+      }
       if (state.status === "registry") {
         add("기본 순서를 쓰고 있습니다", "is-good",
           node("span", "저장된 순서가 없어 등록부의 기본 순서를 보여 주고 있습니다."));
       } else if (state.status === "unreadable") {
-        const extra = node("span", "파일을 읽지 못했습니다. 기본 순서로 보여 주고 있으며, 복구 저장은 한 번 더 확인합니다." +
-          (state.reason ? " (참고 코드: " + state.reason + ")" : ""));
-        const banner = add("저장된 순서 파일이 깨져 있습니다", "is-error", extra);
+        const banner = add("저장된 순서 파일이 깨져 있습니다", "is-error",
+          node("span", "파일을 읽지 못해 기본 순서로 보여 주고 있습니다. (" +
+            T.reasonText(state.reason) + ") 복구 저장은 한 번 더 확인합니다."));
         const actions = node("div", null, "model-order-banner-actions");
         const recover = button("기본 순서로 복구 저장", "btn primary", { action: "recover-default" });
         recover.disabled = isLocked() || state.busy;
@@ -313,9 +361,10 @@
       if (state.skipped.length) {
         const lines = state.skipped.map((item) => {
           const grade = GRADE_LABEL.get(item.grade) || item.grade;
-          return item.model_id ? `${grade}: ${item.model_id} (${item.reason})` : `${grade}: ${item.reason}`;
+          const reason = T.skipReasonText(item.reason);
+          return item.model_id ? `${grade}: ${item.model_id} (${reason})` : `${grade}: ${reason}`;
         }).join(" · ");
-        add("퇴역해 건너뛴 모델이 있습니다", "is-warn",
+        add("건너뛴 모델이 있습니다", "is-warn",
           node("span", "그 모델만 빼고 보여 줍니다. " + lines));
       }
       if (state.legacyError) {
@@ -323,7 +372,7 @@
           node("span", "잠시 후 새로고침해 주세요."));
       }
       if (state.conflict) {
-        const banner = add(ERROR_TEXT.model_order_version_conflict, "is-error",
+        const banner = add(ERROR_CONFLICT, "is-error",
           node("span", "바꾸던 내용은 그대로 남아 있습니다. 새로 불러온 뒤 다시 바꿔 주세요."));
         const actions = node("div", null, "model-order-banner-actions");
         const reload = button("새로 불러오기", "btn", { action: "reload" });
@@ -332,13 +381,17 @@
         banner.append(actions);
       }
       if (state.notice) {
-        add(state.notice.text, state.notice.kind === "error" ? "is-error" : "is-good");
+        const kind = state.notice.kind === "good" ? "is-good"
+          : state.notice.kind === "warn" ? "is-warn" : "is-error";
+        add(state.notice.text, kind);
       }
     }
     if (!blocks.length) return;
     root.hidden = false;
     for (const block of blocks) root.append(block);
   }
+
+  const ERROR_CONFLICT = "그사이 순서가 바뀌었습니다. 새로 불러온 뒤 다시 바꿔 주세요";
 
   function renderGrades() {
     const root = $("modelOrderGrades");
@@ -351,7 +404,9 @@
       root.append(node("p", "모델 순서를 확인하고 있습니다.", "placeholder"));
       return;
     }
+    if (!state.loaded) return;
     const locked = isLocked();
+    const modelsReady = !state.registryError;
     for (const grade of GRADES) {
       const id = grade.id;
       const w = state.working[id];
@@ -378,30 +433,38 @@
         card.append(box);
       }
       const list = node("ol", null, "model-order-list");
-      const order = w.order;
-      if (!order.length) list.append(node("li", "순서가 비어 있습니다. 아래에서 등록된 모델을 추가해 주세요.", "placeholder"));
-      order.forEach((modelId, index) => {
+      let rank = 0;
+      if (!w.order.length) {
+        list.append(node("li", "순서가 비어 있습니다. 아래에서 등록된 모델을 추가해 주세요.", "placeholder"));
+      }
+      w.order.forEach((modelId, index) => {
         const off = w.disabled.has(modelId);
+        let rankText;
+        if (off) rankText = "꺼짐";
+        else { rank += 1; rankText = `${rank}순위`; }
         const item = node("li", null, "model-order-item" + (off ? " is-off" : ""));
-        const nameRow = node("div", null, "model-order-name");
-        renderGradeName(nameRow, modelId);
-        if (off) nameRow.append(node("span", "잠시 꺼짐", "model-order-off"));
-        item.append(nameRow);
+        item.append(node("span", rankText, "model-order-rank" + (off ? " is-off" : "")));
+        renderName(item, modelId);
         item.append(itemControls(id, modelId, {
-          image: false, index, size: order.length, disabled: off, locked,
+          image: false, index, size: w.order.length, disabled: off, locked,
         }));
         list.append(item);
       });
       card.append(list);
-      const addModels = state.models.filter((row) => !order.includes(row.id)).map((row) => ({
+      const addModels = state.models.filter((row) => !w.order.includes(row.id)).map((row) => ({
         id: row.id,
-        optionText: `${row.display}${row.provider ? " · " + row.provider : ""} (${row.id})${row.enabled === false ? " · 사용 안 함" : ""}`,
+        disabled: !row.enabled,
+        optionText: `${row.display}${row.provider ? " · " + row.provider : ""} (${row.id})` +
+          (!row.enabled ? " — 등록부에서 사용 안 함" : (row.keyMissing ? " — 키 없음" : "")),
       }));
+      const addField = addSelect(id, "add-select", addModels,
+        modelsReady ? "등록된 모델 추가" : "모델 목록을 불러오지 못했습니다");
       const addWrap = node("div", null, "model-order-add");
-      addWrap.append(addSelect(id, "add-select", addModels, "등록된 모델 추가"));
-      const addBtn = button("추가", "btn", { action: "add", grade: id });
-      addBtn.setAttribute("aria-label", `${grade.label}에 선택한 모델 추가`);
-      addBtn.disabled = locked || !addModels.length;
+      addWrap.append(addField.wrap);
+      const addBtn = button("추가", "btn", {
+        action: "add", grade: id, ariaLabel: `${grade.label}에 선택한 모델 추가`,
+      });
+      addBtn.disabled = locked || !modelsReady || !addField.selectable;
       addWrap.append(addBtn);
       card.append(addWrap);
       const images = node("details", null, "model-order-images");
@@ -410,140 +473,57 @@
       if (!w.image_order.length) imageList.append(node("li", "사진용 순서가 없습니다.", "placeholder"));
       w.image_order.forEach((modelId, index) => {
         const item = node("li", null, "model-order-item");
-        const nameRow = node("div", null, "model-order-name");
-        renderGradeName(nameRow, modelId);
-        item.append(nameRow);
+        item.append(node("span", `${index + 1}순위`, "model-order-rank"));
+        renderName(item, modelId);
         item.append(itemControls(id, modelId, {
           image: true, index, size: w.image_order.length, locked,
         }));
         imageList.append(item);
       });
       images.append(imageList);
-      const imageCandidates = state.models.filter((row) =>
-        Array.isArray(row.capabilities) && row.capabilities.includes("image") && !w.image_order.includes(row.id))
-        .map((row) => ({
-          id: row.id,
-          optionText: `${row.display}${row.provider ? " · " + row.provider : ""} (${row.id})${row.enabled === false ? " · 사용 안 함" : ""}`,
-        }));
+      const imageModels = state.models.filter((row) =>
+        Array.isArray(row.capabilities) && row.capabilities.includes("image") &&
+        !w.image_order.includes(row.id)).map((row) => ({
+        id: row.id,
+        disabled: !row.enabled,
+        optionText: `${row.display}${row.provider ? " · " + row.provider : ""} (${row.id})` +
+          (!row.enabled ? " — 등록부에서 사용 안 함" : (row.keyMissing ? " — 키 없음" : "")),
+      }));
+      const imageField = addSelect(id, "image-add-select", imageModels,
+        modelsReady ? "사진을 읽는 모델 추가" : "모델 목록을 불러오지 못했습니다");
       const imageAddWrap = node("div", null, "model-order-add");
-      imageAddWrap.append(addSelect(id, "image-add-select", imageCandidates, "사진을 읽는 모델 추가"));
-      const imageAddBtn = button("추가", "btn", { action: "image-add", grade: id });
-      imageAddBtn.setAttribute("aria-label", `${grade.label} 사진용 순서에 선택한 모델 추가`);
-      imageAddBtn.disabled = locked || !imageCandidates.length;
+      imageAddWrap.append(imageField.wrap);
+      const imageAddBtn = button("추가", "btn", {
+        action: "image-add", grade: id,
+        ariaLabel: `${grade.label} 사진용 순서에 선택한 모델 추가`,
+      });
+      imageAddBtn.disabled = locked || !modelsReady || !imageField.selectable;
       imageAddWrap.append(imageAddBtn);
       images.append(imageAddWrap);
       card.append(images);
-      const applyAll = button("모든 등급에 똑같이 적용", "btn", { action: "apply-all", grade: id });
-      applyAll.setAttribute("aria-label", `${grade.label} 순서를 모든 등급에 똑같이 적용`);
+      const applyAll = button("모든 등급에 똑같이 적용", "btn", {
+        action: "apply-all", grade: id,
+        ariaLabel: `${grade.label} 순서를 모든 등급에 똑같이 적용`,
+      });
       applyAll.disabled = locked || state.busy;
       card.append(applyAll);
       root.append(card);
     }
   }
 
-  function summaryList(gradeState) {
-    const order = Array.isArray(gradeState.order) ? gradeState.order : [];
-    const disabled = new Set(Array.isArray(gradeState.disabled) ? gradeState.disabled : []);
-    const list = document.createElement("ol");
-    for (const id of order) {
-      const li = node("li", modelLabel(id));
-      if (disabled.has(id)) {
-        li.className = "off";
-        li.textContent += " (잠시 꺼짐)";
-      }
-      list.append(li);
-    }
-    if (!order.length) list.append(node("li", "모델 없음"));
-    return list;
-  }
-
-  function diffColumn(title, gradeState) {
-    const col = node("div", null, "model-order-diff-col");
-    col.append(node("h5", title));
-    col.append(summaryList(gradeState));
-    const images = Array.isArray(gradeState.image_order) ? gradeState.image_order : [];
-    col.append(node("p", "사진: " + (images.length ? images.map(modelLabel).join(" → ") : "없음"),
-      "model-order-image-line"));
-    return col;
-  }
-
+  const P = window.PadiemModelOrderPanels;
   function renderConfirm() {
-    const root = $("modelOrderConfirm");
-    const pending = state.pending;
-    if (!pending) {
-      root.hidden = true;
-      root.replaceChildren();
-      return;
-    }
-    root.hidden = false;
-    root.replaceChildren();
-    const isRevert = pending.kind === "revert";
-    const title = isRevert ? "이 순서로 되돌릴까요?" :
-      pending.kind === "apply-all" ? "모든 등급에 똑같이 적용할까요?" : "순서를 저장할까요?";
-    root.append(node("h3", title));
-    const note = isRevert ? "되돌리면 다음 질문부터 바로 적용됩니다." : "다음 질문부터 바로 적용됩니다.";
-    root.append(node("p", note));
-    if (pending.recover) {
-      root.append(node("p", "깨진 순서 파일은 옆에 이름을 바꿔 남기고 새로 저장합니다. 저장할 때 한 번 더 확인합니다."));
-    }
-    if (isRevert && dirtyGrades().length) {
-      root.append(node("p", "저장하지 않은 바꾼 내용은 되돌리기로 사라집니다."));
-    }
-    const diff = node("div", null, "model-order-diff");
-    const grades = pending.kind === "revert" ? GRADES.map((g) => g.id) : Object.keys(pending.grades);
-    for (const gradeId of grades) {
-      const before = pending.before[gradeId] || { order: [], disabled: [], image_order: [] };
-      const after = pending.after[gradeId] || pending.grades[gradeId] || { order: [], disabled: [], image_order: [] };
-      const block = node("div", null, "model-order-diff-grade");
-      block.append(node("h4", GRADE_LABEL.get(gradeId) || gradeId));
-      const cols = node("div", null, "model-order-diff-cols");
-      cols.append(diffColumn("전", before), diffColumn("후", after));
-      block.append(cols);
-      diff.append(block);
-    }
-    root.append(diff);
-    const actions = node("div", null, "model-order-confirm-actions");
-    const cancel = button("취소", "btn", { action: "confirm-cancel", write: false });
-    cancel.setAttribute("data-view-only-keep", "1");
-    cancel.disabled = state.busy;
-    const apply = button(isRevert ? "되돌리기 실행" : "저장 실행", "btn primary", { action: "confirm-apply" });
-    apply.id = "modelOrderConfirmApply";
-    apply.disabled = state.busy || isLocked();
-    actions.append(apply, cancel);
-    root.append(actions);
+    P.renderConfirm($("modelOrderConfirm"), state.pending, {
+      modelLabel, hasDraft, isLocked,
+      busy: () => state.busy,
+      normalizeGrade, sameGrade,
+    });
   }
 
   function renderHistory() {
-    const root = $("modelOrderHistoryBody");
-    root.replaceChildren();
-    if (!state.history.length) {
-      root.append(node("p", "이전 순서가 없습니다.", "placeholder"));
-      return;
-    }
-    const list = node("ul", null, "model-order-history-list");
-    for (const entry of state.history) {
-      const item = node("li", null, "model-order-history-item");
-      const head = node("div");
-      head.append(node("span", kstText(entry.at), "model-order-history-time"), " ",
-        node("small", "버전 " + entry.version));
-      item.append(head);
-      const grades = entry.grades && typeof entry.grades === "object" ? entry.grades : {};
-      const parts = [];
-      for (const grade of GRADES) {
-        const value = grades[grade.id];
-        if (!value || !Array.isArray(value.order) || !value.order.length) continue;
-        const off = new Set(Array.isArray(value.disabled) ? value.disabled : []);
-        parts.push(grade.label + ": " + value.order.map((id) =>
-          (modelInfo(id).display || id) + (off.has(id) ? "(꺼짐)" : "")).join(" → "));
-      }
-      item.append(node("p", parts.length ? parts.join(" · ") : "저장된 등급 없음", "model-order-history-summary"));
-      const revert = button("이 순서로 되돌리기", "btn", { action: "revert", historyVersion: entry.version });
-      revert.setAttribute("aria-label", kstText(entry.at) + " 순서로 되돌리기");
-      revert.disabled = state.busy || isLocked();
-      item.append(revert);
-      list.append(item);
-    }
-    root.append(list);
+    P.renderHistory($("modelOrderHistoryBody"), {
+      history: state.history, busy: state.busy, locked: isLocked(),
+    }, modelLabel);
   }
 
   function renderStatus() {
@@ -556,17 +536,20 @@
     else status.textContent = "확인 중";
     const mode = $("modeBadge");
     if (mode && state.loaded && !state.loadFailed) {
-      mode.textContent = isLocked() ? "보기 전용" : (state.status === "unreadable" ? "복구 저장 필요" : "모델 순서 저장 가능");
+      mode.textContent = isLocked() ? "보기 전용" :
+        (state.status === "unreadable" ? "복구 저장 필요" : "모델 순서 저장 가능");
     }
     updateSaveState();
   }
 
   function render() {
+    updateDraftGuard();
     renderStatus();
     renderBanners();
     renderGrades();
     renderConfirm();
     renderHistory();
+    updateStickyActions();
   }
 
   function focusAfter(grade, action, modelId, image) {
@@ -596,8 +579,15 @@
   async function runAction(action, data) {
     if (isLocked() || state.busy) return;
     if (action === "confirm-apply") { await submitPending(); return; }
-    if (action === "confirm-cancel") { state.pending = null; renderConfirm(); return; }
-    if (action === "reload") { state.conflict = false; state.notice = null; await loadOrder(); return; }
+    if (action === "confirm-cancel") { state.pending = null; render(); return; }
+    if (action === "reload") {
+      if (hasDraft() && !window.confirm("저장하지 않은 바꾼 내용이 있습니다. 버리고 새로 불러올까요?")) return;
+      state.conflict = false;
+      state.notice = null;
+      await loadOrder();
+      return;
+    }
+    if (action === "reload-models") { await reloadModelsOnly(); return; }
     if (action === "recover-default") {
       const grades = {};
       for (const grade of GRADES) {
@@ -626,7 +616,7 @@
         }
       }
       const before = {};
-      for (const g of GRADES) before[g.id] = plainGrade(state.working[g.id]);
+      for (const g of GRADES) before[g.id] = plainGrade(state.initial[g.id]);
       openConfirm("revert", targetGrades, { before, after: targetGrades, historyVersion: version });
       return;
     }
@@ -639,7 +629,7 @@
       const before = {};
       for (const g of GRADES) {
         grades[g.id] = { order: source.order.slice(), disabled: source.disabled.slice(), image_order: source.image_order.slice() };
-        before[g.id] = plainGrade(state.working[g.id]);
+        before[g.id] = plainGrade(state.initial[g.id]);
       }
       openConfirm("apply-all", grades, { before, after: grades });
       return;
@@ -666,8 +656,7 @@
       focusAfter(grade, "image-remove", modelId, true);
       return;
     }
-    if (action === "up" || action === "down" || action === "toggle" || action === "remove" ||
-        action === "image-up" || action === "image-down" || action === "image-remove") {
+    if (["up", "down", "toggle", "remove", "image-up", "image-down", "image-remove"].includes(action)) {
       const isImage = action.startsWith("image-");
       const modelId = isImage ? data.imageModelId : data.modelId;
       const list = isImage ? w.image_order : w.order;
@@ -684,14 +673,12 @@
       }
       state.notice = null;
       render();
-      if (action === "remove") {
+      if (action === "remove" || action === "image-remove") {
         const card = document.querySelector(`.model-order-grade[data-grade="${grade}"]`);
-        const next = card && card.querySelector("button[data-action='toggle']:not([disabled])");
-        const title = card && card.querySelector("h3");
-        if (next) next.focus(); else if (title) title.focus();
-      } else if (action === "image-remove") {
-        const card = document.querySelector(`.model-order-grade[data-grade="${grade}"]`);
-        const next = card && card.querySelector("button[data-action='image-remove']:not([disabled])");
+        const selector = action === "remove"
+          ? "button[data-action='toggle']:not([disabled])"
+          : "button[data-action='image-remove']:not([disabled])";
+        const next = card && card.querySelector(selector);
         const title = card && card.querySelector("h3");
         if (next) next.focus(); else if (title) title.focus();
       } else {
@@ -710,7 +697,7 @@
       recover: Boolean(options.recover), historyVersion: options.historyVersion || null,
     };
     state.notice = null;
-    renderConfirm();
+    render();
     const root = $("modelOrderConfirm");
     root.scrollIntoView({ block: "nearest" });
     const apply = $("modelOrderConfirmApply");
@@ -720,10 +707,10 @@
   function openSaveConfirm() {
     if (isLocked() || state.busy || state.loadFailed) return;
     if (allProblems().length) {
-      state.notice = { kind: "error", text: ERROR_TEXT.model_order_empty_grade };
+      state.notice = { kind: "error", text: "켜진 모델이 하나 이상 있어야 저장할 수 있습니다." };
       render(); return;
     }
-    let dirty = dirtyGrades();
+    const dirty = dirtyGrades();
     if (!dirty.length) {
       if (state.status === "unreadable") {
         const recover = {};
@@ -760,7 +747,7 @@
         });
         state.pending = null;
         state.busy = false;
-        await loadOrder();
+        await loadOrder({ keepNotice: true });
         state.notice = { kind: "good", text: "이전 순서로 되돌렸습니다. 다음 질문부터 바로 적용됩니다." };
         render();
         return;
@@ -773,7 +760,7 @@
       });
       state.pending = null;
       state.busy = false;
-      await loadOrder();
+      await loadOrder({ keepNotice: true });
       state.notice = { kind: "good", text: "저장했습니다. 다음 질문부터 바로 적용됩니다." };
       render();
     } catch (err) {
@@ -793,7 +780,11 @@
   async function clearLegacy(grade) {
     const rows = legacyFor(grade);
     if (!rows.length || state.busy) return;
-    if (!window.confirm("이 등급의 옛 실행 경로 설정을 해제할까요? 모델 순서 설정이 바로 적용됩니다.")) return;
+    if (hasDraft()) {
+      if (!window.confirm("옛 설정을 해제한 뒤 순서를 새로 불러오면 저장하지 않은 바꾼 내용이 사라집니다. 계속할까요?")) return;
+    } else if (!window.confirm("이 등급의 옛 실행 경로 설정을 해제할까요? 모델 순서 설정이 바로 적용됩니다.")) {
+      return;
+    }
     state.busy = true;
     render();
     try {
@@ -811,8 +802,9 @@
         if (applied.persisted !== true) throw { code: "legacy_reset_failed" };
       }
       state.busy = false;
-      state.notice = { kind: "good", text: "옛 실행 경로 설정을 해제했습니다." };
       await loadOrder({ keepNotice: true });
+      state.notice = { kind: "good", text: "옛 실행 경로 설정을 해제했습니다." };
+      render();
     } catch (err) {
       state.busy = false;
       state.notice = { kind: "error", text: errorText(err) };
@@ -821,14 +813,74 @@
   }
 
   function registryModels(data) {
+    const providers = new Map();
+    for (const row of (Array.isArray(data.providers) ? data.providers : [])) {
+      if (row && typeof row.provider_id === "string") providers.set(row.provider_id, row);
+    }
+    const slots = new Map();
+    for (const row of (Array.isArray(data.slot_usage) ? data.slot_usage : [])) {
+      if (row && Number.isSafeInteger(row.slot_number)) slots.set(row.slot_number, row.configured === true);
+    }
+    const slotNumber = (name) => {
+      const match = /^PADIEM_B14_CREDENTIAL_(0[1-9]|[1-9]\d*)$/.exec(typeof name === "string" ? name : "");
+      return match ? Number(match[1]) : null;
+    };
     const rows = Array.isArray(data.models) ? data.models : [];
-    return rows.filter((row) => row && typeof row.id === "string").map((row) => ({
-      id: row.id,
-      display: typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.id,
-      provider: typeof row.provider_name === "string" ? row.provider_name : "",
-      capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
-      enabled: row.enabled !== false,
-    }));
+    return rows.filter((row) => row && typeof row.id === "string").map((row) => {
+      const provider = providers.get(row.provider_id);
+      const providerEnabled = !provider || provider.enabled !== false;
+      const enabled = row.enabled !== false && providerEnabled;
+      let keyMissing = false;
+      if (enabled && provider && provider.credential_source === "platform_secret") {
+        const number = slotNumber(provider.credential_binding_name);
+        if (number !== null && slots.has(number)) keyMissing = slots.get(number) !== true;
+      }
+      return {
+        id: row.id,
+        display: typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.id,
+        provider: typeof row.provider_name === "string" ? row.provider_name : "",
+        capabilities: Array.isArray(row.capabilities) ? row.capabilities : [],
+        enabled, keyMissing,
+      };
+    });
+  }
+
+  async function reloadModelsOnly() {
+    if (state.busy) return;
+    try {
+      const registry = await api(REGISTRY_API);
+      state.registryError = null;
+      state.models = registryModels(registry);
+      state.modelMap = new Map(state.models.map((row) => [row.id, row]));
+      state.notice = { kind: "good", text: "모델 목록을 다시 불러왔습니다." };
+    } catch (err) {
+      state.registryError = err && err.code ? err.code : "registry_unavailable";
+    }
+    render();
+  }
+
+  async function onCatalogChange() {
+    if (!hasDraft()) { await loadOrder(); return; }
+    try {
+      const order = await api(ORDER_API).catch((err) => ({ error: err }));
+      const registry = await api(REGISTRY_API).catch((err) => ({ error: err }));
+      if (registry.error) {
+        state.registryError = registry.error.code || "registry_unavailable";
+      } else {
+        state.registryError = null;
+        state.models = registryModels(registry);
+        state.modelMap = new Map(state.models.map((row) => [row.id, row]));
+      }
+      const changed = !order.error &&
+        (order.version !== state.version || order.status !== state.status);
+      state.notice = changed ? {
+        kind: "warn",
+        text: "모델 목록을 새로 고쳤습니다. 그사이 서버의 순서가 바뀌었습니다. 저장하기 전에 새로 불러와 주세요.",
+      } : { kind: "good", text: "모델 목록을 새로 고쳤습니다. 바꾸던 순서는 그대로 두었습니다." };
+    } catch (_err) {
+      state.registryError = "registry_unavailable";
+    }
+    render();
   }
 
   async function loadOrder(options = {}) {
@@ -848,17 +900,23 @@
           !Array.isArray(order.history)) {
         throw { code: "invalid_response", status: 502 };
       }
-      const registryPromise = api(REGISTRY_API).catch(() => null);
-      const legacyPromise = api(LEGACY_API).catch((err) => ({ error: err }));
-      const [registry, legacy] = await Promise.all([registryPromise, legacyPromise]);
+      const registry = await api(REGISTRY_API).catch((err) => ({ error: err }));
+      const legacy = await api(LEGACY_API).catch((err) => ({ error: err }));
       if (seq !== state.seq) return;
-      state.models = registry ? registryModels(registry) : [];
-      state.modelMap = new Map(state.models.map((row) => [row.id, row]));
-      if (legacy && legacy.error) {
+      if (registry.error) {
+        state.registryError = registry.error.code || "registry_unavailable";
+        state.models = [];
+        state.modelMap = new Map();
+      } else {
+        state.registryError = null;
+        state.models = registryModels(registry);
+        state.modelMap = new Map(state.models.map((row) => [row.id, row]));
+      }
+      if (legacy.error) {
         state.legacyRows = [];
         state.legacyError = legacy.error.code || "legacy_unavailable";
       } else {
-        state.legacyRows = Array.isArray(legacy && legacy.routes) ? legacy.routes : [];
+        state.legacyRows = Array.isArray(legacy.routes) ? legacy.routes : [];
         state.legacyError = null;
       }
       applyOrderData(order);
@@ -885,9 +943,11 @@
     $("modelOrderSaveBtn").addEventListener("click", openSaveConfirm);
     $("modelOrderReloadBtn").addEventListener("click", () => {
       if (state.busy) return;
+      if (hasDraft() && !window.confirm("저장하지 않은 바꾼 내용이 있습니다. 버리고 새로 불러올까요?")) return;
       void loadOrder();
     });
-    document.addEventListener("padiem:b14-catalog-change", () => { void loadOrder(); });
+    window.addEventListener("padiem:b14-catalog-change", () => { void onCatalogChange(); });
+    window.addEventListener("resize", updateStickyActions);
   }
 
   if (document.readyState === "loading") {
