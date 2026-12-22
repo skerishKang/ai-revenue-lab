@@ -313,4 +313,192 @@ Object.assign(SCENARIOS, {
 
     return { ...out, alerts, pageErrors };
   },
+  async firstuse_offtopic_1222() {
+    // #10262 5: 입력과 무관한 결과 알림 — 생성이 끝난 뒤에만, 비교 기준은 생성 당시 입력값.
+    // 저장·복사·내려받기는 막지 않고 알림 문구는 그 글에 들어가지 않는다. 활동집에는 없다.
+    authState = { authenticated: true, user: { name: "테스트 사용자" } };
+    storedFiles.length = 0;
+    requests.length = 0;
+    chatPayloads.length = 0;
+    alerts.length = 0;
+    pageErrors.length = 0;
+    downloads.length = 0;
+    downloadDetails.length = 0;
+    streamDelayMs = 0;
+    pcLinks = [];
+    const NL = String.fromCharCode(10);
+    const NOTICE = "입력한 내용과 다른 글일 수 있습니다. 확인한 뒤 써 주세요.";
+    const OFFTOPIC = "오늘은 날씨가 참 좋습니다. 산책하기 좋은 하루입니다. 커피 한 잔과 함께 책을 읽었습니다.";
+    stored("축사_지난행사_2026-12-01.txt", "지난 축사 저장 본문입니다.", "text/plain", null, null, "speech");
+    stored("SNS_인스타그램_지난행사_2026-12-01.txt", "지난 인스타 저장 본문입니다.", "text/plain", null, null, "sns");
+    stored("지난 회의.txt", "회의 일시: 2026-12-01T10:00" + NL + NL + "지난 회의 원문", "text/plain", null, null, "meeting");
+    const s = spawnSession();
+    const api = s.ctx.window.PadiemCouncilApps;
+    await api.init();
+    await sleep(80);
+    const createdBlobs = [];
+    s.ctx.URL.createObjectURL = (blob) => { createdBlobs.push(blob); return "blob:fixture"; };
+    const notice = (resultId) => {
+      const node = s.root._descendants().find((n) => n.id === resultId + "Offtopic");
+      return node ? { hidden: !!node.hidden, text: text(node), role: node.getAttribute("role") } : null;
+    };
+    const setValue = async (node, value, type) => { node.value = value; await node.dispatch(type || "input"); await sleep(10); };
+    const b64 = (bytes) => (bytes ? Buffer.from(bytes).toString("base64") : null);
+    const grabTxt = async (id) => {
+      downloads.length = 0; downloadDetails.length = 0; createdBlobs.length = 0;
+      await find(s, id).dispatch("click");
+      await sleep(25);
+      return { names: downloads.slice(), text: createdBlobs.map((b) => (b && b.parts ? b.parts.map(String).join("") : "")).join("") };
+    };
+    const grabDoc = async (id) => {
+      downloads.length = 0; downloadDetails.length = 0;
+      await find(s, id).dispatch("click");
+      await sleep(25);
+      return { names: downloads.slice(), bytes: downloadDetails.length ? b64(downloadDetails[0].bytes) : null };
+    };
+    const out = { noticeText: NOTICE, offtopic: OFFTOPIC };
+
+    // ── 축사 ──
+    await api.select("speech", false);
+    await sleep(60);
+    const sf = find(s, "councilSpeechForm");
+    sf.querySelector("[name=event]").value = "오곡리 경로잔치";
+    // 1) 생성 중에는 안 보이고, 끝난 뒤 무관한 글이면 보인다.
+    streamDelayMs = 90;
+    chatResponseOverride = [sseResponse([OFFTOPIC.slice(0, 24), OFFTOPIC.slice(24)])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechDuring = { resultHidden: find(s, "councilSpeechResult").hidden, notice: notice("councilSpeechResult") };
+    await sleep(420);
+    streamDelayMs = 0;
+    out.speechOfftopic = { resultHidden: find(s, "councilSpeechResult").hidden, notice: notice("councilSpeechResult"), output: find(s, "councilSpeechOutput").value };
+    // 저장 본문에는 알림 문구가 없다.
+    const speechBefore = storedFiles.length;
+    await find(s, "councilSpeechSave").dispatch("click");
+    await sleep(120);
+    out.speechSaved = storedFiles.slice(speechBefore).map((f) => ({ name: f.name, hasNotice: String(f.text || "").indexOf(NOTICE) >= 0, text: f.text }));
+    out.speechTxt = await grabTxt("councilSpeechDownload");
+    out.speechHwpx = await grabDoc("councilSpeechDownloadHwpx");
+    out.speechDocx = await grabDoc("councilSpeechDownloadDocx");
+    // 2) 결과 글을 고쳐 행사명 낱말이 들어가면 사라진다.
+    await setValue(find(s, "councilSpeechOutput"), OFFTOPIC + " 오곡리 경로잔치 이야기");
+    out.speechAfterEdit = notice("councilSpeechResult");
+    // 3) 다시 생성해 맞는 글이 오면 사라진다.
+    chatResponseOverride = [sseResponse(["존경하는 오곡리 주민 여러분, 오곡리 경로잔치에 오신 것을 환영합니다."])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechMatched = { notice: notice("councilSpeechResult"), output: find(s, "councilSpeechOutput").value };
+    // 4) 띄어쓰기만 다른 행사명: 결과에 붙어 있어도 맞는 글로 본다.
+    chatResponseOverride = [sseResponse(["오곡리경로잔치가 열렸습니다. 함께해요."])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechNoSpace = notice("councilSpeechResult");
+    // 5) 비교 기준은 생성 당시 입력값: 생성 뒤 폼의 행사명을 결과에 있는 낱말로 바꿔도 알림은 그대로.
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    sf.querySelector("[name=event]").value = "날씨";
+    await sleep(20);
+    out.speechSnapshot = notice("councilSpeechResult");
+    // 6) 두 글자 이상 낱말이 없으면 행사명 전체로 비교한다.
+    sf.querySelector("[name=event]").value = "봄";
+    chatResponseOverride = [sseResponse(["가을이 깊어갑니다."])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechShortMiss = notice("councilSpeechResult");
+    chatResponseOverride = [sseResponse(["봄맞이 축제에 오신 것을 환영합니다."])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechShortHit = notice("councilSpeechResult");
+    // 7) 목록에서 다시 열면 남아 있던 알림도 지운다.
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await sf.dispatch("submit");
+    await sleep(120);
+    out.speechBeforeReopen = notice("councilSpeechResult");
+    const speechRow = find(s, "councilSpeechSaved").querySelectorAll(".council-saved-open")
+      .find((b) => (b.title || b.getAttribute("title")) === "축사_지난행사_2026-12-01.txt");
+    await speechRow.dispatch("click");
+    await sleep(60);
+    out.speechReopen = notice("councilSpeechResult");
+
+    // ── SNS ──
+    await api.select("sns", false);
+    await sleep(60);
+    const nf = find(s, "councilSnsForm");
+    nf.querySelector("[name=event]").value = "오곡리 경로잔치";
+    nf.querySelector("[name=content]").value = "어르신 초청 점심 대접";
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await nf.dispatch("submit");
+    await sleep(120);
+    out.snsOfftopic = {
+      notice: notice("councilSnsResult"),
+      outputHidden: find(s, "councilSnsOutput").hidden,
+      previewHidden: find(s, "councilSnsPreview").hidden,
+    };
+    // 글 편집 화면에서도 보인다.
+    await find(s, "councilSnsEdit").dispatch("click");
+    await sleep(30);
+    out.snsEditing = { notice: notice("councilSnsResult"), outputHidden: find(s, "councilSnsOutput").hidden };
+    // 결과 글을 고쳐 행사명 낱말이 들어가면 사라진다.
+    await setValue(find(s, "councilSnsOutput"), OFFTOPIC + " 오곡리");
+    out.snsAfterEdit = notice("councilSnsResult");
+    chatResponseOverride = [sseResponse(["오곡리 경로잔치에서 어르신을 모셨습니다."])];
+    await nf.dispatch("submit");
+    await sleep(120);
+    out.snsMatched = notice("councilSnsResult");
+    // 저장 본문에 알림 문구 없음, 저장한 뒤 다시 연 원고에도 없음.
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await nf.dispatch("submit");
+    await sleep(120);
+    out.snsBeforeSave = { notice: notice("councilSnsResult"), output: find(s, "councilSnsOutput").value };
+    const snsBefore = storedFiles.length;
+    await find(s, "councilSnsSave").dispatch("click");
+    await sleep(150);
+    out.snsSaved = storedFiles.slice(snsBefore).map((f) => ({ name: f.name, hasNotice: String(f.text || "").indexOf(NOTICE) >= 0, text: f.text }));
+    const snsRow = find(s, "councilSnsSaved").querySelectorAll(".council-saved-open")
+      .find((b) => (b.title || b.getAttribute("title")) === "SNS_인스타그램_지난행사_2026-12-01.txt");
+    await snsRow.dispatch("click");
+    await sleep(60);
+    out.snsReopen = notice("councilSnsResult");
+
+    // ── 회의정리 ──
+    await api.select("meeting", false);
+    await sleep(60);
+    const mf = find(s, "councilMeetingForm");
+    mf.querySelector("[name=title]").value = "주민 간담회";
+    mf.querySelector("[name=content]").value = "도로 보수 논의";
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await mf.dispatch("submit");
+    await sleep(120);
+    out.meetingOfftopic = notice("councilMeetingResult");
+    chatResponseOverride = [sseResponse(["주민 간담회에서 도로 보수 논의가 있었습니다."])];
+    await mf.dispatch("submit");
+    await sleep(120);
+    out.meetingMatched = notice("councilMeetingResult");
+    // 세 글자 이상 낱말이 없으면 알리지 않는다.
+    mf.querySelector("[name=title]").value = "회의";
+    mf.querySelector("[name=content]").value = "안녕 참 좋아";
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await mf.dispatch("submit");
+    await sleep(120);
+    out.meetingNoTokens = notice("councilMeetingResult");
+    // 다시 연 회의 기록에는 알림 없음.
+    mf.querySelector("[name=title]").value = "주민 간담회";
+    mf.querySelector("[name=content]").value = "도로 보수 논의";
+    chatResponseOverride = [sseResponse([OFFTOPIC])];
+    await mf.dispatch("submit");
+    await sleep(120);
+    out.meetingBeforeReopen = notice("councilMeetingResult");
+    const mRow = find(s, "councilMeetingArchive").querySelectorAll(".council-archive-item button")
+      .find((b) => deepText(b).indexOf("지난 회의") >= 0);
+    await mRow.dispatch("click");
+    await sleep(60);
+    out.meetingReopen = notice("councilMeetingResult");
+    // 활동집에는 알림 자리가 없다.
+    out.bookHasNotice = s.root._descendants().some((n) => n.id === "councilBookResultOfftopic");
+
+    streamDelayMs = 0;
+    chatResponseOverride = null;
+    return { ...out, alerts, pageErrors };
+  },
 });
