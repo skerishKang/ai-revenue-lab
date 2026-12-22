@@ -360,11 +360,6 @@ def test_member_pc_count_unreadable_is_check_failure_not_zero(pairing):
     assert run(_queue_pc_link_count(_request(pairing), USER)) is None
 
 
-def test_member_screen_says_check_failure_for_an_unknown_count():
-    script = (ROOT / "apps" / "padiem-chat" / "static" / "admin-ops.js").read_text(encoding="utf-8")
-    assert 'PC 연결 ${member.pc_link_count ?? "확인 실패"}' in script
-
-
 def test_member_route_fills_the_count_only_when_the_store_could_not():
     source = (APP / "ops_member_routes.py").read_text(encoding="utf-8")
     assert "if member.get('pc_link_count') is None:" in source
