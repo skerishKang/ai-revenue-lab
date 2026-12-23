@@ -204,11 +204,14 @@
         ...(url === INSTALL_FILE ? deadlineApi().downloadInfo(response.headers) : {}),
       };
     } catch (networkError) {
-      // A read the page itself stopped (its own deadline or the browser
-      // cancelling a request the page no longer waits for) is not a server
-      // refusal: it is reported as aborted so no surface calls it a failure.
-      if (ownDeadline || controller.signal.aborted || networkError?.name === "AbortError") {
-        return { ok: false, code: "pc_pairing_aborted", status: 0, body: null, text: "" };
+      // A deadline that passes without an answer is told apart from a request
+      // the page stopped (it left, or another read took over): the deadline
+      // faces the failure rule, the stopped read is never shown as a failure.
+      if (ownDeadline) {
+        return { ok: false, code: "pc_pairing_timeout", status: 0, body: null, text: "" };
+      }
+      if (controller.signal.aborted || networkError?.name === "AbortError") {
+        return { ok: false, code: "pc_pairing_aborted", status: 0, body: null, text: "", aborted: true };
       }
       return { ok: false, code: null, status: 0, body: null, text: "" };
     } finally {
@@ -358,31 +361,48 @@
     const run = (async () => {
       // A person opened or pressed something: the server may read the PC for this list. The install poll
       // below only watches for a change and is shown what is stored.
-      const result = await request(PAIRINGS, options.poll ? { method: "GET" } : {
+      const ask = () => request(PAIRINGS, options.poll ? { method: "GET" } : {
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
-      if (generation !== pairingsGeneration) return result;
-      if (options.poll && options.poll !== state.polling) return result;
-      if (result.code === "pc_pairing_aborted") {
-        // The page stopped waiting for its own read: never a server failure.
-        if (state.read === "ok") {
-          // Keep the last confirmed list as the answer of this refresh so no
-          // surface clears its rows or shows a failure for it.
-          return {
-            ok: true, status: 200, code: null, aborted: true, text: "",
-            body: {
-              ok: true, links: state.links.slice(), codes: state.codes.slice(),
-              selectedDeviceId: state.selectedDeviceId,
-            },
-          };
-        }
-        // Nothing was ever confirmed: stay on 확인 중…. The waiters (the
-        // pairing list's own loader and the like) keep their checking line
-        // until a fresh read is asked for; this read stops being "in flight"
-        // so a retry is not handed the abandoned one.
+      const stillCurrent = () => generation === pairingsGeneration
+        && !(options.poll && options.poll !== state.polling);
+      // The last confirmed list is the answer of a refresh that got none: no
+      // surface clears its rows or shows a failure for it.
+      const confirmed = () => ({
+        ok: true, status: 200, code: null, aborted: true, text: "",
+        body: {
+          ok: true, links: state.links.slice(), codes: state.codes.slice(),
+          selectedDeviceId: state.selectedDeviceId,
+        },
+      });
+      let result = await ask();
+      if (!stillCurrent()) return result;
+      if (result.code === "pc_pairing_timeout" && state.read !== "ok") {
+        // The deadline passed and nothing was ever confirmed: one automatic
+        // re-read, still 확인 중… while it runs.
         state.read = "checking";
         publish();
-        if (pairingsInFlight === shared) pairingsInFlight = null;
-        return new Promise(() => {});
+        result = await ask();
+        if (!stillCurrent()) return result;
+      }
+      if (result.code === "pc_pairing_aborted" || result.code === "pc_pairing_timeout") {
+        // A stopped read is never a failure; a deadline keeps what was
+        // confirmed and fails only when there is no confirmed list to keep.
+        if (state.read === "ok") return confirmed();
+        if (result.code === "pc_pairing_aborted") {
+          if (state.read !== "checking") {
+            state.read = "checking";
+            publish();
+          }
+          return result;
+        }
+        // A second deadline without a confirmed list: the settled failure.
+        state.everRead = true;
+        state.selectedDeviceId = null;
+        state.read = "unavailable";
+        state.endpointMissing = false;
+        if (install === activeInstall) install?.unanswered();
+        publish();
+        return result;
       }
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.

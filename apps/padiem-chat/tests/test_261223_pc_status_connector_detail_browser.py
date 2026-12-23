@@ -93,10 +93,14 @@ class ApiState:
         self.pc_state = "ready"        # ready | offline | paused | none
         self.pairings_fail = 0         # HTTP status, 0 = answer
         self.pairings_delay = 0.0
+        self.pairings_silent_first = 0 # number of first requests that never answer
         self.connectors_fail = 0
         self.connectors_drop = False
         self.connectors_delay = 0.0
+        self.connectors_calls = 0
         self.github_fail = 0
+        self.github_delay = 0.0
+        self.github_calls = 0
         self.pairings_calls = 0
         self.connectors_started = threading.Event()
         self.connectors_finished = threading.Event()
@@ -131,6 +135,9 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             with API.lock:
                 API.pairings_calls += 1
                 fail, delay, state = API.pairings_fail, API.pairings_delay, API.pc_state
+                if API.pairings_silent_first > 0:
+                    API.pairings_silent_first -= 1
+                    delay = 20.0
             if delay:
                 time.sleep(delay)
             if fail:
@@ -139,6 +146,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "links": links, "codes": []})
         if path == "/api/connectors/status":
             with API.lock:
+                API.connectors_calls += 1
                 fail, drop, delay = API.connectors_fail, API.connectors_drop, API.connectors_delay
             API.connectors_started.set()
             try:
@@ -157,6 +165,11 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 API.connectors_finished.set()
         if path == "/api/connectors/github/status":
+            with API.lock:
+                API.github_calls += 1
+                delay = API.github_delay
+            if delay:
+                time.sleep(delay)
             if API.github_fail:
                 return self._json(API.github_fail, {"error": "down"})
             return self._json(200, {"ok": True, "state": "off", "linked": False})
@@ -221,11 +234,42 @@ _READ = """() => {
     sectionStatus: sectionStatus ? sectionStatus.textContent.trim() : null,
     sectionState: sectionStatus ? (sectionStatus.dataset.state || null) : null,
     cardStatus: document.getElementById('connectorComputerCard')?.dataset.connectorStatus || null,
+    busy: document.querySelectorAll('[aria-busy="true"]').length,
   };
 }"""
 
 
-def _open_detail(browser, site, lang="ko"):
+def _watch_failure(page):
+    # Record whether the head, the card line or the list line ever showed the
+    # failure words during this page.
+    page.evaluate("""() => {
+      window.__pcFailureSeen = false;
+      const words = ["확인 실패", "Check failed"];
+      const scan = () => {
+        if (window.__pcFailureSeen) return;
+        const nodes = [
+          document.getElementById("connectorDetailStatus"),
+          document.getElementById("clawComputerLiveStatus"),
+          document.querySelector("#pcPairingSection > .pc-pairing-status"),
+        ];
+        for (const node of nodes) {
+          if (node && words.some((word) => (node.textContent || "").includes(word))) {
+            window.__pcFailureSeen = true;
+            return;
+          }
+        }
+      };
+      const root = document.documentElement;
+      if (root) new MutationObserver(scan).observe(root, {
+        subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ["data-state", "hidden", "class"],
+      });
+      scan();
+    }""")
+
+
+def _open_detail(browser, site, lang="ko", pairing_timeout_ms=None, extra_init=None,
+                 chip_timeout_ms=None):
     ctx = browser.new_context(
         viewport={"width": 1440, "height": 900},
         locale="ko-KR" if lang == "ko" else "en-US",
@@ -235,11 +279,25 @@ def _open_detail(browser, site, lang="ko"):
     if lang == "en":
         page.add_init_script(
             "try { window.localStorage.setItem('padiem.chat.locale', 'en'); } catch (e) {}")
+    if pairing_timeout_ms is not None or chip_timeout_ms is not None:
+        # Shorten only the existing deadlines for this test; the shipped code
+        # keeps the same values (12 s pairing read, 3 s chip read).
+        pairs = []
+        if pairing_timeout_ms is not None:
+            pairs.append(f"ms === 12000 ? {int(pairing_timeout_ms)}")
+        if chip_timeout_ms is not None:
+            pairs.append(f"ms === 3000 ? {int(chip_timeout_ms)}")
+        page.add_init_script(
+            "(() => { const original = window.setTimeout; window.setTimeout = function (fn, ms, ...rest) {"
+            f" return original.call(window, fn, {' : '.join(pairs)} : ms, ...rest); }}; }})();")
+    if extra_init:
+        page.add_init_script(extra_init)
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(site, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_function(
         "() => window.PadiemAuthGate?.authenticated?.() === true", timeout=15000)
+    _watch_failure(page)
     page.evaluate("document.getElementById('connectorsNavButton').click()")
     page.wait_for_function(
         "() => { const v = document.getElementById('connectorsView');"
@@ -384,7 +442,12 @@ def test_pc_offline_or_no_pc_shows_the_same_word_above_and_below(browser, site, 
     ctx, page, errors = _open_detail(browser, site, lang)
     try:
         expected = _label(state, lang)
-        values = _wait_head(page, expected)
+        _wait_head(page, expected)
+        if state == "offline":
+            page.wait_for_function(
+                "() => document.querySelectorAll('#pcPairingSection .pc-pairing-state').length === 1",
+                timeout=12000)
+        values = _read(page)
         assert values["live"] == expected, values
         connected = _label("ready", lang)
         if state == "offline":
@@ -403,48 +466,195 @@ def test_pc_offline_or_no_pc_shows_the_same_word_above_and_below(browser, site, 
         ctx.close()
 
 
-def test_a_read_the_page_aborted_stays_checking_not_failed_then_recovers(browser, site):
+@pytest.mark.parametrize("lang", ("ko", "en"))
+def test_silent_server_is_read_once_more_then_fails_and_retry_recovers(browser, site, lang):
+    # No answer before the deadline and no confirmed list: one automatic re-read.
+    # A second silent deadline fails the head, the card and the list together and
+    # shows the retry control; once the server answers, retry recovers.
     API.pairings_delay = 20.0
-    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR",
-                              reduced_motion="reduce")
-    page = ctx.new_page()
-    # Shorten only the pairing flow's own 12 s request deadline for the test.
-    page.add_init_script(
-        "(() => { const original = window.setTimeout; window.setTimeout = function (fn, ms, ...rest) {"
-        " return original.call(window, fn, ms === 12000 ? 300 : ms, ...rest); }; })();")
-    errors: list[str] = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
+    ctx, page, errors = _open_detail(browser, site, lang, pairing_timeout_ms=400)
     try:
-        page.goto(site, wait_until="domcontentloaded", timeout=30000)
+        failed = _label("check_failed", lang)
         page.wait_for_function(
-            "() => window.PadiemAuthGate?.authenticated?.() === true", timeout=15000)
-        page.evaluate("document.getElementById('connectorsNavButton').click()")
+            "(expected) => document.getElementById('connectorDetailStatus')?.textContent.trim() === expected",
+            arg=failed, timeout=15000)
+        values = _read(page)
+        assert values["live"] == failed, values
+        assert values["sectionState"] == "error", values
+        assert values["sectionStatus"], values
+        assert values["rows"] == [], values
+        assert values["busy"] == 0, values
+        assert page.locator("#connectorDetailRetry").count() == 1
+        calls_at_failure = API.pairings_calls
+        assert calls_at_failure >= 2, calls_at_failure
+        # Only one automatic re-read: waiting longer adds no request.
+        page.wait_for_timeout(1500)
+        assert API.pairings_calls == calls_at_failure, (calls_at_failure, API.pairings_calls)
+        assert _read(page)["head"] == failed
+
+        API.pairings_delay = 0.0
+        API.pc_state = "ready"
+        page.locator("#connectorDetailRetry").click()
+        expected = _label("ready", lang)
+        _wait_head(page, expected)
         page.wait_for_function(
-            "() => { const v = document.getElementById('connectorsView');"
-            " return Boolean(v) && !v.hidden; }", timeout=10000)
-        page.evaluate("window.PadiemConnectorPages?.open?.('computer')")
+            "() => document.querySelector('#pcPairingSection .pc-pairing-state') !== null",
+            timeout=12000)
+        values = _read(page)
+        _assert_both(values, expected, row_state="ready")
+        assert values["busy"] == 0, values
+        assert page.locator("#connectorDetailRetry").count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("lang", ("ko", "en"))
+def test_first_reads_silent_then_an_answer_never_shows_failure(browser, site, lang):
+    # The first requests get no answer; the automatic re-read answers, so the
+    # failure words are never shown and the surfaces settle on connected.
+    API.pairings_silent_first = 2
+    ctx, page, errors = _open_detail(browser, site, lang, pairing_timeout_ms=400)
+    try:
+        expected = _label("ready", lang)
+        _wait_head(page, expected, timeout=15000)
         page.wait_for_function(
-            "() => window.PadiemConnectorPages?.current?.() === 'computer'", timeout=10000)
+            "() => document.querySelector('#pcPairingSection .pc-pairing-state') !== null",
+            timeout=12000)
+        values = _read(page)
+        _assert_both(values, expected, row_state="ready")
+        assert page.evaluate("() => window.__pcFailureSeen") is False
+        assert page.locator("#connectorDetailRetry").count() == 0
+        assert values["busy"] == 0, values
+        assert API.pairings_calls >= 3, API.pairings_calls
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_confirmed_list_is_kept_when_a_later_read_gets_no_answer(browser, site):
+    API.pc_state = "ready"
+    ctx, page, errors = _open_detail(browser, site, pairing_timeout_ms=400)
+    try:
+        expected = _label("ready", "ko")
+        _wait_head(page, expected)
+        page.wait_for_function(
+            "() => document.querySelector('#pcPairingSection .pc-pairing-state') !== null",
+            timeout=12000)
+        # Ask again after the short sharing window has passed.
+        page.wait_for_timeout(2300)
+        calls_before = API.pairings_calls
+        API.pairings_delay = 20.0
+        page.evaluate("document.getElementById('clawComputerDeviceStatusButton').click()")
+        for _ in range(30):
+            if API.pairings_calls > calls_before:
+                break
+            page.wait_for_timeout(100)
+        assert API.pairings_calls > calls_before, (calls_before, API.pairings_calls)
+        page.wait_for_timeout(1200)
+        values = _read(page)
+        _assert_both(values, expected, row_state="ready")
+        assert page.evaluate("() => window.__pcFailureSeen") is False
+        assert page.locator("#connectorDetailRetry").count() == 0
+        assert values["busy"] == 0, values
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_read_stopped_by_the_page_never_shows_failure_on_return(browser, site):
+    # A read the page stopped (AbortError) is not a failure: the surfaces stay
+    # on checking. Leaving the screen and returning, then reading again, shows
+    # connected without any wrong failure in between.
+    abort_init = """(() => {
+      const real = window.fetch.bind(window);
+      window.__abortPairings = true;
+      window.fetch = function (input, init) {
+        const url = typeof input === "string" ? input : (input && input.url) || "";
+        if (window.__abortPairings && url.indexOf("/api/pc/pairings") !== -1) {
+          return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+        }
+        return real(input, init);
+      };
+    })();"""
+    ctx, page, errors = _open_detail(browser, site, "ko", pairing_timeout_ms=400,
+                                     extra_init=abort_init)
+    try:
         checking = _label("checking", "ko")
         _wait_head(page, checking)
         page.wait_for_timeout(1200)
         values = _read(page)
         assert values["head"] == checking, values
         assert values["live"] == checking, values
-        # The list never shows a failure line for a read the page stopped: it
-        # stays blank or on its checking line until a real answer arrives.
         assert values["sectionState"] != "error", values
-        assert values["sectionStatus"] in ("", "서버에서 연결 목록을 확인하고 있습니다."), values
-        assert "확인 실패" not in json.dumps(values, ensure_ascii=False), values
+        assert values["busy"] == 0, values
+        assert page.locator("#connectorDetailRetry").count() == 0
+        assert page.evaluate("() => window.__pcFailureSeen") is False
 
-        API.pairings_delay = 0.0
+        # Leaving the screen and coming back must not show a wrong failure.
+        page.locator("#connectorDetailBack").click()
+        page.wait_for_function(
+            "() => document.getElementById('connectorDetail')?.hidden !== false",
+            timeout=10000)
+        page.evaluate("window.PadiemConnectorPages?.open?.('computer')")
+        page.wait_for_function(
+            "() => window.PadiemConnectorPages?.current?.() === 'computer'",
+            timeout=10000)
+        page.wait_for_timeout(300)
+        assert _read(page)["head"] == checking
+        assert page.evaluate("() => window.__pcFailureSeen") is False
+        assert page.locator("#connectorDetailRetry").count() == 0
+
+        page.evaluate("window.__abortPairings = false")
         page.evaluate("document.getElementById('clawComputerDeviceStatusButton').click()")
         expected = _label("ready", "ko")
+        _wait_head(page, expected)
         page.wait_for_function(
             "() => document.querySelector('#pcPairingSection .pc-pairing-state') !== null",
             timeout=12000)
-        recovered = _wait_head(page, expected)
-        _assert_both(recovered, expected, row_state="ready")
+        values = _read(page)
+        _assert_both(values, expected, row_state="ready")
+        assert page.evaluate("() => window.__pcFailureSeen") is False
+        assert values["busy"] == 0, values
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_chips_three_second_deadline_reads_once_more_then_fails_without_confirmed(browser, site):
+    # The chip's own 3 s deadline follows the same rule: with nothing confirmed
+    # it reads once more while staying on 확인 중…, and a second silent deadline
+    # settles on 확인 실패 instead of staying on 확인 중… forever.
+    API.connectors_delay = 20.0
+    API.github_delay = 20.0
+    ctx, page, errors = _open_detail(browser, site, "ko", chip_timeout_ms=200)
+    try:
+        page.evaluate("""() => {
+          document.querySelector(".app-shell").setAttribute("data-state", "claw");
+          const claw = document.getElementById("clawWorkspace");
+          claw.hidden = false;
+          claw.dataset.view = "general";
+          const owner = document.querySelector(".sidebar-account");
+          if (owner) owner.dataset.accountState = "signed_in";
+          window.dispatchEvent(new Event("focus"));
+        }""")
+        page.wait_for_function("""() => {
+          const drive = document.getElementById("clawDriveCardStatus");
+          const github = document.getElementById("clawGithubCardStatus");
+          return Boolean(drive && github)
+            && drive.textContent.includes("확인 실패")
+            && github.textContent.includes("확인 실패");
+        }""", timeout=15000)
+        assert API.connectors_calls >= 2, API.connectors_calls
+        assert API.github_calls >= 2, API.github_calls
+        # Settlement releases the badge text and no extra automatic attempt runs.
+        page.wait_for_timeout(700)
+        drive_calls, github_calls = API.connectors_calls, API.github_calls
+        page.wait_for_timeout(700)
+        assert API.connectors_calls == drive_calls, (drive_calls, API.connectors_calls)
+        assert API.github_calls == github_calls, (github_calls, API.github_calls)
+        assert _read(page)["busy"] == 0
+        assert page.evaluate("() => window.__pcFailureSeen") is False
         assert not errors, errors
     finally:
         ctx.close()

@@ -149,9 +149,11 @@ async function read(url,method="GET"){
   const s=await r.text();if(controller.signal.aborted)throw Error("read expired");
   if(s.length>32768)throw Error("oversized");return JSON.parse(s);
  }catch(error){
-  // The page's own deadline (or the browser cancelling this request) is not
-  // a server refusal: the caller keeps 확인 중… instead of showing failed.
-  if(ownDeadline||controller.signal.aborted||error?.name==="AbortError"){const aborted=Error("read aborted");aborted.selfAborted=true;throw aborted;}
+  // A deadline that passes without an answer is told apart from a request
+  // the page stopped: the first faces the failure rule, the second keeps
+  // 확인 중… and is never shown as failed.
+  if(ownDeadline){const expired=Error("read timeout");expired.timedOut=true;throw expired;}
+  if(controller.signal.aborted||error?.name==="AbortError"){const aborted=Error("read aborted");aborted.selfAborted=true;throw aborted;}
   throw error;
  }finally{clearTimeout(timer);}
 }
@@ -276,26 +278,45 @@ async function refresh({force=false}={}){
  const readOne=url=>url===DEVICES_URL
   ?(pairingNow?Promise.resolve(pairingNow):readDevices(force))
   :read(url);
- const pending=Promise.allSettled(reads.map((url,index)=>readOne(url).then(value=>paint(index,value)).catch(error=>{
+  const staleText=id=>{
+  const copy=window.__padiemLocale?.text?.("connection-previous-stale");
+  if(cardStatus[id])cardStatus[id].textContent=copy&&copy!=="connection-previous-stale"?copy:message("이전 상태 · 새로고침 필요","Previous status · refresh needed");
+ };
+ const checkingText=id=>{
+  if(id==="pc"){set("pc","unknown");pcTruth("checking","확인 중…","Checking…");}
+  else set(id,"unknown");
+ };
+ const failedText=id=>{
+  const copy=failedCopy();
+  if(id==="pc"){set("pc","unknown");pcTruth("failed",copy.ko,copy.en);return;}
+  set(id,"unknown");
+  if(cardStatus[id])cardStatus[id].textContent=message(copy.ko,copy.en);
+ };
+ const retried=new Set();
+ const handleError=(url,index,error)=>{
   if(current!==generation||sequence!==refreshSequence)return;
   const id=ids[index];
   if(error.sessionDenied)set(id,"unknown");
   else if(id==="pc"&&pairingPresent())return;
-  else if(error.selfAborted&&!confirmed.has(id)){
-   // A request this screen stopped itself is still checking, not failed.
-   if(id==="pc"){set("pc","unknown");pcTruth("checking","확인 중…","Checking…");}
-   else set(id,"unknown");
+  else if(error.timedOut){
+   // A deadline with a confirmed value keeps it; without one, one automatic
+   // re-read runs while the surface stays on 확인 중…, and then it fails.
+   if(confirmed.has(id)){staleText(id);return;}
+   if(!retried.has(id)){
+    retried.add(id);
+    checkingText(id);
+    return read(url).then(value=>paint(index,value))
+     .catch(next=>{handleError(url,index,next);});
+   }
+   failedText(id);
   }
-  else if(id==="pc"&&!confirmed.has(id)){
-   set("pc","unknown");
-   const copy=failedCopy();
-   pcTruth("failed",copy.ko,copy.en);
+  else if(error.selfAborted){
+   if(confirmed.has(id))staleText(id);else checkingText(id);
   }
-  else if(confirmed.has(id)){
-   const copy=window.__padiemLocale?.text?.("connection-previous-stale");
-   if(cardStatus[id])cardStatus[id].textContent=copy&&copy!=="connection-previous-stale"?copy:message("이전 상태 · 새로고침 필요","Previous status · refresh needed");
-  }
- })));
+  else if(id==="pc"&&!confirmed.has(id))failedText(id);
+  else if(confirmed.has(id))staleText(id);
+ };
+ const pending=Promise.allSettled(reads.map((url,index)=>readOne(url).then(value=>paint(index,value)).catch(error=>handleError(url,index,error))));
  refreshInFlight=pending;
  try{await pending;}finally{if(refreshInFlight===pending)refreshInFlight=null;}
 }
