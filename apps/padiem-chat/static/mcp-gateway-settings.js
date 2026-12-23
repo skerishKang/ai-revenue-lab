@@ -505,10 +505,11 @@
       copy("mcp-settings-endpoint-copy"));
     endpointCopy.type = "button";
     endpointCopy.id = "mcpGatewayEndpointCopy";
-    endpointCopy.setAttribute("style", "margin-top: 8px");
     endpointCopy.addEventListener("click", () => { void copyEndpoint(); });
+    const endpointAction = element("p", "mcp-gateway-endpoint-action");
+    endpointAction.append(endpointCopy);
     if (typeof nodes.endpoint.insertAdjacentElement === "function") {
-      nodes.endpoint.insertAdjacentElement("afterend", endpointCopy);
+      nodes.endpoint.insertAdjacentElement("afterend", endpointAction);
     }
     nodes.endpointCopy = endpointCopy;
     paintEndpoint();
