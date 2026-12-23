@@ -69,7 +69,7 @@ def wants_chart(text: Any, *, attached: bool = False) -> bool:
     are usually pasted material, whose words are not what the user is asking for.
     """
     lines = [line for line in text.splitlines() if line.strip()] if isinstance(text, str) else []
-    return any(_line_wants_chart(line, attached=attached) for line in dict.fromkeys(lines[:1] + lines[-1:]))
+    return any(_line_wants_chart(line, attached=attached) for line in dict.fromkeys(lines[:1] + lines[-1:]))  # tier-limit-keep: 3 질문의 첫 줄과 끝 줄만 골라 그래프 요청인지 본다, 사용량 상한 아님
 
 
 def _line_wants_chart(line: str, *, attached: bool) -> bool:

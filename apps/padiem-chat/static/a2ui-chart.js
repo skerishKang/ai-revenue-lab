@@ -68,7 +68,7 @@
   // One row per value: name, bar (or point) and number side by side.
   function drawChartRows(pen, chart, words) {
     const room = pen.width - CHART_PAD * 2;
-    const label = (one, cell) => (chart.series.length > 1 ? one.name + " " : "") + (cell.text || words.blank);
+    const label = (one, cell) => (chart.series.length > 1 ? one.name + " " : "") + (cell.text || words.blank); // tier-limit-keep: 3 묶음이 둘 이상이면 값 옆에 묶음 이름을 적는다, 사용량 상한 아님
     const valueRoom = Math.min(pen.widest(chart.series.flatMap((one) => one.cells.map((cell) => label(one, cell)))), room * 0.4);
     const widest = pen.widest(chart.names);
     // A line runs through every row, so its names always stay in their own column.
@@ -109,7 +109,7 @@
 
   // Left to right, with every value written under its own item name.
   function drawChartColumns(pen, chart, words) {
-    const many = chart.series.length > 1;
+    const many = chart.series.length > 1; // tier-limit-keep: 3 묶음이 둘 이상인지 보고 범례를 그린다, 사용량 상한 아님
     const values = chart.series.map((one) => one.cells.map((cell) => cell.text || words.blank));
     const left = CHART_PAD + (many ? 14 : 0);
     const slot = (pen.width - CHART_PAD - left) / chart.names.length;

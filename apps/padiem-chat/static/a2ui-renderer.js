@@ -436,7 +436,7 @@
     chart.cropped = chart.kind === "line" && chart.low !== chart.high && chart.low * chart.high > 0
       && Math.abs(chart.high / chart.peak - chart.low / chart.peak) < 0.25;
     if (!chart.cropped) {
-      chart.low = Math.min(chart.low, 0);
+      chart.low = Math.min(chart.low, 0); // tier-limit-keep: 3 그래프 눈금이 0을 포함하게 한다, 사용량 상한 아님
       chart.high = Math.max(chart.high, 0);
     }
     return chart;
