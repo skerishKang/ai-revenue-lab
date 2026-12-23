@@ -70,7 +70,6 @@ from app.orchestration_identity_service import (
     _wire_allowed_fields,
 )
 from app.orchestration_service import (
-    _canonical_pc_plan,
     _parse_agent_plan,
     _parse_approval_decision_submission,
     _parse_continuation_ref,
@@ -79,11 +78,9 @@ from app.orchestration_service import (
     _pc_outcome_fields,
     _pc_query_selected_device,
     _validated_pc_tool_arguments,
-    bind_verified_approval_to_tool_authorization,
 )
 from app.service import (
     ServiceContractError,
-    ServiceResponse,
     _service_error,
     build_execution_request,
 )
@@ -793,33 +790,6 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
         except EngineToolProjectionError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
 
-        resume_tool_kwargs: dict[str, Any] = {}
-        pc_driver = None
-        try:
-            if _canonical_pc_plan(app_id, plan) is not None:
-                resume_tool_kwargs = self._tool_request_kwargs(
-                    app_id=app_id, plan=plan,
-                    raw_tool_arguments=payload.get("tool_arguments"), resume=True,
-                )
-                auth = resume_tool_kwargs.get("tool_authorization")
-                if auth is not None:
-                    resume_tool_kwargs["tool_authorization"] = (
-                        bind_verified_approval_to_tool_authorization(
-                            auth, pause=record.pause, decision=decision,
-                        )
-                    )
-                pc_driver = self._pc_resume_driver(
-                    app_id=app_id, plan=plan, exec_req=exec_req, ctx=ctx,
-                    subject_id=payload.get("subject_id"), payload=payload,
-                    tool_kwargs=resume_tool_kwargs,
-                )
-                if isinstance(pc_driver, ServiceResponse):
-                    return pc_driver
-        except ServiceContractError as exc:
-            return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
-        except EngineToolProjectionError as exc:
-            return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
-
         # Fingerprint-scoped Core idempotency (mirrors CanonicalIdempotency service).
         fingerprint_token: Token[str | None] | None = None
         try:
@@ -869,8 +839,6 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
                         max_retries=max_retries,
                         require_evidence=require_evidence,
                         require_verification=require_verification,
-                        agent_step_driver=pc_driver,
-                        **resume_tool_kwargs,
                     )
                     runtime = self._runtime_factory(app_id)
                     runner = OrchestrationRunner(runtime=runtime, idempotency=self._idempotency_adapter)
@@ -986,7 +954,6 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
                             max_retries=max_retries,
                             require_evidence=require_evidence,
                             require_verification=require_verification,
-                            agent_step_driver=pc_driver,
                         ),
                     )
                 except ServiceContractError as exc:

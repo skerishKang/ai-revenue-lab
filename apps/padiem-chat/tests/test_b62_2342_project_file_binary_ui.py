@@ -384,6 +384,7 @@ const sandbox = {
   FileReader,
   btoa: (binary) => Buffer.from(binary, "latin1").toString("base64"),
   TextEncoder,
+  TextDecoder,
   AbortController: class { constructor() { this.signal = {}; } abort() {} },
   URL: { createObjectURL: () => "blob:x", revokeURL() {} },
   setTimeout, clearTimeout, console,

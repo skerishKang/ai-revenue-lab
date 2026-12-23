@@ -811,8 +811,6 @@ class OrchestrationResumeRequest:
     consumed_decision_ids: frozenset[str] = frozenset()
     initial_tool_results: tuple[ToolExecutionResult, ...] = ()
     initial_tool_events: tuple[ToolEvent, ...] = ()
-    # Trusted in-process driver; never sourced from public Engine JSON.
-    agent_step_driver: AgentStepDriver | None = None
 
     # Evidence & Verification (Optional)
     evidence_sources: tuple[Evidence, ...] = ()

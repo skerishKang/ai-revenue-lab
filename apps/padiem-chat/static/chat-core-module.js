@@ -53,13 +53,13 @@
         return deps.DOCUMENT_EXTENSION_TYPES.get(extensionOf(file.name)) || null;
       }
 
-      function readAsText(file) {
-        return new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.addEventListener("load", () => resolve(reader.result), { once: true });
-          reader.addEventListener("error", () => reject(new Error(uiT("document-read-failed"))), { once: true });
-          reader.readAsText(file, "UTF-8");
-        });
+      async function readAsText(file) {
+        try {
+          const buffer = await file.arrayBuffer();
+          return new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer);
+        } catch (_) {
+          throw new Error(uiT("document-read-failed"));
+        }
       }
 
       async function readDocumentFile(file) {
@@ -77,7 +77,7 @@
         if (file.size < 1) throw new Error(uiT("empty-document"));
         const raw = await readAsText(file);
         if (typeof raw !== "string") throw new Error(uiT("document-read-failed"));
-        // Keep the original line endings and BOM in the wire text: the server
+        // Decode the original bytes without stripping a leading BOM: the server
         // normalizes a copy for the model, while a PC save needs the file itself.
         const text = raw;
         if (!text.trim()) throw new Error(uiT("empty-document"));

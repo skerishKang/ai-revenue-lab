@@ -21,10 +21,10 @@ def test_the_unused_base64_reader_helper_is_gone() -> None:
     app = sheets.sheet("app.js") + sheets.sheet("chat-core-module.js")
     assert "readAsDataUrl" not in app
     assert "readAsDataURL" not in app
-    # The FileReader is still used for the text path, so the browser API itself
-    # stays; only the unused Base64 branch is gone.
-    assert app.count("new FileReader()") == 1
-    assert "reader.readAsText(file, \"UTF-8\");" in app
+    # The unused Base64 reader stays gone; the text path decodes raw bytes and
+    # keeps a leading BOM instead of using FileReader.readAsText.
+    assert app.count("new FileReader()") == 0
+    assert 'new TextDecoder("utf-8", { ignoreBOM: true })' in app
 
 
 def test_the_text_reader_is_still_the_one_the_composer_calls() -> None:

@@ -32,7 +32,6 @@ from app.continuation_identity import (
 from app.orchestration_service import (
     OrchestrationEngineService,
     _PC_PLAN_AGENT_IDS,
-    bind_verified_approval_to_tool_authorization,
     _parse_agent_plan,
     _parse_approval_decision_submission,
     _parse_continuation_ref,
@@ -403,27 +402,6 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
                     "Verified decision does not match the submitted decision.",
                     status_code=422,
                 )
-            resume_tool_kwargs: dict[str, Any] = {}
-            pc_driver = None
-            if _canonical_pc_plan(app_id, plan) is not None:
-                resume_tool_kwargs = self._tool_request_kwargs(
-                    app_id=app_id, plan=plan,
-                    raw_tool_arguments=payload.get("tool_arguments"), resume=True,
-                )
-                auth = resume_tool_kwargs.get("tool_authorization")
-                if auth is not None:
-                    resume_tool_kwargs["tool_authorization"] = (
-                        bind_verified_approval_to_tool_authorization(
-                            auth, pause=record.pause, decision=decision,
-                        )
-                    )
-                pc_driver = self._pc_resume_driver(
-                    app_id=app_id, plan=plan, exec_req=exec_req, ctx=ctx,
-                    subject_id=payload.get("subject_id"), payload=payload,
-                    tool_kwargs=resume_tool_kwargs,
-                )
-                if isinstance(pc_driver, ServiceResponse):
-                    return pc_driver
             claimed_record = await self._continuation_call(
                 "claim", app_id=app_id, continuation_ref=record.continuation_ref
             )
@@ -459,8 +437,6 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
                 max_retries=max_retries,
                 require_evidence=require_evidence,
                 require_verification=require_verification,
-                agent_step_driver=pc_driver,
-                **resume_tool_kwargs,
             )
             runtime = self._runtime_factory(app_id)
             runner = OrchestrationRunner(runtime=runtime, idempotency=self._idempotency_adapter)
@@ -526,7 +502,6 @@ class IdentityBoundOrchestrationEngineService(OrchestrationEngineService):
                     max_retries=max_retries,
                     require_evidence=require_evidence,
                     require_verification=require_verification,
-                    agent_step_driver=pc_driver,
                 ),
             )
         except ServiceContractError as exc:

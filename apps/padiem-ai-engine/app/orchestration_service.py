@@ -1061,36 +1061,6 @@ class OrchestrationEngineService:
             configure_gateway(pc_gateway)
         return replace(orch_req, agent_step_driver=driver)
 
-    def _pc_resume_driver(
-        self,
-        *,
-        app_id: str,
-        plan: Any,
-        exec_req: ExecutionRequest,
-        ctx: ExecutionContext,
-        subject_id: str | None,
-        payload: Any,
-        tool_kwargs: Mapping[str, Any],
-    ) -> Any:
-        """Rebuild the trusted PC step driver for an approved continuation."""
-        if _canonical_pc_plan(app_id, plan) is None:
-            return None
-        probe = OrchestrationRequest(
-            execution_request=exec_req, context=ctx, app_id=app_id,
-            subject_id=subject_id, agent_plan=plan, **dict(tool_kwargs),
-        )
-        mapping = payload if isinstance(payload, Mapping) else {}
-        attached = self._attach_pc_query_step_driver(
-            app_id=app_id, orch_req=probe, exec_req=exec_req,
-            declared_plan=mapping.get("declared_plan"),
-            pc_action_context=_validated_pc_action_context(mapping),
-            pc_delegation=_validated_pc_delegation(mapping),
-            pc_gateway=_validated_pc_gateway(mapping),
-        )
-        if isinstance(attached, ServiceResponse):
-            return attached
-        return attached.agent_step_driver
-
     @staticmethod
     def _assert_resumed_invocation_matches(
         plan: AgentPlan,
@@ -1823,12 +1793,6 @@ class OrchestrationEngineService:
                     record.pause,
                     tool_kwargs.get("tool_arguments") or {},
                 )
-            pc_driver = self._pc_resume_driver(
-                app_id=app_id, plan=plan, exec_req=exec_req, ctx=ctx,
-                subject_id=subject_id, payload=payload, tool_kwargs=tool_kwargs,
-            )
-            if isinstance(pc_driver, ServiceResponse):
-                return pc_driver
             resume_req = OrchestrationResumeRequest(
                 pause=record.pause,
                 decision=decision,
@@ -1839,7 +1803,6 @@ class OrchestrationEngineService:
                 agent_plan=plan,
                 recovery_policy=rec_policy,
                 max_retries=max_retries,
-                agent_step_driver=pc_driver,
                 **tool_kwargs,
             )
         except ServiceContractError as exc:
@@ -1991,7 +1954,7 @@ class OrchestrationEngineService:
                 result,
                 app_id=app_id,
                 request_fingerprint_value=request_fp,
-                pc_driver=pc_driver,
+                pc_driver=getattr(resume_req, "agent_step_driver", None),
             )
         except ServiceContractError as exc:
             return _service_error(exc.code, exc.safe_message, status_code=exc.status_code)
