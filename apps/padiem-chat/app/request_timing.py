@@ -6,8 +6,14 @@ from functools import wraps
 from threading import Lock
 from time import perf_counter
 
+#: The fixed stage names of the one request timing record. The common-login
+#: callback is split into the stages it runs so the time it spends outside
+#: the identity calls and SQLite reads can be read from the same record.
 STAGES = ('auth', 'edge', 'identity', 'p01', 'b14', 'queue',
-          'sqlite_wait', 'sqlite_execute')
+          'sqlite_wait', 'sqlite_execute',
+          'login_validate_flow', 'login_client_assertion', 'login_token_exchange',
+          'login_account_resolve', 'login_profile_provision', 'login_session_issue',
+          'login_after_issue')
 
 
 class RequestTiming:

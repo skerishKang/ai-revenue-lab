@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import inspect
 import json
 import logging
 import secrets
@@ -19,7 +18,9 @@ from .auth import SESSION_COOKIE, decode_session_claims, oauth_return_target
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
+from .request_timing import measure
 from .session_revocation_guard import session_verdict
+from .shared_login_access_claims import verified_access_claims
 from .swallowed_failure_log import log_swallowed_failure
 
 from .shared_auth_compare_flow import AUTH, TOKEN_URL, ComparisonFlow, _await, _b64, _encoded, _un64
@@ -332,9 +333,7 @@ async def attach_chat_default_session(
     """
 
     try:
-        claims = verifier.verify(access)
-        if inspect.isawaitable(claims):
-            claims = await claims
+        claims = await verified_access_claims(request, verifier, access)
         account_id = claims.get("accountId") if isinstance(claims, dict) else None
         if not isinstance(account_id, str) or not account_id.startswith("sub_"):
             return None
@@ -599,113 +598,120 @@ class SharedLoginFlow(ComparisonFlow):
             last_mark = now
 
         try:
-            states, codes = request.query_params.getlist('state'), request.query_params.getlist('code')
-            if len(states) != 1 or len(codes) != 1 or not codes[0]:
-                raise ValueError('invalid_flow')
-            raw_cookie = request.cookies.get(STATE_COOKIE, '')
-            if not raw_cookie:
-                # #6922: the browser carries no state for this host — the login
-                # was started on another host, more than 10 minutes ago, or
-                # with cookies blocked. The journal names that apart from a
-                # forged cookie and from an expired or foreign state below.
-                raise ValueError('state_cookie_missing')
-            parts = raw_cookie.split('.')
-            if len(parts) != 2:
-                raise ValueError('invalid_cookie')
-            mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
-            if not hmac.compare_digest(mac, parts[1]):
-                raise ValueError('invalid_cookie')
-            state = json.loads(_un64(parts[0]))
-            if (type(state.get('exp')) is not int
-                    or not isinstance(state.get('state'), str)
-                    or not isinstance(state.get('verifier'), str)):
-                raise ValueError('invalid_state')
-            if state['exp'] <= int(self.clock()):
-                raise ValueError('state_expired')
-            if not hmac.compare_digest(state['state'], states[0]):
-                raise ValueError('state_mismatch')
+            with measure('login_validate_flow'):
+                states, codes = request.query_params.getlist('state'), request.query_params.getlist('code')
+                if len(states) != 1 or len(codes) != 1 or not codes[0]:
+                    raise ValueError('invalid_flow')
+                raw_cookie = request.cookies.get(STATE_COOKIE, '')
+                if not raw_cookie:
+                    # #6922: the browser carries no state for this host — the login
+                    # was started on another host, more than 10 minutes ago, or
+                    # with cookies blocked. The journal names that apart from a
+                    # forged cookie and from an expired or foreign state below.
+                    raise ValueError('state_cookie_missing')
+                parts = raw_cookie.split('.')
+                if len(parts) != 2:
+                    raise ValueError('invalid_cookie')
+                mac = _b64(self._mac(b'shared-login', parts[0].encode('ascii')))
+                if not hmac.compare_digest(mac, parts[1]):
+                    raise ValueError('invalid_cookie')
+                state = json.loads(_un64(parts[0]))
+                if (type(state.get('exp')) is not int
+                        or not isinstance(state.get('state'), str)
+                        or not isinstance(state.get('verifier'), str)):
+                    raise ValueError('invalid_state')
+                if state['exp'] <= int(self.clock()):
+                    raise ValueError('state_expired')
+                if not hmac.compare_digest(state['state'], states[0]):
+                    raise ValueError('state_mismatch')
             mark('validate_flow')
             stage = 'client_assertion'
-            assertion = await self._assertion(int(self.clock()))
+            with measure('login_client_assertion'):
+                assertion = await self._assertion(int(self.clock()))
             mark('client_assertion')
             stage = 'exchange'
-            tokens = await _await(self.exchange(TOKEN_URL, {
-                'client_id': self.client_id,
-                'client_assertion_type': 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-                'client_assertion': assertion,
-                'grant_type': 'authorization_code', 'code': codes[0],
-                'redirect_uri': self.callback_for(request), 'code_verifier': state['verifier'],
-            }))
-            if not isinstance(tokens, dict):
-                raise ValueError('invalid_exchange')
-            access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
-            if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
-                raise ValueError('invalid_exchange')
+            with measure('login_token_exchange'):
+                tokens = await _await(self.exchange(TOKEN_URL, {
+                    'client_id': self.client_id,
+                    'client_assertion_type': 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+                    'client_assertion': assertion,
+                    'grant_type': 'authorization_code', 'code': codes[0],
+                    'redirect_uri': self.callback_for(request), 'code_verifier': state['verifier'],
+                }))
+                if not isinstance(tokens, dict):
+                    raise ValueError('invalid_exchange')
+                access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
+                if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
+                    raise ValueError('invalid_exchange')
             mark('exchange')
             stage = 'resolve_account'
-            user = await _await(self.resolve_account(request, access))
-            if not isinstance(user, str) or not user:
-                raise ValueError('unknown_account')
+            with measure('login_account_resolve'):
+                user = await _await(self.resolve_account(request, access))
+                if not isinstance(user, str) or not user:
+                    raise ValueError('unknown_account')
             mark('resolve_account')
             if self.provision_profile is not None:
                 stage = 'provision_profile'
-                await _await(self.provision_profile(request, user, access, tokens))
+                with measure('login_profile_provision'):
+                    await _await(self.provision_profile(request, user, access, tokens))
                 mark('provision_profile')
             stage = 'issue_session'
             from .auth_validation_cache import _state_for_request
             state_obj = _state_for_request(request)
-            if state_obj is not None:
-                shared_flush_ok = True
-                try:
-                    from .shared_session_revoke import flush_pending
-                    shared_flush_ok = await flush_pending(request, user) is True
-                except Exception as exc:
-                    log_swallowed_failure(
-                        logger, event="shared_login_flow",
-                        stage="finish_shared_session_revoke_flush", exc=exc)
-                    shared_flush_ok = False
-                if not shared_flush_ok:
-                    raise ValueError('session_revocation_pending_failed')
-            response = await _await(self.issue_session(request, user, access, refresh))
-            if not isinstance(response, RedirectResponse):
-                raise ValueError('invalid_session_response')
-            response.headers.update(headers)
+            with measure('login_session_issue'):
+                if state_obj is not None:
+                    shared_flush_ok = True
+                    try:
+                        from .shared_session_revoke import flush_pending
+                        shared_flush_ok = await flush_pending(request, user) is True
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            logger, event="shared_login_flow",
+                            stage="finish_shared_session_revoke_flush", exc=exc)
+                        shared_flush_ok = False
+                    if not shared_flush_ok:
+                        raise ValueError('session_revocation_pending_failed')
+                response = await _await(self.issue_session(request, user, access, refresh))
+                if not isinstance(response, RedirectResponse):
+                    raise ValueError('invalid_session_response')
+                response.headers.update(headers)
             mark('issue_session')
-            # #7078 B: register the newly issued padiem-auth session in the
-            # shared cache so local verification maps the subject and permits a
-            # post-password-change fresh login without upstream calls.
-            try:
-                from .auth_validation_cache import _state_for_request, cache_for_request
-                from .config import session_local_verify_enabled
-                state_obj = _state_for_request(request)
-                if session_local_verify_enabled(getattr(state_obj, 'settings', None)):
-                    cache = cache_for_request(request)
-                    verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
-                    if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
-                        claims = await _await(verifier.verify(access))
-                        if isinstance(claims, dict):
-                            exp = claims.get('expiresAt')
-                            await cache.record_allowed_session(
-                                session_id=claims.get('sessionId') or '',
-                                user_id=user,
-                                account_id=claims.get('accountId'),
-                                valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
-                            )
-            except Exception as exc:
-                log_swallowed_failure(
-                    logger, event="shared_login_flow",
-                    stage="finish_record_allowed_session", exc=exc)
-            # Same retry point for a failed external AI credential revocation.
-            # Its failure never revives a session or external credential, so it
-            # stays logged and non-blocking.
-            if state_obj is not None:
+            with measure('login_after_issue'):
+                # #7078 B: register the newly issued padiem-auth session in the
+                # shared cache so local verification maps the subject and permits a
+                # post-password-change fresh login without upstream calls.
                 try:
-                    from .external_token_revoke import flush_pending as flush_external_tokens
-                    await flush_external_tokens(request, user)
+                    from .auth_validation_cache import _state_for_request, cache_for_request
+                    from .config import session_local_verify_enabled
+                    state_obj = _state_for_request(request)
+                    if session_local_verify_enabled(getattr(state_obj, 'settings', None)):
+                        cache = cache_for_request(request)
+                        verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
+                        if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
+                            claims = await verified_access_claims(request, verifier, access)
+                            if isinstance(claims, dict):
+                                exp = claims.get('expiresAt')
+                                await cache.record_allowed_session(
+                                    session_id=claims.get('sessionId') or '',
+                                    user_id=user,
+                                    account_id=claims.get('accountId'),
+                                    valid_until=(float(exp) + 60.0) if isinstance(exp, (int, float)) else None,
+                                )
                 except Exception as exc:
                     log_swallowed_failure(
                         logger, event="shared_login_flow",
-                        stage="finish_external_token_revoke_flush", exc=exc)
+                        stage="finish_record_allowed_session", exc=exc)
+                # Same retry point for a failed external AI credential revocation.
+                # Its failure never revives a session or external credential, so it
+                # stays logged and non-blocking.
+                if state_obj is not None:
+                    try:
+                        from .external_token_revoke import flush_pending as flush_external_tokens
+                        await flush_external_tokens(request, user)
+                    except Exception as exc:
+                        log_swallowed_failure(
+                            logger, event="shared_login_flow",
+                            stage="finish_external_token_revoke_flush", exc=exc)
             # This module's logger has no handler in the host, so log records never
             # reach the journal. Both stage lines below use print (flush=True);
             # they are the lines ops reads, in the same shape.
@@ -809,7 +815,7 @@ class SharedLoginFlow(ComparisonFlow):
                     cache = cache_for_request(request)
                     verifier = getattr(getattr(self, 'auth', None), 'verifier', None)
                     if cache is not None and callable(getattr(cache, 'record_allowed_session', None)) and callable(getattr(verifier, 'verify', None)):
-                        claims = await _await(verifier.verify(access))
+                        claims = await verified_access_claims(request, verifier, access)
                         if isinstance(claims, dict):
                             exp = claims.get('expiresAt')
                             await cache.record_allowed_session(
