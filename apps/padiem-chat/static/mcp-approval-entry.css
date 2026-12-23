@@ -34,3 +34,41 @@
 @media (max-width: 920px) {
   .mcp-approval-entry-status { top: 64px; left: 12px; right: 12px; max-width: none; }
 }
+
+.mcp-approval-notice {
+  position: fixed;
+  top: 64px;
+  right: 20px;
+  z-index: 18;
+  max-width: min(360px, calc(100vw - 32px));
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+}
+.mcp-approval-notice[hidden] { display: none; }
+.mcp-approval-notice button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.mcp-approval-notice button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+@media (max-width: 920px) {
+  .mcp-approval-notice { top: 64px; left: 12px; right: 12px; max-width: none; }
+}

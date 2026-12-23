@@ -92,6 +92,17 @@
   }
   let pendingCount = 0;
   let firstApprovalId = "";
+  function placeNotice() {
+    const notice = root.document.getElementById("mcpApprovalNotice");
+    if (!notice || notice.hidden) return;
+    const feedback = root.document.getElementById("feedbackNotice");
+    let top = 64;
+    if (feedback && !feedback.hidden && typeof feedback.getBoundingClientRect === "function") {
+      const box = feedback.getBoundingClientRect();
+      if (box && box.height > 0) top = Math.max(64, Math.round(box.bottom + 8));
+    }
+    notice.style.top = top + "px";
+  }
   function setPending(count, approvalId) {
     pendingCount = Number.isInteger(count) && count > 0 ? count : 0;
     firstApprovalId = typeof approvalId === "string" && APPROVAL_ID.test(approvalId) ? approvalId : "";
@@ -102,6 +113,7 @@
       ? (root.__padiemLocale?.text?.("mcp-approval-notice", { count: pendingCount }) || "")
       : "";
     notice.hidden = pendingCount < 1;
+    placeNotice();
   }
   function wireNotice() {
     const open = root.document.getElementById("mcpApprovalNoticeOpen");
@@ -111,6 +123,7 @@
       setPending(detail.count, detail.approval_id);
     });
     root.addEventListener("padiem:localechange", () => setPending(pendingCount, firstApprovalId));
+    root.addEventListener("resize", placeNotice);
   }
   function boot() {
     pendingApprovalId = readApprovalId();

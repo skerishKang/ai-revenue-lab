@@ -317,3 +317,75 @@ def test_pending_badge_keeps_aa_contrast_in_every_theme(server):
             assert measured and measured["ratio"] >= 4.5, (theme, measured)
             page.close()
         browser.close()
+
+
+def test_approval_notice_keeps_layout_and_does_not_overlap_controls(server):
+    def composer_top(page):
+        return page.evaluate("() => document.getElementById('composerForm').getBoundingClientRect().top")
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        for width, height in ((1440, 900), (390, 844)):
+            server.state = _State(pending_count=0)
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html",
+                      wait_until="load", timeout=45000)
+            page.wait_for_selector("#composerForm", timeout=15000)
+            without = composer_top(page)
+            page.close()
+
+            server.state = _State(pending_count=1, pending_id=APPROVAL_ID)
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html",
+                      wait_until="load", timeout=45000)
+            page.wait_for_selector("#mcpApprovalNotice:not([hidden])", timeout=15000)
+            page.wait_for_selector("#composerForm", timeout=15000)
+            with_notice = composer_top(page)
+            assert with_notice == without, (width, without, with_notice)
+            result = page.evaluate("""() => {
+              const notice = document.getElementById('mcpApprovalNotice');
+              const button = document.getElementById('mcpApprovalNoticeOpen');
+              const rect = (id) => {
+                const el = document.getElementById(id);
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                  width: r.width, height: r.height };
+              };
+              const overlap = (a, b) => Boolean(a && b && a.width > 0 && b.width > 0
+                && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+              const noticeRect = notice.getBoundingClientRect();
+              const hits = {
+                menu: overlap(noticeRect, rect('mobileMenu')),
+                greeting: overlap(noticeRect, rect('emptyState') && document.querySelector('#emptyState h1').getBoundingClientRect()),
+                composer: overlap(noticeRect, rect('composerForm')),
+              };
+              const style = getComputedStyle(button);
+              return {
+                hits, children: notice.children.length,
+                noticeBackground: getComputedStyle(notice).backgroundColor,
+                buttonBackground: style.backgroundColor, buttonBorder: style.borderTopWidth,
+                scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight,
+                notice: rect('mcpApprovalNotice'),
+              };
+            }""")
+            assert not any(result["hits"].values()), (width, result)
+            assert result["children"] == 1, result
+            assert result["buttonBackground"] in ("rgba(0, 0, 0, 0)", "transparent"), result
+            assert result["buttonBorder"] == "0px", result
+            assert result["scrollHeight"] <= result["innerHeight"] + 1, (width, result)
+
+            feedback = page.evaluate("""() => {
+              const feedback = document.getElementById('feedbackNotice');
+              feedback.hidden = false;
+              window.dispatchEvent(new Event('resize'));
+              const notice = document.getElementById('mcpApprovalNotice');
+              const a = notice.getBoundingClientRect(), b = feedback.getBoundingClientRect();
+              return { noticeTop: a.top, feedbackBottom: b.bottom, overlap: a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top };
+            }""")
+            assert feedback["overlap"] is False, (width, feedback)
+            assert feedback["noticeTop"] >= feedback["feedbackBottom"], (width, feedback)
+            page.close()
+        browser.close()
