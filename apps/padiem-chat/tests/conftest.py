@@ -26,13 +26,6 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-_tests_dir = str(Path(__file__).resolve().parent)
-if _tests_dir not in _sys.path:
-    _sys.path.insert(0, _tests_dir)
-from _support.static_http_keep_alive import install as _install_static_http_keep_alive
-
-_install_static_http_keep_alive()
-
 import httpx
 import pytest
 from starlette import testclient as starlette_testclient
@@ -344,6 +337,10 @@ def pytest_configure(config):
         "markers",
         "allow_network: 외부 네트워크 접속을 허용하는 시험",
     )
+    # #261223: 시험 모듈을 모으기 전에 한 번, 시험용 정적 서버가 연결을 이어 쓰게 한다.
+    from _support import static_http_keep_alive
+
+    static_http_keep_alive.install()
 
 
 @pytest.fixture(autouse=True)
