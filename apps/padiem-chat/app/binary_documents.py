@@ -13,9 +13,9 @@ from padiem_ai_core.document_normalization import (
 from padiem_ai_core.document_parser_boundary import (
     DOCUMENT_PARSER_ISOLATION_UNAVAILABLE,
     parse_binary_document_via_authority,
-    parse_binary_document_via_authority_async,
 )
 
+from .document_read_threads import parse_document_off_loop
 from .documents import DocumentAttachment
 
 
@@ -269,7 +269,7 @@ async def parse_binary_document_item_async(item: Any) -> DocumentAttachment:
     view = _hwp_item_view(item)
     name, media_type, payload = _validated_item_payload(view)
     try:
-        document = await parse_binary_document_via_authority_async(
+        document = await parse_document_off_loop(
             name=name,
             media_type=media_type,
             payload=payload,
