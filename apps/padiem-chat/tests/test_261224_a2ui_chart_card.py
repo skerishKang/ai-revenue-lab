@@ -19,6 +19,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from _support.boot_request_stub_261223 import CONVERSATION_ID  # noqa: E402
 from _support.voice_answer_page_261223 import serve, voice_page  # noqa: E402
 
 MONTHS = [f"{month}월" for month in range(1, 13)]
@@ -218,6 +219,23 @@ def test_the_numbers_open_as_a_table_and_copy_csv_and_txt_carry_them(browser, si
             page.locator(".answer-actions .answer-download").last.click()
         text = Path(txt.value.path()).read_text(encoding="utf-8")
         assert "12월 | 2,300 | 1,450" in text and "createSurface" not in text
+
+
+def test_a_reopened_conversation_draws_the_same_chart(browser, site):
+    answer = fenced(chart_card("line", MONTHS, one(SALES)))
+    stored = {"ok": True, "conversation": {"id": CONVERSATION_ID, "title": "저장된 대화", "project_id": None, "messages": [
+        {"role": "user", "content": "매출 추이를 그래프로"}, {"role": "assistant", "content": answer}]}}
+    with voice_page(browser, site) as chat:
+        ask(chat, answer)
+        first = chat.page.evaluate(LAYOUT)["texts"]
+        chat.page.route(f"**/api/conversations/{CONVERSATION_ID}*", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(stored)))
+        chat.page.evaluate("document.querySelector('.a2ui-surface').dataset.old = '1'")
+        chat.page.get_by_text("저장된 대화", exact=True).first.click()
+        chat.page.wait_for_selector(".a2ui-surface:not([data-old]) .a2ui-chart svg")
+        chat.page.wait_for_timeout(250)
+        assert chat.page.locator(".a2ui-chart").count() == 1
+        assert chat.page.evaluate(LAYOUT)["texts"] == first
 
 
 def test_read_aloud_skips_the_numbers_inside_the_chart(browser, site):
