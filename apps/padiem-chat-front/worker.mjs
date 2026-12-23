@@ -478,7 +478,9 @@ export function createFront({ fetchImpl = (...args) => fetch(...args), now = () 
       "/api/account/delete", "/api/account/shared-delete", "/api/bookai/account/shared-delete",
     ]).has(url.pathname);
     const authCallback = READ_METHODS.has(request.method) && url.pathname === "/auth/shared/callback";
-    const authWrite = !READ_METHODS.has(request.method) && url.pathname.startsWith("/api/auth/");
+    // The login renewal does the same host work, and its answer carries a one-time cookie.
+    const authWrite = !READ_METHODS.has(request.method) && (
+      url.pathname.startsWith("/api/auth/") || url.pathname === "/auth/shared/refresh");
     const voiceSttWrite = !READ_METHODS.has(request.method) &&
       (url.pathname === "/api/voice/live-token" || url.pathname === "/api/voice/transcribe");
     const fileUpload = (request.method === "PATCH" || request.method === "POST") &&

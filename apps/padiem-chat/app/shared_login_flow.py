@@ -10,9 +10,12 @@ import hmac
 import json
 import logging
 import secrets
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
+
+import httpx
 
 from .auth import SESSION_COOKIE, decode_session_claims, oauth_return_target
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -239,9 +242,32 @@ def _retry_later_response(request, headers, stage, code, *,
 # 503 so the browser keeps its retry semantics.
 _REFRESH_REJECTION_CODES = frozenset({
     'invalid_grant', 'invalid_token', 'invalid_client', 'unauthorized_client',
-    'invalid_exchange', 'unknown_account', 'invalid_shared_credential',
+    'unknown_account', 'invalid_shared_credential',
     'invalid_verified_claims', 'invalid_token_endpoint', 'exchange_rejected',
 })
+
+# "Could not ask right now". Only these keep the renewed refresh credential. Every
+# other failure, a missing or inactive account link included, is treated as before.
+_REFRESH_TEMPORARY_CODES = frozenset({
+    'control_plane_identity_unavailable', 'control_plane_rpc_invalid',
+    'identity_authority_storage_error', 'service_rpc_http_failed',
+    'service_rpc_rate_limited', 'jwks_unavailable', 'invalid_jwks',
+})
+
+
+def _refresh_failure_is_temporary(error):
+    seen = set()
+    while isinstance(error, Exception) and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (OSError, httpx.TransportError, sqlite3.OperationalError)):
+            return True
+        code = getattr(error, 'code', None)
+        if not isinstance(code, str) and len(error.args) == 1:
+            code = error.args[0]
+        if isinstance(code, str) and code in _REFRESH_TEMPORARY_CODES:
+            return True
+        error = error.__cause__
+    return False
 
 
 def _refresh_failure_code(error):
@@ -280,12 +306,17 @@ def _finish_failure_code(error, stage):
     return code
 
 
+def _set_refresh_cookie(response, refresh):
+    response.set_cookie(REFRESH_COOKIE, refresh, secure=True, httponly=True,
+                        samesite='lax', path=REFRESH_PATH, max_age=REFRESH_SECONDS)
+    return response
+
+
 def issue_shared_cookies(response, access, refresh):
     """Service host only; refresh is sent only to the common-auth endpoints."""
     response.set_cookie(ACCESS_COOKIE, access, secure=True, httponly=True,
                         samesite='lax', path='/', max_age=ACCESS_SECONDS)
-    response.set_cookie(REFRESH_COOKIE, refresh, secure=True, httponly=True,
-                        samesite='lax', path=REFRESH_PATH, max_age=REFRESH_SECONDS)
+    _set_refresh_cookie(response, refresh)
     # Presentation-only hint: never carries a credential or authorizes access.
     response.set_cookie(MARKER_COOKIE, '1', secure=True, httponly=True,
                         samesite='lax', path='/', max_age=REFRESH_SECONDS)
@@ -744,9 +775,16 @@ class SharedLoginFlow(ComparisonFlow):
         return response
 
     async def refresh(self, request):
-        """The authority owns rotation and the 30-second concurrent-use grace."""
+        """The authority owns rotation and the 30-second concurrent-use grace.
+
+        Once the authority answered, the old refresh credential is spent. A
+        temporary failure after that answers 503 WITH the renewed one, and never
+        with an access cookie: it opens nothing until a later renewal has passed
+        the account and revocation checks below. An unconfirmed credential-change
+        revocation keeps the renewed credential back, so the login ends.
+        """
         headers = {'cache-control': 'no-store', 'referrer-policy': 'no-referrer'}
-        stage = 'refresh_exchange'
+        stage, renewed = 'refresh_exchange', None
         try:
             if not self.origin_allowed(request):
                 return JSONResponse({'error': 'invalid_origin'}, status_code=403, headers=headers)
@@ -761,8 +799,9 @@ class SharedLoginFlow(ComparisonFlow):
             }))
             access, refresh = tokens.get('access_token'), tokens.get('refresh_token')
             if not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh:
-                raise ValueError('invalid_exchange')
-            stage = 'refresh_account'
+                # A broken answer is not the authority refusing the credential.
+                raise ValueError('exchange_invalid_response')
+            stage, renewed = 'refresh_account', refresh
             user = await _await(self.resolve_account(request, access))
             if not isinstance(user, str) or not user:
                 raise ValueError('unknown_account')
@@ -772,6 +811,7 @@ class SharedLoginFlow(ComparisonFlow):
             state_obj = _state_for_request(request)
             local_mode = session_local_verify_enabled(getattr(state_obj, 'settings', None))
             had_pending = False
+            renewed = None  # held back until no revocation is pending
             if state_obj is not None:
                 shared_flush_ok = True
                 try:
@@ -796,6 +836,7 @@ class SharedLoginFlow(ComparisonFlow):
                         stage="refresh_record_auth_revocation", exc=exc)
                 response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
                 return clear_shared_cookies(response)
+            renewed = refresh
             # Same retry point for a failed external AI credential revocation.
             # Its failure never revives a session or external credential, so it
             # stays logged and non-blocking.
@@ -855,7 +896,11 @@ class SharedLoginFlow(ComparisonFlow):
             if code is not None:
                 response = JSONResponse({'error': 'authentication_expired'}, status_code=401, headers=headers)
                 return clear_shared_cookies(response)
-            return JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
+            response = JSONResponse({'error': 'authentication_unavailable'}, status_code=503, headers=headers)
+            if renewed is not None and (
+                    stage == 'refresh_issue' or _refresh_failure_is_temporary(exc)):
+                _set_refresh_cookie(response, renewed)
+            return response
 
     async def logout(self, request):
         headers = {'cache-control': 'no-store'}

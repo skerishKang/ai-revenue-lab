@@ -83,7 +83,10 @@ async def exchange_with_httpx(url, data, *, client=None):
                     # A closed authority rejection. Only recognize this one
                     # allow-listed OAuth error; never expose or log the body.
                     print(f"[shared_login] token exchange status={response.status_code}", flush=True)
-                    rejection_code = 'exchange_rejected'
+                    # Only the authority's own error answer ends a login. A body
+                    # that is missing, broken or not its JSON, and a refusal of
+                    # this host (`invalid_client`), say nothing about the member.
+                    rejection_code = 'exchange_unavailable'
                     error_body = bytearray()
                     try:
                         async for chunk in response.aiter_bytes():
@@ -92,11 +95,13 @@ async def exchange_with_httpx(url, data, *, client=None):
                             error_body.extend(chunk)
                         else:
                             error = json.loads(error_body)
-                            if isinstance(error, dict) and error.get('error') == 'invalid_grant':
+                            reason = error.get('error') if isinstance(error, dict) else None
+                            if reason == 'invalid_grant':
                                 rejection_code = 'invalid_grant'
+                            elif isinstance(reason, str) and reason and reason != 'invalid_client':
+                                rejection_code = 'exchange_rejected'
                     except Exception as exc:
-                        # The response status already determines the existing
-                        # closed-rejection behavior if its optional body is unreadable.
+                        # An unreadable body stays retryable.
                         log_swallowed_failure(
                             _LOG, event="shared_auth_compare_flow",
                             stage="exchange_rejection_body", exc=exc)
