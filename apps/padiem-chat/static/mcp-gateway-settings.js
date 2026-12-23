@@ -11,6 +11,7 @@
   const CLIENTS_API = "/api/account/mcp/oauth/clients";
   const state = {
     tokens: [], approvals: [], links: [], clients: [],
+    recommendedEndpoint: "",
     issued: "", ready: false, busy: false, epoch: 0,
     status: "mcp-settings-loading", clientsReady: false,
   };
@@ -345,12 +346,13 @@
       nodes.approvals.append(item);
     }
   }
-  function paint() { paintDevices(); paintPcLinks(); paintClients(); paintTokens(); paintApprovals(); controls(); }
+  function paint() { paintDevices(); paintPcLinks(); paintClients(); paintTokens(); paintApprovals(); paintEndpoint(); controls(); }
   function reset() {
     ++state.epoch;
     state.tokens = []; state.approvals = []; state.links = []; state.clients = [];
     state.ready = false; state.busy = false; state.clientsReady = false;
     state.status = "mcp-settings-login";
+    state.recommendedEndpoint = "";
     nodes.name.value = "";
     clearIssued(); paint();
   }
@@ -363,6 +365,7 @@
     const epoch = ++state.epoch;
     clearIssued();
     state.ready = false; state.busy = true; state.clientsReady = false;
+    state.recommendedEndpoint = "";
     state.status = "mcp-settings-loading";
     paint();
     try {
@@ -379,6 +382,8 @@
         state.tokens = tokens.body.tokens; state.approvals = approvals.body.approvals;
         state.links = pairings?.status === 200 && pairings.body?.ok === true && Array.isArray(pairings.body.links)
           ? pairings.body.links.filter((link) => link && typeof link.mesh_node_id === "string" && link.mesh_node_id) : [];
+        state.recommendedEndpoint = typeof tokens.body.recommended_endpoint === "string"
+          ? tokens.body.recommended_endpoint : "";
         state.ready = true;
         try {
           const clients = await request(CLIENTS_API);
@@ -464,6 +469,25 @@
     } catch (_) { if (epoch === state.epoch && state.issued) state.status = "mcp-settings-copy-error"; }
     controls();
   }
+  function endpointAddress() {
+    return state.recommendedEndpoint || root.location.origin + "/api/mcp";
+  }
+  function paintEndpoint() {
+    if (nodes.endpoint) nodes.endpoint.value = endpointAddress();
+    if (nodes.endpointCopy) nodes.endpointCopy.textContent = copy("mcp-settings-endpoint-copy");
+  }
+  async function copyEndpoint() {
+    const value = nodes.endpoint ? nodes.endpoint.value : "";
+    if (!value) return;
+    const epoch = state.epoch;
+    try {
+      await root.navigator.clipboard.writeText(value);
+      if (epoch === state.epoch) state.status = "mcp-settings-endpoint-copied";
+    } catch (_) {
+      if (epoch === state.epoch) state.status = "mcp-settings-endpoint-copy-error";
+    }
+    controls();
+  }
   function boot() {
     const byId = (id) => root.document.getElementById(id);
     if (!byId("mcpGatewaySettings")) return;
@@ -477,7 +501,17 @@
       name: byId("mcpGatewayName"), device: byId("mcpGatewayDevice"), expiry: byId("mcpGatewayExpiry"),
       issue: byId("mcpGatewayIssue"),
       endpoint: byId("mcpGatewayEndpoint") };
-    nodes.endpoint.value = root.location.origin + "/api/mcp";
+    const endpointCopy = element("button", "settings-action mcp-gateway-endpoint-copy",
+      copy("mcp-settings-endpoint-copy"));
+    endpointCopy.type = "button";
+    endpointCopy.id = "mcpGatewayEndpointCopy";
+    endpointCopy.setAttribute("style", "margin-top: 8px");
+    endpointCopy.addEventListener("click", () => { void copyEndpoint(); });
+    if (typeof nodes.endpoint.insertAdjacentElement === "function") {
+      nodes.endpoint.insertAdjacentElement("afterend", endpointCopy);
+    }
+    nodes.endpointCopy = endpointCopy;
+    paintEndpoint();
     nodes.issue.addEventListener("click", () => { void issue(); });
     nodes.refresh.addEventListener("click", () => { void load(); });
     nodes.copy.addEventListener("click", () => { void copyToken(); });

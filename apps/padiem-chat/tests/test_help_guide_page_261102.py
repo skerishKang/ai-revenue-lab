@@ -256,9 +256,14 @@ def test_the_external_ai_section_matches_the_consent_screen():
     assert section, "the guide must explain how to connect an external AI"
     body = section.group(0)
     consent = sheets.consent_html()
-    # Consent-page wording, so the guide cannot describe a screen that is not there.
-    for phrase in ("외부 AI 연결 승인", "승인하고 연결", "내 PC의 파일·명령·브라우저 작업"):
-        assert phrase in consent, phrase
+    # The consent page keys resolve through locale-pc-connect.js; the guide must
+    # match the Korean text a person actually sees on that screen.
+    from _support import claw_static
+
+    for key in ("mcp-oauth-title", "mcp-oauth-approve", "mcp-oauth-scope-pc"):
+        phrase = claw_static.locale_value(key, "ko")
+        assert phrase, key
+        assert f'data-locale-key="{key}"' in consent, key
         assert phrase in body, phrase
     assert "https://chat.padiem.net/api/mcp" in body
     assert "폐기" in body
