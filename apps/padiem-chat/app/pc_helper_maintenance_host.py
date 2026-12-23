@@ -28,7 +28,7 @@ from .pc_probe_switch import pc_probe_enabled
 from .pc_helper_registration import (MAX_AGE, SOURCE_SHA256, command_finished, parse_receipt,
                                      parse_refresh_detail)
 from .pc_helper_install import parse_install_receipt
-from .pc_helper_rollout import load_plan
+from .pc_helper_rollout import RolloutNotRecorded, load_plan
 from .pc_helper_version_routes import helper_manifest
 from .pc_updater_self_heal import lane_for
 from .pc_device_pairing_routes import _presence_view
@@ -459,13 +459,17 @@ async def _facts(request, device, now, report=None):
         report["outcome"] = "release_unavailable"
         return None
     report["outcome"] = "load_rollout"
-    rollout = await load_plan(state, manifest)
+    try:
+        rollout = await load_plan(state, manifest)
+    except RolloutNotRecorded:
+        report["outcome"] = "release_not_recorded"
+        return None
     stage = rollout.get("stage") if isinstance(rollout, dict) else None
     report["rollout"] = (
         stage if isinstance(rollout, dict) and rollout.get("initialized") is True
         and stage in ("internal", "percentage", "all", "paused") else "uninitialized_or_invalid")
     return dict(device_id=device, managed_links=links, admin_now=admin, online=online,
-                observation=observation, manifest=manifest, rollout=rollout,
+                observation=observation, manifest=rollout["target"], rollout=rollout,
                 now=now)
 
 

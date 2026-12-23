@@ -9,6 +9,7 @@ Windows ACL and DPAPI. Nothing here reaches a server, a PC or a secret.
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import ExitStack, closing
 from datetime import timedelta
 from pathlib import Path
@@ -110,8 +111,15 @@ def install(gate, monkeypatch):
     app.add_route(routes.PC_PAIRING_INSTALL_FILE_PATH, routes.pc_pairing_install_file, methods=["POST"])
     app.add_route(routes.PC_PAIRING_PATH, routes.pc_pairing_list, methods=["GET"])
     app.state.pc_pairing_install_url = "https://agent.invalid/install"
-    app.state.pc_pairing_user_helper_url = "https://downloads.invalid/helper.exe"
-    app.state.pc_pairing_user_helper_sha256 = "a" * 64
+    release = {"version": "0.3.0-rc1", "sha256": "a" * 64,
+               "download_url": "https://downloads.invalid/pc-helper/0.3.0-rc1/padiem-user-helper.exe"}
+    app.state.pc_pairing_user_helper_url = release["download_url"]
+    app.state.pc_pairing_user_helper_sha256 = release["sha256"]
+    # A new PC is given the recorded release, never the bare deployment value.
+    system.db.execute(
+        "INSERT INTO pc_helper_rollout (singleton, revision, plan_json, updated_at) VALUES (1, 1, ?, 'now')",
+        (json.dumps({"stage": "all", "percent": 10, "stable": release, "target": release}),))
+    system.db.commit()
     app.state.mcp_connector_address = ConnectorAddress(f"https://{DOOR_HOST}", True)
     monkeypatch.setattr(routes, "current_user_id", lambda request: request.headers.get("x-test-user"))
     monkeypatch.setattr(routes, "_now", lambda: system.now)

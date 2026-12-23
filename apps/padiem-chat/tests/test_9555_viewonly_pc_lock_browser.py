@@ -28,7 +28,7 @@ except ImportError:
 STATIC = Path(__file__).resolve().parents[1] / "static"
 THEMES = ("light", "dark")
 WIDTHS = (1440, 390)
-ROLLOUT_BUTTONS = ("opsPcRolloutInitialize", "opsPcRolloutSave",
+ROLLOUT_BUTTONS = ("opsPcRolloutAdopt", "opsPcRolloutSave",
                    "opsPcRolloutNext", "opsPcRolloutPause")
 
 CATALOG = {

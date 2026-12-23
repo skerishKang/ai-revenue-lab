@@ -165,6 +165,10 @@ def maintenance_candidate(*, env, device_id, observation, manifest, rollout, now
         minimum = version_parts(manifest.get("min_supported_version"))
         if current is not None and minimum is not None and current < minimum:
             plan = {"action": "refresh", "reason": "outdated_release"}
+    if plan["action"] == "install" and rollout.get("candidate_pending"):
+        # The dispatch gate compares install bytes with the deployment candidate,
+        # so the recorded release cannot pass it until the candidate is adopted.
+        return None, "candidate_pending"
     fixed = command_for_plan(plan, manifest=manifest, env=env)
     if fixed is None:
         return None, "install_switch_off" if plan["action"] == "install" else plan["reason"]

@@ -14,7 +14,11 @@ from .central_model_control_routes import _central_admin
 from .view_only_privacy import view_only_masked
 from .pc_device_pairing_routes import _body, _now, user_helper_config
 from .auth_routes import current_user_id
-from .pc_helper_rollout import DEVICE_HEADER, change_plan, device_offer, load_plan, summarize
+from .pc_helper_candidate import CandidateMismatch, verify_published
+from .pc_helper_rollout import (
+    DEFAULT_PERCENT, DEVICE_HEADER, adopt_plan, change_plan, load_plan, stored_plan, summarize, updater_offer,
+    RolloutNotRecorded,
+)
 from .pc_helper_pair_release import release_pair_from_helper
 from .pc_helper_registration_routes import PATH as ADMIN_REFRESH_PATH, admin_refresh_updaters, registration_view
 from .pc_helper_update import UPDATER_SHA256, updater_download_url
@@ -71,11 +75,13 @@ async def pc_helper_version(request):
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503,
                             headers=_NO_STORE)
     try:
-        manifest = await device_offer(request.app.state, manifest,
-                                      device_id=request.headers.get(DEVICE_HEADER), install_id=True)
+        manifest = await updater_offer(request.app.state, manifest,
+                                       device_id=request.headers.get(DEVICE_HEADER))
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_helper_version_routes", stage="helper_version_manifest", exc=exc)
+        return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
+    if manifest is None:
         return JSONResponse({"error": "helper_release_unavailable"}, status_code=503, headers=_NO_STORE)
     if _updater_self_refresh_on():
         # #9309: the PC's updater may replace its own script by this pinned file (checked against the SHA-256 there).
@@ -84,39 +90,111 @@ async def pc_helper_version(request):
     return JSONResponse(manifest, headers=_NO_STORE)
 
 
+def _refused(code, status=409):
+    return JSONResponse({"error": code}, status_code=status, headers=_NO_STORE)
+
+
+_ADOPT_KEYS = {"action", "revision", "candidate_sha256", "candidate_manifest_sha256"}
+_STAGE_KEYS = {"action", "percent", "revision", "target_sha256"}
+
+
+def _rollout_body(body) -> bool:
+    if not isinstance(body, dict) or type(body.get("revision")) is not int or body["revision"] < 0:
+        return False
+    if body.get("action") == "adopt":
+        return set(body) == _ADOPT_KEYS
+    return (set(body) == _STAGE_KEYS and body["action"] in ("next", "pause", "percentage")
+            and type(body["percent"]) is int and 1 <= body["percent"] <= 99)
+
+
+async def _adoption(state, body):
+    """The row this adoption writes, or the refusal. Nothing is written here."""
+    candidate = helper_manifest(state)
+    row = await state.pc_device_pairing_store.load_helper_rollout()
+    plan = None if row is None or candidate is None else stored_plan(row, candidate)
+    if candidate is None:
+        return None, _refused("candidate_incomplete")
+    if ((row["revision"] if row else 0) != body["revision"]
+            or candidate["sha256"] != body["candidate_sha256"]
+            or candidate.get("release_manifest_sha256") != body["candidate_manifest_sha256"]):
+        return None, _refused("rollout_changed")
+    try:
+        changed = adopt_plan(plan, candidate)
+        await verify_published(candidate, transport=getattr(state, "pc_helper_candidate_transport", None))
+    except CandidateMismatch as exc:
+        _LOG.warning("pc_helper_candidate_mismatch reason=%s", exc)
+        return None, _refused("candidate_files_mismatch")
+    except ValueError as exc:
+        return None, _refused(str(exc))
+    return changed, None
+
+
+async def _stage_change(state, body):
+    try:
+        plan = await load_plan(state, helper_manifest(state))
+        if plan["revision"] != body["revision"] or plan["target"]["sha256"] != body["target_sha256"]:
+            return None, _refused("rollout_changed")
+    except RolloutNotRecorded:
+        return None, _refused("rollout_not_recorded")
+    try:
+        return change_plan(plan, body["action"], body["percent"]), None
+    except ValueError:
+        return None, _refused("rollout_invalid_transition")
+
+
 async def admin_change_rollout(request):
     denied = await _central_admin(request)
     if denied is not None:
         return denied
     body = await _body(request)
-    if (not isinstance(body, dict) or set(body) != {"action", "percent", "revision", "target_sha256"}
-            or body["action"] not in ("initialize", "next", "pause", "percentage")
-            or type(body["percent"]) is not int or not 1 <= body["percent"] <= 99
-            or type(body["revision"]) is not int or body["revision"] < 0):
-        return JSONResponse({"error": "rollout_invalid"}, status_code=400, headers=_NO_STORE)
+    if not _rollout_body(body):
+        return _refused("rollout_invalid", 400)
     state = request.app.state
     try:
-        plan = await load_plan(state, helper_manifest(state))
-        if (plan["revision"] != body["revision"] or plan["target"]["sha256"] != body["target_sha256"]):
-            return JSONResponse({"error": "rollout_changed"}, status_code=409, headers=_NO_STORE)
-        try:
-            changed = change_plan(plan, body["action"], body["percent"])
-        except ValueError:
-            return JSONResponse({"error": "rollout_invalid_transition"}, status_code=409, headers=_NO_STORE)
+        changed, refusal = await (_adoption if body["action"] == "adopt" else _stage_change)(state, body)
+        if refusal is not None:
+            return refusal
         saved = await state.pc_device_pairing_store.save_helper_rollout(
-            plan=changed, revision=plan["revision"], now=_now())
+            plan=changed, revision=body["revision"], now=_now())
         if not saved:
-            return JSONResponse({"error": "rollout_changed"}, status_code=409, headers=_NO_STORE)
+            return _refused("rollout_changed")
         audit = getattr(state, "ops_audit_store", None)
         if audit is not None:
             await audit.append(actor_user_id=current_user_id(request), action="helper_rollout_change",
-                               target_type="helper_release", target_id=plan["target"]["version"],
-                               detail={"stage": changed["stage"], "percent": changed["percent"]})
+                               target_type="helper_release", target_id=changed["target"]["version"],
+                               detail={"change": body["action"], "stage": changed["stage"],
+                                       "percent": changed["percent"],
+                                       "stable": changed["stable"] and changed["stable"]["version"]})
         return JSONResponse({"ok": True}, headers=_NO_STORE)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_helper_version_routes", stage="admin_change_rollout", exc=exc)
-        return JSONResponse({"error": "rollout_unavailable"}, status_code=503, headers=_NO_STORE)
+        return _refused("rollout_unavailable", 503)
+
+
+def _candidate_view(plan, candidate):
+    """What waits to be adopted, or None when the recorded target is the candidate."""
+    if plan is not None and not plan["candidate_pending"]:
+        return None
+    refusal = None
+    try:
+        adopt_plan(plan, candidate)
+    except ValueError as exc:
+        refusal = str(exc)
+    return {"version": candidate["version"], "sha256": candidate["sha256"],
+            "release_manifest_sha256": candidate.get("release_manifest_sha256"), "refusal": refusal}
+
+
+async def _rollout_view(state, manifest, devices, observations):
+    pairing, store = state.pc_device_pairing_store, state.mesh_device_drive_store
+    row = await pairing.load_helper_rollout()
+    plan = None if row is None else stored_plan(row, manifest)
+    shown = plan or {"initialized": False, "revision": 0, "stage": None, "percent": DEFAULT_PERCENT,
+                     "stable": None, "target": None}
+    managed = set(await pairing.list_managed_device_ids())
+    outcomes = await store.load_rollout_outcomes(sha256=plan["target"]["sha256"]) if plan else {}
+    return {**shown, "candidate": _candidate_view(plan, manifest),
+            "groups": summarize(shown, devices, managed, observations, outcomes)}
 
 
 async def admin_ops_pc_versions(request):
@@ -164,10 +242,7 @@ async def admin_ops_pc_versions(request):
                     request, device=item["device_id"], row=observations[item["device_id"]], now=_now())
         rollout = None
         if manifest and callable(getattr(pairing, "load_helper_rollout", None)):
-            plan = await load_plan(state, manifest)
-            managed = set(await pairing.list_managed_device_ids())
-            outcomes = await store.load_rollout_outcomes(sha256=manifest["sha256"])
-            rollout = {**plan, "groups": summarize(plan, devices, managed, observations, outcomes)}
+            rollout = await _rollout_view(state, manifest, devices, observations)
     except Exception as exc:
         log_swallowed_failure(
             _LOG, event="pc_helper_version_routes", stage="admin_pc_versions", exc=exc)

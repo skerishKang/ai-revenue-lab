@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -299,7 +300,12 @@ def test_helper_version_local_config_still_offers_from_its_own_rollout():
     db = _db({})
     db.connection.execute(
         "CREATE TABLE pc_helper_rollout (singleton INTEGER, revision INTEGER, plan_json TEXT, updated_at TEXT)")
-    request = SimpleNamespace(app=SimpleNamespace(state=_helper_state(_pairing(db))), headers={})
+    from _support.pc_rollout_row import rollout_row
+    from app.pc_helper_version_routes import helper_manifest
+    state = _helper_state(_pairing(db))
+    db.connection.execute("INSERT INTO pc_helper_rollout VALUES (1, 1, ?, 'now')",
+                          (json.dumps(rollout_row(helper_manifest(state))["plan"]),))
+    request = SimpleNamespace(app=SimpleNamespace(state=state), headers={})
     response = run(pc_helper_version(request))
     assert response.status_code == 200
 

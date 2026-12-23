@@ -366,13 +366,13 @@ async def test_conversation_options_endpoint_failure_logs(monkeypatch, caplog):
 
 async def test_pc_helper_version_manifest_failure_logs(monkeypatch, caplog):
     monkeypatch.setattr(phv, "helper_manifest", lambda state: {"version": "1"})
-    monkeypatch.setattr(phv, "device_offer", broken)
+    monkeypatch.setattr(phv, "updater_offer", broken)
     request = _req(state=SimpleNamespace(), headers={})
     await _log(caplog, phv, "helper_version_manifest",
                lambda: phv.pc_helper_version(request))
 
 async def test_pc_helper_version_rollout_failure_logs(monkeypatch, caplog):
-    body = {"action": "initialize", "percent": 10, "revision": 0, "target_sha256": "x"}
+    body = {"action": "next", "percent": 10, "revision": 0, "target_sha256": "x"}
     monkeypatch.setattr(phv, "_central_admin", returns(None))
     monkeypatch.setattr(phv, "_body", returns(body))
     monkeypatch.setattr(phv, "load_plan", broken)
