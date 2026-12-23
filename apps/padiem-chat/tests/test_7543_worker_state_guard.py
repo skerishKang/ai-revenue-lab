@@ -70,6 +70,9 @@ STATEFUL_GLOBALS = {
     ("control_plane_identity_worker.py", "_generation_store"),
     ("control_plane_identity_worker.py", "_product_user_cache"),
     ("document_convert_routes.py", "_BACKGROUND_RUNS"),
+    # #10328 판정: 문서를 읽는 자식 프로세스 중 쉬는 것. 워커마다 따로 두고 회원 내용은 담지
+    # 않는다. 서버가 끝나면 자식도 표준 입력이 닫혀 끝난다.
+    ("document_read_process.py", "_idle"),
     ("identity_cache_metrics.py", "_counts"),
     ("identity_cache_metrics.py", "_rpc_counts"),
     # #9053: the 60 s connector-grade memory, deliberately per worker (a stale
