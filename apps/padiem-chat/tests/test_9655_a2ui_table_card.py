@@ -340,7 +340,7 @@ def _run_in_thread(factory):
     return outcome["value"]
 
 
-async def _chat_route_systems(monkeypatch, *, declared):
+async def _chat_route_systems(monkeypatch, *, declared, question="표로 비교해줘"):
     import httpx
     from app import chat_routes
     from app.auto_grounding import AutoGroundingService
@@ -396,7 +396,7 @@ async def _chat_route_systems(monkeypatch, *, declared):
     )
     app.state.grounded_chat = GroundedChatService(app.state.b14_client, _Provider())
     app.state.auto_grounding = AutoGroundingService(_Provider())
-    payload = {"messages": [{"role": "user", "content": "표로 비교해줘"}]}
+    payload = {"messages": [{"role": "user", "content": question}]}
     if declared:
         payload["a2ui_cards"] = True
 
@@ -424,7 +424,7 @@ def test_chat_route_carries_the_guide_when_declared(monkeypatch):
     assert off and all(MAIL_CARD_GUIDE not in system for system in off)
 
 
-async def _orchestration_route_systems(monkeypatch, *, declared):
+async def _orchestration_route_systems(monkeypatch, *, declared, question="표로 비교해줘"):
     from types import SimpleNamespace
 
     from starlette.requests import Request
@@ -460,7 +460,7 @@ async def _orchestration_route_systems(monkeypatch, *, declared):
 
     monkeypatch.setattr(drive, "resolve_chat_pc_stream_context", _no_pc_context)
     monkeypatch.delenv("PADIEM_CHAT_A2UI_CARDS_ENABLED", raising=False)
-    body = {"messages": [{"role": "user", "content": "표로 비교해줘"}],
+    body = {"messages": [{"role": "user", "content": question}],
             "tier": "free"}
     if declared:
         body["a2ui_cards"] = True

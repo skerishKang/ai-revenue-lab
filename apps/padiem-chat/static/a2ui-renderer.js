@@ -10,7 +10,7 @@
  *     drawn and is reported in the result instead.
  * Product-neutral: no Chat globals are read. The host passes copyText and
  * onAction; the host stylesheet maps the --a2ui-* design tokens.
- * Pilot catalog: Text, Row, Column, Card, Divider, Button, Table; functions
+ * Pilot catalog: Text, Row, Column, Card, Divider, Button, Table, Chart; functions
  * formatString (absolute ${/path} only) and copyText({target}). copyText
  * copies only the text that the target component actually drew, like every
  * other copy button in Chat: a card can never copy a hidden string.
@@ -209,6 +209,10 @@
       return lines.join("\n");
     }
     if (node.classList.contains("a2ui-text")) return node.textContent;
+    if (node.classList.contains("a2ui-chart")) {
+      const lines = Array.from(node.children).filter((part) => part.tagName === "P" && !part.hasAttribute("data-a2ui-chart-note"));
+      return lines.concat(Array.from(node.querySelectorAll(".a2ui-table"))).map(shownText).join("\n");
+    }
     if (node.classList.contains("a2ui-divider")) return "";
     if (node.classList.contains("a2ui-table-wrap")) {
       const table = node.querySelector(".a2ui-table");
@@ -326,6 +330,168 @@
     return "mailto:" + mailAddressSlot(fields.to) + (query.length ? "?" + query.join("&") : "");
   }
 
+  function tableBlock(ctx, headCells, bodyRows, words) {
+    const wrap = element(ctx, "div", "a2ui-table-wrap");
+    const table = element(ctx, "table", "a2ui-table");
+    const thead = element(ctx, "thead", "a2ui-table-head");
+    const headRow = element(ctx, "tr", "a2ui-table-row");
+    for (const text of headCells) {
+      const th = element(ctx, "th", "a2ui-table-cell");
+      th.setAttribute("scope", "col");
+      th.textContent = text;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    const tbody = element(ctx, "tbody", "a2ui-table-body");
+    for (const cells of bodyRows) {
+      const tr = element(ctx, "tr", "a2ui-table-row");
+      for (const text of cells) {
+        const td = element(ctx, "td", "a2ui-table-cell");
+        td.textContent = text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+
+    const block = element(ctx, "div", "a2ui-table-block");
+    const actions = element(ctx, "div", "rich-table-actions");
+    const label = element(ctx, "span", "a2ui-table-label");
+    label.textContent = words ? words.table : "표";
+    const download = element(ctx, "button", "rich-table-download");
+    download.type = "button";
+    download.textContent = words ? words.csv : "CSV 다운로드";
+    const tableIndex = ctx.tableIndex;
+    ctx.tableIndex += 1;
+    const allRows = [headCells].concat(bodyRows);
+    if (typeof ctx.options.downloadCsv !== "function") download.disabled = true;
+    download.addEventListener("click", () => {
+      if (typeof ctx.options.downloadCsv === "function") {
+        ctx.options.downloadCsv(allRows.map((row) => row.slice()), tableIndex);
+      }
+    });
+    actions.append(label, download);
+    block.append(actions, wrap);
+    return block;
+  }
+
+  // ---- chart ---------------------------------------------------------------
+  // Numbers are shown exactly as received. Data that cannot be drawn honestly
+  // is shown as a table (or as plain lines) with the reason, never guessed.
+  const CHART_COPY = Object.freeze({
+    ko: Object.freeze({
+      bar: "막대 그래프", line: "선 그래프", pie: "원 그래프", item: "항목", unit: "단위", blank: "값 없음",
+      table: "표", csv: "CSV 다운로드", open: "숫자 표 보기", detail: "자세한 숫자는 아래 표에 있습니다.",
+      cropped: "변화가 보이도록 0이 아닌 값에서 시작한 그래프입니다.",
+      empty: "그래프로 그릴 자료가 없습니다.",
+      mismatch: "항목 수와 값 수가 달라 그래프로 그리지 않고 받은 내용을 그대로 적었습니다.",
+      notNumber: "숫자가 아닌 값이 있어 표로 보여 드립니다.",
+      kind: "그릴 수 없는 그래프 종류라 표로 보여 드립니다.",
+      notPie: "원 그래프로 비율을 나타낼 수 없는 자료(음수, 빈 값, 합계 0, 여러 묶음)라 표로 보여 드립니다.",
+    }),
+    en: Object.freeze({
+      bar: "Bar chart", line: "Line chart", pie: "Pie chart", item: "Item", unit: "Unit", blank: "No value",
+      table: "Table", csv: "Download CSV", open: "Show the numbers", detail: "The exact numbers are in the table below.",
+      cropped: "The scale does not start at zero, so that the change is visible.",
+      empty: "There is no data to draw.",
+      mismatch: "The number of items and values differ, so the content is listed as received instead of drawn.",
+      notNumber: "Some values are not numbers, so they are shown as a table.",
+      kind: "This chart type cannot be drawn, so the data is shown as a table.",
+      notPie: "A pie chart cannot show this data (negative, missing, all zero or several series), so it is shown as a table.",
+    }),
+  });
+  const CHART_NUMBER = /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+  function chartCell(value) {
+    const text = typeof value === "number"
+      ? String(value).replace(/^-?\d+/, (whole) => whole.replace(/\B(?=(?:\d{3})+$)/g, ","))
+      : toText(value).trim();
+    const number = typeof value === "number" ? value : CHART_NUMBER.test(text) ? Number(text.replace(/,/g, "")) : NaN;
+    return { text, number: Number.isFinite(number) ? number : null };
+  }
+
+  function readChart(def, ctx) {
+    const list = (value) => {
+      const given = isObject(value) && own(value, "@path") ? readPath(ctx.surface.data, value["@path"]) : value;
+      return Array.isArray(given) ? given : [];
+    };
+    const text = (value) => resolve(value, ctx.surface, ctx.errors).trim();
+    const chart = {
+      kind: def.kind, title: text(def.title), unit: text(def.unit),
+      names: list(def.categories).map((name) => toText(name).trim()),
+      series: list(def.series).filter(isObject).map((one) => ({ name: text(one.name), cells: list(one.values).map(chartCell) })),
+    };
+    const cells = chart.series.flatMap((one) => one.cells);
+    const numbers = cells.map((cell) => cell.number).filter((number) => number !== null);
+    chart.low = numbers.reduce((low, number) => Math.min(low, number), Infinity);
+    chart.high = numbers.reduce((high, number) => Math.max(high, number), -Infinity);
+    chart.peak = Math.max(Math.abs(chart.low), Math.abs(chart.high)) || 1;
+    if (!cells.some((cell) => cell.text)) chart.reason = "empty";
+    else if (chart.series.some((one) => one.cells.length !== chart.names.length)) chart.reason = "mismatch";
+    else if (cells.some((cell) => cell.text && cell.number === null)) chart.reason = "notNumber";
+    else if (!["bar", "line", "pie"].includes(chart.kind)) chart.reason = "kind";
+    else if (chart.kind === "pie" && (chart.series.length !== 1 || chart.low < 0 || !chart.high || numbers.length !== cells.length)) chart.reason = "pie";
+    // A bar always starts at zero. A nearly flat line far from zero is cropped, and says so.
+    chart.cropped = chart.kind === "line" && chart.low !== chart.high && chart.low * chart.high > 0
+      && Math.abs(chart.high / chart.peak - chart.low / chart.peak) < 0.25;
+    if (!chart.cropped) {
+      chart.low = Math.min(chart.low, 0);
+      chart.high = Math.max(chart.high, 0);
+    }
+    return chart;
+  }
+
+  function chartNode(def, ctx) {
+    const words = CHART_COPY[/^en/i.test(ctx.doc.documentElement.lang) ? "en" : "ko"];
+    const chart = readChart(def, ctx);
+    const wrap = element(ctx, "div", "a2ui-column a2ui-chart");
+    const say = (text, note) => {
+      const line = element(ctx, "p", "a2ui-text");
+      line.textContent = text;
+      if (note) line.setAttribute("data-a2ui-chart-note", "true");
+      wrap.appendChild(line);
+    };
+    const title = [chart.title, chart.unit && `(${words.unit}: ${chart.unit})`].filter(Boolean).join(" ");
+    if (title) say(title);
+    if (chart.reason) say(words[chart.reason === "pie" ? "notPie" : chart.reason], chart.reason !== "empty");
+    else if (chart.cropped) say(words.cropped, true);
+    if (chart.reason === "empty") return wrap;
+    if (chart.reason === "mismatch") {
+      say(words.item + ": " + chart.names.join(" / "));
+      chart.series.forEach((one) => say(one.name + ": " + one.cells.map((cell) => cell.text || words.blank).join(" / ")));
+      return wrap;
+    }
+    // The shared table-block class frames the chart and lets read-aloud skip every number in it.
+    const frame = element(ctx, "section", "rich-table-block");
+    const table = tableBlock(ctx, [words.item].concat(chart.series.map((one) => one.name)),
+      chart.names.map((name, row) => [name].concat(chart.series.map((one) => one.cells[row].text))), words);
+    wrap.appendChild(frame);
+    if (chart.reason) {
+      frame.appendChild(table);
+      return wrap;
+    }
+    // Until the drawing module is here, and when it cannot load, the numbers stay open as a table.
+    const details = element(ctx, "details", "a2ui-chart-data");
+    const summary = element(ctx, "summary", "a2ui-button a2ui-button--borderless");
+    summary.textContent = "▾ " + words.open;
+    details.append(summary, table);
+    details.open = true;
+    frame.appendChild(details);
+    const names = chart.series.map((one) => one.name).filter(Boolean).join(", ");
+    const about = [words[chart.kind], title, `${words.item} ${chart.names.length}`, names, words.detail].filter(Boolean).join(". ");
+    const draw = () => {
+      if (!ctx.win.PadiemA2uiChart) return false;
+      ctx.win.PadiemA2uiChart.attach(frame, chart, words, about);
+      details.open = false;
+      return true;
+    };
+    if (!draw() && typeof ctx.options.loadChart === "function") {
+      Promise.resolve(ctx.options.loadChart()).then(draw).catch(() => false);
+    }
+    return wrap;
+  }
+
   const BUILDERS = Object.freeze({
     Table(def, ctx) {
       if (!Array.isArray(def.columns) || !Array.isArray(def.rows)) {
@@ -377,51 +543,9 @@
         }
         bodyRows.push(cells);
       }
-      const wrap = element(ctx, "div", "a2ui-table-wrap");
-      const table = element(ctx, "table", "a2ui-table");
-      const thead = element(ctx, "thead", "a2ui-table-head");
-      const headRow = element(ctx, "tr", "a2ui-table-row");
-      for (const text of headCells) {
-        const th = element(ctx, "th", "a2ui-table-cell");
-        th.setAttribute("scope", "col");
-        th.textContent = text;
-        headRow.appendChild(th);
-      }
-      thead.appendChild(headRow);
-      const tbody = element(ctx, "tbody", "a2ui-table-body");
-      for (const cells of bodyRows) {
-        const tr = element(ctx, "tr", "a2ui-table-row");
-        for (const text of cells) {
-          const td = element(ctx, "td", "a2ui-table-cell");
-          td.textContent = text;
-          tr.appendChild(td);
-        }
-        tbody.appendChild(tr);
-      }
-      table.appendChild(thead);
-      table.appendChild(tbody);
-      wrap.appendChild(table);
-
-      const block = element(ctx, "div", "a2ui-table-block");
-      const actions = element(ctx, "div", "rich-table-actions");
-      const label = element(ctx, "span", "a2ui-table-label");
-      label.textContent = "표";
-      const download = element(ctx, "button", "rich-table-download");
-      download.type = "button";
-      download.textContent = "CSV 다운로드";
-      const tableIndex = ctx.tableIndex;
-      ctx.tableIndex += 1;
-      const allRows = [headCells].concat(bodyRows);
-      if (typeof ctx.options.downloadCsv !== "function") download.disabled = true;
-      download.addEventListener("click", () => {
-        if (typeof ctx.options.downloadCsv === "function") {
-          ctx.options.downloadCsv(allRows.map((row) => row.slice()), tableIndex);
-        }
-      });
-      actions.append(label, download);
-      block.append(actions, wrap);
-      return block;
+      return tableBlock(ctx, headCells, bodyRows);
     },
+    Chart: (def, ctx) => chartNode(def, ctx),
     Text(def, ctx) {
       const text = resolve(def.text, ctx.surface, ctx.errors);
       if (text.length > MAX_TEXT_CHARS) {
