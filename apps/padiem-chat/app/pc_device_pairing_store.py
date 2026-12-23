@@ -1809,7 +1809,7 @@ class D1PcPairingStore:
             rows = await self._all(
                 "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 2", value,
             )
-            if len(rows) > 1:
+            if len(rows) > 1:  # tier-limit-keep: 6 계정이 하나인지 가리는 비교, 사용량 상한 아님
                 raise PcAccountNotUnique()
             row = rows[0] if rows else None
         if not isinstance(row, dict) or not row.get("id"):
