@@ -42,12 +42,26 @@ import inspect
 import logging
 from typing import Any
 
-from .connector_dependents_routes import LOOKUP_BUDGET_SECONDS
 from .control_plane_identity import IdentityBridgeError
 from .request_timing import measure
 from .swallowed_failure_log import log_swallowed_failure
 
 _LOG = logging.getLogger(__name__)
+
+
+def reviewed_read_budget_seconds() -> float:
+    """The wait one reviewed check gets: the connector-intent turn budget.
+
+    Not a new number. The connector-intent turn already waits
+    ``CONNECTOR_TOOL_GRANT_INTENT_BUDGET_SECONDS`` for this same truth, and
+    the status projection waits the same, so a check that the turn would
+    have waited for is never reported unchecked by the status screen. It is
+    read at call time because the module that declares it imports this one.
+    """
+
+    from .chat_connector_tools import CONNECTOR_TOOL_GRANT_INTENT_BUDGET_SECONDS
+
+    return CONNECTOR_TOOL_GRANT_INTENT_BUDGET_SECONDS
 
 # B-1B consumes two existing bounded Google OAuth reads for one trusted
 # workspace: the default Gmail / Drive B-0 RPC plus the dedicated Calendar
@@ -687,14 +701,15 @@ async def _reviewed_google_read(
     an upstream message never travels. A malformed answer keeps its
     ``connector_workspace_truth_invalid`` code so the composition can still
     fail closed, while an unanswered or failed read is the caller's to
-    tolerate for its own scope.
+    tolerate for its own scope. The wait is ``reviewed_read_budget_seconds()``:
+    the same budget the connector-intent turn already pays for this truth.
     """
 
     try:
         with measure(stage):
             rows = await asyncio.wait_for(
                 _maybe_await(read(workspace_ref=workspace_ref)),
-                timeout=LOOKUP_BUDGET_SECONDS,
+                timeout=reviewed_read_budget_seconds(),
             )
     except IdentityBridgeError as exc:
         return None, exc

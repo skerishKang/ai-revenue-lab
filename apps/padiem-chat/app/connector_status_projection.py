@@ -60,6 +60,7 @@ already-wired ``app.state`` authorities.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any
 
 from starlette.requests import Request
@@ -89,10 +90,10 @@ from .calendar_session_authority import (
     CalendarSession,
     resolve_calendar_session,
 )
-from .connector_dependents_routes import LOOKUP_BUDGET_SECONDS
 from .connector_workspace_truth import (
     REVIEWED_WORKSPACE_TRUTH_CONNECTORS,
     compose_workspace_connector_truth,
+    reviewed_read_budget_seconds,
 )
 from .control_plane_identity import IdentityBridgeError
 from .request_telemetry import current_request_values
@@ -323,6 +324,14 @@ def _composed_overrides(connectors: Any) -> dict[str, tuple[str, str | None]] | 
     return overrides
 
 
+#: The reviewed row names in the order a published connector lists its
+#: services (drive, gmail, calendar).
+_REVIEWED_SERVICE_ORDER = (
+    _WORKSPACE_TRUTH_TARGETS["google-drive"][0],
+    _WORKSPACE_TRUTH_TARGETS["gmail"][0],
+    _WORKSPACE_TRUTH_TARGETS["google-calendar"][0],
+)
+
 _CALENDAR_SESSION_TO_WORKSPACE_REASON = {
     CALENDAR_SESSION_NO_TRUSTED_AUTHORITY: WORKSPACE_REASON_NO_TRUSTED_AUTHORITY,
     CALENDAR_SESSION_NOT_LINKED: WORKSPACE_REASON_IDENTITY_NOT_LINKED,
@@ -336,6 +345,28 @@ def _row_reasons(reason: str) -> dict[str, str]:
     """One closed fallback reason for every reviewed row."""
 
     return {row_name: reason for row_name, _ in _WORKSPACE_TRUTH_TARGETS.values()}
+
+
+def _unchecked_reviewed_services(
+    overrides: dict[str, tuple[str, str | None]],
+    fallback_reasons: Any,
+) -> tuple[str, ...]:
+    """The reviewed services whose own check did not answer in this answer.
+
+    A row with a published override was answered. A row without one is
+    unchecked only when its closed reason is the unavailable one: a scope that
+    answered but did not report the connector is not this case. The names are
+    the same service names the connector-intent turn already uses.
+    """
+
+    if not isinstance(fallback_reasons, Mapping):
+        return ()
+    return tuple(
+        service
+        for service in _REVIEWED_SERVICE_ORDER
+        if service not in overrides
+        and fallback_reasons.get(service) == WORKSPACE_REASON_TRUTH_UNAVAILABLE
+    )
 
 
 async def _reviewed_workspace_truth_from_session(
@@ -377,8 +408,7 @@ async def _reviewed_workspace_truth_from_session(
     google_oauth_authority = getattr(request.app.state, "google_oauth_workspace_truth", None)
     if identity_authority is None or google_oauth_authority is None:
         return {}, _row_reasons(WORKSPACE_REASON_TRUTH_UNAVAILABLE), False, None
-    if with_grant:
-        _start_grant_state_read(request, session_id)
+    grant_read = _start_grant_state_read(request, session_id) if with_grant else None
 
     try:
         result = await compose_workspace_connector_truth(
@@ -386,6 +416,11 @@ async def _reviewed_workspace_truth_from_session(
             google_oauth_authority=google_oauth_authority,
             session_id=session_id,
         )
+    except asyncio.CancelledError:
+        # The request ended before an answer could be read: the check started
+        # for it ends with it instead of running on behind a cancelled request.
+        _cancel_grant_state_read(grant_read)
+        raise
     except IdentityBridgeError as exc:
         return (
             {},
@@ -503,32 +538,45 @@ _CALENDAR_ROW_CONNECTOR_ID = CALENDAR_CONNECTOR_ID
 _GRANT_READ_TASK_KEY = "connector_status_grant_read"
 
 
-def _start_grant_state_read(request: Request, session_id: str | None) -> None:
+def _start_grant_state_read(request: Request, session_id: str | None) -> Any:
     """Start the Calendar READ grant read as soon as the session is known.
 
     The answer only needs the canonical session the workspace truth already
     proved, so it does not have to wait behind the Google reads. Starting it
     only records one task in this request's own holder; a request without a
     holder (a direct call outside the HTTP telemetry layer) keeps the plain
-    one-after-another order and starts nothing here.
+    one-after-another order and starts nothing here. The started task is
+    returned so a cancelled request can end it.
     """
 
     values = current_request_values()
     if values is None or not isinstance(session_id, str) or not session_id:
-        return
+        return None
     if _GRANT_READ_TASK_KEY in values:
-        return
+        return None
     if getattr(request.app.state, "calendar_read_state_engine_client", None) is None:
+        return None
+    task = asyncio.ensure_future(_read_calendar_read_grant_state(request, session_id))
+    values[_GRANT_READ_TASK_KEY] = task
+    return task
+
+
+def _cancel_grant_state_read(task: Any) -> None:
+    """End a started grant read whose answer will never be read."""
+
+    if not isinstance(task, asyncio.Future) or task.done():
         return
-    values[_GRANT_READ_TASK_KEY] = asyncio.ensure_future(
-        _read_calendar_read_grant_state(request, session_id)
-    )
+    values = current_request_values()
+    if values is not None and values.get(_GRANT_READ_TASK_KEY) is task:
+        values.pop(_GRANT_READ_TASK_KEY, None)
+    task.cancel()
 
 
 async def _read_calendar_read_grant_state(request: Request, session_id: str) -> str:
     """One bounded Engine read of the persisted Calendar READ grant state.
 
-    The read answers inside the existing short lookup budget. A read that does
+    The read answers inside ``reviewed_read_budget_seconds()``, the same
+    budget the connector-intent turn waits for this truth. A read that does
     not answer in time, or fails, is ``unavailable``: it is never folded into
     ``inactive`` and it never holds the workspace rows back.
     """
@@ -537,7 +585,8 @@ async def _read_calendar_read_grant_state(request: Request, session_id: str) -> 
     try:
         with measure("connector_grant_state"):
             state = await asyncio.wait_for(
-                client.read_state(session_id=session_id), timeout=LOOKUP_BUDGET_SECONDS
+                client.read_state(session_id=session_id),
+                timeout=reviewed_read_budget_seconds(),
             )
     except Exception:  # noqa: BLE001 - a failed check is unavailable, never inactive
         return CALENDAR_READ_GRANT_UNAVAILABLE
@@ -633,7 +682,11 @@ async def connectors_status(request: Request) -> JSONResponse:
         gmail_ok = (overrides.get("gmail") or (None,))[0] == WORKSPACE_STATE_CONNECTED
         if calendar_ok and grant_state == CALENDAR_READ_GRANT_INACTIVE:
             calendar_ok = False
-        if drive_ok or calendar_ok or gmail_ok:
+        # A service whose own check did not answer is not an absent service:
+        # a partly unchecked answer seeds nothing, so the next turn asks again
+        # instead of reading a granted-without-it decision for five minutes.
+        unchecked = _unchecked_reviewed_services(overrides, fallback_reasons)
+        if not unchecked and (drive_ok or calendar_ok or gmail_ok):
             seed_connector_grant_cache(
                 current_user_id(request),
                 ConnectorToolGrant(
