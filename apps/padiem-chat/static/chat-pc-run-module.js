@@ -42,10 +42,51 @@
         });
       }
 
+      // Each file of one save request is its own run. Every one of them is followed to its
+      // end, and what already ended stays on the screen beside the later results.
+      async function waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product) {
+        const conversationId = handle.conversation_id;
+        const owner = deps.authState.user;
+        const lines = typeof handle.pc_settled_answer === "string" ? [handle.pc_settled_answer] : [];
+        let failed = handle.pc_settled_failed === true;
+        for (const run of runs) {
+          let result = null;
+          await waitForAcceptedPcRun(article, {
+            run_id: run.run_id, conversation_id: conversationId, collect: (ended) => { result = ended; },
+          }, outboundMessages, signal, product);
+          if (signal.aborted || !article.isConnected || deps.authState.user !== owner
+              || deps.conversationState.getConversationId?.(product) !== conversationId) return;
+          const told = typeof result?.answer === "string" && result.answer_source === "pc_command_result";
+          if (result?.status !== "completed" || !told) failed = true;
+          const line = told ? result.answer : run.no_result;
+          if (typeof line === "string" && line) lines.push(line);
+          resolvedPcRuns.add(run.run_id);
+          const paragraph = document.createElement("p");
+          paragraph.textContent = lines.join("\n");
+          const content = article.querySelector(".assistant-content");
+          content.replaceChildren();
+          content.appendChild(paragraph);
+        }
+        window.PadiemChatLifecycle?.setTaskHint?.(article, null);
+        window.PadiemChatLifecycle?.releasePreparingRuntimeLabel?.(article);
+        deps.showPcRuntimeStatus(article, failed ? "run_failed" : "run_completed");
+        deps.conversationState.setProduct?.(product);
+        deps.conversationState.commitAssistant(outboundMessages, lines.join("\n"));
+        deps.conversationState.setProduct?.(deps.conversationProduct);
+        PadiemChatLifecycle.set(article, failed
+          ? deps.MESSAGE_LIFECYCLE.FAILED : deps.MESSAGE_LIFECYCLE.COMPLETED);
+        if (deps.authState.authenticated) deps.loadRecentConversations();
+      }
+
       async function waitForAcceptedPcRun(article, handle, outboundMessages, signal, product) {
         const { run_id: runId, conversation_id: conversationId } = handle;
         const owner = deps.authState.user;
         if (!runId || !conversationId) return;
+        const runs = Array.isArray(handle.pc_pending_runs)
+          ? handle.pc_pending_runs.filter((run) => typeof run?.run_id === "string" && run.run_id) : [];
+        if (runs.length) {
+          return waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product);
+        }
         // #7543: the chat_pcq row is promoted by a later signed Engine callback.
         // A poll that lands on another worker before that callback commits can
         // answer 404. Treat a short run of 404s as not-yet-promoted and keep
@@ -105,6 +146,10 @@
               deps.showPcRuntimeStatus(article, "tool_started");
             }
             continue;
+          }
+          if (typeof handle.collect === "function") {
+            handle.collect(result);
+            return;
           }
           if (result.status !== "completed" || typeof result.answer !== "string") {
             window.PadiemChatLifecycle?.setTaskHint?.(article, null);

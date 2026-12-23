@@ -95,6 +95,8 @@ def claw_response(response):
         return response
     value = json.loads(response.body)
     terminal = {key: value[key] for key in ("conversation_id", "pc_session", "decision_status")}
+    if "turn_status" in value:
+        terminal["turn_status"] = value["turn_status"]
     terminal["done"] = True
     frames = "event: delta\ndata: " + json.dumps({"delta": value["answer"]}, ensure_ascii=False)
     frames += "\n\nevent: done\ndata: " + json.dumps(terminal, ensure_ascii=False) + "\n\n"
@@ -250,9 +252,13 @@ def _response(result, *, conversation_id, job_id=None):
     answer = (("PC 세션 " + job + " 상태를 확인했습니다.") if shell._valid_job_id(job)
               else "PC 세션 요청을 확인했습니다.")
     if snapshot.get("status") not in {"completed", "waiting_approval"}:
-        answer = "PC 세션 요청을 완료하지 못했습니다. 출력을 읽어 상태를 확인해 주세요."
+        answer = "PC 세션 요청을 끝내지 못했어요. 출력을 읽어 상태를 확인해 주세요."
+    status = snapshot.get("status")
+    turn_status = ("complete" if status == "completed" else
+                   "needs_confirmation" if status == "waiting_approval" else "failed")
     return JSONResponse({"answer": answer, "conversation_id": conversation_id,
         "decision_status": "pc_session", "pc_session": snapshot,
+        "turn_status": turn_status,
         "orchestration": {"events": [], "approval_pause": None, "continuation_ref": None}})
 
 

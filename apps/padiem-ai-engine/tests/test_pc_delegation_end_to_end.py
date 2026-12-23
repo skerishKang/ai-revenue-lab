@@ -120,7 +120,10 @@ def run_turn(monkeypatch, root, *, route, settings, op="delete", path=PATH,
 @pytest.mark.parametrize("op", ["write", "move", "delete"])
 def test_delegated_action_executes_once_and_still_verifies_actual_result(monkeypatch, tmp_path, route, op):
     execution, pc, model = run_turn(monkeypatch, tmp_path, route=route, settings=policy(), op=op)
-    assert execution["answer"] == ANSWER
+    expected = ANSWER
+    if op == "write":
+        expected += "\n\n" + f"저장한 파일: {PATH} ({len(CONTENT.encode())}바이트, 다시 읽어 확인했어요)."
+    assert execution["answer"] == expected
     assert pc.ops == [op]
     assert pc.dispatches[0]["device_id"] == DEVICE_ID
     assert len(model.prompts) == 2
@@ -192,5 +195,8 @@ def test_user_answer_is_a_new_exact_action_request_without_resume_or_double_ques
         user("파일 작업해줘"), {"role": "assistant", "content": first["answer"]}, user("네"),
     ]
     second, pc, model = run_turn(monkeypatch, tmp_path, route=route, settings=settings, op=op, records=records)
-    assert second["answer"] == ANSWER and pc.ops == [op]
+    expected = ANSWER
+    if op == "write":
+        expected += "\n\n" + f"저장한 파일: {PATH} ({len(CONTENT.encode())}바이트, 다시 읽어 확인했어요)."
+    assert second["answer"] == expected and pc.ops == [op]
     assert len(model.prompts) == 2

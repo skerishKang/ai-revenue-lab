@@ -75,6 +75,7 @@ from app.orchestration_service import (
     _parse_continuation_ref,
     _parse_orchestration_options,
     _parse_recovery_policy,
+    _pc_outcome_fields,
     _pc_query_selected_device,
     _validated_pc_tool_arguments,
 )
@@ -344,6 +345,7 @@ class AdmissionBoundOrchestrationEngineService(CanonicalIdempotencyOrchestration
         request: OrchestrationRequest,
     ) -> dict[str, Any]:
         body = result.to_public_dict()
+        body.update(_pc_outcome_fields(getattr(request, "agent_step_driver", None)))
         pause = result.approval_pause
         if pause is None:
             _ACTIVE_TERMINAL_RESULT.set(result)
