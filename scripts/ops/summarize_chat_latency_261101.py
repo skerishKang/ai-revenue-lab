@@ -20,7 +20,9 @@ import warnings
 from typing import Iterable
 
 STAGES = ('auth', 'edge', 'identity', 'p01', 'b14', 'queue',
-          'sqlite_wait', 'sqlite_execute')
+          'sqlite_wait', 'sqlite_execute',
+          'connector_google_state', 'connector_calendar_state',
+          'connector_grant_state')
 APP_ROOT = Path(__file__).resolve().parents[2] / 'apps' / 'padiem-chat' / 'app'
 
 

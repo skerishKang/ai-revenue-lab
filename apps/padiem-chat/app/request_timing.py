@@ -6,8 +6,14 @@ from functools import wraps
 from threading import Lock
 from time import perf_counter
 
+#: The fixed stage names of the one request timing record. The connector
+#: status checks are named one by one so a slow stage can be read from the
+#: existing http_request record: the Control Plane Google connector read, the
+#: dedicated Calendar presence read and the Engine Calendar READ grant read.
 STAGES = ('auth', 'edge', 'identity', 'p01', 'b14', 'queue',
-          'sqlite_wait', 'sqlite_execute')
+          'sqlite_wait', 'sqlite_execute',
+          'connector_google_state', 'connector_calendar_state',
+          'connector_grant_state')
 
 
 class RequestTiming:
