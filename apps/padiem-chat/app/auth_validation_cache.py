@@ -182,6 +182,8 @@ DENYLIST_TTL_SECONDS = 20 * 60
 ACCOUNT_DELETION_TTL_SECONDS = 30 * 60
 _REVOKED_MARKER = '__revoked__'
 _ACCOUNT_DELETION_TAG = 'deny:del'
+#: When a credential change last ended this user's logins. It denies no request.
+_CREDENTIAL_CHANGE_TAG = 'deny:chg'
 _RESERVED_OWNER_PREFIXES = ('deny:', 'allow:')
 _REVOCATION_UPSERT_SQL = (
     "INSERT INTO auth_validation_cache "
@@ -190,6 +192,12 @@ _REVOCATION_UPSERT_SQL = (
     "ON CONFLICT(kind,owner_id,session_hash) DO UPDATE SET "
     "product_user_id=excluded.product_user_id, "
     "valid_until=MAX(auth_validation_cache.valid_until, excluded.valid_until)"
+)
+
+
+_CREDENTIAL_CHANGED_SQL = (
+    "SELECT 1 FROM auth_validation_cache "
+    "WHERE kind='shared' AND owner_id=? AND session_hash=? AND valid_until>=?"
 )
 
 
@@ -572,29 +580,67 @@ class SqliteAuthValidationCache:
         user_id: str,
         account_id: str | None = None,
         valid_until: float | None = None,
+        started_at: float | None = None,
     ) -> None:
-        """Mark a freshly issued/refreshed padiem-auth session and its user mapping."""
+        """Mark a freshly issued/refreshed padiem-auth session and its user mapping.
+
+        With ``started_at`` the session is not marked when a credential change
+        ended this user's logins since then; the same statement decides it.
+        """
         if not (isinstance(session_id, str) and session_id
                 and isinstance(user_id, str) and user_id):
             return
         now = self.clock()
         expiry = max(float(valid_until or 0.0), now + DENYLIST_TTL_SECONDS)
         digest = self._digest(session_id)
-        upsert_sql = (
+        columns = (
             "INSERT INTO auth_validation_cache "
             "(kind, owner_id, session_hash, product_user_id, valid_until) "
-            "VALUES ('shared', ?, ?, ?, ?) "
+        )
+        on_conflict = (
             "ON CONFLICT(kind,owner_id,session_hash) DO UPDATE SET "
             "product_user_id=excluded.product_user_id, valid_until=excluded.valid_until"
         )
-        statements = [
-            self.db.prepare(upsert_sql).bind('allow:sid', digest, user_id, expiry),
-        ]
+        upsert_sql = columns + "VALUES ('shared', ?, ?, ?, ?) " + on_conflict
+        allowed = ('allow:sid', digest, user_id, expiry)
+        if started_at is None:
+            statements = [self.db.prepare(upsert_sql).bind(*allowed)]
+        else:
+            statements = [self.db.prepare(
+                columns + "SELECT 'shared', ?, ?, ?, ? WHERE NOT EXISTS ("
+                + _CREDENTIAL_CHANGED_SQL + ") " + on_conflict
+            ).bind(*allowed, *self._credential_change_key(user_id, started_at))]
         if isinstance(account_id, str) and account_id.startswith('sub_'):
             statements.append(
                 self.db.prepare(upsert_sql).bind(account_id, digest, user_id, expiry)
             )
         await self.db.batch(statements)
+
+    def _credential_change_key(self, user_id: str, started_at: float):
+        return (_CREDENTIAL_CHANGE_TAG, self._digest(user_id),
+                float(started_at) + DENYLIST_TTL_SECONDS)
+
+    async def record_credential_change(self, user_id: str) -> None:
+        """Note, for every worker, that this user's logins have just been ended.
+
+        Call it after the authority confirmed the revocation: a login or renewal
+        that began before this moment then belongs to the ended logins.
+        """
+        await self.db.batch([
+            self.db.prepare(
+                "DELETE FROM auth_validation_cache "
+                "WHERE kind='shared' AND owner_id='allow:sid' AND product_user_id=?"
+            ).bind(user_id),
+            self.db.prepare(_REVOCATION_UPSERT_SQL).bind(
+                _CREDENTIAL_CHANGE_TAG, self._digest(user_id), _REVOKED_MARKER,
+                self.clock() + DENYLIST_TTL_SECONDS),
+        ])
+
+    async def credential_changed_since(self, user_id: str, started_at: float) -> bool:
+        """Whether this user's logins were ended at or after ``started_at``."""
+        return await self._first(
+            _CREDENTIAL_CHANGED_SQL, *self._credential_change_key(user_id, started_at)
+        ) is not None
 
     async def is_revoked(
         self,

@@ -135,9 +135,10 @@ async def test_password_rpc_reset_success_is_silent(monkeypatch, caplog):
         reset_password_failures=reset,
     )
     monkeypatch.setattr(password_rpc, "verify_password_async", _password_ok)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     payload = {"email": "user@example.com", "password": "synthetic-pass-1"}
     with caplog.at_level(logging.WARNING, logger=password_rpc._LOG.name):
-        response = await password_rpc._verify_credentials(None, store, payload)
+        response = await password_rpc._verify_credentials(request, store, payload)
     assert response.status_code == 200
     assert json.loads(response.body)["ok"] is True
     assert _records(caplog, password_rpc._LOG.name) == []
