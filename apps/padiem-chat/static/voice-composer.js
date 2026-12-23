@@ -118,6 +118,7 @@
     let lastFinalId = null;
     let trustedEditOff = null;
     let observer = null;
+    let shellState = shell && shell.dataset ? shell.dataset.state : "";
     let destroyed = false;
     let mounted = false;
     let noticeVisible = false;
@@ -585,7 +586,13 @@
     }
 
     function handleShellState() {
-      invalidate("shell-state-changed");
+      const previous = shellState;
+      shellState = shell.dataset.state;
+      // #261223: sending the first spoken turn moves the first screen to the
+      // chat screen. That is the same voice conversation, so it stays open.
+      const firstTurnSent = previous === "home" && shellState === "chat" &&
+        input.disabled === true && win.PadiemVoiceMenu?.getState?.().live === true;
+      if (!firstTurnSent) invalidate("shell-state-changed");
     }
 
     function handleCompositionStart() {

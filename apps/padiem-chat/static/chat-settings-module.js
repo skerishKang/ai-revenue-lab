@@ -36,6 +36,7 @@
         else deps.settingsDialog.setAttribute("open", "");
         deps.settingsButton.setAttribute("aria-expanded", "true");
         deps.profileToggle.setAttribute("aria-expanded", "true");
+        window.dispatchEvent(new CustomEvent("padiem:settings-open"));
       }
       function closeSettings() {
         if (deps.settingsDialog.open && typeof deps.settingsDialog.close === "function") deps.settingsDialog.close();

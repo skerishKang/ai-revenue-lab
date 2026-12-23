@@ -137,7 +137,15 @@
     const current = key();
     const c = controller;
     if (!c) return;
-    if (c.getState().accountKey !== current) {
+    const before = c.getState();
+    const signedOut = composerStatus().authenticated !== true;
+    if (before.accountKey === "" && current !== "") {
+      // #261223: the first microphone press proves the identity after the mode
+      // was chosen. That is the same account becoming known, so the chosen mode
+      // stays; a turn that was already ended stays ended.
+      c.setAccountKey(current);
+      if (!before.cancelled && !before.invalidated) c.setMode(before.mode);
+    } else if (before.accountKey !== current || (signedOut && currentMode === "live")) {
       c.setAccountKey(current);
       c.setMode("basic");
       // The controller returns to basic on an identity change; the module state
@@ -205,7 +213,9 @@
     if (!liveAPI || typeof liveAPI.create !== "function") return "wiring";
     const status = composerStatus();
     if (status.authKnown !== true || status.authenticated !== true) return "signin";
-    if (!key()) return "wiring";
+    // #261223: voice identity is proved when the microphone is pressed, so
+    // before that proof the icon follows the microphone's own readiness.
+    if (!key() && status.availability !== "ready") return "wiring";
     return "";
   }
 
@@ -469,6 +479,7 @@
 
   win.addEventListener("padiem:auth-state", syncIdentityAndState);
   win.addEventListener("padiem:voice-identity", syncIdentityAndState);
+  win.addEventListener("padiem:voice-availability", syncIdentityAndState);
   win.addEventListener("padiem:localechange", syncIdentityAndState);
   // No composer-input listener is needed any more: which icons exist and what
   // they can do no longer depends on the text in the box (Owner 2026-10-31).

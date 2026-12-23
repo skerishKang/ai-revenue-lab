@@ -200,8 +200,8 @@ def test_the_memory_visibility_gate_requires_an_owner_session() -> None:
     assert 'deps.shell.dataset.state === "claw"' not in body
     assert "clawApprovedMemory.hidden = !show;" in body
     assert "if (clawApprovedDisclosure) clawApprovedDisclosure.hidden = !show;" in body
-    # Loading only ever happens behind the gate.
-    assert "if (show) loadApprovedMemoryList();" in body
+    # Loading only ever happens behind the gate and when its screen is open.
+    assert "if (show && memoryScreenOpen()) loadApprovedMemoryList();" in body
 
 
 # ── behavioural proof: real app.js against a synthetic-fixture DOM shim ──────

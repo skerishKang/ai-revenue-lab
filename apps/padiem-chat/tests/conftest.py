@@ -337,6 +337,10 @@ def pytest_configure(config):
         "markers",
         "allow_network: 외부 네트워크 접속을 허용하는 시험",
     )
+    # #261223: 시험 모듈을 모으기 전에 한 번, 시험용 정적 서버가 연결을 이어 쓰게 한다.
+    from _support import static_http_keep_alive
+
+    static_http_keep_alive.install()
 
 
 @pytest.fixture(autouse=True)

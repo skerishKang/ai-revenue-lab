@@ -177,7 +177,7 @@
   text-align: right;
   pointer-events: none;
 }
-#composerForm .composer-inline-hint[hidden] { display: none; }
+#composerForm .composer-inline-hint[data-tone="progress"] { color: var(--text); }
 /* Legacy mic status remains in live region, not in the visible flow. */
 #composerForm .voice-status--notice {
   position: absolute;
