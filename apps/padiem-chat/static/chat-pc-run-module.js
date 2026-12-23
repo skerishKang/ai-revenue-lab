@@ -267,17 +267,30 @@
           && run.session?.conversation_id === conversationId) || null;
       }
 
+      // The runs this tab is already reading for a reopened conversation.
+      const resumedPcRuns = new Set();
+
       async function resumeUnfinishedPcRun(conversationId) {
         if (!conversationId || !pcResultRecovery) return;
         const unfinished = await deps.findUnfinishedPcRun(conversationId);
         if (!unfinished || resolvedPcRuns.has(unfinished.run_id)) return;
+        // The member may be reading or writing in another conversation by now. This
+        // wait then keeps quiet: no note, and never a jump back to its conversation.
+        const stillOpen = () => {
+          const current = window.PadiemChatConversationState?.getConversationId?.();
+          return current === undefined || current === conversationId;
+        };
         const showWait = () => {
+          if (!stillOpen()) return;
           const elapsed = deps.pcWaitElapsed(unfinished.created_at);
           deps.setNote(elapsed
             ? deps.uiT("pc-elapsed-note", { elapsed })
             : deps.uiT("pc-processing-note"), "status");
         };
         showWait();
+        // Reopening the conversation joins the wait that is already running.
+        if (resumedPcRuns.has(unfinished.run_id)) return;
+        resumedPcRuns.add(unfinished.run_id);
         let result;
         try {
           result = await pcResultRecovery.waitForResult({
@@ -286,6 +299,8 @@
         } catch (_) {
           // The read was cancelled or the tab moved on; the run keeps running.
           return;
+        } finally {
+          resumedPcRuns.delete(unfinished.run_id);
         }
         if (result.kind === "pending") return;
         // This tab will not read that run again. A completed answer lands in the
@@ -293,6 +308,8 @@
         // is still happening, because the client cannot see its outcome and is not
         // the one that decides what a finished PC run said.
         resolvedPcRuns.add(unfinished.run_id);
+        // The answer is stored: opening that conversation later shows it.
+        if (!stillOpen()) return;
         deps.setNote(deps.idleNote());
         if (result.kind === "completed" && result.conversationId === conversationId) {
           await deps.openSavedConversation(conversationId);
