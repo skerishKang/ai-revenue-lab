@@ -190,14 +190,14 @@ def test_approval_card_shows_save_facts_first_and_approved_retry_message(server)
         page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
         card = page.locator("#mcpGatewayApprovals .mcp-settings-approval").first
         text = card.inner_text()
-        for value in ("초안.txt", "C:/업무", "덮어쓰기", "바이트", "남음", "승인", "거절"):
+        for value in ("초안.txt", "C:/업무", "새로 만들거나 덮어쓰기", "B", "남음", "승인", "거절"):
             assert value in text, (value, text)
         fields = page.locator("#mcpGatewayApprovals .mcp-settings-approval .mcp-settings-field")
         first = [fields.nth(i).inner_text() for i in range(5)]
         assert "초안.txt" in first[0]
         assert "C:/업무" in first[1]
-        assert "덮어쓰기" in first[2]
-        assert "바이트" in first[3]
+        assert "새로 만들거나 덮어쓰기" in first[2]
+        assert "B" in first[3]
         assert "남음" in first[4]
         approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
         approve.click()
@@ -387,5 +387,57 @@ def test_approval_notice_keeps_layout_and_does_not_overlap_controls(server):
             }""")
             assert feedback["overlap"] is False, (width, feedback)
             assert feedback["noticeTop"] >= feedback["feedbackBottom"], (width, feedback)
+            page.close()
+        browser.close()
+
+
+def test_approval_cards_cover_save_attachment_edit_move_and_unknown_tools(server):
+    base = dict(APPROVAL)
+    variants = [
+        {**base, "id": "mcpa_" + "1" * 32, "tool_name": "pc_write_attachment",
+         "arguments": {"path": "C:/업무/첨부.pdf", "chat_attachment_id": "file_" + "f" * 32},
+         "attachment_size": 2048},
+        {**base, "id": "mcpa_" + "2" * 32, "tool_name": "pc_move",
+         "arguments": {"path": "C:/업무/원본.txt", "destination": "C:/업무/옮김.txt"}},
+        {**base, "id": "mcpa_" + "3" * 32, "tool_name": "pc_edit",
+         "arguments": {"path": "C:/업무/메모.txt", "old_text": "old", "new_text": "가나다"}},
+        {**base, "id": "mcpa_" + "4" * 32, "tool_name": "pc_write",
+         "arguments": {"path": "C:/업무/큰.txt", "content": "a" * 2048}},
+        {**base, "id": "mcpa_" + "5" * 32, "tool_name": "pc_mystery",
+         "arguments": {"path": "C:/업무/기타.txt"}},
+    ]
+    expected = {
+        variants[0]["id"]: ("첨부 저장", "같은 이름이 있으면 백업하고 바꿉니다", "2.0KB", True, False),
+        variants[1]["id"]: ("옮기기", "C:/업무/원본.txt", "C:/업무/옮김.txt", False, True),
+        variants[2]["id"]: ("내용 고치기", "바꿀 글 크기", "9B", False, False),
+        variants[3]["id"]: ("파일 저장", "새로 만들거나 덮어쓰기", "2.0KB", False, False),
+        variants[4]["id"]: ("pc_mystery", "C:/업무/기타.txt", None, False, False),
+    }
+    server.state = _State(approvals=variants)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        for approval in variants:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html?approval_id={approval['id']}",
+                      wait_until="load", timeout=45000)
+            page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=15000)
+            card = page.locator(f"#mcpGatewayApprovals .mcp-settings-approval[data-approval-id=\"{approval['id']}\"]")
+            text = card.inner_text()
+            tool_name, second, third, allowed_size, forbidden_size = expected[approval["id"]]
+            assert tool_name in text, (approval["tool_name"], text)
+            assert second in text, (approval["tool_name"], text)
+            if third:
+                assert third in text, (approval["tool_name"], text)
+            if approval["tool_name"] == "pc_move":
+                assert "저장 방식" not in text and "크기" not in text, text
+                assert "bytes" not in text
+            if forbidden_size:
+                assert "4.0KB" not in text and "바이트" not in text
+            if approval["tool_name"] == "pc_edit":
+                assert "바꿀 글 크기" in text and "저장 방식" not in text
+            if approval["tool_name"] == "pc_mystery":
+                assert "파일 저장" not in text
+            assert "bytes" not in text
             page.close()
         browser.close()

@@ -29,7 +29,8 @@
     if (!iso) return copy("mcp-settings-never");
     try {
       const d = new Date(iso);
-      return d.toLocaleString("ko-KR", {
+      const locale = root.document.documentElement.lang === "en" ? "en-US" : "ko-KR";
+      return d.toLocaleString(locale, {
         year: "numeric", month: "2-digit", day: "2-digit",
         hour: "2-digit", minute: "2-digit",
       });
@@ -326,33 +327,66 @@
     }
     return bytes;
   }
-  function approvalSaveFacts(approval) {
-    const args = approval.arguments || {};
-    if (!["pc_write", "pc_write_attachment", "pc_edit", "pc_move"].includes(approval.tool_name)) return null;
-    const path = approval.tool_name === "pc_move"
-      ? (args.destination || args.destination_path || args.path)
-      : args.path;
-    if (typeof path !== "string" || !path) return null;
-    const normalized = path.replace(/\\/g, "/");
+  const TOOL_LABEL_KEYS = {
+    pc_write: "mcp-tool-pc-write",
+    pc_write_attachment: "mcp-tool-pc-write-attachment",
+    pc_edit: "mcp-tool-pc-edit",
+    pc_move: "mcp-tool-pc-move",
+    pc_delete: "mcp-tool-pc-delete",
+    pc_mkdir: "mcp-tool-pc-mkdir",
+  };
+  function approvalToolLabel(toolName) {
+    const key = TOOL_LABEL_KEYS[toolName];
+    return key ? copy(key) : toolName;
+  }
+  function splitTargetPath(path) {
+    const normalized = String(path).replace(/\\/g, "/");
     const cut = normalized.lastIndexOf("/");
     const fileName = cut >= 0 ? normalized.slice(cut + 1) : normalized;
     const folder = cut > 0 ? normalized.slice(0, cut) : copy("mcp-settings-folder-current");
-    let modeKey = "mcp-settings-write-overwrite";
-    if (args.mode === "append") modeKey = "mcp-settings-write-append";
-    else if (args.overwrite === false) modeKey = "mcp-settings-write-new";
-    else if (args.mode === "overwrite" || args.overwrite === true) modeKey = "mcp-settings-write-overwrite";
-    let size = null;
-    if (typeof args.content === "string") size = utf8Bytes(args.content);
-    else if (typeof args.new_text === "string") size = utf8Bytes(args.new_text);
-    else if (Number.isInteger(approval.attachment_size)) size = approval.attachment_size;
-    else if (Number.isInteger(args.size_bytes)) size = args.size_bytes;
-    return {
-      fileName: fileName || approval.attachment_name || copy("mcp-settings-size-unknown"),
-      folder,
-      mode: copy(modeKey),
-      size: size === null ? copy("mcp-settings-size-unknown") : copy("mcp-settings-size-bytes", { count: size }),
-      remaining: approvalRemaining(approval.expires_at),
-    };
+    return { fileName, folder };
+  }
+  function approvalSizeText(size) {
+    if (!Number.isFinite(size) || size < 0) return copy("mcp-settings-size-unknown");
+    if (size < 1024) return copy("mcp-settings-size-short", { count: size });
+    if (size < 1024 * 1024) {
+      const value = size / 1024;
+      return copy("mcp-settings-size-kb", { count: value.toFixed(value < 10 ? 1 : 0) });
+    }
+    const value = size / (1024 * 1024);
+    return copy("mcp-settings-size-mb", { count: value.toFixed(value < 10 ? 1 : 0) });
+  }
+  function approvalSaveFacts(approval) {
+    const args = approval.arguments || {};
+    const tool = approval.tool_name;
+    const remaining = approvalRemaining(approval.expires_at);
+    if (tool === "pc_move") {
+      const source = args.path || args.source_path || args.source;
+      const destination = args.destination || args.destination_path;
+      if (typeof source !== "string" || !source) return null;
+      return { kind: "move", source, destination: typeof destination === "string" ? destination : "", remaining };
+    }
+    if (!["pc_write", "pc_write_attachment", "pc_edit"].includes(tool)) return null;
+    if (typeof args.path !== "string" || !args.path) return null;
+    const target = splitTargetPath(args.path);
+    const fileName = target.fileName || approval.attachment_name || copy("mcp-settings-size-unknown");
+    if (tool === "pc_write_attachment") {
+      const size = Number.isInteger(approval.attachment_size) ? approval.attachment_size : null;
+      return { kind: "save", fileName, folder: target.folder,
+        mode: copy("mcp-settings-write-attachment"),
+        size: approvalSizeText(size), remaining };
+    }
+    if (tool === "pc_edit") {
+      const size = typeof args.new_text === "string" ? utf8Bytes(args.new_text) : null;
+      return { kind: "save", fileName, folder: target.folder,
+        sizeLabel: "mcp-settings-edit-size", size: approvalSizeText(size), remaining };
+    }
+    const size = typeof args.content === "string" ? utf8Bytes(args.content) : null;
+    const mode = args.mode === "append"
+      ? copy("mcp-settings-write-append")
+      : copy("mcp-settings-write-new-or-overwrite");
+    return { kind: "save", fileName, folder: target.folder, mode,
+      size: approvalSizeText(size), remaining };
   }
   function approvalRemaining(expiresAt) {
     const expires = Date.parse(expiresAt);
@@ -397,11 +431,15 @@
       const item = element("li", "mcp-settings-card mcp-settings-approval");
       item.dataset.approvalId = approval.id;
       const facts = approvalSaveFacts(approval);
-      if (facts) {
+      if (facts && facts.kind === "move") {
+        field(item, "mcp-settings-source", facts.source);
+        if (facts.destination) field(item, "mcp-settings-destination", facts.destination);
+        field(item, "mcp-settings-remaining", facts.remaining);
+      } else if (facts) {
         field(item, "mcp-settings-file-name", facts.fileName);
         field(item, "mcp-settings-folder", facts.folder);
-        field(item, "mcp-settings-write-mode", facts.mode);
-        field(item, "mcp-settings-size", facts.size);
+        if (facts.mode) field(item, "mcp-settings-write-mode", facts.mode);
+        if (facts.size) field(item, facts.sizeLabel || "mcp-settings-size", facts.size);
         field(item, "mcp-settings-remaining", facts.remaining);
       }
       if (approval.status === "pending") {
@@ -412,13 +450,14 @@
       }
       field(item, "mcp-settings-connection", approval.token_name);
       field(item, "mcp-settings-device", pcName(approval.device_id));
-      field(item, "mcp-settings-tool", approval.tool_name);
-      field(item, "mcp-settings-expires", approval.expires_at);
+      field(item, "mcp-settings-tool", approvalToolLabel(approval.tool_name));
+      field(item, "mcp-settings-expires", formatDateTime(approval.expires_at));
       const args = approval.arguments || {};
       const labels = { path: "mcp-settings-path", source: "mcp-settings-source", source_path: "mcp-settings-source",
         destination: "mcp-settings-destination", destination_path: "mcp-settings-destination", content: "mcp-settings-content" };
+      const skipLabels = facts && facts.kind === "move" ? new Set(["path", "destination", "source_path", "destination_path"]) : new Set();
       for (const [key, value] of Object.entries(args)) {
-        if (labels[key] && typeof value === "string") field(item, labels[key], value);
+        if (!skipLabels.has(key) && labels[key] && typeof value === "string") field(item, labels[key], value);
       }
       const details = element("details", "mcp-settings-arguments");
       details.open = true;
