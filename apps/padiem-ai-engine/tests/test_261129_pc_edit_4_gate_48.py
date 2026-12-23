@@ -7,6 +7,7 @@ import json
 from unittest.mock import Mock
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result
 
 from app.orchestration_service import OrchestrationEngineService, _parse_agent_plan
 from app.claw_pc_query_step_driver import _PC_STEP_ARGUMENT_KEYS
@@ -128,8 +129,9 @@ def test_real_chat_to_core_to_engine_attach_to_edit_decision(monkeypatch):
     async def no_sleep(seconds):
         return None
 
-    monkeypatch.setattr(driver, "_pc_normalize_path", normalize)
-    monkeypatch.setattr(driver, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_handler, "_pc_normalize_path", normalize)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", signed)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     owner = ("subject", "run_pc_edit_48", "padiem-chat", "dev_" + "a" * 32)
     token = driver._PC_QUERY_OWNER.set(owner)

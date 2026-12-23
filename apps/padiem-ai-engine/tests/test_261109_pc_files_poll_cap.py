@@ -20,9 +20,10 @@ import pytest
 
 from app import claw_pc_query_step_driver as driver
 
-ENGINE_SOURCE = (
-    Path(__file__).resolve().parents[1] / "app" / "claw_pc_query_step_driver.py"
-).read_text(encoding="utf-8")
+ENGINE_SOURCE = "\n".join(
+    (Path(__file__).resolve().parents[1] / "app" / name).read_text(encoding="utf-8")
+    for name in ("pc_file_transport.py", "pc_file_handler.py", "pc_file_search.py")
+)
 
 
 def test_the_files_ladder_cap_is_one_second_and_the_budget_is_untouched():
