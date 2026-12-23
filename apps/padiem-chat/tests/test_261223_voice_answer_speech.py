@@ -237,6 +237,10 @@ def test_code_tables_addresses_and_marks_are_not_read_out(browser, site):
         for left_out in ("secret", "표안의값", "http", "example", "출처", "[1]", "**", "#", "|", "`"):
             assert left_out not in read, read
         assert "코드는 화면에서" in read and "표는 화면에서" in read, read
+        chat.type_and_send("in English")
+        chat.wait_turn(2)
+        chat.answer("Here is the code.\n\n```js\nlet a = 1;\n```")
+        assert chat.spoken()[-1] == "Here is the code. Please see the code on the screen."
 
 
 def test_the_voice_follows_the_language_of_the_answer(browser, site):

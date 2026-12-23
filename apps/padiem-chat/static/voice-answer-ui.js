@@ -26,11 +26,11 @@
   let speakToken = 0;
   let knownIdentity = null;
   const ko = () => /^ko/i.test(doc.documentElement.lang || "ko");
-  // Spoken text only, in the language of the answer.
-  const SKIPPED = Object.freeze({
-    ko: {code: "코드는 화면에서 확인해 주세요.", table: "표는 화면에서 확인해 주세요."},
-    en: {code: "Please see the code on the screen.", table: "Please see the table on the screen."},
-  });
+  // Spoken notes come from the locale catalogue, in the language of the answer.
+  function localeText(key, lang) {
+    const locale = win.__padiemLocale;
+    return locale && typeof locale.text === "function" ? locale.text(key, null, lang) : "";
+  }
   const NOT_ANSWER = ".reference-note, .web-grounding-notice, .pc-scope-notice, .claw-recovery-truth, .research-summary";
 
   function answerLanguage(text) {
@@ -59,8 +59,10 @@
       node.replaceWith(mark);
       return mark;
     });
-    const notes = SKIPPED[answerLanguage(copy.textContent) === "ko-KR" ? "ko" : "en"];
-    marks.forEach(function (mark, i) { mark.data = "\n" + (isTable[i] ? notes.table : notes.code) + "\n"; });
+    const lang = answerLanguage(copy.textContent) === "ko-KR" ? "ko" : "en";
+    marks.forEach(function (mark, i) {
+      mark.data = "\n" + localeText(isTable[i] ? "voice-read-table" : "voice-read-code", lang) + "\n";
+    });
     copy.querySelectorAll("p, li, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (node) {
       node.append("\n");
     });

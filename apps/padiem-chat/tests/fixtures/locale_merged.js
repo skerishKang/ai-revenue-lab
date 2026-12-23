@@ -229,6 +229,8 @@
       "voice-call-stopped": "중지됨",
       "voice-call-error": "오류",
       "voice-call-speaking": "답 읽는 중",
+      "voice-read-code": "코드는 화면에서 확인해 주세요.",
+      "voice-read-table": "표는 화면에서 확인해 주세요.",
       "voice-call-idle": "대기",
       "voice-call-mute": "음소거",
       "voice-call-end": "통화 종료",
@@ -1587,6 +1589,8 @@
       "voice-call-stopped": "Stopped",
       "voice-call-error": "Error",
       "voice-call-speaking": "Reading the answer",
+      "voice-read-code": "Please see the code on the screen.",
+      "voice-read-table": "Please see the table on the screen.",
       "voice-call-idle": "Idle",
       "voice-call-mute": "Mute",
       "voice-call-end": "End call",
@@ -3180,7 +3184,7 @@
 
   window.__padiemLocale = {
     VALID: VALID_LOCALES.slice(), apply, getCurrent, getUrlLocale, getChosen: () => chosenLocale,
-    text: (key, variables = null) => text(key, getCurrent(), variables),
+    text: (key, variables = null, lang = getCurrent()) => text(key, lang, variables),
     errorMessage, isNetworkErrorMessage,
     localizeExisting: () => localizeExistingDynamicControls(getCurrent())
   };
