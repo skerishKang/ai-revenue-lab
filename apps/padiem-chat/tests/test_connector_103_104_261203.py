@@ -171,7 +171,10 @@ def test_handler_uses_the_wire_mark_for_a_file_target(monkeypatch):
                                  "exit_code": None}}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    handler_globals = driver._make_pc_file_handler.__globals__
+    result_globals = driver._pc_normalize_path.__globals__
+    monkeypatch.setitem(handler_globals, "_signed_files_call", fake_call)
+    monkeypatch.setitem(result_globals, "_signed_files_call", fake_call)
 
     async def _no_sleep(_seconds):
         return None

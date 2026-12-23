@@ -72,7 +72,7 @@ async def _job_action_result(result, *, owner, service, request_factory, secret,
     if result.get("state") not in {"done", "failed"}:
         return result
     from app.pc_action_verification import unavailable_action, verify_pc_action
-    from app.claw_pc_query_step_driver import _pc_write_result
+    from app.pc_file_result import _pc_write_result
     verification = unavailable_action(op, path, destination=operation.get("destination"))
     try:
         response = await signed_call(service=service, request_factory=request_factory,

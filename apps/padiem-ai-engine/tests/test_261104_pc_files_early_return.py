@@ -15,6 +15,7 @@ import json
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result, pc_file_transport
 from app.claw_pc_query_step_driver import (
     PC_FILES_WAIT_ENV,
     PC_LIST_FILES_TOOL_ID,
@@ -76,7 +77,8 @@ def _install(monkeypatch, *, state: str = "done", file_path: str | None = None) 
             }}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
     return modes
 
@@ -90,7 +92,8 @@ def _handler(op: str, tool_id: str):
 
 def test_list_hands_the_job_id_back_when_the_pc_is_still_working(monkeypatch):
     modes = _install(monkeypatch, state="pending")
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 0.0)
 
     result = asyncio.run(_handler("list", PC_LIST_FILES_TOOL_ID)({"path": "."}))
 
@@ -119,7 +122,8 @@ def test_list_still_answers_with_the_result_inside_the_wait(monkeypatch):
 
 def test_continuation_reads_the_same_dispatch_without_staging(monkeypatch):
     modes = _install(monkeypatch, file_path="docs")
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 0.0)
 
     result = asyncio.run(_handler("list", PC_LIST_FILES_TOOL_ID)({"job_id": DISPATCH_ID}))
 
@@ -154,7 +158,8 @@ def test_continuation_of_a_read_keeps_the_read_lane(monkeypatch):
                                  "termination": "exited", "exit_code": 0}}
         raise AssertionError("unexpected mode " + str(mode))
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", fake_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_call)
     result = asyncio.run(_handler("read", PC_READ_FILE_TOOL_ID)({"job_id": DISPATCH_ID}))
 
     assert modes == ["command_status", "result"]

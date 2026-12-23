@@ -477,7 +477,8 @@ class PcToolsTurnRuntime:
                                  and not any(ord(c) < 32 for c in args["path"]))
             )
         if not valid_args:
-            from app.claw_pc_query_step_driver import _pc_refusal, _PC_QUERY_OWNER
+            from app.pc_file_refusal import _pc_refusal
+            from app.pc_file_transport import _PC_QUERY_OWNER
             print("pc_files_chat_call mode=arguments stage=pc_file_arguments_invalid", flush=True)
             token = _PC_QUERY_OWNER.set((self.payload["subject_id"], self.payload["session_id"],
                                          self.payload["app_id"], self.context["device_id"]))
@@ -555,7 +556,7 @@ class PcToolsTurnRuntime:
             "agent_definition", "compiled_agent_profile", "tool_authorization", "tool_runtime",
         )):
             raise OrchestrationError("pc_tool_admission_failed", "PC tool authority is unavailable.")
-        from app.claw_pc_query_step_driver import _PC_QUERY_OWNER
+        from app.pc_file_transport import _PC_QUERY_OWNER
         from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
         # The model never supplies owner/device; they come from admitted context.
         from app.orchestration_service import _pc_query_stream_owner

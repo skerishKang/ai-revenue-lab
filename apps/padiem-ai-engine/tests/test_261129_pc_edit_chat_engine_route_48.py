@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result
 from app.orchestration_service import (
     OrchestrationEngineService, ServiceContractError, _parse_agent_plan,
 )
@@ -149,8 +150,9 @@ def test_chat_to_engine_edit_through_fake_pc_result(monkeypatch, text, replace_a
     async def no_sleep(_seconds):
         return None
 
-    monkeypatch.setattr(driver, "_pc_normalize_path", normalize)
-    monkeypatch.setattr(driver, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_handler, "_pc_normalize_path", normalize)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", signed)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     token = driver._PC_QUERY_OWNER.set(OWNER)
     try:

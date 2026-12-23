@@ -1206,9 +1206,10 @@ async def _engine_services_for_env(env: Any) -> EngineServices:
         from app.pc_context_budget import catalog_compaction_budget
         from app.compaction_d1 import D1ContextArchive
         from app.claw_pc_query_step_driver import (
-            CHAT_APP_ID, build_chat_pc_query_tool_binding,
+            build_chat_pc_query_tool_binding,
             build_claw_pc_query_tool_binding, build_live_pc_query_driver,
         )
+        from kagent.pc_query_adapter import CHAT_APP_ID
         pc_binding = build_claw_pc_query_tool_binding(
             service=chat_service, request_factory=Request, secret=desktop_secret,
             runtime=desktop_binding.tool_runtime,

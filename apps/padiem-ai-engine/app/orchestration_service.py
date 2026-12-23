@@ -2218,7 +2218,7 @@ class OrchestrationEngineService:
         # closed without it (pc_query_admission_required) and no Chat dispatch
         # is ever created. Bind the owner only for the exact canonical
         # PC-query plan; every other stream keeps the unset default.
-        from app.claw_pc_query_step_driver import _PC_QUERY_OWNER, _PC_PROGRESS_SINK
+        from app.pc_file_transport import _PC_QUERY_OWNER, _PC_PROGRESS_SINK
         from kagent.pc_query_adapter import PC_QUERY_RUN_SCOPE
 
         declared_identity_token = None

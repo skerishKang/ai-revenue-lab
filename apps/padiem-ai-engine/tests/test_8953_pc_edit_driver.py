@@ -12,6 +12,7 @@ import json
 import pytest
 
 from app import claw_pc_query_step_driver as driver
+from app import pc_file_handler, pc_file_result, pc_file_transport
 from app.pc_action_verification import mutation_observation, verify_pc_action
 
 RUN = "run_8953_edit"
@@ -127,8 +128,9 @@ def test_edit_handler_returns_verified_observation_instead_of_raw_finished_comma
     async def no_sleep(_seconds):
         return None
 
-    monkeypatch.setattr(driver, "_pc_normalize_path", normalize)
-    monkeypatch.setattr(driver, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_handler, "_pc_normalize_path", normalize)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", signed)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     try:
         handler = driver._make_pc_file_handler(
@@ -161,9 +163,11 @@ def test_two_different_edits_to_the_same_path_have_distinct_receipts(monkeypatch
         raise AssertionError(mode)
     async def no_sleep(_):
         return None
-    monkeypatch.setattr(driver, "_pc_normalize_path", normalize)
-    monkeypatch.setattr(driver, "_signed_files_call", signed)
-    monkeypatch.setattr(driver, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_normalize_path", normalize)
+    monkeypatch.setattr(pc_file_handler, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", signed)
+    monkeypatch.setattr(pc_file_transport, "_pc_files_wait_seconds", lambda: 0.0)
+    monkeypatch.setattr(pc_file_handler, "_pc_files_wait_seconds", lambda: 0.0)
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
     try:
         handler = driver._make_pc_file_handler(
