@@ -24,6 +24,7 @@ from .chat_attachment_links import (
 from .conversation_purge import DEFAULT_BATCH as _DEFAULT_BATCH
 from .conversation_purge import DEFAULT_RETENTION_DAYS, full_context_keys_for_rows, retention_days_from_env
 from .project_files import original_object_missing, project_file_trash_expired
+from .purged_conversation_text import leftover_text_statements
 
 _ORIGINAL_MEDIA = frozenset({
     "extracted/pdf", "extracted/docx", "extracted/hwpx",
@@ -262,13 +263,12 @@ async def purge_expired_trashed_projects(
                 cleanup.extend(attachment_row_delete_statements(released))
             for sql, values in cleanup:
                 await binding.prepare(sql).bind(*values).run()
-        for conversation in conversations:
-            await binding.prepare(
-                "DELETE FROM messages WHERE conversation_id=?"
-            ).bind(conversation.get("id")).run()
-        await binding.prepare(
-            "DELETE FROM conversations WHERE user_id=? AND project_id=?"
-        ).bind(user_id, project_id).run()
+        # One batch: the leftovers are found through the messages it deletes.
+        await binding.batch([binding.prepare(sql).bind(*values) for sql, values in (
+            *(("DELETE FROM messages WHERE conversation_id=?", (cid,)) for cid in conversation_ids),
+            ("DELETE FROM conversations WHERE user_id=? AND project_id=?", (user_id, project_id)),
+            *await leftover_text_statements(binding, user_id, conversation_ids),
+        )])
         result["conversations"] += len(conversations)
         outcome = await binding.prepare(
             "DELETE FROM projects WHERE id=? AND user_id=? "

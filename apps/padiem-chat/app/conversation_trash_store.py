@@ -25,6 +25,7 @@ from .history_errors import HistoryError
 from .history_rows import _project_from_row
 from .history_text import _now_iso
 from .project_files import _changed_row_count, original_object_missing, project_file_trash_expired
+from .purged_conversation_text import leftover_text_statements
 from .trash_cursor import trash_after_sql, trash_page
 
 _LOG = logging.getLogger(__name__)
@@ -226,6 +227,9 @@ async def purge_conversation(
         *attachment_row_delete_statements(released),
     ]
     try:
+        # Read while the messages are still here; run once the row is gone.
+        leftover = await leftover_text_statements(
+            getattr(store, "db", None), user_id, [conversation_id])
         await store._batch_run([
             *attachment_rows,
             (
@@ -239,6 +243,7 @@ async def purge_conversation(
                 "AND deleted_at IS NOT NULL AND purging_at=?",
                 (conversation_id, user_id, scope, claim),
             ),
+            *leftover,
         ])
     except Exception:
         _LOG.warning("conversation permanent delete failed")
@@ -279,5 +284,7 @@ async def delete_project_conversations(store: Any, user_id: str, project_id: str
     statements.append(
         ("DELETE FROM conversations WHERE user_id=? AND project_id=?", (user_id, project_id))
     )
+    statements.extend(await leftover_text_statements(
+        getattr(store, "db", None), user_id, conversation_ids))
     await store._batch_run(statements)
     return len(rows)
