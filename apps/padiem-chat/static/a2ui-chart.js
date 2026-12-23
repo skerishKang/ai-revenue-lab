@@ -69,18 +69,21 @@
   function drawChartRows(pen, chart, words) {
     const room = pen.width - CHART_PAD * 2;
     const label = (one, cell) => (chart.series.length > 1 ? one.name + " " : "") + (cell.text || words.blank);
-    const valueRoom = Math.min(pen.widest(chart.series.flatMap((one) => one.cells.map((cell) => label(one, cell)))), room * 0.45);
-    const nameRoom = pen.widest(chart.names);
-    const beside = nameRoom <= room * 0.28;
+    const valueRoom = Math.min(pen.widest(chart.series.flatMap((one) => one.cells.map((cell) => label(one, cell)))), room * 0.4);
+    const widest = pen.widest(chart.names);
+    // A line runs through every row, so its names always stay in their own column.
+    const beside = widest <= room * 0.28 || chart.kind === "line";
+    const nameRoom = Math.min(widest, room * 0.32);
     const left = CHART_PAD + (beside ? nameRoom + 10 : 4);
     const span = CHART_PAD + room - valueRoom - 12 - left;
     const at = (number) => left + chartRatio(chart, number) * span;
     const traces = chart.series.map(() => []);
-    const top = CHART_PAD;
-    let y = top;
+    const axis = [];
+    let y = CHART_PAD;
     chart.names.forEach((name, row) => {
-      if (beside) pen.write([name], CHART_PAD, y + 13);
-      else y += pen.write(pen.wrap(name, room), CHART_PAD, y + 13);
+      const named = pen.write(pen.wrap(name, beside ? nameRoom : room), CHART_PAD, y + 13);
+      if (!beside) y += named;
+      const start = y;
       chart.series.forEach((one, i) => {
         const cell = one.cells[row];
         const lines = pen.wrap(label(one, cell), valueRoom);
@@ -95,10 +98,12 @@
         }
         y += lines.length * CHART_LEADING + 2;
       });
+      if (beside) y = Math.max(y, start + named);
       y += 8;
+      axis.push([start, beside ? y : y - 8]);
     });
+    if (!chart.cropped) axis.forEach(([from, to]) => pen.rule(at(0), from, at(0), to));
     if (chart.kind === "line") traces.forEach((points, i) => pen.trace(i, points));
-    if (!chart.cropped) pen.rule(at(0), top - 4, at(0), y - 6);
     return y;
   }
 

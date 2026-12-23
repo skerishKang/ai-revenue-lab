@@ -76,7 +76,7 @@ def ask(chat, answer, number=1):
     chat.page.wait_for_timeout(250)
 
 
-# Every label is inside the drawing and no two labels touch.
+# Every label is inside the drawing, no two labels touch and no line runs through one.
 LAYOUT = """() => {
   const svg = document.querySelector(".a2ui-chart svg");
   if (!svg) return null;
@@ -90,7 +90,17 @@ LAYOUT = """() => {
     const tall = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
     if (wide > 1 && tall > 4) touching.push(a.text + " / " + b.text);
   }));
-  return { outside, touching, texts: texts.map((item) => item.text), markup: svg.outerHTML,
+  const crossed = new Set();
+  svg.querySelectorAll("line, path[stroke-dasharray]").forEach((node) => {
+    const length = node.getTotalLength();
+    for (let at = 0; at <= length; at += 3) {
+      const spot = node.getPointAtLength(at);
+      const x = frame.left + spot.x, y = frame.top + spot.y;
+      texts.filter(({ box }) => x > box.left + 1 && x < box.right - 1 && y > box.top + 4 && y < box.bottom - 4)
+        .forEach((item) => crossed.add(item.text));
+    }
+  });
+  return { outside, touching, crossed: Array.from(crossed), texts: texts.map((item) => item.text), markup: svg.outerHTML,
            label: svg.getAttribute("aria-label"), role: svg.getAttribute("role"),
            overflow: document.documentElement.scrollWidth > window.innerWidth };
 }"""
@@ -136,7 +146,7 @@ def test_every_drawable_chart_keeps_all_labels_readable(browser, site, width):
             chart = card[0]["createSurface"]["components"][2]
             shown = "".join(seen["texts"]).replace(" ", "") if seen else ""
             missing = [item for item in chart["categories"] if item.replace(" ", "") not in shown]
-            if not seen or seen["outside"] or seen["touching"] or seen["overflow"] or missing or "NaN" in seen["markup"]:
+            if not seen or seen["outside"] or seen["touching"] or seen["crossed"] or seen["overflow"] or missing or "NaN" in seen["markup"]:
                 problems[name] = seen and {**seen, "markup": "NaN" in seen["markup"], "missing": missing}
         assert chat.page.evaluate("document.querySelectorAll('.a2ui-chart svg').length") == len(DRAWN)
     assert problems == {}
