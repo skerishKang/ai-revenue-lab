@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light" />
   <meta name="robots" content="noindex" />
-  <title>외부 AI 연결 승인</title>
+  <title>외부 AI 연결 허락</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="/styles.css" />
   <!-- #7187 R3: the shared color/radius tokens load first, so the page sheet
@@ -15,7 +15,7 @@
 </head>
 <body class="mcp-oauth-body">
   <main class="mcp-oauth-card" id="mcpOauthCard" aria-busy="true">
-    <h1 data-locale-key="mcp-oauth-title">외부 AI 연결 승인</h1>
+    <h1 data-locale-key="mcp-oauth-title">외부 AI 연결 허락</h1>
     <p class="mcp-oauth-loading" data-locale-key="mcp-oauth-loading">연결 요청을 확인하고 있습니다.</p>
 
     <section id="mcpOauthContent" hidden>
@@ -51,7 +51,7 @@
       <select id="mcpOauthPc" class="mcp-oauth-select"></select>
       <p id="mcpOauthNoPc" class="mcp-oauth-error" data-locale-key="mcp-oauth-no-pc" hidden>연결할 PC가 없습니다. 설정에서 내 PC를 먼저 연결해 주세요.</p>
       <div class="mcp-oauth-actions">
-        <button type="button" id="mcpOauthApprove" class="mcp-oauth-primary" data-locale-key="mcp-oauth-approve">승인하고 연결</button>
+        <button type="button" id="mcpOauthApprove" class="mcp-oauth-primary" data-locale-key="mcp-oauth-approve">허락하고 연결</button>
         <button type="button" id="mcpOauthDeny" class="mcp-oauth-secondary" data-locale-key="mcp-oauth-deny">취소</button>
       </div>
     </section>
