@@ -15,6 +15,7 @@
     issued: "", ready: false, busy: false, epoch: 0,
     status: "mcp-settings-loading", clientsReady: false,
     focusApprovalId: "", approvalMessage: "",
+    approvalsRead: false, authOwner: "", authAuthenticated: false,
   };
   let nodes;
   const copy = (key, variables) => root.__padiemLocale?.text(key, variables) || key;
@@ -367,6 +368,20 @@
     if (minutes > 0) return copy("mcp-settings-remaining-minutes", { minutes });
     return copy("mcp-settings-remaining-under-minute");
   }
+  function announceApprovals() {
+    if (!state.approvalsRead || typeof root.dispatchEvent !== "function") return;
+    const pending = state.approvals.filter((entry) => entry && entry.status === "pending");
+    root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
+      count: pending.length,
+      approval_id: pending.length ? pending[0].id : "",
+    } }));
+  }
+  function clearApprovalsNotice() {
+    if (typeof root.dispatchEvent !== "function") return;
+    root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
+      count: 0, approval_id: "", clear: true,
+    } }));
+  }
   function paintApprovals() {
     nodes.approvals.replaceChildren();
     const block = nodes.approvalsblock;
@@ -374,13 +389,6 @@
     if (nodes.approvalMessage) {
       nodes.approvalMessage.textContent = messageKey ? copy(messageKey) : "";
       nodes.approvalMessage.hidden = !messageKey;
-    }
-    const pendingApprovals = state.approvals.filter((entry) => entry && entry.status === "pending");
-    if (typeof root.dispatchEvent === "function") {
-      root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
-        count: pendingApprovals.length,
-        approval_id: pendingApprovals.length ? pendingApprovals[0].id : "",
-      } }));
     }
     if (block) block.hidden = state.approvals.length === 0 && !messageKey;
     if (!state.approvals.length) return;
@@ -433,6 +441,7 @@
     state.status = "mcp-settings-login";
     state.recommendedEndpoint = "";
     state.focusApprovalId = ""; state.approvalMessage = "";
+    state.approvalsRead = false;
     nodes.name.value = "";
     clearIssued(); paint();
   }
@@ -482,6 +491,8 @@
           }
         }
         state.approvals = approvalsList;
+        state.approvalsRead = true;
+        announceApprovals();
         state.links = pairings?.status === 200 && pairings.body?.ok === true && Array.isArray(pairings.body.links)
           ? pairings.body.links.filter((link) => link && typeof link.mesh_node_id === "string" && link.mesh_node_id) : [];
         state.recommendedEndpoint = typeof tokens.body.recommended_endpoint === "string"
@@ -549,7 +560,9 @@
     await mutate(API + "/tokens/" + encodeURIComponent(id), "DELETE", undefined, () => {
       state.tokens = state.tokens.filter((token) => token.id !== id);
       state.approvals = state.approvals.filter((approval) => approval.token_id !== id);
+      state.approvalsRead = true;
       state.status = "mcp-settings-revoked";
+      announceApprovals();
       return true;
     });
   }
@@ -558,7 +571,9 @@
       if (!body.approval || body.approval.id !== approval.id || body.approval.request_digest !== approval.request_digest
           || body.approval.status !== (decision === "approve" ? "approved" : "denied")) return false;
       state.approvals = state.approvals.map((entry) => entry.id === approval.id ? body.approval : entry);
+      state.approvalsRead = true;
       state.status = decision === "approve" ? "mcp-settings-approved" : "mcp-settings-denied";
+      announceApprovals();
       return true;
     });
   }
@@ -634,7 +649,19 @@
       else paint();
     });
     root.addEventListener("padiem:localechange", paint);
-    root.addEventListener("padiem:auth-state", () => { reset(); });
+    root.addEventListener("padiem:auth-state", (event) => {
+      const detail = event && event.detail ? event.detail : {};
+      const authenticated = detail.authenticated === true;
+      const auth = root.PadiemAuthSession?.get?.();
+      const owner = auth && typeof auth.ownerKey === "string" ? auth.ownerKey : "";
+      const answeredGuest = detail.ready === true && !authenticated;
+      const signedOut = state.authAuthenticated === true && answeredGuest;
+      const switched = Boolean(state.authOwner && owner && state.authOwner !== owner);
+      state.authAuthenticated = authenticated;
+      state.authOwner = owner;
+      reset();
+      if (signedOut || switched) clearApprovalsNotice();
+    });
     paint();
   }
   if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", boot, { once: true });
