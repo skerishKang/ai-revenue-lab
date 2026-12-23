@@ -1834,9 +1834,27 @@
   "type": "Route",
   "path": "/api/account/mcp/approvals/{approval_id}",
   "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "mcp_approval_get"
+ },
+ {
+  "type": "Route",
+  "path": "/api/account/mcp/approvals/{approval_id}",
+  "methods": [
    "POST"
   ],
   "endpoint": "mcp_approval_post"
+ },
+ {
+  "type": "Route",
+  "path": "/approval/{approval_id}",
+  "methods": [
+   "GET",
+   "HEAD"
+  ],
+  "endpoint": "mcp_approval_entry"
  },
  {
   "type": "Route",

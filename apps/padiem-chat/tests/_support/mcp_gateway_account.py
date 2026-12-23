@@ -8,8 +8,8 @@ from starlette.routing import Route
 
 from app.mcp_gateway_account_routes import (
     MCP_APPROVAL_PATH, MCP_APPROVALS_PATH, MCP_TOKEN_PATH, MCP_TOKENS_PATH,
-    mcp_approval_post, mcp_approvals_get, mcp_token_delete, mcp_tokens_get,
-    mcp_tokens_post,
+    mcp_approval_get, mcp_approval_post, mcp_approvals_get, mcp_token_delete,
+    mcp_tokens_get, mcp_tokens_post,
 )
 from app.mcp_gateway_store import D1McpGatewayStore
 from _support.account_selection import (
@@ -66,6 +66,7 @@ def account_app(db, owner, store):
             Route(MCP_TOKENS_PATH, mcp_tokens_post, methods=["POST"]),
             Route(MCP_TOKEN_PATH, mcp_token_delete, methods=["DELETE"]),
             Route(MCP_APPROVALS_PATH, mcp_approvals_get, methods=["GET"]),
+            Route(MCP_APPROVAL_PATH, mcp_approval_get, methods=["GET"]),
             Route(MCP_APPROVAL_PATH, mcp_approval_post, methods=["POST"]),
         ])
     return app

@@ -1,0 +1,173 @@
+"""#10306: approval entry opens Connected AI on the exact item with easy states."""
+from __future__ import annotations
+
+import json
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+APPROVAL_ID = "mcpa_" + "a" * 32
+LINK = {"link_id": "pclink_" + "b" * 32, "mesh_node_id": "node/test/pc-one",
+        "label": "작업 PC", "state": "active"}
+APPROVAL = {
+    "id": APPROVAL_ID, "token_id": "mcp_" + "c" * 32, "token_name": "내 도구",
+    "device_id": LINK["mesh_node_id"], "tool_name": "pc_write",
+    "arguments": {"path": "C:/업무/초안.txt", "content": "첫 줄\n둘째 줄"},
+    "request_digest": "d" * 64, "created_at": "2026-12-23T09:00:00Z",
+    "expires_at": "2099-12-24T09:00:00Z", "status": "pending",
+}
+SIGNED = {
+    "ok": True, "ready": True, "authenticated": True,
+    "user": {"name": "검증 사용자", "email": "verify@example.local"},
+    "member_grade": "free", "history_ready": True, "project_files_ready": True,
+    "shared_login_enabled": True, "shared_session_present": True,
+    "session_state": "signed_in",
+}
+
+
+class _State:
+    def __init__(self, *, approvals=None, detail=None, mutation=None):
+        self.approvals = list(approvals if approvals is not None else [APPROVAL])
+        self.detail = detail
+        self.mutation = mutation
+        self.posts = []
+        self.requests = []
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    state = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(STATIC), **kwargs)
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, body, status=200):
+        raw = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        st = self.server.state
+        parsed = urlparse(self.path)
+        path = parsed.path
+        st.requests.append(("GET", path))
+        if path == "/api/auth/status":
+            return self._send(SIGNED)
+        if path == "/api/account/mcp/tokens":
+            return self._send({"ok": True, "tokens": [], "recommended_endpoint": ""})
+        if path == "/api/account/mcp/approvals":
+            return self._send({"ok": True, "approvals": st.approvals})
+        if path.startswith("/api/account/mcp/approvals/"):
+            if st.detail is not None:
+                return self._send(st.detail[1], st.detail[0])
+            return self._send({"ok": True, "approval": {**APPROVAL, "status": "denied"},
+                               "state": "finished"}, 409)
+        if path == "/api/account/mcp/oauth/clients":
+            return self._send({"ok": True, "clients": []})
+        if path == "/api/pc/pairings":
+            return self._send({"ok": True, "links": [LINK]})
+        if path == "/api/conversations":
+            return self._send({"conversations": [], "next_cursor": None, "has_tool": False,
+                               "pending_approvals": 0, "pending_approval_id": None})
+        if path in ("/api/projects",):
+            return self._send({"ok": True, "projects": [], "next_cursor": None})
+        if path == "/api/claw/runs":
+            return self._send({"ok": True, "runs": []})
+        if path == "/api/account/model-selection":
+            return self._send({"ok": True, "selection": {"tier": "free"}, "restorable_tier": "free"})
+        if path == "/api/chat/custom/credential":
+            return self._send({"ok": True, "providers": [], "credentials": []})
+        if path == "/api/b66/runtime-config":
+            return self._send({"ok": True, "runtime": {}})
+        if path == "/api/admin/session":
+            return self._send({"ok": True, "authenticated": True, "role": None,
+                               "site_feedback_sites": [], "capabilities": {
+                                   "chat_admin": False, "site_feedback_admin": False}})
+        if path == "/api/b66/admin/me":
+            return self._send({"ok": True, "state": "not_admin"})
+        if path == "/health":
+            return self._send({"ok": True, "projects": True, "history": True})
+        if path.startswith("/api/"):
+            return self._send({"ok": True, "list": [], "items": [], "news": [], "unread": 0})
+        return super().do_GET()
+
+    def do_POST(self):
+        st = self.server.state
+        parsed = urlparse(self.path)
+        st.requests.append(("POST", parsed.path))
+        length = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(length) or b"{}")
+        if parsed.path.startswith("/api/account/mcp/approvals/"):
+            st.posts.append(payload)
+            if st.mutation is not None:
+                return self._send(st.mutation[0], st.mutation[1])
+            approval = {**APPROVAL, "status": "approved" if payload.get("decision") == "approve" else "denied"}
+            return self._send({"ok": True, "approval": approval})
+        return self._send({"ok": True})
+
+
+@pytest.fixture()
+def server():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    httpd.state = _State()
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield httpd
+    finally:
+        httpd.shutdown()
+
+
+def _visit(pw, server, query):
+    browser = pw.chromium.launch(headless=True)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.route("https://**/*", lambda route: route.abort())
+    page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html{query}",
+              wait_until="load", timeout=45000)
+    page.wait_for_selector("#advancedSettingsView:not([hidden])", timeout=15000)
+    page.wait_for_function(
+        "() => document.querySelector('[data-advanced-block=\"ai\"]').hidden === false",
+        timeout=5000)
+    return browser, page
+
+
+def test_entry_address_opens_connected_ai_item_without_deciding(server):
+    with sync_playwright() as pw:
+        browser, page = _visit(pw, server, "?approval_id=" + APPROVAL_ID)
+        page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
+        card = page.locator("#mcpGatewayApprovals .mcp-settings-approval").first
+        assert APPROVAL["arguments"]["path"] in card.inner_text()
+        assert APPROVAL["arguments"]["content"] in card.inner_text()
+        assert "approval_id" not in page.url
+        assert server.state.posts == []
+        browser.close()
+
+
+def test_entry_address_explains_expired_other_account_and_finished(server):
+    cases = [
+        ((410, {"error": {"code": "mcp_approval_expired", "message": "x"}}), [], "승인 시간이 지났"),
+        ((404, {"error": {"code": "mcp_approval_not_found", "message": "x"}}), [], "계정의 작업이 아니거나"),
+        ((409, {"error": {"code": "mcp_approval_finished", "message": "x"}}), [], "이미 끝난 승인"),
+    ]
+    with sync_playwright() as pw:
+        for detail, approvals, expected in cases:
+            server.state = _State(approvals=approvals, detail=detail)
+            browser, page = _visit(pw, server, "?approval_id=" + APPROVAL_ID)
+            try:
+                page.wait_for_function(
+                    "(text) => (document.getElementById('mcpGatewayApprovalMessage')?.textContent || '').includes(text)",
+                    arg=expected, timeout=10000)
+                assert server.state.posts == []
+            finally:
+                browser.close()

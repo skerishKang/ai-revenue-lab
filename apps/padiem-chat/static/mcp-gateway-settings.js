@@ -14,6 +14,7 @@
     recommendedEndpoint: "",
     issued: "", ready: false, busy: false, epoch: 0,
     status: "mcp-settings-loading", clientsReady: false,
+    focusApprovalId: "", approvalMessage: "",
   };
   let nodes;
   const copy = (key, variables) => root.__padiemLocale?.text(key, variables) || key;
@@ -319,10 +320,17 @@
   function paintApprovals() {
     nodes.approvals.replaceChildren();
     const block = nodes.approvalsblock;
-    if (block) block.hidden = state.approvals.length === 0;
+    const messageKey = state.approvalMessage;
+    if (nodes.approvalMessage) {
+      nodes.approvalMessage.textContent = messageKey ? copy(messageKey) : "";
+      nodes.approvalMessage.hidden = !messageKey;
+    }
+    if (block) block.hidden = state.approvals.length === 0 && !messageKey;
     if (!state.approvals.length) return;
+    let focused = null;
     for (const approval of state.approvals) {
       const item = element("li", "mcp-settings-card mcp-settings-approval");
+      item.dataset.approvalId = approval.id;
       field(item, "mcp-settings-connection", approval.token_name);
       field(item, "mcp-settings-device", pcName(approval.device_id));
       field(item, "mcp-settings-tool", approval.tool_name);
@@ -344,6 +352,11 @@
         item.append(actions);
       } else item.append(element("p", "", copy(approval.status === "approved" ? "mcp-settings-approved" : "mcp-settings-denied")));
       nodes.approvals.append(item);
+      if (approval.id === state.focusApprovalId) focused = item;
+    }
+    if (focused) {
+      if (typeof focused.scrollIntoView === "function") focused.scrollIntoView({ block: "center" });
+      if (typeof focused.focus === "function") focused.focus({ preventScroll: true });
     }
   }
   function paint() { paintDevices(); paintPcLinks(); paintClients(); paintTokens(); paintApprovals(); paintEndpoint(); controls(); }
@@ -353,8 +366,17 @@
     state.ready = false; state.busy = false; state.clientsReady = false;
     state.status = "mcp-settings-login";
     state.recommendedEndpoint = "";
+    state.focusApprovalId = ""; state.approvalMessage = "";
     nodes.name.value = "";
     clearIssued(); paint();
+  }
+  function approvalMessageKey(status, body) {
+    const code = body && body.error && body.error.code;
+    if (code === "mcp_approval_not_found") return "mcp-approval-not-found";
+    if (code === "mcp_approval_expired") return "mcp-approval-expired";
+    if (code === "mcp_approval_finished") return "mcp-approval-finished";
+    if (status === 401) return "mcp-settings-login";
+    return "mcp-approval-load-error";
   }
   async function readPairings() {
     const flow = root.PadiemPcConnectFlow;
@@ -379,7 +401,21 @@
           || approvals.status !== 200 || approvals.body?.ok !== true || !Array.isArray(approvals.body.approvals)) {
         state.status = "mcp-settings-load-error";
       } else {
-        state.tokens = tokens.body.tokens; state.approvals = approvals.body.approvals;
+        state.tokens = tokens.body.tokens;
+        let approvalsList = approvals.body.approvals;
+        state.approvalMessage = "";
+        const focusId = state.focusApprovalId;
+        if (focusId && !approvalsList.some((entry) => entry && entry.id === focusId)) {
+          const detail = await request(API + "/approvals/" + encodeURIComponent(focusId));
+          if (epoch !== state.epoch) return;
+          if (detail.status === 200 && detail.body?.ok === true && detail.body.approval
+              && detail.body.approval.id === focusId) {
+            approvalsList = [detail.body.approval, ...approvalsList];
+          } else {
+            state.approvalMessage = approvalMessageKey(detail.status, detail.body);
+          }
+        }
+        state.approvals = approvalsList;
         state.links = pairings?.status === 200 && pairings.body?.ok === true && Array.isArray(pairings.body.links)
           ? pairings.body.links.filter((link) => link && typeof link.mesh_node_id === "string" && link.mesh_node_id) : [];
         state.recommendedEndpoint = typeof tokens.body.recommended_endpoint === "string"
@@ -493,6 +529,7 @@
     if (!byId("mcpGatewaySettings")) return;
     nodes = { section: byId("mcpGatewaySettings"),
       approvalsblock: byId("mcpGatewayApprovalsBlock"), pclinks: byId("mcpGatewayPcLinks"),
+      approvalMessage: byId("mcpGatewayApprovalMessage"),
       clients: byId("mcpGatewayClientsList"), status: byId("mcpGatewayStatus"),
       list: byId("mcpGatewayList"),
       refresh: byId("mcpGatewayRefresh"),
@@ -522,6 +559,14 @@
     });
     root.addEventListener("padiem:advanced-settings-open", () => { void load(); });
     root.addEventListener("padiem:advanced-settings-close", () => { reset(); });
+    root.addEventListener("padiem:mcp-approval-focus", (event) => {
+      const id = event && event.detail && event.detail.approval_id;
+      state.focusApprovalId = typeof id === "string" ? id : "";
+      state.approvalMessage = "";
+      const view = byId("advancedSettingsView");
+      if (view && !view.hidden && !state.busy) void load();
+      else paint();
+    });
     root.addEventListener("padiem:localechange", paint);
     root.addEventListener("padiem:auth-state", () => { reset(); });
     paint();

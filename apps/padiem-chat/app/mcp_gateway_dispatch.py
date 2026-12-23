@@ -293,7 +293,7 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                            "confirmation_instructions": "PADIEM 설정 → 고급 설정 → 연결된 AI에서 이 작업을 승인한 뒤, 같은 내용으로 다시 요청해야 저장됩니다. 승인 한 번으로 한 번만 실행합니다."}
                 origin = expected_browser_origin(getattr(request.app.state, "settings", None))
                 if origin:
-                    outcome["approval_url"] = origin + "/"
+                    outcome["approval_url"] = origin + "/approval/" + pending["id"]
                 audit["approval_id"] = pending["id"]
             except Exception as exc:
                 # 값·경로 원문은 남기지 않고, 예외 종류와 걸린 시간만 한 줄 남긴다.

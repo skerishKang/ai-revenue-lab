@@ -967,6 +967,7 @@
             <div id="mcpGatewayApprovalsBlock" hidden>
               <h4 data-locale-key="mcp-settings-approvals">확인이 필요한 작업</h4>
               <p data-locale-key="mcp-settings-approval-help">아래 PC와 파일 경로, 저장할 내용 등 작업 전체를 확인해 주세요. 허락은 표시된 작업 한 번에만 적용됩니다.</p>
+              <p id="mcpGatewayApprovalMessage" class="mcp-settings-status" role="status" aria-live="polite" hidden></p>
               <ul class="mcp-settings-list" id="mcpGatewayApprovals" data-locale-aria-label="mcp-settings-approvals" aria-label="확인이 필요한 작업"></ul>
             </div>
             <div id="mcpGatewayManagedBlock" hidden>
@@ -1636,6 +1637,7 @@
   <script src="./pc-connect-flow.js"></script>
   <script src="./pc-delegation-settings.js"></script>
   <script src="./mcp-gateway-settings.js"></script>
+  <script src="./mcp-approval-entry.js"></script>
   <script src="./trash-settings.js"></script>
   <!-- The composer computer connection status. It is a view over the snapshot
        the existing device directory module published and it opens the existing

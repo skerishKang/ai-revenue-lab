@@ -241,6 +241,37 @@ async def mcp_approvals_get(request):
         return _unavailable()
 
 
+async def mcp_approval_get(request):
+    """Read one owner-scoped approval for the screen; never decides it."""
+    owner = current_user_id(request)
+    if not owner:
+        return _error(401, "unauthorized", "로그인이 필요합니다.")
+    try:
+        viewed = await _store(request).get_approval_state(
+            user_id=owner, approval_id=request.path_params["approval_id"])
+    except McpGatewayUnavailable:
+        return _unavailable()
+    except Exception as exc:
+        log_swallowed_failure(
+            _LOG, event="mcp_gateway_account_routes", stage="mcp_approval_get", exc=exc)
+        return _unavailable()
+    if viewed is None:
+        return _error(
+            404, "mcp_approval_not_found",
+            "이 승인은 현재 로그인한 계정의 작업이 아니거나 찾을 수 없습니다.")
+    state = viewed.get("state")
+    if state == "expired":
+        return _error(
+            410, "mcp_approval_expired",
+            "승인 시간이 지났습니다. 외부 AI에서 같은 작업을 다시 요청해 주세요.")
+    if state == "finished":
+        return _error(
+            409, "mcp_approval_finished",
+            "이미 끝난 승인입니다. 외부 AI에 같은 작업을 다시 요청해 주세요.")
+    approval = {key: value for key, value in viewed.items() if key != "state"}
+    return _response({"ok": True, "approval": approval, "state": state})
+
+
 async def mcp_approval_post(request):
     owner = current_user_id(request)
     if not owner:

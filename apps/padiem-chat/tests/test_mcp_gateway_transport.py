@@ -346,7 +346,7 @@ def test_confirmation_result_creates_exact_pending_and_retry_instructions(gatewa
     pending = result["structuredContent"]
     assert pending["status"] == "confirmation_required" and result["isError"] is False
     assert pending["approval_id"] == APPROVAL
-    assert pending["approval_url"] == "https://chat.example.test/"
+    assert pending["approval_url"] == "https://chat.example.test/approval/" + APPROVAL
     assert "설정 → 고급 설정 → 연결된 AI" in pending["confirmation_instructions"]
     assert "같은 내용으로 다시 요청" in pending["confirmation_instructions"]
     stored = gateway.store.approvals[0]
