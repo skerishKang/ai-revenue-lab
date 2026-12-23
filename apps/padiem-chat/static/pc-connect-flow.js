@@ -205,14 +205,12 @@
       };
     } catch (networkError) {
       // A deadline that passes without an answer is told apart from a request
-      // the page stopped (it left, or another read took over): the deadline
-      // faces the failure rule, the stopped read is never shown as a failure.
-      if (ownDeadline) {
-        return { ok: false, code: "pc_pairing_timeout", status: 0, body: null, text: "" };
-      }
-      if (controller.signal.aborted || networkError?.name === "AbortError") {
-        return { ok: false, code: "pc_pairing_aborted", status: 0, body: null, text: "", aborted: true };
-      }
+      // the page stopped (it left, or another read took over) so the deadline
+      // faces the failure rule and the stopped read is never a failure.
+      const retry = window.PadiemPcConnectRetry;
+      const failureCode = retry?.failure(ownDeadline, controller.signal.aborted,
+        networkError?.name);
+      if (failureCode) return retry.failureResult(failureCode);
       return { ok: false, code: null, status: 0, body: null, text: "" };
     } finally {
       clearTimeout(timer);
@@ -363,47 +361,24 @@
       // below only watches for a change and is shown what is stored.
       const ask = () => request(PAIRINGS, options.poll ? { method: "GET" } : {
         method: "GET", headers: { Accept: "application/json", "X-Padiem-Look": "1" } });
-      const stillCurrent = () => generation === pairingsGeneration
-        && !(options.poll && options.poll !== state.polling);
-      // The last confirmed list is the answer of a refresh that got none: no
-      // surface clears its rows or shows a failure for it.
-      const confirmed = () => ({
-        ok: true, status: 200, code: null, aborted: true, text: "",
-        body: {
-          ok: true, links: state.links.slice(), codes: state.codes.slice(),
-          selectedDeviceId: state.selectedDeviceId,
-        },
-      });
+      const pollCurrent = () => !(options.poll && options.poll !== state.polling);
       let result = await ask();
-      if (!stillCurrent()) return result;
-      if (result.code === "pc_pairing_timeout" && state.read !== "ok") {
+      if (generation !== pairingsGeneration) return result;
+      if (!pollCurrent()) return result;
+      const retry = window.PadiemPcConnectRetry;
+      if (retry?.needsReRead(result, state)) {
         // The deadline passed and nothing was ever confirmed: one automatic
         // re-read, still 확인 중… while it runs.
         state.read = "checking";
         publish();
         result = await ask();
-        if (!stillCurrent()) return result;
+        if (generation !== pairingsGeneration) return result;
+        if (!pollCurrent()) return result;
       }
-      if (result.code === "pc_pairing_aborted" || result.code === "pc_pairing_timeout") {
-        // A stopped read is never a failure; a deadline keeps what was
-        // confirmed and fails only when there is no confirmed list to keep.
-        if (state.read === "ok") return confirmed();
-        if (result.code === "pc_pairing_aborted") {
-          if (state.read !== "checking") {
-            state.read = "checking";
-            publish();
-          }
-          return result;
-        }
-        // A second deadline without a confirmed list: the settled failure.
-        state.everRead = true;
-        state.selectedDeviceId = null;
-        state.read = "unavailable";
-        state.endpointMissing = false;
-        if (install === activeInstall) install?.unanswered();
-        publish();
-        return result;
-      }
+      const settled = retry?.settle(result, {
+        state, publish, install: install === activeInstall ? install : null,
+      });
+      if (settled) return settled.result;
       // Any settled server answer (including a refusal or a failed read) moves
       // the display out of "확인 중…" into the vocabulary's settled line.
       state.everRead = true;
