@@ -2453,6 +2453,7 @@ PY
       return 1
     fi
     if ! printf '%s\n' "$sql" | "${as_user[@]}" "$python_bin" -c '
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -2463,11 +2464,18 @@ if not sql.strip():
     print("COM2_DEPLOY_CHAT_MIGRATION=EMPTY NAME=%s" % name)
     raise SystemExit(1)
 con = sqlite3.connect(db, isolation_level=None)
-con.executescript(sql)
+# One file and its ledger row land together or not at all. A file that stopped in the
+# middle used to leave half a schema with no ledger row, and every later deploy then
+# stopped on "duplicate column name". A file that opens its own transaction keeps it.
+own_transaction = re.search(
+    r"^\s*BEGIN(\s+(DEFERRED|IMMEDIATE|EXCLUSIVE))?(\s+TRANSACTION)?\s*;", sql, re.I | re.M)
+con.executescript(sql if own_transaction else "BEGIN IMMEDIATE;\n" + sql + "\n;")
 con.execute(
     "INSERT OR REPLACE INTO padiem_local_migration_ledger (name, applied_at) VALUES (?, ?)",
     (name, datetime.now(timezone.utc).isoformat()),
 )
+if con.in_transaction:
+    con.execute("COMMIT")
 con.close()
 print("COM2_DEPLOY_CHAT_MIGRATION_APPLIED_ONE=%s" % name)
 ' "$chat_db" "$name"; then
