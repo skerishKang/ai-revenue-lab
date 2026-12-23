@@ -351,7 +351,7 @@ async def test_the_connectors_status_answer_fills_the_grant_cache(monkeypatch):
     truth_calls: list[str] = []
 
     async def _trusted_truth(request, path=None):
-        return {"drive": CONNECTED, "calendar": CONNECTED}, None, True, "authsession:test"
+        return {"drive": CONNECTED, "calendar": CONNECTED}, {}, True, "authsession:test"
 
     async def _active_state(request, sid):
         return "active"
