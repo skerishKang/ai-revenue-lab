@@ -290,7 +290,7 @@ async def dispatch_mcp_tool(request, principal, tool_name, arguments, *, approva
                 pending = await store.create_approval(identity=identity, tool_name=tool_name, arguments=arguments)
                 outcome = {**outcome, "approval_id": pending["id"], "approval_status": "pending",
                            "expires_at": pending["expires_at"],
-                           "confirmation_instructions": "PADIEM 설정의 외부 AI 연결에서 이 작업을 승인한 뒤, 같은 도구와 인자로 다시 요청해 주세요. 승인 한 번으로 한 번만 실행합니다."}
+                           "confirmation_instructions": "PADIEM 설정 → 고급 설정 → 연결된 AI에서 이 작업을 승인한 뒤, 같은 내용으로 다시 요청해야 저장됩니다. 승인 한 번으로 한 번만 실행합니다."}
                 origin = expected_browser_origin(getattr(request.app.state, "settings", None))
                 if origin:
                     outcome["approval_url"] = origin + "/"
