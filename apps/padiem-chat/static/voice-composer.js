@@ -118,6 +118,7 @@
     let lastFinalId = null;
     let trustedEditOff = null;
     let observer = null;
+    let answerSpeaking = false;
     let shellState = shell && shell.dataset ? shell.dataset.state : "";
     let destroyed = false;
     let mounted = false;
@@ -449,9 +450,17 @@
         return false;
       }
       myRun.session = session;
+      holdMicrophone();
       state.voiceState = "listening";
       render();
       return true;
+    }
+
+    // #4816: while an answer is read aloud the open microphone goes deaf, and it
+    // hears again when the sound ends. The run and its turn authority stay.
+    function holdMicrophone() {
+      const session = run && run.session;
+      if (session && typeof session.hold === "function") session.hold(answerSpeaking);
     }
 
     function stop(reason) {
@@ -701,6 +710,10 @@
       detach.push(listen(win, "padiem:voice-identity", function (event) {
         const detail = event && event.detail ? event.detail : {};
         if (detail && typeof detail.identityKey === "string") handleIdentityKey(detail.identityKey);
+      }));
+      detach.push(listen(win, "padiem:answer-speech", function (event) {
+        answerSpeaking = !!(event && event.detail && event.detail.speaking === true);
+        holdMicrophone();
       }));
       detach.push(listen(win, "padiem:localechange", function () { render(); }));
 
