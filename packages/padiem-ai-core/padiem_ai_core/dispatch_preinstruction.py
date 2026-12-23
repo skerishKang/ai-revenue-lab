@@ -221,6 +221,41 @@ MAIL_CARD_GUIDE = (
 )
 
 
+# #9655 chart card: sent after MAIL_CARD_GUIDE, and only on a turn that asks for a
+# chart. Accuracy comes first: only received numbers, and a missing one stays empty.
+CHART_CARD_GUIDE = (
+    "그래프 카드 안내: 이번 질문은 그래프를 원하는 질문이므로, 위의 표 카드 대신 Chart 카드 블록을 하나만 내고 "
+    "블록 밖 설명은 한두 줄로 짧게 쓰세요. "
+    "받은 자료나 답에 있는 숫자만 쓰고, 없는 값은 만들지 말고 비워 두세요(null). "
+    "그릴 숫자가 하나도 없으면 그래프를 내지 말고 어떤 자료가 필요한지 글로 말하세요. "
+    "kind는 항목끼리 크기를 견줄 때 bar(막대), 시간에 따른 변화는 line(선), 전체에서 차지하는 비율은 pie(원)로 쓰고, "
+    "사용자가 종류를 말하면 그대로 따르세요. pie에는 series를 하나만 넣고, 음수나 빈 값이 있으면 bar로 바꾸세요. "
+    "categories는 항목 이름 배열이고, series는 name(이름)과 values(값 배열)의 묶음입니다. "
+    "values의 개수와 순서는 categories와 똑같게 맞추고, 항목이 많아도 줄이거나 빼지 마세요. "
+    "values에는 단위 없이 숫자만 쓰고, 열다섯 자리가 넘는 수는 큰따옴표로 감싸세요. "
+    "제목은 title에, 단위는 unit에 쓰고 HTML 태그를 넣지 마세요. 단추는 '복사'만 쓰세요. 예시:\n"
+    "```a2ui\n"
+    "{\n"
+    '  "version": "1.0",\n'
+    '  "createSurface": {\n'
+    '    "surfaceId": "chart_card",\n'
+    '    "catalogId": "padiem-chat-v1",\n'
+    '    "components": [\n'
+    '      {"id": "root", "component": "Card", "child": "chart_card_box"},\n'
+    '      {"id": "chart_card_box", "component": "Column", "children": ["chart", "actions"]},\n'
+    '      {"id": "chart", "component": "Chart", "kind": "line", "title": "제목", "unit": "단위", '
+    '"categories": ["항목1", "항목2", "항목3"], "series": [{"name": "이름", "values": [10, null, 12.5]}]},\n'
+    '      {"id": "actions", "component": "Row", "children": ["copy_button"], "justify": "end"},\n'
+    '      {"id": "copy_label", "component": "Text", "text": "복사"},\n'
+    '      {"id": "copy_button", "component": "Button", "child": "copy_label", "action": {"functionCall": {"@call": "copyText", "args": {"target": "chart"}}}}\n'
+    "    ],\n"
+    '    "dataModel": {}\n'
+    "  }\n"
+    "}\n"
+    "```"
+)
+
+
 def render_dispatch_preinstruction(sample: datetime) -> str:
     """Render the trusted dispatch context for exactly one wall-clock sample."""
     if not isinstance(sample, datetime):
@@ -289,6 +324,7 @@ def render_product_identity_instruction(product: str, verified_tier: str | None)
 __all__ = [
     "ANSWER_STYLE_RULES",
     "ASIA_SEOUL",
+    "CHART_CARD_GUIDE",
     "CHOICE_CARD_GUIDE",
     "CONFIRM_CARD_GUIDE",
     "INPUT_CARD_GUIDE",
