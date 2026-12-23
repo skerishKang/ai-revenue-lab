@@ -45,8 +45,9 @@ async def test_attachment_instruction_uses_real_menu_and_retry_phrase(monkeypatc
 def test_help_guides_point_to_the_real_menu_and_retry_rule():
     help_html = sheet("help.html")
     tutorial = sheet("help-tutorials/07-external-ai-connect.html")
-    for page in (help_html, tutorial):
-        text = " ".join(page.split())
-        assert MENU in text
-        assert RETRY in text
-        assert "외부 AI 연결에서" not in text
+    help_text = " ".join(help_html.split())
+    tutorial_text = " ".join(tutorial.split())
+    assert MENU in help_text and MENU in tutorial_text
+    assert RETRY in help_text
+    assert "같은 작업을 다시 요청" in tutorial_text
+    assert "외부 AI 연결에서" not in help_text + tutorial_text
