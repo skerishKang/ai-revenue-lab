@@ -53,6 +53,7 @@ from padiem_ai_core.agent_profile_adapter import (
 from padiem_ai_core.agent_runtime import AgentStepContext, AgentStepDecision
 from padiem_ai_core.contracts import ApprovalPolicy, ToolSideEffect, ToolSpec
 from padiem_ai_core.pc_device_identity import PC_DEVICE_ID_PATTERN, is_pc_device_id
+from padiem_ai_core.pc_work_failure import PC_WORK_FAILURE_ANSWERS
 from padiem_ai_core.tool_registry import RegisteredTool, ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
 from padiem_ai_core.tool_runtime import (
@@ -254,6 +255,8 @@ class PCQueryStepError(ValueError):
         super().__init__(message)
         # Outside the closed set the detail is dropped rather than passed on.
         self.code = detail if detail in PC_STEP_FAILURE_DETAILS else None
+        # Only a tool the admitted scope does not offer is a permission refusal.
+        self.out_of_scope = detail == "tool_scope_denied"
 
 
 def selected_device_id(arguments: Any) -> str | None:
@@ -912,6 +915,14 @@ class StructuredPCQueryStepDriver:
         self.request_context = ""
         self.declared_plan: str | None = None
         self._allow_absolute_paths = False
+        self.pc_outcome: str | None = None
+        self.pc_failure_reason: str | None = None
+
+    def _finish(self, answer: str, outcome: str = "completed",
+                reason: str | None = None) -> AgentStepDecision:
+        self.pc_outcome = outcome
+        self.pc_failure_reason = reason
+        return AgentStepDecision.complete(answer)
 
     def configure_request_scope(self, authorization: ToolAuthorizationContext, *, ceiling_tool_ids=None, request_context=None, declared_plan=None, allow_absolute_paths=False) -> None:
         """Engine-only: intersect the trusted plan with actual server grants."""
@@ -1047,17 +1058,20 @@ class StructuredPCQueryStepDriver:
                 )
                 try:
                     return self._decision(repaired, observations)
-                except PCQueryStepError:
+                except PCQueryStepError as exc:
                     if observations and callable(self._checkpoint_answer):
-                        return AgentStepDecision.complete(self._checkpoint_answer(
-                            observations, reason="model_step_invalid"))
-                    return AgentStepDecision.complete("요청 범위와 허용 권한 안에서 PC 작업을 완료하지 못했습니다. 파일 내용은 추가로 읽지 않았습니다.")
+                        return self._finish(self._checkpoint_answer(
+                            observations, reason="model_step_invalid"), "completed")
+                    if exc.out_of_scope:
+                        return self._finish("이 PC 작업을 할 권한이 없어요.", "forbidden")
+                    return self._finish(
+                        PC_WORK_FAILURE_ANSWERS["step_invalid"], "failed", "step_invalid")
         try:
             return self._decision(decision, observations)
         except PCQueryStepError:
             if observations and callable(self._checkpoint_answer):
-                return AgentStepDecision.complete(self._checkpoint_answer(
-                    observations, reason="model_step_invalid"))
+                return self._finish(self._checkpoint_answer(
+                    observations, reason="model_step_invalid"), "completed")
             raise
 
     def _decision(self, decision, observations) -> AgentStepDecision:
@@ -1070,7 +1084,8 @@ class StructuredPCQueryStepDriver:
                     answer = self._answer_presenter(
                         answer, user_text=getattr(self, "_last_user_text", ""))
                 if answer.strip():
-                    return AgentStepDecision.complete(answer)
+                    return self._finish(
+                        answer, "needs_info" if decision.get("needs_info") is True else "completed")
             # A completion with a missing or non-text answer is its own refusal,
             # not an unauthorized tool selection.
             raise PCQueryStepError(
@@ -1086,14 +1101,17 @@ class StructuredPCQueryStepDriver:
             if not isinstance(tool_id, str):
                 raise PCQueryStepError("model tool selection is invalid or unauthorized", detail="tool_selection_invalid")
             if tool_id in REMOTE_TOOL_IDS:
+                if tool_id not in self._remote_tool_ids:
+                    raise PCQueryStepError("PC remote tool is outside this execution scope",
+                                           detail="tool_scope_denied")
                 try:
                     normalized = validate_remote_arguments(tool_id, arguments)
-                    if tool_id not in self._remote_tool_ids or not remote_tool_allowed(
-                        tool_id, normalized, self._allowed_tool_ids):
-                        raise ValueError("PC wrapper exceeds the admitted file scope")
                 except (TypeError, ValueError):
-                    raise PCQueryStepError("PC remote tool is invalid or unauthorized",
-                                           detail="tool_scope_denied") from None
+                    raise PCQueryStepError("PC remote tool arguments are invalid",
+                                           detail="tool_selection_invalid") from None
+                if not remote_tool_allowed(tool_id, normalized, self._allowed_tool_ids):
+                    raise PCQueryStepError("PC wrapper exceeds the admitted file scope",
+                                           detail="tool_scope_denied")
                 return AgentStepDecision.use_tool(ToolInvocation(tool_id=tool_id, arguments=normalized))
             if (
                 (self._allowed_tool_ids is not None

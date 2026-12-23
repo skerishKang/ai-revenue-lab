@@ -174,8 +174,9 @@ def test_real_postconditions_verify_success_without_altering_model_answer(monkey
     assert verification["status"] == "verified" and verification["label"] == "검증됨"
     assert verification["operation"] == op
     assert output["execution_confirmed"] is True
-    assert execution["answer"] == COMPLETE
     if op == "write":
+        # A verified save also says where the file is and that it was re-read.
+        assert execution["answer"].startswith(COMPLETE + "\n\n저장한 파일: ")
         assert (tmp_path / TARGET).read_bytes() == CONTENT.encode("utf-8")
     elif op == "move":
         assert not (tmp_path / TARGET).exists()
@@ -183,6 +184,8 @@ def test_real_postconditions_verify_success_without_altering_model_answer(monkey
     else:
         assert not (tmp_path / TARGET).exists()
         assert (tmp_path / ".padiem-backup" / "saved.txt").read_bytes() == b"old document"
+    if op != "write":
+        assert execution["answer"] == COMPLETE
 
 
 @pytest.mark.parametrize("route", ["json", "stream", "native-json", "native-stream"])
@@ -198,9 +201,10 @@ def test_false_completion_is_corrected_by_actual_failed_postcondition(monkeypatc
     verification = output["action_verification"]
     assert verification["status"] == "failed" and verification["label"] == "검증 실패"
     assert output["execution_confirmed"] is False
-    assert execution["answer"].startswith(COMPLETE)
-    assert fact in execution["answer"][len(COMPLETE):]
-    assert execution["answer"] != COMPLETE
+    # The model's false claim is dropped and only the measured fact is shown.
+    assert COMPLETE not in execution["answer"]
+    assert fact in execution["answer"]
+    assert ("저장하지 못했어요" in execution["answer"]) is (op == "write")
     assert not any(line.get("pc_progress", {}).get("stage") == "refused" for line in lines)
 
 

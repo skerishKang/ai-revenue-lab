@@ -44,7 +44,7 @@ def model_supports_pc_tools(model_id: Any) -> bool:
 
 
 def pc_tools_for_context(
-    pc_context: Any, user_text: Any,
+    pc_context: Any, user_text: Any, *, confirmation_text: Any = None,
 ) -> tuple[Any, ...]:
     """The model-visible subset of the verified PC scope, or an empty tuple.
 
@@ -73,7 +73,9 @@ def pc_tools_for_context(
     tools = tuple(
         tool for tool in CHAT_PC_TOOL_DEFINITIONS if tool.name in allowed
     )
-    if "files_write" in allowed and pc_write_intent(user_text):
+    if "files_write" in allowed and (
+        pc_write_intent(user_text) or pc_write_intent(confirmation_text)
+    ):
         tools = tools + (PC_WRITE_TOOL_DEFINITION,)
     return tools
 

@@ -90,6 +90,7 @@ from .model_policy import (
 from .auth_routes import auth_ready, current_user_id
 from .swallowed_failure_log import log_swallowed_failure
 from .bounded_request_body import RequestBodyTooLarge, read_bounded_request_body
+from .chat_attachment_pc_result import run_result_reader
 from .claw_execute_receipt_store import (
     D1ClawExecuteReceiptStore,
     LEASE_RENEW_SECONDS,
@@ -2067,7 +2068,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # conversation scope. A model reply is reported as a model reply;
             # it is never presented as a verified PC execution result, and an
             # unverified run keeps the truthful unavailable state.
-            reader = getattr(history, "get_claw_run_result", None)
+            reader = run_result_reader(history)
             resolved: object = None
             if callable(reader):
                 resolved = await reader(uid, run_id, cid)
@@ -2090,7 +2091,7 @@ async def claw_pending_result(request: Request) -> JSONResponse:
             # run's own conversation message (for example not_executed). Show
             # that receipt instead of leaving only a bare failure; a missing
             # read never turns the failure into a 503.
-            reader = getattr(history, "get_claw_run_result", None)
+            reader = run_result_reader(history)
             resolved = None
             if callable(reader):
                 try:

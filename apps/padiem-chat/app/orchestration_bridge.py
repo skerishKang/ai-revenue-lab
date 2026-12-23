@@ -20,6 +20,7 @@ import uuid
 
 from padiem_ai_engine_client import PadiemAiEngineClient, PadiemAiEngineClientError
 from padiem_ai_core.orchestration_events import OrchestrationEventKind
+from padiem_ai_core.pc_work_failure import pc_work_failure_answer
 
 from .local_engine_transport import LocalEngineTransportError
 
@@ -27,6 +28,9 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$")
 _CONTINUATION_RE = re.compile(r"^cont_[A-Za-z0-9_-]{8,123}$")
 _ALLOWED_EVENT_KINDS = frozenset(item.value for item in OrchestrationEventKind)
 _TERMINAL_EVENT_KINDS = frozenset({"run_completed", "run_failed", "run_cancelled"})
+_PC_OUTCOMES = frozenset({
+    "needs_confirmation", "needs_info", "forbidden", "failed", "completed",
+})
 
 
 class B62OrchestrationError(RuntimeError):
@@ -355,6 +359,11 @@ def project_public_orchestration(raw: Any) -> dict[str, Any]:
         public["answer"] = answer.strip()
     if latest in _TERMINAL_EVENT_KINDS and public["approval_pause"] is not None:
         raise B62OrchestrationError("invalid_engine_response", "AI 작업 상태가 서로 충돌합니다.", status_code=502)
+    outcome = raw.get("pc_outcome")
+    if isinstance(outcome, str) and outcome in _PC_OUTCOMES:
+        public["pc_outcome"] = outcome
+        if outcome == "failed" and pc_work_failure_answer(raw.get("pc_failure_reason")) is not None:
+            public["pc_failure_reason"] = raw["pc_failure_reason"]
     return public
 
 
@@ -385,6 +394,7 @@ _ENGINE_ERROR_MESSAGES: dict[str, str] = {
     "upstream_response_too_large": "답변이 너무 커서 안전하게 표시할 수 없습니다.",
     "tier_not_available": "현재 이용 등급 이하의 AI 등급을 선택해 주세요.",
     "pc_scope_denied": "선택한 PC에 접근할 수 없습니다. 연결을 확인해 주세요.",
+    "pc_work_not_completed": "PC 작업을 하지 못했어요. 다시 시도해 주세요.",
     "continuation_identity_mismatch": "이전 작업과 현재 확인 요청이 일치하지 않습니다.",
     "continuation_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",
     "approval_decision_expired": "확인 가능한 시간이 지나 작업을 이어갈 수 없습니다.",

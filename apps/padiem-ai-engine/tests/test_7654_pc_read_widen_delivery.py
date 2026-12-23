@@ -130,6 +130,7 @@ def test_the_gateway_search_text_reaches_the_search_handler(monkeypatch):
     import asyncio
 
     from app import claw_pc_query_step_driver as driver
+    from app import pc_file_result, pc_file_search
 
     action = PcGatewayAction({
         "version": 1, "source": "mcp", "token_id": "tok", "request_id": "req_mcp_4",
@@ -145,7 +146,8 @@ def test_the_gateway_search_text_reaches_the_search_handler(monkeypatch):
         calls.append((mode, payload))
         raise RuntimeError("stop once the dispatch payload is known")
 
-    monkeypatch.setattr(driver, "_signed_files_call", fake_signed_call)
+    monkeypatch.setattr(pc_file_search, "_signed_files_call", fake_signed_call)
+    monkeypatch.setattr(pc_file_result, "_signed_files_call", fake_signed_call)
     handler = driver._make_pc_search_handler(
         tool_id="claw.pc.search_contents", search_mode="content",
         service=None, request_factory=None, secret=None)

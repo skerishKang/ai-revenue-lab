@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Sequence
 
 from padiem_ai_core.document_normalization import (
@@ -79,6 +79,7 @@ class DocumentAttachment:
     segments: tuple[DocumentSegment, ...] = field(default=(), repr=False)
     file_id: str | None = None
     sha256: str | None = None
+    original_text: str | None = field(default=None, repr=False)
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -106,16 +107,19 @@ def parse_document_item(item: Any) -> DocumentAttachment:
         raise DocumentValidationError("지원하지 않는 문서 첨부 항목이 있습니다.")
     if item.get("type") != "document":
         raise DocumentValidationError("문서 첨부 형식이 올바르지 않습니다.")
+    raw_text = item.get("text")
     try:
-        return _from_core(
-            normalize_text_document(
-                name=item.get("name"),
-                media_type=item.get("media_type"),
-                text=item.get("text"),
-            )
+        normalized = normalize_text_document(
+            name=item.get("name"),
+            media_type=item.get("media_type"),
+            text=raw_text,
         )
     except DocumentNormalizationError as exc:
         raise _translate_text_error(exc) from exc
+    attachment = _from_core(normalized)
+    if isinstance(raw_text, str) and raw_text != normalized.text:
+        attachment = replace(attachment, original_text=raw_text)
+    return attachment
 
 
 def validate_document_fields(name: Any, media_type: Any, text: Any) -> DocumentAttachment:

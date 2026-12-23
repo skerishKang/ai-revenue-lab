@@ -130,9 +130,10 @@ async def _api_chat_continue_body(request: Request):
         if usage_decision is not None and not usage_decision.allowed:
             return _usage_denied_response(usage_decision)
 
-    refusal, _plan = await prepare_conversation_turn(request, uid, raw, question, cid)
+    refusal, plan = await prepare_conversation_turn(request, uid, raw, question, cid)
     if refusal is not None:
         return refusal
+    request.state.conversation_model_plan = plan
 
     context_messages = []
     context_source = list(messages)

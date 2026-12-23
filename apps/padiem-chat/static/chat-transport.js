@@ -556,6 +556,10 @@
       donePayload.pc_pending = true;
       const pendingId = typeof data.run_id === "string" ? data.run_id : data.pc_run_id;
       if (typeof pendingId === "string" && pendingId) donePayload.run_id = pendingId;
+      // Several files saved in one turn: every run still on its way, and what already ended.
+      for (const key of ["pc_pending_runs", "pc_settled_answer", "pc_settled_failed"]) {
+        if (data[key] !== undefined) donePayload[key] = data[key];
+      }
     }
     if (Array.isArray(data.memory_proposals)) donePayload.memory_proposals = data.memory_proposals;
     const done = `event: done\ndata: ${JSON.stringify(donePayload)}\n\n`;

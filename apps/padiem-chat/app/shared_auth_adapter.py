@@ -22,6 +22,7 @@ verified request into a failure.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import hmac
 import logging
@@ -30,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .auth_validation_cache import cache_for_request, cache_configured_for_request
+from .shared_login_access_claims import verified_access_claims
 from .shared_login_timing import record_login_timing
 from .connector_account_subject import _remember_verified_login, forget_verified_login, note_legacy_session_only
 from .swallowed_failure_log import log_swallowed_failure
@@ -211,19 +213,27 @@ class SharedChatAuth:
                 self._journal(product, 'established')
                 return None
 
-            for product in _CANONICAL_SESSION_PRODUCTS:
-                try:
-                    await self._authority.resolve_current_auth_session(
-                        product_id=product, product_user_id=user_id,
-                    )
+            # #261223: the two product reads do not use each other's answer, so
+            # they travel together and cost the longer one instead of the sum.
+            # Only the reads are sent together: return_exceptions keeps both
+            # answers (or refusals) here before anything is written, and every
+            # session or link written below still happens in the same product
+            # order as before.
+            probes = await asyncio.gather(
+                *(self._authority.resolve_current_auth_session(
+                    product_id=product, product_user_id=user_id)
+                  for product in _CANONICAL_SESSION_PRODUCTS),
+                return_exceptions=True)
+            for product, outcome in zip(_CANONICAL_SESSION_PRODUCTS, probes):
+                if not isinstance(outcome, BaseException):
                     continue
-                except Exception as exc:
-                    code = getattr(exc, 'code', '')
-                    if code != _CANONICAL_SESSION_NOT_FOUND and not (
-                            product == _B54_PRODUCT
-                            and code == _CANONICAL_LINK_NOT_FOUND):
-                        self._journal_code(product, exc)
-                        continue
+                exc = outcome
+                code = getattr(exc, 'code', '')
+                if code != _CANONICAL_SESSION_NOT_FOUND and not (
+                        product == _B54_PRODUCT
+                        and code == _CANONICAL_LINK_NOT_FOUND):
+                    self._journal_code(product, exc)
+                    continue
                 if product != _B54_PRODUCT:
                     failure = await _establish(product)
                     if failure is not None:
@@ -287,9 +297,7 @@ class SharedChatAuth:
         try:
             verify_started = time.perf_counter()
             try:
-                verified = self._verifier.verify(shared_token)
-                if inspect.isawaitable(verified):
-                    verified = await verified
+                verified = await verified_access_claims(request, self._verifier, shared_token)
             finally:
                 record_login_timing('account_token_verify', (time.perf_counter() - verify_started) * 1000)
             account_id, expires = verified['accountId'], verified['expiresAt']
