@@ -119,6 +119,15 @@ class PcPairingError(RuntimeError):
     """Bounded store/refusal reason. Never carries a code, node or path value."""
 
 
+class PcAccountNotUnique(PcPairingError):
+    """The address names no single account. Says what to do, never which address."""
+
+    code = "pc_pairing_target_not_unique"
+
+    def __init__(self) -> None:
+        super().__init__("계정이 하나로 정해지지 않습니다. 계정 id로 지정해 주세요.")
+
+
 class PcPairingStore(Protocol):
     """The pairing surface the routes and (from PR-2) the dispatch lane read."""
 
@@ -1789,16 +1798,20 @@ class D1PcPairingStore:
         the same D1 binding holds, and an id is tried before an email so no rule
         about what an address "looks like" decides the outcome. The caller cannot
         name an account that does not exist: a link written against a made-up id
-        would be a PC nobody can use.
+        would be a PC nobody can use. An address that does not name exactly one
+        account is refused, and the id is asked for.
         """
         value = target.strip() if isinstance(target, str) else ""
         if not value or len(value) > 320:
             raise PcPairingError("adopt target invalid")
         row = await self._first("SELECT id FROM users WHERE id=? LIMIT 1", value)
         if not isinstance(row, dict) or not row.get("id"):
-            row = await self._first(
-                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 1", value,
+            rows = await self._all(
+                "SELECT id FROM users WHERE lower(email)=lower(?) LIMIT 2", value,
             )
+            if len(rows) > 1:  # tier-limit-keep: 6 계정이 하나인지 가리는 비교, 사용량 상한 아님
+                raise PcAccountNotUnique()
+            row = rows[0] if rows else None
         if not isinstance(row, dict) or not row.get("id"):
             return None
         return _user_id(row["id"])
