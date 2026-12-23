@@ -201,10 +201,15 @@
       );
       return;
     }
-    const text = english()
-      ? `${name} grade. Tuned for complex tasks and everyday work.`
-      : `${name} 등급이에요. 복잡한 작업과 일상 업무에 맞춰 자동으로 골라요.`;
-    banner.textContent = text;
+    // #10292: one line says the name is a plan grade (how much you can use),
+    // never a model or provider name; the grade name itself stays as it is.
+    const key = "tier-my-grade";
+    const localized = window.__padiemLocale?.text?.(key, { name });
+    banner.textContent = localized && localized !== key
+      ? localized
+      : (english()
+        ? `${name} is your grade. It is the plan grade that sets how much you can use.`
+        : `${name} 등급이에요. 쓸 수 있는 양이 정해진 요금 등급이에요.`);
   }
 
   // #9814 후속(#9660): 늦은 응답으로 다시 그릴 때 선택지 목록이 같으면 기존
@@ -461,6 +466,7 @@
   window.addEventListener("focus", () => void refresh({ preserveDraft: true }));
   window.addEventListener("padiem:gradechange", syncGradeBanner);
   window.addEventListener("padiem:admin-presence", syncGradeBanner);
+  window.addEventListener("padiem:localechange", syncGradeBanner);
   if (typeof window.addEventListener === "function") {
     window.addEventListener("padiem:open-byok-settings", openByokSettings);
   }

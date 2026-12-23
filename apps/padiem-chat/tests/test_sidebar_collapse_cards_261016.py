@@ -71,10 +71,12 @@ HOME_CARDS = [
     f'{HOME_GRID} > .document-starter-shell',
     f'{HOME_GRID} .document-starter-shell > .starter',
 ]
+# #10292: 145px is the floor of every card rule; a long connection state word
+# grows the row and all four cards stretch to the same height.
 HOME_CARD_SIZING_CONTRACT = [
     {
         "sheet": "padiem-first-use.css", "media": None, "selectors": [HOME_GRID],
-        "declarations": {"grid-auto-rows": "145px"},
+        "declarations": {"grid-auto-rows": "minmax(145px, auto)"},
     },
     {
         "sheet": "padiem-first-use.css", "media": None, "selectors": HOME_CARDS,
@@ -86,12 +88,12 @@ HOME_CARD_SIZING_CONTRACT = [
             '.app-shell[data-state="chat"] .starter-grid > .starter',
             '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
         ],
-        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+        "declarations": {"min-height": "145px"},
     },
     {
         "sheet": "voice-composer.css", "media": None,
         "selectors": ['.starter-grid .document-starter-shell > .starter'],
-        "declarations": {"height": "100%", "min-height": "145px", "max-height": "145px"},
+        "declarations": {"height": "100%", "min-height": "145px"},
     },
     {
         "sheet": "voice-composer.css", "media": "(max-width: 620px)",
@@ -100,7 +102,7 @@ HOME_CARD_SIZING_CONTRACT = [
             '.app-shell[data-state="chat"] .starter-grid > .document-starter-shell',
             '.starter-grid .document-starter-shell > .starter',
         ],
-        "declarations": {"height": "145px", "min-height": "145px", "max-height": "145px"},
+        "declarations": {"min-height": "145px"},
     },
     {
         "sheet": "shared-six-panel-frame.css", "media": None, "selectors": ['.starter-grid'],
