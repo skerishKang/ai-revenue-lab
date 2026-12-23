@@ -34,8 +34,14 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 STATIC = Path(__file__).resolve().parents[1] / "static"
-WIDTHS = (1920, 1440, 1280, 1040, 768, 390)
+WIDTHS = (1920, 1440, 1366, 1280, 1040, 768, 390)
+LANGS = ("ko", "en")
+AUTH_STATES = ("guest", "signed")
 CLAW_HINT = {"ko": "내 PC로 일하기", "en": "Work on my PC"}
+# The chip's visible text and its accessible name (#10292 follow-up).
+FORMATS_LABEL = {"ko": ("지원 형식", "지원 형식"), "en": ("Formats", "Supported formats")}
+CARD_STATES = ("guest", "checking", "check_failed", "none", "paused", "offline",
+               "ready", "preparing")
 
 GUEST = {"ok": True, "ready": True, "authenticated": False, "member_grade": "free",
          "history_ready": False, "project_files_ready": False,
@@ -287,6 +293,60 @@ BUBBLE = r"""
 }
 """
 
+CARD_MEASURE = r"""
+(states) => {
+  const round = (n) => Math.round(n * 100) / 100;
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return {left: round(r.left), right: round(r.right), top: round(r.top),
+            bottom: round(r.bottom), width: round(r.width), height: round(r.height)};
+  };
+  const slots = [
+    document.getElementById("pcConnectStarter"),
+    document.querySelector('.starter[data-skill="plan"]'),
+    document.querySelector(".document-starter-shell"),
+    document.getElementById("writingStarterButton"),
+  ].filter(Boolean);
+  const stateLine = document.querySelector("#pcConnectStarter [data-pc-connect-state]");
+  const display = window.PadiemPcConnectionDisplay;
+  const toggle = document.getElementById("documentFormatsToggle");
+  const shell = document.querySelector(".document-starter-shell");
+  const documentCard = shell ? (shell.querySelector(".starter") || shell) : null;
+  const measureCards = () => slots.map((slot) => {
+    const isShell = slot.classList.contains("document-starter-shell");
+    const card = isShell ? (slot.querySelector(".starter") || slot) : slot;
+    const targets = [];
+    card.querySelectorAll("strong, small").forEach((el) => {
+      targets.push({name: "text:" + el.textContent.trim().slice(0, 32), box: box(el)});
+    });
+    const icon = card.querySelector(".starter-icon");
+    if (icon) targets.push({name: "icon", box: box(icon)});
+    if (isShell && toggle) targets.push({name: "formats-toggle", box: box(toggle)});
+    return {cardBox: box(card), targets};
+  });
+  const chip = {
+    text: toggle ? toggle.textContent.trim() : null,
+    aria: toggle ? toggle.getAttribute("aria-label") : null,
+    box: toggle ? box(toggle) : null,
+    card: documentCard ? box(documentCard) : null,
+    cardTargets: documentCard ? Array.from(documentCard.querySelectorAll("strong, small, .starter-icon"))
+      .map((el) => ({name: (el.className || el.tagName).toString().slice(0, 24)
+        + ":" + el.textContent.trim().slice(0, 24), box: box(el)})) : [],
+  };
+  const out = {chip, states: {}};
+  states.forEach((state) => {
+    if (stateLine && display && typeof display.label === "function") {
+      stateLine.textContent = display.label(state);
+    }
+    out.states[state] = {
+      label: stateLine ? stateLine.textContent : null,
+      cards: measureCards(),
+    };
+  });
+  return out;
+}
+"""
+
 
 @pytest.fixture(scope="module")
 def first_screen():
@@ -299,9 +359,8 @@ def first_screen():
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            plan = ([("guest", "ko", width) for width in WIDTHS]
-                    + [("guest", "en", width) for width in (1920, 1440, 1040, 390)]
-                    + [("signed", "ko", width) for width in (1440, 390)])
+            plan = [(auth, lang, width) for auth in AUTH_STATES for lang in LANGS
+                    for width in WIDTHS]
             for auth, lang, width in plan:
                 httpd.signed_in = auth == "signed"
                 height = 844 if width <= 500 else 900
@@ -316,8 +375,9 @@ def first_screen():
                 page.on("pageerror", lambda err: errors.append(str(err)))
                 page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="load",
                           timeout=45000)
-                page.wait_for_timeout(2800)
+                page.wait_for_timeout(2200)
                 measured = page.evaluate(MEASURE)
+                measured["cards"] = page.evaluate(CARD_MEASURE, list(CARD_STATES))
                 measured["pageErrors"] = errors
                 cases[(auth, lang, width)] = measured
                 if auth == "guest" and width == 1440:
@@ -500,3 +560,63 @@ def test_guest_composer_stays_usable_and_send_opens_the_login_window():
             browser.close()
     finally:
         httpd.shutdown()
+
+
+def _overlap(first, second):
+    width = min(first["right"], second["right"]) - max(first["left"], second["left"])
+    height = min(first["bottom"], second["bottom"]) - max(first["top"], second["top"])
+    return width > 1 and height > 1
+
+
+def test_starter_cards_keep_text_and_controls_inside_and_equal_heights(first_screen):
+    problems = []
+    checked = 0
+    for (auth, lang, width), data in first_screen["cases"].items():
+        measured = data["cards"]
+        for state in CARD_STATES:
+            entry = measured["states"][state]
+            where = f"{auth}-{lang}-{width}-{state}"
+            cards = entry["cards"]
+            assert len(cards) == 4, (where, len(cards))
+            checked += 1
+            for index, card in enumerate(cards):
+                frame = card["cardBox"]
+                targets = card["targets"]
+                assert targets, where
+                for target in targets:
+                    body = target["box"]
+                    if (body["left"] < frame["left"] - 1
+                            or body["right"] > frame["right"] + 1
+                            or body["top"] < frame["top"] - 1
+                            or body["bottom"] > frame["bottom"] + 1):
+                        problems.append((where, index, target["name"], "outside",
+                                         body, frame))
+                for i in range(len(targets)):
+                    for j in range(i + 1, len(targets)):
+                        if _overlap(targets[i]["box"], targets[j]["box"]):
+                            problems.append((where, index, targets[i]["name"],
+                                             targets[j]["name"]))
+            rows = {}
+            for card in cards:
+                rows.setdefault(round(card["cardBox"]["top"]), []).append(card["cardBox"])
+            for row in rows.values():
+                heights = [box["height"] for box in row]
+                if max(heights) - min(heights) > 1:
+                    problems.append((where, "row-heights", heights))
+    assert problems == [], problems[:12]
+    assert checked == len(AUTH_STATES) * len(LANGS) * len(WIDTHS) * len(CARD_STATES)
+
+
+def test_formats_chip_says_formats_and_clears_the_document_icon(first_screen):
+    for (auth, lang, width), data in first_screen["cases"].items():
+        chip = data["cards"]["chip"]
+        visible, accessible = FORMATS_LABEL[lang]
+        where = f"{auth}-{lang}-{width}"
+        assert chip["text"] == visible, (where, chip)
+        assert chip["aria"] == accessible, (where, chip)
+        frame = chip["card"]
+        box = chip["box"]
+        assert box["left"] >= frame["left"] - 1 and box["right"] <= frame["right"] + 1, (where, chip)
+        assert box["top"] >= frame["top"] - 1 and box["bottom"] <= frame["bottom"] + 1, (where, chip)
+        for target in chip["cardTargets"]:
+            assert not _overlap(box, target["box"]), (where, target, box)
