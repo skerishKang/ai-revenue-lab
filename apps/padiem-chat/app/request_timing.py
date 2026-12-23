@@ -6,11 +6,16 @@ from functools import wraps
 from threading import Lock
 from time import perf_counter
 
-#: The fixed stage names of the one request timing record. The common-login
-#: callback is split into the stages it runs so the time it spends outside
-#: the identity calls and SQLite reads can be read from the same record.
+#: The fixed stage names of the one request timing record. The connector
+#: status checks are named one by one so a slow stage can be read from the
+#: existing http_request record: the Control Plane Google connector read, the
+#: dedicated Calendar presence read and the Engine Calendar READ grant read.
+#: The common-login callback is split the same way, so the time it spends
+#: outside the identity calls and SQLite reads reads from that same record.
 STAGES = ('auth', 'edge', 'identity', 'p01', 'b14', 'queue',
           'sqlite_wait', 'sqlite_execute',
+          'connector_google_state', 'connector_calendar_state',
+          'connector_grant_state',
           'login_validate_flow', 'login_client_assertion', 'login_token_exchange',
           'login_account_resolve', 'login_profile_provision', 'login_session_issue',
           'login_after_issue')
