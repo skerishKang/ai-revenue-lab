@@ -17,7 +17,7 @@ from .history_ids import _message_id
 from .history_rows import _batch_returned_row, _changed_rows
 from .history_store_core import _original_key_message_id
 from .history_text import _bounded_text, _now_iso
-from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, _merge_run_result_summaries
+from .history_run_summary import MAX_RUN_RESULT_SUMMARY_CHARS, RUN_TEXT_CLEARED, _merge_run_result_summaries
 from .history_sources import conversation_log_ref, dump_assistant_sources, sources_column_missing
 from .history_store_core import StoreCore
 
@@ -261,7 +261,7 @@ class RunEventStore(StoreCore):
         bounded_summary = summary[:MAX_RUN_RESULT_SUMMARY_CHARS]
         statements = [self.db.prepare(
             "UPDATE claw_run_history SET status=?, updated_at=?, "
-            "result_summary=CASE WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
+            f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL WHEN ? = 'pc_read_failed' AND ? = 'failed' THEN ? "
             "WHEN result_summary IS NULL THEN ? ELSE result_summary END "
             "WHERE id=? AND status != 'completed'"
         ).bind(status, now, bounded_summary, status, bounded_summary, bounded_summary, str(owned.get("id")))]
@@ -439,7 +439,8 @@ class RunEventStore(StoreCore):
         now = _now_iso()
         statements = [
             self.db.prepare(
-                "UPDATE claw_run_history SET status=?, updated_at=?, result_summary=? "
+                "UPDATE claw_run_history SET status=?, updated_at=?, "
+                f"result_summary=CASE WHEN {RUN_TEXT_CLEARED} THEN NULL ELSE ? END "
                 "WHERE id=? AND (result_summary IS NULL OR result_summary=?)"
             ).bind(status, now, summary[:MAX_RUN_RESULT_SUMMARY_CHARS], str(owned.get("id")), summary[:MAX_RUN_RESULT_SUMMARY_CHARS]),
             # The message insert carries the SAME guard as the run update, so a

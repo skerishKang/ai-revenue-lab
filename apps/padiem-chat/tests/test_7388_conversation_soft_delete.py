@@ -67,6 +67,9 @@ _MARKER_GUARD_ALLOWED_FUNCTIONS = {
     "project_file_purge.py": {
         "purge_expired_trashed_projects": "30일 만료 프로젝트 영구 비우기가 표시된 행을 포함해 지운다",
     },
+    "purged_conversation_text.py": {
+        "leftover_text_statements": "대화 행이 영구 삭제로 사라졌는지만 본다(휴지통에 있으면 아무것도 비우지 않는다)",
+    },
 }
 
 #: Files whose DELETE on conversations is allowed without an adjacent messages
