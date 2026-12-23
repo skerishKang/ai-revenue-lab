@@ -96,10 +96,12 @@
     const notice = root.document.getElementById("mcpApprovalNotice");
     if (!notice || notice.hidden) return;
     const feedback = root.document.getElementById("feedbackNotice");
-    let top = 64;
+    const compact = Number(root.innerWidth) > 0 && Number(root.innerWidth) <= 920;
+    const baseTop = compact ? 52 : 64;
+    let top = baseTop;
     if (feedback && !feedback.hidden && typeof feedback.getBoundingClientRect === "function") {
       const box = feedback.getBoundingClientRect();
-      if (box && box.height > 0) top = Math.max(64, Math.round(box.bottom + 8));
+      if (box && box.height > 0) top = Math.max(baseTop, Math.round(box.bottom + 8));
     }
     notice.style.top = top + "px";
   }

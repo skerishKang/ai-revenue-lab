@@ -69,6 +69,7 @@
   outline: 2px solid var(--text);
   outline-offset: 3px;
 }
+.app-shell[data-state="settings"] .mcp-approval-notice { display: none; }
 @media (max-width: 920px) {
-  .mcp-approval-notice { top: 64px; left: 12px; right: 12px; max-width: none; }
+  .mcp-approval-notice { top: 52px; left: 12px; right: 12px; max-width: none; }
 }
