@@ -34,12 +34,14 @@ SIGNED = {
 
 class _State:
     def __init__(self, *, approvals=None, detail=None, mutation=None,
-                 pending_count=0, pending_id=None):
+                 pending_count=0, pending_id=None, tool_rows=None, has_tool=False):
         self.approvals = list(approvals if approvals is not None else [APPROVAL])
         self.detail = detail
         self.mutation = mutation
         self.pending_count = pending_count
         self.pending_id = pending_id
+        self.tool_rows = list(tool_rows or [])
+        self.has_tool = has_tool
         self.posts = []
         self.requests = []
 
@@ -82,9 +84,14 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/api/pc/pairings":
             return self._send({"ok": True, "links": [LINK]})
         if path == "/api/conversations":
-            return self._send({"conversations": [], "next_cursor": None, "has_tool": False,
-                               "pending_approvals": st.pending_count,
-                               "pending_approval_id": st.pending_id})
+            query = urlparse(self.path).query
+            tool = "kind=tool" in query
+            return self._send({
+                "conversations": st.tool_rows if tool else [],
+                "next_cursor": None, "has_tool": st.has_tool,
+                "pending_approvals": st.pending_count,
+                "pending_approval_id": st.pending_id,
+            })
         if path in ("/api/projects",):
             return self._send({"ok": True, "projects": [], "next_cursor": None})
         if path == "/api/claw/runs":
@@ -220,4 +227,28 @@ def test_pending_notice_rides_the_existing_read_and_opens_then_disappears(server
         approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
         approve.click()
         page.wait_for_selector("#mcpApprovalNotice", state="hidden", timeout=10000)
+        browser.close()
+
+
+def test_waiting_history_row_is_marked_and_opens_the_approval(server):
+    row = {"id": "chat_" + "e" * 32, "title": "외부 AI PC 작업: 외부 AI 도구 요청: 저장",
+           "pinned": False, "created_at": "2026-12-23T09:00:00Z",
+           "updated_at": "2026-12-23T09:00:00Z", "pending_approval_id": APPROVAL_ID}
+    server.state = _State(pending_count=1, pending_id=APPROVAL_ID, tool_rows=[row], has_tool=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html",
+                  wait_until="load", timeout=45000)
+        page.wait_for_selector("#historyList details.history-tool-requests", timeout=15000)
+        summary = page.locator("#historyList details.history-tool-requests > summary")
+        assert "외부 AI 작업 기록" in summary.inner_text()
+        summary.click()
+        page.wait_for_selector("#historyList details.history-tool-requests .history-item", timeout=10000)
+        item = page.locator("#historyList details.history-tool-requests .history-item").first
+        assert "승인 대기" in item.inner_text()
+        item.click()
+        page.wait_for_selector("#advancedSettingsView:not([hidden])", timeout=15000)
+        page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
         browser.close()

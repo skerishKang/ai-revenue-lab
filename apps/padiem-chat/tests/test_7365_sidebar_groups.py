@@ -166,8 +166,8 @@ def test_history_splits_connector_tool_requests_into_a_collapsed_group() -> None
     assert "history-tool-request-group" in facts["ui_t_keys"]
     # A visible tool-request group is a non-empty history list as well.
     assert facts["history_empty_condition"] == "normalConversationCount + toolRequestRows.length !== 0"
-    assert facts["copy_ko"] == "외부 AI 도구 요청"
-    assert facts["copy_en"] == "External tool requests"
+    assert facts["copy_ko"] == "외부 AI 작업 기록"
+    assert facts["copy_en"] == "External AI work history"
 
 
 def test_the_collapsed_group_has_its_own_styles() -> None:

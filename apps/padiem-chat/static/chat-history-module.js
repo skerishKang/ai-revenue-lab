@@ -294,10 +294,27 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "recent-item history-item";
+    const pendingApprovalId = typeof conversation.pending_approval_id === "string"
+      ? conversation.pending_approval_id : "";
     button.textContent = deps.clawConversationIds.has(conversation.id)
       ? `Claw · ${conversation.title}` : conversation.title;
+    if (pendingApprovalId) {
+      const badge = document.createElement("span");
+      badge.className = "history-approval-badge";
+      badge.textContent = deps.uiT("history-approval-pending");
+      button.appendChild(badge);
+    }
     historyButtons.set(conversation.id, { button, title: conversation.title });
-    button.addEventListener("click", () => deps.openSavedConversation(conversation.id));
+    button.addEventListener("click", () => {
+      if (!pendingApprovalId) {
+        deps.openSavedConversation(conversation.id);
+        return;
+      }
+      if (window.PadiemMcpApprovalEntry?.open) window.PadiemMcpApprovalEntry.open(pendingApprovalId);
+      else window.dispatchEvent(new CustomEvent("padiem:mcp-approval-focus", {
+        detail: { approval_id: pendingApprovalId },
+      }));
+    });
     const actions = document.createElement("details");
     actions.className = "history-actions";
     const more = document.createElement("summary");
