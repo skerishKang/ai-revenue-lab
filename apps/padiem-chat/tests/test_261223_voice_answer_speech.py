@@ -304,4 +304,4 @@ def test_the_voice_menu_stays_in_the_card_and_the_chip_words_stay_apart(browser,
         assert menu["bottom"] <= seen["pc"]["top"] or menu["top"] >= seen["pc"]["bottom"], seen
         name, depth = seen["words"]
         assert depth["left"] - name["right"] >= 5, seen
-        assert depth["right"] <= seen["chip"]["right"] and seen["chip"]["right"] <= seen["mic"]["left"], seen
+        assert depth["right"] <= seen["chip"]["right"] - 8 and seen["chip"]["right"] <= seen["mic"]["left"], seen

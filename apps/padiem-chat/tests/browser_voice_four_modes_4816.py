@@ -31,7 +31,7 @@ def test_voice_labels_come_from_the_locale_catalogue():
         "voice-mode-text": "문자로 답변",
         "voice-mode-tts": "문자 + 음성 함께",
         "voice-mode-call": "음성 통화",
-        "voice-speech-unavailable": "음성 재생 불가",
+        "voice-speech-unavailable": "소리로 읽지 못했습니다. 답은 글로 볼 수 있습니다.",
         "voice-call-listening": "듣는 중",
         "voice-call-transcribing": "바꾸는 중",
         "voice-call-final": "받아쓰기 결과",

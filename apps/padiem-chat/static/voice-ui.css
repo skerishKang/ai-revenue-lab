@@ -70,7 +70,7 @@
     min-width: 0;
   }
   #composerForm .composer-actions > .composer-tools .model-pill {
-    min-width: 0;
+    width: 152px;
     max-width: 152px;
   }
   /* The grade name and the depth word keep the wide screen's gap: the row's own

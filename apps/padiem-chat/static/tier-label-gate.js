@@ -86,6 +86,9 @@
       if (label) {
         label.removeAttribute("data-tier-verifying");
         setText(label, activeLabel);
+        // #261223: on a phone the chip has a fixed box (voice-ui.css), so the
+        // name gives its reserved width back to the depth word beside it.
+        if (window.matchMedia?.("(max-width: 480px)").matches) label.style.minWidth = "";
       }
       pill.setAttribute("aria-label", `${copy.label}: ${activeLabel}`);
       return;
