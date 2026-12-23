@@ -95,7 +95,8 @@ def _attachment_name(value: Any) -> str:
         from padiem_ai_core.document_normalization import normalize_document_name
 
         return normalize_document_name(name)
-    except Exception:
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_save", stage="attachment_name", exc=exc)
         return name
 
 
@@ -165,14 +166,13 @@ async def _resolve_roots(request: Any, *, session: Any, uid: str, device_id: str
 
 
 def _default_wait_seconds(request: Any) -> float:
+    from .orchestration_routes import DEFAULT_ANSWER_BUDGET_MS, _answer_budget_seconds
+    from .orchestration_timing import OrchestrationTiming
+
     try:
-        from .orchestration_routes import DEFAULT_ANSWER_BUDGET_MS, _answer_budget_seconds
-        from .orchestration_timing import OrchestrationTiming
-
         return _answer_budget_seconds(request, OrchestrationTiming())
-    except Exception:
-        from .orchestration_routes import DEFAULT_ANSWER_BUDGET_MS
-
+    except Exception as exc:
+        log_swallowed_failure(_LOG, event="chat_attachment_pc_save", stage="answer_budget", exc=exc)
         return DEFAULT_ANSWER_BUDGET_MS / 1000.0
 
 

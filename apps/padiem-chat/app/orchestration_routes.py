@@ -1362,8 +1362,7 @@ async def _answer_model_first(
     # inherit the previous turn's word.
     reset_wait_reason()
     tools = pc_tools_for_context(pc_context, user_text)
-    if confirmation_text is not None:
-        # "네" to a PC question: the question, not this word, says which work it is.
+    if confirmation_text is not None:  # "네": the question it answers names the work.
         tools = pc_tools_for_context(pc_context, user_text, confirmation_text=confirmation_text)
     # #7841: the count this turn actually handed the model. A number, not a list:
     # tool names, the device and the account stay out of the timing line.

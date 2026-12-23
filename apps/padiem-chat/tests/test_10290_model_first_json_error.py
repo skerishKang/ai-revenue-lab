@@ -38,7 +38,8 @@ class _Stream:
         return None
 
 
-def _post_json_turn(monkeypatch, *, events, error=None, lane_error=None):
+def _post_json_turn(monkeypatch, *, events, error=None, lane_error=None,
+                    body=None, sent=None):
     import app.pc_work_context as pc_context_module
 
     async def _context(request, *, uid, requested_device_id=None, user_text=None):
@@ -72,10 +73,11 @@ def _post_json_turn(monkeypatch, *, events, error=None, lane_error=None):
         orchestration_stream_enabled=True, model_first_enabled=True,
         history_store=SimpleNamespace(), usage_gate_enforced=False, usage_gate=None,
         b14_client=SimpleNamespace(
-            stream_text_auto=lambda messages, **kwargs: _Stream(events, error)),
+            stream_text_auto=lambda messages, **kwargs: (
+                sent is not None and sent.append(kwargs), _Stream(events, error))[1]),
         auto_grounding=None, settings=SimpleNamespace(runtime_mode="mock"),
     ))
-    request._body = json.dumps({
+    request._body = json.dumps(body or {
         "messages": [{"role": "user", "content": "PC에 메모.txt 저장해줘"}],
         "tier": "plus", "device_id": DEVICE,
     }).encode("utf-8")
@@ -114,3 +116,19 @@ def test_json_turn_tool_model_error_returns_the_defined_error(
     assert payload["error"]["code"] == code
     assert payload["error"]["message"] == message
     assert "raw provider text" not in json.dumps(payload, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("history,text,choice", [
+    ([("user", "PC에 notes.txt 저장해줘"), ("assistant", "`notes.txt` 파일을 저장할까요?")],
+     "네", "required"),
+    ([("user", "안녕"), ("assistant", "안녕하세요. 무엇을 도와드릴까요?")], "네", "auto"),
+    ([], "파일 형식 차이를 설명해 줘", "auto"),
+    ([], "PC에 메모.txt 저장해줘", "required"),
+])
+def test_only_a_yes_to_a_pc_question_or_a_clear_pc_turn_requires_a_tool(
+        monkeypatch, history, text, choice):
+    sent: list[dict] = []
+    messages = [{"role": role, "content": content} for role, content in [*history, ("user", text)]]
+    _post_json_turn(monkeypatch, events=[], error=RuntimeError("stop here"), sent=sent,
+                    body={"messages": messages, "tier": "plus"})
+    assert [call.get("tool_choice", "auto") for call in sent] == [choice]
