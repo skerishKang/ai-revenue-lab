@@ -375,6 +375,13 @@
       nodes.approvalMessage.textContent = messageKey ? copy(messageKey) : "";
       nodes.approvalMessage.hidden = !messageKey;
     }
+    const pendingApprovals = state.approvals.filter((entry) => entry && entry.status === "pending");
+    if (typeof root.dispatchEvent === "function") {
+      root.dispatchEvent(new CustomEvent("padiem:mcp-approvals-changed", { detail: {
+        count: pendingApprovals.length,
+        approval_id: pendingApprovals.length ? pendingApprovals[0].id : "",
+      } }));
+    }
     if (block) block.hidden = state.approvals.length === 0 && !messageKey;
     if (!state.approvals.length) return;
     let focused = null;

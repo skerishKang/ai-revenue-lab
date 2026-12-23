@@ -33,10 +33,13 @@ SIGNED = {
 
 
 class _State:
-    def __init__(self, *, approvals=None, detail=None, mutation=None):
+    def __init__(self, *, approvals=None, detail=None, mutation=None,
+                 pending_count=0, pending_id=None):
         self.approvals = list(approvals if approvals is not None else [APPROVAL])
         self.detail = detail
         self.mutation = mutation
+        self.pending_count = pending_count
+        self.pending_id = pending_id
         self.posts = []
         self.requests = []
 
@@ -80,7 +83,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._send({"ok": True, "links": [LINK]})
         if path == "/api/conversations":
             return self._send({"conversations": [], "next_cursor": None, "has_tool": False,
-                               "pending_approvals": 0, "pending_approval_id": None})
+                               "pending_approvals": st.pending_count,
+                               "pending_approval_id": st.pending_id})
         if path in ("/api/projects",):
             return self._send({"ok": True, "projects": [], "next_cursor": None})
         if path == "/api/claw/runs":
@@ -194,4 +198,26 @@ def test_approval_card_shows_save_facts_first_and_approved_retry_message(server)
             "() => (document.getElementById('mcpGatewayApprovals')?.textContent || '').includes('외부 AI에 다시 저장해 달라고 하세요')",
             timeout=10000)
         assert server.state.posts == [{"decision": "approve", "request_digest": "d" * 64}]
+        browser.close()
+
+
+def test_pending_notice_rides_the_existing_read_and_opens_then_disappears(server):
+    server.state = _State(pending_count=2, pending_id=APPROVAL_ID)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(f"http://127.0.0.1:{server.server_address[1]}/index.html",
+                  wait_until="load", timeout=45000)
+        page.wait_for_selector("#mcpApprovalNotice:not([hidden])", timeout=15000)
+        assert "PC 작업 승인 대기 2건" in page.locator("#mcpApprovalNotice").inner_text()
+        approval_reads = [item for item in server.state.requests
+                          if item == ("GET", "/api/account/mcp/approvals")]
+        assert approval_reads == []
+        page.locator("#mcpApprovalNoticeOpen").click()
+        page.wait_for_selector("#advancedSettingsView:not([hidden])", timeout=15000)
+        page.wait_for_selector("#mcpGatewayApprovals .mcp-settings-approval", timeout=10000)
+        approve = page.locator("#mcpGatewayApprovals .mcp-settings-approval button").filter(has_text="승인").first
+        approve.click()
+        page.wait_for_selector("#mcpApprovalNotice", state="hidden", timeout=10000)
         browser.close()

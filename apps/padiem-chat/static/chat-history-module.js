@@ -600,6 +600,9 @@
       renderHistoryLoadFailed();
       return;
     }
+    if (typeof window.PadiemMcpApprovalEntry?.setPending === "function") {
+      window.PadiemMcpApprovalEntry.setPending(data.pending_approvals, data.pending_approval_id);
+    }
     try {
       clearHistoryActionStatus();
       deps.clawConversationIds.clear();

@@ -54,8 +54,31 @@
       if (typeof root.location.replace === "function") root.location.replace("/approval/" + readApprovalId());
     }
   }
+  let pendingCount = 0;
+  let firstApprovalId = "";
+  function setPending(count, approvalId) {
+    pendingCount = Number.isInteger(count) && count > 0 ? count : 0;
+    firstApprovalId = typeof approvalId === "string" && APPROVAL_ID.test(approvalId) ? approvalId : "";
+    const notice = root.document.getElementById("mcpApprovalNotice");
+    const open = root.document.getElementById("mcpApprovalNoticeOpen");
+    if (!notice) return;
+    if (open) open.textContent = pendingCount > 0
+      ? (root.__padiemLocale?.text?.("mcp-approval-notice", { count: pendingCount }) || "")
+      : "";
+    notice.hidden = pendingCount < 1;
+  }
+  function wireNotice() {
+    const open = root.document.getElementById("mcpApprovalNoticeOpen");
+    if (open) open.addEventListener("click", () => openApproval(firstApprovalId));
+    root.addEventListener("padiem:mcp-approvals-changed", (event) => {
+      const detail = event && event.detail ? event.detail : {};
+      setPending(detail.count, detail.approval_id);
+    });
+    root.addEventListener("padiem:localechange", () => setPending(pendingCount, firstApprovalId));
+  }
   function boot() {
     pendingApprovalId = readApprovalId();
+    wireNotice();
     if (pendingApprovalId) {
       root.addEventListener("padiem:auth-state", onAuthState);
       const session = root.PadiemAuthSession && typeof root.PadiemAuthSession.get === "function"
@@ -63,7 +86,7 @@
       if (session && session.authenticated === true) consumeEntry();
     }
   }
-  root.PadiemMcpApprovalEntry = { open: openApproval, openFor: openApproval };
+  root.PadiemMcpApprovalEntry = { open: openApproval, openFor: openApproval, setPending };
   if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", boot, { once: true });
   else boot();
 })(typeof window !== "undefined" ? window : this);
