@@ -36,7 +36,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 STATIC = Path(__file__).resolve().parents[1] / "static"
 WIDTHS = (1920, 1440, 1366, 1280, 1040, 768, 390)
 LANGS = ("ko", "en")
-AUTH_STATES = ("guest", "signed")
+SCREEN_MODES = ("guest", "signed")
 CLAW_HINT = {"ko": "내 PC로 일하기", "en": "Work on my PC"}
 # The chip's visible text and its accessible name (#10292 follow-up).
 FORMATS_LABEL = {"ko": ("지원 형식", "지원 형식"), "en": ("Formats", "Supported formats")}
@@ -359,7 +359,7 @@ def first_screen():
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            plan = [(auth, lang, width) for auth in AUTH_STATES for lang in LANGS
+            plan = [(auth, lang, width) for auth in SCREEN_MODES for lang in LANGS
                     for width in WIDTHS]
             for auth, lang, width in plan:
                 httpd.signed_in = auth == "signed"
@@ -604,7 +604,7 @@ def test_starter_cards_keep_text_and_controls_inside_and_equal_heights(first_scr
                 if max(heights) - min(heights) > 1:
                     problems.append((where, "row-heights", heights))
     assert problems == [], problems[:12]
-    assert checked == len(AUTH_STATES) * len(LANGS) * len(WIDTHS) * len(CARD_STATES)
+    assert checked == len(SCREEN_MODES) * len(LANGS) * len(WIDTHS) * len(CARD_STATES)
 
 
 def test_formats_chip_says_formats_and_clears_the_document_icon(first_screen):
