@@ -1192,8 +1192,24 @@ prepare_chat() {
   assert_service_readable CHAT_LIVE "$staged/apps/padiem-chat/app" "$read_check_user" || return 1
 }
 
+# What the live link of a service named before this run switched it, as a release root,
+# or nothing when that is not a usable other release. $old is only what the checkout
+# recorded last, and the checkout moves before any service does and stays there: after a
+# run that failed and rolled back, $old names the release that failed. A second failure
+# in a row, or a rerun of the same command, then "rolled back" to that broken release.
+live_release_before() {  # $1 link  $2 the service's path inside a release
+  local live root
+  live=$(readlink -f -- "$1" 2>/dev/null) || return 0
+  root=${live%/"$2"}
+  [[ $root != "$live" && $root != "$staged" && -d $live ]] && printf '%s' "$root"
+  return 0
+}
+chat_release_before=''
+b14_release_before=''
+
 deploy_chat() {
   local before_active=0
+  chat_release_before=$(live_release_before "$chat_app" apps/padiem-chat/app)
   if unit_running_or_restarting "$CHAT_UNIT"; then before_active=1; fi
   # A failure here leaves the unit running exactly as it was: nothing is stopped, nothing
   # is replaced, so there is nothing to roll back and the caller must not try.
@@ -1327,7 +1343,8 @@ stage_b14_shared_module() {
 b14_rollback_source() {  # The newest thing that is provably the previous code, or nothing.
   local candidate displaced
   displaced=$(ls -1dt "$b14_app".displaced-* 2>/dev/null | head -1 || true)
-  for candidate in "$source_stage_dir/$old/apps/korean-ai-platform" \
+  for candidate in "${b14_release_before:+$b14_release_before/apps/korean-ai-platform}" \
+                   "$source_stage_dir/$old/apps/korean-ai-platform" \
                    "$previous_dir/$old/apps/korean-ai-platform" \
                    "$displaced"; do
     [[ -n $candidate && -d $candidate ]] && { printf '%s' "$candidate"; return 0; }
@@ -1337,6 +1354,7 @@ b14_rollback_source() {  # The newest thing that is provably the previous code, 
 
 deploy_b14() {
   local before_active=0
+  b14_release_before=$(live_release_before "$b14_app" apps/korean-ai-platform)
   if unit_running_or_restarting "$B14_UNIT"; then before_active=1; fi
   with_service_stopped "$B14_UNIT" B14 "$b14_port" || return 1
   link_b14_app "$staged/apps/korean-ai-platform" || return 1
@@ -1351,10 +1369,14 @@ deploy_b14() {
   fi
 }
 
-# Chat's live links point into a checkout, so its rollback is the previous
-# checkout itself.
+# Chat's live links point into a release tree, so its rollback is the tree they named
+# before this run; the recorded previous checkout is used only when they named none.
 rollback_chat() {
   local previous="$previous_dir/$old"
+  if [[ -n $chat_release_before && -d $chat_release_before/deploy/host-com2/chat ]]; then
+    previous=$chat_release_before
+  fi
+  say "CHAT_ROLLBACK_SOURCE=$previous"
   [[ -d $previous/deploy/host-com2/chat ]] || { say 'CHAT_ROLLBACK=NO_PREVIOUS_CHECKOUT'; return 1; }
   # The failing unit waits in `activating` for its next Restart=always attempt,
   # where is-active is false. The helper stops it unconditionally and proves it
