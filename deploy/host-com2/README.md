@@ -92,7 +92,27 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
 요청도 받기 때문이다. 점검 실패로 되돌릴 때는 그 역순(**executor → queue → chat → p01 → b14**)으로
 되돌려 새 Chat 이 옛 B14 위에 남는 순간을 만들지 않는다.
 
-- chat: `PADIEM_COM2_PREVIOUS_DIR/<old-sha>` 체크아웃으로 다시 설치한다(`install.sh`가 그 체크아웃을
+되돌릴 곳은 운영 체크아웃의 HEAD가 아니라 **그 서비스가 마지막으로 정상 확인된 판**이다. HEAD는 서비스를
+바꾸기 전에 새 커밋으로 옮겨지고 실패해도 그대로 남기 때문이다. 서비스마다
+`STATE_DIR/service-releases/<서비스>`에 정상 판(`good`), 확인되지 못한 판(`tried`), 아직 못 올린 표시(`pending`)를
+적고, 실행 때 `GOOD_RELEASE_<서비스>=<sha> source=…`로 보여 준다.
+
+| 이번 실행 결과 | 정상 판 | 다음 실행이 다시 고르나 |
+|---|---|---|
+| `PASS` | 새 판 | 아니다 |
+| `HELD` | 새 판(자기 health는 통과했고, 새 Chat 아래 B14를 내리지 않으려고 둔 것) | 아니다 |
+| `ROLLBACK` | 되돌린 판 | 그렇다 |
+| `PREPARE_FAILED`·`NOT_ATTEMPTED` | 그대로 | 그렇다 |
+| `ROLLBACK_FAILED`·`ROLLBACK_REQUIRED` | 그대로(지금 도는 판은 정상으로 치지 않는다) | 그렇다 |
+| queue `PASS` + `queue_presence:FAIL` | 그대로 | 그렇다 |
+| 도중에 꺼짐 | 꺼지기 전에 health를 통과한 서비스만 새 판 | 나머지는 그렇다 |
+
+기록은 서비스 링크가 `good`이나 `tried` 중 하나를 가리킬 때만 믿는다. 기록이 없고 링크가 HEAD와 같으면
+HEAD(`source=CHECKOUT`), 기록이 없거나 어긋나는데 지금 도는 코드가 health에 답하면 그 판(`source=RUNNING`),
+어느 쪽도 아니면 `UNKNOWN`이다. `UNKNOWN`이어도 새 판은 올리지만, 실패하면 골라서 되돌리지 않고
+`…_ROLLBACK=MANUAL`과 `ROLLBACK_ACTION=OPERATOR_REQUIRED`를 남기고 멈춘다. p01은 같은 실행의 스냅숏으로 되돌린다.
+
+- chat: `PADIEM_COM2_PREVIOUS_DIR/<정상 판 sha>` 체크아웃으로 다시 설치한다(`install.sh`가 그 체크아웃을
   가리키는 링크를 만든다).
 - p01: #6442 설치기가 `/opt/padiem/p01/rollback/`에 남긴 스냅숏으로 `app` 링크를 되돌린다.
 - b14: `/opt/padiem/b14/app`이 링크면 이전 체크아웃으로 되돌리고, 복사본이면
@@ -109,11 +129,12 @@ sudo env PADIEM_COM2_OPS_CHECKOUT=/mnt/d/work/ai-revenue-lab-ops \
   `SUMMARY` 끝의 `halt:<서비스>`가 남는다. 스크립트가 되돌리지 못한 서비스(`ROLLBACK_FAILED`,
   `ROLLBACK_REQUIRED`)가 있으면 `ROLLBACK_ACTION=OPERATOR_REQUIRED services=…`로 사람을 부른다.
 - 실행 끝에 `FINAL_STATE=b14:… p01:… chat:… queue:… executor:… new=<sha> previous=<sha>` 한 줄이
-  서비스마다 지금 도는 판을 적는다: `new`(이번 판), `previous`(실행 전 판), `unknown`(되돌리기 실패,
+  서비스마다 지금 도는 판을 적는다: `new`(이번 판), `previous`(되돌릴 판이 HEAD와 다르면 끝에 `previous_by_service=<서비스>:<sha>`), `unknown`(되돌리기 실패,
   사람이 확인), `unchanged`(이번 실행 대상 아님). 실패한 실행이면 `HALT`·`ROLLBACK_ACTION`과 함께
   `logger -t padiem-restart`로 저널에도 남는다(손으로 돌린 실행 포함).
-- 우회 옵션은 없다. 원인을 고친 뒤 같은 명령을 다시 돌리면, 서비스마다 실제로 도는 코드를 비교하는
-  `*_RUNNING_CODE` 확인이 올라가지 못한 서비스를 다시 고른다.
+- 우회 옵션은 없다. 원인을 고친 뒤 같은 명령을 다시 돌리면, 올라가지 못한 서비스(`NOT_LANDED=…`)와
+  `*_RUNNING_CODE` 확인이 어긋난 서비스를 다시 고른다. 바뀐 파일은 그 서비스들에 대해 마지막으로 다 올라간
+  커밋(`DIFF_BASE=LAST_APPLIED_SHA`)부터 비교한다.
 
 마지막 한 줄이 결과다: `SUMMARY=chat:PASS p01:SKIP b14:SKIP` (`PASS`/`ROLLBACK`/`ROLLBACK_FAILED`/
 `ROLLBACK_REQUIRED`/`PREPARE_FAILED`/`NOT_ATTEMPTED`/`HELD`/`SKIP`).
@@ -184,7 +205,7 @@ Chat 배포 단위는 `flock -w 900`으로 최대 900초 기다리며 잡고, �
 
 배포가 성공한 뒤에만 `prune_deploy_copies.py`가 한 번 돌아 소스 미러·실행기 릴리스는 최근 20개, 롤백용 이전 버전은 최근 5개만
 남긴다. 기본값은 **지움**이다. 미리보기는 `PADIEM_COM2_COPY_PRUNE=dry-run`을 명시할 때만 동작하고, 미리보기 기록은
-`COM2_DEPLOY_COPY_PRUNE=DRYRUN would_remove=… would_free_bytes=…`이다. 이번 SHA, 직전 SHA(롤백 대상), 서비스 링크가 지금 가리키는 SHA는 개수와 관계없이 남고, 링크는 따라가지 않으며,
+`COM2_DEPLOY_COPY_PRUNE=DRYRUN would_remove=… would_free_bytes=…`이다. 이번 SHA, 직전 SHA, 서비스마다 기록된 정상 판(롤백 대상), 서비스 링크가 지금 가리키는 SHA는 개수와 관계없이 남고, 링크는 따라가지 않으며,
 대상이 `PADIEM_COM2_DEPLOY_BASE` 밖이면 지우지 않고 멈춘다. 지운 개수와 확보 크기는 `COM2_DEPLOY_COPY_PRUNE=…` 한 줄로
 남는다. 규칙·설정·첫 적용·옛 작업 사본 정리 기준은
 `docs/operations/DEPLOY_COPY_RETENTION_AND_STALE_COPY_CLEANUP_POLICY_20261210.md`에 있다.
