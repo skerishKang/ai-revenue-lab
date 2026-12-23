@@ -514,7 +514,7 @@
   // Short-lived overlay, not a new composer row.
   window.addEventListener("padiem:composer-hint", (event) => {
     if (event && event.detail && typeof event.detail.key === "string") {
-      conversationModule().showComposerInlineHint(event.detail.key);
+      conversationModule().showComposerInlineHint(event.detail.key, event.detail.progress === true);
     }
   });
   sendButton.addEventListener("click", () => {
