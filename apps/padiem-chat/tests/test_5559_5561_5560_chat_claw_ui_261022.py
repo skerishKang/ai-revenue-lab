@@ -248,7 +248,7 @@ def test_the_icon_state_no_longer_depends_on_the_input() -> None:
     assert "let composing" not in menu
     assert "function voiceReason()" in menu
     assert "status.authKnown !== true || status.authenticated !== true" in menu
-    assert 'if (status.availability !== "ready") return "wiring";' in menu
+    assert 'if (!key() && status.availability !== "ready") return "wiring";' in menu
     assert "isVoiceAvailable: voiceAvailable" in menu
     assert "isVoicePrimaryAction" not in menu
 

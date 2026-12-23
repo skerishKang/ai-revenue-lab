@@ -214,8 +214,8 @@
     const status = composerStatus();
     if (status.authKnown !== true || status.authenticated !== true) return "signin";
     // #261223: voice identity is proved when the microphone is pressed, so
-    // the first-screen icon follows the already-known auth + STT readiness.
-    if (status.availability !== "ready") return "wiring";
+    // before that proof the icon follows the microphone's own readiness.
+    if (!key() && status.availability !== "ready") return "wiring";
     return "";
   }
 

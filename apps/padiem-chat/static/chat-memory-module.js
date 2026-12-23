@@ -371,7 +371,7 @@
         // #261223: read the saved-memory list every time Settings opens, never
         // on the first screen. The opener announces it, because older browsers
         // fire no toggle event on a dialog.
-        window.addEventListener("padiem:settings-open", loadOpenedMemoryScreen);
+        if (settingsDialog) window.addEventListener("padiem:settings-open", loadOpenedMemoryScreen);
       }
 
       // R5 A2 (rule (b)): exposes the window contract at the original app.js line.
