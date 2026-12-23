@@ -42,7 +42,7 @@
         });
       }
 
-      // Several files of one request are several runs. Every one of them is followed to its
+      // Each file of one save request is its own run. Every one of them is followed to its
       // end, and what already ended stays on the screen beside the later results.
       async function waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product) {
         const conversationId = handle.conversation_id;
@@ -84,7 +84,7 @@
         if (!runId || !conversationId) return;
         const runs = Array.isArray(handle.pc_pending_runs)
           ? handle.pc_pending_runs.filter((run) => typeof run?.run_id === "string" && run.run_id) : [];
-        if (runs.length > 1 || (runs.length === 1 && typeof handle.pc_settled_answer === "string")) {
+        if (runs.length) {
           return waitForPcRunGroup(article, handle, runs, outboundMessages, signal, product);
         }
         // #7543: the chat_pcq row is promoted by a later signed Engine callback.

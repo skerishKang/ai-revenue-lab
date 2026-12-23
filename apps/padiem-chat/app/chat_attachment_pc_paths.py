@@ -148,7 +148,7 @@ def plan_attachment_paths(
         bucket = files if is_file else folders
         if _same_text(value) not in {_same_text(item) for item in bucket}:
             bucket.append(value)
-    if len(folders) > 1:
+    if len(folders) > 1:  # tier-limit-keep: 2 폴더를 둘 적으면 어느 파일이 어디인지 몰라 묻는다, 크기 상한 아님
         return [], NEED_PATH
     folder = folders[0] if folders else None
     given = {_same_text(_base_name(value)): value for value in files}

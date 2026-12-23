@@ -38,7 +38,7 @@ from padiem_ai_core.tool_runtime import ToolHandlerError, ToolRuntime
 from .pc_output_pages import pc_output_pages, read_pc_json
 from padiem_ai_core.tool_registry import ToolRegistrySnapshot
 from padiem_ai_core.tool_resource_policy import ToolResourcePolicy
-from padiem_ai_core.agent_runtime import AgentRuntimeError, AgentStepDecision
+from padiem_ai_core.agent_runtime import AgentRuntimeError
 from padiem_ai_core.pc_tool_limits import (
     ADMIN_LIMITS,
     IMAGE_BYTE_CAP_MEMBER,
@@ -2868,9 +2868,7 @@ class ActionGuardedPCQueryStepDriver(StructuredPCQueryStepDriver):
 
     def _decision(self, decision, observations):
         from app.pc_action_result_answer import append_pc_action_facts
-        from app.pc_browser_execution import (
-            append_browser_facts, browser_pending_question, browser_step_question,
-        )
+        from app.pc_browser_execution import browser_pending_question, browser_step_question
         from kagent.pc_browser_tools import BROWSER_TOOL_IDS
 
         gateway = getattr(self, "_pc_gateway", None)
