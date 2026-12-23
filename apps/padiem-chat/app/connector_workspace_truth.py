@@ -37,10 +37,17 @@ Production Service Binding (``wrangler.toml`` is untouched).
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import logging
 from typing import Any
 
+from .connector_dependents_routes import LOOKUP_BUDGET_SECONDS
 from .control_plane_identity import IdentityBridgeError
+from .request_timing import measure
+from .swallowed_failure_log import log_swallowed_failure
+
+_LOG = logging.getLogger(__name__)
 
 # B-1B consumes two existing bounded Google OAuth reads for one trusted
 # workspace: the default Gmail / Drive B-0 RPC plus the dedicated Calendar
@@ -642,16 +649,67 @@ def _no_workspace_result() -> dict[str, Any]:
         "workspace_connector_truth": False,
         "reason": _NO_CANONICAL_WORKSPACE,
         "connectors": (),
+        "unavailable_connectors": frozenset(),
     }
 
 
-def _available_result(connectors: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+def _available_result(
+    connectors: tuple[dict[str, Any], ...],
+    *,
+    unavailable: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    """Composed truth plus the reviewed scope whose own read did not answer.
+
+    ``unavailable_connectors`` names the reviewed internal ids whose read
+    failed or ran out of budget. The rows of that scope are absent from
+    ``connectors`` and must be projected as unverified, never as connected or
+    not_connected. Every other reviewed id answered normally.
+    """
+
     return {
         "available": True,
         "workspace_connector_truth": True,
         "reason": None,
         "connectors": connectors,
+        "unavailable_connectors": unavailable,
     }
+
+
+async def _reviewed_google_read(
+    read: Any,
+    *,
+    workspace_ref: str,
+    stage: str,
+) -> tuple[Any, IdentityBridgeError | None]:
+    """Run one reviewed Google read inside the existing short lookup budget.
+
+    Returns ``(rows, failure)``. ``failure`` carries the reviewed code only;
+    an upstream message never travels. A malformed answer keeps its
+    ``connector_workspace_truth_invalid`` code so the composition can still
+    fail closed, while an unanswered or failed read is the caller's to
+    tolerate for its own scope.
+    """
+
+    try:
+        with measure(stage):
+            rows = await asyncio.wait_for(
+                _maybe_await(read(workspace_ref=workspace_ref)),
+                timeout=LOOKUP_BUDGET_SECONDS,
+            )
+    except IdentityBridgeError as exc:
+        return None, exc
+    except asyncio.TimeoutError as exc:
+        # A read that did not answer in time is the outage this budget exists
+        # for; the caller reports its rows as unchecked.
+        log_swallowed_failure(
+            _LOG, event="connector_workspace_truth", stage=stage + "_budget",
+            exc=exc, expected=(asyncio.TimeoutError,))
+        return None, _unavailable()
+    except Exception as exc:  # noqa: BLE001 - never leak a driver error
+        log_swallowed_failure(
+            _LOG, event="connector_workspace_truth", stage=stage, exc=exc)
+        return None, _unavailable()
+    return rows, None
 
 
 async def compose_workspace_connector_truth(
@@ -671,12 +729,15 @@ async def compose_workspace_connector_truth(
 
     Returns a bounded result:
 
-    * ``{"available": True, "connectors": (...)}`` — composed truth;
+    * ``{"available": True, "connectors": (...), "unavailable_connectors": (...)}``
+      — composed truth, plus the reviewed scope whose own read did not answer
+      inside the existing short budget (its rows are absent, never guessed);
     * ``{"available": False, "reason": "canonical_connector_workspace_not_resolved"}``
       — the session is valid but has no canonical workspace yet.
 
-    Every other failure (missing binding, malformed response, upstream error)
-    raises :class:`IdentityBridgeError` with a reviewed code only.
+    Every other failure (missing binding, malformed response, both reads
+    failing, identity error) raises :class:`IdentityBridgeError` with a
+    reviewed code only.
     """
 
     if not isinstance(session_id, str) or not session_id:
@@ -713,15 +774,32 @@ async def compose_workspace_connector_truth(
     )
     if not callable(reader) or not callable(calendar_reader):
         raise _unavailable()
-    try:
-        connectors = await _maybe_await(reader(workspace_ref=workspace_ref))
-        calendar_connectors = await _maybe_await(
-            calendar_reader(workspace_ref=workspace_ref)
+    # Both reads answer about the same resolved workspace and neither needs the
+    # other's answer, so they travel together: the caller waits for the longer
+    # one, not for their sum. Each one is inside the existing short lookup
+    # budget, so one read that never answers leaves only its own rows unchecked.
+    (connectors, default_failure), (calendar_connectors, calendar_failure) = (
+        await asyncio.gather(
+            _reviewed_google_read(
+                reader, workspace_ref=workspace_ref, stage="connector_google_state"),
+            _reviewed_google_read(
+                calendar_reader, workspace_ref=workspace_ref,
+                stage="connector_calendar_state"),
         )
-    except IdentityBridgeError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - never leak a driver error
-        raise _unavailable() from exc
+    )
+    # A malformed answer is not an outage: no row of this composition can then
+    # be trusted, so it still fails closed for every scope.
+    for failure in (default_failure, calendar_failure):
+        if failure is not None and failure.code == _GOOGLE_OAUTH_INVALID:
+            raise failure
+    if default_failure is not None and calendar_failure is not None:
+        raise default_failure
+    unavailable = frozenset()
+    if default_failure is not None:
+        connectors, unavailable = (), _DEFAULT_WORKSPACE_TRUTH_CONNECTORS
+    elif calendar_failure is not None:
+        calendar_connectors = ()
+        unavailable = _CALENDAR_WORKSPACE_TRUTH_CONNECTORS
 
     if not isinstance(connectors, tuple) or not isinstance(calendar_connectors, tuple):
         raise _invalid()
@@ -731,7 +809,7 @@ async def compose_workspace_connector_truth(
         raise _invalid()
     if set(connector_ids) - REVIEWED_WORKSPACE_TRUTH_CONNECTORS:
         raise _invalid()
-    return _available_result(combined)
+    return _available_result(combined, unavailable=unavailable)
 
 
 # Reviewed governance pins. These are asserted by the contract tests so the
